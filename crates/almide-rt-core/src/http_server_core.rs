@@ -217,7 +217,7 @@ pub fn http_server_next_with(listener: &std::net::TcpListener, limits: &HttpServ
             Err(_) => continue,
         };
         let accepted = std::time::Instant::now();
-        let read = http_server_read_request(&mut std::io::BufReader::new(&stream), accepted, limits);
+        let read = http_server_read_request(&mut HttpServerReader::new(&stream, None), accepted, limits);
         match read {
             Ok((req, deadline, _)) => {
                 let head = req.0 == "HEAD";
@@ -327,18 +327,20 @@ struct HttpServerVisit<'a> {
     /// When it was accepted, until its first request has been read.
     accepted: Option<std::time::Instant>,
     waiting: Option<std::sync::Arc<HttpServerWaiting>>,
+    /// The read timeout its socket has ([`HttpServerReader`]).
+    timeout: Option<std::time::Duration>,
 }
 
 impl<'a> HttpServerVisit<'a> {
     fn new(accepted: std::time::Instant, rest: &'a std::sync::Arc<HttpServerRest>) -> HttpServerVisit<'a> {
-        HttpServerVisit { rest, accepted: Some(accepted), waiting: None }
+        HttpServerVisit { rest, accepted: Some(accepted), waiting: None, timeout: None }
     }
 
     /// Wait up to `ms` for the first byte of the next request; answers when it
     /// came. `None` closes the connection: nothing came, the client left, or
     /// its place was given up. A request that arrives at that very moment goes
     /// unanswered, and its handler has not run.
-    fn wait(&mut self, stream: &std::sync::Arc<std::net::TcpStream>, reader: &mut std::io::BufReader<&std::net::TcpStream>, ms: u64) -> Option<std::time::Instant> {
+    fn wait(&mut self, stream: &std::sync::Arc<std::net::TcpStream>, reader: &mut HttpServerReader<'_>, ms: u64) -> Option<std::time::Instant> {
         let rest = self.rest;
         let waiting = self.waiting.get_or_insert_with(|| {
             let waiting = std::sync::Arc::new(HttpServerWaiting::default());
@@ -347,7 +349,7 @@ impl<'a> HttpServerVisit<'a> {
         });
         let since = std::time::Instant::now();
         *waiting.lock() = Some((since, stream.clone()));
-        let came = rest.room() && http_server_first_byte(reader, http_server_after(since, ms));
+        let came = rest.room() && http_server_first_byte(reader, since, http_server_after(since, ms));
         // Gone: its place was given up.
         waiting.lock().take()?;
         came.then(std::time::Instant::now)
@@ -368,20 +370,26 @@ fn http_server_wake(stream: &std::net::TcpStream) {
     let _ = stream.shutdown(if cfg!(windows) { std::net::Shutdown::Both } else { std::net::Shutdown::Read });
 }
 
-/// Whether a byte arrives before `until`; it stays in the buffer.
-fn http_server_first_byte(reader: &mut std::io::BufReader<&std::net::TcpStream>, until: std::time::Instant) -> bool {
-    while let Some(left) = http_server_timeout(until) {
-        if reader.get_ref().set_read_timeout(Some(left)).is_err() {
+/// Whether a byte arrives in the idle time `since`..`until`; it stays in the
+/// buffer. The first read waits for the whole of that time and not for what is
+/// left of it some nanoseconds later, so a connection that waits again and
+/// again asks for the same read timeout, which its socket has already. A read
+/// that ends early is tried again for what is left.
+fn http_server_first_byte(reader: &mut HttpServerReader<'_>, since: std::time::Instant, until: std::time::Instant) -> bool {
+    let mut left = Some(until.saturating_duration_since(since)).filter(|idle| !idle.is_zero());
+    while let Some(wait) = left {
+        if reader.wait_at_most(wait).is_err() {
             return false;
         }
-        match std::io::BufRead::fill_buf(reader) {
+        match std::io::BufRead::fill_buf(&mut reader.bytes) {
             Ok(bytes) => return !bytes.is_empty(),
             Err(e) => match e.kind() {
-                // Interrupted, or out of time: the loop looks at the clock.
+                // Interrupted, or out of time: look at the clock.
                 std::io::ErrorKind::Interrupted | std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => {}
                 _ => return false,
             },
         }
+        left = http_server_timeout(until);
     }
     false
 }
@@ -409,13 +417,14 @@ fn http_server_receive(
     }
     let stream = std::sync::Arc::new(stream);
     let (read, alone) = {
-        let mut reader = std::io::BufReader::new(&*stream);
+        let mut reader = HttpServerReader::new(&stream, visit.timeout);
         let at = match accepted {
             Some(at) => at,
             None => visit.wait(&stream, &mut reader, limits.keep_alive_ms)?,
         };
         let read = http_server_read_request(&mut reader, at, limits);
-        (read, reader.buffer().is_empty())
+        visit.timeout = reader.timeout;
+        (read, reader.bytes.buffer().is_empty())
     };
     let stream = std::sync::Arc::into_inner(stream)?;
     match read {
@@ -1010,6 +1019,29 @@ pub fn http_server_watch(listener: &std::net::TcpListener, drain_ms: u64, force:
 // stretch it), by the line length, the header count and the body limit. The
 // body is allocated only up to the limit, never from the declared length.
 
+/// A connection's bytes, and the read timeout its socket has, as this code
+/// last set it: asking for the same one again is no system call.
+struct HttpServerReader<'a> {
+    bytes: std::io::BufReader<&'a std::net::TcpStream>,
+    /// `None`: none was set yet.
+    timeout: Option<std::time::Duration>,
+}
+
+impl<'a> HttpServerReader<'a> {
+    fn new(stream: &'a std::net::TcpStream, timeout: Option<std::time::Duration>) -> HttpServerReader<'a> {
+        HttpServerReader { bytes: std::io::BufReader::new(stream), timeout }
+    }
+
+    /// Let each read from here on take `time` at most.
+    fn wait_at_most(&mut self, time: std::time::Duration) -> std::io::Result<()> {
+        if self.timeout != Some(time) {
+            self.bytes.get_ref().set_read_timeout(Some(time))?;
+            self.timeout = Some(time);
+        }
+        Ok(())
+    }
+}
+
 fn http_server_timeout(deadline: std::time::Instant) -> Option<std::time::Duration> {
     let left = deadline.saturating_duration_since(std::time::Instant::now());
     (!left.is_zero()).then_some(left)
@@ -1017,7 +1049,7 @@ fn http_server_timeout(deadline: std::time::Instant) -> Option<std::time::Durati
 
 /// Buffered bytes, refilled under the deadline. `Ok(&[])` is the peer's EOF.
 fn http_server_fill<'a>(
-    reader: &'a mut std::io::BufReader<&std::net::TcpStream>,
+    reader: &'a mut HttpServerReader<'_>,
     clock: HttpServerClock,
     started: bool,
 ) -> Result<&'a [u8], HttpServerReject> {
@@ -1029,13 +1061,13 @@ fn http_server_fill<'a>(
         return Err(late);
     };
     // Bytes already here are read without asking the kernel for anything.
-    if reader.buffer().is_empty() && reader.get_ref().set_read_timeout(Some(left)).is_err() {
+    if reader.bytes.buffer().is_empty() && reader.wait_at_most(left).is_err() {
         return Err(HttpServerReject::Drop);
     }
     // An interrupted read moved no bytes: read again (EINTR under
     // SO_RCVTIMEO — the client core's `http_read_retrying` says why). The
     // retry is a separate call so the borrow of the buffer ends with it.
-    while let Err(e) = std::io::BufRead::fill_buf(reader) {
+    while let Err(e) = std::io::BufRead::fill_buf(&mut reader.bytes) {
         if e.kind() == std::io::ErrorKind::Interrupted {
             continue;
         }
@@ -1045,12 +1077,12 @@ fn http_server_fill<'a>(
             HttpServerReject::Drop
         });
     }
-    std::io::BufRead::fill_buf(reader).map_err(|_| HttpServerReject::Drop)
+    std::io::BufRead::fill_buf(&mut reader.bytes).map_err(|_| HttpServerReject::Drop)
 }
 
 /// One line without its line ending; `too_long` answers a line over the limit.
 fn http_server_line(
-    reader: &mut std::io::BufReader<&std::net::TcpStream>,
+    reader: &mut HttpServerReader<'_>,
     clock: HttpServerClock,
     started: bool,
     too_long: HttpServerReject,
@@ -1068,7 +1100,7 @@ fn http_server_line(
             None => (buf.len(), false),
         };
         line.extend_from_slice(&buf[..take]);
-        std::io::BufRead::consume(reader, take);
+        std::io::BufRead::consume(&mut reader.bytes, take);
         if line.len() > HTTP_SERVER_MAX_LINE {
             return Err(too_long);
         }
@@ -1090,7 +1122,7 @@ fn http_server_line(
 
 /// Exactly `n` bytes of body (`n` is already within the limit).
 fn http_server_exact(
-    reader: &mut std::io::BufReader<&std::net::TcpStream>,
+    reader: &mut HttpServerReader<'_>,
     clock: HttpServerClock,
     n: usize,
     out: &mut std::vec::Vec<u8>,
@@ -1105,7 +1137,7 @@ fn http_server_exact(
         }
         let take = buf.len().min(left);
         out.extend_from_slice(&buf[..take]);
-        std::io::BufRead::consume(reader, take);
+        std::io::BufRead::consume(&mut reader.bytes, take);
         left -= take;
     }
     Ok(())
@@ -1114,7 +1146,7 @@ fn http_server_exact(
 /// A chunked request body (RFC 9112 §7.1), chunk extensions and trailers
 /// skipped, bounded by `max_body` as it arrives.
 fn http_server_chunked(
-    reader: &mut std::io::BufReader<&std::net::TcpStream>,
+    reader: &mut HttpServerReader<'_>,
     clock: HttpServerClock,
     max_body: usize,
 ) -> Result<std::vec::Vec<u8>, HttpServerReject> {
@@ -1193,7 +1225,7 @@ impl HttpServerFraming {
 /// front and the program could disagree about what a request carried. The
 /// value is trimmed of optional whitespace (SP / HTAB) on both sides.
 fn http_server_read_headers(
-    reader: &mut std::io::BufReader<&std::net::TcpStream>,
+    reader: &mut HttpServerReader<'_>,
     clock: HttpServerClock,
 ) -> Result<(std::vec::Vec<(String, String)>, HttpServerFraming), HttpServerReject> {
     let too_many = || HttpServerReject::Status(431);
@@ -1234,7 +1266,7 @@ const HTTP_SERVER_BODY_ROOM: usize = 64 * 1024;
 
 /// The body the framing declares, bounded by `max_body`.
 fn http_server_read_body(
-    reader: &mut std::io::BufReader<&std::net::TcpStream>,
+    reader: &mut HttpServerReader<'_>,
     clock: HttpServerClock,
     max_body: usize,
     framing: &HttpServerFraming,
@@ -1311,7 +1343,7 @@ pub fn http_server_request_line(line: &str) -> Option<(String, String, bool)> {
 /// the header deadline, its body under the request timeout. Answers the
 /// request, the instant its response is due by, and whether it is HTTP/1.1.
 fn http_server_read_request(
-    reader: &mut std::io::BufReader<&std::net::TcpStream>,
+    reader: &mut HttpServerReader<'_>,
     from: std::time::Instant,
     limits: &HttpServerLimits,
 ) -> Result<(HttpServerRequest, std::time::Instant, bool), HttpServerReject> {
