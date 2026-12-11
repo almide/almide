@@ -392,6 +392,7 @@ fn references_with_supplied(rt: &RuntimeIndex, text: &str, supplied: &BTreeSet<&
         if kind == ItemKind::Other && lex(item).iter().take_while(|t| t.text != name).any(|t| t.text == "mod") {
             own.extend(defined_names(item));
             own.extend(thread_local_names(item));
+            own.extend(std_imports(item));
         }
     }
     references_seeded(rt, text, &own).map(|mut refs| {
@@ -401,6 +402,35 @@ fn references_with_supplied(rt: &RuntimeIndex, text: &str, supplied: &BTreeSet<&
         refs.retain(|name| !supplied.contains(name.as_str()));
         refs
     })
+}
+
+/// The names the `use` declarations of `text` bring in from Rust's own crates.
+/// A module that imports `std::fs::File` means that one, whatever type of the
+/// same name another runtime module keeps to itself. An import by any other
+/// path (`super::Code`) names an item that has to be there, so it is not here.
+fn std_imports(text: &str) -> BTreeSet<&str> {
+    let toks = lex(text);
+    let mut out = BTreeSet::new();
+    for (at, t) in toks.iter().enumerate() {
+        let opens = at == 0 || matches!(toks[at - 1].text, "{" | "}" | ";" | "]" | ")" | "pub");
+        if t.text != "use" || !opens || !toks.get(at + 1).is_some_and(|r| matches!(r.text, "std" | "core" | "alloc")) {
+            continue;
+        }
+        // The module each open `{` lists from, for a `self` in it.
+        let mut from = Vec::new();
+        for (i, t) in toks.iter().enumerate().skip(at + 1) {
+            match t.text {
+                ";" => break,
+                "{" => from.push(toks[i - 2].text),
+                "}" => drop(from.pop()),
+                name if is_ident(name) && matches!(toks.get(i + 1).map(|n| n.text), Some("," | "}" | ";")) => {
+                    out.extend(if name == "self" { from.last().copied() } else { Some(name) });
+                }
+                _ => {}
+            }
+        }
+    }
+    out
 }
 
 fn references_seeded<'t>(rt: &RuntimeIndex, text: &'t str, own: &BTreeSet<&'t str>) -> Result<Vec<String>, String> {
@@ -674,5 +704,26 @@ mod const_generic_head_tests {
         assert_eq!(items[0].2, "impl<const D: i64> R<{ D }> { pub const M: i64 = D; }");
         assert!(items[2].2.ends_with("{ vec![] } }"));
         assert!(items[3].2.ends_with("{ todo!() }"));
+    }
+}
+
+#[cfg(test)]
+mod std_import_tests {
+    use super::*;
+
+    #[test]
+    fn a_use_of_rusts_own_crates_brings_its_names_in_and_no_other_use_does() {
+        let src = "mod m { use std::fs::{self, File, Metadata as Meta}; pub use std::{io::{self as sio, Read}, path::Path}; use core::mem; use super::{Code, Keep}; use wasmtime::Engine; fn f() { g(x.use_it, std::env::args) } }";
+        assert_eq!(std_imports(src), BTreeSet::from(["fs", "File", "Meta", "sio", "Read", "Path", "mem"]));
+    }
+
+    /// The runtime's fs module has a private `File`.
+    #[test]
+    fn a_module_that_imports_stds_file_does_not_reach_the_runtimes() {
+        let rt = runtime_index();
+        assert!(rt.defined.contains("File") && !rt.items.contains_key("File"));
+        let body = "fn f(p: &str) { let _ = File::open(p); }";
+        assert_eq!(references_in(rt, &format!("mod m {{ {body} }}")), Err("File".to_string()));
+        assert_eq!(references_in(rt, &format!("mod m {{ use std::fs::File; {body} }}")), Ok(vec![]));
     }
 }
