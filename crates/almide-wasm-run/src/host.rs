@@ -1035,6 +1035,10 @@ fn host_linker(engine: &wasmtime::Engine) -> anyhow::Result<wasmtime::Linker<Hos
                         let _ = w.lock().expect("live stdout").flush();
                     }
                 };
+                // A served component's forced stop flushes the run's stdout.
+                if let Some(out) = caller.data().live_out.clone().filter(|_| crate::host_wasmhost::is_serve(op)) {
+                    crate::host_serve::remember_out(out);
+                }
                 let (ret, buf) = crate::host_wasmhost::dispatch(op, &b, &flush);
                 *caller.data().fs_buf.lock().expect("fs buf") = buf;
                 return Ok(ret);

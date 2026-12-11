@@ -320,6 +320,96 @@ pub fn almide_rt_wasmhost___os_invoke_with(
     almide_wasmhost_invoke(at, stdin, env_names, env_values, Some(&policy))
 }
 
+// ── The stop signals of a served component ──
+//
+// `http.serve`'s rules (http.rs, C-367): the first SIGTERM or SIGINT drains,
+// a second flushes stdout and exits 1, and one that arrives after `serve`
+// returned does the same while `main` goes on, since the handler stays.
+mod almide_wasmhost_signals {
+    use super::*;
+
+    static ARRIVED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    fn arrived() -> usize {
+        ARRIVED.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// The forced stop: flush stdout and exit 1, or return when a print in
+    /// progress holds the buffer.
+    fn force() {
+        if almide_stdout_try_flush() {
+            #[cfg(unix)]
+            almide_rt_sys_ffi::exit_now(1);
+            #[cfg(not(unix))]
+            std::process::exit(1);
+        }
+    }
+
+    pub const SIGNALS: almide_wasmhost::Signals = almide_wasmhost::Signals { arrived, force };
+
+    #[cfg(unix)]
+    extern "C" fn on_signal(_sig: i32) {
+        if ARRIVED.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= 1 {
+            force();
+        }
+    }
+
+    /// Counts from none again, and installs the handler; answers what the
+    /// signals did before. One the program was started with ignored stays
+    /// ignored.
+    #[cfg(unix)]
+    pub fn arm() -> [(i32, almide_rt_sys_ffi::Disposition); 2] {
+        use almide_rt_sys_ffi as ffi;
+        ARRIVED.store(0, std::sync::atomic::Ordering::SeqCst);
+        [ffi::SIGTERM, ffi::SIGINT].map(|sig| {
+            let before = ffi::set_signal(sig, ffi::Disposition::handler(on_signal));
+            if before == ffi::Disposition::IGNORE {
+                ffi::set_signal(sig, ffi::Disposition::IGNORE);
+            }
+            (sig, before)
+        })
+    }
+
+    /// A `serve` that ran on another thread than `main` (a `fan` arm) gives
+    /// the signals back what they did before it.
+    #[cfg(unix)]
+    pub fn disarm(before: [(i32, almide_rt_sys_ffi::Disposition); 2]) {
+        if std::thread::current().name() == Some("main") {
+            return;
+        }
+        for (sig, disposition) in before {
+            almide_rt_sys_ffi::set_signal(sig, disposition);
+        }
+    }
+
+    // CTRL_C_EVENT = 0, CTRL_BREAK_EVENT = 1.
+    #[cfg(windows)]
+    extern "system" fn on_ctrl(event: u32) -> i32 {
+        if event > 1 {
+            return 0;
+        }
+        ARRIVED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        1
+    }
+
+    #[cfg(windows)]
+    pub fn arm() {
+        ARRIVED.store(0, std::sync::atomic::Ordering::SeqCst);
+        almide_rt_sys_ffi::set_console_ctrl_handler(on_ctrl, true);
+    }
+
+    #[cfg(windows)]
+    pub fn disarm(_: ()) {
+        almide_rt_sys_ffi::set_console_ctrl_handler(on_ctrl, false);
+    }
+
+    #[cfg(not(any(unix, windows)))]
+    pub fn arm() {}
+
+    #[cfg(not(any(unix, windows)))]
+    pub fn disarm(_: ()) {}
+}
+
 /// `wasmhost.__os_listen` (#5138): a component bound to an address. Answers
 /// its number and its port as two cells.
 #[allow(clippy::too_many_arguments)]
@@ -327,6 +417,7 @@ pub fn almide_rt_wasmhost___os_listen(
     host: &str,
     port: i64,
     keep_alive: bool,
+    max_in_flight: i64,
     wasm: &AlmideList<u8>,
     args: &[AlmideString],
     env_names: &[AlmideString],
@@ -343,7 +434,7 @@ pub fn almide_rt_wasmhost___os_listen(
 ) -> Result<AlmideList<u8>, AlmideString> {
     let none = AlmideList::from(std::vec::Vec::<u8>::new());
     let settings = almide_wasmhost_settings(args, env_names, env_values, false, false, &none, capture, dir_hosts, dir_guests, dir_readonly, memory_bytes, fuel, timeout_ms, compiled_dir, compiled_readonly);
-    let site = almide_wasmhost::listen(wasm, settings, host, port, keep_alive).map_err(AlmideString::from)?;
+    let site = almide_wasmhost::listen(wasm, settings, &almide_wasmhost::Address { host: host.to_string(), port, keep_alive, max_in_flight }).map_err(AlmideString::from)?;
     let mut out = std::vec::Vec::new();
     let bound = i64::from(site.port());
     almide_wasmhost::int(&mut out, almide_wasmhost::keep_site(site));
@@ -506,8 +597,10 @@ pub fn almide_rt_wasmhost___serve(id: i64, _port: i64, answers: std::rc::Rc<dyn 
     let switches = almide_wasmhost_put(&answers, almide_wasmhost::ask_switches())?;
     let net = almide_wasmhost::switches(&mut almide_wasmhost::Cells { rest: &switches })?;
     almide_stdout_flush();
-    let service = almide_wasmhost::serve_kept(id, net)?;
+    let signals = almide_wasmhost_signals::arm();
+    let service = almide_wasmhost::serve_kept(id, net, almide_wasmhost_signals::SIGNALS)?;
     let desk = AlmideWasmhostDesk { service: &service, factory, threads: 1.into(), free: 0.into() };
     std::thread::scope(|scope| almide_wasmhost_attend(scope, &desk, &answers));
+    almide_wasmhost_signals::disarm(signals);
     Ok(())
 }

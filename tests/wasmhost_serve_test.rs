@@ -33,7 +33,7 @@ import wasmhost
 effect fn request(r: wasmhost.GuestRequest) -> wasmhost.GuestReply = match r.host {
   "answer.test" => Answer(wasmhost.GuestResponse { status: 200, headers: [], body: bytes.from_string("answered ${r.path}") }),
   "slow.test" => {
-    env.sleep_ms(300)
+    env.sleep_ms(if r.path == "/long" then 4000 else 300)
     Answer(wasmhost.GuestResponse { status: 200, headers: [], body: bytes.from_string("slow") })
   },
   "fails.test" => err("the hook failed")!,
@@ -65,6 +65,7 @@ effect fn main() -> Unit = {
   if env.get("WRAPPED") == some("yes") then publish(site, wasmhost.answers(policy()))!
   else wasmhost.serve(site, wasmhost.answers(policy()))!
   println("stopped")
+  if env.get("WAITS") == some("yes") then env.sleep_ms(20000) else ()
   match wasmhost.serve(site, wasmhost.answers(policy())) {
     ok(_) => println("served again"),
     err(e) => println(e),
@@ -122,9 +123,20 @@ impl Host {
         Host { child, port, said }
     }
 
+    fn signal(&self, name: &str) {
+        assert!(Command::new("kill").args([name, &self.child.id().to_string()]).status().expect("kill").success());
+    }
+
+    /// The exit code, and the rest of what it wrote.
+    fn ended(mut self) -> (Option<i32>, String) {
+        let mut rest = String::new();
+        self.said.read_to_string(&mut rest).expect("the rest");
+        (self.child.wait().expect("ends").code(), rest)
+    }
+
     /// A stop signal, then the rest of what it wrote.
     fn stop(mut self) -> String {
-        assert!(Command::new("kill").args(["-TERM", &self.child.id().to_string()]).status().expect("kill").success());
+        self.signal("-TERM");
         let mut rest = String::new();
         self.said.read_to_string(&mut rest).expect("the rest");
         assert!(self.child.wait().expect("ends").success());
@@ -156,8 +168,37 @@ fn check(host: Host, upstream: u16) -> Duration {
     took
 }
 
+/// What a stop signal does, as for `http.serve` (C-367): the first drains, a
+/// second ends the program with exit 1, its stdout written, whether it comes
+/// while a request is still in flight or after `serve` has returned.
+fn check_signals(start: &dyn Fn() -> Host) {
+    for signal in ["-TERM", "-INT"] {
+        let host = start();
+        host.signal(signal);
+        // `serve` has returned when the port refuses.
+        while TcpStream::connect(("127.0.0.1", host.port)).is_ok() {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        let began = Instant::now();
+        host.signal(signal);
+        assert_eq!(host.ended(), (Some(1), "stopped\n".to_string()), "{signal} after serve returned");
+        assert!(began.elapsed() < Duration::from_secs(5), "{signal}: {:?}", began.elapsed());
+    }
+    let host = start();
+    let (port, began) = (host.port, Instant::now());
+    let asking = std::thread::spawn(move || std::panic::catch_unwind(|| ask(port, "/slow.test/long")));
+    std::thread::sleep(Duration::from_millis(500));
+    host.signal("-TERM");
+    std::thread::sleep(Duration::from_millis(300));
+    host.signal("-TERM");
+    assert_eq!(host.ended(), (Some(1), String::new()), "a second signal while a request is in flight");
+    assert!(began.elapsed() < Duration::from_millis(3500), "{:?}", began.elapsed());
+    let _ = asking.join();
+}
+
 #[test]
-fn a_served_component_is_answered_alike_natively_and_on_the_embedded_host() {
+fn a_served_component_is_answered_and_stopped_alike_natively_and_on_the_embedded_host() {
     let dir = tempfile::tempdir().expect("tempdir");
     std::fs::write(dir.path().join("guest.almd"), GUEST).expect("write");
     std::fs::write(dir.path().join("host.almd"), HOST).expect("write");
@@ -173,6 +214,24 @@ fn a_served_component_is_answered_alike_natively_and_on_the_embedded_host() {
     let mut embedded = Command::new(almide());
     embedded.args(["run", "host.almd", "--target", "wasm"]);
     check(Host::start(embedded, dir.path()), upstream);
+    check_signals(&|| {
+        let mut native = Command::new(dir.path().join("host"));
+        native.env("WAITS", "yes");
+        Host::start(native, dir.path())
+    });
+    check_signals(&|| {
+        let mut embedded = Command::new(almide());
+        embedded.args(["run", "host.almd", "--target", "wasm"]).env("WAITS", "yes");
+        Host::start(embedded, dir.path())
+    });
+    // A signal the program was started with ignored stays ignored.
+    let mut ignoring = Command::new("sh");
+    ignoring.args(["-c", "trap '' INT; exec ./host"]);
+    let host = Host::start(ignoring, dir.path());
+    host.signal("-INT");
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(ask(host.port, "/"), "200 POST [body]");
+    host.stop();
 }
 
 /// The served expression is evaluated on each thread, so it reads no local.

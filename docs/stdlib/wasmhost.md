@@ -294,8 +294,6 @@ and may invoke guests themselves.
 
 ## A component served on an address
 
-Not settled: this part is a prototype (#5138), and its names may change.
-
 A component that exports a `wasi:http` handler (`wasi:http/incoming-handler` 0.2 or `wasi:http/handler` 0.3, what `almide build --target wasm` makes of a program that calls `http.serve`) can be served by the program itself. No request or response becomes a value of the program: what it decides is the guest's network.
 
 ```almide
@@ -324,17 +322,21 @@ effect fn main() -> Unit = {
 
 ### `wasmhost.listen(wasm: Bytes, c: GuestCommand, at: GuestService) -> Result[GuestSite, String]`
 
-Compiles and links the component and binds the address; connections wait until `serve`. `GuestService` is the port (0: one the system picks, which the site's `port` tells), the host, an IP address (`127.0.0.1` when not given), and `keep_alive`, whether a client may send more than one request on a connection.
+Compiles and links the component and binds the address; connections wait until `serve`. `GuestService` is the port (0: one the system picks, which the site's `port` tells), the host, an IP address (`127.0.0.1` when not given), `keep_alive`, whether a client may send more than one request on a connection, and `max_in_flight`, how many requests are in flight at once (1000 when not given, the places the pool has for instances). One more waits for a place, and is answered 503 when it has waited as long as a request may take. A client that does not finish a request's head in 10 s is let go, as is a kept connection on which nothing arrives for as long. The size of a body is not limited: it streams to the guest, whose `memory_bytes` bounds what it keeps.
 
 `c` is what each request runs under, as for `run`; its `timeout_ms` is the time one request may take, past which the client is answered 500. A 0.2 handler has a fresh instance for each request. A 0.3 handler is async and one instance takes requests side by side, so what a request leaves in the guest's memory the next one finds.
 
 ### `wasmhost.serve(site: GuestSite, answers: GuestAnswers) -> Result[Unit, String]`
 
-Serves until SIGTERM or SIGINT: accepting ends, the requests in flight are answered, and the call returns. A second signal does not wait for them. A site is served once.
+Serves until SIGTERM or SIGINT: accepting ends, the requests in flight are answered, and the call returns. A second signal, then or after the call has returned, writes out stdout and ends the program with exit 1, as for `http.serve`. A site is served once.
 
 ### `wasmhost.answers(policy: GuestPolicy) -> GuestAnswers`
 
-The network `policy` decides, as `serve` takes it. Guests ask at once, so natively their questions are answered on several threads, and each evaluates the argument of `serve` again for itself, as `http.serve` does with its handler: the argument may read top-level items only (E095). Compiled to wasm the program has one thread, and answers one question at a time.
+The network `policy` decides, as `serve` takes it.
+
+Guests ask at once. Natively their questions are answered on several threads, up to 64, each with a policy of its own, so a function that takes long holds up only the request it answers for. Each thread evaluates the argument of `serve` again for itself, as `http.serve` does with its handler, so **a policy reads top-level items only**, never a local of the function that calls `serve` (E095); what `main` read from its arguments reaches it through `kv`.
+
+**Compiled to wasm, the program answers one question at a time.** It has one thread, so a function that takes long holds up the questions of every other request, though not the requests that ask nothing.
 
 ## Permissions
 

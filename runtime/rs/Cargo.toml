@@ -25,7 +25,7 @@ almide-kernel = { path = "../../crates/almide-kernel" }
 wasmtime = { version = "51.0.1", default-features = false, features = ["anyhow", "async", "backtrace", "gc", "gc-copying", "gc-drc", "gc-null", "parallel-compilation", "cranelift", "pooling-allocator", "demangle", "addr2line", "runtime", "component-model", "component-model-async", "threads", "std"] }
 wasmtime-wasi = { version = "51.0.1", default-features = false, features = ["p1", "p2", "p3"] }
 wasmtime-wasi-http = { version = "51.0.1", default-features = false, features = ["p2", "p3", "component-model-async"] }
-tokio = { version = "1", features = ["rt-multi-thread", "time", "net", "macros", "sync", "signal"] }
+tokio = { version = "1", features = ["rt-multi-thread", "time", "net", "macros", "sync"] }
 http = "1"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "server", "http1"] }

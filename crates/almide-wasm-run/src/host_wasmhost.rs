@@ -41,6 +41,11 @@ const OP_INVOKE_START: i32 = OP_PREPARE + 2;
 const OP_LISTEN: i32 = *almide_wasm::host_ops::WASMHOST_SERVED.start() - OP_RUN;
 const OP_SERVE: i32 = OP_LISTEN + 1;
 
+/// Is `op` the one that starts serving a component?
+pub(crate) fn is_serve(op: i32) -> bool {
+    op == OP_RUN + OP_SERVE
+}
+
 /// Is `op` one of `wasmhost`'s operations?
 pub(crate) fn is_op(op: i32) -> bool {
     [almide_wasm::host_ops::WASMHOST, almide_wasm::host_ops::WASMHOST_PREPARED, almide_wasm::host_ops::WASMHOST_SERVED].iter().any(|ops| ops.contains(&op))
@@ -217,9 +222,9 @@ pub(crate) fn call(op: i32, frame: &[u8], flush: &dyn Fn()) -> Result<Vec<u8>, S
         // its port out.
         OP_LISTEN => {
             let mut c = Cells { rest: frame };
-            let (host, port, keep_alive) = (c.text()?, c.int()?, c.int()? != 0);
+            let at = almide_wasmhost::Address { host: c.text()?, port: c.int()?, keep_alive: c.int()? != 0, max_in_flight: c.int()? };
             let (wasm, settings) = operands_from(&mut c)?;
-            let site = almide_wasmhost::listen(&wasm, settings, &host, port, keep_alive)?;
+            let site = almide_wasmhost::listen(&wasm, settings, &at)?;
             let bound = i64::from(site.port());
             int(&mut out, almide_wasmhost::keep_site(site));
             int(&mut out, bound);
@@ -231,7 +236,8 @@ pub(crate) fn call(op: i32, frame: &[u8], flush: &dyn Fn()) -> Result<Vec<u8>, S
             let id = c.int()?;
             let net = almide_wasmhost::switches(&mut c)?;
             flush();
-            int(&mut out, open(Running::Service(almide_wasmhost::serve_kept(id, net)?)));
+            let signals = crate::host_serve::arm_signals();
+            int(&mut out, open(Running::Service(almide_wasmhost::serve_kept(id, net, signals)?)));
         }
         _ => return Err(format!("unknown wasmhost op {op}")),
     }

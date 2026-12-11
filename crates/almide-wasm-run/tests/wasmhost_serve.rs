@@ -157,11 +157,15 @@ fn settings(timeout_ms: i64) -> engine::Settings {
     })
 }
 
+fn at(host: &str, port: i64, keep_alive: bool) -> engine::Address {
+    engine::Address { host: host.to_string(), port, keep_alive, max_in_flight: 0 }
+}
+
 /// Serves `wasm` for as long as the answer is held, and the port.
-fn served(wasm: &[u8], timeout_ms: i64, keep_alive: bool) -> (engine::Service, u16) {
-    let site = engine::listen(wasm, settings(timeout_ms), "127.0.0.1", 0, keep_alive).expect("listens");
+fn served(wasm: &[u8], timeout_ms: i64, keep_alive: bool, max_in_flight: i64) -> (engine::Service, u16) {
+    let site = engine::listen(wasm, settings(timeout_ms), &engine::Address { max_in_flight, ..at("127.0.0.1", 0, keep_alive) }).expect("listens");
     let port = site.port();
-    (engine::serve(site, (false, false)), port)
+    (engine::serve(site, (false, false), engine::Signals { arrived: || 0, force: || {} }), port)
 }
 
 /// The whole of what `port` answers to `requests` sent on one connection.
@@ -179,7 +183,7 @@ const LAST: &str = "GET / HTTP/1.1\r\nhost: guest.test\r\nconnection: close\r\n\
 
 #[test]
 fn each_request_of_a_02_handler_has_an_instance_of_its_own() {
-    let (_service, port) = served(&handler(COUNTS), 5000, false);
+    let (_service, port) = served(&handler(COUNTS), 5000, false, 0);
     for _ in 0..3 {
         let answer = exchange(port, LAST);
         assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
@@ -191,15 +195,15 @@ fn each_request_of_a_02_handler_has_an_instance_of_its_own() {
 #[test]
 fn a_connection_is_kept_only_when_it_is_asked_for() {
     let wasm = handler(COUNTS);
-    let (_closing, port) = served(&wasm, 5000, false);
+    let (_closing, port) = served(&wasm, 5000, false, 0);
     assert_eq!(exchange(port, ONE).matches("HTTP/1.1 200").count(), 1, "closed after one");
-    let (_keeping, port) = served(&wasm, 5000, true);
+    let (_keeping, port) = served(&wasm, 5000, true, 0);
     assert_eq!(exchange(port, &format!("{ONE}{LAST}")).matches("HTTP/1.1 200").count(), 2, "both answered");
 }
 
 #[test]
 fn a_request_past_its_deadline_is_answered_and_holds_up_no_other() {
-    let (_service, port) = served(&handler(SPINS), 200, false);
+    let (_service, port) = served(&handler(SPINS), 200, false, 0);
     let began = std::time::Instant::now();
     let answers: Vec<String> = std::thread::scope(|scope| {
         let asking: Vec<_> = (0..8).map(|_| scope.spawn(|| exchange(port, LAST))).collect();
@@ -213,7 +217,7 @@ fn a_request_past_its_deadline_is_answered_and_holds_up_no_other() {
 
 #[test]
 fn what_cannot_be_served_is_an_error_before_anything_listens() {
-    let refused = |wasm: &[u8], host: &str| engine::listen(wasm, settings(0), host, 0, false).err().expect("refused");
+    let refused = |wasm: &[u8], host: &str| engine::listen(wasm, settings(0), &at(host, 0, false)).err().expect("refused");
     let module = wat::parse_str("(module)").expect("wat");
     assert!(refused(&module, "127.0.0.1").contains("a core module has no wasi:http handler"));
     let component = wat::parse_str("(component)").expect("wat");
@@ -222,6 +226,44 @@ fn what_cannot_be_served_is_an_error_before_anything_listens() {
     // An address in use.
     let taken = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("binds");
     let port = i64::from(taken.local_addr().expect("bound").port());
-    let error = engine::listen(&handler(COUNTS), settings(0), "127.0.0.1", port, false).err().expect("refused");
+    let error = engine::listen(&handler(COUNTS), settings(0), &at("127.0.0.1", port, false)).err().expect("refused");
     assert!(error.contains("cannot listen on"), "{error}");
+}
+
+/// One request in flight at a time: the others wait for its place, and those
+/// that wait longer than a request may take are told so, the guest not asked.
+#[test]
+fn a_request_past_the_limit_waits_for_a_place_or_is_answered_503() {
+    let (_service, port) = served(&handler(COUNTS), 5000, false, 1);
+    std::thread::scope(|scope| {
+        let asking: Vec<_> = (0..8).map(|_| scope.spawn(|| exchange(port, LAST))).collect();
+        assert!(asking.into_iter().all(|one| one.join().expect("answered").starts_with("HTTP/1.1 200")));
+    });
+    let (_service, port) = served(&handler(SPINS), 300, false, 1);
+    let answers: Vec<String> = std::thread::scope(|scope| {
+        let asking: Vec<_> = (0..4).map(|_| scope.spawn(|| exchange(port, LAST))).collect();
+        asking.into_iter().map(|one| one.join().expect("answered")).collect()
+    });
+    assert!(answers.iter().any(|answer| answer.starts_with("HTTP/1.1 503")), "{answers:?}");
+    assert!(answers.iter().all(|answer| answer.starts_with("HTTP/1.1 50")), "{answers:?}");
+    let error = engine::listen(&handler(COUNTS), settings(0), &engine::Address { max_in_flight: -1, ..at("127.0.0.1", 0, false) }).err().expect("refused");
+    assert!(error.contains("-1 requests in flight is not a limit"), "{error}");
+}
+
+/// A client that does not finish a head is let go after ten seconds, a kept
+/// connection with nothing on it too, and neither holds up another client.
+#[test]
+fn a_head_that_does_not_end_closes_its_connection() {
+    let (_service, port) = served(&handler(COUNTS), 5000, true, 1);
+    let began = std::time::Instant::now();
+    std::thread::scope(|scope| {
+        let silent = scope.spawn(|| exchange(port, ONE));
+        let trickling = scope.spawn(|| exchange(port, "GET / HTTP/1.1\r\nhost: "));
+        assert!(exchange(port, LAST).starts_with("HTTP/1.1 200"));
+        assert!(began.elapsed() < std::time::Duration::from_secs(5), "{:?}", began.elapsed());
+        assert!(silent.join().expect("let go").starts_with("HTTP/1.1 200"));
+        let _ = trickling.join().expect("let go");
+    });
+    let took = began.elapsed().as_secs();
+    assert!((9..15).contains(&took), "{took} s");
 }

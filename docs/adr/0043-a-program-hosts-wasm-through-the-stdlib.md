@@ -46,9 +46,7 @@ The standard library gains a module for hosting wasm, backed by the wasmtime Alm
   - *Memory.* The first 1 MiB of each memory and table slot that has been used stays resident and is reset in place (`PAGEMAP_SCAN` where the kernel has it).
   - *Speed so far* (Apple M4 Pro, 2026-12-11, Nautra's echo and 64 KiB hash, medians of 7 runs, the machine not idle). With one request a connection, `http.serve` and `invoke` answer as many requests as Nautra's Rust engine at 1, 8 and 32 at a time. The slowest hash requests at 32 at a time are slower (p99 11.6 to 11.9 ms against 6.3 to 7.7). With connections kept open Nautra answers 1.2 to 1.7 times as many echo requests, because `http.serve` closes each one. Linux is not measured.
 
-## Proposed: serving a component (#5138)
-
-Not decided. A prototype of the form below is built, with option (b), to be judged by use; its names and its shape may change.
+## Amendment: serving a component (#5138; owner decision, 2026-12-11)
 
 ```almide
 let site = wasmhost.listen(wasm, wasmhost.GuestCommand { timeout_ms: 30000 }, wasmhost.GuestService { port: 8080 })!
@@ -58,14 +56,16 @@ wasmhost.serve(site, wasmhost.answers(policy()))!
 
 - **Two calls.** `listen` compiles, links and binds, and everything that can be wrong is an error value there; a port of 0 asks for a free one, and the site says which. `serve` runs until a stop signal. The capabilities are `Wasm` and `Net.listen`, and `Net.fetch` for the second as for `run_with`.
 - **The bytes stay in Rust.** The engine binds, and hands each request to wasmtime-wasi-http's `ProxyHandler`: a fresh instance for each request of a 0.2 component, from the pool prepared guests use; one instance side by side for 0.3; a deadline for each request, and an instance whose requests are all past it dropped from outside its event loop. No request or body becomes an Almide value.
-- **Both targets.** The embedded host serves with the same engine over two ops (bind, start) and the existing next-question and answer ops, so the program answers its policy as it does for `run_with`. It is one instance, so it answers one question at a time; the requests themselves are side by side there too, and the answers are native's.
-- **Which thread answers the policy** is the open question, since requests ask at once and a hook may take seconds (a tool call that runs another guest):
-  - *(a) The calling thread, one question at a time.* Closures may read `main`'s locals, and both targets behave alike. A slow hook holds up every other request's questions.
-  - *(b) A policy for each of several threads*, built by the factory `http.serve` uses for its app (`@instance_factory`). A slow hook holds up only its own request. The policy must be instance-closed (E095), so what `main` read from its command line reaches it through `kv`. Threads are added as questions find none waiting, up to 64.
-  - (b) is recommended: it is the rule programs already follow for `http.serve`, and (a) would be slower than the Rust it replaces whenever a hook runs a guest.
+- **A policy for each of several threads answers.** Requests ask at once, and a hook may take seconds. Two forms were on the table:
+  - *(a) The calling thread, one question at a time.* Closures could read `main`'s locals. A slow hook would hold up every other request's questions.
+  - *(b) A policy for each thread*, built by the factory `http.serve` uses for its app (`@instance_factory`). A slow hook holds up only its own request. Threads are added as questions find none waiting, up to 64.
+  - **The owner chose (b).** A Nautra tool call runs a guest inside a hook: under (a) one slow hook would hold up every request.
+- **What (b) costs.** A policy reads top-level items only (E095), so what `main` read from its command line reaches it through `kv`.
+- **The embedded host answers one question at a time.** A program compiled to wasm has one thread. It serves with the same engine, over two ops (bind, start) and the existing next-question and answer ops; its requests are side by side and the answers are native's, but a slow hook there does hold up the other questions.
 - **Why `answers(policy)`.** The runtime can hold a function value for each thread but knows nothing of the record type `GuestPolicy`. `answers` turns the policy into one function, from a question's bytes to an answer's, so the reading of both is Almide code the two targets share.
-- **Stopping** is `http.serve`'s: the first SIGTERM or SIGINT stops accepting and lets the requests in flight end, a second one does not wait for them, and the call returns.
-- **Persistent connections are asked for** (`keep_alive: true`), as they are to be in `http.serve`. Nautra's own server always keeps them.
+- **A limit on requests in flight**, `max_in_flight`, 1000 unless given: as many as the pool has places for instances, so that a 0.2 request past it waits instead of failing for want of one. One that waits longer than a request may take is answered 503. Connections themselves are not counted; one that does not finish a request's head in 10 s is closed, and so is a kept one on which nothing arrives for as long.
+- **Stopping** is `http.serve`'s: the first SIGTERM or SIGINT stops accepting and lets the requests in flight end, for no longer than a request may take, and the call returns. A second signal, then or after the call returned, writes out stdout and ends the program with exit 1.
+- **Persistent connections are asked for** (`keep_alive: true`), as in `http.serve`. Nautra's own server always keeps them.
 - **Measured** on a 14-core Mac (2026-12-11) against `nautra run -p` with the same two 0.3 components, echo and a SHA-256 of 64 KiB, at 1, 8 and 32 connections, with and without a deadline, with a connection for each request and with connections kept: all 24 medians of 5 runs lie within the spread of the two servers' runs or better (echo with kept connections at 32: 157,136 requests a second against 157,946; the hash: 18,492 against 18,469). The policy was asked nothing there; a hook that takes 50 ms, asked by 16 requests at once, answers all of them in 0.06 s natively and in 0.87 s on the embedded host, one at a time.
 
 ## Rationale

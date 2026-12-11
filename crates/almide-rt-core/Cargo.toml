@@ -31,7 +31,7 @@ rustls-native-certs = "0.8"
 wasmtime = { version = "51.0.1", default-features = false, features = ["anyhow", "async", "backtrace", "gc", "gc-copying", "gc-drc", "gc-null", "wat", "profiling", "parallel-compilation", "cranelift", "pooling-allocator", "demangle", "addr2line", "coredump", "debug-builtins", "runtime", "component-model", "component-model-async", "threads", "stack-switching", "std", "debug", "compile-time-builtins", "wit-parser"], optional = true }
 wasmtime-wasi = { version = "51.0.1", default-features = false, features = ["p1", "p2", "p3"], optional = true }
 wasmtime-wasi-http = { version = "51.0.1", default-features = false, features = ["p2", "p3", "component-model-async"], optional = true }
-tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread", "time", "net", "macros", "sync", "signal"], optional = true }
+tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread", "time", "net", "macros", "sync"], optional = true }
 sha2 = { version = "0.10", optional = true }
 rustix = { version = "1", features = ["process"], optional = true }
 http = { version = "1", optional = true }

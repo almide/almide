@@ -38,8 +38,8 @@ local effect fn __wasmhost_next(handle: Bytes) -> Result[Bytes, String] = _
 local effect fn __wasmhost_answer(frame: Bytes) -> Result[Bytes, String] = _
 
 @implements("wasmhost.__os_listen")
-effect fn __wasmhost_listen_impl(host: String, port: Int, keep_alive: Bool, wasm: Bytes, args: List[String], env_names: List[String], env_values: List[String], capture: Int, dir_hosts: List[String], dir_guests: List[String], dir_readonly: List[Bool], memory_bytes: Int, fuel: Int, timeout_ms: Int, compiled_dir: String, compiled_readonly: Bool) -> Result[Bytes, String] = {
-  let address = __wasmhost_serve_text(host) + __wasmhost_serve_int(port) + __wasmhost_serve_flag(keep_alive)
+effect fn __wasmhost_listen_impl(host: String, port: Int, keep_alive: Bool, max_in_flight: Int, wasm: Bytes, args: List[String], env_names: List[String], env_values: List[String], capture: Int, dir_hosts: List[String], dir_guests: List[String], dir_readonly: List[Bool], memory_bytes: Int, fuel: Int, timeout_ms: Int, compiled_dir: String, compiled_readonly: Bool) -> Result[Bytes, String] = {
+  let address = __wasmhost_serve_text(host) + __wasmhost_serve_int(port) + __wasmhost_serve_flag(keep_alive) + __wasmhost_serve_int(max_in_flight)
   let settings = __wasmhost_serve_cell(wasm) + __wasmhost_serve_cell(bytes.new()) + __wasmhost_serve_flag(false) + __wasmhost_serve_flag(false) + __wasmhost_serve_int(capture) + __wasmhost_serve_int(memory_bytes) + __wasmhost_serve_int(fuel) + __wasmhost_serve_int(timeout_ms) + __wasmhost_serve_text(compiled_dir) + __wasmhost_serve_flag(compiled_readonly)
   let given = list.fold(args, __wasmhost_serve_int(list.len(args)), (acc, arg) => acc + __wasmhost_serve_text(arg))
   let env = list.fold(

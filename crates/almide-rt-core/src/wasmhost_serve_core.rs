@@ -24,11 +24,42 @@
     /// when they have no deadline of their own (`http.serve`'s).
     const DRAIN: Duration = Duration::from_secs(30);
 
+    /// How long a client has to send a request's head (`http.serve`'s); a kept
+    /// connection on which none arrives is closed after as long.
+    const HEAD: Duration = Duration::from_secs(10);
+
+    /// How often the stop signals are looked at (`http.serve`'s watcher's).
+    const LOOK: Duration = Duration::from_millis(25);
+
+    /// The requests in flight at once when the program gives no number: as
+    /// many as the pool has places for instances.
+    const IN_FLIGHT: usize = 1000;
+
+    /// The stop signals, which each host receives in its own way: how many
+    /// have arrived since the service started, and the stop that does not
+    /// wait, which flushes this program's stdout and exits 1, or returns to be
+    /// called again while a print holds the buffer.
+    #[derive(Clone, Copy)]
+    pub struct Signals {
+        pub arrived: fn() -> usize,
+        pub force: fn(),
+    }
+
+    /// Where a component is served, and how.
+    pub struct Address {
+        pub host: String,
+        pub port: i64,
+        pub keep_alive: bool,
+        /// At most this many requests in flight; 0 for [`IN_FLIGHT`].
+        pub max_in_flight: i64,
+    }
+
     /// A component bound to its address, not yet served.
     pub struct Site {
         listener: std::net::TcpListener,
         bound: SocketAddr,
         keep_alive: bool,
+        places: usize,
         serving: Serving,
         asks: mpsc::Receiver<Message>,
         told: mpsc::Sender<Message>,
@@ -40,11 +71,17 @@
         }
     }
 
-    /// Compiles and links `bytes` and binds `host`, an IP address, and `port`
-    /// (0: one the system picks).
-    pub fn listen(bytes: &[u8], mut settings: Settings, host: &str, port: i64, keep_alive: bool) -> Result<Site, String> {
+    /// Compiles and links `bytes` and binds the address: `host` is an IP
+    /// address, and port 0 is one the system picks.
+    pub fn listen(bytes: &[u8], mut settings: Settings, at: &Address) -> Result<Site, String> {
+        let Address { host, port, keep_alive, max_in_flight } = at;
         let ip: IpAddr = host.parse().map_err(|_| format!("wasmhost.listen: the host is not an IP address: {host}"))?;
-        let port = u16::try_from(port).map_err(|_| format!("wasmhost.listen: {port} is not a port"))?;
+        let port = u16::try_from(*port).map_err(|_| format!("wasmhost.listen: {port} is not a port"))?;
+        let places = match usize::try_from(*max_in_flight) {
+            Ok(0) => IN_FLIGHT,
+            Ok(places) => places.min(tokio::sync::Semaphore::MAX_PERMITS),
+            Err(_) => return Err(format!("wasmhost.listen: {max_in_flight} requests in flight is not a limit")),
+        };
         if !is_component(bytes) {
             return Err("wasmhost.listen: a core module has no wasi:http handler to serve".to_string());
         }
@@ -64,7 +101,7 @@
         let bound = listener.local_addr().map_err(cannot)?;
         let (told, asks) = mpsc::channel();
         let (stopping, _) = tokio::sync::watch::channel(false);
-        Ok(Site { listener, bound, keep_alive, serving: Serving { engine, pre, settings, net: (false, false), asker: Asker::Waiting(told.clone()), stopping }, asks, told })
+        Ok(Site { listener, bound, keep_alive: *keep_alive, places, serving: Serving { engine, pre, settings, net: (false, false), asker: Asker::Waiting(told.clone()), stopping }, asks, told })
     }
 
     /// The component linked to WASI 0.2 and 0.3, and the handler it exports:
@@ -214,16 +251,28 @@
         Message::Done(Err(NotRun::Because("wasmhost.serve: the service has stopped".to_string())))
     }
 
+    /// What answers one connection's requests.
+    #[derive(Clone)]
+    struct Answerer {
+        handler: ProxyHandler<Serving>,
+        bound: SocketAddr,
+        /// The places of the requests in flight: one more waits for one.
+        places: Arc<tokio::sync::Semaphore>,
+        /// How long it may wait, the time a request may take.
+        patience: Option<Duration>,
+    }
+
     /// Serves `site` until a stop signal: accepting ends, and the requests in
     /// flight are answered first. `net` is the policy's two switches, sockets
     /// and lookups.
-    pub fn serve(site: Site, net: (bool, bool)) -> Service {
-        let Site { listener, bound, keep_alive, mut serving, asks, told } = site;
+    pub fn serve(site: Site, net: (bool, bool), signals: Signals) -> Service {
+        let Site { listener, bound, keep_alive, places, mut serving, asks, told } = site;
         let (stopping, done) = (serving.stopping.clone(), told.clone());
         serving.net = net;
         let task = wasmtime_wasi::runtime::spawn(async move {
-            let drain = serving.deadline().map_or(DRAIN, |limit| limit + GRACE);
-            if let Err(error) = take_requests(listener, bound, keep_alive, ProxyHandler::new(serving), drain).await {
+            let patience = serving.deadline();
+            let answerer = Answerer { handler: ProxyHandler::new(serving), bound, places: Arc::new(tokio::sync::Semaphore::new(places)), patience };
+            if let Err(error) = take_requests(listener, keep_alive, answerer, signals).await {
                 eprintln!("wasmhost.serve: {error}");
             }
             let _ = stopping.send(true);
@@ -232,11 +281,13 @@
         Service { asks: Mutex::new(asks), told, _task: task }
     }
 
-    async fn take_requests(listener: std::net::TcpListener, bound: SocketAddr, keep_alive: bool, handler: ProxyHandler<Serving>, drain: Duration) -> std::io::Result<()> {
+    async fn take_requests(listener: std::net::TcpListener, keep_alive: bool, answerer: Answerer, signals: Signals) -> std::io::Result<()> {
         let listener = tokio::net::TcpListener::from_std(listener)?;
         let (stopping, stop) = tokio::sync::watch::channel(false);
         let mut connections = tokio::task::JoinSet::new();
-        let mut stopped = std::pin::pin!(stop_signal());
+        let mut http = hyper::server::conn::http1::Builder::new();
+        http.keep_alive(keep_alive).timer(HeadTimer).header_read_timeout(HEAD);
+        let mut stopped = std::pin::pin!(signalled(signals, 1));
         loop {
             tokio::select! {
                 accepted = listener.accept() => {
@@ -246,11 +297,11 @@
                         continue;
                     };
                     let _ = stream.set_nodelay(true);
-                    let (handler, mut stop) = (handler.clone(), stop.clone());
+                    let (answerer, http, mut stop) = (answerer.clone(), http.clone(), stop.clone());
                     connections.spawn(async move {
-                        let service = hyper::service::service_fn(move |request| respond(handler.clone(), request, bound));
+                        let service = hyper::service::service_fn(move |request| respond(answerer.clone(), request));
                         let io = wasmtime_wasi_http::io::TokioIo::new(stream);
-                        let mut connection = std::pin::pin!(hyper::server::conn::http1::Builder::new().keep_alive(keep_alive).serve_connection(io, service));
+                        let mut connection = std::pin::pin!(http.serve_connection(io, service));
                         tokio::select! {
                             _ = &mut connection => return,
                             _ = stop.wait_for(|stopping| *stopping) => connection.as_mut().graceful_shutdown(),
@@ -264,34 +315,93 @@
         }
         drop(listener);
         let _ = stopping.send(true);
-        // A second signal does not wait for them.
+        // A second signal does not wait for them, nor does the service wait
+        // longer than a request may take.
+        let drain = answerer.patience.map_or(DRAIN, |limit| limit + GRACE);
         tokio::select! {
-            _ = tokio::time::timeout(drain, async { while connections.join_next().await.is_some() {} }) => {}
-            _ = stop_signal() => {}
+            _ = async { while connections.join_next().await.is_some() {} } => return Ok(()),
+            _ = signalled(signals, 2) => {}
+            _ = tokio::time::sleep(drain) => {}
         }
-        Ok(())
+        loop {
+            (signals.force)();
+            tokio::time::sleep(LOOK).await;
+        }
     }
 
-    /// SIGTERM or SIGINT (Ctrl-C).
-    async fn stop_signal() {
-        #[cfg(unix)]
-        {
-            use tokio::signal::unix::{signal, SignalKind};
-            if let (Ok(mut terminate), Ok(mut interrupt)) = (signal(SignalKind::terminate()), signal(SignalKind::interrupt())) {
-                tokio::select! {
-                    _ = terminate.recv() => {}
-                    _ = interrupt.recv() => {}
-                }
-                return;
+    /// Waits until `n` stop signals have arrived.
+    async fn signalled(signals: Signals, n: usize) {
+        while (signals.arrived)() < n {
+            tokio::time::sleep(LOOK).await;
+        }
+    }
+
+    /// The sleeps hyper's deadline for a request's head is kept with.
+    struct HeadTimer;
+
+    struct HeadSleep(Pin<Box<tokio::time::Sleep>>);
+
+    impl Future for HeadSleep {
+        type Output = ();
+
+        fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+            self.0.as_mut().poll(cx)
+        }
+    }
+
+    impl hyper::rt::Sleep for HeadSleep {}
+
+    impl hyper::rt::Timer for HeadTimer {
+        fn sleep(&self, duration: Duration) -> Pin<Box<dyn hyper::rt::Sleep>> {
+            Box::pin(HeadSleep(Box::pin(tokio::time::sleep(duration))))
+        }
+
+        fn sleep_until(&self, deadline: Instant) -> Pin<Box<dyn hyper::rt::Sleep>> {
+            Box::pin(HeadSleep(Box::pin(tokio::time::sleep_until(deadline.into()))))
+        }
+
+        fn reset(&self, sleep: &mut Pin<Box<dyn hyper::rt::Sleep>>, deadline: Instant) {
+            match sleep.as_mut().downcast_mut_pin::<HeadSleep>() {
+                Some(mut sleep) => sleep.0.as_mut().reset(deadline.into()),
+                None => *sleep = self.sleep_until(deadline),
             }
         }
-        let _ = tokio::signal::ctrl_c().await;
+    }
+
+    /// A response's body, with the place its request has.
+    struct Placed {
+        body: WasiBody,
+        _place: tokio::sync::OwnedSemaphorePermit,
+    }
+
+    impl hyper::body::Body for Placed {
+        type Data = Bytes;
+        type Error = HttpError;
+
+        fn poll_frame(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Result<hyper::body::Frame<Bytes>, HttpError>>> {
+            Pin::new(&mut self.body).poll_frame(cx)
+        }
+
+        fn is_end_stream(&self) -> bool {
+            self.body.is_end_stream()
+        }
+
+        fn size_hint(&self) -> hyper::body::SizeHint {
+            self.body.size_hint()
+        }
     }
 
     /// One request through the guest. A request line carries a path only and
     /// `wasi:http` wants a whole URL, so the scheme and the authority are
     /// filled in: from `Host`, or from the listening address without one.
-    async fn respond(handler: ProxyHandler<Serving>, request: hyper::Request<hyper::body::Incoming>, bound: SocketAddr) -> Result<hyper::Response<WasiBody>, std::convert::Infallible> {
+    async fn respond(answerer: Answerer, request: hyper::Request<hyper::body::Incoming>) -> Result<hyper::Response<WasiBody>, std::convert::Infallible> {
+        let Answerer { handler, bound, places, patience } = answerer;
+        let place = match (places.clone().try_acquire_owned(), patience) {
+            (Ok(place), _) => Some(place),
+            (Err(_), Some(limit)) => tokio::time::timeout(limit, places.acquire_owned()).await.ok().and_then(Result::ok),
+            (Err(_), None) => places.acquire_owned().await.ok(),
+        };
+        let Some(place) = place else { return Ok(empty(http::StatusCode::SERVICE_UNAVAILABLE)) };
         let (mut parts, body) = request.into_parts();
         if parts.uri.scheme().is_none() {
             let authority = parts.headers.get(http::header::HOST).and_then(|host| host.to_str().ok()).map(str::to_owned).unwrap_or_else(|| bound.to_string());
@@ -302,15 +412,20 @@
         }
         let body = body.map_err(HttpError::from).boxed_unsync();
         Ok(match handler.handle((), http::Request::from_parts(parts, body)).await {
-            Ok(response) => response,
+            // The place is given up with the last of the body.
+            Ok(response) => response.map(|body| Placed { body, _place: place }.boxed_unsync()),
             Err(error) => {
                 eprintln!("wasmhost.serve: a request failed: {error:#}");
-                let empty = http_body_util::Empty::<Bytes>::new().map_err(|never| match never {}).boxed_unsync();
-                let mut response = hyper::Response::new(empty);
-                *response.status_mut() = http::StatusCode::INTERNAL_SERVER_ERROR;
-                response
+                empty(http::StatusCode::INTERNAL_SERVER_ERROR)
             }
         })
+    }
+
+    fn empty(status: http::StatusCode) -> hyper::Response<WasiBody> {
+        let body = http_body_util::Empty::<Bytes>::new().map_err(|never| match never {}).boxed_unsync();
+        let mut response = hyper::Response::new(body);
+        *response.status_mut() = status;
+        response
     }
 
     /// The sites listened on and not yet served, by the number the program
@@ -326,7 +441,7 @@
     }
 
     /// Serves the site kept under `id`; a site is served once.
-    pub fn serve_kept(id: i64, net: (bool, bool)) -> Result<Service, String> {
+    pub fn serve_kept(id: i64, net: (bool, bool), signals: Signals) -> Result<Service, String> {
         let site = SITES.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).remove(&id);
-        site.map(|site| serve(site, net)).ok_or_else(|| "wasmhost.serve: this site is served already".to_string())
+        site.map(|site| serve(site, net, signals)).ok_or_else(|| "wasmhost.serve: this site is served already".to_string())
     }

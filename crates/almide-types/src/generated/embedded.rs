@@ -47824,8 +47824,8 @@ effect fn invoke_with(g: Guest, call: GuestCall, policy: GuestPolicy) -> Result[
 }
 
 
-/// Where a component is served: port (0 for one the system picks), host (an IP address), and whether a client may send more than one request on a connection.
-type GuestService = { port: Int, host: String = "127.0.0.1", keep_alive: Bool = false }
+/// Where a component is served: port (0 for one the system picks), host (an IP address), whether a client may send more than one request on a connection, and how many requests are in flight at once (0: 1000, the places there are for instances); one more waits for a place, and past timeout_ms is answered 503.
+type GuestService = { port: Int, host: String = "127.0.0.1", keep_alive: Bool = false, max_in_flight: Int = 0 }
 
 /// A component bound to its address by `listen`, not yet served; port is the one it is bound to.
 type GuestSite = { id: Int, port: Int }
@@ -47841,6 +47841,7 @@ effect fn listen(wasm: Bytes, c: GuestCommand, at: GuestService) -> Result[Guest
     at.host,
     at.port,
     at.keep_alive,
+    at.max_in_flight,
     wasm,
     c.args,
     c.env |> list.map((pair) => pair.0),
@@ -47863,7 +47864,7 @@ effect fn listen(wasm: Bytes, c: GuestCommand, at: GuestService) -> Result[Guest
 /// The network `policy` decides, for `serve`.
 fn answers(policy: GuestPolicy) -> GuestAnswers = (question) => __answer_to(policy, question)
 
-/// Serves `site` until a stop signal (SIGTERM, SIGINT), then answers the requests in flight and returns. No request or response becomes a value of this program. What a guest asks of its network is asked of `answers`: natively on several threads, each evaluating the argument again for itself as `http.serve` does with its handler, so it reads top-level items only.
+/// Serves `site` until a stop signal (SIGTERM, SIGINT), then answers the requests in flight and returns; a second signal, then or later, ends the program, as for `http.serve`. No request or response becomes a value of this program. What a guest asks of its network is asked of `answers`: natively on several threads, each evaluating the argument again for itself as `http.serve` does with its handler, so it reads top-level items only.
 @ordered
 @concurrent(answers)
 @instance_closed(answers)
@@ -48082,7 +48083,7 @@ local effect fn __os_invoke_with(at: String, stdin: Bytes, env_names: List[Strin
 @ordered
 @intrinsic("almide_rt_wasmhost___os_listen")
 @category("Wasm", "Net.listen")
-local effect fn __os_listen(host: String, port: Int, keep_alive: Bool, wasm: Bytes, args: List[String], env_names: List[String], env_values: List[String], capture: Int, dir_hosts: List[String], dir_guests: List[String], dir_readonly: List[Bool], memory_bytes: Int, fuel: Int, timeout_ms: Int, compiled_dir: String, compiled_readonly: Bool) -> Result[Bytes, String] = _
+local effect fn __os_listen(host: String, port: Int, keep_alive: Bool, max_in_flight: Int, wasm: Bytes, args: List[String], env_names: List[String], env_values: List[String], capture: Int, dir_hosts: List[String], dir_guests: List[String], dir_readonly: List[Bool], memory_bytes: Int, fuel: Int, timeout_ms: Int, compiled_dir: String, compiled_readonly: Bool) -> Result[Bytes, String] = _
 
 @ordered
 @intrinsic("almide_rt_wasmhost___serve")
@@ -48132,8 +48133,8 @@ local effect fn __wasmhost_next(handle: Bytes) -> Result[Bytes, String] = _
 local effect fn __wasmhost_answer(frame: Bytes) -> Result[Bytes, String] = _
 
 @implements("wasmhost.__os_listen")
-effect fn __wasmhost_listen_impl(host: String, port: Int, keep_alive: Bool, wasm: Bytes, args: List[String], env_names: List[String], env_values: List[String], capture: Int, dir_hosts: List[String], dir_guests: List[String], dir_readonly: List[Bool], memory_bytes: Int, fuel: Int, timeout_ms: Int, compiled_dir: String, compiled_readonly: Bool) -> Result[Bytes, String] = {
-  let address = __wasmhost_serve_text(host) + __wasmhost_serve_int(port) + __wasmhost_serve_flag(keep_alive)
+effect fn __wasmhost_listen_impl(host: String, port: Int, keep_alive: Bool, max_in_flight: Int, wasm: Bytes, args: List[String], env_names: List[String], env_values: List[String], capture: Int, dir_hosts: List[String], dir_guests: List[String], dir_readonly: List[Bool], memory_bytes: Int, fuel: Int, timeout_ms: Int, compiled_dir: String, compiled_readonly: Bool) -> Result[Bytes, String] = {
+  let address = __wasmhost_serve_text(host) + __wasmhost_serve_int(port) + __wasmhost_serve_flag(keep_alive) + __wasmhost_serve_int(max_in_flight)
   let settings = __wasmhost_serve_cell(wasm) + __wasmhost_serve_cell(bytes.new()) + __wasmhost_serve_flag(false) + __wasmhost_serve_flag(false) + __wasmhost_serve_int(capture) + __wasmhost_serve_int(memory_bytes) + __wasmhost_serve_int(fuel) + __wasmhost_serve_int(timeout_ms) + __wasmhost_serve_text(compiled_dir) + __wasmhost_serve_flag(compiled_readonly)
   let given = list.fold(args, __wasmhost_serve_int(list.len(args)), (acc, arg) => acc + __wasmhost_serve_text(arg))
   let env = list.fold(
