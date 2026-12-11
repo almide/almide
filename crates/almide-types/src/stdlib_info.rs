@@ -848,6 +848,8 @@ mod ordered_tests {
         assert!(super::is_ordered_stdlib_fn("wasmhost", "prepare"));
         assert!(super::is_ordered_stdlib_fn("wasmhost", "invoke"));
         assert!(super::is_ordered_stdlib_fn("wasmhost", "invoke_with"));
+        assert!(super::is_ordered_stdlib_fn("wasmhost", "listen"));
+        assert!(super::is_ordered_stdlib_fn("wasmhost", "serve"));
         assert!(super::is_ordered_runtime_symbol("almide_rt_wasmhost___os_run"));
         assert!(super::is_ordered_runtime_symbol("almide_rt_wasmhost___os_run_with"));
         // A child started with bytes on its stdin, a detached child that
@@ -858,7 +860,7 @@ mod ordered_tests {
         assert!(super::is_ordered_runtime_symbol("almide_rt_process___os_output_bytes"));
         assert!(super::is_ordered_runtime_symbol("almide_rt_process___os_spawn_detached"));
         assert!(super::is_ordered_stdlib_fn("fs", "append_text_synced"));
-        assert_eq!(t.len(), 66, "{t:?}");
+        assert_eq!(t.len(), 70, "{t:?}");
     }
 
     #[test]

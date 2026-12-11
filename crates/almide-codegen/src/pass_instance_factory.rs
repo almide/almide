@@ -332,8 +332,8 @@ mod tests {
         }
         assert_eq!(declared, declared_slots().len());
         assert!(declared >= 2, "http.serve and http.__serve_with declare the slot");
-        let runtime = crate::generated::rust_runtime::RUST_RUNTIME_MODULES.iter().find(|(name, _)| *name == "http").map(|(_, src)| *src).unwrap_or_default();
         for slot in declared_slots() {
+            let runtime = crate::generated::rust_runtime::RUST_RUNTIME_MODULES.iter().find(|(name, _)| *name == slot.module).map(|(_, src)| *src).unwrap_or_default();
             for hook in ["here", "offered", "selected", "factory_mark", "factory_scope"] {
                 let name = format!("fn {}_{hook}(", slot.stem);
                 assert!(runtime.contains(&name), "{}.{}: the runtime defines no `{name}`", slot.module, slot.func);
