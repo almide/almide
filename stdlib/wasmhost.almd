@@ -7,9 +7,9 @@
 // wasmtime-wasi-http is taken without `default-send-request`: a guest's
 // request leaves only as the program's policy says, to the addresses it
 // gives. sha2 finds a guest compiled before, and rustix says whose the file it
-// was kept in must be. A program that uses `linux` too takes rustix as linux
-// names it, with these features and more. libcrux-ml-kem is the ML-KEM-768 of
-// the outgoing TLS offer, which is http's (http_kx_core.rs).
+// was kept in must be; it is named as `linux` names it, so a program of both
+// has one rustix. libcrux-ml-kem is the ML-KEM-768 of the outgoing TLS offer,
+// which is http's (http_kx_core.rs).
 // @crate wasmtime = { version = "51.0.1", default-features = false, features = ["anyhow", "async", "backtrace", "gc", "gc-copying", "gc-drc", "gc-null", "parallel-compilation", "cranelift", "pooling-allocator", "demangle", "addr2line", "runtime", "component-model", "component-model-async", "threads", "std"] }
 // @crate wasmtime-wasi = { version = "51.0.1", default-features = false, features = ["p1", "p2", "p3"] }
 // @crate wasmtime-wasi-http = { version = "51.0.1", default-features = false, features = ["p2", "p3", "component-model-async"] }
@@ -21,7 +21,7 @@
 // @crate rustls = { version = "0.23.43", default-features = false, features = ["ring", "logging", "std", "tls12"] }
 // @crate webpki-roots = "0.26"
 // @crate sha2 = "0.10"
-// @crate rustix = { version = "1", features = ["process"] }
+// @crate rustix = { version = "1.1", features = ["event", "fs", "mount", "net", "process", "system", "time"] }
 // @crate libcrux-ml-kem = { version = "0.0.12", default-features = false, features = ["mlkem768"] }
 // Running a WebAssembly guest (ADR-0043); the types are plain data.
 //
