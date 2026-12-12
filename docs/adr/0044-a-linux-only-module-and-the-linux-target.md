@@ -1,6 +1,6 @@
 # ADR-0044: What only the Linux kernel has is a module named for it, declared on a target named for it
 
-- **Status**: Proposed
+- **Status**: Proposed; the module `linux` is superseded by [ADR-0046](./0046-the-safety-level-does-not-depend-on-who-wrote-the-code.md) (the target word `linux` and the capability `System` stay)
 - **Date**: 2026-12-10
 - **Removed**: the module `linux` this ADR describes was removed from the standard library on 2026-12-12 and returns as a package; the target word `linux` of `@targets` and the capability `System` stay. The state before the removal is on the branch `archive/wasmhost-in-stdlib`.
 - **Scope**: the target word `linux` of `@targets(...)`; the standard library module `linux` (being a system's first process, mounts, network interfaces, power); the capability `System`. Not in scope: other operating systems' own modules, and choosing code by platform inside one program.
