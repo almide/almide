@@ -12,7 +12,7 @@ pub(crate) fn almide_contained_unwind(text: impl FnOnce() -> String) { if ALMIDE
 pub(crate) static ALMIDE_HOST_WORKER: std::sync::OnceLock<(fn() -> std::thread::Builder, fn())> = std::sync::OnceLock::new();
 pub(crate) fn almide_host_worker_thread() -> std::thread::Builder { match ALMIDE_HOST_WORKER.get() { Some((builder, _)) => builder(), None => std::thread::Builder::new() } }
 pub(crate) fn almide_host_worker_enter() { if let Some((_, enter)) = ALMIDE_HOST_WORKER.get() { enter() } }
-// When the process last had computing work waiting for a core, as a runtime module that runs such work says (`wasmhost`, guests on every core): `http.serve` then keeps fewer workers (http.rs). The prelude names no module.
+// When the process last had computing work waiting for a core, as a runtime module that runs such work says: `http.serve` then keeps fewer workers (http.rs). No runtime module says so today. The prelude names no module.
 pub(crate) static ALMIDE_CORES_TAKEN: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None); // the emitted program's clock, never the compiler's: sanctioned
 pub(crate) fn almide_cores_taken() { *ALMIDE_CORES_TAKEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(std::time::Instant::now()) } // the emitted program's clock, never the compiler's: sanctioned
 pub(crate) fn almide_cores_taken_lately() -> bool { ALMIDE_CORES_TAKEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(50)) } // the emitted program's clock, never the compiler's: sanctioned

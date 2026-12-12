@@ -57,6 +57,7 @@ ADR 本文は決定時点の証拠・却下理由・改訂履歴です。`Accept
 | 0025・0026 | 0025 §2.4 の `process` / `Env` 分類は 0026 D2 の後日の実装注記と [effect category 定義](../../crates/almide-ir/src/effect.rs) を参照。0026 の冒頭の「fixpoint 以外未実装」は後日の追記より前の状態です。 |
 | 0026 の外部関数境界への参照 | 最終追記の「ADR-0027 §5」は参照先未解決です。[0027](./0027-effect-functions-are-inspected-in-a-fixed-host-world.md) は検査ハーネスの決定であり、外部関数境界の根拠には使えません。代わりの規範をこの索引で推定しません。 |
 | 0029 | Status と Open の 2026-10-18 の裁定を参照。冒頭に残る「questions … still need a ruling」は裁定前の説明です。却下された test-level 属性案は、別の現行 ADR ではなく本文の却下案として残っています。 |
+| 0043・0044 | 両 ADR が述べるモジュール `wasmhost` と `linux`（`http.start_to`、`fs.preopen_read` / `fs.preopen_write` を含む）は 2026-12-12 に標準ライブラリから外され、パッケージとして戻ります。外す前の状態はブランチ `archive/wasmhost-in-stdlib` にあります。`@targets` の `linux` と capability `System` は残ります。 |
 
 番号 0013 は異なる 2 記録に使われています。既存リンクを保つためリネームせず、下の索引ではタイトルで区別します。
 

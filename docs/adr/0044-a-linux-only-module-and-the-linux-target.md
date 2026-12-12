@@ -2,6 +2,7 @@
 
 - **Status**: Proposed
 - **Date**: 2026-12-10
+- **Removed**: the module `linux` this ADR describes was removed from the standard library on 2026-12-12 and returns as a package; the target word `linux` of `@targets` and the capability `System` stay. The state before the removal is on the branch `archive/wasmhost-in-stdlib`.
 - **Scope**: the target word `linux` of `@targets(...)`; the standard library module `linux` (being a system's first process, mounts, network interfaces, power); the capability `System`. Not in scope: other operating systems' own modules, and choosing code by platform inside one program.
 - **Related**: #5140, #5141; #5149 (declared target availability); #5148 (a module registers itself); #5128 (`process.spawn_detached`); ADR-0026 (effect categories); ADR-0043 (hosting wasm)
 

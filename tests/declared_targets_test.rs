@@ -139,11 +139,11 @@ fn a_test_declared_off_this_host_is_a_declared_skip() {
 #[test]
 fn an_entry_file_per_system_shares_one_manifest() {
     let root = project("entries", "linux");
-    write(root.join("almide.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\", \"System\"]\n");
+    write(root.join("almide.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\", \"Time\"]\n");
     write(root.join("src/main.almd"), "fn main() -> Unit = println(\"any system\")\n");
     write(
         root.join("src/main_linux.almd"),
-        "import linux\n\neffect fn main() -> Unit = {\n  println(\"${linux.interface_up(\"almide-none0\")? == none}\")\n}\n",
+        "import limited\nimport datetime\n\neffect fn main() -> Unit = {\n  let _ = datetime.now()\n  println(int.to_string(limited.f(21)))\n}\n",
     );
     let o = almide(&root, false, &["check", "src/main.almd", "--target", "native"]);
     assert!(o.status.success(), "{}", text(&o));

@@ -2,7 +2,7 @@
 //! selected from the module's emitted op set.
 
 use crate::fs_service;
-use crate::proc_service::{wants_proc, wants_wasmhost};
+use crate::proc_service::wants_proc;
 
 /// The optional p1 services (#1841), selected from the module's emitted
 /// op set — one flag per service, each with its own imports and shim.
@@ -24,9 +24,6 @@ pub struct P1Services {
     /// any process op (80..=90 and 146..=151, #2589 / #4308): the `almide:process/spawn` import,
     /// its forwarder and the `cabi_realloc` export (`proc_service.rs`).
     pub proc: bool,
-    /// a `wasmhost` op (158, ADR-0043): the `almide:wasmhost/run` import,
-    /// its forwarder and the `cabi_realloc` export (`proc_service.rs`).
-    pub wasmhost: bool,
 }
 
 impl P1Services {
@@ -39,20 +36,19 @@ impl P1Services {
             env_vars: host_ops.contains(&77),
             fs: host_ops.iter().any(|op| fs_service::serves(*op)),
             proc: wants_proc(host_ops),
-            wasmhost: wants_wasmhost(host_ops),
         }
     }
 
     /// Whether a service can stage a result outside the park (#2120), so the
     /// module carries `g_ppos`, the pointer `host_read` copies from.
     pub fn stages_outside_park(self) -> bool {
-        self.env_get || self.args || self.env_vars || self.fs || self.proc || self.wasmhost
+        self.env_get || self.args || self.env_vars || self.fs || self.proc
     }
 
-    /// Whether `cabi_realloc` ships: the private imports place their answers
+    /// Whether `cabi_realloc` ships: the private import places its answers
     /// through it.
     pub fn realloc(self) -> bool {
-        self.proc || self.wasmhost
+        self.proc
     }
 
     /// Whether the environ pair ships: `env.get` scans it, `env.vars`
@@ -64,6 +60,6 @@ impl P1Services {
     /// The WASI imports this selection adds past the base five (the fs
     /// service's own count on top, which depends on the ops it reaches).
     pub fn extra_imports(self) -> u32 {
-        2 * u32::from(self.environ()) + 2 * u32::from(self.args) + u32::from(self.proc) + u32::from(self.wasmhost)
+        2 * u32::from(self.environ()) + 2 * u32::from(self.args) + u32::from(self.proc)
     }
 }
