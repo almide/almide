@@ -1,6 +1,6 @@
 # ADR-0047: A direct dependency is checked against a ledger bundled with the compiler
 
-- **Status**: Proposed, 2026-12-12. The owner ruled decisions C and H of the charter on 2026-12-12, and D4 and D5 as proposed (○ ○) the same day.
+- **Status**: Accepted, 2026-12-12. Implemented in #5278. The owner ruled decisions C and H of the charter on 2026-12-12, and D4 and D5 as proposed (○ ○) the same day.
 - **Date**: 2026-12-12
 - **Scope**: the first fetch of a direct git dependency, and what the build says about the direct dependencies nothing checked. Also rows 4 and 12 of the charter, which close in the same work. Not in scope: an online ledger (decisions D, N), version numbers against interface diffs (row 7), withdrawals (row 8).
 - **Related**: ADR-0035 (D4, the lock's `sum`; "What stays trusted", the host on the first fetch); ADR-0045 (the chain: a package required through another one is checked against the requiring package's lock); the [dependency trust charter](../roadmap/active/dependencies-checked-not-trusted.md), rows 4, 5 and 12, decisions C and H; `src/trust.rs` (`[trust] owners`, #4093).
@@ -78,6 +78,8 @@ The functions that read bytes another party wrote, the lock reader (the root's a
 | D4, D5 | a direct dependency outside the ledger: the lock-writing command names it with the count, the next one says nothing, `almide deps` lists it, `--profile critical` refuses it; one from an owner the root does not trust is refused before any fetch | dropping the critical check lets it through |
 | D6 | root → A → B: one file of B's cache entry is changed; the next command does not use it, and in cache-only mode fails naming B | skipping the re-hash uses the changed file |
 | D7 | generated and mutated input to every reader above | raising one budget fails the gate |
+
+On probe #5284 (the four patches applied on top of #5278), exactly the tests they name failed, with `a_package_no_published_lock_records_is_let_through_and_marked` (the critical half) and the check that every control applies; the same tests passed on #5278.
 
 The negative controls are patches in `proofs/ledger-controls/`, each naming the test it turns red; `tests/ledger_test.rs` keeps every one applicable to the tree. They are not rows of `proofs/decision-sites.toml`: like ADR-0045's checks, these sites emit no diagnostic code the decision-site detector finds.
 
