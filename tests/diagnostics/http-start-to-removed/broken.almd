@@ -1,0 +1,9 @@
+import http
+
+effect fn main() -> Unit = {
+  let req = http.new_request("GET", "http://127.0.0.1/", "", [])
+  let limits = http.HttpLimits { total_ms: 5000, idle_ms: 5000 }
+  let call = http.start_to(req, limits)!
+  let resp = http.wait(call)!
+  println(int.to_string(http.status(resp)))
+}

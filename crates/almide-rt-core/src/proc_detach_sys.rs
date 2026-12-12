@@ -48,14 +48,24 @@ mod almide_proc_detach_sys {
     }
 
     /// The detach step: a shell in its own new session (POSIX_SPAWN_SETSID,
-    /// so no controlling terminal) that sends its stdin, stdout and stderr to
-    /// /dev/null and the log, enters `dir`, starts the program in the
+    /// so no controlling terminal) started with its stdout and stderr on the
+    /// log its caller opened (never its path, which could be another file by
+    /// then), that takes its stdin from /dev/null, enters `dir`, starts the
+    /// program in the
     /// background (in that session, not its leader, so it can never take a
     /// terminal), writes its pid to fd 3 and ends at once. This process reaps
     /// the step; init reaps the program when it ends. No fork of this
     /// process, no thread, no zombie.
-    const STEP: &str = "log=$1; dir=$2; shift 2; exec </dev/null >>\"$log\" 2>&1 || exit 125; \
-        if [ -n \"$dir\" ]; then cd \"$dir\" || exit 126; fi; \"$@\" 3>&- & echo $! >&3";
+    ///
+    /// `dir` enters as chdir(2) would take it: [`step_dir`] spells a relative
+    /// one so that `cd` reads neither an option nor `-` (the directory before)
+    /// nor looks it up along `CDPATH`, and `-P` leaves its `..` to the system.
+    const STEP: &str = "dir=$1; shift; exec </dev/null || exit 125; \
+        if [ -n \"$dir\" ]; then cd -P \"$dir\" || exit 126; fi; \"$@\" 3>&- & echo $! >&3";
+
+    fn step_dir(dir: &str) -> String {
+        if dir.is_empty() || dir.starts_with('/') { dir.to_string() } else { format!("./{dir}") }
+    }
 
     fn cstr(s: &std::ffi::OsStr) -> std::io::Result<std::ffi::CString> {
         std::ffi::CString::new(std::os::unix::ffi::OsStrExt::as_bytes(s)).map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))
@@ -65,14 +75,13 @@ mod almide_proc_detach_sys {
         if rc == 0 { Ok(()) } else { Err(std::io::Error::from_raw_os_error(rc)) }
     }
 
-    /// Starts `program` with `args` fully detached, its output appended to
-    /// `log`, in `dir` when it is not empty. `program` is a path the caller
+    /// Starts `program` with `args` fully detached, its output going to
+    /// `log` (open for append), in `dir` when it is not empty. `program` is a path the caller
     /// has resolved and checked. Answers the program's pid.
-    pub fn spawn_detached(program: &std::ffi::OsStr, args: &[&std::ffi::OsStr], log: &str, dir: &str) -> std::io::Result<i32> {
+    pub fn spawn_detached(program: &std::ffi::OsStr, args: &[&std::ffi::OsStr], log: &std::fs::File, dir: &str) -> std::io::Result<i32> {
         let mut words: Vec<std::ffi::CString> = vec![cstr("/bin/sh".as_ref())?, cstr("-c".as_ref())?, cstr(STEP.as_ref())?];
         words.push(cstr("almide-detach".as_ref())?);
-        words.push(cstr(log.as_ref())?);
-        words.push(cstr(dir.as_ref())?);
+        words.push(cstr(step_dir(dir).as_ref())?);
         words.push(cstr(program)?);
         for a in args {
             words.push(cstr(a)?);
@@ -91,6 +100,7 @@ mod almide_proc_detach_sys {
         envp.push(std::ptr::null_mut());
         let (mut reader, writer) = std::io::pipe()?;
         let wfd = std::os::fd::AsRawFd::as_raw_fd(&writer);
+        let lfd = std::os::fd::AsRawFd::as_raw_fd(log);
         let mut attr = Opaque([0; 512]);
         let mut fa = Opaque([0; 512]);
         // SAFETY: attr is a live, aligned buffer larger than posix_spawnattr_t.
@@ -99,8 +109,13 @@ mod almide_proc_detach_sys {
         let flagged = check(unsafe { posix_spawnattr_setflags(&mut attr, POSIX_SPAWN_SETSID) });
         // SAFETY: fa is a live, aligned buffer larger than posix_spawn_file_actions_t.
         let made = flagged.and_then(|_| check(unsafe { posix_spawn_file_actions_init(&mut fa) }));
-        // SAFETY: fa was initialized; wfd is the pipe's write end, open until spawn returns.
-        let duped = made.as_ref().map_err(|e| std::io::Error::from(e.kind())).and_then(|_| check(unsafe { posix_spawn_file_actions_adddup2(&mut fa, wfd, 3) }));
+        // The log first: its descriptor may be 3, which the pipe then takes.
+        let duped = made.as_ref().map_err(|e| std::io::Error::from(e.kind())).and_then(|_| {
+            [(lfd, 1), (lfd, 2), (wfd, 3)].into_iter().try_for_each(|(fd, to)| {
+                // SAFETY: fa was initialized; fd is the log or the pipe's write end, both open until spawn returns.
+                check(unsafe { posix_spawn_file_actions_adddup2(&mut fa, fd, to) })
+            })
+        });
         let mut pid = 0i32;
         // SAFETY: every pointer is live for the call: the path and argv / envp
         // (null-terminated arrays of NUL-terminated strings owned above), and

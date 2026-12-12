@@ -191,6 +191,24 @@ pub fn almide_proc_output_bytes(
     }
 }
 
+/// How `process.spawn_detached` opens its log: the opener a consumer that
+/// bounds the file system installs (`[permissions] fs`, C-393), which opens it
+/// beneath the granted root's held descriptor, or the plain open. A refused
+/// log's error holds the scope's marker, and the consumer names the path.
+static ALMIDE_PROC_LOG_OPENER: std::sync::OnceLock<fn(&str) -> std::io::Result<std::fs::File>> = std::sync::OnceLock::new();
+
+/// Install the log opener (once per process).
+pub fn almide_proc_log_opener(open: fn(&str) -> std::io::Result<std::fs::File>) {
+    let _ = ALMIDE_PROC_LOG_OPENER.set(open);
+}
+
+fn almide_proc_open_log(log: &str) -> std::io::Result<std::fs::File> {
+    match ALMIDE_PROC_LOG_OPENER.get() {
+        Some(open) => open(log),
+        None => std::fs::OpenOptions::new().create(true).append(true).open(log),
+    }
+}
+
 /// `process.spawn_detached`: a child in a session of its own (no
 /// controlling terminal), not ours (init reaps it), its stdin empty and its
 /// stdout and stderr appended to `log` (proc_detach_sys.rs). The program is
@@ -214,11 +232,11 @@ pub fn almide_proc_spawn_detached(
         return Err(format!("{call}({operand}): a detached child has no deadline, so c.timeout_ms must be 0"));
     }
     let logged = || format!("{operand}, {}", almide_proc_q(log));
-    // Opened here so a log the program could not write is this call's err.
-    let file = std::fs::OpenOptions::new().create(true).append(true).open(log).map_err(|e| almide_proc_call_err(call, &logged(), e))?;
+    // Opened once, here: a log the program could not write is this call's
+    // err, and the child writes to this file whatever the path names later.
+    let file = almide_proc_open_log(log).map_err(|e| almide_proc_call_err(call, &logged(), e))?;
     #[cfg(unix)]
     {
-        drop(file);
         let program = almide_rt_launch_program(cmd);
         let runnable = std::path::Path::new(&program).is_absolute() || program.to_string_lossy().contains('/');
         let found = runnable
@@ -229,7 +247,7 @@ pub fn almide_proc_spawn_detached(
             return Err(almide_proc_call_err(call, &operand, std::io::Error::from_raw_os_error(2)));
         }
         let args: Vec<&std::ffi::OsStr> = args.iter().map(|a| std::ffi::OsStr::new(a.as_ref())).collect();
-        almide_proc_detach_sys::spawn_detached(&program, &args, log, dir).map(i64::from).map_err(|e| almide_proc_call_err(call, &operand, e))
+        almide_proc_detach_sys::spawn_detached(&program, &args, &file, dir).map(i64::from).map_err(|e| almide_proc_call_err(call, &operand, e))
     }
     #[cfg(not(unix))]
     {

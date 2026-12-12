@@ -1,0 +1,2 @@
+expects_error = "module 'linux' not found"
+hint_substring = "Create linux.almd"

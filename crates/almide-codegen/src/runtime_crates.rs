@@ -37,15 +37,9 @@ pub fn runtime_crate_deps(rs_code: &str) -> Vec<(&'static str, &'static str)> {
     let mut out: Vec<(&'static str, &'static str)> = Vec::new();
     for (module, crates) in RUNTIME_MODULE_CRATES {
         let prefix = format!("almide_rt_{module}_");
-        // A crate two modules name is the first one's by path: `rustls::` is
-        // http's, though wasmhost's forwarding is written with it too.
         let external_path = crates.iter().any(|(name, _)| {
-            let shared = RUNTIME_MODULE_CRATES
-                .iter()
-                .take_while(|(m, _)| m != module)
-                .any(|(_, cs)| cs.iter().any(|(n, _)| n == name));
             let ident = name.replace('-', "_");
-            !shared && paths.contains(ident.as_str())
+            paths.contains(ident.as_str())
         });
         if !reserved.iter().any(|id| id.starts_with(&prefix)) && !external_path {
             continue;

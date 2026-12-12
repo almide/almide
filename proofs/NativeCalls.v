@@ -249,7 +249,6 @@ Definition native_row_host_calls : list string :=
    "almide_http_get_response";
    "almide_http_request_response";
    "almide_rt_http___call_start";
-   "almide_rt_http___start_call_to";
    "almide_http_call_poll";
    "almide_http_call_read_new";
    "almide_http_call_wait";
@@ -270,14 +269,6 @@ Definition native_row_host_calls : list string :=
    "almide_rt_kv___begin";
    "almide_rt_kv___commit";
    "almide_rt_kv___scope";
-   "almide_rt_linux_start_workload";
-   "almide_rt_linux___os_wait_workload";
-   "almide_rt_linux_power_off";
-   "almide_rt_linux_since_boot_ns";
-   "almide_rt_linux___os_mount";
-   "almide_rt_linux_interface_up";
-   "almide_rt_linux___os_add_address";
-   "almide_rt_linux___os_set_default_route";
    "almide_rt_net___os_tcp_connect";
    "almide_rt_net___os_tcp_read";
    "almide_rt_net___os_tcp_write";
@@ -315,14 +306,7 @@ Definition native_row_host_calls : list string :=
    "almide_rt_random_bytes";
    "almide_rt_test_abort_site_run";
    "almide_rt_test_abort_site_selected";
-   "almide_rt_uuid___v7_stamp";
-   "almide_rt_wasmhost___os_run";
-   "almide_rt_wasmhost___os_run_with";
-   "almide_rt_wasmhost___os_prepare";
-   "almide_rt_wasmhost___os_invoke";
-   "almide_rt_wasmhost___os_invoke_with";
-   "almide_rt_wasmhost___os_listen";
-   "almide_rt_wasmhost___serve"].
+   "almide_rt_uuid___v7_stamp"].
 
 (* Every named host call, by witness id: the fs set, then the unix set
    (`host_ops::NATIVE_HOST_CLASSES`), then the row calls. *)
@@ -569,16 +553,16 @@ id" = true.
 Proof. reflexivity. Qed.
 
 (* The row calls' ids follow the unix set's: 52 (`almide_rt_datetime_now`)
-   through 139 (`almide_rt_wasmhost___serve`) — ACCEPTED. *)
+   through 123 (`almide_rt_uuid___v7_stamp`) — ACCEPTED. *)
 Example nc_host_row_calls_accept :
-  check_native_calls_cert "||| 52 78 139
+  check_native_calls_cert "||| 52 78 123
 id" = true.
 Proof. reflexivity. Qed.
 
 (* A host call to a runtime function OUTSIDE the named sets (the out-of-range
-   id the producer writes for it: the sets' total length, 140) — REJECTED. *)
+   id the producer writes for it: the sets' total length, 124) — REJECTED. *)
 Example nc_host_outside_set_rejects :
-  check_native_calls_cert "||| 140
+  check_native_calls_cert "||| 124
 id" = false.
 Proof. reflexivity. Qed.
 

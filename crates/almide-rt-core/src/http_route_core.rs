@@ -602,35 +602,6 @@ fn http_dial(
     Err(last.map(HttpDialError::Connect).unwrap_or(HttpDialError::Resolve))
 }
 
-/// The dial to addresses the caller already holds (#5134, `http.start_to`):
-/// each `ip:port` in order, never a name lookup and never a proxy, so the
-/// connection reaches only an address the caller checked; the URL's host
-/// stays the TLS server name and the `Host` field. An address
-/// `[permissions.except] net` names is refused before any dial.
-fn http_dial_to(
-    addresses: &[std::net::IpAddr],
-    port: u16,
-    except: &[String],
-    timeout: &dyn Fn() -> Option<std::time::Duration>,
-) -> Result<std::net::TcpStream, HttpDialError> {
-    let addrs: std::vec::Vec<std::net::SocketAddr> = addresses.iter().map(|ip| std::net::SocketAddr::new(*ip, port)).collect();
-    if let Some((ip, entry)) = addrs.iter().find_map(|a| http_dial_excepted(a, except).map(|entry| (a.ip(), entry))) {
-        return Err(HttpDialError::Excepted(format!("`{ip}` is given to connect to, and `{entry}` is excepted by [permissions.except] net")));
-    }
-    let mut last: Option<std::io::Error> = None;
-    for addr in addrs {
-        let dialed = match timeout() {
-            Some(t) => std::net::TcpStream::connect_timeout(&addr, t),
-            None => std::net::TcpStream::connect(addr),
-        };
-        match dialed {
-            Ok(s) => return Ok(s),
-            Err(e) => last = Some(e),
-        }
-    }
-    Err(last.map(HttpDialError::Connect).unwrap_or(HttpDialError::Resolve))
-}
-
 /// The dial of every call that takes no limits: the proxy route, a connect
 /// timeout, and the read (and write) timeout `read_default_secs`, both
 /// overridable by ALMIDE_HTTP_TIMEOUT_SECS. A failed dial is `u`'s dns,

@@ -516,7 +516,8 @@ fn render_callback_face(ctx: &RenderContext, f: &IrFunction, public: &str, inner
             continue;
         }
         let host = callback_host_type(ctx, &p.ty);
-        let local = format!("__almide_{name}");
+        // Its own prefix: a param named `r` took the call result's `__almide_r` (#5257).
+        let local = format!("__almide_arg_{name}");
         match (mode, &p.ty) {
             (HostFaceParam::OwnList, _) => {
                 params.push(format!("{name}: {host}"));

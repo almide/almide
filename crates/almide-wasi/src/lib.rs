@@ -75,9 +75,6 @@ pub const P1_SERVED_OPS: &[i32] = &[
     80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90,
     // The `process.start` child (#4308): the same import, cases 11..=16.
     146, 147, 148, 149, 150, 151,
-    // `wasmhost` (ADR-0043): forwarded to the private `almide:wasmhost/run`
-    // import, which a stock runtime refuses at load.
-    158, 159, 160, 161, 166, 167, 168, 169, 170,
     // The rooted fs family by descriptor (#4084): the fs service's segment
     // walk from the root, lookupflags 0 at every step.
     120, 121, 122, 123, 124, 125,
@@ -89,7 +86,7 @@ mod proc_service;
 mod prune;
 mod services;
 pub use services::P1Services;
-pub use proc_service::{is_proc_op, is_wasmhost_op, proc_case, proc_op_of_case, wants_proc, PROC_CHILD_OPS, PROC_OPS};
+pub use proc_service::{is_proc_op, proc_case, proc_op_of_case, wants_proc, PROC_CHILD_OPS, PROC_OPS};
 pub use fs_service::{fs_op_name, FS_SERVICE_OPS};
 /// The last pass every shipped form runs (p1 here, p2/p3 in almide-wasm-run).
 pub use prune::prune;
@@ -461,7 +458,6 @@ pub fn to_wasi_mapped(bytes: &[u8], host_ops: &[i32]) -> anyhow::Result<(Vec<u8>
     let t_fs = type_index(&mut types, &[ValType::I32; 5], &[ValType::I64]);
     let t_read = type_index(&mut types, &[ValType::I32], &[]);
     let t_proc = services.proc.then(|| type_index(&mut types, &[ValType::I32; 6], &[]));
-    let t_wasmhost = services.wasmhost.then(|| type_index(&mut types, &[ValType::I32; 4], &[]));
     let t_realloc = services.realloc().then(|| type_index(&mut types, &[ValType::I32; 4], &[ValType::I32]));
     let fs_types = fs.as_ref().map(|f| f.register_types(&mut types));
 
@@ -502,12 +498,6 @@ pub fn to_wasi_mapped(bytes: &[u8], host_ops: &[i32]) -> anyhow::Result<(Vec<u8>
         next_import += 1;
         next_import - 1
     });
-    // The private guest-running import (ADR-0043): only when a wasmhost op ships.
-    let wasmhost_import = t_wasmhost.map(|t_call| {
-        imports.import("almide:wasmhost/run", "call", EntityType::Function(t_call));
-        next_import += 1;
-        next_import - 1
-    });
     for (module, name, ti) in &foreign_imports {
         imports.import(module, name, EntityType::Function(*ti));
         next_import += 1;
@@ -536,7 +526,6 @@ pub fn to_wasi_mapped(bytes: &[u8], host_ops: &[i32]) -> anyhow::Result<(Vec<u8>
     let f_args = service_slot(services.args);
     let f_env_vars = service_slot(services.env_vars);
     let f_proc = service_slot(services.proc);
-    let f_wasmhost = service_slot(services.wasmhost);
     // `cabi_realloc` (another type, so not a service slot) sits right after.
     let f_realloc = t_realloc.map(|t_realloc| {
         functions.function(t_realloc);
@@ -552,7 +541,6 @@ pub fn to_wasi_mapped(bytes: &[u8], host_ops: &[i32]) -> anyhow::Result<(Vec<u8>
         .into_iter()
         .filter_map(|(c, t)| t.map(|t| (c, t)))
         .chain(f_proc.into_iter().flat_map(|t| PROC_OPS.chain(PROC_CHILD_OPS).filter(|op| host_ops.contains(op)).map(move |op| (op, t))))
-        .chain(f_wasmhost.into_iter().flat_map(|t| almide_wasm::host_ops::WASMHOST.chain(almide_wasm::host_ops::WASMHOST_PREPARED).chain(almide_wasm::host_ops::WASMHOST_SERVED).filter(|op| host_ops.contains(op)).map(move |op| (op, t))))
         .chain(fs.as_ref().zip(f_fs).map(|(f, d)| f.forward(d)).unwrap_or_default())
         .collect();
 
@@ -649,9 +637,6 @@ pub fn to_wasi_mapped(bytes: &[u8], host_ops: &[i32]) -> anyhow::Result<(Vec<u8>
     }
     f_proc.and(proc_import).into_iter().for_each(|i_call| {
         code.function(&proc_service::shim_proc(park, g_plen, g_ppos.expect("the proc service stages"), i_call));
-    });
-    f_wasmhost.and(wasmhost_import).into_iter().for_each(|i_call| {
-        code.function(&proc_service::shim_wasmhost(park, g_plen, g_ppos.expect("the wasmhost service stages"), i_call));
     });
     if f_realloc.is_some() {
         code.function(&proc_service::shim_cabi_realloc(heap_global));

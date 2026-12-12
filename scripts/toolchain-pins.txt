@@ -12,7 +12,7 @@ rustc nightly-2026-08-01 — fuzz-nightly.yml: the dated nightly for per-conditi
 rustc nightly-2025-06-01 — mcdc-probe.yml: the workflow_dispatch default, the last nightly with MC/DC instrumentation
 #
 # wasmtime runs the wasm leg.
-wasmtime-crate 51.0.1 — the embedded engine in crates/almide-wasm-run: `almide run --target wasm`, `almide test` on wasm, the fan workers; and the engine a native program using `wasmhost` links (crates/almide-codegen/src/runtime_crates.rs, held to the same version by its test)
+wasmtime-crate 51.0.1 — the embedded engine in crates/almide-wasm-run: `almide run --target wasm`, `almide test` on wasm, the fan workers
 wasmtime-cli 51.0.1 — the stock runtime every CI job installs to run built .wasm artifacts; REQ-VM-9 (tests/wasm_vm_parity_test.rs) compares almide-wasm-vm against it
 #
 # Steps that name no version run whatever the channel is that day. Each is

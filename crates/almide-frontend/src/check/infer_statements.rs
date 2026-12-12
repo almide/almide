@@ -52,15 +52,27 @@ impl Checker {
         let ety = self.infer_expr(else_);
         // ADR-0021: inside a lambda the else returns into the lambda's channel.
         self.record_lambda_returned_err(&ety, matches!(else_.kind, ast::ExprKind::Ok { .. }), else_.span);
+        self.check_else_fits_return(else_, ety, true);
+    }
+
+    /// The value a failing `guard` / `guard let` returns, against the return
+    /// channel it leaves through: the fn's, or the enclosing lambda's, whose
+    /// type is known only when the lambda closes (#1118, #5223).
+    /// `report_implicit_prop`: the plain guard's explicit-`!` rule (#2182).
+    fn check_else_fits_return(&mut self, else_: &mut ast::Expr, ety: Ty, report_implicit_prop: bool) {
         // #1118: the else type used to be unconstrained, and
         // `guard x > 0 else "nope"` in a `-> Int` fn passed check then died as
         // rustc E0308 behind the codegen wall. Exempt: loop control
-        // (continue/break), a diverging Never else (process.exit), and lambda
-        // bodies (the lambda's own return type is not tracked in current_ret).
+        // (continue/break) and a diverging Never else (process.exit). A lambda
+        // body's else is held to the lambda's own result when it closes.
         // #3115: a block else that ENDS in continue/break leaves the loop the
         // same way the bare jump does; typing it against the fn's return
         // refused `guard c else { log(); continue }` in any non-Unit fn.
-        if ends_in_loop_ctl(else_) || self.env.lambda_depth != 0 {
+        if ends_in_loop_ctl(else_) {
+            return;
+        }
+        if self.env.lambda_depth != 0 {
+            self.record_lambda_else(ety);
             return;
         }
         let Some(ret) = self.env.current_ret.clone() else { return };
@@ -70,7 +82,7 @@ impl Checker {
         }
         // #2182: the else value flows out through the fn's lifted channel
         // exactly like a tail value — the same explicit-`!` rule applies.
-        if self.env.auto_unwrap {
+        if report_implicit_prop && self.env.auto_unwrap {
             if ret.is_result() {
                 self.unqueue_implicit_prop_leaves(else_);
             } else {
@@ -721,6 +733,9 @@ impl Checker {
         self.default_else_slots_to_lifted_channel(else_);
         // ADR-0021: inside a lambda the else returns into the lambda's channel.
         self.record_lambda_returned_err(&ety, matches!(else_.kind, ast::ExprKind::Ok { .. }), else_.span);
+        // #5223: the else leaves the fn as the plain guard's does, so it is
+        // held to the same return type.
+        self.check_else_fits_return(else_, ety, false);
         self.env.define_var(name, bound_ty);
         // #4543: `guard var` — the binding is a `var` for the rest of the block.
         if *mutable {

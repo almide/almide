@@ -57,7 +57,7 @@ fn bind_callback_shape(env: &mut Env, d: &DTy, got: NTy) -> Option<()> {
 }
 
 // A runtime callback is the standard render's closure, which holds a `Bytes`
-// as `AlmideRcCow<AlmideList<u8>>` (the wasmhost answers, #5138); a runtime
+// as `AlmideRcCow<AlmideList<u8>>` (#5138); a runtime
 // fn's own params and results hold it as the list this render does. Set only
 // while `tuple_callback_adapter` spells a callback.
 thread_local! {

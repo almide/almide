@@ -507,7 +507,7 @@ probe = "tests/decision-probes/perm.proc-allowlist-static"
 novel = "tests/decision_batch1a_test.rs::novel_check_judges_a_fresh_module_against_the_entrys_manifest"
 control_patch = "proofs/decision-controls/perm.proc-allowlist-static.patch"
 control_test = "tests/decision_batch1a_test.rs::novel_check_judges_a_fresh_module_against_the_entrys_manifest"
-control_seen = "edd22e2812 2026-11-21 ds-2: base green, patched red (scripts/run-decision-controls.sh)"
+control_seen = "de52e7ae7e 2026-12-12 GCE c4-standard-8: base green, patched red (scripts/run-decision-controls.sh); control patch regenerated for the moved place gate (#5280)"
 
 [[site]]
 id = "perm.proc-signal-kill"
@@ -531,7 +531,7 @@ novel = "tests/decision_batch1a_test.rs::novel_every_declared_signalling_fn_need
 control_test = "tests/decision_batch1a_test.rs::novel_every_declared_signalling_fn_needs_kill_on_the_list"
 control_patch = "proofs/decision-controls/perm.proc-signal-kill.patch"
 probe = "tests/decision-probes/perm.proc-signal-kill"
-control_seen = "88531b1b22 + merge of bugs-final 4f2c1d37be, ds-2 2026-11-20: base green, patched red (scripts/run-decision-controls.sh); control patch regenerated for the merged tree"
+control_seen = "de52e7ae7e 2026-12-12 GCE c4-standard-8: base green, patched red (scripts/run-decision-controls.sh); control patch regenerated for the moved place gate (#5280)"
 stamp = "ceae3afc9d 2026-11-20"
 
 [[site]]
@@ -1733,7 +1733,7 @@ probe = "tests/decision-probes/perm.proc-allowlist-static"
 novel = "tests/decision_batch1a_test.rs::novel_check_judges_a_fresh_module_against_the_entrys_manifest"
 control_patch = "proofs/decision-controls/proc.native-no-runtime-list.patch"
 control_test = "tests/decision_batch1a_test.rs::novel_check_judges_a_fresh_module_against_the_entrys_manifest"
-control_seen = "edd22e2812 2026-11-21 ds-2: the same neuter as perm.proc-allowlist-static, patched red"
+control_seen = "de52e7ae7e 2026-12-12 GCE c4-standard-8: base green, patched red (scripts/run-decision-controls.sh); control patch regenerated for the moved place gate (#5280)"
 
 [[site]]
 id = "proc.command-path-resolution"

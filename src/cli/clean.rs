@@ -13,10 +13,7 @@ pub fn cmd_clean() {
     // stale rustc incremental session that failed one program shape forever)
     // and `almide build --target cdylib`'s. Each is emptied under its own
     // build lock, so a build in flight there finishes before its dir goes.
-    // The dir inside each that programs linking the guest engine build in has
-    // a lock of its own, so it is emptied on its own.
-    let shared = [super::build_dir::shared_run_project_dir(), super::build_dir::cache_base().join("build-cdylib")];
-    for dir in shared.iter().flat_map(|d| [super::build_dir::engine_dir(d), d.clone()]) {
+    for dir in [super::build_dir::shared_run_project_dir(), super::build_dir::cache_base().join("build-cdylib")] {
         if dir.is_dir() && clear_locked_dir(&dir, "build cache") {
             err(&format!("Cleaned {}", dir.display()));
             cleaned = true;

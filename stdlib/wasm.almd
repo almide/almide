@@ -222,14 +222,15 @@ fn __wb_uleb(b: Bytes, p: Int, end: Int) -> Result[(Int, Int), String] = {
 fn __wb_section(b: Bytes, p: Int, end: Int) -> Result[(Int, Int, Int), String] = {
   let id = __wb_at(b, p)
   let (size, body) = __wb_uleb(b, p + 1, end)!
-  if body + size > end then err(__wb_err(p, "section ${int.to_string(id)} runs past the end"))
+  // Subtracted: a size near 2^63 added to a position wraps below `end`.
+  if size > end - body then err(__wb_err(p, "section ${int.to_string(id)} runs past the end"))
   else ok((id, body, body + size))
 }
 
 // A name: a length, then that many bytes of UTF-8.
 fn __wb_name(b: Bytes, p: Int, end: Int) -> Result[(String, Int), String] = {
   let (len, q) = __wb_uleb(b, p, end)!
-  if q + len > end then err(__wb_err(p, "a name runs past the end of its section"))
+  if len > end - q then err(__wb_err(p, "a name runs past the end of its section"))
   else match bytes.to_string(bytes.slice(b, q, q + len)) {
     ok(s) => ok((s, q + len)),
     err(_) => err(__wb_err(p, "a name that is not UTF-8")),
@@ -244,8 +245,14 @@ fn __wb_custom(b: Bytes, p: Int, end: Int) -> Result[WasmSurface, String] = {
   ] })
 }
 
-// The count at the start of a section and the position after it.
-fn __wb_count(b: Bytes, p: Int, end: Int) -> Result[(Int, Int), String] = __wb_uleb(b, p, end)
+// The count at the start of a section and the position after it. Every item
+// takes at least a byte, so a count past the section's end is refused here and
+// not found out by a loop of that many turns.
+fn __wb_count(b: Bytes, p: Int, end: Int) -> Result[(Int, Int), String] = {
+  let (count, q) = __wb_uleb(b, p, end)!
+  if count > end - q then err(__wb_err(p, "a count larger than its section"))
+  else ok((count, q))
+}
 
 // A reference or value type at p: one byte, or 0x63 / 0x64 and a heap type.
 fn __wb_skip_type(b: Bytes, p: Int, end: Int) -> Result[Int, String] = {

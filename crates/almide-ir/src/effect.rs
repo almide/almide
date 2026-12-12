@@ -23,14 +23,14 @@ pub enum Effect {
     /// The key-value stores of `kv` (ADR-0020 §4): state that outlives a
     /// request. A leaf with no parent, so no other grant implies it.
     Kv,
-    /// Running a WebAssembly guest with `wasmhost` (ADR-0043). A leaf with no
-    /// parent, as `Proc` is: a guest reaches what its program opens to it, so
-    /// no other grant implies it.
+    /// Running a WebAssembly guest (ADR-0043). A leaf with no parent, as
+    /// `Proc` is: a guest reaches what its program opens to it, so no other
+    /// grant implies it. No stdlib function reaches it now.
     Wasm,
-    /// Changing the system the program runs on with `linux` (ADR-0044): its
-    /// mounts, its network interfaces, its power, and being the process its
-    /// orphans and signals go to. A leaf with no parent: a mount hides files
-    /// no `FS` place names, so no other grant implies it.
+    /// Changing the system the program runs on (ADR-0044): its mounts, its
+    /// network interfaces, its power, and being the process its orphans and
+    /// signals go to. A leaf with no parent: a mount hides files no `FS` place
+    /// names, so no other grant implies it. No stdlib function reaches it now.
     System,
 }
 
