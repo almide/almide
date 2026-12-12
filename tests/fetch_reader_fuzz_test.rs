@@ -34,7 +34,8 @@ impl Rng {
                 }
                 2 => {
                     let i = self.below(out.len() + 1);
-                    let extra = self.bytes(1 + self.below(8));
+                    let n = 1 + self.below(8);
+                    let extra = self.bytes(n);
                     out.splice(i..i, extra);
                 }
                 3 if !out.is_empty() => {
@@ -177,7 +178,8 @@ fn a_random_pack(rng: &mut Rng) -> Vec<u8> {
             0 if !contents.is_empty() => {
                 let b = rng.below(contents.len());
                 let base = contents[b].clone();
-                let insert = rng.bytes(1 + rng.below(20));
+                let n = 1 + rng.below(20);
+                let insert = rng.bytes(n);
                 let mut delta = Vec::new();
                 varint(base.len(), &mut delta);
                 varint(base.len() + insert.len(), &mut delta);
@@ -195,7 +197,8 @@ fn a_random_pack(rng: &mut Rng) -> Vec<u8> {
                 contents.push(result);
             }
             _ => {
-                let bytes = rng.bytes(rng.below(200));
+                let n = rng.below(200);
+                let bytes = rng.bytes(n);
                 objs.push(Obj::Full(1 + rng.below(4) as u8, bytes.clone()));
                 contents.push(bytes);
             }
