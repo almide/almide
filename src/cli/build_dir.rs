@@ -92,8 +92,7 @@ struct WaitNotice {
 #[cfg(any(unix, windows))]
 impl WaitNotice {
     fn start(lock_path: &std::path::Path) -> Self {
-        use std::io::IsTerminal;
-        if !std::io::stderr().is_terminal() {
+        if !crate::stderr_is_terminal() {
             return WaitNotice { stop: None, thread: None };
         }
         let text = wait_notice_text(lock_path);
