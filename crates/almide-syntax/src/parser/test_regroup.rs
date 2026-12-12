@@ -43,6 +43,31 @@ mod tests {
         }
     }
 
+    #[test]
+    fn every_four_operand_expression_is_named_exactly_when_its_grouping_moved() {
+        const OPS: [&str; 11] = ["or", "and", "==", "<", "??", "|>", "..<", "+", "*", "^", ">>"];
+        let (mut moved, mut alike) = (0, 0);
+        for (p, q, r) in OPS.iter().flat_map(|p| {
+            OPS.iter().flat_map(move |q| OPS.iter().map(move |r| (p, q, r)))
+        }) {
+            let src = format!("fn f() -> Int = a {p} b {q} c {r} d\n");
+            let mut parser = Parser::new(Lexer::tokenize(&src));
+            let Ok(current) = parser.parse() else { continue };
+            let Some((legacy, _)) = parse_legacy(&src) else { continue };
+            if !parser.errors.is_empty() {
+                continue;
+            }
+            let differs = grouping_value(&current) != grouping_value(&legacy);
+            assert_eq!(!current.regrouped.is_empty(), differs, "{src}");
+            if differs {
+                moved += 1;
+            } else {
+                alike += 1;
+            }
+        }
+        assert!(moved > 0 && alike > 0, "moved {moved}, alike {alike}");
+    }
+
     /// Only the innermost moved `??` of a nest is named.
     #[test]
     fn a_nest_names_its_innermost_site() {
