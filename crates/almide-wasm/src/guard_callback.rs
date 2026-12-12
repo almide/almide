@@ -52,8 +52,8 @@ struct Callbacks<'a> {
 impl IrMutVisitor for Callbacks<'_> {
     fn visit_expr_mut(&mut self, e: &mut IrExpr) {
         walk_expr_mut(self, e);
-        let IrExprKind::Call { target: CallTarget::Module { module, .. }, args, .. } = &mut e.kind else { return };
-        if !HOF_MODULES.contains(&module.as_str()) {
+        let IrExprKind::Call { target: CallTarget::Module { module, func, .. }, args, .. } = &mut e.kind else { return };
+        if !HOF_MODULES.contains(&module.as_str()) || takes_a_closure(module.as_str(), func.as_str()) {
             return;
         }
         let mut binds = Vec::new();
@@ -77,6 +77,13 @@ impl IrMutVisitor for Callbacks<'_> {
             *e = IrExpr { ty: call.ty.clone(), span: call.span, def_id: None, kind: IrExprKind::Block { stmts: binds, expr: Some(Box::new(call)) } };
         }
     }
+}
+
+/// The fallible twin of a HOF is an ordinary self-hosted fn (stdlib/list.almd's
+/// `__fallible_fold`): its callback is a closure with a frame, where a guard
+/// already returns right. Only `fs`'s twins are arms.
+fn takes_a_closure(module: &str, func: &str) -> bool {
+    module != "fs" && almide_ir::mono_base_or_self(func).starts_with("__fallible_")
 }
 
 /// Does `e` end in a `break` / `continue`?
