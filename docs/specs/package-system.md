@@ -815,6 +815,30 @@ that tree is held by its own sum.
 A dependency's lock is read only for what a manifest in the walk requires. It
 causes no fetch and grants no trust.
 
+**A direct dependency is checked against the ledger bundled with the compiler**
+(ADR-0047). `src/almide_ledger.txt` holds a row `<repository> <tag> <h1 tree
+hash>` for every tag of a `github.com/almide` package of the name table that
+the compiler can fetch, written by `scripts/gen-almide-ledger.sh` at release.
+
+- **A tag the ledger records** has the ledger's content. What the host serves,
+  the project's lock and every published lock are compared with it on every
+  resolution; a different sum is refused, naming the almide version whose
+  ledger it is. Nothing is locked.
+- **A direct dependency outside the ledger** (a branch, a tag newer than the
+  ledger, a `subdir` package, any other owner) is fetched when `[trust] owners`
+  covers its owner, `github.com/almide` by default, as before. The command that
+  writes its lock entry says once, on stderr, how many direct dependencies are
+  outside the ledger and which; `almide deps` shows `outside the ledger:` under
+  each; `almide check --profile critical` refuses them. A package required
+  through another one is not counted: the chain above checks it.
+- **A cache entry** that no longer hashes to its sum is never used, at any
+  depth: a cache-only command fails naming the dependency, any other one fetches
+  it again.
+
+Test: `tests/ledger_test.rs`, `tests/fetch_reader_fuzz_test.rs` (the lock,
+ledger, pkt-line and pack readers on generated and mutated input, and each
+budget of the pack and pkt-line readers at and just past its limit).
+
 Test: `tests/published_lock_test.rs`, `tests/manifest_duplicate_key_test.rs`, `tests/lock_roundtrip_test.rs`,
 `tests/dep_lock_pairing_test.rs`
 (`a_dependency_raised_by_mvs_is_locked_at_the_version_that_was_built`,
