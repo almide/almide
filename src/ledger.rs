@@ -77,7 +77,7 @@ mod tests {
             format!("a/b v0.2.1 {sum}"),
             format!("sha1 ../x {sum}"),
             format!("sha1 -x {sum}"),
-            format!("sha1 v0.2.1 h1:short"),
+            "sha1 v0.2.1 h1:short".to_string(),
             format!("sha1 v0.2.1 {sum}\nsha1 v0.2.1 {sum}"),
             format!(".. v0.2.1 {sum}"),
         ] {
