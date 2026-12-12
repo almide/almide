@@ -410,6 +410,18 @@ fn http_server_receive(
     visit: &mut HttpServerVisit<'_>,
     limits: &HttpServerLimits,
 ) -> Option<HttpServerReceived> {
+    http_server_receive_after(stream, visit, limits, &mut |visit, stream, reader| visit.wait(stream, reader, limits.keep_alive_ms))
+}
+
+/// [`http_server_receive`], where `came` answers when a kept connection's next
+/// request began, or `None` to close it: the wait on its own thread, or the
+/// kernel's word that it is readable ([`HttpServerDesk::parked`]).
+fn http_server_receive_after(
+    stream: std::net::TcpStream,
+    visit: &mut HttpServerVisit<'_>,
+    limits: &HttpServerLimits,
+    came: &mut dyn FnMut(&mut HttpServerVisit<'_>, &std::sync::Arc<std::net::TcpStream>, &mut HttpServerReader<'_>) -> Option<std::time::Instant>,
+) -> Option<HttpServerReceived> {
     let accepted = visit.accepted.take();
     // Once for the whole connection: how long a kept answer's write may take.
     if accepted.is_some() && limits.keep_alive_ms > 0 {
@@ -420,7 +432,7 @@ fn http_server_receive(
         let mut reader = HttpServerReader::new(&stream, visit.timeout);
         let at = match accepted {
             Some(at) => at,
-            None => visit.wait(&stream, &mut reader, limits.keep_alive_ms)?,
+            None => came(visit, &stream, &mut reader)?,
         };
         let read = http_server_read_request(&mut reader, at, limits);
         visit.timeout = reader.timeout;
@@ -761,6 +773,8 @@ pub struct HttpServerDesk {
     address: Option<std::net::SocketAddr>,
     rest: std::sync::Arc<HttpServerRest>,
     state: std::sync::Mutex<HttpServerDeskState>,
+    /// Where idle connections wait, when this platform has a poller.
+    park: Option<HttpServerPark>,
 }
 
 struct HttpServerDeskState {
@@ -780,7 +794,18 @@ impl HttpServerDesk {
     pub fn new(listener: std::net::TcpListener, limits: HttpServerLimits) -> HttpServerDesk {
         let address = listener.local_addr().ok();
         let state = HttpServerDeskState { listener: Some(std::sync::Arc::new(listener)), accepting: 0, accepted: std::time::Instant::now(), owed: std::vec::Vec::new() };
-        HttpServerDesk { limits, address, rest: std::sync::Arc::new(HttpServerRest::default()), state: std::sync::Mutex::new(state) }
+        HttpServerDesk { limits, address, rest: std::sync::Arc::new(HttpServerRest::default()), state: std::sync::Mutex::new(state), park: None }
+    }
+
+    /// Let idle connections wait in the kernel instead of on a thread each
+    /// (see "Connections parked in the kernel"). Where the platform has no
+    /// poller, or it cannot be had, the desk is as it was.
+    pub fn parked(mut self) -> HttpServerDesk {
+        let listener = self.lock().listener.clone();
+        if let Some(listener) = listener {
+            self.park = HttpServerPark::open(&listener);
+        }
+        self
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HttpServerDeskState> {
@@ -886,6 +911,9 @@ impl HttpServerDesk {
         done: &dyn Fn() -> bool,
         answer: &mut dyn FnMut(HttpServerConn, HttpServerRequest),
     ) {
+        if let Some(park) = &self.park {
+            return self.serve_parked(park, seat, grow, done, answer);
+        }
         while let Some((stream, accepted)) = self.accept(grow) {
             let mut visit = HttpServerVisit::new(accepted, &self.rest);
             let mut next = Some(stream);
@@ -906,7 +934,17 @@ impl HttpServerDesk {
         visit: &mut HttpServerVisit<'_>,
         answer: &mut dyn FnMut(HttpServerConn, HttpServerRequest),
     ) -> Option<std::net::TcpStream> {
-        let HttpServerReceived { stream, req, deadline, keep } = http_server_receive(stream, visit, &self.limits)?;
+        let received = http_server_receive(stream, visit, &self.limits);
+        self.answer_received(seat, received?, answer)
+    }
+
+    /// Hand a request read whole to `answer`; the connection when it is kept.
+    fn answer_received(
+        &self,
+        seat: &HttpServerSeat,
+        HttpServerReceived { stream, req, deadline, keep }: HttpServerReceived,
+        answer: &mut dyn FnMut(HttpServerConn, HttpServerRequest),
+    ) -> Option<std::net::TcpStream> {
         if http_server_stopping() {
             return None;
         }
@@ -926,6 +964,11 @@ impl HttpServerDesk {
             let owed = self.lock().owed.clone();
             let now = std::time::Instant::now();
             let next = owed.iter().filter_map(|o| o.check(now)).min();
+            // A parked connection past its time is woken, and closes.
+            let next = match &self.park {
+                Some(park) => next.into_iter().chain(park.sweep(now)).min(),
+                None => next,
+            };
             let wait = next.map_or(tick, |at| at.saturating_duration_since(now).min(tick));
             if http_server_stopping() {
                 self.rest.close();
@@ -934,8 +977,9 @@ impl HttpServerDesk {
                     st.listener = None;
                     st.accepting
                 };
-                // A blocking accept wakes for a connection only.
-                if let (true, Some(at)) = (accepting > 0, self.address) {
+                // A blocking accept wakes for a connection only; parked
+                // workers look at the signal at least once a tick.
+                if let (true, None, Some(at)) = (accepting > 0, &self.park, self.address) {
                     let ip = match at.ip() {
                         std::net::IpAddr::V4(ip) if ip.is_unspecified() => std::net::Ipv4Addr::LOCALHOST.into(),
                         std::net::IpAddr::V6(ip) if ip.is_unspecified() => std::net::Ipv6Addr::LOCALHOST.into(),
@@ -951,6 +995,378 @@ impl HttpServerDesk {
             // A deadline under the tick that a worker set since the look above
             // is met at the next one: the tick is the 503's slack.
             std::thread::sleep(wait);
+        }
+    }
+}
+
+// ── Connections parked in the kernel (#5139) ──
+//
+// With a thread for each connection, every request on a kept connection is a
+// thread put to sleep and woken: at 32 connections on 4 cores that was one
+// switch a request, where hyper's few threads take several ready connections
+// at a wake (0.34 a request), and hyper answered more requests a second.
+//
+// A parked desk keeps the threads to the cores. A connection waiting for its
+// first or its next request is parked: its socket is armed in the poller
+// (http_poll_sys.rs, one-shot) and no thread holds it. Workers wait in the
+// poller and take what is ready, several at a wake; each connection taken is
+// served as before — its request read under the same clocks, its handler run
+// on the worker, its answer written — and parked again when kept. So the
+// reading, the limits and the answers are the desk's own, unchanged.
+//
+// What a waiting thread did is done this way:
+// - a kept connection waits at most `keep_alive_ms`, and a new one gets its
+//   first byte by the header deadline, or it is closed unanswered: the clock
+//   ([`HttpServerDesk::watch`]) wakes a parked connection past its time with
+//   the same `shutdown(Read)` a waiting thread was woken with, and the worker
+//   that takes it closes it;
+// - giving a kept connection's place up (`max_in_flight`) and the stop wake it
+//   the same way, through its [`HttpServerWaiting`];
+// - at `max_in_flight` connections the listener is not armed again, so the
+//   kernel's backlog holds the rest, as it did.
+//
+// Workers are started up to the number of cores while none waits in the
+// poller; past that only when none has waited for a while (`unattended`), as
+// when every worker runs a long handler. A worker that reads a request whose
+// client trickles it holds that worker for the request's own deadlines, as a
+// thread did.
+
+/// The poller's token of the listening socket.
+const HTTP_SERVER_LISTENER: u64 = u64::MAX;
+
+/// Ready connections a worker takes from one wait.
+const HTTP_SERVER_BATCH: usize = 8;
+
+/// A connection that waits in the poller.
+struct HttpServerParked {
+    stream: std::sync::Arc<std::net::TcpStream>,
+    /// When it was accepted, until its first request has been read.
+    accepted: Option<std::time::Instant>,
+    waiting: Option<std::sync::Arc<HttpServerWaiting>>,
+    timeout: Option<std::time::Duration>,
+    /// Closed unanswered when nothing came by then.
+    until: std::time::Instant,
+    /// Armed in the poller before (and fired since).
+    armed: bool,
+}
+
+/// The parked connections, by token: a slot's index and its generation, so a
+/// token whose connection has gone never names the next one in that slot.
+#[derive(Default)]
+struct HttpServerLot {
+    slots: std::vec::Vec<(u32, Option<HttpServerParked>)>,
+    free: std::vec::Vec<usize>,
+    /// Connections accepted and not yet closed.
+    conns: usize,
+    /// The listener is armed, or a worker is accepting on it.
+    listening: bool,
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+struct HttpServerPark {
+    poller: almide_http_poll_sys::Poller,
+    listener: std::sync::Arc<std::net::TcpListener>,
+    lot: std::sync::Mutex<HttpServerLot>,
+    cores: usize,
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[allow(dead_code)]
+struct HttpServerPark {
+    listener: std::sync::Arc<std::net::TcpListener>,
+    lot: std::sync::Mutex<HttpServerLot>,
+    cores: usize,
+}
+
+impl HttpServerPark {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn open(listener: &std::sync::Arc<std::net::TcpListener>) -> Option<HttpServerPark> {
+        let poller = almide_http_poll_sys::Poller::new().ok()?;
+        listener.set_nonblocking(true).ok()?;
+        if poller.arm(std::os::fd::AsFd::as_fd(&**listener), HTTP_SERVER_LISTENER, false).is_err() {
+            let _ = listener.set_nonblocking(false);
+            return None;
+        }
+        let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
+        let lot = HttpServerLot { listening: true, ..HttpServerLot::default() };
+        Some(HttpServerPark { poller, listener: listener.clone(), lot: std::sync::Mutex::new(lot), cores })
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    fn open(_listener: &std::sync::Arc<std::net::TcpListener>) -> Option<HttpServerPark> {
+        None
+    }
+
+    fn lot(&self) -> std::sync::MutexGuard<'_, HttpServerLot> {
+        self.lot.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn arm(&self, fd: std::os::fd::BorrowedFd<'_>, token: u64, again: bool) -> bool {
+        self.poller.arm(fd, token, again).is_ok()
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    fn arm(&self, _fd: (), _token: u64, _again: bool) -> bool {
+        false
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn ready(&self, out: &mut std::vec::Vec<u64>) {
+        if self.poller.wait(out, HTTP_SERVER_BATCH, std::time::Duration::from_millis(25)).is_err() {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    fn ready(&self, _out: &mut std::vec::Vec<u64>) {}
+
+    /// Park `p` and arm it; a connection that cannot be armed closes.
+    fn put(&self, p: HttpServerParked) -> bool {
+        let stream = p.stream.clone();
+        let again = p.armed;
+        let token = {
+            let mut lot = self.lot();
+            let at = match lot.free.pop() {
+                Some(at) => at,
+                None => {
+                    lot.slots.push((0, None));
+                    lot.slots.len() - 1
+                }
+            };
+            let slot = &mut lot.slots[at];
+            slot.0 = slot.0.wrapping_add(1);
+            slot.1 = Some(HttpServerParked { armed: true, ..p });
+            (u64::from(slot.0) << 32) | at as u64
+        };
+        // Armed after it is in the lot: it may fire at once, on another worker.
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let armed = self.arm(std::os::fd::AsFd::as_fd(&*stream), token, again);
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        let armed = self.arm((), token, again);
+        if !armed {
+            drop(self.take(token));
+            return false;
+        }
+        true
+    }
+
+    /// The connection `token` names, out of the lot; `None` once it is gone.
+    fn take(&self, token: u64) -> Option<HttpServerParked> {
+        let at = (token & u64::from(u32::MAX)) as usize;
+        let mut lot = self.lot();
+        let slot = lot.slots.get_mut(at)?;
+        if u64::from(slot.0) != token >> 32 {
+            return None;
+        }
+        let p = slot.1.take()?;
+        lot.free.push(at);
+        Some(p)
+    }
+
+    /// Wake each connection past its time; answers the next time to come.
+    fn sweep(&self, now: std::time::Instant) -> Option<std::time::Instant> {
+        let mut next: Option<std::time::Instant> = None;
+        let mut late = std::vec::Vec::new();
+        for (_, slot) in self.lot().slots.iter_mut() {
+            let Some(p) = slot else { continue };
+            if p.until <= now {
+                // Once: the worker that takes it closes it.
+                p.until = http_server_after(now, 60 * 60 * 1000);
+                late.push((p.stream.clone(), p.waiting.clone()));
+            } else {
+                next = Some(next.map_or(p.until, |n| n.min(p.until)));
+            }
+        }
+        for (stream, waiting) in late {
+            match waiting {
+                Some(w) => {
+                    w.wake();
+                }
+                None => http_server_wake(&stream),
+            }
+        }
+        next
+    }
+}
+
+/// The stream alone. The other holders of a parked connection's stream hold it
+/// for a moment only — the worker that parked it until its arm returns (it may
+/// fire before), a sweep or a giving-up until its `shutdown` — so this waits
+/// them out.
+fn http_server_unshare(mut stream: std::sync::Arc<std::net::TcpStream>) -> std::net::TcpStream {
+    loop {
+        match std::sync::Arc::try_unwrap(stream) {
+            Ok(alone) => return alone,
+            Err(shared) => {
+                stream = shared;
+                std::thread::yield_now();
+            }
+        }
+    }
+}
+
+impl HttpServerDesk {
+    /// [`Self::serve_until`] on a parked desk: take ready connections from the
+    /// poller until the server is stopping or `done`.
+    fn serve_parked(
+        &self,
+        park: &HttpServerPark,
+        seat: &HttpServerSeat,
+        grow: &dyn Fn() -> bool,
+        done: &dyn Fn() -> bool,
+        answer: &mut dyn FnMut(HttpServerConn, HttpServerRequest),
+    ) {
+        let mut ready: std::vec::Vec<u64> = std::vec::Vec::with_capacity(HTTP_SERVER_BATCH);
+        loop {
+            if http_server_stopping() {
+                return;
+            }
+            let Some(token) = ready.pop() else {
+                self.lock().accepting += 1;
+                park.ready(&mut ready);
+                let mut st = self.lock();
+                st.accepting -= 1;
+                st.accepted = std::time::Instant::now();
+                continue;
+            };
+            // One worker waits in the poller while there are cores for it.
+            let waits = self.lock().accepting;
+            if waits == 0 && self.seated() < park.cores {
+                grow();
+            }
+            if token == HTTP_SERVER_LISTENER {
+                self.take_new(park);
+            } else if let Some(p) = park.take(token) {
+                self.serve_ready(park, seat, p, answer);
+            }
+            if ready.is_empty() && done() {
+                return;
+            }
+        }
+    }
+
+    /// Accept what the listener holds, up to `max_in_flight`, and park it.
+    fn take_new(&self, park: &HttpServerPark) {
+        let max = self.limits.max_in_flight.max(1);
+        loop {
+            if http_server_stopping() {
+                return;
+            }
+            if park.lot().conns >= max {
+                break;
+            }
+            let (stream, _) = match park.listener.accept() {
+                Ok(s) => s,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                // Out of descriptors and the like: do not spin.
+                Err(_) => {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                    break;
+                }
+            };
+            let at = std::time::Instant::now();
+            // An accepted socket inherits the listener's non-blocking mode on
+            // some systems; its reads are bounded by timeouts instead.
+            if stream.set_nonblocking(false).is_err() {
+                continue;
+            }
+            let full = {
+                let mut lot = park.lot();
+                lot.conns += 1;
+                lot.conns >= max
+            };
+            if full {
+                self.rest.want(true);
+            }
+            let (head, _) = HttpServerClock::for_request(at, &self.limits);
+            let p = HttpServerParked { stream: std::sync::Arc::new(stream), accepted: Some(at), waiting: None, timeout: None, until: head.at, armed: false };
+            if !park.put(p) {
+                self.closed(park);
+            }
+        }
+        let again = {
+            let mut lot = park.lot();
+            lot.listening = lot.conns < max;
+            lot.listening
+        };
+        if again {
+            self.arm_listener(park);
+        }
+    }
+
+    fn arm_listener(&self, park: &HttpServerPark) {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let _ = park.arm(std::os::fd::AsFd::as_fd(&*park.listener), HTTP_SERVER_LISTENER, true);
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        let _ = park.arm((), HTTP_SERVER_LISTENER, true);
+    }
+
+    /// A connection closed: its place is free, and the listener is armed
+    /// again when it was full.
+    fn closed(&self, park: &HttpServerPark) {
+        let max = self.limits.max_in_flight.max(1);
+        let again = {
+            let mut lot = park.lot();
+            lot.conns = lot.conns.saturating_sub(1);
+            let again = !lot.listening && lot.conns < max;
+            if again {
+                lot.listening = true;
+            }
+            again
+        };
+        if again && !http_server_stopping() {
+            self.rest.want(false);
+            self.arm_listener(park);
+        }
+    }
+
+    /// One parked connection the poller says is ready: its request, if one
+    /// came, served; parked again when it is kept, else closed.
+    fn serve_ready(&self, park: &HttpServerPark, seat: &HttpServerSeat, p: HttpServerParked, answer: &mut dyn FnMut(HttpServerConn, HttpServerRequest)) {
+        let HttpServerParked { stream, accepted, waiting, timeout, .. } = p;
+        let mut visit = HttpServerVisit { rest: &self.rest, accepted, waiting, timeout };
+        // A kept connection's place: gone when it was given up or its idle
+        // time ran out ([`HttpServerPark::sweep`]), which closes it.
+        let had = visit.waiting.as_ref().and_then(|w| w.lock().take()).is_some();
+        let kept = match http_server_unshare(stream) {
+            stream if visit.accepted.is_some() || had => {
+                let mut came = |_: &mut HttpServerVisit<'_>, _: &std::sync::Arc<std::net::TcpStream>, _: &mut HttpServerReader<'_>| {
+                    Some(std::time::Instant::now())
+                };
+                http_server_receive_after(stream, &mut visit, &self.limits, &mut came).and_then(|r| self.answer_received(seat, r, answer))
+            }
+            _ => None,
+        };
+        let Some(stream) = kept else {
+            drop(visit);
+            return self.closed(park);
+        };
+        if !self.rest.room() {
+            drop(visit);
+            return self.closed(park);
+        }
+        let now = std::time::Instant::now();
+        let stream = std::sync::Arc::new(stream);
+        let rest = self.rest.clone();
+        let waiting = visit.waiting.get_or_insert_with(|| {
+            let waiting = std::sync::Arc::new(HttpServerWaiting::default());
+            rest.all().push(waiting.clone());
+            waiting
+        });
+        *waiting.lock() = Some((now, stream.clone()));
+        let p = HttpServerParked {
+            stream,
+            accepted: None,
+            waiting: visit.waiting.take(),
+            timeout: visit.timeout,
+            until: http_server_after(now, self.limits.keep_alive_ms),
+            armed: true,
+        };
+        drop(visit);
+        if !park.put(p) {
+            self.closed(park);
         }
     }
 }

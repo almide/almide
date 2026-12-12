@@ -1,8 +1,9 @@
 //! Connections kept for another request (#5139, C-475): `keep_alive_ms` of the
-//! shared server core. Each case runs on both ways a server takes its
-//! connections — the desk (native `http.serve_with_limits`) and the pool (the
-//! embedded wasm lane, and a native serve fn called as a value) — so the two
-//! answer alike. The shutdown case needs a signal, which is process-wide: it
+//! shared server core. Each case runs on every way a server takes its
+//! connections — the desk with a thread for each connection (Windows), the
+//! parked desk (native `http.serve_with_limits` on Linux and macOS: idle
+//! connections wait in the kernel, #5139) and the pool (the embedded wasm
+//! lane, and a native serve fn called as a value) — so they answer alike. The shutdown case needs a signal, which is process-wide: it
 //! is in tests/http_serve_keep_alive_test.rs, with the two lanes whole.
 
 use std::io::{Read, Write};
@@ -40,7 +41,7 @@ struct Server {
 
 /// One server of each kind. They are left running: stopping one takes the
 /// process's signal count.
-fn servers(limits: server::HttpServerLimits) -> [Server; 2] {
+fn servers(limits: server::HttpServerLimits) -> [Server; 3] {
     fn start(desk: &Arc<server::HttpServerDesk>, ran: &Arc<AtomicUsize>) -> bool {
         let Some(seat) = desk.seat() else { return false };
         let (desk, ran) = (desk.clone(), ran.clone());
@@ -49,12 +50,15 @@ fn servers(limits: server::HttpServerLimits) -> [Server; 2] {
     }
     let bind = || server::http_server_bind(0).expect("bind");
     let port = |l: &TcpListener| l.local_addr().expect("address").port();
-    let (desk, pool) = (bind(), bind());
+    let (desk, parked, pool) = (bind(), bind(), bind());
     let on_desk = Server { name: "desk", port: port(&desk), ran: Arc::default() };
+    let on_parked = Server { name: "parked", port: port(&parked), ran: Arc::default() };
     let on_pool = Server { name: "pool", port: port(&pool), ran: Arc::default() };
-    let desk = Arc::new(server::HttpServerDesk::new(desk, limits));
-    start(&desk, &on_desk.ran);
-    thread::spawn(move || desk.watch(&|| true));
+    for (desk, ran) in [(server::HttpServerDesk::new(desk, limits), &on_desk.ran), (server::HttpServerDesk::new(parked, limits).parked(), &on_parked.ran)] {
+        let desk = Arc::new(desk);
+        start(&desk, ran);
+        thread::spawn(move || desk.watch(&|| true));
+    }
     let ran = on_pool.ran.clone();
     thread::spawn(move || {
         let pool = server::http_server_pool(pool, limits);
@@ -62,7 +66,7 @@ fn servers(limits: server::HttpServerLimits) -> [Server; 2] {
             answer(conn, req, &ran);
         }
     });
-    [on_desk, on_pool]
+    [on_desk, on_parked, on_pool]
 }
 
 fn connect(port: u16) -> TcpStream {
@@ -382,5 +386,30 @@ fn many_clients_on_few_places_each_read_their_own_answers() {
             c.join().expect("a client");
         }
         assert_eq!(s.ran.load(Ordering::SeqCst), CLIENTS * REQUESTS, "{name}: a request whose connection closed unanswered was run");
+    }
+}
+
+/// Requests one after another as fast as the client can send them, on one
+/// connection, and on several at once: every answer comes on the connection
+/// that asked. A parked connection can be ready before its arm returns, on
+/// another worker (#5139); that worker must still serve it, not close it.
+#[test]
+fn a_kept_connection_answers_request_after_request_without_a_pause() {
+    for s in servers(KEEP) {
+        let clients: Vec<_> = (0..4)
+            .map(|k| {
+                let port = s.port;
+                thread::spawn(move || {
+                    let mut c = connect(port);
+                    for i in 0..1500 {
+                        let path = format!("/k{k}-{i}");
+                        assert_eq!(ask(&mut c, &get(&path)), ok(&path, false), "request {i} of client {k}");
+                    }
+                })
+            })
+            .collect();
+        for c in clients {
+            c.join().unwrap_or_else(|_| panic!("{}: a client's connection was not kept", s.name));
+        }
     }
 }

@@ -529,6 +529,7 @@ pub fn almide_http_call_cancel(c: &AlmideHttpCall) {
 // crates/almide-rt-core/src/http_server_core.rs and is inlined here at embed
 // time (#2650) — the SAME text the embedded wasm host links for the guest's
 // serve ops, so C-367's byte-identity holds by shared code.
+include!("../../../crates/almide-rt-core/src/http_poll_sys.rs");
 include!("../../../crates/almide-rt-core/src/http_server_core.rs");
 
 /// What `http.serve` runs a request through, as the generated program holds
@@ -716,7 +717,7 @@ fn almide_http_serve_on(
         // flight at once, each worker thread with an app of its own. The
         // worker that accepted a connection does all of it (#5139), so a slow
         // client holds that one only.
-        Some(factory) => almide_http_serve_workers(HttpServerDesk::new(listener, limits), &*factory),
+        Some(factory) => almide_http_serve_workers(HttpServerDesk::new(listener, limits).parked(), &*factory),
         // A call that came with no factory (the serve fn held as a value):
         // the one app the caller built runs here, one request at a time.
         // Connections are accepted, read and written by the pool's own
