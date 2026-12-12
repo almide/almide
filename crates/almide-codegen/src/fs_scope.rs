@@ -34,7 +34,8 @@ impl FsScope {
         let writers = fs_write_only_symbols().into_iter().filter(|w| guards.contains_key(w)).collect();
         let (twin, twinned) = fs_scope_twin::scoped_twin(fs_runtime_source(), &entries, &writers, rt_use);
         let list: Vec<_> = roots.iter().map(|r| format!("{r:?}")).collect();
-        let guards_src = FS_SCOPE_GUARDS.replace("__ALMIDE_RT::", rt_path);
+        let opener = if guards.contains_key(LOG_OPENED_BY) { LOG_OPENER } else { "" };
+        let guards_src = FS_SCOPE_GUARDS.replace("/*__ALMIDE_LOG_OPENER__*/", opener).replace("__ALMIDE_RT::", rt_path);
         let prelude = format!("\n{SCOPE_MARKER}\nconst __ALMIDE_FS_SCOPE_ROOTS: &[&str] = &[{}];\n{guards_src}{twin}", list.join(", "));
         Ok(Self { prelude, guards, twinned })
     }
@@ -56,6 +57,12 @@ impl FsScope {
     }
 }
 
+/// process.spawn_detached opens its log outside the fs runtime, so no twin
+/// reaches it: a program that calls it hands the shared core the scoped open.
+const LOG_OPENED_BY: &str = "almide_rt_process___os_spawn_detached";
+const LOG_OPENER: &str = "
+        __ALMIDE_RT::almide_proc_log_opener(|log| __ALMIDE_RT::almide_sfs::OpenOptions::new().create(true).append(true).open(log));";
+
 /// The guard macros and the scope cell `inject_fs_scope` splices in. The
 /// scope's own items (`fs_scope_*`, `fs_scoped_*`, `almide_sfs`) are the
 /// runtime's: fs.rs includes them through almide-rt-core fs_beneath_core.rs.
@@ -63,7 +70,7 @@ const FS_SCOPE_GUARDS: &str = r#"static __ALMIDE_FS_SCOPE: std::sync::OnceLock<(
 fn __almide_fs_scope_check(path: &str) -> Result<(), String> {
     __ALMIDE_FS_SCOPE.get_or_init(|| {
         let raw: Vec<String> = __ALMIDE_FS_SCOPE_ROOTS.iter().map(|r| r.to_string()).collect();
-        __ALMIDE_RT::fs_scoped_install(Some(&raw));
+        __ALMIDE_RT::fs_scoped_install(Some(&raw));/*__ALMIDE_LOG_OPENER__*/
     });
     if __ALMIDE_RT::fs_scoped_admits(path) { Ok(()) } else { Err(__ALMIDE_RT::fs_scope_refusal(path)) }
 }

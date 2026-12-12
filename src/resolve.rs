@@ -301,6 +301,12 @@ pub fn resolve_imports_with_deps(
     }
     load_requested_root(project_root.as_ref(), &mut ctx)?;
 
+    for judge in almide_frontend::lower::place_guard::judges_to_load(&|name| ctx.loaded_names.contains(name)) {
+        if let Some(source) = stdlib::get_bundled_source(&judge) {
+            load_bundled_module(&judge, source, &mut ctx)?;
+        }
+    }
+
     // Auto-imported bundled stdlib modules (written in Almide, nameable
     // without an `import`) load only when a loaded source reaches them
     // (#4071), and every bundled module keeps only the functions the program
