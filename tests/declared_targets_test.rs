@@ -145,9 +145,9 @@ fn an_entry_file_per_system_shares_one_manifest() {
         root.join("src/main_linux.almd"),
         "import limited\nimport datetime\n\neffect fn main() -> Unit = {\n  let _ = datetime.now()\n  println(int.to_string(limited.f(21)))\n}\n",
     );
-    let o = almide(&root, false, &["check", "src/main.almd", "--target", "native"]);
+    let o = almide(&root, true, &["check", "src/main.almd", "--target", "native"]);
     assert!(o.status.success(), "{}", text(&o));
-    let o = almide(&root, false, &["check", "src/main_linux.almd", "--target", "native"]);
+    let o = almide(&root, true, &["check", "src/main_linux.almd", "--target", "native"]);
     assert_eq!(o.status.success(), cfg!(target_os = "linux"), "{}", text(&o));
     let _ = std::fs::remove_dir_all(&root);
 }
