@@ -1006,9 +1006,36 @@ fn render_string_literal(s: impl AsRef<str>) -> String {
             '\t' => out.push_str("\\t"),
             '\r' => out.push_str("\\r"),
             '$' => out.push_str("\\$"),
+            // A character E101 refuses raw (the ZWJ inside the pool's family
+            // emoji, a format or control character) goes in as its escape,
+            // in `almide fmt`'s spelling: the literal still decodes to it.
+            c if almide::lexer::is_hidden_source_char(c) => {
+                let _ = std::fmt::Write::write_fmt(&mut out, format_args!("\\u{{{:x}}}", c as u32));
+            }
             other => out.push(other),
         }
     }
     out.push('"');
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::render_string_literal;
+
+    /// Every pool string renders to a literal with no character E101 refuses
+    /// raw, and the literal lexes back to the same string.
+    #[test]
+    fn a_pool_string_renders_without_a_hidden_character() {
+        for s in super::pools::STRING_POOL {
+            let lit = render_string_literal(s);
+            assert!(!lit.chars().any(almide::lexer::is_hidden_source_char), "{lit:?}");
+            let src = format!("let x = {lit}\n");
+            let toks = almide::lexer::Lexer::tokenize(&src);
+            assert!(
+                toks.iter().any(|t| matches!(t.token_type, almide::lexer::TokenType::String) && t.value == *s),
+                "{s:?} -> {lit}"
+            );
+        }
+    }
 }
