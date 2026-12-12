@@ -1331,6 +1331,14 @@ does. An empty list, or an entry that is not an IP address, is an `err`
 before anything is sent. Declared `@targets(native, embedded)`: wasi:http
 chooses its own address, so a stock `--target wasm` build refuses it.
 
+Where `[permissions] net` lists places, both the URL's host and every entry of
+`addresses` must be in the list, each at the URL's port: `net =
+["api.example.com"]` alone allows no address, because the call connects to the
+address and not to the name. List the addresses as well (`"93.184.215.14:443"`,
+written as you pass them), or write `net = ["*"]` and leave out what must not be
+reached with `[permissions.except] net`. A refused address is an `err` naming
+it, and no connection is made.
+
 ```almd check
 import http
 

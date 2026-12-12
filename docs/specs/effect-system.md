@@ -817,7 +817,7 @@ the list of the package whose source writes the call, then the program's.
 | Key | Kind | An entry | Judged at use by |
 |---|---|---|---|
 | `fs` | `FS.read`, `FS.write` | a directory (or file); `fs = [..]` is both sides, `fs = { read = [..], write = [..] }` one each | where the path lands (below) |
-| `net` | `Net.fetch` | `host` or `host:port` | the url's host and port; a url is read only as `scheme://host[:port]/…` with no user part, any other form is refused |
+| `net` | `Net.fetch` | `host` or `host:port` | the url's host and port; a url is read only as `scheme://host[:port]/…` with no user part, any other form is refused. `http.start_to` connects to its addresses and not to the host, so each address is judged too, at the url's port |
 | `env` | `Env.read`, `Env.write` | a variable's name | the name, exactly; `env.vars()` returns only the listed names |
 | `proc` | `Proc` | a command | the build only: a command that is not a literal is refused under a list, but for `"."` (below). `proc = ["*"]` is every command, which `--profile critical` refuses |
 | `kv` | `KV` | a store's name | the build only: a store's name is a literal (E123). The list is exact (below) |
@@ -862,6 +862,7 @@ question of ADR-0041's review).
 
 Tests: `tests/package_grants_test.rs` (`a_name_computed_when_the_program_runs_is_judged_when_it_is_used`,
 `a_host_computed_when_the_program_runs_is_judged_before_anything_is_sent`,
+`an_address_given_to_start_to_is_held_to_the_list_as_the_host_is`,
 `a_path_computed_when_the_program_runs_is_held_to_reading_or_writing_where_it_lands`,
 `an_excepted_file_place_is_refused_by_every_way_that_ends_there`,
 `a_dependencys_file_places_are_held_to_its_own_lists_when_it_runs`,
