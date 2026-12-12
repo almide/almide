@@ -107,6 +107,24 @@ fn seg_net(seg: &str) -> i64 {
         .sum()
 }
 
+/// The count change of `seg` on the path still running: an arm of a closed
+/// branch that exited (`x`) or aborted (`t`) is not on it, and two arms that
+/// carry on agree on one net, which counts once. [`seg_net`] counted the
+/// releases of an arm that had already returned, so a block the frame still
+/// held read as released (#5184).
+fn path_net(seg: &str) -> i64 {
+    let (mut net, mut rest) = (0, seg);
+    while let Some(open) = rest.find('{') {
+        net += seg_net(&rest[..open]);
+        let body = &rest[open + 1..];
+        let Some(close) = body.find('}') else { return net + seg_net(body) };
+        let (t, e) = body[..close].split_once('|').unwrap_or((&body[..close], ""));
+        net += if exits_at_top(t) { seg_net(e) } else { seg_net(t) };
+        rest = &body[close + 1..];
+    }
+    net + seg_net(rest)
+}
+
 /// `seg` without its event-free loop groups `()` and `[|]`. The checker
 /// executes an empty loop body as the identity (`exec_line`: a loop must
 /// preserve the count, and no event changes it or faults), so dropping one
@@ -280,12 +298,12 @@ impl Streams {
     /// branch-merge val still HOLDS its reference (an un-consumed arm value
     /// flowing through `EndIf {{ val }}` is a real move the stream must see).
     fn balance(&self, o: ValueId) -> i64 {
-        let mut b = self.stream.get(&o).map(|line| seg_net(line)).unwrap_or(0);
+        let mut b = self.stream.get(&o).map(|line| path_net(line)).unwrap_or(0);
         for fr in &self.frames {
             // Only the active arm has executed. Counting the completed then
             // arm here hides the else arm's still-owned merge reference.
             let active = if fr.in_else { &fr.else_ev } else { &fr.then_ev };
-            if let Some(events) = active.get(&o) { b += seg_net(events); }
+            if let Some(events) = active.get(&o) { b += path_net(events); }
         }
         b
     }
