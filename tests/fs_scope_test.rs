@@ -177,6 +177,21 @@ fn permissions_fs_bounds_every_fs_call_alike_on_both_targets() {
     assert!(!proj.join("../outside/made-through-link.txt").exists(), "a write followed a dangling link out");
 }
 
+/// C-418: the refusal names a path the program was given, so a line break or an
+/// ESC in it is written as its escape and cannot forge a line of the log.
+#[test]
+fn a_refused_path_is_written_with_its_control_characters_escaped_on_both_targets() {
+    let (_t, proj) = tree(Some("[package]\nname = \"proj\"\n\n[permissions]\nallow = [\"FS.read\", \"IO.stdout\"]\nfs = { read = [\"./data\"] }\n"));
+    std::fs::write(
+        proj.join("main.almd"),
+        "import fs\n\neffect fn main() -> Unit = {\n  match fs.read_text(list.join([\"../a\", \"forged\\u{1b}[31m\"], \"\\n\")) {\n    ok(_) => println(\"read\"),\n    err(e) => println(e),\n  }\n}\n",
+    )
+    .expect("write");
+    for args in [&[][..], &["--target", "wasm"]] {
+        assert_eq!(run(&proj, args), "fs: \"../a\\nforged\\u{1b}[31m\" is outside [permissions] fs\n", "{args:?}");
+    }
+}
+
 const COMPONENT: &str = r#"import fs
 import http
 

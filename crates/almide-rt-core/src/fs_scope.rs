@@ -25,11 +25,12 @@
 
 /// The refusal for a path outside every granted root, on every leg.
 pub fn fs_scope_refusal(path: &str) -> String {
+    let path = almide_rt_errtext_quote(path);
     match FS_SCOPE_WHY.with(|w| w.replace(FS_SCOPE_WHY_OUTSIDE)) {
-        FS_SCOPE_WHY_READ => format!("fs: \"{path}\" is outside [permissions] fs.read"),
-        FS_SCOPE_WHY_WRITE => format!("fs: \"{path}\" is outside [permissions] fs.write"),
-        FS_SCOPE_WHY_EXCEPTED => format!("fs: \"{path}\" is excepted by [permissions.except] fs"),
-        _ => format!("fs: \"{path}\" is outside [permissions] fs"),
+        FS_SCOPE_WHY_READ => format!("fs: {path} is outside [permissions] fs.read"),
+        FS_SCOPE_WHY_WRITE => format!("fs: {path} is outside [permissions] fs.write"),
+        FS_SCOPE_WHY_EXCEPTED => format!("fs: {path} is excepted by [permissions.except] fs"),
+        _ => format!("fs: {path} is outside [permissions] fs"),
     }
 }
 
