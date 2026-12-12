@@ -2670,6 +2670,11 @@ jobs:
       - name: http server vs hyper (#5139)
         run: ALMIDE_BIN=/tmp/almide-bin/almide bash scripts/check-httpserve-ratio.sh
 
+      # TEMPORARY (#5139): CPU time and switches per server on this runner.
+      - name: http server diagnosis (temporary)
+        if: always()
+        run: ALMIDE_BIN=/tmp/almide-bin/almide bash research/benchmark/perf/httpserve/diag.sh
+
       # #2092: release binaries of heap-using programs carry no debug info and
       # stay under their size baseline (the rlib fast path once shipped std's
       # DWARF: ~2.0 MB where the code was ~0.4 MB). Same pinned toolchain as
