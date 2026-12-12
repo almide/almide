@@ -56,6 +56,7 @@
     /// a guest that can run does not fit the pool; `Err` is one that cannot.
     pub fn prepare_guest(name: &str, bytes: &[u8], settings: Settings, slots: i64) -> Result<Option<String>, String> {
         let ceilings = Ceilings::of(&settings, true);
+        kept_apart(&settings)?;
         let fitted = shared_engine(ceilings).and_then(|engine| Ok((compiled(ceilings, &engine, bytes, settings.keep.as_ref())?, engine)));
         let (code, engine) = match fitted {
             Ok(fitted) => fitted,

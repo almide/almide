@@ -42,16 +42,35 @@ network and no limit.
   guest knows it by. Each is an `fs.Preopen`, which only `fs.preopen_read`
   (the guest only reads it) and `fs.preopen_write` (the guest may change it)
   make.
-- `memory_bytes`, `fuel`, `timeout_ms`: the ceilings. 0 is none. A guest that
-  asks for memory past `memory_bytes` is refused it, as when a machine runs
-  out. `fuel` counts the guest's work in wasmtime's units. A computing guest is
-  stopped within 10 ms of `timeout_ms`, and a waiting one at once.
+- `memory_bytes`, `fuel`, `timeout_ms`: the ceilings. 0 is none. `memory_bytes`
+  is one sum for all the guest's linear memories and tables, a table element
+  counted as 8 bytes; a guest that asks for more is refused it, as when a
+  machine runs out. `fuel` counts the guest's work in wasmtime's units. A
+  computing guest is stopped within 10 ms of `timeout_ms`, and a waiting one at
+  once. Both hold from the guest's first step, a module's start function
+  included.
 - `compiled_dir`: a directory of this machine the guest's compiled code is kept
   in, below.
 
 With `wasmhost.run`, a guest has no network: a socket, a name lookup and an
 outgoing `wasi:http` request are all refused. `wasmhost.run_with` gives it a
 network that a `GuestPolicy` decides, below.
+
+### What the ceilings do not hold
+
+They hold the guest once it runs. Two things are outside them, so a program
+that takes guests from people it does not trust holds these itself, by the size
+of the bytes it accepts and by running in a process or container with limits of
+its own:
+
+- **Compiling.** A guest is compiled, and linked, before it runs, with no limit
+  on the time or the memory that takes. Both grow with the size of the guest,
+  and a module written for it makes the compiler do much more than one of that
+  size usually does. The time counts against the `timeout_ms` of `run`, which
+  then ends `PastDeadline` after the compiler is done and not before.
+- **What the runtime keeps for a guest.** The state of its instances, its open
+  handles and what it has been sent and has not read are this program's memory,
+  not the guest's, and `memory_bytes` does not count them.
 
 ## How a run ends
 
@@ -89,6 +108,12 @@ effect fn main() -> Unit = {
   println("${bytes.len(run.stdout)}")
 }
 ```
+
+The guest itself must not be one of them: a run whose `dirs` let the guest write
+the directory, a directory inside it or one it lies in is an `err`, and so are
+`prepare` and `listen`. A guest given such a directory in one run and run with
+this `compiled_dir` in another is not told apart, so give no guest a directory
+you keep code in.
 
 The directory is an `fs.Preopen`, so it is reached and judged by
 `[permissions] fs` like one a guest sees; its guest path is not used. With one
@@ -212,12 +237,15 @@ value is found wherever the body is cut. At each place the longest value is
 the one replaced, and what was put there is not read again.
 
 What cannot be read cannot be replaced, so with a `replace` that is not empty
-the request asks for an unencoded response (`accept-encoding: identity`), and
-a response whose body is compressed all the same fails, for the guest and in
-`sent`. A header whose name holds a value is left out, and so is
+the request asks for an unencoded response (`accept-encoding: identity`) and
+for all of it: the guest's `range`, `if-range`, `a-im` and `te` are left out,
+since a value taken in two parts is whole in neither. A response whose body is
+compressed, or a part of one (206, 226, a `content-range`), all the same fails,
+for the guest and in `sent`. A header whose name holds a value is left out, and so is
 `content-length` where a replacement has another length than its value. A value
 a host changes before it sends it back, in base64 or split over two headers,
-is no longer the value and is not found.
+is no longer the value and is not found, and neither is one it hands out piece
+by piece because the URL or the body asks it to.
 
 ## A guest prepared once and run for each request
 
@@ -322,9 +350,9 @@ effect fn main() -> Unit = {
 
 ### `wasmhost.listen(wasm: Bytes, c: GuestCommand, at: GuestService) -> Result[GuestSite, String]`
 
-Compiles and links the component and binds the address; connections wait until `serve`. `GuestService` is the port (0: one the system picks, which the site's `port` tells), the host, an IP address (`127.0.0.1` when not given), `keep_alive`, whether a client may send more than one request on a connection, and `max_in_flight`, how many requests are in flight at once (1000 when not given, the places the pool has for instances). One more waits for a place, and is answered 503 when it has waited as long as a request may take. A client that does not finish a request's head in 10 s is let go, as is a kept connection on which nothing arrives for as long. The size of a body is not limited: it streams to the guest, whose `memory_bytes` bounds what it keeps.
+Compiles and links the component and binds the address; connections wait until `serve`. `GuestService` is the port (0: one the system picks, which the site's `port` tells), the host, an IP address (`127.0.0.1` when not given), `keep_alive`, whether a client may send more than one request on a connection, and `max_in_flight`, how many requests are in flight at once (1000 when not given, the places the pool has for instances). One more waits for a place, and is answered 503 when it has waited as long as a request may take. There are never more instances than places, so a guest that still computes after its client was answered keeps its place until it is stopped. A client that does not finish a request's head in 10 s is let go, as is a kept connection on which nothing arrives for as long. The size of a body is not limited: it streams to the guest, whose `memory_bytes` bounds what it keeps.
 
-`c` is what each request runs under, as for `run`; its `timeout_ms` is the time one request may take, past which the client is answered 500. A 0.2 handler has a fresh instance for each request. A 0.3 handler is async and one instance takes requests side by side, so what a request leaves in the guest's memory the next one finds.
+`c` is what each request runs under, as for `run`; its `timeout_ms` is the time one request may take, its instance's start and its response's body included. Past it the client is answered 500, or its response ends where it is, and the guest is stopped within 250 ms. `capture`, `stdin` and `inherit_stdin` are not used: what a guest writes goes to this program's stdout and stderr. A 0.2 handler has a fresh instance for each request. A 0.3 handler is async and one instance takes requests side by side, so what a request leaves in the guest's memory the next one finds.
 
 ### `wasmhost.serve(site: GuestSite, answers: GuestAnswers) -> Result[Unit, String]`
 

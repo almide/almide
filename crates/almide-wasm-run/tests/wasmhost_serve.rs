@@ -109,6 +109,10 @@ const COUNTS: &str = r#"
 const SPINS: &str = "(loop $again (br $again))";
 
 fn handler(handle: &str) -> Vec<u8> {
+    handler_with("", handle)
+}
+
+fn handler_with(besides: &str, handle: &str) -> Vec<u8> {
     let core = format!(
         r#"(module
   (import "wasi:http/types@0.2.0" "[constructor]fields" (func $fields_new (result i32)))
@@ -122,6 +126,7 @@ fn handler(handle: &str) -> Vec<u8> {
   (memory (export "memory") 1)
   (global $had (mut i32) (i32.const 0))
   (global $free (mut i32) (i32.const 1024))
+  {besides}
   (func (export "cabi_realloc") (param i32 i32 i32 i32) (result i32)
     (local $at i32)
     (local.set $at (i32.and (i32.add (global.get $free) (i32.const 7)) (i32.const -8)))
@@ -266,4 +271,31 @@ fn a_head_that_does_not_end_closes_its_connection() {
     });
     let took = began.elapsed().as_secs();
     assert!((9..15).contains(&took), "{took} s");
+}
+
+/// One request in flight, and its guest computes on after it has answered: the
+/// next one has no place for as long as a request may take, and the one after
+/// it has an instance of its own once that guest was stopped.
+#[test]
+fn a_guest_that_computes_on_keeps_its_place_until_it_is_stopped() {
+    let (_service, port) = served(&handler(&format!("{COUNTS} {SPINS}")), 1500, false, 1);
+    let began = std::time::Instant::now();
+    assert!(exchange(port, LAST).starts_with("HTTP/1.1 200"));
+    assert!(began.elapsed() < std::time::Duration::from_millis(1200), "answered at once: {:?}", began.elapsed());
+    let beside = exchange(port, LAST);
+    assert!(beside.starts_with("HTTP/1.1 503"), "it ran beside the first's guest after {:?}: {beside}", began.elapsed());
+    assert!(exchange(port, LAST).starts_with("HTTP/1.1 200"));
+    assert!(began.elapsed() < std::time::Duration::from_secs(5), "{:?}", began.elapsed());
+}
+
+/// A guest that never finishes being made takes no longer than a request may.
+#[test]
+fn an_instance_is_made_within_the_time_a_request_may_take() {
+    let wasm = handler_with("(func $spin (loop $again (br $again))) (start $spin)", COUNTS);
+    let (_service, port) = served(&wasm, 300, false, 1);
+    let began = std::time::Instant::now();
+    for _ in 0..3 {
+        assert!(exchange(port, LAST).starts_with("HTTP/1.1 50"));
+    }
+    assert!(began.elapsed() < std::time::Duration::from_secs(5), "{:?}", began.elapsed());
 }

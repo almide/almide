@@ -166,20 +166,34 @@
     }
 
     /// A forwarded request as it is sent when its response is read for values:
-    /// the answer is asked for unencoded, since a value inside a compressed
-    /// body would not be seen.
-    fn ask_plain(headers: &mut http::HeaderMap) {
+    /// the answer is asked for unencoded and whole. A value inside a compressed
+    /// body would not be seen, nor one that a guest takes in parts, half of it
+    /// in each of two answers, so what asks for either is left out.
+    fn ask_whole(headers: &mut http::HeaderMap) {
+        for part in ["range", "if-range", "a-im", "te"] {
+            headers.remove(part);
+        }
         headers.insert(http::header::ACCEPT_ENCODING, http::HeaderValue::from_static("identity"));
     }
 
+    /// Whether a response carries a part of what was asked for: 206, 226 (the
+    /// difference from an earlier one), or one that says which part it is.
+    fn is_part(response: &http::response::Parts) -> bool {
+        matches!(response.status.as_u16(), 206 | 226) || response.headers.contains_key(http::header::CONTENT_RANGE)
+    }
+
     /// The response with its values replaced, or the error when its body is
-    /// encoded all the same and cannot be read for them. `content-length` is
+    /// encoded or a part of one all the same and cannot be read for them. `content-length` is
     /// left out where the body's length may change.
     fn replace_in<B: Body<Data = Bytes> + Unpin>(response: http::Response<B>, with: Arc<Replacements>) -> Result<http::Response<Replaced<B>>, HttpError> {
         let (mut parts, body) = response.into_parts();
-        let encoded = |value: &http::HeaderValue| !value.as_bytes().trim_ascii().is_empty() && !value.as_bytes().trim_ascii().eq_ignore_ascii_case(b"identity");
-        if !body.is_end_stream() && parts.headers.get_all(http::header::CONTENT_ENCODING).iter().any(encoded) {
+        let other_than = |plain: &'static [u8]| move |value: &http::HeaderValue| !value.as_bytes().trim_ascii().is_empty() && !value.as_bytes().trim_ascii().eq_ignore_ascii_case(plain);
+        let encoded = parts.headers.get_all(http::header::CONTENT_ENCODING).iter().any(other_than(b"identity")) || parts.headers.get_all(http::header::TRANSFER_ENCODING).iter().any(other_than(b"chunked"));
+        if !body.is_end_stream() && encoded {
             return Err(HttpError::InternalError(Some("the response's body is encoded, so its values cannot be replaced".to_string())));
+        }
+        if is_part(&parts) {
+            return Err(HttpError::InternalError(Some("the response is a part of one, so its values cannot be replaced".to_string())));
         }
         with.headers(&mut parts.headers);
         if with.resizes() && !body.is_end_stream() {
