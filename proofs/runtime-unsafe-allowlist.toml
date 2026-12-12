@@ -55,13 +55,6 @@ owner_ruling = "2026-12-10"
 reason = "2026-12-10 (owner ruling, #5128, amended the same day): process.spawn_detached's start in a new session, which std cannot ask for (Command sets a process group, never a session). posix_spawn with POSIX_SPAWN_SETSID starts a /bin/sh detach step that sends its stdio to /dev/null and the log, starts the program in the background (in that session, not its leader, so it can never take a terminal), writes its pid to fd 3 and ends; this process reaps the step and init the program. It replaced a double fork, which ENOMEMed inside the embedded host: fork accounts the caller's whole address space, and wasmtime's reservations exceeded a 16 GB machine's overcommit. Nine lines, each its own operation with its SAFETY comment: the block declaring the eight libc functions (posix_spawnattr_init / setflags / destroy, posix_spawn_file_actions_init / adddup2 / destroy, posix_spawn, waitpid; unsafe extern: the crate is edition 2024), and one call of each. rt-core takes no libc dependency and the splice discipline inlines this file on its own into native, rt-core and the embedded host, so the opaque attribute and file-action types are an aligned 512-byte buffer passed by address. Checked by spec/stdlib/process_bytes_test.almd on native and on the embedded host (the child is not this program's and has no terminal; its output reaches the log; a missing program is an err)"
 
 [[file]]
-path = "crates/almide-rt-core/src/http_poll_sys.rs"
-count = 9
-class = "c-call"
-owner_ruling = "2026-12-12"
-reason = "2026-12-12 (#5139; owner ruling 2026-12-12: the http server's readiness calls are our own FFI, not a crate): epoll_create1 / epoll_ctl / epoll_wait on Linux and kqueue / kevent on macOS, each extern block and call one line, plus the OwnedFd taken from the descriptor the kernel returned. A kept or new connection waits in the kernel, one-shot, and a few workers take the ready ones, instead of a thread a connection"
-
-[[file]]
 path = "crates/almide-rt-core/src/wasmhost_code_sys.rs"
 count = 1
 class = "c-call"
