@@ -402,9 +402,6 @@ struct HttpServerReceived {
     req: HttpServerRequest,
     deadline: std::time::Instant,
     keep: Option<std::sync::Arc<HttpServerRest>>,
-    /// Bytes came past the request: a close waits for the client's
-    /// ([`http_server_put`]).
-    linger: bool,
 }
 
 /// The next request on `stream`: the first one's clocks run from its accept, a
@@ -439,7 +436,7 @@ fn http_server_receive(
     match read {
         Ok((req, deadline, http11)) => {
             let keep = limits.keep_alive_ms > 0 && http11 && alone && !http_server_asks_close(&req.3);
-            Some(HttpServerReceived { stream, req, deadline, keep: keep.then(|| visit.rest.clone()), linger: !alone })
+            Some(HttpServerReceived { stream, req, deadline, keep: keep.then(|| visit.rest.clone()) })
         }
         Err(HttpServerReject::Drop) => None,
         Err(HttpServerReject::Status(status)) => {
@@ -640,7 +637,7 @@ fn http_server_exchange(
     gate: &std::sync::Arc<HttpServerGate>,
     tx: &std::sync::mpsc::Sender<HttpServerArrival>,
 ) -> Option<std::net::TcpStream> {
-    let HttpServerReceived { stream, req, deadline, keep, linger } = http_server_receive(stream, visit, limits)?;
+    let HttpServerReceived { stream, req, deadline, keep } = http_server_receive(stream, visit, limits)?;
     let (reply, answer) = std::sync::mpsc::sync_channel::<HttpServerBytes>(1);
     let head = req.0 == "HEAD";
     let conn = HttpServerConn { out: HttpServerOut::Worker(reply, gate.clone()), head, deadline, keep };
@@ -655,7 +652,7 @@ fn http_server_exchange(
             let kept = if keep {
                 http_server_put_kept(stream, &bytes)
             } else {
-                let _ = http_server_close(stream, &bytes, linger);
+                let _ = http_server_put(stream, &bytes);
                 None
             };
             gate.update(|c| c.1 -= 1);
@@ -706,7 +703,7 @@ pub struct HttpServerOwed(std::sync::Mutex<HttpServerDebt>);
 /// `503`; `kept` is the connection once an answer that keeps it is written.
 #[derive(Default)]
 struct HttpServerDebt {
-    due: Option<(std::time::Instant, std::net::TcpStream, bool, bool)>,
+    due: Option<(std::time::Instant, std::net::TcpStream, bool)>,
     late: Option<std::thread::JoinHandle<()>>,
     kept: Option<std::net::TcpStream>,
 }
@@ -720,12 +717,12 @@ impl HttpServerOwed {
     fn pay(&self, (bytes, keep): HttpServerBytes) -> Result<(), String> {
         let due = self.lock().due.take();
         match due {
-            Some((_, stream, _, _)) if keep => {
+            Some((_, stream, _)) if keep => {
                 let kept = http_server_put_kept(stream, &bytes);
                 self.lock().kept = kept;
                 Ok(())
             }
-            Some((_, stream, _, linger)) => http_server_close(stream, &bytes, linger),
+            Some((_, stream, _)) => http_server_put(stream, &bytes),
             None => Err("the request timeout answered this connection".to_string()),
         }
     }
@@ -739,7 +736,7 @@ impl HttpServerOwed {
         if at > now {
             return Some(at);
         }
-        if let Some((_, stream, head, _)) = debt.due.take() {
+        if let Some((_, stream, head)) = debt.due.take() {
             let write = move || {
                 let plain = [("Content-Type".to_string(), "text/plain".to_string())];
                 let _ = http_server_put(stream, &http_server_response_bytes_for(head, 503, &plain, http_server_reason(503)));
@@ -915,12 +912,12 @@ impl HttpServerDesk {
         visit: &mut HttpServerVisit<'_>,
         answer: &mut dyn FnMut(HttpServerConn, HttpServerRequest),
     ) -> Option<std::net::TcpStream> {
-        let HttpServerReceived { stream, req, deadline, keep, linger } = http_server_receive(stream, visit, &self.limits)?;
+        let HttpServerReceived { stream, req, deadline, keep } = http_server_receive(stream, visit, &self.limits)?;
         if http_server_stopping() {
             return None;
         }
         let head = req.0 == "HEAD";
-        seat.0.lock().due = Some((deadline, stream, head, linger));
+        seat.0.lock().due = Some((deadline, stream, head));
         answer(HttpServerConn { out: HttpServerOut::Owed(seat.0.clone()), head, deadline, keep }, req);
         seat.0.settle()
     }
@@ -1788,19 +1785,6 @@ fn http_server_send(conn: HttpServerConn, status: i64, headers: &[(String, Strin
 /// request) is read and dropped for a moment, so the close does not turn
 /// into a TCP reset that could discard the response before the client read
 /// it.
-/// Write a closing answer. When the request was read whole and nothing came
-/// past it, the client has nothing more to send that a close could meet with
-/// a reset, so the connection closes once the bytes are written (#5139); else
-/// [`http_server_put`] waits for the client's side first, as nginx's
-/// `lingering_close on` does.
-fn http_server_close(mut stream: std::net::TcpStream, bytes: &[u8], linger: bool) -> Result<(), String> {
-    if linger {
-        return http_server_put(stream, bytes);
-    }
-    let _ = stream.set_write_timeout(Some(std::time::Duration::from_millis(HTTP_SERVER_DRAIN_MS)));
-    std::io::Write::write_all(&mut stream, bytes).map_err(|e| e.to_string())
-}
-
 fn http_server_put(mut stream: std::net::TcpStream, bytes: &[u8]) -> Result<(), String> {
     let _ = stream.set_write_timeout(Some(std::time::Duration::from_millis(HTTP_SERVER_DRAIN_MS)));
     let sent = std::io::Write::write_all(&mut stream, bytes).map_err(|e| e.to_string());
