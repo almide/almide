@@ -739,6 +739,69 @@ fn a_host_computed_when_the_program_runs_is_judged_before_anything_is_sent() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+const STARTS_TO: &str = r#"import env
+import http
+
+effect fn main() -> Unit = {
+  let args = env.args()
+  let url = list.get(args, 0) ?? ""
+  for given in list.drop(args, 1) {
+    let req = http.new_request("GET", url, "", [])
+    let limits = http.HttpLimits { total_ms: 3000, idle_ms: 3000 }
+    let got = match http.start_to(req, limits, string.split(given, ",")) {
+      ok(call) => match http.wait(call) {
+        ok(r) => http.body(r),
+        err(e) => "failed: " + e,
+      },
+      err(e) => "refused: " + e,
+    }
+    println(got)
+  }
+}
+"#;
+
+/// `http.start_to` connects to its addresses, not to the URL's host: a list
+/// that holds the host alone must not let it reach an address the list lacks.
+#[test]
+fn an_address_given_to_start_to_is_held_to_the_list_as_the_host_is() {
+    let root = scratch("start-to-net");
+    let server = serve();
+    let hits = || server.hits.load(std::sync::atomic::Ordering::SeqCst);
+    let port = server.port;
+    let url = format!("http://service.invalid:{port}/a");
+    let manifest = |net: &str| format!("\n[permissions]\nallow = [\"IO.stdout\", \"Env.read\", \"Net.fetch\"]\nenv = []\nnet = [{net}]\n");
+    let run = |net: &str, given: &[&str], target: &[&str]| -> Vec<String> {
+        let dir = app(&root, &[], &manifest(net), STARTS_TO);
+        let mut args = vec![url.clone()];
+        args.extend(given.iter().map(|s| s.to_string()));
+        runs(&dir, &root, target, &args).lines().map(str::to_string).collect()
+    };
+    let host = format!("\"service.invalid:{port}\"");
+    for target in [&[][..], &["--target", "wasm"][..]] {
+        // The host alone: no spelling of the address is reached, wherever it stands in the list given.
+        let before = hits();
+        let spelled = ["127.0.0.1", "::ffff:127.0.0.1", "::FFFF:7f00:1", "0.0.0.0", "10.255.255.1,127.0.0.1"];
+        let lines = run(&host, &spelled, target);
+        assert_eq!(lines.len(), spelled.len(), "{target:?}: {lines:?}");
+        for (line, given) in lines.iter().zip(spelled) {
+            assert!(line.starts_with("refused: http.start_to(") && line.ends_with("is not in [permissions] net"), "{target:?} `{given}`: {line}");
+        }
+        // The address at another port is another place.
+        let elsewhere = run(&format!("{host}, \"127.0.0.1:1\""), &["127.0.0.1"], target);
+        assert!(elsewhere[0].ends_with("is not in [permissions] net"), "{target:?}: {elsewhere:?}");
+        // A listed address is not a pass for the rest of the addresses.
+        let listed = format!("{host}, \"127.0.0.1:{port}\"");
+        let beside = run(&listed, &["127.0.0.1,10.255.255.1"], target);
+        assert!(beside[0].contains("`10.255.255.1:") && beside[0].ends_with("is not in [permissions] net"), "{target:?}: {beside:?}");
+        assert_eq!(hits(), before, "{target:?}: an address outside the list was connected to");
+        // Both listed, or every place: the call is made.
+        assert_eq!(run(&listed, &["127.0.0.1"], target), ["served"], "{target:?}");
+        assert_eq!(run("\"*\"", &["127.0.0.1"], target), ["served"], "{target:?}");
+        assert_eq!(hits(), before + 2, "{target:?}");
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[test]
 fn a_request_a_proxy_would_carry_is_refused_where_a_host_is_excepted() {
     let root = scratch("d15-proxy");
