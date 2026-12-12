@@ -14,6 +14,8 @@ fn passed(xs: List[Int]) -> List[Int] = xs |> list.map(make)
 
 @export(wasm, "run")
 fn run(n: Int) -> Int = named(n) + closure(n) + list.len(passed([n, n]))
+
+effect fn main() -> Unit = println(int.to_string(run(1)))
 "#;
 
 fn tail_calls_into_imports(bytes: &[u8]) -> (usize, Vec<u32>) {
@@ -54,7 +56,7 @@ fn a_call_into_a_host_import_is_never_a_tail_call() {
 
 #[test]
 fn a_tail_call_between_program_functions_stays_a_tail_call() {
-    let src = "fn even(n: Int) -> Bool = if n == 0 then true else odd(n - 1)\n\nfn odd(n: Int) -> Bool = if n == 0 then false else even(n - 1)\n\n@export(wasm, \"run\")\nfn run(n: Int) -> Int = if even(n) then 1 else 0\n";
+    let src = "fn even(n: Int) -> Bool = if n == 0 then true else odd(n - 1)\n\nfn odd(n: Int) -> Bool = if n == 0 then false else even(n - 1)\n\n@export(wasm, \"run\")\nfn run(n: Int) -> Int = if even(n) then 1 else 0\n\n\neffect fn main() -> Unit = println(int.to_string(run(3)))\n";
     let ir = almide_spine::s5::lower_to_ir("program_tail_call.almd", src).expect("front");
     let bytes = almide_wasm::emit_program(&ir).expect("emit");
     let (tail, into) = tail_calls_into_imports(&bytes);
