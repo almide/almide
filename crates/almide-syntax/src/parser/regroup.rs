@@ -115,8 +115,8 @@ pub fn regrouped_sites(current: &mut Program, tokens: &[Token]) -> Vec<Span> {
 /// before it and a prefix expression after it, so a `??` whose value is a
 /// closed form (a name, a call, a postfix chain, a parenthesised or bracketed
 /// form) or a pipe into a closed stage (ADR-0005 D6 re-associated that one),
-/// and whose fallback is not an infix form other than another `??`, reads
-/// alike under both grammars. `&mut` only because the walker is the mutable
+/// and whose fallback is not an infix form other than another `??` with a
+/// closed value, reads alike under both grammars. `&mut` only because the walker is the mutable
 /// one; nothing is changed.
 fn may_regroup(program: &mut Program) -> bool {
     use super::grouping::{is_closed, is_infix_other_than_coalesce};
@@ -128,7 +128,9 @@ fn may_regroup(program: &mut Program) -> bool {
         let ExprKind::UnwrapOr { expr, fallback } = &e.kind else { return };
         let value_alike = is_closed(expr)
             || matches!(&expr.kind, ExprKind::Pipe { right, .. } if is_closed(right));
-        found = !value_alike || is_infix_other_than_coalesce(fallback);
+        let fallback_opens_with_infix =
+            matches!(&fallback.kind, ExprKind::UnwrapOr { expr, .. } if !is_closed(expr));
+        found = !value_alike || is_infix_other_than_coalesce(fallback) || fallback_opens_with_infix;
     });
     found
 }
