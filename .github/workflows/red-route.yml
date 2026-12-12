@@ -1,0 +1,61 @@
+name: Route a red run to its issue
+
+# #3033: a run that goes red with no pull request waiting on it (a schedule, a
+# push to develop, a merge-queue commit that landed anyway) opens or updates
+# ONE `gate-red` issue, and the run that turns the same jobs green closes it.
+# What each red means is in .github/red-routes.toml. The `workflows:` list must
+# name every workflow routed there; scripts/check-red-routes.py (ci.yml) holds
+# the two together, because workflow_run takes no wildcard.
+#
+# workflow_run runs this file from the default branch with a write token, so
+# it checks out develop and never the triggering commit.
+
+on:
+  workflow_run:
+    types: [completed]
+    workflows:
+      - "Acceptance Ring"
+      - "CI"
+      - "Cross-Target CI"
+      - "Clippy baseline freshness"
+      - "Conformance mutations (nightly)"
+      - "Dependency audit (RustSec)"
+      - "Domain edges (weekly)"
+      - "Downstream sync"
+      - "Ferrocene lane (qualified-toolchain build of generated Rust)"
+      - "Memory trap controls (nightly)"
+      - "Mutation sweep (full net)"
+      - "Native v1 vs v0 perf (nightly)"
+      - "Shard balance ratchet"
+      - "Trust Spine (v1)"
+      - "Wasm checked allocator (nightly)"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: red-route-${{ github.event.workflow_run.workflow_id }}
+  cancel-in-progress: false
+
+jobs:
+  route:
+    name: Open, update or close the gate-red issue
+    if: ${{ github.event.workflow_run.event != 'pull_request' && github.event.workflow_run.conclusion != 'cancelled' && github.event.workflow_run.conclusion != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: develop
+          persist-credentials: false
+      - uses: ./.github/actions/root-tmpdir
+      - name: Deliver the verdict
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: python3 scripts/route-red-run.py "$RUN_ID"

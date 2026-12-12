@@ -1,0 +1,101 @@
+# RED ROUTES (#3033): where a red run goes when no pull request is waiting on it.
+#
+# One row per workflow that runs on a schedule or on develop. A red nobody is
+# waiting for is read by nobody, so each row says who hears it:
+#
+#   means = "<what red means and what to do>"   .github/workflows/red-route.yml
+#           opens ONE `gate-red` issue quoting this text, comments when the red
+#           changes, and closes it when the jobs that were red pass again.
+#   own   = "<path>"   the workflow delivers its own verdict; the path is the
+#           file that writes the issue.
+#
+# scripts/check-red-routes.py refuses a workflow with neither, a stale row, and
+# a row the listener does not listen to.
+
+[[route]]
+workflow = "acceptance-ring.yml"
+means = "A real downstream project no longer builds or passes its tests with the compiler on develop. Fix the compiler, or bump the project's pin on purpose."
+
+[[route]]
+workflow = "ci.yml"
+means = "A commit landed on develop while a job outside the required set was red. Either fix what it measures, or, if the measurement is noise, fix the gate: a red everyone merges over is not a gate."
+
+[[route]]
+workflow = "ci-cross-target.yml"
+means = "Native and wasm disagree on develop, or a memory trap fired. Treat it as a candidate I-divergence / I-unsound until it is triaged."
+
+[[route]]
+workflow = "clippy-baseline.yml"
+means = "A finding, not a broken build: the clippy count fell below its baseline. Run `CLIPPY_RATCHET_WRITE=1 bash scripts/check-clippy-warnings.sh` on the pinned toolchain and commit the lower baseline."
+
+[[route]]
+workflow = "conformance-mutations.yml"
+means = "A seeded emit bug survived the kernel-conformance corpus, or its patch no longer applies. Strengthen the corpus, or regenerate the patch in proofs/conformance-mutations/ from the current code."
+
+[[route]]
+workflow = "dependency-audit.yml"
+means = "A dependency in Cargo.lock has a RustSec advisory. Update it, or write the justification for ignoring it in the workflow."
+
+[[route]]
+workflow = "domain-edges.yml"
+means = "A stdlib function's behaviour at an integer edge no longer matches proofs/domain-edges.toml. Fix the guard, or record the divergence with its reason; a row that stopped diverging is deleted."
+
+[[route]]
+workflow = "downstream-sync.yml"
+means = "The lexer and almide-grammar's tokens.toml disagree. Update the grammar repository."
+
+[[route]]
+workflow = "ferrocene-lane.yml"
+means = "Generated Rust no longer builds under the Ferrocene-pinned rustc. Fix the emitted code."
+
+[[route]]
+workflow = "fuzz-nightly.yml"
+own = "scripts/fuzz-night-route.sh"
+
+[[route]]
+workflow = "history-replay-nightly.yml"
+own = ".github/workflows/history-replay-nightly.yml"
+
+[[route]]
+workflow = "ledger-counts.yml"
+own = ".github/workflows/ledger-counts.yml"
+
+[[route]]
+workflow = "memory-traps-nightly.yml"
+means = "A re-injected memory bug no longer ends in its trap, or its patch no longer applies. Until it is fixed the armed runs prove nothing about that trap."
+
+[[route]]
+workflow = "miri-nightly.yml"
+own = ".github/workflows/miri-nightly.yml"
+
+[[route]]
+workflow = "mutation-sweep.yml"
+means = "A mutant survived the release-shape net, a mutant patch no longer applies, or the stamped score drifted. The job names which. Restore the test that killed the mutant, refresh the patch, or re-stamp with scripts/gen-mutation-score.sh."
+
+[[route]]
+workflow = "native-musl.yml"
+own = ".github/workflows/native-musl.yml"
+
+[[route]]
+workflow = "native-v1-perf-nightly.yml"
+means = "The certified native render lost to the standard codegen on a program proofs/native-v1-perf-ledger.txt does not record, or a render path is exercised by no timed program. Fix the loss, or record it with its issue."
+
+[[route]]
+workflow = "readme-freshness.yml"
+own = ".github/workflows/readme-freshness.yml"
+
+[[route]]
+workflow = "shape-matrix-nightly.yml"
+own = ".github/workflows/shape-matrix-nightly.yml"
+
+[[route]]
+workflow = "shard-balance.yml"
+means = "Two gates share this job; the failed step says which. Test Rust shards are skewed: run `bash scripts/refresh-ci-test-weights.sh` and commit. Corpus legs are skewed: run `bash scripts/gen-corpus-weights.sh --from-ci` and commit. Exit 2 is no verdict: the gate found no run to measure, so fix how it looks for one."
+
+[[route]]
+workflow = "trust-spine.yml"
+means = "The proof spine, the axiom audit or the certificate gate fails on develop. The claims in proofs/receipt.sh do not hold for this tree until it is green."
+
+[[route]]
+workflow = "wasm-checked-alloc-nightly.yml"
+means = "The checked allocator saw a wasm heap error, or a re-injected bug got past it. Treat the first as a candidate I-unsound."
