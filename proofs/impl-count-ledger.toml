@@ -3,7 +3,7 @@
 # definitions in crates/almide-wasm/src, `<mod>.<fn>[_shape]` rows in
 # self_host_registry.rs), re-derived by scripts/lib/impl-count-enumerate.py.
 # Gated by tools/almide-gates impl-count: a total may not grow without its row.
-# holes = 809  implementations = 1774
+# holes = 804  implementations = 1769
 [[hole]]
 module   = "base64"
 name     = "encode"
@@ -1700,13 +1700,6 @@ selfhost = 1
 total    = 2
 [[hole]]
 module   = "http"
-name     = "__start_call_to"
-native   = 1
-emitter  = 0
-selfhost = 1
-total    = 2
-[[hole]]
-module   = "http"
 name     = "__call_start"
 native   = 1
 emitter  = 0
@@ -1855,13 +1848,6 @@ total    = 0
 [[hole]]
 module   = "http"
 name     = "__http_call_step_raw"
-native   = 0
-emitter  = 0
-selfhost = 0
-total    = 0
-[[hole]]
-module   = "http"
-name     = "__http_call_open_to"
 native   = 0
 emitter  = 0
 selfhost = 0
@@ -2363,34 +2349,6 @@ native   = 0
 emitter  = 0
 selfhost = 0
 total    = 0
-[[hole]]
-module   = "linux"
-name     = "start_workload"
-native   = 1
-emitter  = 0
-selfhost = 0
-total    = 1
-[[hole]]
-module   = "linux"
-name     = "power_off"
-native   = 1
-emitter  = 0
-selfhost = 0
-total    = 1
-[[hole]]
-module   = "linux"
-name     = "since_boot_ns"
-native   = 1
-emitter  = 0
-selfhost = 0
-total    = 1
-[[hole]]
-module   = "linux"
-name     = "interface_up"
-native   = 1
-emitter  = 0
-selfhost = 0
-total    = 1
 [[hole]]
 module   = "list"
 name     = "len"

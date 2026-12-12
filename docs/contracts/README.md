@@ -527,12 +527,12 @@ Evidence classes (weakest → strongest): `doc-only` < `by-construction` <
 | C-489 | net.parse_range reads an address range and net.range_holds answers whether it holds an address, an IPv4-mapped IPv6 address counting as its IPv4 address, the same on every leg | 0.72.0 | active | fixture | 0 |
 | C-490 | process.current_exe exists on the native target only, process.output_bytes and process.spawn_detached on native and the embedded host, and the other wasm legs refuse them at check time | 0.72.0 | active | fixture | 0 |
 | C-491 | fs.append_text_synced appends text as fs.append_text does and answers ok only once the data is on disk, on every leg | 0.72.0 | active | fixture | 0 |
-| C-492 | http.start_to connects only to the IP addresses it is given, in order, while the URL's host stays the TLS server name and the Host field | 0.72.0 | active | fixture | 0 |
-| C-493 | linux's functions exist on the native build for Linux only, and a first process starts, signals and waits for its workload and powers off without a fork or a panic | 0.72.0 | active | fixture | 0 |
-| C-494 | linux.mount, interface_up, add_address and set_default_route set a Linux system up, an address or a default route already there being ok, and answer the kernel's refusal as an err | 0.72.0 | active | fixture | 0 |
-| C-495 | a wasmhost policy can make a guest's bind at another address: nothing is opened where the guest asked, and the guest is told the address it asked for | 0.72.0 | active | fixture | 0 |
-| C-496 | GuestForward.replace puts something else in place of each value in a forwarded response's headers and streamed body before the guest or the sent hook sees it | 0.72.0 | active | fixture | 0 |
-| C-497 | a prepared wasmhost guest runs in a fresh instance for each invoke, ends as wasmhost.run ends, and a full set of instances is a value | 0.72.0 | active | fixture | 0 |
-| C-498 | wasmhost.serve publishes a wasi:http component on the address wasmhost.listen bound, its guest's network asked of the program's policy, until a stop signal | 0.72.0 | active | fixture | 0 |
+| C-492 | http.start_to is not a standard-library function — a request sent to addresses the program chose lives in a package | 0.72.0 | active | fixture | 0 |
+| C-493 | linux is not a standard-library module — a Linux system's first process lives in a package | 0.72.0 | active | fixture | 0 |
+| C-494 | linux.mount, interface_up, add_address and set_default_route are not standard-library functions — setting a Linux system up lives in a package | 0.72.0 | active | fixture | 0 |
+| C-495 | wasmhost is not a standard-library module — a policy that moves a guest's bind lives in a package | 0.72.0 | active | fixture | 0 |
+| C-496 | GuestForward.replace is not in the standard library — replacing values in a guest's forwarded responses lives in a package | 0.72.0 | active | fixture | 0 |
+| C-497 | wasmhost.prepare and wasmhost.invoke are not standard-library functions — a prepared guest lives in a package | 0.72.0 | active | fixture | 0 |
+| C-498 | wasmhost.listen and wasmhost.serve are not standard-library functions — a served guest component lives in a package | 0.72.0 | active | fixture | 0 |
 | C-499 | fs.append_text_private appends to a file made for its owner alone and never through a symbolic link at its name, on the native target only | 0.72.0 | active | fixture | 0 |
 

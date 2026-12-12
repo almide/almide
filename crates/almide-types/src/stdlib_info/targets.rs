@@ -5,8 +5,7 @@
 //!
 //! ```text
 //! @targets(native, embedded)
-//! @intrinsic("almide_rt_wasmhost_run")
-//! effect fn run(module: Bytes, args: List[String]) -> Result[Int, String]
+//! effect fn output_bytes(c: ProcessCommand, stdin: Bytes, max: Int) -> Result[ProcessBytes, String] = {
 //! ```
 //!
 //! The words, one per target:
@@ -268,7 +267,7 @@ mod tests {
         assert!(t.native.includes("linux") && !t.native.includes("macos") && !t.native.includes("windows") && !t.native.includes("android"));
         assert!(t.on_leg("native") && !t.on_leg("embedded") && !t.on_leg("rustc-wasip1"));
         assert_eq!(t.spelling(), "linux");
-        assert_eq!(t.reason("linux.mount"), "`linux.mount` exists only on the native target for Linux");
+        assert_eq!(t.reason("os.mount"), "`os.mount` exists only on the native target for Linux");
         assert!(Targets::parse_args("native").unwrap().native.includes("macos"));
         assert!(!Targets::parse_args("wasm").unwrap().native.includes("linux"));
         assert_eq!(Targets::parse_args("linux, embedded").unwrap().spelling(), "linux, embedded");
@@ -286,7 +285,7 @@ mod tests {
     #[test]
     fn the_reasons_say_where_the_function_runs() {
         let host = Targets::parse_args("native, embedded").unwrap();
-        assert!(host.reason("wasmhost.run").starts_with("`wasmhost.run` needs Almide's host"));
+        assert!(host.reason("process.output_bytes").starts_with("`process.output_bytes` needs Almide's host"));
         let native = Targets::parse_args("native").unwrap();
         assert_eq!(native.reason("os.reap"), "`os.reap` exists only on the native target");
         assert_eq!(native.note("os.reap"), "stdlib/os.almd declares it `@targets(native)`");

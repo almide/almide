@@ -191,8 +191,6 @@ NAMED_CANDIDATES = {
     "Regex": ['regex.new("a")'],
     "IpAddr": ['match net.parse_ip("10.0.0.1") { ok(a) => a, err(e) => panic(e) }'],
     "IpRange": ['match net.parse_range("10.0.0.0/8") { ok(r) => r, err(e) => panic(e) }'],
-    "GuestPolicy": ["wasmhost.GuestPolicy { sockets: false, lookups: false, socket: (_, _, _) => wasmhost.Deny, "
-                    "lookup: (_) => none, request: (_) => wasmhost.Refuse, sent: (_, _) => () }"],
 }
 
 

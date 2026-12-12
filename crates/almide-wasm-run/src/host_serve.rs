@@ -34,7 +34,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use almide_rt_core::http_server_core::{
     HTTP_SERVER_DEFAULT_HOST, HTTP_SERVER_DEFAULT_LIMITS, HttpServerConn, HttpServerLimits, HttpServerPool, HttpServerWatch, http_server_pool,
-    http_server_signal, http_server_watch, HTTP_SERVER_SIGNALS,
+    http_server_signal, http_server_watch,
 };
 
 pub(crate) const OP_SERVE_BIND: i32 = almide_wasm::host_ops::nth(almide_wasm::host_ops::SERVE, 0);
@@ -90,20 +90,10 @@ fn force_stop() {
 /// from the second on — during the drain or after `serve` returned — stops
 /// the run by force. The first one is the watcher's to act on.
 fn arm(listener: &TcpListener, drain_ms: u64, out: LiveOut) -> HttpServerWatch {
-    remember_out(out);
-    install();
-    http_server_watch(listener, drain_ms, Box::new(force_stop))
-}
-
-/// The stdout the forced stop flushes.
-pub(crate) fn remember_out(out: LiveOut) {
+    static INSTALLED: OnceLock<bool> = OnceLock::new();
     if let Ok(mut g) = FORCE_OUT.lock() {
         *g = Some(out);
     }
-}
-
-fn install() {
-    static INSTALLED: OnceLock<bool> = OnceLock::new();
     INSTALLED.get_or_init(|| {
         ctrlc::set_handler(|| {
             if http_server_signal() >= 2 {
@@ -112,15 +102,7 @@ fn install() {
         })
         .is_ok()
     });
-}
-
-/// The stop signals of a component the program serves (`wasmhost.serve`): the
-/// same handler, counting from none again.
-pub(crate) fn arm_signals() -> almide_rt_core::wasmhost_core::Signals {
-    use std::sync::atomic::Ordering::SeqCst;
-    HTTP_SERVER_SIGNALS.store(0, SeqCst);
-    install();
-    almide_rt_core::wasmhost_core::Signals { arrived: || HTTP_SERVER_SIGNALS.load(SeqCst), force: force_stop }
+    http_server_watch(listener, drain_ms, Box::new(force_stop))
 }
 
 /// The bind op's operand: `<port>` for `http.serve`, or

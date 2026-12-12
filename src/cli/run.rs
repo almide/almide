@@ -1,7 +1,7 @@
 use std::process::Command;
 use crate::err;
 use super::{hash64, cargo_build_generated_with_native, cargo_build_test_with_native};
-use super::build_dir::{dir_for_program, evict_stale_artifacts, shared_run_project_dir, touch_used, BuildDirLock};
+use super::build_dir::{evict_stale_artifacts, shared_run_project_dir, touch_used, BuildDirLock};
 
 /// Compile an .almd file to a native binary, returning the path to the executable.
 /// Uses incremental caching: if the generated Rust code hasn't changed, skips cargo build.
@@ -150,8 +150,8 @@ pub(crate) fn build_native_cached(
     build_native_cached_in(rs_code, use_test_harness, release, project_dir_override, native_deps, source_root, None)
 }
 
-/// [`build_native_cached`] in the program's dir ([`dir_for_program`]) whose
-/// [`BuildDirLock`] the caller already holds (#4269): `almide build` takes it before the cache check and
+/// [`build_native_cached`] in the shared dir whose [`BuildDirLock`] the caller
+/// already holds (#4269): `almide build` takes it before the cache check and
 /// keeps it through the copy to `-o`, so the whole write-source → cargo →
 /// copy window is one critical section. A concurrent build or `almide run`
 /// in the same dir waits for it, and none can evict or rebuild the binary
@@ -178,10 +178,9 @@ fn build_native_cached_in(
     // Scratch dir. A per-call `project_dir_override` (one dir per test file)
     // gives each parallel worker its own `src/main.rs`, so cold rustc builds
     // run truly in parallel instead of serializing on the shared dir's
-    // `BUILD_LOCK`. Otherwise: `ALMIDE_RUN_PROJECT_DIR`, else a shared default,
-    // or the guest engine's dir inside either (`dir_for_program`).
+    // `BUILD_LOCK`. Otherwise: `ALMIDE_RUN_PROJECT_DIR`, else a shared default.
     let project_dir = project_dir_override.map(std::path::PathBuf::from)
-        .unwrap_or_else(|| dir_for_program(shared_run_project_dir(), rs_code));
+        .unwrap_or_else(shared_run_project_dir);
     std::fs::create_dir_all(&project_dir)
         .map_err(|e| format!("Failed to create temp directory: {}", e))?;
 

@@ -1,0 +1,6 @@
+import linux
+
+effect fn main() -> Unit = {
+  let pid = linux.start_workload("/bin/true", [])!
+  println(int.to_string(pid))
+}

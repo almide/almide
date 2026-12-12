@@ -482,25 +482,6 @@ pub fn almide_rt_http___call_start(
     idle_ms: i64,
 ) -> Result<AlmideHttpCall, AlmideString> { let __almide_r: Result<AlmideHttpCall, String> = (|| { almide_http_call_start(method, url, body, headers, total_ms, idle_ms) })(); __almide_r.map_err(Into::into) }
 
-/// `http.start_to` (#5134): `http.start` to the given IP addresses, in
-/// order, with no name lookup and no proxy; the URL's host stays the TLS
-/// server name and `Host`.
-pub fn almide_rt_http___start_call_to(
-    method: &str,
-    url: &str,
-    body: &AlmideList<u8>,
-    headers: &[AlmideString],
-    total_ms: i64,
-    idle_ms: i64,
-    addresses: &[AlmideString],
-) -> Result<AlmideHttpCall, AlmideString> {
-    let __almide_r: Result<AlmideHttpCall, String> = (|| {
-        let shared = http_call_spawn_to(method, url, body, header_pairs(headers).into(), (total_ms, idle_ms), addresses)?;
-        Ok(AlmideHttpCall { inner: std::sync::Arc::new(AlmideHttpCallOwner { shared }) })
-    })();
-    __almide_r.map_err(Into::into)
-}
-
 /// Never blocks: `None` while the call runs, the result once it ended.
 pub fn almide_http_call_poll(c: &AlmideHttpCall) -> Option<Result<AlmideHttpResponse, AlmideString>> { let __almide_v: Option<Result<AlmideHttpResponse, String>> = (|| {
     http_call_poll(c.shared()).map(http_call_response)
@@ -806,8 +787,8 @@ fn almide_http_answer(
 // behind a lock, a print call's bytes contiguous). The random stream is seeded
 // per thread (random.rs), so no two workers share one.
 //
-// While computing work has every core (`almide_cores_taken_lately`: guests of
-// `wasmhost.invoke`), more workers are more threads that wait for a core: a
+// While computing work has every core (`almide_cores_taken_lately`, which a
+// runtime module running such work sets; none does today), more workers are more threads that wait for a core: a
 // request read or an answer ready then waits for its thread, not for the work,
 // and at 32 requests at a time the slowest took twice as long. So there are
 // `almide_http_feeders` workers then: one over that ends with its connection,
