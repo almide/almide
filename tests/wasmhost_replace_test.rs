@@ -176,3 +176,65 @@ fn values_in_a_forwarded_response_are_replaced_before_the_guest_or_the_record_se
         }
     }
 }
+
+/// Asks for the range in its second argument.
+const TAKES_PARTS: &str = r#"import env
+import http
+
+effect fn main() -> Unit = {
+  let args = env.args()
+  for part in list.drop(args, 1) {
+    match http.send(http.new_request("GET", list.get(args, 0) ?? "", "", [("authorization", "Bearer PLACEHOLDER"), ("range", part), ("if-range", "x"), ("te", "gzip")])) {
+      ok(resp) => println("${http.status(resp)} ${http.body(resp)}"),
+      err(why) => println("failed: ${why}"),
+    }
+  }
+}
+"#;
+
+/// Answers a range with that part, and `/stubborn` with a part whatever it is
+/// asked. The body is the token.
+fn serve_parts(listener: TcpListener) {
+    for mut stream in listener.incoming().flatten() {
+        let head: Vec<String> = BufReader::new(stream.try_clone().unwrap()).lines().map_while(Result::ok).take_while(|line| !line.is_empty()).collect();
+        let header = |name: &str| head.iter().find_map(|line| line.split_once(": ").filter(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, value)| value.to_string()));
+        let Some(token) = header("authorization").map(|value| value.trim_start_matches("Bearer ").to_string()) else { continue };
+        let asked = header("range").or_else(|| head[0].contains("/stubborn").then(|| "bytes=0-4".to_string()));
+        let answer = match asked.as_deref().and_then(|range| range.strip_prefix("bytes=")).and_then(|range| range.split_once('-')) {
+            Some((from, to)) => {
+                let (from, to): (usize, usize) = (from.parse().unwrap(), to.parse().unwrap());
+                let part = &token[from..=to];
+                format!("HTTP/1.1 206 Partial Content\r\nconnection: close\r\ncontent-range: bytes {from}-{to}/{}\r\ncontent-length: {}\r\n\r\n{part}", token.len(), part.len())
+            }
+            None => format!("HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{token}", token.len()),
+        };
+        let _ = stream.write_all(answer.as_bytes());
+    }
+}
+
+/// A value taken in two halves is in neither answer whole: the far end is
+/// asked for all of it, and one that answers with a part is refused.
+#[test]
+fn a_value_is_not_had_in_parts() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(root.join("guest.almd"), TAKES_PARTS).unwrap();
+    let source = HOST.replace("[\"/cut\", \"/cut?keep\", \"/sized\", \"/sized?keep\", \"/unfinished\", \"/encoded\"]", "[\"/\", \"/stubborn\"]").replace("[\"guest\", base + path]", "[\"guest\", base + path, \"bytes=0-4\", \"bytes=5-9\"]");
+    std::fs::write(root.join("host.almd"), source).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || serve_parts(listener));
+    for p3 in [false, true] {
+        build(root, p3);
+        for leg in [&[][..], &["--target", "wasm"][..]] {
+            let out = Command::new(almide()).current_dir(root).arg("run").arg("host.almd").args(leg).env("SERVER_PORT", port.to_string()).output().expect("run the host");
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            for half in [&REAL[..5], &REAL[5..]] {
+                assert!(!stdout.contains(half), "WASI 0.{} {leg:?}: the guest has {half}:\n{stdout}", if p3 { 3 } else { 2 });
+            }
+            assert!(stdout.contains("/: 200 PLACEHOLDER\n200 PLACEHOLDER\n"), "{leg:?}:\n{stdout}{}", String::from_utf8_lossy(&out.stderr));
+            let refused = "the response is a part of one, so its values cannot be replaced";
+            assert!(stdout.contains(&format!("/stubborn: failed: {refused}\nfailed: {refused}\n")), "{leg:?}:\n{stdout}");
+        }
+    }
+}
