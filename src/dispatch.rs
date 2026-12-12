@@ -600,9 +600,9 @@ fn dispatch_deps() {
         .unwrap_or_else(|e| { err(&format!("{}", e)); std::process::exit(1); });
     let natives = crate::native_grant::survey(&proj, &fetched);
     let caps = dependency_capabilities_report(&proj);
-    let unchecked = project_fetch::unchecked_deps(&proj).unwrap_or_else(|e| { err(&e); std::process::exit(1); });
+    let unvouched = project_fetch::unvouched_deps(&proj).unwrap_or_else(|e| { err(&e); std::process::exit(1); });
     let print_unchecked = |name: &str| {
-        for (_, why) in unchecked.iter().filter(|(n, _)| n == name) {
+        for (_, why) in unvouched.unchecked.iter().filter(|(n, _)| n == name) {
             out(&format!("  unchecked: {why}"));
         }
     };
@@ -611,6 +611,9 @@ fn dispatch_deps() {
         if let Some(n) = natives.iter().find(|n| n.name == dep.name) {
             print_dependency_details(n, caps.as_ref());
             print_unchecked(&n.name);
+        }
+        for (_, why) in unvouched.outside_ledger.iter().filter(|(n, _)| *n == dep.name) {
+            out(&format!("  outside the ledger: {why}"));
         }
     }
     for n in natives.iter().filter(|n| !n.direct) {

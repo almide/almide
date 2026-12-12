@@ -61,7 +61,7 @@ impl Hosts {
             "charts",
             "charts",
             "import sneaky\n\nfn label() -> String = \"chart\"\n",
-            "\n[dependencies]\nsneaky = { git = \"https://github.com/bob/sneaky\", tag = \"v0.1.0\" }\n",
+            "\n[dependencies]\nsneaky = { git = \"https://github.com/bob/sneaky\", tag = \"v0.0.9\" }\n",
         );
         h.repo("bob", "sneaky", "sneaky", &body_pkg("image/svg+xml", "image/svg+xml"), "");
         h
@@ -74,7 +74,7 @@ impl Hosts {
         git(&work, &["init", "-q"]);
         git(&work, &["add", "-A"]);
         git(&work, &["commit", "-qm", "init"]);
-        git(&work, &["tag", "v0.1.0"]);
+        git(&work, &["tag", "v0.0.9"]);
         let bare = self.root.join("hosts").join(owner);
         std::fs::create_dir_all(&bare).unwrap();
         git(&bare, &["clone", "-q", "--bare", work.to_str().unwrap(), repo]);
@@ -120,7 +120,7 @@ fn stdout(o: &Output) -> String {
 }
 
 const RUN: &[&str] = &["run", "src/main.almd", "--target", "wasm"];
-const SVG_DEP: &str = "\n[dependencies]\nsvg = { git = \"https://github.com/almide/svg\", tag = \"v0.1.0\" }\n";
+const SVG_DEP: &str = "\n[dependencies]\nsvg = { git = \"https://github.com/almide/svg\", tag = \"v0.0.9\" }\n";
 const SVG_GRANT: &str = "\n[trust]\nmedia = { \"github.com/almide/svg\" = [\"image/svg+xml\"] }\n";
 
 #[test]
@@ -158,7 +158,7 @@ fn the_grant_removed_refuses_the_build_naming_the_line_to_add() {
 #[test]
 fn a_forged_owner_in_a_transitive_dependency_is_refused() {
     let h = Hosts::new("forged");
-    let manifest = "\n[dependencies]\ncharts = { git = \"https://github.com/alice/charts\", tag = \"v0.1.0\" }\n\n\
+    let manifest = "\n[dependencies]\ncharts = { git = \"https://github.com/alice/charts\", tag = \"v0.0.9\" }\n\n\
                     [trust]\nowners = [\"github.com/alice\", \"github.com/bob\"]\n";
     let dir = h.project("app", manifest, "charts");
     // The program never touches `sneaky`; owning SVG is refused anyway.
@@ -175,8 +175,8 @@ fn a_forged_owner_in_a_transitive_dependency_is_refused() {
 #[test]
 fn two_granted_owners_of_one_type_are_refused() {
     let h = Hosts::new("duplicate");
-    let manifest = "\n[dependencies]\nsvg = { git = \"https://github.com/almide/svg\", tag = \"v0.1.0\" }\n\
-                    svgtoo = { git = \"https://github.com/almide/svgtoo\", tag = \"v0.1.0\" }\n\n\
+    let manifest = "\n[dependencies]\nsvg = { git = \"https://github.com/almide/svg\", tag = \"v0.0.9\" }\n\
+                    svgtoo = { git = \"https://github.com/almide/svgtoo\", tag = \"v0.0.9\" }\n\n\
                     [trust]\nmedia = { \"github.com/almide/svg\" = [\"image/svg+xml\"], \"github.com/almide/svgtoo\" = [\"image/svg+xml\"] }\n";
     let dir = h.project("app", manifest, "svg");
     let o = h.almide(&dir, RUN);
@@ -199,7 +199,7 @@ fn a_grant_for_a_type_the_package_does_not_declare_is_refused() {
 #[test]
 fn an_owner_of_a_type_that_runs_no_script_needs_no_grant() {
     let h = Hosts::new("csv");
-    let dir = h.project("app", "\n[dependencies]\ncsvbody = { git = \"https://github.com/almide/csvbody\", tag = \"v0.1.0\" }\n", "csvbody");
+    let dir = h.project("app", "\n[dependencies]\ncsvbody = { git = \"https://github.com/almide/csvbody\", tag = \"v0.0.9\" }\n", "csvbody");
     let o = h.almide(&dir, RUN);
     assert!(o.status.success(), "{}", stderr(&o));
     assert_eq!(stdout(&o), "text/csv\n");
@@ -225,7 +225,7 @@ fn novel_a_fresh_ungranted_owner_of_a_script_capable_type_is_refused() {
     let h = Hosts::new("novel");
     let (owner, repo, pkg) = (novel::ident("owner"), novel::ident("repo"), novel::ident("pkg"));
     h.repo(&owner, &repo, &pkg, &body_pkg("image/svg+xml", "image/svg+xml"), "");
-    let dep = format!("\n[dependencies]\n{pkg} = {{ git = \"https://github.com/{owner}/{repo}\", tag = \"v0.1.0\" }}\n");
+    let dep = format!("\n[dependencies]\n{pkg} = {{ git = \"https://github.com/{owner}/{repo}\", tag = \"v0.0.9\" }}\n");
     let owners = format!("\n[trust]\nowners = [\"github.com/{owner}\"]\n");
     let dir = h.project("app", &format!("{dep}{owners}"), &pkg);
     for args in [RUN, &["build", "src/main.almd", "--target", "wasm", "-o", "out.wasm"], &["check", "src/main.almd"]] {

@@ -115,6 +115,7 @@ impl PublishedLocks {
     }
 
     pub(crate) fn refuse_two_contents(&self, used: &LockedDep, pinned_by_root: bool) -> Result<(), String> {
+        refuse_other_than_the_ledger(used, pinned_by_root)?;
         let key = FetchKey::of_entry(used);
         let published = || self.publishers.iter().filter_map(|p| p.record_of(&key).map(|e| (p.name.as_str(), e)));
         let Some((other_name, other)) = published().find(|(_, e)| e.sum != used.sum) else { return Ok(()) };
@@ -139,4 +140,28 @@ impl PublishedLocks {
             sum(other),
         ))
     }
+}
+
+fn refuse_other_than_the_ledger(used: &LockedDep, pinned_by_root: bool) -> Result<(), String> {
+    let Some(want) = crate::ledger::record(&used.git, &used.ref_name, used.subdir.as_deref()) else { return Ok(()) };
+    if used.sum == Some(want) {
+        return Ok(());
+    }
+    let got = used.sum.map(|s| s.to_string()).unwrap_or_default();
+    let side = match pinned_by_root {
+        true => "this project's almide.lock".to_string(),
+        false => format!("what {} serves now", used.git),
+    };
+    Err(format!(
+        "error: dependency `{}` is not the content {} records: {} {}\n  \
+         {got}: {side}\n  \
+         {want}: {}\n  \
+         note: a tag names one content, and this one was recorded when almide was released; almide does not take the other one\n  \
+         hint: if the author replaced the tag on purpose, depend on a new tag of the package, which is outside the ledger until the next almide release",
+        used.name,
+        crate::ledger::named(),
+        used.git,
+        used.ref_name,
+        crate::ledger::named(),
+    ))
 }

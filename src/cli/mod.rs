@@ -226,15 +226,20 @@ pub fn proc_grant_of_every_command(proj: &crate::project::Project) -> Result<(),
 }
 
 pub fn unchecked_dependencies(proj: &crate::project::Project) -> Result<(), String> {
-    let found = crate::project_fetch::unchecked_deps(proj).inspect_err(|e| err(e))?;
-    if found.is_empty() {
+    let found = crate::project_fetch::unvouched_deps(proj).inspect_err(|e| err(e))?;
+    if found.unchecked.is_empty() && found.outside_ledger.is_empty() {
         return Ok(());
     }
-    for (_, why) in &found {
+    for (_, why) in found.unchecked.iter().chain(&found.outside_ledger) {
         err(&format!("error: --profile critical refuses a dependency nobody vouches for: {why}"));
     }
-    err("  hint: use a version of the package that requires it whose repository has a complete almide.lock, or name the dependency in this project's own almide.toml (ADR-0045)");
-    Err("an unchecked dependency under --profile critical".to_string())
+    if !found.unchecked.is_empty() {
+        err("  hint: use a version of the package that requires it whose repository has a complete almide.lock, or name the dependency in this project's own almide.toml (ADR-0045)");
+    }
+    if !found.outside_ledger.is_empty() {
+        err("  hint: depend on a tag the ledger records (a tag of a github.com/almide package released before this almide), or vendor the package as a `path =` dependency (ADR-0047)");
+    }
+    Err("a dependency nobody vouches for under --profile critical".to_string())
 }
 
 fn every_command(list: Option<&[String]>) -> bool {

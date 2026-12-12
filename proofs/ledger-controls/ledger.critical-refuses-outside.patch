@@ -1,0 +1,14 @@
+# Negative control of ledger.critical-refuses-outside (ADR-0047; applied by the probe branch, kept applicable by tests/ledger_test.rs): --profile critical does not refuse a direct dependency outside the ledger (ADR-0047 D5).
+# control_test: tests/ledger_test.rs::a_direct_dependency_outside_the_ledger_is_named_and_counted_once_listed_and_refused_by_critical
+diff --git a/src/cli/mod.rs b/src/cli/mod.rs
+--- a/src/cli/mod.rs
++++ b/src/cli/mod.rs
+@@ -227,7 +227,7 @@ pub fn proc_grant_of_every_command(proj: &crate::project::Project) -> Result<(),
+ 
+ pub fn unchecked_dependencies(proj: &crate::project::Project) -> Result<(), String> {
+     let found = crate::project_fetch::unvouched_deps(proj).inspect_err(|e| err(e))?;
+-    if found.unchecked.is_empty() && found.outside_ledger.is_empty() {
++    if found.unchecked.is_empty() {
+         return Ok(());
+     }
+     for (_, why) in found.unchecked.iter().chain(&found.outside_ledger) {

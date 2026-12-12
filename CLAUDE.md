@@ -47,6 +47,11 @@ The release workflow (`.github/workflows/release.yml`, triggered by `v*` tag pus
 Correct flow:
 
 1. Bump `Cargo.toml` version on `develop`, commit, push
+   - **Refresh the bundled ledger** (ADR-0047) in the same push:
+     `bash scripts/gen-almide-ledger.sh <a released almide>` rewrites
+     `src/almide_ledger.txt` with every tag of the `github.com/almide` packages
+     that almide can fetch; commit the diff. A tag published after this is
+     outside the ledger until the next release.
 2. Wait for `develop` CI to be green
 3. PR `develop → main`, merge (requires green CI — do not force-merge releases)
 4. `git tag vX.Y.Z <merge-commit>` and `git push origin vX.Y.Z`
