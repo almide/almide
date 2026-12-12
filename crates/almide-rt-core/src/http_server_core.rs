@@ -329,11 +329,13 @@ struct HttpServerVisit<'a> {
     waiting: Option<std::sync::Arc<HttpServerWaiting>>,
     /// The read timeout its socket has ([`HttpServerReader`]).
     timeout: Option<std::time::Duration>,
+    /// The read buffer, one for the connection's requests (#5139).
+    inbox: std::vec::Vec<u8>,
 }
 
 impl<'a> HttpServerVisit<'a> {
     fn new(accepted: std::time::Instant, rest: &'a std::sync::Arc<HttpServerRest>) -> HttpServerVisit<'a> {
-        HttpServerVisit { rest, accepted: Some(accepted), waiting: None, timeout: None }
+        HttpServerVisit { rest, accepted: Some(accepted), waiting: None, timeout: None, inbox: std::vec::Vec::new() }
     }
 
     /// Wait up to `ms` for the first byte of the next request; answers when it
@@ -381,7 +383,7 @@ fn http_server_first_byte(reader: &mut HttpServerReader<'_>, since: std::time::I
         if reader.wait_at_most(wait).is_err() {
             return false;
         }
-        match std::io::BufRead::fill_buf(&mut reader.bytes) {
+        match reader.bytes.fill_buf() {
             Ok(bytes) => return !bytes.is_empty(),
             Err(e) => match e.kind() {
                 // Interrupted, or out of time: look at the clock.
@@ -417,14 +419,18 @@ fn http_server_receive(
     }
     let stream = std::sync::Arc::new(stream);
     let (read, alone) = {
-        let mut reader = HttpServerReader::new(&stream, visit.timeout);
+        let mut reader = HttpServerReader::with(&stream, visit.timeout, std::mem::take(&mut visit.inbox));
         let at = match accepted {
             Some(at) => at,
             None => visit.wait(&stream, &mut reader, limits.keep_alive_ms)?,
         };
         let read = http_server_read_request(&mut reader, at, limits);
         visit.timeout = reader.timeout;
-        (read, reader.bytes.buffer().is_empty())
+        let alone = reader.bytes.buffer().is_empty();
+        // The buffer serves the next request; a connection with bytes left
+        // over is not kept, so nothing of this one is read twice.
+        visit.inbox = reader.bytes.into_buf();
+        (read, alone)
     };
     let stream = std::sync::Arc::into_inner(stream)?;
     match read {
@@ -1064,14 +1070,68 @@ pub fn http_server_watch(listener: &std::net::TcpListener, drain_ms: u64, force:
 /// A connection's bytes, and the read timeout its socket has, as this code
 /// last set it: asking for the same one again is no system call.
 struct HttpServerReader<'a> {
-    bytes: std::io::BufReader<&'a std::net::TcpStream>,
+    bytes: HttpServerInbox<'a>,
     /// `None`: none was set yet.
     timeout: Option<std::time::Duration>,
 }
 
+/// The buffered bytes of a connection, in a buffer the connection keeps from
+/// one request to the next (#5139): a kept connection's request allocates no
+/// read buffer of its own.
+struct HttpServerInbox<'a> {
+    stream: &'a std::net::TcpStream,
+    buf: std::vec::Vec<u8>,
+    pos: usize,
+    end: usize,
+}
+
+/// The read buffer's size: what `std::io::BufReader` holds.
+const HTTP_SERVER_INBOX: usize = 8 * 1024;
+
+impl<'a> HttpServerInbox<'a> {
+    fn buffer(&self) -> &[u8] {
+        &self.buf[self.pos..self.end]
+    }
+
+    /// The buffered bytes, read from the socket when there are none.
+    fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
+        if self.pos >= self.end {
+            if self.buf.len() < HTTP_SERVER_INBOX {
+                self.buf.resize(HTTP_SERVER_INBOX, 0);
+            }
+            let n = std::io::Read::read(&mut self.stream, &mut self.buf)?;
+            self.pos = 0;
+            self.end = n;
+        }
+        Ok(self.buffer())
+    }
+
+    fn consume(&mut self, n: usize) {
+        self.pos = (self.pos + n).min(self.end);
+    }
+
+    fn get_ref(&self) -> &std::net::TcpStream {
+        self.stream
+    }
+
+    /// Read from the socket itself, past the buffer.
+    fn read_direct(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        std::io::Read::read(&mut self.stream, out)
+    }
+
+    fn into_buf(self) -> std::vec::Vec<u8> {
+        self.buf
+    }
+}
+
 impl<'a> HttpServerReader<'a> {
     fn new(stream: &'a std::net::TcpStream, timeout: Option<std::time::Duration>) -> HttpServerReader<'a> {
-        HttpServerReader { bytes: std::io::BufReader::new(stream), timeout }
+        HttpServerReader::with(stream, timeout, std::vec::Vec::new())
+    }
+
+    /// A reader over `buf`, a buffer of the connection's own.
+    fn with(stream: &'a std::net::TcpStream, timeout: Option<std::time::Duration>, buf: std::vec::Vec<u8>) -> HttpServerReader<'a> {
+        HttpServerReader { bytes: HttpServerInbox { stream, buf, pos: 0, end: 0 }, timeout }
     }
 
     /// Let each read from here on take `time` at most.
@@ -1098,18 +1158,22 @@ fn http_server_fill<'a>(
     // Nothing read yet: a silent or vanished connection is dropped. Past the
     // first byte, running out of time is the clock's answer: the header
     // deadline's 408 while the head is read, the request timeout's 503 after.
+    // Bytes already here are read without asking the kernel, or the clock,
+    // for anything.
+    if !reader.bytes.buffer().is_empty() {
+        return reader.bytes.fill_buf().map_err(|_| HttpServerReject::Drop);
+    }
     let late = if started { HttpServerReject::Status(clock.late) } else { HttpServerReject::Drop };
     let Some(left) = http_server_timeout(clock.at) else {
         return Err(late);
     };
-    // Bytes already here are read without asking the kernel for anything.
-    if reader.bytes.buffer().is_empty() && reader.wait_at_most(left).is_err() {
+    if reader.wait_at_most(left).is_err() {
         return Err(HttpServerReject::Drop);
     }
     // An interrupted read moved no bytes: read again (EINTR under
     // SO_RCVTIMEO — the client core's `http_read_retrying` says why). The
     // retry is a separate call so the borrow of the buffer ends with it.
-    while let Err(e) = std::io::BufRead::fill_buf(&mut reader.bytes) {
+    while let Err(e) = reader.bytes.fill_buf() {
         if e.kind() == std::io::ErrorKind::Interrupted {
             continue;
         }
@@ -1119,7 +1183,7 @@ fn http_server_fill<'a>(
             HttpServerReject::Drop
         });
     }
-    std::io::BufRead::fill_buf(&mut reader.bytes).map_err(|_| HttpServerReject::Drop)
+    reader.bytes.fill_buf().map_err(|_| HttpServerReject::Drop)
 }
 
 /// One line without its line ending; `too_long` answers a line over the limit.
@@ -1141,25 +1205,38 @@ fn http_server_line(
             Some(i) => (i + 1, true),
             None => (buf.len(), false),
         };
+        // The whole line is in the buffer (the usual case): its text is made
+        // from there, with no copy on the way.
+        if done && line.is_empty() {
+            let text = if take > HTTP_SERVER_MAX_LINE { Err(too_long) } else { http_server_line_text(&buf[..take]) };
+            reader.bytes.consume(take);
+            return text;
+        }
         line.extend_from_slice(&buf[..take]);
-        std::io::BufRead::consume(&mut reader.bytes, take);
+        reader.bytes.consume(take);
         if line.len() > HTTP_SERVER_MAX_LINE {
             return Err(too_long);
         }
         if done {
-            // RFC 9112 §2.2 (C-405): a line ends in CRLF, and a CR anywhere
-            // else is refused — a bare LF or a bare CR is read differently by
-            // a proxy that accepts it.
-            if !line.ends_with(b"\r\n") {
-                return Err(HttpServerReject::Status(400));
-            }
-            line.truncate(line.len() - 2);
-            if line.contains(&b'\r') {
-                return Err(HttpServerReject::Status(400));
-            }
-            return Ok(String::from_utf8_lossy(&line).into_owned());
+            return http_server_line_text(&line);
         }
     }
+}
+
+/// The text of a line read whole, its CRLF included. RFC 9112 §2.2 (C-405): a
+/// line ends in CRLF, and a CR anywhere else is refused — a bare LF or a bare
+/// CR is read differently by a proxy that accepts it.
+fn http_server_line_text(raw: &[u8]) -> Result<String, HttpServerReject> {
+    let Some(text) = raw.strip_suffix(b"\r\n") else {
+        return Err(HttpServerReject::Status(400));
+    };
+    if text.contains(&b'\r') {
+        return Err(HttpServerReject::Status(400));
+    }
+    Ok(match std::str::from_utf8(text) {
+        Ok(t) => t.to_owned(),
+        Err(_) => String::from_utf8_lossy(text).into_owned(),
+    })
 }
 
 /// The most of a body read at once.
@@ -1177,7 +1254,7 @@ fn http_server_read_into(
     loop {
         let left = http_server_timeout(clock.at).ok_or_else(late)?;
         reader.wait_at_most(left).map_err(|_| HttpServerReject::Drop)?;
-        match std::io::Read::read(reader.bytes.get_mut(), out) {
+        match reader.bytes.read_direct(out) {
             Ok(0) => return Err(HttpServerReject::Status(400)),
             Ok(n) => return Ok(n),
             Err(e) => match e.kind() {
@@ -1217,7 +1294,7 @@ fn http_server_exact(
         }
         let take = buf.len().min(left);
         out.extend_from_slice(&buf[..take]);
-        std::io::BufRead::consume(&mut reader.bytes, take);
+        reader.bytes.consume(take);
         left -= take;
     }
     Ok(())
@@ -1332,8 +1409,10 @@ fn http_server_read_headers(
         if name.is_empty() || !name.bytes().all(tchar) {
             return Err(HttpServerReject::Status(400));
         }
-        let key = name.to_string();
         let val = line[idx + 1..].trim_matches([' ', '\t']).to_string();
+        // The name keeps the line's own allocation.
+        let mut key = line;
+        key.truncate(idx);
         framing.note(&key, &val)?;
         headers.push((key, val));
     }
@@ -1631,27 +1710,34 @@ pub fn http_server_response_bytes_for(head: bool, status: i64, headers: &[(Strin
 /// a kept one's response is the same without its `Connection` line.
 fn http_server_response_bytes_on(keep: bool, head: bool, status: i64, headers: &[(String, String)], body: impl AsRef<[u8]>) -> std::vec::Vec<u8> {
     let body = body.as_ref();
-    let mut out = format!("HTTP/1.1 {} {}\r\n", status, http_server_reason(status));
+    let informational = (100..200).contains(&status);
+    let sends_body = !(head || informational || status == 204 || status == 304);
+    // One buffer, sized for the whole response: the head's fixed lines, the
+    // handler's fields and the body.
+    let fields: usize = headers.iter().map(|(k, v)| k.len() + v.len() + 4).sum();
+    let mut out = std::vec::Vec::with_capacity(128 + fields + if sends_body { body.len() } else { 0 });
+    let _ = std::io::Write::write_fmt(&mut out, format_args!("HTTP/1.1 {} {}\r\n", status, http_server_reason(status)));
     for (k, v) in headers {
         if HTTP_SERVER_OWNED_FIELDS.iter().any(|f| k.eq_ignore_ascii_case(f)) {
             continue;
         }
-        out.push_str(&format!("{}: {}\r\n", k, v));
+        out.extend_from_slice(k.as_bytes());
+        out.extend_from_slice(b": ");
+        out.extend_from_slice(v.as_bytes());
+        out.extend_from_slice(b"\r\n");
     }
     // A secure field (C-407, #4134, owner ruling 2026-11-25): every response
     // says `X-Content-Type-Options: nosniff`; a handler's own is dropped above,
     // so a script-capable body the application granted itself is never sniffed.
-    out.push_str("X-Content-Type-Options: nosniff\r\n");
+    out.extend_from_slice(b"X-Content-Type-Options: nosniff\r\n");
     if !keep {
-        out.push_str("Connection: close\r\n");
+        out.extend_from_slice(b"Connection: close\r\n");
     }
-    let informational = (100..200).contains(&status);
     if !(informational || status == 204) {
-        out.push_str(&format!("Content-Length: {}\r\n", body.len()));
+        let _ = std::io::Write::write_fmt(&mut out, format_args!("Content-Length: {}\r\n", body.len()));
     }
-    out.push_str("\r\n");
-    let mut out = out.into_bytes();
-    if !(head || informational || status == 204 || status == 304) {
+    out.extend_from_slice(b"\r\n");
+    if sends_body {
         out.extend_from_slice(body);
     }
     out
@@ -1662,14 +1748,14 @@ fn http_server_response_bytes_on(keep: bool, head: bool, status: i64, headers: &
 /// plus one stderr line, and a response that arrives after the request
 /// timeout (ADR-0020 §5.7) is a `503`.
 pub fn http_server_write(mut conn: HttpServerConn, status: i64, headers: &[(String, String)], body: impl AsRef<[u8]>) -> Result<(), String> {
-    let plain = [("Content-Type".to_string(), "text/plain".to_string())];
+    let plain = || [("Content-Type".to_string(), "text/plain".to_string())];
     if let Some(why) = headers.iter().find_map(|(k, v)| http_server_bad_header(k, v)).or_else(|| http_server_bad_status(status)) {
         eprintln!("http.serve: refused the response: {why}");
-        return http_server_send(conn, 500, &plain, "Internal Server Error");
+        return http_server_send(conn, 500, &plain(), "Internal Server Error");
     }
     if std::time::Instant::now() >= conn.deadline {
         conn.keep = None;
-        return http_server_send(conn, 503, &plain, http_server_reason(503));
+        return http_server_send(conn, 503, &plain(), http_server_reason(503));
     }
     http_server_send(conn, status, headers, body)
 }
