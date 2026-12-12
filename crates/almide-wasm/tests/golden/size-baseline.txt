@@ -362,6 +362,7 @@
 2564	spec/wasm_cross/guard_chain_cons_list.almd
 3503	spec/wasm_cross/guard_err_in_call_arg_block.almd
 7405	spec/wasm_cross/guard_jump_in_value_fn.almd
+11478	spec/wasm_cross/guard_leaves_the_callback.almd
 3892	spec/wasm_cross/guard_let_early_exit_from_branch_arm.almd
 14059	spec/wasm_cross/guard_let_forms.almd
 10148	spec/wasm_cross/guard_let_forms_typed_err.almd

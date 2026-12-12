@@ -82,6 +82,10 @@ fn emit_with_ops(ir: &IrProgram, library: bool) -> Result<(Vec<u8>, std::collect
     // #4944: a checked reader's Option taken apart on the spot is read in
     // place (inline_calls/readers.rs), before arg_temps names the Option.
     advance(&mut cur, crate::inline_calls::inline_checked_readers);
+    // A callback's `guard` leaves the callback: none reaches an arm that would
+    // inline it into this frame's `return` (before eta.rs, which serves the
+    // ones that keep a frame of their own).
+    advance(&mut cur, crate::guard_callback::keep_guards_in_their_lambda);
     // #2750: a fn VALUE as a HOF callback becomes the literal lambda the
     // arms inline (eta.rs) — one HOF lowering, never a second call path.
     advance(&mut cur, eta::eta_expand_callbacks);
