@@ -96,29 +96,35 @@ fn runtime_type(env: &Env, d: &DTy) -> Option<String> {
     })
 }
 
+/// A value that is no container: a scalar recoded, Bytes as the standard
+/// closure's wrapper, or a value whose two forms are one.
+fn convert_callback_leaf(env: &Env, d: &DTy, native: NTy, code: &str, into_native: bool) -> Option<String> {
+    if has_runtime_tuple(d) { return None; }
+    match d {
+        DTy::Bool if native == NTy::I64 => Some(if into_native {
+            format!("({code}) as i64")
+        } else { format!("({code}) != 0") }),
+        DTy::Unit if native == NTy::I64 => Some(if into_native {
+            format!("{{ {code}; 0_i64 }}")
+        } else { format!("{{ let _ = {code}; () }}") }),
+        DTy::Bytes if callback_bytes() && rec::is_bytes(native) => Some(if into_native {
+            format!("std::rc::Rc::unwrap_or_clone(({code}).into_rc())")
+        } else { format!("AlmideRcCow::from({code})") }),
+        _ => {
+            let runtime = kind_of(env, d)?;
+            if crate::native_value_repr::same_owned(runtime, native) { return Some(code.into()); }
+            let (from, to) = if into_native { (runtime, native) } else { (native, runtime) };
+            crate::native_value_repr::scalar_recode(code, from, to)
+                .or_else(|| crate::native_value_repr::tuple_copy(code, from, to))
+        }
+    }
+}
+
 /// `into_native` selects the direction. Every expression is evaluated once,
 /// and owned fields move through the adapter instead of escaping as references.
 fn convert_callback_value(env: &Env, d: &DTy, native: NTy, code: &str, into_native: bool) -> Option<String> {
     if !matches!(d, DTy::Tuple(_) | DTy::List(_) | DTy::Opt(_) | DTy::Result(_, _)) {
-        if has_runtime_tuple(d) { return None; }
-        return match d {
-            DTy::Bool if native == NTy::I64 => Some(if into_native {
-                format!("({code}) as i64")
-            } else { format!("({code}) != 0") }),
-            DTy::Unit if native == NTy::I64 => Some(if into_native {
-                format!("{{ {code}; 0_i64 }}")
-            } else { format!("{{ let _ = {code}; () }}") }),
-            DTy::Bytes if callback_bytes() && rec::is_bytes(native) => Some(if into_native {
-                format!("std::rc::Rc::unwrap_or_clone(({code}).into_rc())")
-            } else { format!("AlmideRcCow::from({code})") }),
-            _ => {
-                let runtime = kind_of(env, d)?;
-                if crate::native_value_repr::same_owned(runtime, native) { return Some(code.into()); }
-                let (from, to) = if into_native { (runtime, native) } else { (native, runtime) };
-                crate::native_value_repr::scalar_recode(code, from, to)
-                    .or_else(|| crate::native_value_repr::tuple_copy(code, from, to))
-            }
-        };
+        return convert_callback_leaf(env, d, native, code, into_native);
     }
     Some(match d {
         DTy::Tuple(es) => {
