@@ -24,6 +24,7 @@ if [ "${1:-}" = "--cli-log" ]; then
   exit 0
 fi
 
+command -v timeout >/dev/null || { echo "::error::native-walls: no \`timeout\` command on PATH (macOS: brew install coreutils), so no program can be judged"; exit 2; }
 "$BIN" --version >/dev/null || { echo "::error::native-walls: $BIN does not run"; exit 2; }
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 
@@ -58,6 +59,13 @@ xargs -P "$JOBS" -I{} bash -c 'judge_one "$@"' _ {} < "$WORK/main.txt" | sort -t
 total=$(wc -l < "$WORK/main.txt" | tr -d ' ')
 count() { awk -F'\t' -v c="$1" '$1 == c' "$WORK/rows.tsv" | wc -l | tr -d ' '; }
 echo "native-walls: $total programs — ok $(count ok), wall $(count wall), reject $(count reject), front $(count front), hang $(count hang)"
+
+# A sweep that judged nothing is not a pass: every program lands in `front`
+# when the tool itself fails to start.
+if [ "$(count ok)" -eq 0 ]; then
+  echo "::error::native-walls: none of the $total programs was accepted, so this run judged nothing"
+  exit 2
+fi
 
 if [ "$WRITE" -eq 1 ]; then
   awk -F'\t' '$1 == "wall" || $1 == "reject" { print $1 "\t" $2 }' "$WORK/rows.tsv"
