@@ -1265,6 +1265,8 @@ Tests: `scripts/check-installer-attestation.sh` (the installers' twin of the rul
 (`docs/specs/package-system.md` §6.4)。
 別のパッケージを通じて入る依存のうち、求めたパッケージの `almide.lock` に中身の記録が無いものには
 `unchecked:` の行が付く(ADR-0045、同 §7)。
+直接の依存のうち、コンパイラに同梱した台帳に無いもの(枝、台帳より新しい版、`subdir` のパッケージ、
+`github.com/almide` の外)には `outside the ledger:` の行が付く(ADR-0047)。
 
 ```bash
 almide deps

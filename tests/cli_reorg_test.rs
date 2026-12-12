@@ -248,7 +248,7 @@ fn bare_repo(root: &Path, owner: &str, pkg: &str) {
     git(&work, &["init", "-q"]);
     git(&work, &["add", "-A"]);
     git(&work, &["commit", "-qm", "init"]);
-    git(&work, &["tag", "v0.1.0"]);
+    git(&work, &["tag", "v0.0.9"]);
     let bare = root.join("hosts").join(owner);
     std::fs::create_dir_all(&bare).unwrap();
     git(&bare, &["clone", "-q", "--bare", work.to_str().unwrap(), pkg]);
@@ -275,7 +275,7 @@ fn remove_undoes_add_in_the_manifest_and_the_lock() {
 
     // From no dependency at all: back to the exact bytes, and no lock.
     let before = files(&dir);
-    let o = almide_hosted(&root, &dir, &["add", "csv@v0.1.0"]);
+    let o = almide_hosted(&root, &dir, &["add", "csv@v0.0.9"]);
     assert_eq!(o.status.code(), Some(0), "add: {}", text(&o.stderr));
     let added = files(&dir);
     assert_ne!(added, before, "add changed nothing");
@@ -285,10 +285,10 @@ fn remove_undoes_add_in_the_manifest_and_the_lock() {
     assert_eq!(files(&dir), before, "remove after add is the identity (manifest, lock)");
 
     // Next to another dependency: that one's manifest line and lock entry stay.
-    let o = almide_hosted(&root, &dir, &["add", "svg@v0.1.0"]);
+    let o = almide_hosted(&root, &dir, &["add", "svg@v0.0.9"]);
     assert_eq!(o.status.code(), Some(0), "add svg: {}", text(&o.stderr));
     let with_svg = files(&dir);
-    let o = almide_hosted(&root, &dir, &["add", "csv@v0.1.0"]);
+    let o = almide_hosted(&root, &dir, &["add", "csv@v0.0.9"]);
     assert_eq!(o.status.code(), Some(0), "add csv: {}", text(&o.stderr));
     let o = almide_hosted(&root, &dir, &["remove", "csv", "--json"]);
     let v = envelope(&o, "remove --json");

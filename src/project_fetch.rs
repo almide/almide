@@ -864,6 +864,7 @@ fn resolve_all_deps(project: &Project) -> Result<(Vec<FetchedDep>, Vec<Resolutio
             // cache-only resolve (`resolve_cached_deps`) never writes it (#4128).
             let _ = update_lock_file(&project.root, &project.dependencies, &resolved, &fetched);
             say_newly_unchecked(&locked, &resolved);
+            say_newly_outside_ledger(&locked, &outside_ledger(&project.dependencies, &resolved, &fetched));
         }
     }
 
@@ -912,10 +913,52 @@ fn unchecked_text(r: &Resolution) -> String {
     format!("the content of `{}` ({} {}) was not checked: no almide.lock published by {} records it", r.lock.name, r.lock.git, r.lock.ref_name, by.join(", "))
 }
 
-pub fn unchecked_deps(project: &Project) -> Result<Vec<(String, String)>, String> {
+fn outside_ledger(deps: &[Dependency], resolved: &[Resolution], fetched: &[FetchedDep]) -> Vec<LockedDep> {
+    let direct: Vec<&str> = deps.iter().filter(|d| d.git.is_some()).map(|d| d.name.as_str()).collect();
+    resolved_lock_entries(deps, resolved, fetched)
+        .into_iter()
+        .filter(|l| direct.contains(&l.name.as_str()) && !checked_by_ledger(l, resolved))
+        .collect()
+}
+
+fn checked_by_ledger(entry: &LockedDep, resolved: &[Resolution]) -> bool {
+    let key = FetchKey::of_entry(entry);
+    crate::ledger::record(&entry.git, &entry.ref_name, entry.subdir.as_deref()).is_some()
+        && resolved.iter().any(|r| r.request.tag.is_some() && FetchKey::of_entry(&r.lock) == key)
+}
+
+fn say_newly_outside_ledger(before: &[LockedDep], outside: &[LockedDep]) {
+    if outside.iter().any(|l| pin_of(before, &l.git, &l.ref_name, &l.subdir).is_none_or(|b| b.commit != l.commit || b.sum != l.sum)) {
+        err(&format!("note: {}", outside_ledger_text(outside)));
+    }
+}
+
+fn outside_ledger_text(outside: &[LockedDep]) -> String {
+    let count = match outside.len() {
+        1 => "1 direct dependency is".to_string(),
+        n => format!("{n} direct dependencies are"),
+    };
+    let names: Vec<String> = outside.iter().map(|l| format!("`{}` ({} {})", l.name, l.git, l.ref_name)).collect();
+    format!("{count} outside {}, so their first fetch was taken as the host served it: {}", crate::ledger::named(), names.join(", "))
+}
+
+pub struct Unvouched {
+    pub unchecked: Vec<(String, String)>,
+    pub outside_ledger: Vec<(String, String)>,
+}
+
+pub fn unvouched_deps(project: &Project) -> Result<Unvouched, String> {
     let _restore = OfflineGuard(OFFLINE.with(|o| o.replace(true)));
-    let (_, resolved) = resolve_all_deps(project)?;
-    Ok(resolved.iter().filter(|r| r.lock.unchecked).map(|r| (r.pkg_id.name.clone(), unchecked_text(r))).collect())
+    let (fetched, resolved) = resolve_all_deps(project)?;
+    let unchecked = resolved.iter().filter(|r| r.lock.unchecked).map(|r| (r.pkg_id.name.clone(), unchecked_text(r))).collect();
+    let outside_ledger = outside_ledger(&project.dependencies, &resolved, &fetched)
+        .into_iter()
+        .map(|l| {
+            let text = format!("`{}` ({} {}) is outside {}: its first fetch was taken as the host served it", l.name, l.git, l.ref_name, crate::ledger::named());
+            (l.name, text)
+        })
+        .collect();
+    Ok(Unvouched { unchecked, outside_ledger })
 }
 
 fn by_name(entries: &[LockedDep]) -> Vec<&LockedDep> {

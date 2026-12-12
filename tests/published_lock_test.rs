@@ -188,7 +188,7 @@ fn a_package_no_published_lock_records_is_let_through_and_marked() {
     std::fs::remove_file(&lock).expect("remove the lock");
     w.locked_requirer("mid", &w.tagged("leaf"));
     let (ok, text) = w.almide("third-user", &proj, &["check", "src/bounded.almd", "--profile", "critical", "--allow", "IO"]);
-    assert!(ok, "{text}");
+    assert!(!ok && !text.contains("was not checked") && text.contains("`mid`") && text.contains("is outside the ledger bundled with almide"), "{text}");
     assert!(!leaf_entry(&proj).unchecked);
 }
 

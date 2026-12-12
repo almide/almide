@@ -50,14 +50,14 @@ impl Hosts {
             "mylib",
             "mylib",
             "import util\n\nfn value() -> Int = util.value() * 2\n",
-            "\n[dependencies]\nutil = { git = \"https://github.com/bob/util\", tag = \"v0.1.0\" }\n",
+            "\n[dependencies]\nutil = { git = \"https://github.com/bob/util\", tag = \"v0.0.9\" }\n",
         );
         h.repo("bob", "util", "util", "fn value() -> Int = 5\n", "");
         h.repo("carol", "solo", "solo", "fn value() -> Int = 7\n", "");
         h
     }
 
-    /// A bare repository `<owner>/<repo>` holding package `pkg`, tagged v0.1.0.
+    /// A bare repository `<owner>/<repo>` holding package `pkg`, tagged v0.0.9.
     fn repo(&self, owner: &str, repo: &str, pkg: &str, src: &str, extra: &str) {
         let work = self.root.join("work").join(owner).join(repo);
         write(work.join("almide.toml"), &format!("[package]\nname = \"{pkg}\"\nversion = \"0.1.0\"\n{extra}"));
@@ -65,7 +65,7 @@ impl Hosts {
         git(&work, &["init", "-q"]);
         git(&work, &["add", "-A"]);
         git(&work, &["commit", "-qm", "init"]);
-        git(&work, &["tag", "v0.1.0"]);
+        git(&work, &["tag", "v0.0.9"]);
         let bare = self.root.join("hosts").join(owner);
         std::fs::create_dir_all(&bare).unwrap();
         git(&bare, &["clone", "-q", "--bare", work.to_str().unwrap(), repo]);
@@ -122,7 +122,7 @@ fn an_untrusted_add_is_refused_with_the_source_and_writes_nothing() {
     let h = Hosts::new("refuse");
     let dir = h.project("app", "", &[], "1");
     let before = read(dir.join("almide.toml"));
-    let o = h.almide(&dir, &["add", "carol/solo@v0.1.0"]);
+    let o = h.almide(&dir, &["add", "carol/solo@v0.0.9"]);
     let err = stderr(&o);
     assert_eq!(o.status.code(), Some(1), "{err}");
     for needle in [
@@ -130,7 +130,7 @@ fn an_untrusted_add_is_refused_with_the_source_and_writes_nothing() {
         "source: https://github.com/carol/solo",
         "owner: github.com/carol (not in [trust] owners)",
         "models often invent repository names",
-        "almide add carol/solo@v0.1.0 --trust github.com/carol",
+        "almide add carol/solo@v0.0.9 --trust github.com/carol",
         "if you chose this name yourself, do not trust it",
     ] {
         assert!(err.contains(needle), "missing `{needle}`:\n{err}");
@@ -145,10 +145,10 @@ fn an_untrusted_add_is_refused_with_the_source_and_writes_nothing() {
 fn add_with_the_matching_trust_writes_the_grant_and_builds() {
     let h = Hosts::new("trust");
     let dir = h.project("app", "", &["solo"], "solo.value()");
-    let o = h.almide(&dir, &["add", "carol/solo@v0.1.0", "--trust", "github.com/carol"]);
+    let o = h.almide(&dir, &["add", "carol/solo@v0.0.9", "--trust", "github.com/carol"]);
     assert!(o.status.success(), "{}", stderr(&o));
     let manifest = read(dir.join("almide.toml")).unwrap();
-    assert!(manifest.contains("solo = { git = \"https://github.com/carol/solo\", tag = \"v0.1.0\" }"), "{manifest}");
+    assert!(manifest.contains("solo = { git = \"https://github.com/carol/solo\", tag = \"v0.0.9\" }"), "{manifest}");
     assert!(manifest.contains("[trust]\nowners = [\"github.com/carol\"]"), "{manifest}");
     assert!(read(dir.join("almide.lock")).unwrap().contains("https://github.com/carol/solo"));
     let o = h.almide(&dir, RUN);
@@ -162,7 +162,7 @@ fn a_trust_flag_naming_another_owner_is_refused() {
     let dir = h.project("app", "", &[], "1");
     let before = read(dir.join("almide.toml"));
     for wrong in ["github.com/caro1", "caro1", "gitlab.com/carol"] {
-        let o = h.almide(&dir, &["add", "carol/solo@v0.1.0", "--trust", wrong]);
+        let o = h.almide(&dir, &["add", "carol/solo@v0.0.9", "--trust", wrong]);
         assert_eq!(o.status.code(), Some(1), "{}", stderr(&o));
         assert!(stderr(&o).contains("does not match the owner of https://github.com/carol/solo (github.com/carol)"), "{}", stderr(&o));
     }
@@ -172,7 +172,7 @@ fn a_trust_flag_naming_another_owner_is_refused() {
 #[test]
 fn a_transitive_untrusted_owner_is_refused_naming_the_chain() {
     let h = Hosts::new("transitive");
-    let manifest = "\n[dependencies]\nmylib = { git = \"https://github.com/alice/mylib\", tag = \"v0.1.0\" }\n\n[trust]\nowners = [\"github.com/alice\"]\n";
+    let manifest = "\n[dependencies]\nmylib = { git = \"https://github.com/alice/mylib\", tag = \"v0.0.9\" }\n\n[trust]\nowners = [\"github.com/alice\"]\n";
     let dir = h.project("app", manifest, &["mylib"], "mylib.value()");
     for args in [RUN, &["build", "src/main.almd", "--target", "wasm", "-o", "out.wasm"], &["test", "src/main.almd"]] {
         let o = h.almide(&dir, args);
@@ -194,7 +194,7 @@ fn a_transitive_untrusted_owner_is_refused_naming_the_chain() {
 fn a_locked_dependency_from_an_untrusted_owner_is_refused() {
     let h = Hosts::new("locked-untrusted");
     // Trusted once: build, so the lock is written.
-    let manifest = "\n[dependencies]\nsolo = { git = \"https://github.com/carol/solo\", tag = \"v0.1.0\" }\n";
+    let manifest = "\n[dependencies]\nsolo = { git = \"https://github.com/carol/solo\", tag = \"v0.0.9\" }\n";
     let dir = h.project("app", &format!("{manifest}\n[trust]\nowners = [\"github.com/carol\"]\n"), &["solo"], "solo.value()");
     let o = h.almide(&dir, RUN);
     assert!(o.status.success(), "{}", stderr(&o));
@@ -209,7 +209,7 @@ fn a_locked_dependency_from_an_untrusted_owner_is_refused() {
 #[test]
 fn a_source_changed_under_the_lock_is_refused_until_update() {
     let h = Hosts::new("source-changed");
-    let deps = |owner: &str| format!("\n[dependencies]\nsvg = {{ git = \"https://github.com/{owner}/svg\", tag = \"v0.1.0\" }}\n\n[trust]\nowners = [\"github.com/evil\"]\n");
+    let deps = |owner: &str| format!("\n[dependencies]\nsvg = {{ git = \"https://github.com/{owner}/svg\", tag = \"v0.0.9\" }}\n\n[trust]\nowners = [\"github.com/evil\"]\n");
     let dir = h.project("app", &deps("almide"), &["svg"], "svg.value()");
     let o = h.almide(&dir, RUN);
     assert_eq!(stdout(&o), "1\n", "{}", stderr(&o));
@@ -236,14 +236,14 @@ fn the_cache_is_keyed_by_source_so_a_same_named_package_cannot_answer() {
     let h = Hosts::new("cache");
     let evil = h.project(
         "first",
-        "\n[dependencies]\nsvg = { git = \"https://github.com/evil/svg\", tag = \"v0.1.0\" }\n\n[trust]\nowners = [\"github.com/evil\"]\n",
+        "\n[dependencies]\nsvg = { git = \"https://github.com/evil/svg\", tag = \"v0.0.9\" }\n\n[trust]\nowners = [\"github.com/evil\"]\n",
         &["svg"],
         "svg.value()",
     );
     let o = h.almide(&evil, RUN);
     assert_eq!(stdout(&o), "666\n", "{}", stderr(&o));
     // Same HOME, same package name and tag, the official source.
-    let honest = h.project("second", "\n[dependencies]\nsvg = { git = \"https://github.com/almide/svg\", tag = \"v0.1.0\" }\n", &["svg"], "svg.value()");
+    let honest = h.project("second", "\n[dependencies]\nsvg = { git = \"https://github.com/almide/svg\", tag = \"v0.0.9\" }\n", &["svg"], "svg.value()");
     let o = h.almide(&honest, RUN);
     assert_eq!(stdout(&o), "1\n", "the evil/svg checkout answered for almide/svg:\n{}", stderr(&o));
     // Two sources, two trees: the cache is keyed by content (ADR-0035 D4).
@@ -280,7 +280,7 @@ fn a_failed_fetch_leaves_the_manifest_untouched() {
     assert_eq!(read(dir.join("almide.toml")), before);
     // The fetch succeeds but locking it fails (an untrusted transitive):
     // both files go back.
-    let o = h.almide(&dir, &["add", "alice/mylib@v0.1.0", "--trust", "alice"]);
+    let o = h.almide(&dir, &["add", "alice/mylib@v0.0.9", "--trust", "alice"]);
     assert_eq!(o.status.code(), Some(1), "{}", stderr(&o));
     assert!(stderr(&o).contains("almide.toml and almide.lock are unchanged"), "{}", stderr(&o));
     assert_eq!(read(dir.join("almide.toml")), before);
@@ -292,9 +292,9 @@ fn dry_run_reports_the_verdict_and_writes_nothing() {
     let h = Hosts::new("dry-run");
     let dir = h.project("app", "", &[], "1");
     let before = read(dir.join("almide.toml"));
-    let o = h.almide(&dir, &["add", "carol/solo@v0.1.0", "--trust", "carol", "--dry-run"]);
+    let o = h.almide(&dir, &["add", "carol/solo@v0.0.9", "--trust", "carol", "--dry-run"]);
     assert!(o.status.success(), "{}", stderr(&o));
-    assert!(stdout(&o).contains("would add solo = https://github.com/carol/solo at v0.1.0"), "{}", stdout(&o));
+    assert!(stdout(&o).contains("would add solo = https://github.com/carol/solo at v0.0.9"), "{}", stdout(&o));
     let o = h.almide(&dir, &["add", "carol/solo", "--dry-run"]);
     assert_eq!(o.status.code(), Some(1), "an untrusted dry run must still say no");
     assert_eq!(read(dir.join("almide.toml")), before);
@@ -304,7 +304,7 @@ fn dry_run_reports_the_verdict_and_writes_nothing() {
 #[test]
 fn locked_refuses_what_the_lock_does_not_name() {
     let h = Hosts::new("locked");
-    let dir = h.project("app", "\n[dependencies]\nsvg = { git = \"https://github.com/almide/svg\", tag = \"v0.1.0\" }\n", &["svg"], "svg.value()");
+    let dir = h.project("app", "\n[dependencies]\nsvg = { git = \"https://github.com/almide/svg\", tag = \"v0.0.9\" }\n", &["svg"], "svg.value()");
     let run_locked: &[&str] = &["run", "src/main.almd", "--target", "wasm", "--locked"];
     let o = h.almide(&dir, run_locked);
     assert_eq!(o.status.code(), Some(1), "{}", stderr(&o));
@@ -336,13 +336,13 @@ fn a_dependency_name_that_is_not_an_identifier_is_refused_and_writes_nothing() {
         "so[lo",
         "so#lo",
     ] {
-        let o = h.almide(&dir, &["add", name, "--git", "https://github.com/carol/solo", "--tag", "v0.1.0", "--trust", "github.com/carol"]);
+        let o = h.almide(&dir, &["add", name, "--git", "https://github.com/carol/solo", "--tag", "v0.0.9", "--trust", "github.com/carol"]);
         assert!(!o.status.success(), "{name:?} was added:\n{}", stderr(&o));
         assert!(stderr(&o).contains("package name"), "{name:?}: the refusal does not name the bad name:\n{}", stderr(&o));
         assert_eq!(read(dir.join("almide.toml")).unwrap(), before, "{name:?} changed almide.toml");
     }
     // The control: the same command with an identifier adds it.
-    let o = h.almide(&dir, &["add", "solo", "--git", "https://github.com/carol/solo", "--tag", "v0.1.0", "--trust", "github.com/carol"]);
+    let o = h.almide(&dir, &["add", "solo", "--git", "https://github.com/carol/solo", "--tag", "v0.0.9", "--trust", "github.com/carol"]);
     assert!(o.status.success(), "{}", stderr(&o));
-    assert!(read(dir.join("almide.toml")).unwrap().contains("solo = { git = \"https://github.com/carol/solo\", tag = \"v0.1.0\" }"));
+    assert!(read(dir.join("almide.toml")).unwrap().contains("solo = { git = \"https://github.com/carol/solo\", tag = \"v0.0.9\" }"));
 }
