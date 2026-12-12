@@ -3,8 +3,8 @@
 diff --git a/crates/almide-frontend/src/check/type_budget.rs b/crates/almide-frontend/src/check/type_budget.rs
 --- a/crates/almide-frontend/src/check/type_budget.rs
 +++ b/crates/almide-frontend/src/check/type_budget.rs
-@@ -41,7 +41,7 @@
-     /// stopped (it stops just past the budget, so it is a lower bound).
+@@ -25,7 +25,7 @@ impl Checker {
+ 
      pub(crate) fn report_type_budget_at(&mut self, span: Option<crate::ast::Span>, counted: Option<u64>) {
          let key = span.map(|s| (s.line, s.col)).unwrap_or((0, 0));
 -        if !self.type_budget_sites.insert(key) {

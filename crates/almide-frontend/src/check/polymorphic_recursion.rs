@@ -1,31 +1,6 @@
-// E114 — a generic fn that reaches itself at a growing type (#4287).
-// `include!`d by check/mod.rs; it shares that module's scope and imports.
-//
-// Every generic fn is compiled once per type it is called at. A fn that calls
-// itself — directly, or through other generic fns — with a type built from
-// its own type parameter (`depth((x, x), n - 1)` inside `depth[T]`, which
-// asks for `depth[(T, T)]`) needs a new instance for every level, without
-// end. Monomorphization made one instance and kept the ill-typed self-call
-// in it, so the first error was the wasm wall (E082) or rustc (E0308).
-//
-// The rule is the expanding-cycle check: build a graph whose nodes are
-// (generic fn, type parameter) and whose edges are the bindings each call
-// inside a generic fn's body makes — `caller.T -> callee.U` when `U`'s
-// binding mentions `T`, GROWING when the binding is more than `T` itself.
-// A growing edge on a cycle is an unbounded chain of instances. Cycles of
-// plain edges (recursion at the same type, a swap of two parameters) make
-// finitely many instances and pass.
-//
-// Judged post-solve over the resolved generic calls (`generic_calls`, #2496).
-
 impl Checker {
-    /// Report every call that sits on a growing cycle of generic
-    /// instantiations. `start` is the first entry of `generic_calls` this
-    /// program added: earlier programs' calls take part in the graph, but
-    /// were already judged in their own pass.
     fn validate_polymorphic_recursion(&mut self, start: usize) {
         type Node = (Sym, Sym);
-        // (from, to, growing, call index)
         let mut edges: Vec<(Node, Node, bool, usize)> = Vec::new();
         for (i, call) in self.generic_calls.iter().enumerate() {
             let Some(caller) = call.caller else { continue };
@@ -50,8 +25,6 @@ impl Checker {
             if !*growing || *i < start {
                 continue;
             }
-            // Does the callee's parameter lead back to the caller's? The
-            // path's calls name the fns the cycle runs through.
             let Some(path) = find_path(&adj, *to, *from) else { continue };
             let call = &self.generic_calls[*i];
             let key = call.call_span.map(|s| (s.line, s.col)).unwrap_or((0, 0));
@@ -103,7 +76,6 @@ impl Checker {
     }
 }
 
-/// The rigid (declared) type variables `ty` mentions, each once.
 fn collect_rigid_vars(ty: &Ty, out: &mut Vec<Sym>) {
     let found: std::cell::RefCell<Vec<Sym>> = std::cell::RefCell::new(Vec::new());
     ty.any_child_recursive(&|t| {
@@ -119,8 +91,6 @@ fn collect_rigid_vars(ty: &Ty, out: &mut Vec<Sym>) {
     }
 }
 
-/// A path of edges from `from` to `to` (breadth-first), as the call indexes
-/// it runs through; `Some(vec![])` when `from == to`.
 fn find_path(
     adj: &std::collections::HashMap<(Sym, Sym), Vec<((Sym, Sym), usize)>>,
     from: (Sym, Sym),

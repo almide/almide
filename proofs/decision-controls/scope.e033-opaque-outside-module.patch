@@ -3,7 +3,7 @@
 diff --git a/crates/almide-frontend/src/check/infer_members.rs b/crates/almide-frontend/src/check/infer_members.rs
 --- a/crates/almide-frontend/src/check/infer_members.rs
 +++ b/crates/almide-frontend/src/check/infer_members.rs
-@@ -117,6 +117,9 @@ impl Checker {
+@@ -70,6 +70,9 @@ impl Checker {
                      .collect();
                  hits.sort_by(|x, y| x.0.as_str().cmp(y.0.as_str()));
                  let first = *hits.first()?;

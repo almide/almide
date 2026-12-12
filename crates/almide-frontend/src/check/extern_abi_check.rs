@@ -1,23 +1,3 @@
-//! E090: an `@extern(c)` signature with a type that has no C representation
-//! (#3054).
-//!
-//! The C ABI is a closed table (`almide_lang::types::extern_abi`): scalars at
-//! their width, `Bool` as an `int`, `String` parameters as a NUL-terminated
-//! copy, `Handle`, and `Region` (ADR-0031): a parameter crosses as (pointer,
-//! `size_t` length), and a return needs `@region(len = …, release = "…")`
-//! naming its length — a parameter of an integer type or an integer literal —
-//! and the C function that frees it. A list, bytes, map, record, variant,
-//! option, tuple or fn
-//! value has no C form, and a `mut` parameter has no C way to write back. Such
-//! a declaration used to pass `check` and die at rustc on a wrapper that
-//! spelled the type as its `Debug` text — the acceptance-parity class: check
-//! refuses what the build cannot honor. The renderer reads the same table.
-//!
-//! An `@export(c)` signature reads the same table in the other direction
-//! (#4447, #4448): it used to be checked for its Regions only, so a `String`
-//! parameter compiled into a Rust `String` parameter of an `extern "C"` fn
-//! (undefined behaviour for a C caller passing `const char*`), and an effect
-//! fn returning `Unit` or `String` died at rustc (E0605).
 use super::{Checker, err};
 use crate::ast::{AttrValue, Attribute, ExportAttr, ExternAttr, Param, Span, TypeExpr};
 use almide_lang::stdlib_info::REGION_ATTR;
@@ -29,7 +9,6 @@ use almide_lang::types::Ty;
 
 const HINT_SHIM: &str = "bind it through an `@extern(rust, \"crate::host\", \"f\")` fn in `native/*.rs` instead, which takes Almide values (`&[u8]`, `&[T]`, `&str`, records, …) and can call the C function itself";
 
-/// The parts of an `@extern` fn declaration its C ABI check reads.
 pub(super) struct ExternSig<'a> {
     pub name: &'a str,
     pub params: &'a [Param],
@@ -45,7 +24,6 @@ impl Checker {
         if let Some(attr) = region {
             self.check_region_attr(fn_name, params, &declared_ret, attr, decl_span);
         }
-        // The native build binds the FIRST attr naming a native kind.
         let first = extern_attrs.iter().find_map(|a| native_extern_kind(a.target.as_str()));
         if first != Some(NativeExtern::C) {
             return;
@@ -102,9 +80,6 @@ impl Checker {
         }
     }
 
-    /// `@region(len = …, release = "…")` (ADR-0031 D2, D6): only on an
-    /// `@extern` fn returning `Region`; `len` is a parameter of an integer
-    /// type or a non-negative integer literal; `release` is a C function name.
     fn check_region_attr(&mut self, fn_name: &str, params: &[Param], ret: &Ty, attr: &Attribute, span: Option<Span>) {
         let mut problems: Vec<String> = Vec::new();
         if !is_region(ret) {
@@ -146,13 +121,6 @@ impl Checker {
         );
     }
 
-    /// ADR-0031 amendment A2: an `@export(c)` fn may take a `Region`
-    /// parameter, which crosses as the C caller's `(const uint8_t*, size_t)`
-    /// and is read-only, or — named by `@region(out = p)` — as
-    /// `(uint8_t*, size_t)` and writable, both for the one call. It cannot
-    /// return one (the caller would get a pointer it cannot free), and a
-    /// `@region` clause on a fn without `@extern` is only `out = p` on an
-    /// `@export(c)` fn, naming a Region parameter.
     pub(super) fn check_export_c_regions(&mut self, sig: ExternSig<'_>, export_attrs: &[ExportAttr], attrs: &[Attribute]) {
         let ExternSig { name: fn_name, params, return_type, span } = sig;
         self.check_export_wasm_address(fn_name, return_type, export_attrs, span);
@@ -201,11 +169,6 @@ impl Checker {
         }
     }
 
-    /// #4519: `@export(wasm, "sym", returns: address)` makes a Region
-    /// result cross as its data address alone, so the fn must return a
-    /// Region (an `effect fn` declares the Region as its return). Anything
-    /// else would carry the option and mean nothing: E090, the boundary
-    /// signature check, refuses it.
     fn check_export_wasm_address(&mut self, fn_name: &str, return_type: &TypeExpr, export_attrs: &[ExportAttr], span: Option<Span>) {
         if !export_attrs.iter().any(|a| a.returns_address) {
             return;
@@ -222,11 +185,6 @@ impl Checker {
         );
     }
 
-    /// E090 for an `@export(c)` parameter or return outside the C ABI table
-    /// (`c_export_param_abi` / `c_export_return_abi`, #4447, #4448). The
-    /// return is the DECLARED one — an `effect fn`'s ok type, which its C
-    /// wrapper answers (C-452). A Region return is the caller of this fn's
-    /// own diagnostic (ADR-0031 amendment A2), so it is skipped here.
     fn reject_export_c_types(&mut self, fn_name: &str, params: &[Param], return_type: &TypeExpr, span: Option<Span>) {
         const HINT_TEXT: &str = "a C caller's `const char*` has no length and no owner: take the bytes as a `Region` parameter — \
              the caller passes `(const uint8_t*, size_t)` — and read them with `ffi.read(buf, 0, ffi.len(buf))!`";

@@ -3,9 +3,9 @@
 diff --git a/crates/almide-frontend/src/check/infer_closure_escape.rs b/crates/almide-frontend/src/check/infer_closure_escape.rs
 --- a/crates/almide-frontend/src/check/infer_closure_escape.rs
 +++ b/crates/almide-frontend/src/check/infer_closure_escape.rs
-@@ -25,7 +25,7 @@
-         // whose declaration was not recorded is refused inside a closure,
-         // never admitted.
+@@ -6,7 +6,7 @@ impl Checker {
+         }
+         use crate::type_env::MutableDecl;
          let refused = match self.env.mutable_decl.get(&name).copied() {
 -            Some(MutableDecl::Local { lambda_depth }) => self.env.lambda_depth > lambda_depth,
 +            Some(MutableDecl::Local { lambda_depth }) => { let _ = lambda_depth; false }

@@ -1,22 +1,3 @@
-// Free helper functions for `infer.rs` — block result-match collection, ident
-// collection, if-arm fix hints, and collection-type validation. Module-scope
-// (not `impl Checker`); `include!`d into `infer.rs`, so imports come from there.
-
-/// Collect Ident names that appear as match subjects with Ok/Err
-/// patterns inside a block. Used to suppress auto-unwrap of Result on
-/// the corresponding `let` bindings — the user wants to inspect the
-/// Result, so the Bind must keep its Result type.
-///
-/// Scoped (#2795): a `match m { ok/err }` names the NEAREST preceding `let m`
-/// of this block, not every binding spelled `m`. A shadowed `let m = <Result>`
-/// that nothing consumes must not borrow the skip of the `let m` after it —
-/// the lowering decides per `VarId`, so it auto-?'d the first binding while
-/// the checker had let it through without E041, and rustc rejected the result.
-/// Returns, per statement, the names consumed AFTER it that still refer to a
-/// binding at or before it (so a `let n` there keeps its Result iff `n` is in
-/// its set), and the names the whole list consumes from the scope outside it.
-/// Nested statement lists (blocks, loop bodies) are checked under their own
-/// sets, so a statement's set need not carry the names consumed inside it.
 pub(crate) fn collect_block_result_match_vars(
     stmts: &[ast::Stmt],
     tail: Option<&ast::Expr>,
@@ -26,15 +7,12 @@ pub(crate) fn collect_block_result_match_vars(
     let mut per_stmt = vec![std::collections::HashSet::new(); stmts.len()];
     for (i, s) in stmts.iter().enumerate().rev() {
         per_stmt[i] = live.clone();
-        // The binding at `i` shadows every name consumed after it; the
-        // statement's own value still refers to the bindings before it.
         if let Some(n) = stmt_bound_name(s) { live.remove(&n); }
         collect_in_stmt(s, &mut live);
     }
     (per_stmt, live)
 }
 
-/// The name a statement binds in its block's scope (`let` / `var`).
 fn stmt_bound_name(stmt: &ast::Stmt) -> Option<Sym> {
     match stmt {
         ast::Stmt::Let { name, .. } | ast::Stmt::Var { name, .. } => Some(*name),
@@ -42,7 +20,6 @@ fn stmt_bound_name(stmt: &ast::Stmt) -> Option<Sym> {
     }
 }
 
-/// The names a nested statement list consumes from its enclosing scope.
 fn collect_in_block(stmts: &[ast::Stmt], tail: Option<&ast::Expr>, out: &mut std::collections::HashSet<Sym>) {
     out.extend(collect_block_result_match_vars(stmts, tail).1);
 }
@@ -64,16 +41,6 @@ fn collect_in_stmt(stmt: &ast::Stmt, out: &mut std::collections::HashSet<Sym>) {
     }
 }
 
-// Traversal must reach a `match r { ok/err }` through EVERY value-carrying
-// wrapper — a missed form means the binding of `r` gets auto-unwrapped out
-// from under the match (porta mcp: the match sat inside an `ok(...)` tail,
-// the old Match/Block/If-only walk never saw it, and the Bind lost its
-// Result → invalid native Rust).
-/// The `Match { subject, arms }` arm of [`collect_in_expr`]: if any arm
-/// pattern-matches `Ok`/`Err`, the subject Ident (when it's a bare Ident)
-/// is a Result being inspected, so its name goes into `out`; either way,
-/// the subject and every arm's guard/body are still walked recursively.
-/// Verbatim text move.
 fn collect_in_match_expr(subject: &ast::Expr, arms: &[ast::MatchArm], out: &mut std::collections::HashSet<Sym>) {
     let arms_match_result = arms.iter().any(|a| matches!(
         &a.pattern,
@@ -91,10 +58,6 @@ fn collect_in_match_expr(subject: &ast::Expr, arms: &[ast::MatchArm], out: &mut 
     }
 }
 
-// Router: dispatches to a group helper by expr kind. Each helper handles an
-// independent subset of `ExprKind` and returns whether it matched — `out` is
-// a write-only accumulator (no arm ever reads back what an earlier arm
-// wrote), so grouping is behavior-preserving.
 fn collect_in_expr(expr: &ast::Expr, out: &mut std::collections::HashSet<Sym>) {
     if collect_in_expr_control(expr, out) { return; }
     if collect_in_expr_operators(expr, out) { return; }
@@ -102,7 +65,6 @@ fn collect_in_expr(expr: &ast::Expr, out: &mut std::collections::HashSet<Sym>) {
     collect_in_expr_collections(expr, out);
 }
 
-// Match/Block/If/IfLet/ForIn/While: nodes that carry statement lists or arms.
 fn collect_in_expr_control(expr: &ast::Expr, out: &mut std::collections::HashSet<Sym>) -> bool {
     match &expr.kind {
         ExprKind::Match { subject, arms, .. } => { collect_in_match_expr(subject, arms, out); true }
@@ -136,8 +98,6 @@ fn collect_in_expr_control(expr: &ast::Expr, out: &mut std::collections::HashSet
     }
 }
 
-// Single/dual-child operator-like nodes: unwrap-like wrappers, Unary,
-// Binary/Pipe/Compose, Range, UnwrapOr.
 fn collect_in_expr_operators(expr: &ast::Expr, out: &mut std::collections::HashSet<Sym>) -> bool {
     match &expr.kind {
         ExprKind::Paren { expr: inner, .. } | ExprKind::Some { expr: inner, .. }
@@ -168,7 +128,6 @@ fn collect_in_expr_operators(expr: &ast::Expr, out: &mut std::collections::HashS
     }
 }
 
-// Call/Member/TupleIndex/IndexAccess: callee/object-shaped access nodes.
 fn collect_in_expr_access(expr: &ast::Expr, out: &mut std::collections::HashSet<Sym>) -> bool {
     match &expr.kind {
         ExprKind::Call { callee, args, named_args, .. } => {
@@ -187,14 +146,11 @@ fn collect_in_expr_access(expr: &ast::Expr, out: &mut std::collections::HashSet<
     }
 }
 
-// List/Tuple/Fan/MapLiteral/Record/SpreadRecord/Lambda/InterpolatedString:
-// collection-literal nodes, recursing over a list/map of sub-expressions.
 fn collect_in_expr_collections(expr: &ast::Expr, out: &mut std::collections::HashSet<Sym>) {
     if collect_in_expr_seq_literals(expr, out) { return; }
     collect_in_expr_keyed_literals(expr, out);
 }
 
-// List/Tuple/Fan/Lambda: sequence-shaped literals and the lambda body.
 fn collect_in_expr_seq_literals(expr: &ast::Expr, out: &mut std::collections::HashSet<Sym>) -> bool {
     match &expr.kind {
         ExprKind::List { elements, .. } | ExprKind::Tuple { elements, .. } => {
@@ -210,7 +166,6 @@ fn collect_in_expr_seq_literals(expr: &ast::Expr, out: &mut std::collections::Ha
     }
 }
 
-// MapLiteral/Record/SpreadRecord/InterpolatedString: keyed/mixed literal forms.
 fn collect_in_expr_keyed_literals(expr: &ast::Expr, out: &mut std::collections::HashSet<Sym>) {
     match &expr.kind {
         ExprKind::MapLiteral { entries, .. } => {
@@ -232,16 +187,9 @@ fn collect_in_expr_keyed_literals(expr: &ast::Expr, out: &mut std::collections::
     }
 }
 
-/// If an `if/else` arm is a statement-only block that assigns to a variable
-/// (e.g. `{ high = mid - 1 }`), return its target name. This is the dojo
-/// binary-search / matrix-ops pattern: an arm does a side-effect instead of
-/// producing a value, so the whole if-expr types as Unit.
 fn arm_assign_target(expr: &ast::Expr) -> Option<String> {
     let ExprKind::Block { stmts, expr: tail } = &expr.kind else { return None };
     if tail.is_some() { return None; }
-    // Only single-statement blocks are unambiguous: `{ x = v }`. Multi-stmt
-    // blocks might legitimately produce a value via a trailing stmt we
-    // don't pattern-match, so skip to avoid false claims.
     if stmts.len() != 1 { return None; }
     match &stmts[0] {
         ast::Stmt::Assign { name, .. } => Some(name.to_string()),
@@ -267,18 +215,11 @@ fn if_arm_fix_hint(then: &ast::Expr, else_: &ast::Expr) -> Option<FixHint> {
     }
 }
 
-/// True if `ty` mentions a function type anywhere (directly or nested in a
-/// container/tuple/record). Such a type can't be hashed or compared.
 fn ty_mentions_fn(ty: &Ty) -> bool {
-    // Shared structure is searched once (ADR-0030 D5).
     ty.any_node(&mut |t| matches!(t, Ty::Fn { .. }))
 }
 
-/// `Some((message, hint))` if `ty` (or a nested type) uses a function where a
-/// comparable/hashable type is required: a `Set` element or a `Map` key.
-/// Closures are allowed as `Map` values, so only the key (arg 0) is checked.
 fn invalid_collection_type(ty: &Ty) -> Option<(&'static str, &'static str)> {
-    // Every nested type, each shared list once (ADR-0030 D5).
     ty.find_map_node(&mut |t| match t {
         Ty::Applied(TypeConstructorId::Set, args) if args.len() == 1 && ty_mentions_fn(&args[0]) => Some((
             "a `Set` element type cannot contain a function — closures have no equality or hashing",
@@ -292,21 +233,12 @@ fn invalid_collection_type(ty: &Ty) -> Option<(&'static str, &'static str)> {
     })
 }
 
-/// If `callee` names a generic collection constructor whose element type NO
-/// argument can constrain — `set.new()` (`Set[A]`) or `list.with_capacity(n)`
-/// (`List[A]`, the only arg being the capacity) — return its
-/// [`EmptyCollectionKind`] so the call is registered for the undecidable-empty
-/// check (E018). Any other callee returns `None`. Matched structurally on the
-/// `module.func` member form the parser produces for stdlib calls.
 fn empty_collection_ctor_kind(callee: &ast::Expr) -> Option<super::EmptyCollectionKind> {
     let ExprKind::Member { object, field } = &callee.kind else { return None; };
     let ExprKind::Ident { name: module } = &object.kind else { return None; };
     match (module.as_str(), field.as_str()) {
         ("set", "new") => Some(super::EmptyCollectionKind::SetNew),
         ("list", "with_capacity") => Some(super::EmptyCollectionKind::ListWithCapacity),
-        // `map.new()` is the constructor analogue of the empty `[:]` literal —
-        // a generic `Map[K, V]` with no key/value-bearing argument. Same fix
-        // family as the map literal (annotate the key/value types).
         ("map", "new") => Some(super::EmptyCollectionKind::MapLiteral),
         _ => None,
     }

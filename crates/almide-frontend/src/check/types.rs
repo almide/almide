@@ -1,5 +1,3 @@
-/// Inference types, type variables, and constraints for the constraint-based checker.
-
 use crate::types::Ty;
 use crate::intern::sym;
 
@@ -69,11 +67,6 @@ pub enum FixHint {
     },
 }
 
-/// The type an expression in TAIL position must produce (#2927): set for a
-/// fn body from its declared return, and carried into a block's tail, a
-/// match's arms and an if's branches. `effect_body` accepts the effect-fn
-/// leniency `constrain_effect_body` applies (a bare `T` for `Result[T, E]`,
-/// a `Result[T, _]` for a plain `T`).
 #[derive(Debug, Clone)]
 pub(crate) struct TailExpect {
     pub ty: Ty,
@@ -94,8 +87,6 @@ pub fn is_inference_var(ty: &Ty) -> Option<TyVarId> {
     }
     None
 }
-
-// ── Union-Find for type inference ────────────────────────────────────
 
 /// Disjoint-set (Union-Find) structure for type variable equivalence classes.
 /// Each type variable is a node. `union` merges equivalence classes;
@@ -147,11 +138,6 @@ impl UnionFind {
     /// Uses path halving (every other node points to grandparent) for amortized
     /// near-constant time without requiring &mut self.
     pub fn find(&self, mut id: u32) -> u32 {
-        // An id past the end of THIS UnionFind was never registered here, so it is
-        // its own representative (a free singleton). This happens when a TyVarId
-        // leaks in from an outer scope after a fresh UnionFind is swapped in for
-        // module/nested inference — returning `id` instead of indexing keeps the
-        // checker total instead of panicking (#653).
         while (id as usize) < self.parent.len() && self.parent[id as usize] != id {
             id = self.parent[id as usize];
         }
@@ -165,17 +151,12 @@ impl UnionFind {
         let ra = self.find(a);
         let rb = self.find(b);
         if ra == rb { return; }
-        // A root past the end is a foreign/leaked id (see `find`) — this
-        // UnionFind owns no slot for it, so there is nothing to merge (#653).
         if (ra as usize) >= self.parent.len() || (rb as usize) >= self.parent.len() { return; }
         let (winner, loser) = if self.rank[ra as usize] >= self.rank[rb as usize] { (ra, rb) } else { (rb, ra) };
         self.parent[loser as usize] = winner;
         if self.rank[winner as usize] == self.rank[loser as usize] {
             self.rank[winner as usize] += 1;
         }
-        // Merge bound types: prefer the one that has a concrete binding —
-        // and, in a record literal's class, a nominal binding over a
-        // structural one (#3290).
         let loser_bound = self.bound[loser as usize].take();
         let literal = self.literal[winner as usize] || self.literal[loser as usize];
         self.literal[winner as usize] = literal;
@@ -193,8 +174,6 @@ impl UnionFind {
     /// returns the existing binding for the caller to unify structurally.
     pub fn bind(&mut self, id: u32, ty: Ty) -> Option<Ty> {
         let root = self.find(id);
-        // A foreign/leaked root (past this UnionFind's slots) cannot be bound here
-        // (#653); drop the binding rather than panic — it belongs to another scope.
         if (root as usize) >= self.bound.len() { return None; }
         let existing = self.bound[root as usize].take();
         self.bound[root as usize] = Some(ty);
@@ -224,7 +203,6 @@ impl UnionFind {
             Ty::TypeVar(name) if name.starts_with('?') => {
                 if let Ok(id) = name[1..].parse::<u32>() {
                     let r = self.find(id);
-                    // Variables are keyed past any list address.
                     root == r
                         || (seen.insert(usize::MAX - r as usize)
                             && self.resolve(id).is_some_and(|s| self.occurs_in(root, s, seen)))
@@ -244,19 +222,7 @@ pub fn is_structural_record(ty: &Ty) -> bool {
     matches!(ty, Ty::Record { .. } | Ty::OpenRecord { .. })
 }
 
-// ── The type-size budget (ADR-0030, #4114) ──────────────────────────
-//
-// A type is a tree, and an inference variable shares a subtree: `(t, t)` is
-// two references to one variable. Resolution copies the shared subtree into
-// every place it is referenced, so `let t1 = (t0, t0)` doubled n times
-// resolves to 2^n nodes — 22 lines took `almide check` to 3.7 GB. Every
-// resolution below counts the nodes it builds against the `type_size`
-// budget and stops at it: the over-budget type resolves to `Unknown`, and
-// the hit is recorded for the checker to report as E111 where it can name
-// the site. Counted, never timed, so the verdict is the same everywhere.
-
 thread_local! {
-    /// The largest type a resolution refused since the checker last asked.
     static TYPE_BUDGET_HIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -279,7 +245,6 @@ pub fn type_size_capped(ty: &Ty, cap: u64) -> u64 {
     ty.size_capped(cap)
 }
 
-/// Spend `n` nodes of a resolution's budget; `None` once it is gone.
 fn spend_n(left: &mut u64, n: u64) -> Option<()> {
     if *left < n {
         *left = 0;
@@ -293,10 +258,6 @@ fn spend(left: &mut u64) -> Option<()> {
     spend_n(left, 1)
 }
 
-/// One resolution's memo (ADR-0030 D5): a variable, or a shared element
-/// list, resolved once is reused, so a type that references one subtree many
-/// times resolves to a type that shares it — linear in the source, not in the
-/// spelled-out tree. The budget is still charged the spelled-out size.
 #[derive(Default)]
 struct Memo {
     vars: std::collections::HashMap<u32, Ty>,
@@ -392,15 +353,12 @@ fn resolve_keeping_literals_in(ty: &Ty, uf: &UnionFind, left: &mut u64, memo: &m
     Some(out)
 }
 
-/// Record the resolved element list of `ty` under its shared list's identity.
 fn remember_list(ty: &Ty, out: &Ty, memo: &mut Memo) {
     if let (Some(list), Some(_)) = (ty.shared_args(), out.shared_args()) {
         memo.lists.insert(list.ptr_id(), out.clone());
     }
 }
 
-/// `ty` with the element list of `resolved` (the same constructor, resolved
-/// once already): shares that list.
 fn rebuild_with(ty: &Ty, resolved: &Ty) -> Ty {
     let Some(args) = resolved.shared_args() else { return resolved.clone() };
     match ty {
@@ -411,8 +369,6 @@ fn rebuild_with(ty: &Ty, resolved: &Ty) -> Ty {
         _ => resolved.clone(),
     }
 }
-
-// ── Type resolution ──────────────────────────────────────────────────
 
 /// Resolve all inference variables in `ty` through the Union-Find,
 /// replacing each `?N` with its bound concrete type. A result past the
@@ -447,7 +403,6 @@ fn resolve_in(ty: &Ty, uf: &UnionFind, left: &mut u64, memo: &mut Memo) -> Optio
             }
             None => {
                 spend(left)?;
-                // Point to canonical root (may differ from original id)
                 let root = uf.find(id);
                 Some(if root != id { Ty::TypeVar(sym(&format!("?{}", root))) } else { ty.clone() })
             }

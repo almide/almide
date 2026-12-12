@@ -1,24 +1,3 @@
-/// Almide type checker: AST → TypeMap (constraint-based type inference).
-///
-/// Input:    &mut Program (with canonicalized TypeEnv)
-/// Output:   TypeMap (ExprId→Ty), diagnostics
-/// Owns:     type inference (constraint collect → solve), exhaustiveness, type errors
-/// Does NOT: auto-unwrap (codegen's job), code generation, optimization
-///
-/// Architecture:
-///   Pass 1: Walk AST, assign fresh type variables to TypeMap, collect constraints (infer.rs)
-///   Pass 2: Solve constraints via unification (solving.rs)
-///   Pass 3: Resolve TypeVars in TypeMap values (mod.rs)
-///
-/// Split into:
-///   mod.rs          — Checker struct, public API, declaration checking
-///   types.rs        — TyVarId, Constraint, resolve_vars
-///   infer.rs        — Expression/statement inference
-///   calls.rs        — Function call resolution
-///   registration.rs — Function/type/protocol declaration registration
-///   solving.rs      — Constraint solving (unification)
-///   diagnostics.rs  — Error hint helpers
-
 mod types;
 mod fallible_user_hof;
 mod lent_region_escape;
@@ -48,7 +27,6 @@ mod effect_isolation_cascade;
 mod qq_effect_bang;
 mod expect_effect;
 mod regex_runtime;
-/// E111: an inferred type over the `type_size` budget (ADR-0030, #4114).
 mod type_budget;
 
 use almide_lang::ast;
@@ -59,18 +37,6 @@ use crate::types::{Ty, TypeEnv};
 use crate::canonicalize::resolve::TypeSpelling;
 use types::{Constraint, FixHint, UnionFind, resolve_ty};
 
-/// Print a compiler trace line when the named debug channel is switched on.
-///
-/// Cross-module top-let types are written in one pass and read in another, and
-/// the failure mode (a `Ty::Unknown` reaching lowering, which then emits
-/// `LazyLock<_>`) is invisible in the compiler's normal output — so the write
-/// and the read each announce themselves under the channel's switch
-/// (`ALMIDE_TOPLET_DEBUG`, registered in `almide_base::env`; the name is spelled
-/// in full at the call site so the switch gate can see it — #2205).
-///
-/// Traces go to stderr because stdout is the compiler's data channel: `almide
-/// compile --json` and `--target rust` write their real output there, and a
-/// trace line mixed into it would corrupt a machine-read result.
 pub(crate) fn debug_trace(switch: &str, line: impl FnOnce() -> String) {
     if almide_base::env::flag(switch) {
         let channel = switch.trim_start_matches("ALMIDE_").trim_end_matches("_DEBUG");
@@ -78,12 +44,6 @@ pub(crate) fn debug_trace(switch: &str, line: impl FnOnce() -> String) {
     }
 }
 
-/// The mutable parts of a `fn` declaration that checking walks.
-///
-/// Checking mutates the AST in place (inference writes resolved types back onto
-/// params, body and generics), so this is a `&mut` view rather than a copy.
-/// Grouping them keeps `check_fn_decl`'s own name parameter — the only piece the
-/// checker reads without walking — visible at the call site.
 pub(crate) struct FnToCheck<'a> {
     pub params: &'a mut [ast::Param],
     pub return_type: &'a ast::TypeExpr,
@@ -468,7 +428,6 @@ pub struct Checker {
     pub(crate) pending_toplet_tys: Vec<(almide_base::intern::Sym, Ty)>,
 }
 
-/// An integer literal that does not fit `i64`, pending a post-solve range check.
 #[derive(Debug, Clone)]
 pub(crate) struct IntOverflowSite {
     /// The literal's `ExprId` — used to drop the site if a wider annotation
@@ -486,11 +445,6 @@ pub(crate) struct IntOverflowSite {
     pub span: Option<crate::ast::Span>,
 }
 
-/// A float literal whose magnitude exceeds f32's finite range, pending the
-/// post-solve check: an error ONLY if its effective type resolves to Float32
-/// (rustc rejects the emitted `<lit>f32` — the float sibling of the E024
-/// integer domain; Wave 4 L7). Unlike ints, no context threading is needed:
-/// a float literal's Float32-ness IS its solved type (the C-182 context typing).
 #[derive(Debug, Clone)]
 pub(crate) struct FloatOverflowSite {
     pub expr_id: crate::ast::ExprId,
@@ -503,8 +457,6 @@ pub(crate) struct FloatOverflowSite {
     pub span: Option<crate::ast::Span>,
 }
 
-/// An annotated `let`/`var` binding, pending the post-solve numeric-narrowing
-/// direction check (#867). See `deferred_numeric_narrowing_checks`.
 #[derive(Debug, Clone)]
 pub(crate) struct NumericNarrowingSite {
     /// The declared annotation type.
@@ -516,8 +468,6 @@ pub(crate) struct NumericNarrowingSite {
     pub span: Option<crate::ast::Span>,
 }
 
-// (signed, bit-width) for each sized integer type; None for non-integer types
-// (not our diagnostic).
 fn int_type_signed_bits(ty: &Ty) -> Option<(bool, u32)> {
     match ty {
         Ty::Int | Ty::Int64 => Some((true, 64)),
@@ -528,9 +478,6 @@ fn int_type_signed_bits(ty: &Ty) -> Option<(bool, u32)> {
     }
 }
 
-/// The signed type of the same width, for an unsigned integer type. Used to
-/// name the concrete alternative in the "unsigned has no negative values"
-/// diagnostic, so the hint points at a type instead of at a concept.
 pub(crate) fn signed_counterpart(ty: &Ty) -> Option<&'static str> {
     match ty {
         Ty::UInt8 => Some("Int8"), Ty::UInt16 => Some("Int16"),
@@ -539,50 +486,13 @@ pub(crate) fn signed_counterpart(ty: &Ty) -> Option<&'static str> {
     }
 }
 
-/// Why an int literal does not fit its context. Three deviations exist and they
-/// take three different fixes, so the E024 hint has to know WHICH one it is —
-/// telling a reader to shrink a literal that no magnitude could rescue, or to
-/// widen to a type that does not exist, sends them somewhere there is nothing.
-///
-/// Deciding it once, here, is deliberate. This file used to answer "does it
-/// fit" and the diagnostic used to answer "why not" separately, which is the
-/// same hand-synced-copies shape `literals.rs` was extracted to end: two
-/// derivations of one fact drift, and the drift shows up as a diagnostic that
-/// contradicts the check that produced it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LiteralFit {
-    /// Representable in this context.
     Fits,
-    /// Too large for the type's own domain — would silently fold to 0.
     Magnitude,
-    /// Negated in an UNSIGNED context. Not a magnitude question: an unsigned
-    /// type has no negative values at ANY magnitude. `-0` is not this — it is
-    /// `0`, which every unsigned type represents.
     Sign,
 }
 
-/// The int literal `value` ultimately denotes, seen through any chain of parens
-/// and unary minus: its `ExprId`, its raw text, and the NET sign the source
-/// applies to it. `None` when `value` is not such a chain.
-///
-/// The chain has to be walked to the END, and both facts this returns are why.
-///
-/// REACH: one level is not enough, because a literal is routinely written with
-/// more than one node above it. `-(300)` parks a `Paren` between the minus and
-/// the digits; `--300` parks a second `Unary`. Stopping at the first node left
-/// those forms with no range context at all, so `let m: Int8 = -(300)` passed
-/// `check` and rustc then rejected the emitted `-300i8` — the check-vs-build
-/// gap E024 exists to close (differential fuzz, seed 1785217538023450905).
-///
-/// PARITY: the count matters as much as the reach, and in the opposite
-/// direction. `-9223372036854775808` is `i64::MIN` and valid; `--9223372036854775808`
-/// is +2^63, which NO signed type represents. A walk that recorded "there was a
-/// minus somewhere" rather than how many would call the second one valid and let
-/// it fold silently — the failure the negated bound was introduced to prevent.
-///
-/// Derived once, here, because two callers need it: the `Unary` inference marks
-/// the site's sign, and the annotated-binding hook pins the site's declared type.
-/// They used to peel separately and agree only on the single-minus case.
 pub(crate) fn int_literal_chain(
     value: &crate::ast::Expr,
 ) -> Option<(crate::ast::ExprId, String, bool)> {
@@ -602,9 +512,6 @@ pub(crate) fn int_literal_chain(
     }
 }
 
-/// The float sibling of [`int_literal_chain`]: reach a FLOAT literal through any
-/// paren/unary-minus chain. Magnitude is sign-symmetric for the f32 range check,
-/// so no negation flag is carried.
 pub(crate) fn float_literal_chain(value: &crate::ast::Expr) -> Option<(crate::ast::ExprId, f64)> {
     use crate::ast::ExprKind;
     let mut cur = value;
@@ -618,28 +525,11 @@ pub(crate) fn float_literal_chain(value: &crate::ast::Expr) -> Option<(crate::as
     }
 }
 
-/// Classify `raw` against the range `ty` can represent in this position.
-///
-/// For a SIGNED type the magnitude bound is `MAX` (or `MAX+1` when `negated`,
-/// reaching `MIN`). For an unsigned type it is the unsigned `MAX` — the FULL
-/// declared domain: the i64 slot is a 64-bit PATTERN and the `UInt64` upper
-/// half is carried in it, with `IntOp::DivU`/`ModU`/`LtU`… reading it
-/// unsigned on both targets (#872). (The interim carrier cap that rejected
-/// that band is gone with the lane that replaced it.)
-///
-/// A non-integer type `Fits` — the literal does not belong there, and saying so
-/// is the normal type checker's job, not this diagnostic's.
 pub(crate) fn classify_int_literal(raw: &str, ty: &Ty, negated: bool) -> LiteralFit {
     let Some((signed, bits)) = int_type_signed_bits(ty) else { return LiteralFit::Fits };
     let clean = raw.replace('_', "");
     let (radix, digits) = crate::literals::radix_and_digits(&clean);
     let Ok(mag) = u128::from_str_radix(digits, radix) else {
-        // The digits do not fit even the `u128` this comparison is done in, so
-        // no integer width could hold them. This used to return "fits", and
-        // `int_value` then folded the literal to 0 — a 44-digit literal printed
-        // `0` with no diagnostic, past the end of the very check that exists to
-        // stop that. The magnitude is the failure whatever the sign is, unless
-        // the sign is independently wrong.
         return if negated && !signed { LiteralFit::Sign } else { LiteralFit::Magnitude };
     };
     let declared: u128 = if signed {
@@ -654,14 +544,6 @@ pub(crate) fn classify_int_literal(raw: &str, ty: &Ty, negated: bool) -> Literal
     }
 }
 
-/// The inclusive range `ty` accepts, as written in a diagnostic — `0...255`
-/// (the Swift-style inclusive spelling, #966 — a diagnostic quoting the
-/// retired `..=` would teach the very syntax E031 rejects).
-///
-/// Rust states this range in a note on its out-of-range literal error, and it
-/// is the difference between a hint a reader can act on and one they have to go
-/// look something up for. Few readers, human or model, hold `u32::MAX` in mind.
-/// `None` for a non-integer type, which has no range to state.
 pub(crate) fn int_type_range(ty: &Ty) -> Option<String> {
     let (signed, bits) = int_type_signed_bits(ty)?;
     Some(if signed {
@@ -671,28 +553,15 @@ pub(crate) fn int_type_range(ty: &Ty) -> Option<String> {
     })
 }
 
-/// The construct that produced an empty collection whose element type the
-/// checker must be able to infer from context. Carried by an
-/// [`EmptyCollectionSite`] so the E018 diagnostic can name the exact form and
-/// show a matching annotation example.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum EmptyCollectionKind {
-    /// An empty list literal `[]`.
     ListLiteral,
-    /// An empty map literal `[:]` / `{}` (or the desugared `EmptyMap`).
     MapLiteral,
-    /// `set.new()` — a generic `Set[A]` constructor with no element argument.
     SetNew,
-    /// `list.with_capacity(n)` — a generic `List[A]` constructor whose only
-    /// argument is the capacity, not an element.
     ListWithCapacity,
-    /// The iterable of a `for _ in []` loop (an empty list literal in iterable
-    /// position). Distinguished so the hint can suggest annotating the iterable.
     ForInEmpty,
 }
 
-/// One un-annotated binding / discarded expression to re-check after constraint
-/// solving for an undecidable (never-pinned) inference var (#662).
 #[derive(Debug, Clone)]
 pub(crate) struct UnresolvedBindingSite {
     /// The binding's / expression's value type, with inference vars intact.
@@ -706,7 +575,6 @@ pub(crate) struct UnresolvedBindingSite {
     pub span: Option<crate::ast::Span>,
 }
 
-/// One empty-collection producer to re-check after constraint solving.
 #[derive(Debug, Clone)]
 pub(crate) struct EmptyCollectionSite {
     /// The producer's result type, e.g. `List[?A]` / `Set[?A]` / `Map[?K, ?V]`.
@@ -798,12 +666,6 @@ impl Checker {
         }
     }
 
-    /// Extract the source substring covered by a single-line span. Returns
-    /// `None` when `source_text` is unset (IDE / playground contexts) or
-    /// the span is out-of-bounds. Used by Phase 3 diagnostics that need
-    /// to interpolate existing source (e.g. E002 method-UFCS rewrites
-    /// `x.to_uppercase()` to `string.to_upper(x)` — `x` comes from the
-    /// object's span).
     pub(crate) fn source_slice(&self, span: crate::ast::Span) -> Option<String> {
         let text = self.source_text.as_deref()?;
         let mut line_start = 0usize;
@@ -834,7 +696,6 @@ impl Checker {
         Some(line_slice[start..end].to_string())
     }
 
-    /// Push a diagnostic, automatically attaching the current expression's span.
     pub(crate) fn emit(&mut self, mut diag: Diagnostic) {
         if diag.line.is_none() {
             if let Some(span) = &self.current_span {
@@ -860,23 +721,6 @@ impl Checker {
         self.constrain_with_hint(expected, actual, context, None);
     }
 
-    /// Reject arithmetic that mixes a SIZED numeric type with a canonical
-    /// `Int` / `Float` VALUE, and return the sized type so inference carries on.
-    ///
-    /// The mixed-width rule (`Int32 + Int16`) was enforced on the sized types
-    /// only, which let the same mistake through whenever the wide side was
-    /// spelled `Int`: `fn add32(a: Int32, b: Int) -> Int32 = a + b` passed
-    /// `check`, failed the native build with a rustc E0308, and on wasm — where
-    /// every scalar rides one i64 — computed a value outside the declared width
-    /// (#902). Spelling the same parameter `Int64` WAS caught, so the rule was
-    /// really enforcing a spelling rather than a type.
-    ///
-    /// The canonical side is exempt only when it is a LITERAL-ONLY expression,
-    /// which is the case the permissive pair exists for: `let x: Int32 = 1;
-    /// x + 2` must keep working, because the literal adopts the sized width at
-    /// lowering. A literal-only tree is the same shape lowering retypes whole —
-    /// literals, negation, and arithmetic over them, nothing that could have
-    /// chosen a width of its own.
     pub(crate) fn check_mixed_canonical_width(
         &mut self,
         op: &str,
@@ -897,15 +741,6 @@ impl Checker {
         } else {
             return None;
         };
-        // A LITERAL canonical side is the case the permissive pair exists for: it
-        // adopts the sized width at lowering, so it is not an error. But the
-        // RESULT is still the SIZED type — returning `None` here let the caller
-        // fall through to its `lt.clone()` default and type `0 - int8v` as
-        // canonical `Int`, while lowering had already stamped the whole
-        // literal-only tree Int8. The checker then said `i64` over an `i8`
-        // expression and the generated Rust would not build (the
-        // `self_hosted_float_convert` shape: `let nm = 0 - int8.from(f)`).
-        // Same rule as the peer join below — the sized member wins.
         if is_literal_numeric_ast(canon_expr) {
             return Some(sized.clone());
         }
@@ -925,25 +760,6 @@ impl Checker {
         Some(sized.clone())
     }
 
-    /// The PEER-JOIN half of the same width rule (#880).
-    ///
-    /// `check_mixed_canonical_width` above governs the operator sites, where the
-    /// two operands really are symmetric. A peer join — list elements, `if` /
-    /// `match` arms — is not: it took the FIRST peer's type as the join, so
-    /// `[1, u8v]` typed the whole literal `List[Int]` while `[u8v, 1]` typed it
-    /// `List[UInt8]`. The same program, elements swapped, two different types;
-    /// the `Int` reading then emitted `vec![1i64, 3u8]`, which rustc rejects.
-    ///
-    /// The SIZED peer is the only one that ever chose a width, so it wins the
-    /// join and the canonical peers coerce into it — but a canonical peer may
-    /// coerce only when it is a LITERAL (the same exemption as the operator
-    /// rule: lowering retypes a literal-only tree whole, and nothing else).
-    /// A canonical VALUE keeps its own i64/f64 width and is an error.
-    ///
-    /// `peers` is `(type, span, is_literal_only)` per member, already inferred —
-    /// the caller owns the AST walk, which keeps this free of the borrow that
-    /// holding `&ast::Expr` across `&mut self` would need. Returns the joined
-    /// (sized) type, or `None` when the peers are not a canonical/sized mix.
     pub(crate) fn join_sized_peers(
         &mut self,
         peers: &[(Ty, Option<ast::Span>, bool)],
@@ -976,20 +792,10 @@ impl Checker {
         Some(sized)
     }
 
-    /// `if` / `while` take a `Bool` condition, full stop — Almide has no
-    /// truthiness, and until this constraint existed the checker accepted every
-    /// condition type (#896). `if 1 then …` ran with C-style truthiness and
-    /// `if "s" then …` passed `check` and then died in codegen as an ICE; both
-    /// are now the ordinary E001 the language always claimed they were.
-    ///
-    /// In an effect fn a condition may still be wearing its `Result[Bool, E]`
-    /// wrapper (the same auto-unwrap asymmetry the if-branch comparison below
-    /// handles), so compare at the unwrapped level when `auto_unwrap` is on.
     pub(crate) fn constrain_condition(&mut self, cond: &ast::Expr, cond_ty: Ty, keyword: &str) {
         let actual = if self.env.auto_unwrap {
             match resolve_ty(&cond_ty, &self.uf) {
                 Ty::Applied(crate::types::TypeConstructorId::Result, ref args) if args.len() == 2 => {
-                    // #1123: the condition's Result is stripped implicitly.
                     let mech = matches!(cond.kind, ast::ExprKind::Call { .. });
                     self.deferred_implicit_prop_checks.push((
                         cond_ty.clone(), cond.span, "of this condition", mech, false,
@@ -1025,22 +831,11 @@ impl Checker {
 
     pub fn set_source(&mut self, file: &str, text: &str) { self.source_file = Some(file.into()); self.source_text = Some(text.into()); }
 
-    /// Drain pending TupleIndex deferrals to a fixed point. A deferral
-    /// is registered when `obj.N` is inferred while `obj` is a fresh
-    /// inference var — there's no Tuple to index into yet, so the
-    /// result is bound to a fresh var and the resolution is parked.
-    /// Once the union-find binds `obj_ty` to a concrete `Tuple`, we
-    /// unify the parked result with the indexed element. We loop
-    /// because a successful unify may unblock another deferral whose
-    /// `obj_ty` was itself the parked result of an earlier one.
     pub(crate) fn resolve_deferred_tuple_indices(&mut self) {
         self.drain_deferred_tuple_indices();
         self.drain_deferred_field_accesses();
     }
 
-    // Fixpoint-drain `self.deferred_tuple_indices`: retries each pending
-    // `(obj_ty, index, result_ty)` until either the queue is empty or a full
-    // pass makes no progress.
     fn drain_deferred_tuple_indices(&mut self) {
         loop {
             let pending = std::mem::take(&mut self.deferred_tuple_indices);
@@ -1062,9 +857,6 @@ impl Checker {
         }
     }
 
-    // Drain deferred field accesses: `obj.field` where `obj` was an
-    // unresolved inference var at inference time. Now that constraints
-    // are solved, resolve the field type and unify.
     fn drain_deferred_field_accesses(&mut self) {
         loop {
             let pending = std::mem::take(&mut self.deferred_field_accesses);
@@ -1084,9 +876,6 @@ impl Checker {
             self.deferred_field_accesses = still_pending;
             if !progressed { break; }
         }
-        // #847: leftovers whose object DID resolve to a closed record are
-        // definitively missing fields — silently dropping them let the
-        // Unknown flow to codegen (postcondition ICE / leaked rustc E0609).
         for (obj_ty, field, _result_ty, span) in std::mem::take(&mut self.deferred_field_accesses) {
             let resolved = resolve_ty(&obj_ty, &self.uf);
             let shape = self.env.resolve_named(&resolved);
@@ -1113,20 +902,7 @@ impl Checker {
         }
     }
 
-    // ── Main entry point ──
-
-    /// The top-level `let` rules every checked program and every checked
-    /// module share (E012 duplicates, E061 lambda-valued lets). Run once per
-    /// source file: from `infer_program` for the entry, from `infer_module`
-    /// for each imported module (#3396 — an importer used to skip them and
-    /// died on an IR-verify ICE instead of reporting E061).
     pub(crate) fn check_top_let_shapes(&mut self, decls: &[ast::Decl]) {
-        // E012 for DUPLICATE top-level lets: registration is idempotent by
-        // design (it re-runs per driver leg), so the seed insert cannot
-        // detect a second declaration — the last one silently won and the
-        // native build died on rustc's duplicate definition (diagnostic
-        // sweep 2026-08-18). One scan over the source decls, here, where a
-        // program is seen exactly once.
         {
             let mut seen: std::collections::HashMap<almide_base::intern::Sym, Option<ast::Span>> =
                 std::collections::HashMap::new();
@@ -1152,12 +928,6 @@ impl Checker {
                 }
             }
         }
-        // A top-level `let` bound to a LAMBDA is rejected with the fn spelling
-        // as the fix (#1540): codegen placed the closure in a non-Sync
-        // `Rc<dyn Fn>` static (rustc E0277) AND the binding was uncallable
-        // (call position resolved E002) — accepted-but-unusable in every
-        // spelling, so the honest answer is a check-time diagnostic. Inside a
-        // fn/test body both uses work and stay untouched.
         for decl in decls {
             if let ast::Decl::TopLet { name, value, span, .. } = decl {
                 if matches!(&value.kind, ast::ExprKind::Lambda { .. }) {
@@ -1182,12 +952,8 @@ impl Checker {
     /// Type-check a program whose environment was pre-populated by `canonicalize_program`.
     /// Skips import table building and declaration registration — inference only.
     pub fn infer_program(&mut self, program: &mut ast::Program) -> Vec<Diagnostic> {
-        // #1311 front-end phase accounting (no-op unless `--timings`).
         let _phase = almide_base::profile::phase_scope(almide_base::profile::Phase::Check);
         self.check_top_let_shapes(&program.decls);
-        // ADR-0006 D1 (#1108): record every fn DECLARED `-> T!` before
-        // resolution erases the marker, so a named callback argument's
-        // fallibility bit is known at HOF call sites.
         for decl in &program.decls {
             if let ast::Decl::Fn { name, return_type, .. } = decl {
                 if matches!(return_type, ast::TypeExpr::Generic { name: g, .. } if g.as_str() == "!") {
@@ -1195,18 +961,8 @@ impl Checker {
                 }
             }
         }
-        // #1108 Phase 2b-iii (D2, Cell 1): a fallible callback in a USER HOF's
-        // bare `(A) -> B` slot routes the call to a GENERATED `__fallible__`
-        // twin — same pre-inference name-swap discipline as the list HOFs'
-        // hand-written twins, so everything downstream is the proven D3
-        // explicit-slot path. Runs before any inference so the twins register
-        // like ordinary decls.
         let n_twins =
             fallible_user_hof::normalize_fallible_user_hofs(program, &self.fallible_marker_fns);
-        // The twins were appended AFTER `register_decls` ran (registration is
-        // part of canonicalize, upstream of this checker entry) — register
-        // their signatures through the same path so call resolution sees them
-        // like any parsed decl.
         if n_twins > 0 {
             let start = program.decls.len() - n_twins;
             for decl in &program.decls[start..] {
@@ -1232,12 +988,6 @@ impl Checker {
                 );
             }
         }
-        // `main` takes NO parameters (#789): the parameter form typechecked but no
-        // codegen leg wires the argument — native emitted an uncallable driver
-        // ("codegen produced invalid Rust — this is an Almide bug") and the v1 wasm
-        // `_start` glue a structurally invalid module. Reject it HERE with the
-        // documented convention (`env.args()`) instead of blaming the compiler
-        // downstream.
         for decl in &program.decls {
             let ast::Decl::Fn { name, params, span, .. } = decl else { continue };
             if name.as_str() != "main" || params.is_empty() {
@@ -1257,22 +1007,11 @@ impl Checker {
             }
             self.diagnostics.push(diag);
         }
-        // A PURE `main` returns Unit (#912 diagnostic-divergence lens, round 1):
-        // the C/Go-style `fn main() -> Int` typechecked but the entry is emitted
-        // verbatim — native produced `pub fn main() -> i64` (rustc E0277,
-        // surfaced as "codegen produced invalid Rust"). An EFFECT main may
-        // declare any Ok type: its wrapper unwraps the carrier and discards the
-        // payload, which every leg supports (e008-fan-captures-mut pins it).
-        // Same #789 discipline as the parameter rule above: reject at the seam
-        // with the documented convention instead of blaming the compiler
-        // downstream.
         for decl in &program.decls {
             let ast::Decl::Fn { name, effect, return_type, span, .. } = decl else { continue };
             if name.as_str() != "main" || effect.unwrap_or(false) {
                 continue;
             }
-            // The RESOLVED type, not the spelling (#2880): in a file that
-            // declares `type Unit`, `-> Unit` names that record (§4.5).
             let ret = self.resolve_type_expr(return_type);
             if ret == Ty::Unit {
                 continue;
@@ -1293,12 +1032,6 @@ impl Checker {
             }
             self.diagnostics.push(diag);
         }
-        // #785 for the ENTRY program itself: a generic-ctor top-let (`let
-        // MAYBE = some(Cfg {…})`) seeds `Option[Unknown]`, and a same-file
-        // reader consumes that seed DURING constraint collection — before the
-        // post-solve flush below can upgrade it. Pre-solve the entry's
-        // top-lets in the same isolated bracket the module refresh uses; the
-        // real pass right after re-checks them and owns all reporting.
         self.refresh_top_lets(program, toplet_order::TopLetScope::Entry);
         self.validate_protocol_refs(program);
         self.validate_type_spellings(program);
@@ -1306,7 +1039,6 @@ impl Checker {
         self.body_diag_start = self.diagnostics.len();
         self.reject_user_prim_import(&program.imports);
         let saved_top_effect_aliases = self.collect_top_effect_aliases(&program.decls);
-        // #4878: the value-bound callees this program's bounded check reads.
         self.value_callees.clear();
         for decl in program.decls.iter_mut() { self.check_decl(decl); }
         self.env.top_effect_aliases = saved_top_effect_aliases;
@@ -1317,22 +1049,12 @@ impl Checker {
         self.report_type_budget_hit(None);
         self.validate_after_solve(program);
         self.report_type_budget_hit(None);
-        // Unused import warnings. Usage is judged SYNTACTICALLY first
-        // (#1783): every `alias.x` spelling in the file — call targets,
-        // record/variant constructors, type annotations, patterns — marks
-        // its alias, so a self-module import used only through a type
-        // or a `m.Box { .. }` literal is used; the call-site marks the
-        // checker recorded along the way are the second source.
         let spelled = import_spellings(program);
         for head in &spelled.heads {
             if self.env.import_table.aliases.contains_key(head) {
                 self.env.import_table.used.insert(*head);
             }
         }
-        // A QUALIFIED protocol reference (`[R: ports.Repository[K, V]]`,
-        // `type M: ports.Store`, #1589) spells its module's alias just as
-        // `ports.Row` does in a type position — judged syntactically, so the
-        // verdict does not depend on the protocol having resolved.
         for w in written_protocol_refs(program) {
             if let Some(m) = w.r.and_then(|r| r.module)
                 && self.env.import_table.aliases.contains_key(&m)
@@ -1340,19 +1062,6 @@ impl Checker {
                 self.env.import_table.used.insert(m);
             }
         }
-        // Third source: a spelling that resolves WITHOUT an alias, so it
-        // names no import head — matched through the declaring module's
-        // canonical name against each import's canonical instead:
-        //   - a BARE protocol name in a generic bound or a conformance list
-        //     (`[S: Store]`, `type Mem: Store`), through the protocol's origin;
-        //   - a BARE stdlib-owned type name in a type position or at a record
-        //     head (`a: IpAddr`, `List[FileStat]`, `FileStat { .. }`), through
-        //     `STDLIB_OWNED_TYPES` (#1853) — the type alone pulls the module's
-        //     declaration into the IR, so the import is not unused;
-        //   - a BARE constructor of a stdlib-owned variant (`V4`),
-        //     through the constructor table to its type, then as above.
-        // A name THIS file declares is the user's own (`type IpAddr` is
-        // `self.IpAddr`, #1837), so its bare spelling marks nothing.
         let owned_origin = |ty: &Sym| -> Option<Sym> {
             if spelled.declared.contains(ty) { return None; }
             almide_lang::stdlib_info::stdlib_owned_type_owner(ty.as_str()).map(sym)
@@ -1361,11 +1070,6 @@ impl Checker {
             if spelled.declared.contains(ctor) { return None; }
             self.env.constructors.get(ctor)?.iter().find_map(|(ty, owner, _)| {
                 let origin = almide_lang::stdlib_info::stdlib_owned_type_owner(ty.as_str())?;
-                // Only the OWNING stdlib module's own case maps: a user
-                // `type IpAddr` (#1837) registers its cases under the user
-                // scope, and the stdlib's `V4` spelled beside that
-                // shadow is still the stdlib's — judged by the case's owner,
-                // not by the type name the shadow reuses.
                 owner.is_some_and(|m| m.as_str() == origin).then(|| sym(origin))
             })
         };
@@ -1374,11 +1078,6 @@ impl Checker {
             .chain(spelled.bare_types.iter().map(|(n, _)| n).filter_map(owned_origin))
             .chain(spelled.bare_ctors.iter().filter_map(ctor_origin))
             .collect();
-        // The verdict needs a fully parsed file: recovery drops the text that
-        // may have been the use, and the parse error is already the diagnosis.
-        // It also needs the imported modules (#4589): checked without them, a
-        // use through an import's alias is not recorded, and the resolution
-        // failure is what `almide check` reports.
         let judge_unused = !program.parse_recovered && !self.imports_unresolved;
         for imp in program.imports.iter().filter(|_| judge_unused) {
             let (path, alias, names, span) = match imp {
@@ -1387,26 +1086,12 @@ impl Checker {
             };
             let import_name = alias.as_ref().cloned()
                 .unwrap_or_else(|| path.last().cloned().unwrap_or_default());
-            // A self-module import is judged like any other (#1783): its
-            // alias enters `used` on qualified calls AND type positions, so
-            // an unreferenced `import self.x as h` warns with the same
-            // removal fix.
-            // A plain `import self` is used through the package's name (#5256).
             let scope_name = match (path.as_slice(), alias, self.env.import_table.self_root) {
                 ([only], None, Some(root)) if only.as_str() == "self" => root,
                 _ => sym(&import_name),
             };
             let used_via_bound = self.env.import_table.aliases.get(&scope_name)
                 .is_some_and(|canon| bound_origins.contains(canon));
-            // A selectively imported TYPE or CONSTRUCTOR is spelled bare
-            // (`import self.t.{T, V}` then `-> T`, `V(1)`, #3384), and so is
-            // a selectively imported FUNCTION (`import p.common.{items}` then
-            // `items()`, #4318): that spelling is the import's use, and
-            // deleting the line would strand it. Judged from the spelling,
-            // not from the call-site mark — that mark records the module's
-            // canonical path (`p.common`), which is not the name this verdict
-            // keys on (`common`), so a package submodule's selective import
-            // was judged unused however many of its names were called.
             let used_via_selective = names.as_ref().is_some_and(|ns| ns.iter().any(|n| {
                 !spelled.declared.contains(n)
                     && (spelled.bare_ctors.contains(n)
@@ -1425,11 +1110,6 @@ impl Checker {
                 format!("Remove the import or prefix with '_' to suppress: _{}", import_name),
                 format!("import at line {}", line),
             ).with_code("E060");
-            // Machine-applicable (#1486): NOTHING references the name, so
-            // blanking the import line is a pure deletion — nothing is decided
-            // for the author. (The duplicate-import sibling in import_table.rs
-            // stays display-only: deleting a duplicate can strand references
-            // to its alias, which needs a reference rewrite.)
             if let Some(s) = span {
                 diag = diag.with_machine_fix(s.line, s.col, s.end_col, "");
                 diag.line = Some(s.line);
@@ -1442,18 +1122,13 @@ impl Checker {
         std::mem::take(&mut self.diagnostics)
     }
 
-    /// Advisory name/signature comparison for computational stdlib functions.
-    /// Bodies are not compared, so E015 carries no replacement edit (#2113).
     pub(crate) fn check_reimpl_lint(&mut self, program: &ast::Program) {
-        // A bundled module's own source declares the very fns the lint
-        // compares against: `fn encode(b: Bytes) -> String` in base64.almd IS
-        // `base64.encode`, not a reimplementation of it.
         if self.in_bundled_module { return; }
         for decl in &program.decls {
             let ast::Decl::Fn { name, params, return_type, span, .. } = decl else { continue };
             let user_name = name.as_str();
             if user_name.starts_with("__") { continue; }
-            if user_name.contains('.') { continue; } // convention method like `Type.encode`
+            if user_name.contains('.') { continue; }
             let user_param_tys: Vec<Ty> = params.iter()
                 .map(|p| self.resolve_type_expr(&p.ty))
                 .collect();
@@ -1483,27 +1158,17 @@ impl Checker {
         }
     }
 
-    /// Structural type-equality for reimpl-lint: `TypeVar` at the
-    /// stdlib side matches any concrete Ty at the user side (a
-    /// monomorphic `List[Int]` fn should match the generic
-    /// `list.binary_search[T]`). Nested `Applied` compares
-    /// element-wise, everything else is exact match.
     fn find_stdlib_reimpl(
         &self,
         user_name: &str,
         user_param_tys: &[Ty],
         user_ret: &Ty,
     ) -> Option<(&'static str, &'static str)> {
-        // #2113: only exact names in computational modules are candidates.
-        // Host/environment wrappers (including pure-looking args.option) must
-        // never be suggested as replacements for a portable helper.
         for &module in almide_lang::stdlib_info::BUNDLED_MODULES {
             if !matches!(module, "list" | "int" | "float" | "math" | "bytes"
                 | "string" | "map" | "set" | "option" | "result" | "value"
                 | "base64" | "hex" | "hash" | "regex" | "json" | "matrix"
                 | "path" | "html" | "url" | "zlib") { continue; }
-            // The declaration index answers "does it declare this name" without
-            // parsing the module (#4458); only a module that does is read.
             if !almide_lang::decl_index::fn_names(module).is_some_and(|fs| fs.contains(&user_name)) { continue; }
             for fn_name in crate::stdlib::module_functions_all(module) {
                 if user_name != fn_name || fn_name.starts_with("__") { continue; }
@@ -1520,8 +1185,6 @@ impl Checker {
 
 }
 
-/// The sized INT widths (the sized floats are matched separately, since their
-/// canonical peer is `Float`, not `Int`).
 fn is_sized_int(t: &Ty) -> bool {
     matches!(
         t,
@@ -1529,12 +1192,6 @@ fn is_sized_int(t: &Ty) -> bool {
     )
 }
 
-/// The sized widths that are NOT the canonical runtime type. `Int64` and
-/// `Float64` are deliberately absent: they are `Int` / `Float` at runtime and
-/// `compatible` bridges them in BOTH directions, so a join that mixes them can
-/// neither lose a width nor emit a rustc mismatch — rejecting it would be a
-/// false rejection. Everything here is reachable only through the one-way
-/// literal coercion, which is what #880 makes conditional on being a literal.
 pub(crate) fn is_narrow_sized(t: &Ty) -> bool {
     matches!(
         t,
@@ -1544,9 +1201,6 @@ pub(crate) fn is_narrow_sized(t: &Ty) -> bool {
     )
 }
 
-/// Whether `other` is the canonical type whose values coerce into `sized`
-/// (`Int` / `Int64` for the integer widths, `Float` / `Float64` for `Float32`) —
-/// the exact pairs `compatible_numeric_coerce` accepts one-way.
 pub(crate) fn is_canonical_peer_of(sized: &Ty, other: &Ty) -> bool {
     match sized {
         Ty::Float32 => matches!(other, Ty::Float | Ty::Float64),
@@ -1555,10 +1209,6 @@ pub(crate) fn is_canonical_peer_of(sized: &Ty, other: &Ty) -> bool {
     }
 }
 
-/// Whether this expression is built ONLY from numeric literals — literals,
-/// parentheses, negation, and arithmetic over them. Such an expression chose no
-/// width of its own, so it adopts its context's; anything else is a value with a
-/// width already, and mixing it with a different width is an error.
 pub(crate) fn is_literal_numeric_ast(e: &ast::Expr) -> bool {
     match &e.kind {
         ast::ExprKind::Int { .. } | ast::ExprKind::Float { .. } => true,
@@ -1590,45 +1240,18 @@ include!("scoped_shape.rs");
 include!("module_inference.rs");
 include!("generic_scope.rs");
 
-/// What the file SPELLS that can mark an import used (#1783, #1853).
-/// Purely syntactic, so it is deterministic under the spine's checker
-/// clones and complete over every usage form the resolver knows.
 #[derive(Default)]
 struct ImportSpellings {
-    /// Every import-alias head of a qualified spelling: the `h` of
-    /// `h.open()`, `m.Box { .. }`, `g.Point` in any type position, `c.Red`
-    /// in a pattern.
     heads: std::collections::HashSet<Sym>,
-    /// Every BARE name in a type position or at a record head (`a: IpAddr`,
-    /// `List[FileStat]`, `FileStat { .. }`). A stdlib module OWNS some of
-    /// these (`STDLIB_OWNED_TYPES`), and spelling one uses that module's
-    /// import (#1853). Each carries how it was spelled, which decides
-    /// whether the resolver's builtin table answers it (#2839).
     bare_types: std::collections::HashSet<(Sym, TypeSpelling)>,
-    /// Every BARE capitalised value or pattern spelling — a variant
-    /// constructor's (`V4(..)`, `V4(..) => ..`). The E060 pass
-    /// maps each to its declaring type through the constructor table.
     bare_ctors: std::collections::HashSet<Sym>,
-    /// Every BARE lower-case value spelling — a call target or a function
-    /// value (`items(..)`, `xs |> list.map(sep)`). A selective import's
-    /// function is used by exactly this spelling (#4318); a local of the
-    /// same name over-approximates, which only ever keeps an import.
     bare_values: std::collections::HashSet<Sym>,
-    /// Every type name and variant case THIS file declares. A bare spelling
-    /// of one is the file's own declaration — a user `type IpAddr` shadows
-    /// the stdlib's, it never uses `import net` (#1837).
     declared: std::collections::HashSet<Sym>,
-    /// Every QUALIFIED name in a type position (`v.View`, `List[m.Row]`),
-    /// whole — the qualifier check (#3336) reads it.
     qualified_types: std::collections::HashSet<Sym>,
-    /// Collect only `bare_types` (#3340): the visibility check reads nothing
-    /// else, and skipping the value spellings spares a text lookup of every
-    /// identifier in the file.
     types_only: bool,
 }
 
 impl ImportSpellings {
-    /// `h.x` marks the alias `h`; a bare `X` is a type-position spelling.
     fn ty_name(&mut self, name: Sym, spelling: TypeSpelling) {
         match name.as_str().split_once('.') {
             Some((h, _)) => {
@@ -1640,9 +1263,6 @@ impl ImportSpellings {
             None => { self.bare_types.insert((name, spelling)); }
         }
     }
-    /// `c.Red` marks the alias `c`; a bare `Red` is a constructor spelling.
-    /// Lower-case bare names are variables, which no constructor table
-    /// holds — skipped so the set stays the constructor candidates.
     fn value_name(&mut self, name: Sym) {
         if self.types_only {
             return;
@@ -1661,8 +1281,6 @@ fn import_spellings(program: &mut ast::Program) -> ImportSpellings {
     spellings(program, false)
 }
 
-/// The bare type spellings alone (`ImportSpellings::bare_types`), by the same
-/// walk with the value spellings skipped (#3340).
 fn bare_type_spellings(program: &mut ast::Program) -> std::collections::HashSet<(Sym, TypeSpelling)> {
     spellings(program, true).bare_types
 }
@@ -1716,10 +1334,6 @@ fn spellings(program: &mut ast::Program, types_only: bool) -> ImportSpellings {
             ast::Pattern::Or { alts } => for a in alts { walk_pat(a, s); },
             ast::Pattern::Wildcard | ast::Pattern::Ident { .. } | ast::Pattern::None
             | ast::Pattern::Literal { .. } => {}
-            // `x @ c.Red` (#1461): the binder names nothing qualified; the
-            // inner pattern may. Exhaustive on purpose — a new pattern form
-            // must be walked here, or an alias used only inside it is a
-            // false E060 the multi-file corpus would catch.
             ast::Pattern::As { inner, .. } => walk_pat(inner, s),
         }
     }
@@ -1803,10 +1417,6 @@ fn spellings(program: &mut ast::Program, types_only: bool) -> ImportSpellings {
     s
 }
 
-/// Every protocol name spelled BARE in a bound or a conformance list
-/// (#1783): `[S: Store]` on a fn, type or protocol, and `type Mem: Store`.
-/// These resolve without a module alias, so `import_spellings`' heads cannot
-/// see them; the E060 pass maps each through the protocol's origin instead.
 fn bare_protocol_refs(program: &ast::Program) -> std::collections::HashSet<Sym> {
     fn take(gs: &Option<Vec<ast::GenericParam>>, refs: &mut std::collections::HashSet<Sym>) {
         for g in gs.iter().flatten() {
@@ -1827,23 +1437,13 @@ fn bare_protocol_refs(program: &ast::Program) -> std::collections::HashSet<Sym> 
     refs
 }
 
-/// Where a bare protocol reference goes in one file (#2715, #2839).
 enum BareProtocolOrigin {
-    /// Declared by this file (or the entry file), or built in and not
-    /// redeclared.
     Here,
-    /// Built in, redeclared only by a module this file does not import.
     Builtin,
-    /// Declared by a module this file imports under `alias`.
     Imported { module: Sym, alias: Sym },
-    /// Declared only by a module this file never imports: E029.
     OutOfScope(Sym),
 }
 
-/// One protocol reference as written in a bound or a conformance list
-/// (#1589): the bare name, its qualifier / arguments, and where it was
-/// written. `is_bound` is false for a `type X: P` conformance, whose argument
-/// count `validate_protocol_impls` judges against the implementation.
 struct WrittenProtocolRef<'a> {
     name: Sym,
     r: Option<&'a ast::ProtocolRef>,
@@ -1887,14 +1487,6 @@ fn written_protocol_refs(program: &ast::Program) -> Vec<WrittenProtocolRef<'_>> 
 }
 
 impl Checker {
-    /// #1589: protocol references are qualified by module the way types are.
-    ///   - `ports.Store` must name a module this file imports, and that
-    ///     module must be the one declaring `Store`;
-    ///   - a BARE reference to another module's protocol still resolves (it
-    ///     always has — protocol names resolve globally) but is deprecated,
-    ///     with the qualified spelling as a machine fix;
-    ///   - a bound's type arguments match the protocol's parameter count;
-    ///   - one type parameter bound by the same protocol twice is ambiguous.
     pub(crate) fn validate_protocol_refs(&mut self, program: &ast::Program) {
         let saved = self.current_span;
         let mut seen_per_owner: std::collections::HashMap<(String, Sym), usize> = std::collections::HashMap::new();
@@ -1926,13 +1518,7 @@ impl Checker {
                 }
                 None => match self.locate_bare_protocol(w.name, proto.origin) {
                     BareProtocolOrigin::Here => {}
-                    // A built-in protocol's name is in scope in every file:
-                    // an unimported module that redeclares it does not take
-                    // the bare spelling away (#2839).
                     BareProtocolOrigin::Builtin => continue,
-                    // A protocol of a module this file never imports is out
-                    // of scope, as a type is (#2715): the bare name resolved
-                    // only because the protocol table is program-wide.
                     BareProtocolOrigin::OutOfScope(o) => {
                         let leaf = o.as_str().rsplit('.').next().unwrap_or(o.as_str()).to_string();
                         self.emit(err(
@@ -1977,27 +1563,11 @@ impl Checker {
         self.current_span = saved;
     }
 
-    /// A bare type name the file spells must name a type the file can see:
-    /// its own, one of a module it imports, or the stdlib's (#2715). A type
-    /// only a module the file never imports declares used to resolve anyway —
-    /// through the program-wide bare key (the last module to register that
-    /// name) or the "unique owner" fallback — so the answer depended on which
-    /// other modules were in the program, and adding a same-named type
-    /// anywhere changed or broke a file that never mentioned it. Now it is
-    /// E029 naming the module to import and the qualified spelling.
-    /// `bare_types` is the file's `ImportSpellings::bare_types`.
     fn validate_bare_type_visibility(&mut self, program: &mut ast::Program, bare_types: std::collections::HashSet<(Sym, TypeSpelling)>) {
         use crate::canonicalize::resolve::{FileTypeScope, TypeNameOrigin};
         let own: std::collections::HashSet<Sym> = program.decls.iter()
             .filter_map(|d| match d { ast::Decl::Type { name, .. } => Some(*name), _ => None })
             .collect();
-        // One walk of the whole file (in place, no copy) finds the bare type
-        // names it spells; the per-declaration walk below, which only supplies
-        // each error's span, runs only when one of them is actually out of
-        // scope. A clean file costs one walk and one scan of the type table.
-        // A record head the checker resolves as a variant case the file sees
-        // (its own `| Leaf { .. }`) names that case, not a type, whatever a
-        // module the file never imports declares under the name (#3176).
         let cur = self.current_module_prefix.clone();
         let names_a_case = |env: &crate::types::TypeEnv, n: Sym, sp: TypeSpelling|
             sp == TypeSpelling::RecordHead && env.lookup_ctor_in(&n, cur.as_deref()).is_some();
@@ -2005,9 +1575,6 @@ impl Checker {
             .into_iter().filter(|(n, sp)| !names_a_case(&self.env, *n, *sp)).collect();
         let names: std::collections::HashSet<Sym> = spelled.iter().map(|(n, _)| *n).collect();
         let scope = FileTypeScope::new(&self.env, self.current_module_prefix.as_deref(), own, &names);
-        // The one decision: the resolver's answer for each spelling. E029 is
-        // `OutOfScope` and nothing else — a builtin, the file's own type, an
-        // imported module's or the stdlib's never reaches it (#2839).
         if !spelled.iter().any(|(n, sp)| matches!(scope.locate(*n, *sp), TypeNameOrigin::OutOfScope(_))) {
             return;
         }
@@ -2050,9 +1617,6 @@ impl Checker {
         self.current_span = saved;
     }
 
-    /// Where a BARE protocol reference goes in this file, given the origin
-    /// of the protocol the program-wide table holds under that name — the
-    /// one decision the protocol checks read (#2715, #2839).
     fn locate_bare_protocol(&self, name: Sym, origin: Option<Sym>) -> BareProtocolOrigin {
         let here = self.current_module_prefix.as_deref().map(sym);
         let Some(o) = origin.filter(|o| Some(*o) != here) else { return BareProtocolOrigin::Here };
@@ -2063,7 +1627,6 @@ impl Checker {
         }
     }
 
-    /// The alias this file imports canonical module `m` under, if any.
     fn alias_for_module(&self, m: Sym) -> Option<Sym> {
         let mut hits: Vec<Sym> = self.env.import_table.aliases.iter()
             .filter(|(_, c)| **c == m).map(|(a, _)| *a).collect();

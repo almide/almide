@@ -1,39 +1,14 @@
-//! `expr!` must propagate an error of the enclosing fn's OWN error type (#2635).
-//!
-//! The lowered `?` converts nothing: the error it carries out has to already be
-//! the fn's error type. Three operands carry a `String` error the writer never
-//! spelled: an effect call whose declared return is not a `Result` (`-> Bool`,
-//! `-> Unit`, `-> Int`, ...; the effect channel is `Result[T, String]`), a
-//! `Result[T, String]`, and an `Option` (whose `none` becomes a manufactured
-//! `String` error). In a fn whose error type is `String` all three flow; in a fn
-//! whose error type is a user type (`-> Result[T, Failure]`, `-> T!Failure`) none
-//! of them has a value of that type, and the program used to pass `almide check`
-//! and die in rustc with E0277. There is no conversion from a `String` to an
-//! arbitrary user type, so the mismatch is a check-time E022.
-//!
-//! A variant error flowing into a `String` fn stays accepted: the lowering
-//! renders it with its repr text (`map_err` to `almide_repr`, the text
-//! `"${e}"` shows — #2725), which is a real conversion.
 use super::{Checker, err};
 use super::types::resolve_ty;
 use crate::types::{Ty, TypeConstructorId};
 
-/// What a `!` operand fails with, as far as the error channel is concerned.
 enum OperandErr {
-    /// A `Result[_, E]` operand: `E`.
     Declared(Ty),
-    /// An error the writer never spelled, always a `String`: an `Option`'s
-    /// `none`, or the channel of an effect call that does not return `Result`.
     ImplicitString(&'static str),
-    /// Not decidable here (an unresolved operand, or a plain value E034 reports).
     Unjudged,
 }
 
 impl Checker {
-    /// Reject a `!` whose operand's error cannot become the enclosing fn's error
-    /// type. `plain_is_effect_call`: the operand is a call to an effect fn (the
-    /// checker types a non-`Result` one as `Result[T, String]` already; a
-    /// plain operand only survives on the never-err path).
     pub(super) fn check_bang_error_channel(&mut self, operand: &Ty, plain_is_effect_call: bool) {
         let Some((fn_err, shown)) = self.channel_mismatch(operand, plain_is_effect_call) else { return };
         self.emit(err(
@@ -47,11 +22,6 @@ impl Checker {
         ).with_code("E022"));
     }
 
-    /// #3467: a `fan { }` arm's Err is the block's Err (C-199), which leaves
-    /// the fn as a `!` would — so an arm that yields a `Result` (or is an
-    /// effect call) must fail with the fn's own error type. An arm written
-    /// `x!` was judged at its `!`. There is no conversion from `String` to a
-    /// user type: the mismatch was rustc E0277 natively.
     pub(super) fn check_fan_arm_channel(&mut self, arm: &crate::ast::Expr, arm_ty: &Ty, is_effect_call: bool) {
         if self.env.in_test_block || matches!(arm.kind, crate::ast::ExprKind::Unwrap { .. }) {
             return;
@@ -71,8 +41,6 @@ impl Checker {
         self.current_span = saved;
     }
 
-    /// The fn's error type and what the operand fails with instead, when the
-    /// operand's error cannot become the fn's error type.
     fn channel_mismatch(&mut self, operand: &Ty, plain_is_effect_call: bool) -> Option<(String, String)> {
         let channel = self.bang_channel_err_ty()?;
         if matches!(channel, Ty::String | Ty::Unknown | Ty::TypeVar(_)) {
@@ -92,12 +60,6 @@ impl Checker {
         Some((channel.display(), shown))
     }
 
-    /// #2601: the operand fails with `String` because a callback inside it
-    /// erased a typed error — a `!` in a lambda propagates into the lambda's
-    /// own failure channel, and that channel is `String` when the callback's
-    /// `!`s (or its `Result` result) do not all fail with one type (ADR-0021
-    /// D1). "Fails with `String`" was true and pointed away from the cause, so
-    /// name the callback's `!`.
     fn report_lambda_erasure(&mut self, channel: &Ty, op_err: &Ty) -> bool {
         if resolve_ty(op_err, &self.uf) != Ty::String {
             return false;
@@ -126,9 +88,6 @@ impl Checker {
         true
     }
 
-    /// The error type a `!` in the current fn body propagates into: a
-    /// `Result`-returning fn's `E`, or `String` for an effect fn with any other
-    /// return (its lowered channel). `None` when there is no error channel.
     pub(super) fn bang_channel_err_ty(&self) -> Option<Ty> {
         let ret = self.env.current_ret.as_ref().map(|r| resolve_ty(r, &self.uf));
         match ret {

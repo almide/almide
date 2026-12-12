@@ -1,9 +1,3 @@
-// E098 / E099 (ADR-0029 D2): where `testing.assert_aborts` may be called and
-// what its closure may read. The closure runs in a child process (native) or a
-// fresh instance (wasm) that starts the program afresh, so the test's locals
-// do not exist there; and a call outside a test block has no harness to report
-// to. Spliced into check/mod.rs; runs once per program after inference.
-
 impl Checker {
     pub(crate) fn check_abort_sites(&mut self, program: &ast::Program) {
         let table = &self.env.import_table;
@@ -37,30 +31,20 @@ impl Checker {
     }
 }
 
-/// One refused `assert_aborts` shape.
 enum AbortFinding {
-    /// E098: the closure reads `name`, a local of the test.
     Captures(Sym, Option<ast::Span>),
-    /// E098: the closure argument is not a lambda written in place.
     NotALambda(Option<String>, Option<ast::Span>),
-    /// E099: a call in a `fn`, `main` or a top-level `let`.
     OutsideTest(Option<ast::Span>),
-    /// E099: the fn named as a value.
     FirstClass(Option<ast::Span>),
-    /// E099: a call inside another call's closure.
     Nested(Option<ast::Span>),
 }
 
-/// How this file spells `testing.assert_aborts`.
 struct AbortNames {
-    /// The import aliases of `testing` (`import testing as t` gives `t`).
     aliases: Vec<Sym>,
-    /// `import testing.{assert_aborts}`: the bare name is the fn.
     direct: bool,
 }
 
 impl AbortNames {
-    /// Is `e` a spelling of the fn itself?
     fn names_it(&self, e: &ast::Expr) -> bool {
         match &e.kind {
             ast::ExprKind::Member { object, field } if field.as_str() == "assert_aborts" => {
@@ -71,7 +55,6 @@ impl AbortNames {
         }
     }
 
-    /// Every spelling of the fn under `root`, in source order.
     fn each_reference(&self, root: &ast::Expr, on: &mut impl FnMut(&ast::Expr)) {
         ast::visit_expr(root, &mut |e| {
             if self.names_it(e) {
@@ -80,8 +63,6 @@ impl AbortNames {
         });
     }
 
-    /// A test body: each direct call is checked (its closure's captures, a
-    /// call nested in it); any other spelling is a first-class use.
     fn check_test_body(&self, body: &ast::Expr, locals: &[String], found: &mut Vec<AbortFinding>) {
         let mut callees: Vec<*const ast::Expr> = Vec::new();
         let mut nested: Vec<*const ast::Expr> = Vec::new();
@@ -107,8 +88,6 @@ impl AbortNames {
     }
 }
 
-/// E098 over one closure argument: a lambda whose free names are not locals
-/// of the test. A name the lambda binds anywhere inside it counts as its own.
 fn check_closure(closure: &ast::Expr, test_locals: &[String], found: &mut Vec<AbortFinding>) {
     let closure = match &closure.kind {
         ast::ExprKind::Paren { expr } => &**expr,
@@ -135,9 +114,6 @@ fn check_closure(closure: &ast::Expr, test_locals: &[String], found: &mut Vec<Ab
     });
 }
 
-/// Every name bound anywhere under `root`: lambda parameters, `let` / `var`
-/// (destructuring included), `guard let`, match-arm patterns, `for` and
-/// `if let` binders.
 fn collect_binders(root: &ast::Expr, out: &mut Vec<String>) {
     ast::visit_expr(root, &mut |e| match &e.kind {
         ast::ExprKind::Lambda { params, .. } => {
@@ -173,7 +149,6 @@ fn stmt_binders(s: &ast::Stmt, out: &mut Vec<String>) {
     }
 }
 
-/// The names a test's own `where` clauses bind (a table case's bindings too).
 fn where_binders(w: &ast::TestWhere) -> Vec<String> {
     match w {
         ast::TestWhere::Bind { name, .. } => vec![name.to_string()],
@@ -182,7 +157,6 @@ fn where_binders(w: &ast::TestWhere) -> Vec<String> {
     }
 }
 
-/// The names a file-level `local test where { … }` binds for every test.
 fn test_where_def_binders(d: &ast::Decl) -> Vec<String> {
     match d {
         ast::Decl::TestWhereDef { clauses, .. } => clauses.iter().flat_map(where_binders).collect(),
@@ -227,7 +201,6 @@ fn abort_site_diagnostic(f: AbortFinding, file: Option<String>) -> Diagnostic {
             span,
         ),
     };
-    // Spelled out per code: the coverage gates read `with_code("E…")` literals.
     let d = Diagnostic::error(message, hint, "a call of testing.assert_aborts");
     let mut d = if code == "E098" { d.with_code("E098") } else { d.with_code("E099") };
     d.file = file;

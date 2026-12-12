@@ -1,22 +1,11 @@
-/// Builtin call handling and type utilities for call checking.
-
 use crate::types::{Ty, TypeConstructorId};
 use super::types::resolve_ty;
 use super::Checker;
 
-/// Map a built-in type to its stdlib UFCS module name — the one table on `Ty`.
 pub(crate) fn builtin_module_for_type(ty: &Ty) -> Option<&'static str> {
     ty.stdlib_module()
 }
 
-/// Check if an argument type mismatches a parameter slot.
-///
-/// Matches the "expected accepts actual" semantic: the provided value
-/// must be assignable to the parameter. Asymmetric compat rules (e.g.
-/// `Matrix.compatible(Matrix[T])` = true but the reverse is false)
-/// depend on this directional check; the bidirectional variant used
-/// before P5 Matrix[T] discrimination let narrowing assignments slip
-/// through silently.
 pub(crate) fn types_mismatch(expected: &Ty, actual: &Ty) -> bool {
     *expected != Ty::Unknown && *actual != Ty::Unknown
         && !expected.compatible(actual)
@@ -45,25 +34,16 @@ pub fn is_output_abort_builtin(name: &str) -> bool {
 }
 
 impl Checker {
-    /// Try to resolve a call to a builtin function.
-    /// Returns Some(Ty) if the name is a builtin, None otherwise.
     pub(super) fn check_builtin_call(&mut self, name: &str, arg_tys: &[Ty]) -> Option<Ty> {
         if let Some(ty) = self.check_builtin_output(name, arg_tys) { return Some(ty); }
         if let Some(ty) = self.check_builtin_ctor(name, arg_tys) { return Some(ty); }
         None
     }
 
-    /// The output and abort builtins: `println`, `eprintln`, `panic` and the
-    /// assert family.
-    ///
-    /// One group of `check_builtin_call`'s arm table, arms verbatim and in source
-    /// order. `None` means "not my group" — the router tries the groups in that
-    /// order, so which rule a call gets is unchanged.
     pub(super) fn check_builtin_output(&mut self, name: &str, arg_tys: &[Ty]) -> Option<Ty> {
         self.check_builtin_arity(name, arg_tys.len());
         match name {
             "println" | "eprintln" => {
-                // println/eprintln require String argument
                 if let Some(first) = arg_tys.first() {
                     self.constrain(Ty::String, first.clone(), format!("call to {}()", name));
                 }
@@ -76,9 +56,6 @@ impl Checker {
                 Some(Ty::Never)
             }
             "assert" => {
-                // #4283: the condition is a Bool and the message a String.
-                // With no constraint at all, `assert(a.here())` (a Result
-                // condition) passed check and died at rustc (E0600).
                 if let Some(cond) = arg_tys.first() {
                     self.constrain(Ty::Bool, cond.clone(), "call to assert()".to_string());
                 }
@@ -97,22 +74,6 @@ impl Checker {
         }
     }
 
-    /// #4283: a fallible CALL as the argument of an output / assertion
-    /// builtin (`println`, `eprintln`, `panic`, `assert`, `assert_eq`,
-    /// `assert_ne`) is the same implicit propagation as a binary operand
-    /// (#2196) or an interpolated call: the slot wants the OK value, and only
-    /// a `!` gets it there. Queue the call for the post-solve E041 at its own
-    /// span (where the `!` goes) and hand the builtin the OK type, so the
-    /// report stands alone instead of cascading into an E005.
-    ///
-    /// The context is wherever `!` is legal — an effect fn body (or a lambda
-    /// in one) and a test block. A test block never set `auto_unwrap`, so the
-    /// strip never ran there, and `assert` had no slot type at all: the
-    /// Result condition reached rustc as `!Result<bool, _>` (E0600).
-    ///
-    /// `assert_eq` / `assert_ne` compare PEERS: a Result is a legitimate
-    /// operand when the other side is a Result too (`assert_eq(int.parse(s),
-    /// ok(3))`), so a call is stripped only when its peer is known not to be one.
     pub(super) fn strip_builtin_effect_args(&mut self, name: &str, args: &[almide_lang::ast::Expr], arg_tys: &mut [Ty]) {
         if !(self.implicit_prop_reportable() || self.env.in_test_block) {
             return;
@@ -143,11 +104,6 @@ impl Checker {
         }
     }
 
-    /// E004 for a builtin output / assertion call with an argument count its
-    /// lowering cannot spell (#3065). These builtins have no signature in
-    /// `env.functions`, so the ordinary arity check never saw them:
-    /// `assert_eq(a, b, "msg")` passed `check` and died at rustc on the
-    /// generated `assert_eq!(a, b, "msg", "{}", "at line N")`.
     fn check_builtin_arity(&mut self, name: &str, got: usize) {
         let (allowed, spelled, hint): (&[usize], &str, &str) = match name {
             "println" | "eprintln" | "panic" => (&[1], "1", "Pass one String; build it with `${…}` interpolation or `+`"),
@@ -168,22 +124,12 @@ impl Checker {
         );
     }
 
-    /// The `Result` / `Option` constructors and `unwrap_or`.
-    ///
-    /// One group of `check_builtin_call`'s arm table, arms verbatim and in source
-    /// order. `None` means "not my group" — the router tries the groups in that
-    /// order, so which rule a call gets is unchanged.
     pub(super) fn check_builtin_ctor(&mut self, name: &str, arg_tys: &[Ty]) -> Option<Ty> {
         if let Some(ty) = self.check_builtin_result_ctor(name, arg_tys) { return Some(ty); }
         if let Some(ty) = self.check_builtin_option_ctor(name, arg_tys) { return Some(ty); }
         None
     }
 
-    /// `ok` and `err`.
-    ///
-    /// One group of `check_builtin_call`'s arm table, arms verbatim and in source
-    /// order. `None` means "not my group" — the router tries the groups in that
-    /// order, so the dispatch is unchanged.
     pub(super) fn check_builtin_result_ctor(&mut self, name: &str, arg_tys: &[Ty]) -> Option<Ty> {
         match name {
             "ok" => {
@@ -206,11 +152,6 @@ impl Checker {
         }
     }
 
-    /// `some`, and `unwrap_or`'s fallback typing.
-    ///
-    /// One group of `check_builtin_call`'s arm table, arms verbatim and in source
-    /// order. `None` means "not my group" — the router tries the groups in that
-    /// order, so the dispatch is unchanged.
     pub(super) fn check_builtin_option_ctor(&mut self, name: &str, arg_tys: &[Ty]) -> Option<Ty> {
         match name {
             "some" => Some(Ty::option(arg_tys.first().cloned().unwrap_or_else(|| self.fresh_var()))),
@@ -248,9 +189,6 @@ mod tests {
     #[test]
     fn builtin_module_none() { assert_eq!(builtin_module_for_type(&Ty::Bool), None); }
 
-    /// Every name the table lists is one `check_builtin_output` answers, and
-    /// the arms answer no name outside it (#4253): the declaration refusal and
-    /// the call resolution read the same set.
     #[test]
     fn the_builtin_table_is_the_set_the_call_check_answers() {
         let mut c = Checker::from_env(crate::types::TypeEnv::new());

@@ -3,17 +3,17 @@
 diff --git a/crates/almide-frontend/src/check/lent_region_escape.rs b/crates/almide-frontend/src/check/lent_region_escape.rs
 --- a/crates/almide-frontend/src/check/lent_region_escape.rs
 +++ b/crates/almide-frontend/src/check/lent_region_escape.rs
-@@ -43,7 +43,7 @@
-             // caller outside the program, whatever the target spells — an
-             // unknown target is judged, never skipped. The target only picks
-             // the wording.
+@@ -16,7 +16,7 @@ impl Checker {
+             .collect();
+         for decl in &program.decls {
+             let Decl::Fn { name, params, return_type, export_attrs, body: Some(body), span, .. } = decl else { continue };
 -            let Some(target) = export_attrs.iter().map(|a| a.target.as_str()).find(|t| matches!(*t, "c" | "wasm")).or_else(|| export_attrs.first().map(|a| a.target.as_str())) else {
 +            let Some(target) = export_attrs.iter().map(|a| a.target.as_str()).find(|t| matches!(*t, "c" | "wasm")) else {
                  continue;
              };
              let host = match target {
-@@ -107,6 +107,7 @@
-                         // rules then read each one's own type.
+@@ -74,6 +74,7 @@ impl Checker {
+                         }
                          if let Stmt::LetDestructure { pattern, value, .. } = s
                              && mentions(value, &lent)
 +                            && lent.is_empty()
