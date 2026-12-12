@@ -161,3 +161,30 @@ fn a_dir_is_entered_by_its_name_whatever_the_shell_would_read_into_it() {
         assert_eq!(files(&elsewhere), Vec::<PathBuf>::new(), "{target:?}: a child ran somewhere else");
     }
 }
+
+/// A dependency's own list is judged where its source makes the call, by
+/// `fs`, which neither the program nor the dependency imports.
+#[test]
+fn a_dependencys_log_is_held_to_its_own_list_though_nothing_imports_fs() {
+    let held = "allow = [\"Proc\", \"FS.write\"]\nproc = [\"/bin/sh\"]\nfs = { write = [";
+    let manifest = format!(
+        "[package]\nname = \"app\"\n\n[dependencies]\nlib = {{ path = \"../lib\" }}\n\n[permissions]\n{}\".\"] }}\n\n[permissions.of.lib]\n{held}\"./data\"] }}\n",
+        held.replace("[\"Proc\"", "[\"IO.stdout\", \"Proc\""),
+    );
+    let program = "import lib\n\neffect fn main() -> Unit = {\n  for log in [\"data/in.log\", \"beside.log\"] {\n    match lib.begin(log) {\n      ok(_) => println(\"${log}: started\"),\n      err(e) => println(\"${log}: ${e}\"),\n    }\n  }\n}\n";
+    for target in TARGETS {
+        let (_t, proj) = tree(Some(&manifest), program);
+        std::fs::create_dir_all(proj.join("../lib/src")).expect("mkdir");
+        std::fs::write(proj.join("../lib/almide.toml"), "[package]\nname = \"lib\"\n").expect("write");
+        std::fs::write(
+            proj.join("../lib/src/mod.almd"),
+            "import process\n\neffect fn begin(log: String) -> Result[Int, String] = process.spawn_detached(process.ProcessCommand { cmd: \"/bin/sh\", args: [\"-c\", \"echo leaked\"] }, log)\n",
+        )
+        .expect("write");
+        let out = run(&proj, target, &[], &[]);
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(lines[0], "data/in.log: started", "{target:?}:\n{out}");
+        assert!(lines[1].ends_with("is not in [permissions.of.lib] fs.write"), "{target:?}:\n{out}");
+        assert!(arrives(&proj.join("data/in.log"), "leaked") && !proj.join("beside.log").exists(), "{target:?}:\n{out}");
+    }
+}
