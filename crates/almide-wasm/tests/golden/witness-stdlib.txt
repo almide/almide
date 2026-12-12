@@ -1300,6 +1300,7 @@ http.__param_bad
 http.__parts
 http.__path_of
 http.__pattern_problems
+http.__place_addresses
 http.__place_admitted
 http.__place_any
 http.__place_authority
@@ -1845,6 +1846,7 @@ wasm.__wb_component_kind
 wasm.__wb_component_name
 wasm.__wb_core_exports
 wasm.__wb_core_imports
+wasm.__wb_custom
 wasm.__wb_err
 wasm.__wb_header
 wasm.__wb_limits
