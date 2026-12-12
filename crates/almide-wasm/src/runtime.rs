@@ -23,6 +23,7 @@ pub(crate) fn emit_env_shim(
     params: &[SliceTy],
     ret: Option<SliceTy>,
     wrap: bool,
+    host: bool,
 ) -> Function {
     let n = params.len() as u32;
     let (rawv, blk) = (n + 1, n + 2);
@@ -34,7 +35,11 @@ pub(crate) fn emit_env_shim(
     }
     if !wrap {
         // Plain forward — tail form keeps constant stack.
-        i.return_call(target_fn);
+        if host {
+            i.call(target_fn);
+        } else {
+            i.return_call(target_fn);
+        }
         i.end();
         return f;
     }
