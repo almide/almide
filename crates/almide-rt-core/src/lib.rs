@@ -83,5 +83,9 @@ pub mod kv_core {
 /// Its syscall module (fs_beneath_sys.rs, included) is the crate's second
 /// sanctioned `unsafe` site. It also includes fs_scoped_core.rs (and its
 /// fs_scope.rs): every fs call under `[permissions] fs` made beneath the
-/// granted root's descriptor, through the `almide_sfs` facade.
-pub mod fs_beneath_core;
+/// granted root's descriptor, through the `almide_sfs` facade. A refusal names
+/// its path through C-418's escaper.
+pub mod fs_beneath_core {
+    include!("generated/err_text.rs");
+    include!("fs_beneath_core.rs");
+}
