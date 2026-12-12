@@ -1,4 +1,4 @@
-# Negative control of fetch.pkt-line-budget: the pkt-line reader takes a packet past git's 65520 bytes (ADR-0047 D7).
+# Negative control of fetch.pkt-line-budget (ADR-0047; applied by the probe branch, kept applicable by tests/ledger_test.rs): the pkt-line reader takes a packet past git's 65520 bytes (ADR-0047 D7).
 # control_test: tests/fetch_reader_fuzz_test.rs::the_pkt_line_reader_takes_mutated_streams_and_no_packet_passes_its_budget
 diff --git a/src/fetch/pktline.rs b/src/fetch/pktline.rs
 --- a/src/fetch/pktline.rs

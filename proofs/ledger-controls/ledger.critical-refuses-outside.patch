@@ -1,4 +1,4 @@
-# Negative control of ledger.critical-refuses-outside: --profile critical does not refuse a direct dependency outside the ledger (ADR-0047 D5).
+# Negative control of ledger.critical-refuses-outside (ADR-0047; applied by the probe branch, kept applicable by tests/ledger_test.rs): --profile critical does not refuse a direct dependency outside the ledger (ADR-0047 D5).
 # control_test: tests/ledger_test.rs::a_direct_dependency_outside_the_ledger_is_named_and_counted_once_listed_and_refused_by_critical
 diff --git a/src/cli/mod.rs b/src/cli/mod.rs
 --- a/src/cli/mod.rs

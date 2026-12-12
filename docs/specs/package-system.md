@@ -837,7 +837,8 @@ the compiler can fetch, written by `scripts/gen-almide-ledger.sh` at release.
 
 Test: `tests/ledger_test.rs`, `tests/fetch_reader_fuzz_test.rs` (the lock,
 ledger, pkt-line and pack readers on generated and mutated input, and each
-budget of the pack and pkt-line readers at and just past its limit).
+budget of the pack and pkt-line readers at and just past its limit); negative
+controls in `proofs/ledger-controls/`.
 
 Test: `tests/published_lock_test.rs`, `tests/manifest_duplicate_key_test.rs`, `tests/lock_roundtrip_test.rs`,
 `tests/dep_lock_pairing_test.rs`

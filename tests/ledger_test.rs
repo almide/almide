@@ -156,3 +156,21 @@ fn a_changed_cache_entry_of_a_package_required_through_another_one_is_never_used
     let (ok, text, stdout) = run(&[]);
     assert!(ok && stdout.trim() == "original" && text.contains("`leaf`") && text.contains("fetching it again"), "online use of the changed entry:\n{text}");
 }
+
+#[test]
+fn every_ledger_control_still_applies_and_names_a_test_that_exists() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let dir = root.join("proofs/ledger-controls");
+    let mut patches: Vec<PathBuf> = std::fs::read_dir(&dir).expect("the controls").flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "patch")).collect();
+    patches.sort();
+    assert_eq!(patches.len(), 4, "{patches:?}");
+    for p in patches {
+        let text = std::fs::read_to_string(&p).expect("read the control");
+        let test = text.lines().find_map(|l| l.strip_prefix("# control_test: ")).unwrap_or_else(|| panic!("{} names no control_test", p.display()));
+        let (file, name) = test.split_once("::").expect("file::fn");
+        let source = std::fs::read_to_string(root.join(file)).unwrap_or_else(|e| panic!("{}: {file}: {e}", p.display()));
+        assert!(source.contains(&format!("fn {name}()")), "{}: {file} has no fn {name}", p.display());
+        let out = Command::new("git").arg("apply").arg("--check").arg(&p).current_dir(root).output().expect("spawn git");
+        assert!(out.status.success(), "{} no longer applies:\n{}", p.display(), String::from_utf8_lossy(&out.stderr));
+    }
+}

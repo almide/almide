@@ -79,6 +79,10 @@ The functions that read bytes another party wrote, the lock reader (the root's a
 | D6 | root → A → B: one file of B's cache entry is changed; the next command does not use it, and in cache-only mode fails naming B | skipping the re-hash uses the changed file |
 | D7 | generated and mutated input to every reader above | raising one budget fails the gate |
 
+The negative controls are patches in `proofs/ledger-controls/`, each naming the test it turns red; `tests/ledger_test.rs` keeps every one applicable to the tree. They are not rows of `proofs/decision-sites.toml`: like ADR-0045's checks, these sites emit no diagnostic code the decision-site detector finds.
+
+The fuzz gate found one defect before it landed: a pack whose object header points past the end of the pack made the reader index out of bounds and panic, where it now refuses the pack as truncated.
+
 ## What this does not cover
 
 - A tag published after the compiler was released, until the next release carries its row. It is outside the ledger and counted (D3, D5).

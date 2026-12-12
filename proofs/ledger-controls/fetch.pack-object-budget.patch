@@ -1,4 +1,4 @@
-# Negative control of fetch.pack-object-budget: the pack reader inflates an object past the per-file budget (ADR-0047 D7).
+# Negative control of fetch.pack-object-budget (ADR-0047; applied by the probe branch, kept applicable by tests/ledger_test.rs): the pack reader inflates an object past the per-file budget (ADR-0047 D7).
 # control_test: tests/fetch_reader_fuzz_test.rs::every_pack_budget_refuses_the_input_just_past_it
 diff --git a/src/fetch/pack.rs b/src/fetch/pack.rs
 --- a/src/fetch/pack.rs

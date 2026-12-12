@@ -116,10 +116,11 @@ fn inflate(data: &[u8], at: usize, size: usize) -> Result<(Vec<u8>, usize), Stri
             crate::package_tree::MAX_FILE_BYTES
         ));
     }
+    let Some(input) = data.get(at..) else { return err("truncated") };
     let mut out = vec![0u8; size];
     let mut d = DecompressorOxide::new();
     let flags = inflate_flags::TINFL_FLAG_PARSE_ZLIB_HEADER | inflate_flags::TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF;
-    let (status, used, written) = decompress(&mut d, &data[at..], &mut out, 0, flags);
+    let (status, used, written) = decompress(&mut d, input, &mut out, 0, flags);
     match status {
         TINFLStatus::Done if written == size => Ok((out, used)),
         TINFLStatus::Done => err(format!("an object inflated to {written} bytes, not the {size} its header says")),
