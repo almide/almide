@@ -23,6 +23,11 @@
 //! VarIds). Only operands evaluated UNCONDITIONALLY are walked — never an arm,
 //! the right of `and` / `or`, a `??` fallback, a loop body or condition, or a
 //! lambda body.
+//!
+//! A match whose arm is written `err(..)`, read at a type other than `Result`,
+//! leaves the fn the same way and is bound out the same way (#5252):
+//! `ok(f(match s { ok(v) => v, err(e) => err(e) }))` built its `ok` cell and
+//! then returned from inside the argument.
 
 use crate::visit_mut::{walk_expr_mut, IrMutVisitor};
 use crate::{BinOp, IrExpr, IrExprKind, IrProgram, IrStmt, IrStmtKind, IrStringPart, Mutability, VarId, VarTable};
@@ -49,10 +54,34 @@ pub fn is_value_exit(e: &IrExpr) -> bool {
     tail.ty == Ty::Never && stmts.last().is_some_and(exit)
 }
 
-/// Does that return channel stand on `e`'s value spine?
+/// Is `e` a match with an arm written `err(..)`, read at a type other than
+/// `Result`? The checker joins that arm as `Never`: it returns the error from
+/// the fn, the same exit as the return channel above (#5252).
+pub fn is_err_arm_exit(e: &IrExpr) -> bool {
+    let IrExprKind::Match { arms, .. } = &e.kind else { return false };
+    !e.ty.is_result() && arms.iter().any(|a| matches!(a.body.kind, IrExprKind::ResultErr { .. }))
+}
+
+/// Does either exit stand anywhere in `body`?
+fn holds_any_exit(body: &IrExpr) -> bool {
+    struct Scan(bool);
+    impl crate::visit::IrVisitor for Scan {
+        fn visit_expr(&mut self, e: &IrExpr) {
+            self.0 |= is_value_exit(e) || is_err_arm_exit(e);
+            if !self.0 {
+                crate::visit::walk_expr(self, e);
+            }
+        }
+    }
+    let mut scan = Scan(false);
+    crate::visit::IrVisitor::visit_expr(&mut scan, body);
+    scan.0
+}
+
+/// Does either exit stand on `e`'s value spine?
 fn spine_value_exit(e: &IrExpr) -> bool {
     match &e.kind {
-        _ if is_value_exit(e) => true,
+        _ if is_value_exit(e) || is_err_arm_exit(e) => true,
         IrExprKind::Block { expr: Some(t), .. } => spine_value_exit(t),
         IrExprKind::If { then, else_, .. } => spine_value_exit(then) || spine_value_exit(else_),
         IrExprKind::Match { arms, .. } => arms.iter().any(|a| spine_value_exit(&a.body)),
@@ -229,7 +258,7 @@ pub fn hoist_value_exits(program: &mut IrProgram) -> usize {
     let IrProgram { functions, modules, var_table, .. } = program;
     let mut n = 0;
     for f in functions.iter_mut().chain(modules.iter_mut().flat_map(|m| m.functions.iter_mut())) {
-        if !holds_value_exit(&f.body) {
+        if !holds_any_exit(&f.body) {
             continue;
         }
         if !matches!(f.body.kind, IrExprKind::Block { .. }) {

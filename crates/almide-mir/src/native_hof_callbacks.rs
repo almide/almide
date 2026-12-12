@@ -86,7 +86,7 @@ fn fn_arg_with_values(cx: &FnArgCx<'_>, env: &mut Env, (dps, dret): (&[DTy], &DT
     if !matches!(t, NTy::Vec | NTy::VecRef) && !rec::is_closure(t) { return None; }
     let layout = callback_layout(dps, ps.len())?;
     callback_bounds_hold(cx, lambda, t, &layout, dret)?;
-    let tuples = values || dps.iter().any(has_value_conversion) || has_value_conversion(dret);
+    let tuples = values || dps.iter().chain([dret]).any(|d| has_value_conversion(d) || mentions_bytes(d));
     let bits: Vec<Lane> = if tuples {
         for ((d, _), k) in layout.iter().zip(&ps) { bind_callback_shape(env, d, clo::owned_nty(*k))?; }
         if let Some(ret) = ret { bind_callback_shape(env, dret, clo::owned_nty(ret))?; }

@@ -681,6 +681,14 @@ reason-stock-p1 = "the stock wasm artifact of a server is a wasi:http handler wh
 issue = "#4997"
 
 [[unavailable]]
+fn = "http.serve_keep_alive"
+legs = ["stock-p1"]
+class = "host-capability"
+justification = "keeping a client's connection is the act of whoever owns the socket: the stock wasm artifact of a server is a wasi:http handler that sees one request at a time, and its host keeps or closes the connection by its own configuration, whatever the guest asks. The fn runs where the program is the socket host (native, the embedded host)"
+reason-stock-p1 = "http.serve_keep_alive is declared @targets(native, embedded), so --target wasm refuses it at check time (E081): the stock wasm artifact of a server is a wasi:http handler whose host owns the connections and decides how long each is kept — write `main` as one `http.serve(port, app)` call and configure the host, or run natively or with `almide run --target wasm`"
+issue = "#5139"
+
+[[unavailable]]
 fn = "process.child_pid"
 legs = ["stock-p1"]
 class = "host-capability"
@@ -703,6 +711,56 @@ class = "host-capability"
 justification = "stock WASI (0.2 and 0.3) gives a guest no way to run another guest; the fn runs where the host grants the private almide:wasmhost/run capability (native, the embedded host, both on the one engine of wasmhost_core.rs, the policy answered by the program itself), and its stock artifact carries that import, which a stock runtime refuses at load (ADR-0043)"
 reason-stock-p1 = "the artifact imports the private almide:wasmhost/run capability, which a stock runtime refuses at load — run natively, with `almide run --target wasm`, or on a host that implements the import (host-capability, ADR-0043)"
 issue = "#5136"
+
+[[unavailable]]
+fn = "wasmhost.prepare"
+legs = ["stock-p1"]
+class = "host-capability"
+justification = "stock WASI (0.2 and 0.3) gives a guest no way to run another guest; the fn runs where the host grants the private almide:wasmhost/run capability (native, the embedded host, both on the one engine of wasmhost_core.rs, the policy answered by the program itself), and its stock artifact carries that import, which a stock runtime refuses at load (ADR-0043)"
+reason-stock-p1 = "the artifact imports the private almide:wasmhost/run capability, which a stock runtime refuses at load — run natively, with `almide run --target wasm`, or on a host that implements the import (host-capability, ADR-0043)"
+issue = "#5137"
+
+[[unavailable]]
+fn = "wasmhost.invoke"
+legs = ["stock-p1"]
+class = "host-capability"
+justification = "stock WASI (0.2 and 0.3) gives a guest no way to run another guest; the fn runs where the host grants the private almide:wasmhost/run capability (native, the embedded host, both on the one engine of wasmhost_core.rs, the policy answered by the program itself), and its stock artifact carries that import, which a stock runtime refuses at load (ADR-0043)"
+reason-stock-p1 = "the artifact imports the private almide:wasmhost/run capability, which a stock runtime refuses at load — run natively, with `almide run --target wasm`, or on a host that implements the import (host-capability, ADR-0043)"
+issue = "#5137"
+
+[[unavailable]]
+fn = "wasmhost.invoke_with"
+legs = ["stock-p1"]
+class = "host-capability"
+justification = "stock WASI (0.2 and 0.3) gives a guest no way to run another guest; the fn runs where the host grants the private almide:wasmhost/run capability (native, the embedded host, both on the one engine of wasmhost_core.rs, the policy answered by the program itself), and its stock artifact carries that import, which a stock runtime refuses at load (ADR-0043)"
+reason-stock-p1 = "the artifact imports the private almide:wasmhost/run capability, which a stock runtime refuses at load — run natively, with `almide run --target wasm`, or on a host that implements the import (host-capability, ADR-0043)"
+issue = "#5137"
+
+[[unavailable]]
+fn = "wasmhost.listen"
+legs = ["stock-p1"]
+class = "host-capability"
+justification = "stock WASI (0.2 and 0.3) gives a guest no way to run another guest; the fn runs where the host grants the private almide:wasmhost/run capability (native, the embedded host, both on the one engine of wasmhost_core.rs, the policy answered by the program itself), and its stock artifact carries that import, which a stock runtime refuses at load (ADR-0043)"
+reason-stock-p1 = "the artifact imports the private almide:wasmhost/run capability, which a stock runtime refuses at load — run natively, with `almide run --target wasm`, or on a host that implements the import (host-capability, ADR-0043)"
+issue = "#5138"
+
+[[unavailable]]
+fn = "wasmhost.serve"
+legs = ["stock-p1"]
+class = "host-capability"
+justification = "stock WASI (0.2 and 0.3) gives a guest no way to run another guest; the fn runs where the host grants the private almide:wasmhost/run capability (native, the embedded host, both on the one engine of wasmhost_core.rs, the policy answered by the program itself), and its stock artifact carries that import, which a stock runtime refuses at load (ADR-0043)"
+reason-stock-p1 = "the artifact imports the private almide:wasmhost/run capability, which a stock runtime refuses at load — run natively, with `almide run --target wasm`, or on a host that implements the import (host-capability, ADR-0043)"
+issue = "#5138"
+
+[[unavailable]]
+fn = "fs.append_text_private"
+legs = ["structural", "stock-p1", "embedded"]
+class = "native-only-forever"
+justification = "WASI gives a file no mode (path_open and open-at take none), so a wasm module cannot make a file only its owner can read, and a weaker file under the same name would break the promise; declared @targets(native) (#5200)"
+reason-stock-p1 = "fs.append_text_private is declared @targets(native): WASI gives a file no mode, so --target wasm refuses it at check time (E081)"
+reason-embedded = "fs.append_text_private is declared @targets(native): WASI gives a file no mode, so `almide run --target wasm` refuses it at check time (E081)"
+reason-structural = "fs.append_text_private is declared @targets(native): WASI gives a file no mode, so the structural build refuses it at check time (E081) as every wasm build does"
+issue = "#5200"
 
 [[unavailable]]
 fn = "process.current_exe"

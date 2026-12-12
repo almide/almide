@@ -55,6 +55,12 @@ owner_ruling = "2026-12-10"
 reason = "2026-12-10 (owner ruling, #5128, amended the same day): process.spawn_detached's start in a new session, which std cannot ask for (Command sets a process group, never a session). posix_spawn with POSIX_SPAWN_SETSID starts a /bin/sh detach step that sends its stdio to /dev/null and the log, starts the program in the background (in that session, not its leader, so it can never take a terminal), writes its pid to fd 3 and ends; this process reaps the step and init the program. It replaced a double fork, which ENOMEMed inside the embedded host: fork accounts the caller's whole address space, and wasmtime's reservations exceeded a 16 GB machine's overcommit. Nine lines, each its own operation with its SAFETY comment: the block declaring the eight libc functions (posix_spawnattr_init / setflags / destroy, posix_spawn_file_actions_init / adddup2 / destroy, posix_spawn, waitpid; unsafe extern: the crate is edition 2024), and one call of each. rt-core takes no libc dependency and the splice discipline inlines this file on its own into native, rt-core and the embedded host, so the opaque attribute and file-action types are an aligned 512-byte buffer passed by address. Checked by spec/stdlib/process_bytes_test.almd on native and on the embedded host (the child is not this program's and has no terminal; its output reaches the log; a missing program is an err)"
 
 [[file]]
+path = "crates/almide-rt-core/src/wasmhost_code_sys.rs"
+count = 1
+class = "c-call"
+reason = "2026-12-10 (#5198; owner ruling 2026-12-10: compiled code is kept in a directory and loaded by this one-line loader of our own, not by wasmtime's built-in cache): loading the code wasmtime compiled a wasmhost guest to, kept from an earlier program (Component / Module::deserialize_file, which have no safe form: the file is native code). Reached only with a Checked file, which wasmhost_code_core.rs makes of one that is this user's own in a directory of this user's own, neither writable by anyone else nor a link, its content unchanged since it was written. The line is paid for by fs_beneath_sys.rs's second openat call site, folded into the first."
+
+[[file]]
 path = "crates/almide-rt-core/src/net_unix_sys.rs"
 count = 5
 class = "c-call"
@@ -110,6 +116,6 @@ reason = "the AVX 8x8 f64 transpose (its unaligned loads and stores) and its cal
 
 [[file]]
 path = "crates/almide-rt-core/src/fs_beneath_sys.rs"
-count = 27
+count = 26
 class = "c-call"
 reason = "the rooted fs family and every fs call under [permissions] fs by descriptor (#4084): openat / readlinkat / unlinkat / mkdirat / renameat / fdopendir / readdir / closedir, Linux openat2 via syscall, errno reset for readdir, and owning a descriptor a successful open returned. Windows (2ebd5c083, #4293; 13 of the 27 lines, unlisted until #4007 wrote the row to match the tree): the ntdll / kernel32 declarations, NtCreateFile relative to a directory handle, NtQueryInformationFile / NtSetInformationFile, RtlNtStatusToDosError, GetFileInformationByHandle(Ex) and owning the returned HANDLE — each with its SAFETY: line; exercised on windows-latest by ci.yml's row-10 step (fs_beneath_platform / fs_beneath_core / fs_scoped_core and a rooted program), on i686 by the 32-bit step, and on macOS by the release step"

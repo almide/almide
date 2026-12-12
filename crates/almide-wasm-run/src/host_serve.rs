@@ -11,7 +11,9 @@
 //!
 //! Ops (fs_call, a/b buffers, the usual `status<<32 | len` answer):
 //!   70 bind   a = the port in decimal, or the port, the three limits and
-//!             the host of `http.serve_with_limits` ([`bind_operand`], C-475)
+//!             the host of `http.serve_with_limits` ([`bind_operand`], C-475);
+//!             or `keep <ms>`, which binds nothing and has the next bind keep
+//!             its connections (`http.serve_keep_alive`)
 //!             → ok / err("bind failed: …")
 //!   71 next   → ok(frames [method, target, body, k1, v1, …]), and one last
 //!             cell `/<hex>` when the body is not UTF-8 (#5230), blocking
@@ -20,7 +22,8 @@
 //!             serve loop returns (ADR-0020 §5.6, #2692)
 //!   72 reply  a = `<len>\n<payload>` cells (status, body, k1, v1, …) —
 //!             the http_framed cell format — written to the held
-//!             connection, which then closes
+//!             connection, which then closes, or is kept by the pool under
+//!             `http.serve_keep_alive`
 //!   75 run    a_len = the env of the guest's serve-loop closure: the host
 //!             calls it and contains a handler abort to its request
 //!             (#4203; host.rs `serve_contained`, [`abort_pending`])
@@ -31,7 +34,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use almide_rt_core::http_server_core::{
     HTTP_SERVER_DEFAULT_HOST, HTTP_SERVER_DEFAULT_LIMITS, HttpServerConn, HttpServerLimits, HttpServerPool, HttpServerWatch, http_server_pool,
-    http_server_signal, http_server_watch,
+    http_server_signal, http_server_watch, HTTP_SERVER_SIGNALS,
 };
 
 pub(crate) const OP_SERVE_BIND: i32 = almide_wasm::host_ops::nth(almide_wasm::host_ops::SERVE, 0);
@@ -48,6 +51,8 @@ pub(crate) const OP_SERVE_RUN: i32 = *almide_wasm::host_ops::SERVE_RUN.start();
 #[derive(Default)]
 pub(crate) struct ServeState {
     pool: Option<HttpServerPool>,
+    /// How long the next bind's connections are kept (`keep <ms>`).
+    pub(crate) keep_alive_ms: i64,
     pending: Option<HttpServerConn>,
     /// The pending request's C-409 id (#4203): an abort answers it by name.
     pending_id: String,
@@ -85,10 +90,20 @@ fn force_stop() {
 /// from the second on — during the drain or after `serve` returned — stops
 /// the run by force. The first one is the watcher's to act on.
 fn arm(listener: &TcpListener, drain_ms: u64, out: LiveOut) -> HttpServerWatch {
-    static INSTALLED: OnceLock<bool> = OnceLock::new();
+    remember_out(out);
+    install();
+    http_server_watch(listener, drain_ms, Box::new(force_stop))
+}
+
+/// The stdout the forced stop flushes.
+pub(crate) fn remember_out(out: LiveOut) {
     if let Ok(mut g) = FORCE_OUT.lock() {
         *g = Some(out);
     }
+}
+
+fn install() {
+    static INSTALLED: OnceLock<bool> = OnceLock::new();
     INSTALLED.get_or_init(|| {
         ctrlc::set_handler(|| {
             if http_server_signal() >= 2 {
@@ -97,7 +112,15 @@ fn arm(listener: &TcpListener, drain_ms: u64, out: LiveOut) -> HttpServerWatch {
         })
         .is_ok()
     });
-    http_server_watch(listener, drain_ms, Box::new(force_stop))
+}
+
+/// The stop signals of a component the program serves (`wasmhost.serve`): the
+/// same handler, counting from none again.
+pub(crate) fn arm_signals() -> almide_rt_core::wasmhost_core::Signals {
+    use std::sync::atomic::Ordering::SeqCst;
+    HTTP_SERVER_SIGNALS.store(0, SeqCst);
+    install();
+    almide_rt_core::wasmhost_core::Signals { arrived: || HTTP_SERVER_SIGNALS.load(SeqCst), force: force_stop }
 }
 
 /// The bind op's operand: `<port>` for `http.serve`, or
@@ -158,7 +181,12 @@ pub(crate) fn dispatch(
     let mut st = state.lock().expect("serve state");
     match op {
         OP_SERVE_BIND => {
+            if let Some(ms) = a.strip_prefix("keep ") {
+                st.keep_alive_ms = ms.parse().unwrap_or(0);
+                return (pack(0, 0), Vec::new());
+            }
             let (port, limits, host) = bind_operand(a);
+            let limits = limits.keeping(std::mem::take(&mut st.keep_alive_ms));
             match almide_rt_core::http_server_core::http_server_bind_on(host, port) {
                 Ok(l) => {
                     st.watch = live.map(|out| arm(&l, limits.request_timeout_ms, out.clone()));

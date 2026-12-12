@@ -680,6 +680,11 @@ mod ordered_tests {
         // A guest can write what its directories open to it (ADR-0043).
         assert!(super::is_ordered_stdlib_fn("wasmhost", "run"));
         assert!(super::is_ordered_stdlib_fn("wasmhost", "run_with"));
+        assert!(super::is_ordered_stdlib_fn("wasmhost", "prepare"));
+        assert!(super::is_ordered_stdlib_fn("wasmhost", "invoke"));
+        assert!(super::is_ordered_stdlib_fn("wasmhost", "invoke_with"));
+        assert!(super::is_ordered_stdlib_fn("wasmhost", "listen"));
+        assert!(super::is_ordered_stdlib_fn("wasmhost", "serve"));
         assert!(super::is_ordered_runtime_symbol("almide_rt_wasmhost___os_run"));
         assert!(super::is_ordered_runtime_symbol("almide_rt_wasmhost___os_run_with"));
         // A child started with bytes on its stdin, a detached child that
@@ -695,7 +700,8 @@ mod ordered_tests {
             assert!(super::is_ordered_stdlib_fn("linux", f), "linux.{f}");
         }
         assert!(!super::is_ordered_stdlib_fn("linux", "since_boot_ns"));
-        assert_eq!(t.len(), 71, "{t:?}");
+        assert!(super::is_ordered_stdlib_fn("fs", "append_text_private"));
+        assert_eq!(t.len(), 82, "{t:?}");
     }
 
     #[test]

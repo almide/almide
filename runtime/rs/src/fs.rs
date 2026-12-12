@@ -441,6 +441,18 @@ pub fn almide_rt_fs_append_synced(path: &str, content: &str) -> Result<(), Almid
     })();
     __almide_r.map_err(Into::into)
 }
+// `fs.append_text_private` (#5200): a true append to a file made 0600 when it
+// is missing, never through a symlink at its name. The open is the facade's
+// own, so a program under `[permissions] fs` gets the same file.
+pub fn almide_rt_fs_append_private(path: &str, content: &str) -> Result<(), AlmideString> {
+    let __almide_r: Result<(), String> = (|| {
+        use std::io::Write;
+        let call = "fs.append_text_private";
+        let mut f = almide_sfs::append_private_file(path).map_err(|e| io_err(call, &fs_q(path), e))?;
+        f.write_all(content.as_bytes()).map_err(|e| io_err(call, &fs_q(path), e))
+    })();
+    __almide_r.map_err(Into::into)
+}
 fn almide_rt_fs_append_with(call: &'static str, path: &str, data: &[u8]) -> Result<(), AlmideString> {
     let __almide_r: Result<(), String> = (|| {
         use std::io::Write;

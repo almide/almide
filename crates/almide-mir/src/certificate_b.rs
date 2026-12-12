@@ -60,6 +60,24 @@ fn either_has_delimiter(t: &str, e: &str) -> bool {
     e.contains(['(', ')', '{', '}', '[', ']'])
 }
 
+/// The branch `{t|e}` written with its leaving arm alone, the other arm's
+/// events after it: `{At|E}` as `{At|}E`, `{E|At}` as `{|At}E` (and the same
+/// for an `x` arm). `None` unless exactly one arm leaves and that arm is flat.
+///
+/// An arm that exits or aborts leaves the line, and the line continues from
+/// the other arm alone, at the count the branch was entered with. So both
+/// spellings name the same two paths: the entry then `A`, ending there, and
+/// the entry then `E`. Only the second one puts `E` at the line's own level,
+/// where it may hold regions of its own: a `panic` arm beside an arm with a
+/// `panic` arm in it (#5252).
+fn leaving_arm_alone(t: &str, e: &str) -> Option<String> {
+    match (exits_at_top(t), exits_at_top(e)) {
+        (true, false) if !either_has_delimiter(t, "") => Some(format!("{{{t}|}}{e}")),
+        (false, true) if !either_has_delimiter(e, "") => Some(format!("{{|{e}}}{t}")),
+        _ => None,
+    }
+}
+
 /// Per-object refcount-event accumulator, preserving object creation order.
 struct Streams {
     of: BTreeMap<ValueId, ValueId>, // handle → object representative
@@ -222,8 +240,9 @@ impl Streams {
     /// arms self-balance (net 0 — byte-identical to the ungrouped emission),
     /// else grouped `{then|else}` (the proven CBranch agreement rule). An arm
     /// that itself contains a region delimiter (a nested grouped branch or a
-    /// loop) cannot be represented in a FLAT v4 arm body — emit the always-
-    /// rejecting poison `{i|}` instead (conservative: never a silent accept).
+    /// loop) cannot be represented in a FLAT v4 arm body: beside an arm that
+    /// leaves it goes after the region ([`leaving_arm_alone`]), otherwise emit
+    /// the always-rejecting poison `{i|}` (conservative: never a silent accept).
     fn flush_branch(&mut self) {
         let fr = match self.frames.pop() {
             Some(fr) => fr,
@@ -243,8 +262,13 @@ impl Streams {
                 // reads a region there as an item ahead of the loop.
                 t
             } else if either_has_delimiter(&t, &e) {
-                self.poisoned = true;
-                "{i|}".to_string()
+                // Not inside a loop group: the checker reads a region there as
+                // an item ahead of the loop, not at its place in the body.
+                let split = if self.in_loop { None } else { leaving_arm_alone(&t, &e) };
+                split.unwrap_or_else(|| {
+                    self.poisoned = true;
+                    "{i|}".to_string()
+                })
             } else {
                 format!("{{{t}|{e}}}")
             };
@@ -935,6 +959,21 @@ mod structured_net_tests {
         assert!(!flat_concat_ok("dx", ""));
         assert_eq!(structured_net("{dx|dx}"), None);
         assert_eq!(structured_net("(dx)"), None);
+    }
+
+    /// #5252: an arm that leaves goes alone, with the other arm after it, so
+    /// that arm may hold a region of its own. Exactly one arm leaves, and it
+    /// is flat; the written line counts what the surviving path counts.
+    #[test]
+    fn a_leaving_arm_stands_beside_the_arm_that_continues() {
+        use super::leaving_arm_alone;
+        assert_eq!(leaving_arm_alone("t", "bb{bt|}").as_deref(), Some("{t|}bb{bt|}"));
+        assert_eq!(leaving_arm_alone("{|dx}m", "dx").as_deref(), Some("{|dx}{|dx}m"));
+        assert_eq!(structured_net("i{t|}bb{bt|}d"), Some(0));
+        assert_eq!(structured_net("i{t|}bb{bt|}"), Some(1)); // a release missing on the surviving path
+        assert_eq!(leaving_arm_alone("d", "b{t|}d"), None); // neither leaves
+        assert_eq!(leaving_arm_alone("t", "{t|}t"), None); // both leave
+        assert_eq!(leaving_arm_alone("b{t|}t", "d"), None); // the leaving arm is not flat
     }
 
     /// An event-free loop group is the identity the checker executes, so it

@@ -167,3 +167,158 @@ fn serve_with_limits_runs_handlers_at_once_natively() {
     assert!(quick_at < nap_at && quick_at < Duration::from_millis(1200), "/quick at {quick_at:?}, /nap at {nap_at:?}");
     assert_eq!(server.stop().0, Some(0));
 }
+
+// ── `http.serve_keep_alive` (#5139, C-475) ──
+//
+// `spec/serve_cross/http_serve_keep_alive.almd`, `<port> <keep_alive_ms>
+// <max_in_flight>`. The cases of the server core itself (idle time, pipelined
+// requests, places, time limits, HTTP/1.0) are in
+// crates/almide-rt-core/tests/http_server_keep_alive.rs, on both ways a server
+// takes connections; these hold the two lanes whole to one conversation, and
+// to the stop.
+
+fn kept(keep_alive_ms: &str) -> [Running; 2] {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("spec/serve_cross/http_serve_keep_alive.almd");
+    [false, true].map(|wasm| run_fixture(&fixture, wasm, &[keep_alive_ms, "8"]))
+}
+
+fn open(port: u16) -> TcpStream {
+    let s = connect_when_bound(port);
+    s.set_read_timeout(Some(Duration::from_secs(60))).expect("timeout");
+    s
+}
+
+/// One response by its `Content-Length`; empty when the connection closed.
+fn next_answer(s: &mut TcpStream) -> String {
+    String::from_utf8_lossy(&next_answer_raw(s)).into_owned()
+}
+
+fn next_answer_raw(s: &mut TcpStream) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut byte = [0u8; 1];
+    while !out.ends_with(b"\r\n\r\n") {
+        match s.read(&mut byte) {
+            Ok(1) => out.push(byte[0]),
+            end => {
+                assert!(out.is_empty(), "{end:?} inside a head: {:?}", String::from_utf8_lossy(&out));
+                return Vec::new();
+            }
+        }
+    }
+    let head = String::from_utf8_lossy(&out).into_owned();
+    let len = head.split("\r\n").find_map(|l| l.strip_prefix("Content-Length: ")).map_or(0, |n| n.parse().expect("a length"));
+    let mut body = vec![0u8; len];
+    s.read_exact(&mut body).expect("the whole body");
+    out.extend(body);
+    out
+}
+
+fn send(s: &mut TcpStream, raw: &str) -> String {
+    s.write_all(raw.as_bytes()).expect("send");
+    next_answer(s)
+}
+
+#[cfg_attr(debug_assertions, ignore = "serve net is release-only (CI: release-shape job)")]
+#[test]
+fn a_kept_connection_answers_the_same_conversation_on_native_and_the_embedded_lane() {
+    let asked = [
+        "GET /a HTTP/1.1\r\nHost: t\r\n\r\n",
+        "POST /b HTTP/1.1\r\nHost: t\r\nContent-Length: 2\r\n\r\nhi",
+        "POST /unread HTTP/1.1\r\nHost: t\r\nContent-Length: 4\r\n\r\nrest",
+        "GET /err HTTP/1.1\r\nHost: t\r\n\r\n",
+        "GET /abort HTTP/1.1\r\nHost: t\r\n\r\n",
+        "GET /c HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n",
+    ];
+    let said = kept("10000").map(|server| {
+        let mut s = open(server.port);
+        let answers = asked.map(|raw| send(&mut s, raw));
+        let after = next_answer(&mut s);
+        let (code, out, _) = server.stop();
+        (answers, after, code, out)
+    });
+    let (answers, after, code, out) = &said[0];
+    let status = |i: usize| answers[i].split(' ').nth(1).unwrap_or_default();
+    assert_eq!([0, 1, 2, 3, 4, 5].map(status), ["200", "200", "200", "500", "500", "200"], "{answers:?}");
+    for (i, body) in [(0, "ok /a "), (1, "ok /b hi"), (2, "ok /unread"), (5, "ok /c ")] {
+        assert!(answers[i].ends_with(&format!("\r\n\r\n{body}")), "{:?}", answers[i]);
+    }
+    let closes = answers.each_ref().map(|a| a.contains("\r\nConnection: close\r\n"));
+    assert_eq!(closes, [false, false, false, false, false, true]);
+    assert_eq!((after.as_str(), *code, out.as_str()), ("", Some(0), "listening\nstopped\n"));
+    assert_eq!(said[0], said[1], "native and the embedded lane disagree");
+}
+
+/// The bytes of a body that is not UTF-8 reach the program's handler as they
+/// were sent on the second request of a kept connection, as on the first
+/// (#5230).
+#[cfg_attr(debug_assertions, ignore = "serve net is release-only (CI: release-shape job)")]
+#[test]
+fn a_body_that_is_not_utf_8_arrives_byte_for_byte_on_the_second_request_of_a_kept_connection() {
+    const APP: &str = r#"import env
+import http
+
+fn app(req: HttpRequest) -> Result[HttpResponse, String] = ok(http.response(200, http.body_bytes(req)))
+
+effect fn main() -> Unit = {
+  let port = int.parse(env.args() |> list.get(0) ?? "") ?? 0
+  println("listening")
+  eprintln("ready")
+  http.serve_keep_alive(port, app, http.serve_limits(), 10000)!
+}
+"#;
+    let dir = tempfile::tempdir().expect("a directory");
+    let src = dir.path().join("kept_bytes.almd");
+    std::fs::write(&src, APP).expect("write the app");
+    let every: Vec<u8> = (0..=255).collect();
+    for wasm in [false, true] {
+        let server = run_fixture(&src, wasm, &[]);
+        let mut s = open(server.port);
+        for body in [b"plain".to_vec(), every.clone(), vec![b'a', 0xF0, 0x9F, 0x98, b'b']] {
+            s.write_all(&[format!("POST /b HTTP/1.1\r\nHost: t\r\nContent-Length: {}\r\n\r\n", body.len()).as_bytes(), &body].concat()).expect("send");
+            let answer = next_answer_raw(&mut s);
+            let at = answer.windows(4).position(|w| w == b"\r\n\r\n").expect("a head") + 4;
+            assert_eq!(answer[at..], body, "wasm={wasm}");
+            assert!(!String::from_utf8_lossy(&answer[..at]).contains("Connection:"), "wasm={wasm}: the connection was not kept");
+        }
+        assert_eq!(server.stop().0, Some(0), "wasm={wasm}");
+    }
+}
+
+#[cfg_attr(debug_assertions, ignore = "serve net is release-only (CI: release-shape job)")]
+#[test]
+fn keep_alive_ms_zero_closes_every_connection_on_native_and_the_embedded_lane() {
+    for server in kept("0") {
+        let mut s = open(server.port);
+        let answer = send(&mut s, "GET /a HTTP/1.1\r\nHost: t\r\nConnection: keep-alive\r\n\r\n");
+        assert!(answer.contains("\r\nConnection: close\r\n") && answer.ends_with("ok /a "), "wasm={}: {answer:?}", server.wasm);
+        assert_eq!(next_answer(&mut s), "", "wasm={}", server.wasm);
+    }
+}
+
+/// A stop closes the connections that wait, with nothing sent, and does not
+/// wait for their idle time; the request in flight is answered and told that
+/// its connection closes.
+#[cfg_attr(debug_assertions, ignore = "serve net is release-only (CI: release-shape job)")]
+#[test]
+fn a_sigterm_closes_idle_connections_and_answers_the_one_in_flight_on_native_and_the_embedded_lane() {
+    for server in kept("600000") {
+        let wasm = server.wasm;
+        let mut idle = [open(server.port), open(server.port)];
+        for s in &mut idle {
+            assert!(send(s, "GET /a HTTP/1.1\r\nHost: t\r\n\r\n").ends_with("ok /a "), "wasm={wasm}");
+        }
+        let mut busy = open(server.port);
+        assert!(!send(&mut busy, "GET /a HTTP/1.1\r\nHost: t\r\n\r\n").contains("Connection: close"), "wasm={wasm}");
+        busy.write_all(b"GET /nap HTTP/1.1\r\nHost: t\r\n\r\n").expect("send");
+        std::thread::sleep(Duration::from_millis(300));
+        let started = Instant::now();
+        let (code, out, _) = server.stop();
+        assert!(started.elapsed() < Duration::from_secs(20), "wasm={wasm}: the stop took {:?}", started.elapsed());
+        assert_eq!((code, out.as_str()), (Some(0), "listening\nstopped\n"), "wasm={wasm}");
+        let last = next_answer(&mut busy);
+        assert!(last.contains("\r\nConnection: close\r\n") && last.ends_with("ok /nap"), "wasm={wasm}: {last:?}");
+        for s in &mut idle {
+            assert_eq!(next_answer(s), "", "wasm={wasm}");
+        }
+    }
+}

@@ -49,11 +49,11 @@ const HOST: &str = r#"import env
 import fs
 import wasmhost
 
-effect fn socket(used: String, address: String, port: Int) -> Bool = {
+effect fn socket(used: String, address: String, port: Int) -> wasmhost.GuestSocket = {
   let implicit = used == "TcpBind" and address == "0.0.0.0" and port == 0
   let allowed = implicit or (used == "TcpConnect" and address == "127.0.0.1")
   if not implicit then println("  socket ${used} ${address}:${port} ${if allowed then "allowed" else "refused"}") else ()
-  allowed
+  if allowed then Allow else Deny
 }
 
 effect fn lookup(name: String) -> Option[List[String]] = {
@@ -217,7 +217,7 @@ fn a_policy_written_in_almide_decides_sockets_lookups_and_outgoing_requests() {
 #[test]
 fn run_with_needs_net_fetch_beside_wasm() {
     let dir = tempfile::tempdir().unwrap();
-    let main = "import wasmhost\n\neffect fn main() -> Unit = {\n  let policy = wasmhost.GuestPolicy { sockets: false, lookups: false, socket: (u, a, p) => false, lookup: (n) => none, request: (r) => Refuse, sent: (r, s) => () }\n  let run = wasmhost.run_with(bytes.new(), wasmhost.GuestCommand {}, policy)!\n  println(\"${bytes.len(run.stdout)}\")\n}\n";
+    let main = "import wasmhost\n\neffect fn main() -> Unit = {\n  let policy = wasmhost.GuestPolicy { sockets: false, lookups: false, socket: (u, a, p) => Deny, lookup: (n) => none, request: (r) => Refuse, sent: (r, s) => () }\n  let run = wasmhost.run_with(bytes.new(), wasmhost.GuestCommand {}, policy)!\n  println(\"${bytes.len(run.stdout)}\")\n}\n";
     let check = |allow: &str| {
         std::fs::write(dir.path().join("almide.toml"), format!("[package]\nname = \"host\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [{allow}]\nnet = [\"*\"]\n")).unwrap();
         std::fs::create_dir_all(dir.path().join("src")).unwrap();

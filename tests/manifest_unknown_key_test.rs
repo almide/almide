@@ -16,7 +16,7 @@ use std::process::Command;
 
 use almide::diagnostic::Diagnostic;
 use almide::project::{
-    check_manifest, manifest_warnings, parse_toml, SectionAt, DEPENDENCY_KEYS, EXCEPT_KEYS, FS_PLACE_KEYS, MANIFEST_SCHEMA, PACKAGE_GRANT_KEYS, PACKAGE_KEYS,
+    check_manifest, manifest_warnings, parse_toml, SectionAt, BUILD_KEYS, DEPENDENCY_KEYS, EXCEPT_KEYS, FS_PLACE_KEYS, MANIFEST_SCHEMA, PACKAGE_GRANT_KEYS, PACKAGE_KEYS,
     PACKAGE_METADATA_KEYS,
     PERMISSION_KEYS, TARGET_PLATFORM_KEYS, TEST_GRANT_KEYS, TOP_LEVEL_KEYS, TRUST_KEYS,
 };
@@ -68,9 +68,9 @@ fn parsed(tag: &str, text: &str) -> String {
     // per tag; only what the keys say is compared.
     let grants: Vec<_> = p.package_grants.iter().map(|g| (&g.entry, &g.allow, &g.native, &g.places)).collect();
     format!(
-        "{:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?}",
+        "{:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?}",
         p.package, p.dependencies, p.permissions, p.proc_allow, p.fs_allow, p.native_grants, p.trust_owners, p.media_grants, p.native_deps, grants, p.test_allow,
-        p.places, p.except, p.test_places
+        p.places, p.except, p.test_places, p.allocator
     )
     .replace(&dir.display().to_string(), "<dir>")
 }
@@ -181,6 +181,7 @@ fn novel_a_fresh_key_in_every_declared_section_is_refused() {
             SectionAt::Table("package") => (format!("{pkg}{key} = \"x\"\n"), pkg.to_string()),
             SectionAt::Table("permissions") => (format!("{pkg}\n[permissions]\nallow = [\"IO\"]\n{key} = []\n"), format!("{pkg}\n[permissions]\nallow = [\"IO\"]\n")),
             SectionAt::Table("trust") => (format!("{pkg}\n[trust]\nowners = [\"github.com/alice\"]\n{key} = []\n"), format!("{pkg}\n[trust]\nowners = [\"github.com/alice\"]\n")),
+            SectionAt::Table("build") => (format!("{pkg}\n[build]\nallocator = \"mimalloc\"\n{key} = \"x\"\n"), format!("{pkg}\n[build]\nallocator = \"mimalloc\"\n")),
             SectionAt::Table(other) => panic!("section [{other}] has no case here — add one"),
             SectionAt::DependencyEntry => (
                 format!("{pkg}\n[dependencies]\nd = {{ path = \"../d\", {key} = \"x\" }}\n"),
@@ -355,6 +356,14 @@ fn every_accepted_key_changes_the_parse() {
         let text = format!("{pkg}[trust]\n{key} = {value}\n");
         assert_ne!(parsed(&format!("trust-{key}"), &text), base, "[trust].{key} is listed but changes nothing");
     }
+    for key in BUILD_KEYS {
+        let value = match *key {
+            "allocator" => "\"mimalloc\"",
+            other => panic!("[build] key `{other}` has no case here — add one that sets it"),
+        };
+        let text = format!("{pkg}[build]\n{key} = {value}\n");
+        assert_ne!(parsed(&format!("build-{key}"), &text), base, "[build].{key} is listed but changes nothing");
+    }
     for key in TARGET_PLATFORM_KEYS {
         let text = format!("{pkg}[target.'cfg(unix)'.{key}]\nlibc = \"0.2\"\n");
         assert_ne!(parsed(&format!("target-{key}"), &text), base, "[target.*].{key} is listed but changes nothing");
@@ -367,6 +376,7 @@ fn every_accepted_key_changes_the_parse() {
             "permissions" => format!("{pkg}[permissions]\nallow = [\"IO\"]\n"),
             "target" => format!("{pkg}[target.'cfg(unix)'.native-deps]\nlibc = \"0.2\"\n"),
             "trust" => format!("{pkg}[trust]\nowners = [\"github.com/alice\"]\n"),
+            "build" => format!("{pkg}[build]\nallocator = \"mimalloc\"\n"),
             other => panic!("top-level table `{other}` has no case here — add one that sets it"),
         };
         assert_ne!(parsed(&format!("top-{key}"), &text), base, "[{key}] is listed but changes nothing");

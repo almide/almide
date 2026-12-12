@@ -195,6 +195,14 @@ pub const HOST_OPS: &[HostOp] = &[
     // A run whose network a policy decides: the runtime sends what the
     // policy forwards, so the call reaches the network too (#5136).
     op("wasmhost", "__os_run_with", "almide_rt_wasmhost___os_run_with", WASM_NET).result(),
+    // A guest prepared once, and its runs (#5137).
+    op("wasmhost", "__os_prepare", "almide_rt_wasmhost___os_prepare", WASM).result(),
+    op("wasmhost", "__os_invoke", "almide_rt_wasmhost___os_invoke", WASM).result(),
+    op("wasmhost", "__os_invoke_with", "almide_rt_wasmhost___os_invoke_with", WASM_NET).result(),
+    // A component on an address (#5138): bound, then served by the program's
+    // own answers to what its guest asks.
+    op("wasmhost", "__os_listen", "almide_rt_wasmhost___os_listen", WASM_NET).result(),
+    op("wasmhost", "__serve", "almide_rt_wasmhost___serve", WASM_NET).result().by_value(&[2]),
     // ── linux: a system's first process (ADR-0044), native for Linux only ──
     op("linux", "start_workload", "almide_rt_linux_start_workload", SYSTEM_PROCESS).result(),
     op("linux", "__os_wait_workload", "almide_rt_linux___os_wait_workload", SYSTEM).result(),
@@ -258,6 +266,7 @@ pub const HOST_OPS: &[HostOp] = &[
     op("fs", "append_text", "almide_rt_fs_append", WRITE).result(),
     op("fs", "append_bytes", "almide_rt_fs_append_bytes", WRITE).result(),
     op("fs", "append_text_synced", "almide_rt_fs_append_synced", WRITE).result(),
+    op("fs", "append_text_private", "almide_rt_fs_append_private", WRITE).result(),
     op("fs", "remove", "almide_rt_fs_remove", WRITE).subsumes(REMOVE_KIND_STAT).result(),
     op("fs", "__root_remove", "almide_rt_fs___root_remove", WRITE).subsumes(REMOVE_KIND_STAT).result(),
     op("fs", "create_temp_dir", "almide_rt_fs_create_temp_dir", WRITE).subsumes(TEMP_NAME_ENTROPY).result(),
@@ -285,6 +294,8 @@ pub const HOST_OPS: &[HostOp] = &[
     op("http", "serve", "almide_rt_http_serve", NET).by_value(&[1]),
     // `http.serve_with_limits`, its `ServeLimits` as the record's fields (C-475).
     op("http", "__serve_with", "almide_rt_http___serve_with", NET).by_value(&[1]),
+    // `http.serve_keep_alive`: the same fields, then `keep_alive_ms`.
+    op("http", "__serve_keep_alive", "almide_rt_http___serve_keep_alive", NET).by_value(&[1]),
     // ── process and sockets: borrowed inputs, freshly owned results ──
     op("process", "exec", "almide_rt_process_exec", PROCESS).result(),
     op("process", "kill", "almide_rt_process_kill", PROCESS).result(),
@@ -397,6 +408,7 @@ pub const NATIVE_FS_HOST_CALLS: &[&str] = &[
     "almide_rt_fs_fold_lines_range",
     "almide_rt_fs_fold_lines_chunked",
     "almide_rt_fs_append_synced",
+    "almide_rt_fs_append_private",
 ];
 
 /// The NATIVE UNIX HOST CALLS (proofs/TRUSTED_BASE.md, "Native unix host

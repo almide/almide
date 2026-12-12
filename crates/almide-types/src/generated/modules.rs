@@ -148,11 +148,12 @@ pub const MODULE_CRATES: &[(&str, &[(&str, &str)])] = &[
         ("tokio", "{ version = \"1\", features = [\"rt-multi-thread\", \"time\", \"net\", \"macros\", \"sync\"] }"),
         ("http", "1"),
         ("http-body-util", "0.1"),
-        ("hyper", "{ version = \"1\", features = [\"client\", \"http1\"] }"),
+        ("hyper", "{ version = \"1\", features = [\"client\", \"server\", \"http1\"] }"),
         ("tokio-rustls", "{ version = \"0.26\", default-features = false, features = [\"ring\", \"tls12\"] }"),
         ("rustls", "{ version = \"0.23.43\", default-features = false, features = [\"ring\", \"logging\", \"std\", \"tls12\"] }"),
         ("webpki-roots", "0.26"),
         ("sha2", "0.10"),
+        ("rustix", "{ version = \"1.1\", features = [\"event\", \"fs\", \"mount\", \"net\", \"process\", \"system\", \"time\"] }"),
         ("libcrux-ml-kem", "{ version = \"0.0.12\", default-features = false, features = [\"mlkem768\"] }"),
     ]),
     ("zlib", &[

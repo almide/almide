@@ -32,19 +32,10 @@
             wasmtime_wasi::p3::bindings::sockets::ip_name_lookup::add_to_linker::<ComponentCtx, Guarded>(linker, view)?;
         } else {
             wasmtime_wasi::p2::bindings::sockets::ip_name_lookup::add_to_linker::<ComponentCtx, Guarded>(linker, view)?;
+            p2_lookup::ask_while_waiting(linker)?;
         }
         linker.allow_shadowing(false);
         Ok(())
-    }
-
-    fn ask_lookup(asker: Option<&Asker>, name: &str, blocking: bool) -> Option<Vec<IpAddr>> {
-        let asker = asker?;
-        let call = Call::Lookup(name.to_string());
-        let answer = if blocking { asker.ask_blocking(call) } else { None };
-        match answer {
-            Some(Answer::Addresses(addresses)) => addresses,
-            _ => None,
-        }
     }
 
     mod p2_lookup {
@@ -52,19 +43,45 @@
         use wasmtime_wasi::p2::bindings::sockets::network::{self, ErrorCode, IpAddress, Network};
         use wasmtime_wasi::p2::{DynPollable, SocketError};
 
-        use super::{ask_lookup, IpAddr, Resource, View};
+        use super::{view, Answer, Call, ComponentCtx, ComponentLinker, IpAddr, Resource, View};
 
-        impl ip_name_lookup::Host for View<'_> {
-            fn resolve_addresses(&mut self, network: Resource<Network>, name: String) -> Result<Resource<ResolveAddressStream>, SocketError> {
-                let Some(addresses) = ask_lookup(self.asker.as_ref(), &name, true) else {
-                    return Err(ErrorCode::AccessDenied.into());
-                };
-                // wasmtime answers an address written out itself, at once;
-                // the stream it makes is the guest's handle, and the
-                // addresses it hands out are the policy's.
+        /// Puts the lookup itself in place of the interface's, which is a
+        /// plain call in wasmtime's bindings: it waits for the policy's
+        /// answer, and the thread it would hold may be the one to answer.
+        pub fn ask_while_waiting(linker: &mut ComponentLinker<ComponentCtx>) -> wasmtime::Result<()> {
+            let mut interface = linker.instance("wasi:sockets/ip-name-lookup@0.2.12")?;
+            interface.func_wrap_async("resolve-addresses", |mut store: wasmtime::StoreContextMut<'_, ComponentCtx>, (network, name): (Resource<Network>, String)| {
+                Box::new(async move {
+                    let asker = store.data().outgoing.asker.clone();
+                    let answer = match asker {
+                        Some(asker) => asker.ask(Call::Lookup(name)).await.ok(),
+                        None => None,
+                    };
+                    let Some(Answer::Addresses(Some(addresses))) = answer else { return Ok((Err(ErrorCode::AccessDenied),)) };
+                    let mut view = view(store.data_mut());
+                    Ok((match view.told(network, addresses) {
+                        Ok(stream) => Ok(stream),
+                        Err(error) => Err(network::Host::convert_error_code(&mut view, error)?),
+                    },))
+                })
+            })
+        }
+
+        impl View<'_> {
+            /// wasmtime answers an address written out itself, at once; the
+            /// stream it makes is the guest's handle, and the addresses it
+            /// hands out are the policy's.
+            fn told(&mut self, network: Resource<Network>, addresses: Vec<IpAddr>) -> Result<Resource<ResolveAddressStream>, SocketError> {
                 let stream = ip_name_lookup::Host::resolve_addresses(&mut self.sockets, network, "0.0.0.0".to_string())?;
                 self.answers.insert(stream.rep(), addresses.into_iter().collect());
                 Ok(stream)
+            }
+        }
+
+        impl ip_name_lookup::Host for View<'_> {
+            /// Replaced by [`ask_while_waiting`]; refused if ever reached.
+            fn resolve_addresses(&mut self, _: Resource<Network>, _: String) -> Result<Resource<ResolveAddressStream>, SocketError> {
+                Err(ErrorCode::AccessDenied.into())
             }
         }
 
@@ -222,25 +239,30 @@
                     *response.headers_mut() = header_map(&headers)?;
                     return Ok((response, Box::new(async { Ok(()) })));
                 }
-                Reply::Forward { addresses, headers, keep } => {
+                Reply::Forward { addresses, headers, keep, replace } => {
                     let body = match (read.take(), body.take()) {
                         (Some(bytes), _) => whole(bytes),
                         (None, Some(stream)) => stream,
                         (None, None) => return Err(HttpError::HttpRequestDenied),
                     };
                     parts.headers = header_map(&headers)?;
+                    if !replace.is_empty() {
+                        ask_plain(&mut parts.headers);
+                    }
                     let request = http::Request::from_parts(parts, body);
-                    return forward(Asked { asker: &asker, head: &head, seen: &seen }, request, options, &addresses, keep).await;
+                    return forward(Asked { asker: &asker, head: &head, seen: &seen }, request, options, &addresses, keep, Arc::new(replace)).await;
                 }
             }
         }
     }
 
     /// Sends a request the policy let go, to the addresses it gave, and
-    /// reports what became of it.
-    async fn forward(asked: Asked<'_>, request: http::Request<WasiBody>, options: Option<RequestOptions>, addresses: &[IpAddr], keep: bool) -> Sending {
+    /// reports what became of it. From here on the response is the one with
+    /// `replace` done.
+    async fn forward(asked: Asked<'_>, request: http::Request<WasiBody>, options: Option<RequestOptions>, addresses: &[IpAddr], keep: bool, replace: Arc<Replacements>) -> Sending {
         let Asked { asker, head, seen } = asked;
-        let (response, io, address) = match send(request, options, addresses, head.port).await {
+        let sent = send(request, options, addresses, head.port).await;
+        let (response, io, address) = match sent.and_then(|(response, io, address)| Ok((replace_in(response, replace)?, io, address))) {
             Ok(sent) => sent,
             Err(error) => {
                 report(asker, head, seen, Sent::NotSent(error.to_string())).await;
