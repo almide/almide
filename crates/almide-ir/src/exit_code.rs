@@ -110,6 +110,45 @@ pub fn guard_exit_codes(program: &mut IrProgram) -> usize {
     rewrite_exits(program, Rule::DOMAIN)
 }
 
+/// The program without the guards [`guard_exit_codes`] put in: each is the
+/// `process.exit` of its in-range arm alone. What a program is ALLOWED to do is
+/// judged on this: the guard's line says why an abort ends the program, as a
+/// panic's does, and is not an output the author wrote (#5225).
+pub fn without_exit_guards(program: &IrProgram) -> IrProgram {
+    let mut out = program.clone();
+    out.functions.iter_mut().for_each(|f| Unguard.visit_expr_mut(&mut f.body));
+    out.top_lets.iter_mut().for_each(|tl| Unguard.visit_expr_mut(&mut tl.value));
+    for m in out.modules.iter_mut() {
+        m.functions.iter_mut().for_each(|f| Unguard.visit_expr_mut(&mut f.body));
+        m.top_lets.iter_mut().for_each(|tl| Unguard.visit_expr_mut(&mut tl.value));
+    }
+    out
+}
+
+struct Unguard;
+
+impl IrMutVisitor for Unguard {
+    fn visit_expr_mut(&mut self, expr: &mut IrExpr) {
+        walk_expr_mut(self, expr);
+        if let IrExprKind::If { then, else_, .. } = &mut expr.kind
+            && is_domain_refusal(then)
+        {
+            *expr = std::mem::take(&mut **else_);
+        }
+    }
+}
+
+/// The out-of-range arm [`guarded_exit`] builds: the rule's line, then the exit.
+/// The optimizer may have dissolved the slot's `let` by now, never this arm.
+fn is_domain_refusal(arm: &IrExpr) -> bool {
+    let IrExprKind::Block { stmts, expr: Some(tail) } = &arm.kind else { return false };
+    let [IrStmt { kind: IrStmtKind::Expr { expr: complain }, .. }] = stmts.as_slice() else { return false };
+    let IrExprKind::Call { args, .. } = &complain.kind else { return false };
+    let exits = matches!(&tail.kind, IrExprKind::Call { target: CallTarget::Module { module, func, .. }, .. }
+        if module.as_str() == "process" && func.as_str() == "exit");
+    exits && matches!(args.as_slice(), [IrExpr { kind: IrExprKind::LitStr { value }, .. }] if value == OUT_OF_RANGE_MSG)
+}
+
 /// The WASI preview-1 wall: rewrite every `process.exit(code)` whose code is
 /// not a literal in 0..=125 so that 126..=255 prints [`PREVIEW1_WALL_MSG`] and
 /// exits 1. Runs on the incumbent wasm renderer's IR only, after
