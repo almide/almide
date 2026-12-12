@@ -282,16 +282,43 @@ effect fn main() -> Unit = {
 - native と埋め込みレーンは同じ答えを返す。埋め込みレーンではハンドラは 1 件ずつ
   走る。
 
+**接続を次の要求まで残す**（C-475、almide/almide#5139）。
+`http.serve_keep_alive(port, app, limits, keep_alive_ms)` は
+`http.serve_with_limits(port, app, limits)` と同じように serve し、答えを書いたあと、
+その接続で次の要求を `keep_alive_ms` ミリ秒まで待つ。`http.serve` と
+`http.serve_with_limits` は接続を残さない。どの答えにも `Connection: close` を付けて
+閉じる。`keep_alive_ms` が 1 未満のときも同じである。
+
+- 接続を残す答えは `Connection` を持たない。閉じる答えは `Connection: close` を持つ。
+- 次のときは、答えたあとに閉じる。要求が `Connection: close` を持つとき。HTTP/1.0 の
+  要求のとき（`Connection` の値によらない）。サーバー自身が要求を断ったとき、または
+  `503` で答えたとき。次の要求の先頭が、この要求と一緒に読まれていたとき（その要求は
+  実行も応答もされない）。停止中のとき。`max_in_flight` の空きがないとき。
+- ハンドラの `err`、ハンドラの中断、断られた応答（`500`）では接続を残す。
+- 1 本の接続の要求は 1 件ずつ走り、来た順に答える。答えている最中に届いた要求には、
+  その次に答える。
+- 最初の要求の時間は受理から、2 件目からは最初の 1 バイトから数える。
+- 残した接続も `max_in_flight` の 1 つを使う。最後の 1 つは残さない。新しい接続が
+  最後の 1 つを取ると、いちばん長く待っている接続を閉じる。`max_in_flight` が 1 なら
+  どの接続も残らない。
+- `keep_alive_ms` のあいだ何も届かなければ、何も送らずに閉じる。停止のシグナルは、
+  待っている接続をすぐに閉じる。
+- 閉じる瞬間に届いた要求は応答されない。そのハンドラは走っていない。
+
 対象外: `503` が出る正確な瞬間（スケジューラのゆとりの範囲）、
-`http.serve_with_limits` を呼ぶプログラムの標準 wasm ビルド、export ホスト
-（アドレス・受理・タイムアウトはホストの設定）。
+`http.serve_with_limits` か `http.serve_keep_alive` を呼ぶプログラムの標準 wasm
+ビルド、export ホスト（アドレス・受理・タイムアウト・接続の再利用はホストの設定）。
 テスト: `spec/serve_cross/http_serve_with_limits.almd`（終了しないサーバー fixture
 で、汎用ランナーは実行しない。実装側のドライバ
 `tests/http_serve_with_limits_test.rs` が上限を引数で渡して native と埋め込み
 レーンで起動する。`max_body_bytes` が 16 のとき 17 バイトの本文が `413` で
 ハンドラの行が出ないこと、`request_timeout_ms` が 500 のとき 1.5 秒眠る `/nap` が
 `503` になること、`host` が `127.0.0.1` のとき loopback 以外のアドレスからは
-届かないこと、アドレスでない `host` が bind の失敗として終わることを確かめる）
+届かないこと、アドレスでない `host` が bind の失敗として終わることを確かめる）、
+`spec/serve_cross/http_serve_keep_alive.almd`（同じドライバが両方のレーンで起動し、
+1 本の接続で送った 6 件の要求への答えがレーン間で一致すること、`keep_alive_ms` が 0 の
+とき接続が閉じること、停止のシグナルで待機中の接続が閉じ、処理中の要求が答えられることを
+確かめる）
 
 serve の形のプログラム（`main` の本体がちょうど 1 つの `http.serve(port, app)`
 呼び出しで、その前には `port` だけが読む `let` しか置かない）を
@@ -1181,3 +1208,79 @@ pid の名前空間の中では、その名前空間が終わる。`linux.since_
 テスト: `spec/stdlib/linux_test.almd`（Linux の native）。実際にマウントし、
 インターフェースを設定するテストは ALS-R25 と同じ名前空間のテストである。
 Contracts: C-494。
+
+## ALS-R27 wasmhost のゲストの通信
+
+`wasmhost.run_with` は `@targets(native, embedded)` と宣言する。native と
+`almide run --target wasm`（組み込みのホスト）が持ち、どちらでも次のとおりに
+動く。
+
+**bind の場所**: ゲスト（WASI 0.2 か 0.3 のコンポーネント）が TCP か UDP の
+ソケットを bind するとき、`GuestPolicy.socket` は `Deny`、`Allow`、
+`BindAt(address, port)` のどれかで答える。`BindAt` なら bind はその
+アドレスとポートで行い、ゲストが頼んだアドレスでは何も開かない。ゲストが
+ローカルアドレスを聞くと、頼んだアドレスを返す。そのソケットに来た TCP 接続の
+ローカルアドレスは、ポートが頼んだポート、アドレスは頼んだアドレスが
+`0.0.0.0` か `::` なら接続が実際に来たアドレスである。頼んだポートが 0 なら、
+ソケットが実際に得たポートを返す。`BindAt` のアドレスが IP アドレスでない
+とき、ポートが 0..65535 の外のとき、ゲストが頼んだ bind ではない使い方
+（接続の前の暗黙の bind、listen、接続、送受信）に `BindAt` で答えたときは、
+どれも拒む。
+
+**応答の置き換え**: `GuestForward.replace` は（値、置き換え）の組の列である。
+送った要求の応答の、ヘッダの値、本文、トレーラに現れる値は、ゲストにも
+`GuestPolicy.sent` にも、置き換えたあとのものだけが届く。本文がどこで区切れて
+届いても同じである。同じ場所から始まる値が 2 つ以上あれば、いちばん長いものを
+置き換える。置き換えて書いた部分は読み直さない。空の値は無視する。名前が値を
+含むヘッダは落とす。値と長さの違う置き換えがあるとき、本文のある応答からは
+`content-length` を落とす。`replace` が（空の値を除いて）空でないとき、要求の
+`accept-encoding` は `identity` になり、それでも `content-encoding` の付いた
+本文が返れば、ゲストの要求は失敗し、`sent` は `NotSent` を受け取る。
+
+テスト: `tests/wasmhost_bind_test.rs`、`tests/wasmhost_replace_test.rs`（どちらも native と組み込みのホスト、WASI 0.2 と 0.3 のゲスト）。Contracts: C-495、C-496。
+
+## ALS-R28 wasmhost の用意したゲスト
+
+`wasmhost.prepare`、`wasmhost.invoke`、`wasmhost.invoke_with` は
+`@targets(native, embedded)` と宣言する。どちらでも次のとおりに動く。
+
+`prepare(g, wasm, c, slots)` はゲストを一度だけコンパイルして結び付ける。`g` は
+`wasmhost.guest(name)` の値で、呼び出したパッケージのゲストだけを指す。
+`invoke(g, call)` は、前の実行の何も残っていない新しいインスタンスでゲストを
+最後まで動かす。制限、ディレクトリ、`capture` は `c` のもの、標準入力は `call` の
+もの（無ければ空）で、`call.env` は `c.env` に加わる。終わり方は `wasmhost.run` と
+同じである。`g` の実行が `slots` 個（0 ならプールに入るだけ）進んでいるときは
+`ok(PoolFull)` を返し、何も動かさない。プールに入らないゲストは、`prepare` が
+`ok(DoesNotFit(理由))` で知らせる。ゲストでないバイト列は err である。同じ `g` を
+もう一度 `prepare` すると、それより後の実行は新しいゲストになる。
+
+テスト: `spec/embedded_cross/wasmhost_prepared.almd`、`tests/wasmhost_prepared_test.rs`（native と組み込みのホスト）。Contracts: C-497。
+
+## ALS-R29 wasmhost のコンポーネントの公開
+
+`wasmhost.listen` と `wasmhost.serve` は `@targets(native, embedded)` と宣言する。
+
+`listen(wasm, c, at)` は、`wasi:http/incoming-handler` 0.2 か
+`wasi:http/handler` 0.3 を書き出しているコンポーネントのために、`at` の IP
+アドレスとポート（0 なら空いているもの）を bind し、ポートを返す。handler の無い
+コンポーネント、コアモジュール、bind できないアドレスは err である。
+`serve(site, answers(policy))` はそこに来た要求にゲストの応答で答える。0.2 の
+handler は要求ごとに新しいインスタンスで、0.3 の handler は 1 つのインスタンスで
+並べて動かす。ゲストが通信で頼むことは、`wasmhost.run_with` と同じように
+`policy` が決める。失敗した関数は拒んだものとする。
+
+`c.timeout_ms` を過ぎた要求には 500 を返す。同時に進む要求は
+`at.max_in_flight` 個（0 なら 1000 個）までで、それを越えた要求は待ち、
+`c.timeout_ms` だけ待っても入れなければ 503 を返す。1 つの接続で 2 つ以上の
+要求を受けるのは、`at.keep_alive` のときだけである。
+
+1 回目の SIGTERM か SIGINT で接続を受けるのをやめ、進んでいる要求に答えてから
+`serve` は ok を返す。2 回目のシグナルは、そのあいだでも `serve` が返ったあとでも、
+標準出力を書き出して終了コード 1 でプログラムを終える。同じ `site` をもう一度
+`serve` すると err である。
+
+native は `policy` に 64 本までのスレッドで同時に尋ね、スレッドはそれぞれ自分で
+式を評価した `policy` を持つ。だから式が読めるのはトップレベルのものだけである
+（E095）。組み込みのホストは 1 つずつ尋ねる。ほかは同じである。
+
+テスト: `tests/wasmhost_serve_test.rs`（native と組み込みのホスト）、`crates/almide-wasm-run/tests/wasmhost_serve.rs`（0.2 の handler）。Contracts: C-498。

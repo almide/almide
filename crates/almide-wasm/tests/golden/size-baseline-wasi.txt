@@ -670,6 +670,7 @@
 11087	spec/wasm_cross/negative_count_rule.almd
 4841	spec/wasm_cross/negative_float_literal_sized.almd
 8615	spec/wasm_cross/negative_offset_and_width_totality.almd
+15807	spec/wasm_cross/nested_abort_arms.almd
 3949	spec/wasm_cross/nested_box_guard_binder.almd
 2919	spec/wasm_cross/nested_ctor_pattern.almd
 3333	spec/wasm_cross/nested_ctor_swap_two_types.almd

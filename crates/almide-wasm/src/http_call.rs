@@ -72,6 +72,14 @@ fn host_leaf(name: &str) -> Option<HostLeaf> {
         "__wasmhost_start" => Frame(crate::host_ops::nth(crate::host_ops::WASMHOST, 1)),
         "__wasmhost_next" => Frame(crate::host_ops::nth(crate::host_ops::WASMHOST, 2)),
         "__wasmhost_answer" => Frame(crate::host_ops::nth(crate::host_ops::WASMHOST, 3)),
+        // A prepared guest (#5137): prepare it, run it, start a run the
+        // policy answers.
+        "__wasmhost_prepare" => Frame(*crate::host_ops::WASMHOST_PREPARED.start()),
+        "__wasmhost_invoke" => Frame(crate::host_ops::nth(crate::host_ops::WASMHOST_PREPARED, 1)),
+        "__wasmhost_invoke_start" => Frame(crate::host_ops::nth(crate::host_ops::WASMHOST_PREPARED, 2)),
+        // A served component (#5138): listen, then start serving.
+        "__wasmhost_listen" => Frame(*crate::host_ops::WASMHOST_SERVED.start()),
+        "__wasmhost_serve" => Frame(crate::host_ops::nth(crate::host_ops::WASMHOST_SERVED, 1)),
         // The subprocess ops a text operand cannot carry (#5129, #5128).
         "__proc_output_bytes" => Frame(*crate::host_ops::PROC_BYTES.start()),
         "__proc_spawn_detached" => Frame(crate::host_ops::nth(crate::host_ops::PROC_BYTES, 1)),

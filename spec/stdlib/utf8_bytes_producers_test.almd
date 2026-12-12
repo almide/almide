@@ -4,6 +4,7 @@
 // valid whatever invalid bytes it was fed.
 import ffi
 import wasm
+import wasmhost
 import zlib
 
 // ── the oracle: RFC 3629 well-formedness of a String's bytes ──
@@ -164,4 +165,65 @@ test "wasm.surface reads names as UTF-8 or refuses them" {
     }
     assert(err_ok(wasm.surface(b)))
   }
+}
+
+// A guest's name may come from bytes that are not UTF-8: it is made valid
+// before it is a name, and names the same guest each time.
+test "wasmhost.guest takes a name built from invalid bytes" {
+  let name = bytes.to_string_lossy(bytes.from_list([0x67, 0xff, 0xfe]))
+  let other = wasmhost.invoke(wasmhost.guest(name), wasmhost.GuestCall {})
+  assert_eq(utf8_ok(name), true)
+  assert_eq(other |> result.is_err, true)
+  assert_eq(wasmhost.guest(name) == wasmhost.guest(name), true)
+  assert_eq(wasmhost.guest(name) == wasmhost.guest("g"), false)
+}
+
+// A served component's policy reads a question's texts out of a frame of
+// bytes (#5138): one that is not UTF-8 reaches the policy as no text.
+fn told_names() -> wasmhost.GuestPolicy = {
+  sockets: false,
+  lookups: true,
+  socket: (_, _, _) => wasmhost.Deny,
+  lookup: (name) => some([
+    if utf8_ok(name) then "valid ${name}" else "invalid"
+  ]),
+  request: (_) => wasmhost.Refuse,
+  sent: (_, _) => (),
+}
+
+fn cell(b: Bytes) -> Bytes = {
+  var out = bytes.new()
+  bytes.append_i64_le(out, bytes.len(b))
+  out + b
+}
+
+fn number(n: Int) -> Bytes = {
+  var out = bytes.new()
+  bytes.append_i64_le(out, n)
+  cell(out)
+}
+
+test "wasmhost.answers reads a question's text as UTF-8 or as none" {
+  let answers = wasmhost.answers(told_names())
+  for b in invalid_corpus() {
+    assert_eq(
+      answers(number(1) + cell(b))!,
+      number(1) + number(1) + cell(bytes.from_string("valid ")),
+    )
+  }
+  assert_eq(
+    answers(number(1) + cell(bytes.from_string("h\u{e9}")))!,
+    number(1) + number(1) + cell(bytes.from_string("valid h\u{e9}")),
+  )
+}
+
+test "wasmhost.listen refuses bytes that are no component, and serve a site not listened on" {
+  let listened = wasmhost.listen(
+    bytes.from_list([0xff, 0xfe]),
+    wasmhost.GuestCommand {},
+    wasmhost.GuestService { port: 0 },
+  )
+  assert_eq(listened |> result.is_err, true)
+  let served = wasmhost.serve(wasmhost.GuestSite { id: -1, port: 0 }, (question) => question)
+  assert_eq(served |> result.is_err, true)
 }

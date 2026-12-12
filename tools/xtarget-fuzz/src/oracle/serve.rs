@@ -9,7 +9,11 @@
 //!    connection, each read to the server's close. The first request is the
 //!    readiness proof: its connect retries while the program compiles and
 //!    binds, and once it is answered `http.serve` has armed its signal
-//!    handling (the #2692 shutdown fixture's rule);
+//!    handling (the #2692 shutdown fixture's rule). A kept plan
+//!    (`http.serve_keep_alive`, C-475) sends its sequence on ONE connection
+//!    instead: every answer is read by its own framing, and an answer that
+//!    closes the connection, or says it will, ends the session as a failure,
+//!    so no request of it ever pays for a connect ([`Conn`]);
 //! 3. stop the server with one SIGTERM. A socket host drains, flushes and
 //!    returns from `http.serve` (ADR-0020 §5.6), so its exit is part of
 //!    what is observed; the stock host's exit is the host's own.
@@ -39,6 +43,25 @@ pub const PORT_ENV: &str = "XF_SERVE_PORT";
 /// The header line a served probe starts with: `// @xf-serve <plan>`.
 pub const MARK: &str = "// @xf-serve ";
 
+/// What a request does with its connection, and what its answer must do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Conn {
+    /// A connection of its own: the request says `Connection: close` and is
+    /// read to the server's close. What the answer says about the
+    /// connection is the host's (the `connection` verdict judges its form).
+    Own,
+    /// On the session's open connection (opened when there is none), saying
+    /// nothing about it. The answer carries no `Connection` field and the
+    /// connection stays open for the next request (C-475).
+    Kept,
+    /// On the open connection, saying `Connection: close`: the answer says
+    /// `Connection: close` and the server closes.
+    Last,
+    /// As `Kept`, to a server that keeps no connection (`keep_alive_ms` of 0
+    /// or less): the answer says `Connection: close` and the server closes.
+    Unkept,
+}
+
 /// One request of a session.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Req {
@@ -46,6 +69,7 @@ pub struct Req {
     pub target: String,
     pub headers: Vec<(&'static str, &'static str)>,
     pub body: Vec<u8>,
+    pub conn: Conn,
 }
 
 impl Req {
@@ -60,15 +84,24 @@ impl Req {
             target: target.to_string(),
             headers: headers.to_vec(),
             body: body.to_vec(),
+            conn: Conn::Own,
         }
     }
 
-    /// The request's bytes: HTTP/1.1 with `Connection: close` (`wasmtime
-    /// serve` keeps a connection alive otherwise) and a `Content-Length`
-    /// for a body.
+    fn on(self, conn: Conn) -> Req {
+        Req { conn, ..self }
+    }
+
+    /// The request's bytes: HTTP/1.1, with `Connection: close` where the
+    /// request ends its connection (`wasmtime serve` keeps a connection
+    /// alive otherwise), and a `Content-Length` for a body.
     pub fn wire(&self) -> Vec<u8> {
+        let close = match self.conn {
+            Conn::Own | Conn::Last => "Connection: close\r\n",
+            Conn::Kept | Conn::Unkept => "",
+        };
         let mut head = format!(
-            "{} {} HTTP/1.1\r\nHost: t\r\nConnection: close\r\n",
+            "{} {} HTTP/1.1\r\nHost: t\r\n{close}",
             self.method, self.target
         );
         for (k, v) in &self.headers {
@@ -94,6 +127,18 @@ pub enum Plan {
     Sized { k: u64, n: u64 },
     /// [`script`], then `k` sized POSTs: the alloc probe.
     ScriptThenSized { k: u64, n: u64 },
+    /// [`script`] on one kept connection, then one more request on it that
+    /// asks to close.
+    KeptScript,
+    /// `Sized` on one kept connection: the readiness request opens it, so
+    /// the programs with k and 2k requests make one connect each and their
+    /// difference is k kept requests. It is still open at the SIGTERM.
+    KeptSized { k: u64, n: u64 },
+    /// `ScriptThenSized` on one kept connection, still open at the SIGTERM.
+    KeptScriptThenSized { k: u64, n: u64 },
+    /// [`script`] to a server whose `keep_alive_ms` keeps nothing, from a
+    /// client that never asks to close.
+    UnkeptScript,
 }
 
 impl Plan {
@@ -102,22 +147,40 @@ impl Plan {
             Plan::Script => format!("{MARK}script\n"),
             Plan::Sized { k, n } => format!("{MARK}sized k={k} n={n}\n"),
             Plan::ScriptThenSized { k, n } => format!("{MARK}script+sized k={k} n={n}\n"),
+            Plan::KeptScript => format!("{MARK}kept-script\n"),
+            Plan::KeptSized { k, n } => format!("{MARK}kept-sized k={k} n={n}\n"),
+            Plan::KeptScriptThenSized { k, n } => {
+                format!("{MARK}kept-script+sized k={k} n={n}\n")
+            }
+            Plan::UnkeptScript => format!("{MARK}unkept-script\n"),
         }
     }
 
     pub fn requests(&self) -> Vec<Req> {
-        match self {
-            Plan::Script => script(),
-            Plan::Sized { k, n } => {
-                let mut v = vec![ready()];
-                v.extend((0..*k).map(|i| sized(i, *n)));
-                v
+        self.each().collect()
+    }
+
+    /// The requests one at a time: a kept session may send thousands of
+    /// 256 KiB bodies, which are never all held at once.
+    fn each(&self) -> Box<dyn Iterator<Item = Req>> {
+        let bodies = |k: u64, n: u64| (0..k).map(move |i| sized(i, n));
+        match *self {
+            Plan::Script => Box::new(script().into_iter()),
+            Plan::Sized { k, n } => Box::new(std::iter::once(ready()).chain(bodies(k, n))),
+            Plan::ScriptThenSized { k, n } => Box::new(script().into_iter().chain(bodies(k, n))),
+            Plan::KeptScript => {
+                let last = Req::new("GET", "/last", &[], b"").on(Conn::Last);
+                Box::new(Plan::Script.each().map(|r| r.on(Conn::Kept)).chain([last]))
             }
-            Plan::ScriptThenSized { k, n } => {
-                let mut v = script();
-                v.extend((0..*k).map(|i| sized(i, *n)));
-                v
+            Plan::KeptSized { k, n } => {
+                Box::new(Plan::Sized { k, n }.each().map(|r| r.on(Conn::Kept)))
             }
+            Plan::KeptScriptThenSized { k, n } => Box::new(
+                Plan::ScriptThenSized { k, n }
+                    .each()
+                    .map(|r| r.on(Conn::Kept)),
+            ),
+            Plan::UnkeptScript => Box::new(Plan::Script.each().map(|r| r.on(Conn::Unkept))),
         }
     }
 }
@@ -141,6 +204,16 @@ pub fn plan_of(src: &str) -> Option<Plan> {
             k: field("k")?,
             n: field("n")?,
         }),
+        "kept-script" => Some(Plan::KeptScript),
+        "kept-sized" => Some(Plan::KeptSized {
+            k: field("k")?,
+            n: field("n")?,
+        }),
+        "kept-script+sized" => Some(Plan::KeptScriptThenSized {
+            k: field("k")?,
+            n: field("n")?,
+        }),
+        "unkept-script" => Some(Plan::UnkeptScript),
         _ => None,
     }
 }
@@ -351,13 +424,15 @@ pub fn drive(
     };
 
     let mut transcript = String::new();
-    for (i, req) in plan.requests().iter().enumerate() {
+    // The session's open connection, for a plan that keeps one.
+    let mut open: Option<TcpStream> = None;
+    for (i, req) in plan.each().enumerate() {
         let deadline = Instant::now() + if i == 0 { READY_CAP } else { STOP_CAP };
         let t0 = SystemTime::now();
-        match ask(port, &req.wire(), deadline, &mut child) {
+        match ask(port, &mut open, &req, deadline, &mut child) {
             Ok(raw) => {
                 let t1 = SystemTime::now();
-                transcript.push_str(&transcript_line(i, req, &raw, (t0, t1)));
+                transcript.push_str(&transcript_line(i, &req, &raw, (t0, t1)));
             }
             Err(Asked::Exited(status)) => {
                 let out = collect(&mut child, status, out_t, err_t);
@@ -458,13 +533,58 @@ enum Asked {
     Timeout(String),
 }
 
-/// One request on a fresh connection, read to the server's close. The
-/// connect retries until `deadline` while the server is still starting; a
-/// server that exits meanwhile is reported, not waited out.
-fn ask(port: u16, raw: &[u8], deadline: Instant, child: &mut Child) -> Result<Vec<u8>, Asked> {
-    let mut conn = loop {
+/// One request, on the session's open connection or on a new one, and its
+/// answer read as [`Conn`] says. A kept connection that ended early is never
+/// replaced by a new one: that session has failed.
+fn ask(
+    port: u16,
+    open: &mut Option<TcpStream>,
+    req: &Req,
+    deadline: Instant,
+    child: &mut Child,
+) -> Result<Vec<u8>, Asked> {
+    let mut conn = match open.take() {
+        Some(c) => c,
+        None => connect(port, deadline, child)?,
+    };
+    let left = deadline
+        .saturating_duration_since(Instant::now())
+        .max(Duration::from_secs(1));
+    let _ = conn.set_read_timeout(Some(left));
+    // A server that answers before the body is all sent (413) may close
+    // first: what it answered is still on the socket.
+    let _ = conn.write_all(&req.wire());
+    if req.conn == Conn::Own {
+        let mut out = Vec::new();
+        return match conn.read_to_end(&mut out) {
+            Ok(_) => Ok(out),
+            // A reset after a complete answer is still that answer.
+            Err(_) if !out.is_empty() => Ok(out),
+            Err(e) => Err(exited_or(child, Duration::ZERO, format!("no answer: {e}"))),
+        };
+    }
+    let raw = match read_answer(&mut conn, req.conn != Conn::Kept) {
+        Ok(raw) => raw,
+        // A server that trapped closes its connections as it exits.
+        Err(why) => return Err(exited_or(child, EXIT_GRACE, why)),
+    };
+    said(req.conn, &raw).map_err(Asked::Timeout)?;
+    if req.conn == Conn::Kept {
+        *open = Some(conn);
+    }
+    Ok(raw)
+}
+
+/// A connection to the server. The connect retries until `deadline` while
+/// the server is still starting; a server that exits meanwhile is reported,
+/// not waited out.
+fn connect(port: u16, deadline: Instant, child: &mut Child) -> Result<TcpStream, Asked> {
+    loop {
         match TcpStream::connect(("127.0.0.1", port)) {
-            Ok(c) => break c,
+            Ok(c) => {
+                let _ = c.set_nodelay(true);
+                return Ok(c);
+            }
             Err(e) => {
                 if let Ok(Some(status)) = child.try_wait() {
                     return Err(Asked::Exited(status));
@@ -477,26 +597,92 @@ fn ask(port: u16, raw: &[u8], deadline: Instant, child: &mut Child) -> Result<Ve
                 std::thread::sleep(Duration::from_millis(10));
             }
         }
-    };
-    let left = deadline
-        .saturating_duration_since(Instant::now())
-        .max(Duration::from_secs(1));
-    let _ = conn.set_read_timeout(Some(left));
-    let _ = conn.set_nodelay(true);
-    // A server that answers before the body is all sent (413) may close
-    // first: what it answered is still on the socket.
-    let _ = conn.write_all(raw);
-    let mut out = Vec::new();
-    match conn.read_to_end(&mut out) {
-        Ok(_) => Ok(out),
-        // A reset after a complete answer is still that answer.
-        Err(_) if !out.is_empty() => Ok(out),
-        Err(e) => {
-            if let Ok(Some(status)) = child.try_wait() {
-                return Err(Asked::Exited(status));
-            }
-            Err(Asked::Timeout(format!("no answer: {e}")))
+    }
+}
+
+/// How long a server whose connection ended without an answer may take to
+/// be seen exiting.
+const EXIT_GRACE: Duration = Duration::from_secs(2);
+
+/// The server's exit, if it is gone within `grace`, else `why`.
+fn exited_or(child: &mut Child, grace: Duration, why: String) -> Asked {
+    let until = Instant::now() + grace;
+    loop {
+        if let Ok(Some(status)) = child.try_wait() {
+            return Asked::Exited(status);
         }
+        if Instant::now() >= until {
+            return Asked::Timeout(why);
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// One answer on a connection that may stay open, read by its own framing;
+/// with `closes`, the server's close must follow it. Every byte received is
+/// returned, so bytes past the answer fail its `framing` verdict.
+fn read_answer(conn: &mut impl Read, closes: bool) -> Result<Vec<u8>, String> {
+    let mut raw = Vec::new();
+    let mut chunk = [0u8; 16 << 10];
+    loop {
+        let whole = match answer_len(&raw)? {
+            Some(n) => raw.len() >= n,
+            None => false,
+        };
+        if whole && !closes {
+            return Ok(raw);
+        }
+        match conn.read(&mut chunk) {
+            Ok(0) if whole => return Ok(raw),
+            Ok(0) if raw.is_empty() => {
+                return Err("the server closed the connection without an answer".into())
+            }
+            Ok(0) => {
+                return Err(format!(
+                    "the server closed the connection {} bytes into an answer",
+                    raw.len()
+                ))
+            }
+            Ok(k) => raw.extend_from_slice(&chunk[..k]),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) if whole => {
+                return Err("the server did not close the connection after its answer".into())
+            }
+            Err(e) => return Err(format!("no answer: {e}")),
+        }
+    }
+}
+
+/// The bytes the answer at the start of `raw` takes, or None while its head
+/// is still incomplete. A socket host frames every answer by its length.
+fn answer_len(raw: &[u8]) -> Result<Option<usize>, String> {
+    let Some(cut) = raw.windows(4).position(|w| w == b"\r\n\r\n") else {
+        return Ok(None);
+    };
+    let o = observe(&raw[..cut + 4])?;
+    if o.bodiless() {
+        return Ok(Some(cut + 4));
+    }
+    match o.content_length.first().map(|v| v.parse::<usize>()) {
+        Some(Ok(n)) => Ok(Some(cut + 4 + n)),
+        _ => Err("an answer without a Content-Length on a connection that may be kept".into()),
+    }
+}
+
+/// What the answer says about the connection is what [`Conn`] promises.
+fn said(conn: Conn, raw: &[u8]) -> Result<(), String> {
+    let fields = observe(raw)?.connection;
+    let close = fields.len() == 1 && fields[0].eq_ignore_ascii_case("close");
+    match conn {
+        Conn::Own => Ok(()),
+        Conn::Kept if fields.is_empty() => Ok(()),
+        Conn::Kept => Err(format!(
+            "the answer says {fields:?} about a connection the server was to keep"
+        )),
+        Conn::Last | Conn::Unkept if close => Ok(()),
+        Conn::Last | Conn::Unkept => Err(format!(
+            "the answer says {fields:?} about a connection the server was to close"
+        )),
     }
 }
 
@@ -1009,6 +1195,10 @@ mod tests {
             Plan::Script,
             Plan::Sized { k: 16, n: 4096 },
             Plan::ScriptThenSized { k: 3, n: 7 },
+            Plan::KeptScript,
+            Plan::KeptSized { k: 16, n: 4096 },
+            Plan::KeptScriptThenSized { k: 3, n: 7 },
+            Plan::UnkeptScript,
         ] {
             let src = format!("{}import http\n", p.header());
             assert_eq!(plan_of(&src), Some(p));
@@ -1045,6 +1235,128 @@ mod tests {
                 .contains("Content-Length"),
             "an empty body sends no length"
         );
+    }
+
+    /// The kept plans ask what their closing twins ask, without asking to
+    /// close, so k and 2k kept requests differ by k requests and no connect.
+    #[test]
+    fn a_kept_plan_sends_its_twins_requests_on_one_connection() {
+        let twin = |kept: Plan, own: Plan| {
+            let (a, b) = (kept.requests(), own.requests());
+            assert_eq!(a.len(), b.len());
+            for (a, b) in a.iter().zip(&b) {
+                assert_eq!((a.conn, b.conn), (Conn::Kept, Conn::Own));
+                assert_eq!(a.clone().on(Conn::Own), *b);
+                let (a, b) = (a.wire(), b.wire());
+                assert!(!String::from_utf8_lossy(&a).contains("Connection:"));
+                assert_eq!(b.len() - a.len(), "Connection: close\r\n".len());
+            }
+        };
+        twin(Plan::KeptSized { k: 3, n: 5 }, Plan::Sized { k: 3, n: 5 });
+        twin(
+            Plan::KeptScriptThenSized { k: 3, n: 5 },
+            Plan::ScriptThenSized { k: 3, n: 5 },
+        );
+        let script = Plan::KeptScript.requests();
+        let (last, rest) = script.split_last().unwrap();
+        assert!(rest.iter().all(|r| r.conn == Conn::Kept) && rest.len() == super::script().len());
+        assert_eq!(last.conn, Conn::Last);
+        assert!(Plan::UnkeptScript
+            .requests()
+            .iter()
+            .all(|r| r.conn == Conn::Unkept));
+    }
+
+    /// A stand-in server on one connection: it writes `answers` in turn, one
+    /// per request head it reads, then closes unless `hold`.
+    fn one_connection(answers: &'static [&'static str], hold: bool) -> u16 {
+        let l = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let (mut s, _) = l.accept().unwrap();
+            for a in answers {
+                let (mut buf, mut chunk) = (Vec::new(), [0u8; 4096]);
+                while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match s.read(&mut chunk) {
+                        Ok(k) if k > 0 => buf.extend_from_slice(&chunk[..k]),
+                        _ => return,
+                    }
+                }
+                let _ = s.write_all(a.as_bytes());
+            }
+            if hold {
+                // Until the client closes.
+                let _ = s.read(&mut [0u8; 1]);
+            }
+            // No other connection is answered: the listener goes here.
+        });
+        port
+    }
+
+    fn kept_session(answers: &'static [&'static str], hold: bool) -> Result<Session, String> {
+        let k = answers.len().max(2) as u64 - 1;
+        let mut cmd = Command::new("sleep");
+        cmd.arg("600");
+        drive(
+            &mut cmd,
+            one_connection(answers, hold),
+            Host::Socket,
+            &Plan::KeptSized { k, n: 0 },
+            false,
+        )
+    }
+
+    #[test]
+    fn a_kept_session_reads_each_answer_by_its_framing_on_one_connection() {
+        let s = kept_session(
+            &[
+                "HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok",
+                "HTTP/1.1 204 No Content\r\n\r\n",
+                "HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n",
+            ],
+            true,
+        )
+        .expect("session");
+        assert!(verdicts_hold(&s.transcript), "{}", s.transcript);
+        assert_eq!(s.transcript.lines().count(), 4, "{}", s.transcript);
+    }
+
+    /// No kept request is ever paid for with a second connect: a server that
+    /// closes, or says it will, fails the session.
+    #[test]
+    fn a_kept_session_fails_when_the_server_does_not_keep_the_connection() {
+        const OK: &str = "HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok";
+        const CLOSE: &str = "HTTP/1.1 200 OK\r\nConnection: close\r\ncontent-length: 2\r\n\r\nok";
+        let e = kept_session(&[OK], false).unwrap_err();
+        assert!(
+            e.starts_with("request 1 (POST /s/0): ") && !e.contains("accepted"),
+            "{e}"
+        );
+        let e = kept_session(&[OK, CLOSE], true).unwrap_err();
+        assert!(e.contains("request 1") && e.contains("was to keep"), "{e}");
+        let e = kept_session(&["HTTP/1.1 200 OK\r\n\r\nok"], true).unwrap_err();
+        assert!(e.contains("without a Content-Length"), "{e}");
+    }
+
+    #[test]
+    fn a_closing_answer_says_so_and_the_close_follows_it() {
+        let raw = b"HTTP/1.1 200 OK\r\nConnection: close\r\ncontent-length: 2\r\n\r\nok";
+        assert_eq!(read_answer(&mut &raw[..], true).unwrap(), raw);
+        assert!(said(Conn::Last, raw).is_ok() && said(Conn::Unkept, raw).is_ok());
+        assert!(said(Conn::Kept, raw).is_err());
+        let quiet = b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok";
+        assert!(said(Conn::Last, quiet).is_err() && said(Conn::Unkept, quiet).is_err());
+        assert!(said(Conn::Kept, quiet).is_ok());
+        // Cut short, and an answer with bytes past it.
+        assert!(read_answer(&mut &raw[..raw.len() - 1], true).is_err());
+        let extra = [&quiet[..], b"X"].concat();
+        let read = read_answer(&mut &extra[..], false).unwrap();
+        assert!(!verdicts_hold(&transcript_line(
+            0,
+            &ready(),
+            &read,
+            window()
+        )));
     }
 
     fn window() -> (SystemTime, SystemTime) {
