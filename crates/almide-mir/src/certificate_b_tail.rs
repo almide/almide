@@ -568,10 +568,10 @@ impl CertScan {
     /// `o`'s count on the path being emitted: its stream, plus the CURRENT
     /// arm of each open branch region.
     fn path_balance(&self, o: ValueId) -> i64 {
-        let mut b = self.s.stream.get(&o).map_or(0, |l| seg_net(l));
+        let mut b = self.s.stream.get(&o).map_or(0, |l| path_net(l));
         for fr in &self.s.frames {
             let arm = if fr.in_else { &fr.else_ev } else { &fr.then_ev };
-            b += arm.get(&o).map_or(0, |l| seg_net(l));
+            b += arm.get(&o).map_or(0, |l| path_net(l));
         }
         b
     }
