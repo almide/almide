@@ -148,6 +148,7 @@ mod collect;
 mod collections;
 mod collections_hof;
 mod group_count;
+mod guard_callback;
 mod global_constants;
 mod collections_set;
 mod map_inplace;

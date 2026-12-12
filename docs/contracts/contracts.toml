@@ -3568,6 +3568,7 @@ since     = "0.57.1"
 status    = "active"
 evidence  = [
   { path = "spec/wasm_cross/guard_statement.almd", class = "fixture" },
+  { path = "spec/wasm_cross/guard_leaves_the_callback.almd", class = "fixture" },
   { path = "spec/wasm_cross/generic_pattern_binds_instanced.almd", class = "fixture" },
   { path = "spec/wasm_cross/guard_value_exit_in_loop.almd", class = "fixture" },
 ]
