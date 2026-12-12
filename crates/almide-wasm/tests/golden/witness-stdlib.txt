@@ -1838,6 +1838,7 @@ wasm.__wb_component_kind
 wasm.__wb_component_name
 wasm.__wb_core_exports
 wasm.__wb_core_imports
+wasm.__wb_custom
 wasm.__wb_err
 wasm.__wb_header
 wasm.__wb_limits
