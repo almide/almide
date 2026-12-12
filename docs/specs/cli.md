@@ -132,6 +132,10 @@ native バイナリに時間制限が無いのと同じく、`--target wasm` の
 ゲストを動かすエンジン（`wasmhost` の wasmtime）を組み込むプログラムだけは、その中の `guest-engine/` で
 ビルドし、lock も別に持つ。エンジンの初回コンパイルは数分かかることがあり、その間も他のプログラムの
 ビルドは待たない（`tests/build_holds_dir_lock_test.rs`）。
+別のビルドが lock を持っていて 1 秒以上待つときは、stderr が端末なら
+`Waiting for another almide build to finish in <dir> (it holds <dir>/.almide-build.lock)` を 1 回だけ出す。
+stderr を取り込む呼び出し（テストやパイプ）には出さないので、取り込んだ stderr の中身は待ったかどうかで変わらない
+（#5251、`tests/build_wait_notice_test.rs`）。
 
 - **置き場所**（#4180）: native のビルドキャッシュ（`run`、`build-cdylib`、ランタイムの rlib
   `almide-rtlib-<key>`、`almide test` のワーカー `test/native`）は、すべて利用者ごとの非公開の土台
