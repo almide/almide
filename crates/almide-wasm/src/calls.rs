@@ -318,6 +318,7 @@ impl Emitter<'_> {
                     return unsup(&format!("call-arity:{name}"));
                 }
                 let (index, ret, params) = (info.wasm_index, info.ret, info.params.clone());
+                let tail = tail && info.import.is_none();
                 // The `consume(produce(scalars))` region window (#1961):
                 // the whole producer/consumer pair runs inside a bump
                 // window that RegionRestore rewinds wholesale. Opened
@@ -642,6 +643,7 @@ impl Emitter<'_> {
             return unsup(&format!("call-arity:{key}"));
         }
         let (index, ret, params) = (info.wasm_index, info.ret, info.params.clone());
+        let tail = tail && info.import.is_none();
         // The SAME per-argument convention as the Named route (#2028 /
         // #1696 step 4): the callee's param_owned table decides share-and-
         // move vs borrow; a borrowed position past a true tail site keeps

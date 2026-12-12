@@ -42,8 +42,11 @@ impl BuildDirLock {
                 .map_err(|e| format!("Failed to open build lock {}: {}", lock_path.display(), e))?;
             // Blocking exclusive lock; released when `file` is dropped (close) or
             // the process exits.
-            file.lock_exclusive()
-                .map_err(|e| format!("Failed to acquire build lock: {}", e))?;
+            if file.try_lock_exclusive().is_err() {
+                let _notice = WaitNotice::start(&lock_path);
+                file.lock_exclusive()
+                    .map_err(|e| format!("Failed to acquire build lock: {}", e))?;
+            }
             Ok(BuildDirLock { _file: file })
         }
         #[cfg(not(any(unix, windows)))]
@@ -75,6 +78,52 @@ impl BuildDirLock {
             Some(BuildDirLock {})
         }
     }
+}
+
+#[cfg(any(unix, windows))]
+const WAIT_NOTICE_AFTER: std::time::Duration = std::time::Duration::from_secs(1);
+
+#[cfg(any(unix, windows))]
+struct WaitNotice {
+    stop: Option<std::sync::mpsc::Sender<()>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+#[cfg(any(unix, windows))]
+impl WaitNotice {
+    fn start(lock_path: &std::path::Path) -> Self {
+        if !crate::stderr_is_terminal() {
+            return WaitNotice { stop: None, thread: None };
+        }
+        let text = wait_notice_text(lock_path);
+        let (stop, stopped) = std::sync::mpsc::channel::<()>();
+        let thread = std::thread::spawn(move || {
+            if let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = stopped.recv_timeout(WAIT_NOTICE_AFTER) {
+                crate::err(&text);
+            }
+        });
+        WaitNotice { stop: Some(stop), thread: Some(thread) }
+    }
+}
+
+#[cfg(any(unix, windows))]
+impl Drop for WaitNotice {
+    fn drop(&mut self) {
+        drop(self.stop.take());
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+#[cfg(any(unix, windows))]
+fn wait_notice_text(lock_path: &std::path::Path) -> String {
+    let dir = lock_path.parent().unwrap_or(lock_path);
+    format!(
+        "Waiting for another almide build to finish in {} (it holds {})",
+        dir.display(),
+        lock_path.display()
+    )
 }
 
 /// The shared native build scratch dir of `almide run` / `almide build`:

@@ -733,6 +733,35 @@ static BIG_BODY_REQUEST: std::sync::LazyLock<Vec<u8>> = std::sync::LazyLock::new
     raw
 });
 
+/// A body past the reader's buffer is read straight into its place: every
+/// byte where it was sent, with a length or in chunks, and one that is cut or
+/// stalls there is refused as a small one is.
+#[test]
+fn a_body_past_the_readers_buffer_keeps_its_order_and_its_refusals() {
+    let limits = server::HttpServerLimits { max_body_bytes: 1 << 20, request_timeout_ms: 300, ..server::HTTP_SERVER_DEFAULT_LIMITS };
+    let sent: Vec<u8> = (0..300_000u32).map(|i| b'a' + (i % 23) as u8).collect();
+    let mut whole = format!("POST /x HTTP/1.1\r\nHost: a\r\nContent-Length: {}\r\n\r\n", sent.len()).into_bytes();
+    whole.extend_from_slice(&sent);
+    let mut chunked = b"POST /x HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n".to_vec();
+    for piece in sent.chunks(70_001) {
+        chunked.extend_from_slice(format!("{:x}\r\n", piece.len()).as_bytes());
+        chunked.extend_from_slice(piece);
+        chunked.extend_from_slice(b"\r\n");
+    }
+    chunked.extend_from_slice(b"0\r\n\r\n");
+    for raw in [&whole, &chunked] {
+        let resp = exchange(raw.clone().leak(), false, limits, |conn, (_, _, body, _)| {
+            let same = AsRef::<[u8]>::as_ref(&body) == sent;
+            server::http_server_write(conn, 200, &[], if same { "same" } else { "not the same" }).expect("written")
+        });
+        assert!(resp.ends_with("\r\n\r\nsame"), "{resp:?}");
+    }
+    let cut = whole[..250_000].to_vec().leak();
+    let refused = |half_close| exchange(cut, half_close, limits, |_, _| panic!("the handler saw a cut body"));
+    assert_eq!(status_line(&refused(true)), "HTTP/1.1 400 Bad Request");
+    assert_eq!(status_line(&refused(false)), "HTTP/1.1 503 Service Unavailable");
+}
+
 #[test]
 fn a_response_after_the_request_timeout_is_503() {
     let limits = server::HttpServerLimits { max_body_bytes: 1 << 20, request_timeout_ms: 200, ..server::HTTP_SERVER_DEFAULT_LIMITS };
