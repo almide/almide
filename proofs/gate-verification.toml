@@ -794,6 +794,18 @@ varies = "#1487: seeded mutants m1-swap-match-arms / m4-reverse-stmt-order / m5-
 blind = "UNMAPPED"
 
 [[gate]]
+path = "scripts/check-httpserve-ratio.sh"
+# It reads six medians a mode out of bench.py's JSON and compares their
+# ratios with two numbers, as check-compile-time-ratio.sh reads its timings.
+reads = "scalar"
+wired_by = ".github/workflows/ci.yml"
+class = "NEGATIVE_TESTED"
+evidence = "#5139 landing (2026-12-13), GCE c4-standard-8 (Xeon 8581C), 3 rounds a run: unforged, every row ok and exit 0 (kept 1.05 / 3.15 / 2.03, one request a connection 1.61 / 1.27 / 1.00 of hyper's rate at 1 / 8 / 32); HTTPSERVE_CLOSE_FLOOR=3 went red naming 'close 1, close 8, close 32' and exited 1; HTTPSERVE_FLOOR=3 went red naming 'keep 1, keep 32' (keep 8 read 3.20, over even that floor) and exited 1. On the perf runner the develop server before #5139's change read 0.93 (AMD EPYC 7763) and 0.91 (EPYC 9V45) of hyper's rate at 32 kept connections, the gap this gate holds closed"
+measures = "for 1, 8 and 32 connections (300-byte echo, interleaved rounds of research/benchmark/perf/httpserve/bench.py on the runner), kept and one request a connection: Almide's median requests a second over hyper's, at least HTTPSERVE_FLOOR (0.90, kept) and HTTPSERVE_CLOSE_FLOOR (0.80, a request a connection), and Almide's median p99 over hyper's, at most HTTPSERVE_CEILING (1.25)"
+varies = "#5139 runner readings, kept connections, requests a second and p99 over hyper's at 1 / 8 / 32: EPYC 7763 1.18 / 1.25 / 1.00 and 0.88 / 0.65 / 0.37; EPYC 9V74 1.14 / 1.21 / 0.98 and 0.91 / 0.51 / 0.36"
+blind = "the embedded wasm lane's server, which answers through the pool -> tests/http_serve_with_limits_test.rs (its answers, not its speed)"
+
+[[gate]]
 path = "scripts/check-perf-ratio.sh"
 reads = "UNCLASSIFIED"
 wired_by = ".github/workflows/ci.yml"

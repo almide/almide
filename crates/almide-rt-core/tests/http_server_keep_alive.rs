@@ -384,3 +384,30 @@ fn many_clients_on_few_places_each_read_their_own_answers() {
         assert_eq!(s.ran.load(Ordering::SeqCst), CLIENTS * REQUESTS, "{name}: a request whose connection closed unanswered was run");
     }
 }
+
+/// Requests one after another as fast as the client can send them, on four
+/// connections at once: every answer comes on the connection that asked, and
+/// a connection's read buffer, kept from one request to the next (#5139),
+/// never hands a request bytes of another.
+#[test]
+fn a_kept_connection_answers_request_after_request_without_a_pause() {
+    for s in servers(KEEP) {
+        let clients: Vec<_> = (0..4)
+            .map(|k| {
+                let port = s.port;
+                thread::spawn(move || {
+                    let mut c = connect(port);
+                    for i in 0..1500 {
+                        let path = format!("/k{k}-{i}");
+                        let body = "b".repeat(i % 700);
+                        let asked = format!("POST {path} HTTP/1.1\r\nHost: a\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+                        assert_eq!(ask(&mut c, &asked), ok(&format!("{path}{body}"), false), "request {i} of client {k}");
+                    }
+                })
+            })
+            .collect();
+        for c in clients {
+            c.join().unwrap_or_else(|_| panic!("{}: a client's answers went wrong", s.name));
+        }
+    }
+}
