@@ -170,7 +170,9 @@
 # 2026-12-12: the red-routes gate (#3033) maps two limits it does not cover (the
 # listener failing when it runs, and a self-delivering workflow that never closes
 # its issue) as UNCOMPENSATED: 62 -> 64. The same inventory reading.
-# uncompensated_blind_ceiling = "64"
+# 2026-12-13: the comment gate maps two limits it does not cover (directories not
+# yet cleaned, and a kept comment that is wrong) as UNCOMPENSATED: 64 -> 66.
+# uncompensated_blind_ceiling = "66"
 #
 # History of the unverified ceiling: it moved 0 -> 2 when enumerating the
 # Almide gates (#2128) brought `output-parity` and `fuzz-track-record` INTO the
@@ -1984,10 +1986,20 @@ measures = "per workflow that runs on a schedule or on pushes to develop: whethe
 varies = "2026-12-12 (develop e0fb057543): 15 of 22 unattended workflows delivered a red to nobody, shard-balance.yml red on eight weekly runs in a row with no open issue; 0 of 22 with the table and the listener"
 blind = "a listener that is wired and fails when it runs (a token permission, an API change): its own red is in the Actions tab only -> UNCOMPENSATED; a workflow whose own step opens an issue and never closes it -> UNCOMPENSATED"
 
+[[gate]]
+path = "scripts/check-comments.py"
+reads = "scalar"
+wired_by = ".github/workflows/ci.yml"
+class = "NEGATIVE_TESTED"
+evidence = "landing (2026-12-13): `--self-test` runs in CI and is kept as the drill: six removable comments (plain, trailing, on a private fn, on a pub(crate) fn, a module header, a nested block) are each found, and the kept kinds and comment-shaped text inside literals are left alone. Over crates/almide-frontend/src/check before the removal it read 6659."
+measures = "the number of removable comments per .rs file of the CLEAN directories, read from the source with a lexer that knows string, raw string and char literals"
+varies = "2026-12-13: crates/almide-frontend/src/check read 6659 before the removal and 0 after"
+blind = "a comment in a directory not listed in CLEAN -> UNCOMPENSATED; a kept comment whose text is wrong -> UNCOMPENSATED"
+
 [[not_a_gate]]
 path = "scripts/route-red-run.py"
 reason = "the delivery step (#3033): it reads a finished run and opens, updates or closes that workflow's issue. The verdict it carries is the run's; its decisions are driven by scripts/check-red-routes.py --self-test"
 
 [[not_a_gate]]
 path = "scripts/preflight.sh"
-reason = "a runner: it starts nine gates together over the branch's commits and fails when one does. Each has its own row and its own CI step, so nothing is judged only here"
+reason = "a runner: it starts ten gates together over the branch's commits and fails when one does. Each has its own row and its own CI step, so nothing is judged only here"

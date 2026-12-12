@@ -2267,6 +2267,11 @@ jobs:
       - name: Red routes refuse an unrouted nightly, and the router opens, updates and closes as it should (negative control)
         run: python3 scripts/check-red-routes.py --self-test
 
+      - name: Comments stay out of the directories they were removed from
+        run: |
+          python3 scripts/check-comments.py --self-test
+          python3 scripts/check-comments.py
+
       - name: Stability closure standing (#1485 — informational, never blocks)
         if: env.PROSE_LANE != 'true'
         run: bash scripts/check-stability-closure.sh
