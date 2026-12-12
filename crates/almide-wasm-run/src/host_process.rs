@@ -348,7 +348,7 @@ pub(crate) fn call_bytes(op: i32, frame: &[u8], flush: &dyn Fn()) -> Result<Vec<
             let args = c.texts()?;
             allowed("process.spawn_detached", &cmd)?;
             flush();
-            core::almide_proc_spawn_detached(&log, &cmd, &args, &dir, &stdin, ms).map(|pid| pid.to_le_bytes().to_vec())
+            crate::host_fs_scope::judged(&log, || core::almide_proc_spawn_detached(&log, &cmd, &args, &dir, &stdin, ms)).map(|pid| pid.to_le_bytes().to_vec())
         }
         _ => Err(format!("unknown process op {op}")),
     }
