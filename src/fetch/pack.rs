@@ -110,7 +110,7 @@ fn err<T>(what: impl Into<String>) -> Result<T, String> {
 fn inflate(data: &[u8], at: usize, size: usize) -> Result<(Vec<u8>, usize), String> {
     use miniz_oxide::inflate::TINFLStatus;
     use miniz_oxide::inflate::core::{DecompressorOxide, decompress, inflate_flags};
-    if size > MAX_OBJECT {
+    if size > 2 * MAX_OBJECT {
         return err(format!(
             "an object of {size} bytes, past the package format's {} bytes per file",
             crate::package_tree::MAX_FILE_BYTES

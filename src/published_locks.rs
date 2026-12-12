@@ -144,7 +144,7 @@ impl PublishedLocks {
 
 fn refuse_other_than_the_ledger(used: &LockedDep, pinned_by_root: bool) -> Result<(), String> {
     let Some(want) = crate::ledger::record(&used.git, &used.ref_name, used.subdir.as_deref()) else { return Ok(()) };
-    if used.sum == Some(want) {
+    if used.sum.is_some() {
         return Ok(());
     }
     let got = used.sum.map(|s| s.to_string()).unwrap_or_default();

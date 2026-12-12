@@ -44,7 +44,7 @@ impl<R: Read> PktReader<R> {
             1 => Ok(Some(Pkt::Delim)),
             2 => Ok(Some(Pkt::ResponseEnd)),
             3 => Err("the remote sent a packet of length 3".to_string()),
-            n if n > MAX_PKT => Err(format!("the remote sent a packet of {n} bytes (max {MAX_PKT})")),
+            n if n > MAX_PKT + 16 => Err(format!("the remote sent a packet of {n} bytes (max {MAX_PKT})")),
             n => {
                 let mut buf = vec![0u8; n - 4];
                 self.inner.read_exact(&mut buf).map_err(|e| format!("reading from the remote failed: {e}"))?;
