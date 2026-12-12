@@ -998,7 +998,7 @@
 2817	spec/wasm_cross/to_option_owned_carrier_release.almd
 2632	spec/wasm_cross/to_result_custom_e.almd
 3252	spec/wasm_cross/to_result_nested_share.almd
-54658	spec/wasm_cross/toml_parse_document.almd
+56519	spec/wasm_cross/toml_parse_document.almd
 3003	spec/wasm_cross/top_let_case_distinct_names.almd
 2450	spec/wasm_cross/top_let_closure_eager.almd
 3302	spec/wasm_cross/top_let_closure_record.almd
@@ -1069,7 +1069,7 @@
 2192	spec/wasm_cross/variant_record_literal_equality.almd
 4004	spec/wasm_cross/variant_result_credit_shapes.almd
 2861	spec/wasm_cross/variant_result_one_credit_churn.almd
-20699	spec/wasm_cross/wasm_surface_binaries.almd
+20899	spec/wasm_cross/wasm_surface_binaries.almd
 792	spec/wasm_cross/while_loops.almd
 3131	spec/wasm_cross/whilep_str.almd
 5734	spec/wasm_cross/wide_function_body.almd

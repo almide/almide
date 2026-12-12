@@ -127,3 +127,50 @@ test "a section longer than its layer, and bytes left after the last item, are r
 test "a name that is not UTF-8 is refused" {
   assert(refused("0061736d01000000" + "07050101ff0200"))
 }
+
+// A size near 2^63 added to a position wrapped below the end: 18 bytes looped
+// forever. A count no section could hold was looped over 2^32 times.
+test "a size, a name length and a count past the end are refused" {
+  let header = [
+    0,
+    97,
+    115,
+    109,
+    1,
+    0,
+    0,
+    0
+  ]
+  let huge = [
+    255,
+    255,
+    255,
+    255,
+    255,
+    255,
+    255,
+    255,
+    127
+  ]
+  let refused = (tail: List[Int]) => match wasm.surface(bytes.from_list(header + tail)) {
+    ok(_) => "accepted",
+    err(e) => e,
+  }
+  assert_eq(refused([1] + huge), "wasm: section 1 runs past the end at byte 8")
+  assert_eq(
+    refused([0, 12] + huge + [97, 98, 99]),
+    "wasm: a name runs past the end of its section at byte 10",
+  )
+  assert_eq(
+    refused([
+      2,
+      5,
+      255,
+      255,
+      255,
+      255,
+      15
+    ]),
+    "wasm: a count larger than its section at byte 10",
+  )
+}
