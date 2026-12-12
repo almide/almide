@@ -546,7 +546,7 @@ almide_rt_fs_write(x, y)
             if !intrinsics.contains(f) { continue; }
             checked += 1;
             let effects = runtime_symbol_effect(f);
-            if !fs_syms.contains(f) && !effects.contains(&Effect::Proc) && !effects.contains(&Effect::Wasm) {
+            if !fs_syms.contains(f) && !effects.contains(&Effect::Proc) && !effects.contains(&Effect::Wasm) && !effects.contains(&Effect::System) {
                 undeclared.push(format!("{f} ({module}: {effects:?})"));
             }
         }

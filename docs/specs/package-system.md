@@ -152,7 +152,8 @@ error: almide.toml:7: dependency `almai` is declared twice in [dependencies] (fi
 ```
 
 The rule covers every table the manifest reader reads (`[package]`,
-`[dependencies]`, `[permissions]`, `[native-deps]`), including a repeated
+`[dependencies]`, `[permissions]`, `[native-deps]`, `[trust]`, `[build]`),
+including a repeated
 table header. Two spellings of the same url (`…/almai` and `…/almai.git`) are
 still one dependency declared twice.
 
@@ -194,11 +195,12 @@ error: almide.toml:5: unknown key `brnach` in dependency `foo` is refused — al
 
 | Section | Declared keys |
 |---|---|
-| top level | `[package]`, `[dependencies]`, `[native-deps]`, `[permissions]`, `[target]`, `[trust]` |
+| top level | `[package]`, `[dependencies]`, `[native-deps]`, `[permissions]`, `[target]`, `[trust]`, `[build]` |
 | `[package]` | `name`, `version`, `almide`; and `description`, `edition`, `license`, `repository`, which describe the package and change nothing |
 | a `[dependencies]` entry (inline table, dotted keys or `[dependencies.<name>]`) | `git`, `tag`, `branch`, `version`, `path`, `subdir` |
 | `[permissions]` | `allow`, `proc`, `native`, `fs` |
 | `[trust]` | `owners`, `media` |
+| `[build]` | `allocator` |
 | `[target.<platform>]` | `native-deps` |
 
 `[native-deps]` entries are crate names and `[trust].media` keys are package
@@ -341,17 +343,50 @@ would refuse, and names the key and its line:
 error: almide.toml:4: invalid platform `cfg(target_os = android)` in [target.'cfg(target_os = android)'.native-deps]: expected a string after `target_os =`, found `android`
 ```
 
-**Setting the allocator** (#5130). A native module may set the program's
-allocator, as a Rust program does: a `#[global_allocator]` in a
-`native/*.rs` file, usually over a `[native-deps]` crate. A static musl build
-(`--target linux-musl`) allocates through musl's own allocator, which is slow
-for allocation-heavy work such as compiling a `wasmhost` guest; mimalloc
-brings it near the glibc build:
+**Setting the allocator** (#5130). A static musl build (`--target linux-musl`)
+allocates through musl's own allocator, which is slow for allocation-heavy work
+such as compiling a `wasmhost` guest. One key in the program's `almide.toml`
+replaces it with mimalloc, with no Rust in the program:
 
 ```toml
-[target.'cfg(target_env = "musl")'.native-deps]
-mimalloc = { version = "0.1", default-features = false }
+[build]
+allocator = "mimalloc"
 ```
+
+- **Targets.** The key acts on a binary whose target is musl: `linux-musl`, any
+  `*-musl*` triple, or a build on a machine whose `rustc` host is musl
+  (`almide run` and `almide test` there included). A build for any other target
+  is the build the package gets without the key, and so are a wasm module and a
+  `--cdylib` library, which is loaded into a program with an allocator of its
+  own. A musl build without the key keeps musl's allocator.
+- **Transparent huge pages are off** for the process. With the system setting
+  `always` (the default of Debian and others) each thread's first allocations
+  would fault in a whole 2 MiB page. mimalloc turns them off before `main`, with
+  `prctl(PR_SET_THP_DISABLE)`, so `/proc/self/status` reads `THP_enabled: 0` and
+  the processes the program starts inherit the setting. `MIMALLOC_ALLOW_THP=1`
+  in the program's environment leaves them as the system has them. (The build
+  passes `-DMI_DEFAULT_ALLOW_THP=0` in the target's `CFLAGS`, after whatever
+  `CFLAGS` already holds.)
+- **Any other value is refused** by every command that reads the manifest:
+
+```text
+error: almide.toml:6: [build].allocator cannot be `jemalloc` — the allocator it can name is "mimalloc"
+  hint: write `allocator = "mimalloc"`, or delete the key to keep the target's own allocator
+```
+
+- **A program has one allocator.** The key beside a native module's
+  `#[global_allocator]` (below) is refused on every native target. `--heap-cap`
+  sets the program's allocator itself, so it is refused beside either, with
+  that reason; on a target the key does not act on, `--heap-cap` works beside
+  the key.
+- **The building package decides.** A dependency's `[build]` is not read.
+- mimalloc is C, so the build needs a C compiler for the target (`musl-tools`
+  on Debian and Ubuntu for `--target linux-musl`). The mimalloc version is
+  fixed by the compiler.
+
+A native module may set the allocator instead, as a Rust program does, when a
+program wants another allocator or another target: a `#[global_allocator]` in a
+`native/*.rs` file, usually over a `[native-deps]` crate:
 
 ```rust
 // native/alloc.rs
@@ -360,11 +395,11 @@ mimalloc = { version = "0.1", default-features = false }
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 ```
 
-A build with such a module links no precompiled backtrace printer (it
-allocates through the default allocator). `--heap-cap` sets the program's
-allocator itself, so it is refused beside a native one, with that reason.
-mimalloc's C sources need a C compiler for the target (`musl-tools` on Debian
-and Ubuntu for `--target linux-musl`). Test: `tests/native_allocator_test.rs`.
+Huge pages are then the module's to turn off. A build that replaces the
+allocator, by either route, links no precompiled backtrace printer (it
+allocates through the default allocator). Tests: `tests/build_allocator_test.rs`,
+`tests/native_allocator_test.rs`, and `tests/native_musl/allocator`, which
+`scripts/check-native-musl.sh` builds and runs on Linux.
 
 Only `native-deps` can be target-specific: any other table under
 `[target.<platform>]` is an error. A crate the runtime itself needs (for
@@ -752,7 +787,35 @@ and does not build it, but what it requires decides the selection, so its tree
 is pinned too. Changing a request in `almide.toml` re-resolves as before, and
 the lock is rewritten from the new walk.
 
-Test: `tests/manifest_duplicate_key_test.rs`, `tests/lock_roundtrip_test.rs`,
+**A first fetch is checked against the locks dependencies publish** (ADR-0045).
+A package required through another one has no entry in the project's lock the
+first time. The `almide.lock` in the requiring package's own tree has one, and
+that tree is held by its own sum.
+
+- **A tag.** The host resolves it as before, and the `sum` of what it served is
+  compared with every `almide.lock` in the walk that records the same source,
+  tag and subdir, on every resolution. A different sum is refused, naming both
+  sides and both values. There is no setting that picks one.
+- **A branch.** The first lock takes the commit the requiring package locked, if
+  that commit is in the branch's own history on the host. A host that keeps a
+  repository and its forks in one object store serves a fork's commit under the
+  repository's URL, so being served is not enough. When the commit is not in the
+  history, the host cannot say, or the requiring packages locked different
+  commits, the branch's head is taken. `almide update` moves the entry to the
+  head as for any branch.
+- **No record.** When no requiring package's lock has the content in use (no
+  lock, no entry, an entry with no `sum`, or a branch moved past it), the build
+  goes on and the entry carries `unchecked = true`. The command that first
+  writes the mark says so on stderr, `almide deps` shows it, `--locked` compares
+  it, and `almide check --profile critical` refuses it. A package the project
+  itself requires is not marked.
+- **A damaged lock** in a package that has dependencies is refused, naming the
+  package. It is not read as a missing one.
+
+A dependency's lock is read only for what a manifest in the walk requires. It
+causes no fetch and grants no trust.
+
+Test: `tests/published_lock_test.rs`, `tests/manifest_duplicate_key_test.rs`, `tests/lock_roundtrip_test.rs`,
 `tests/dep_lock_pairing_test.rs`
 (`a_dependency_raised_by_mvs_is_locked_at_the_version_that_was_built`,
 `a_package_required_through_another_is_locked_and_held_to_its_entry`).

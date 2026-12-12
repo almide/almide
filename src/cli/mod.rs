@@ -47,6 +47,7 @@ mod module_files;
 pub(crate) mod rustc_floor;
 mod cargo_ice;
 mod cargo_toml;
+mod build_allocator;
 mod crate_inputs;
 pub(crate) use crate_inputs::native_rust_text;
 mod native_target;
@@ -222,6 +223,18 @@ pub fn proc_grant_of_every_command(proj: &crate::project::Project) -> Result<(),
     err("error: [permissions] proc = [\"*\"] lets the program start any command, and a started command can reach every other capability");
     err("  hint: list the commands it may start — `proc = [\"git\"]` under [permissions] (ADR-0025)");
     Err("`Proc` granted for every command under --profile critical".to_string())
+}
+
+pub fn unchecked_dependencies(proj: &crate::project::Project) -> Result<(), String> {
+    let found = crate::project_fetch::unchecked_deps(proj).inspect_err(|e| err(e))?;
+    if found.is_empty() {
+        return Ok(());
+    }
+    for (_, why) in &found {
+        err(&format!("error: --profile critical refuses a dependency nobody vouches for: {why}"));
+    }
+    err("  hint: use a version of the package that requires it whose repository has a complete almide.lock, or name the dependency in this project's own almide.toml (ADR-0045)");
+    Err("an unchecked dependency under --profile critical".to_string())
 }
 
 fn every_command(list: Option<&[String]>) -> bool {
@@ -608,7 +621,8 @@ pub(crate) fn fs_scope_for(file: &str) -> Option<Vec<String>> {
 /// `src/main.almd` entry got no `source_root` and the `CrateInputs` native-
 /// grant backstop never ran). `source_root` (the directory containing
 /// `almide.toml`, where `native/*.rs` lives) is `Some` whenever there's
-/// anything to inject — native deps or `[dependencies]` — `None` otherwise.
+/// anything to inject — native deps, `[dependencies]`, or an allocator for
+/// this build's target — `None` otherwise.
 /// Shared by `cmd_build` (`build.rs`) and `compile_to_binary_with` (`run.rs`).
 pub(crate) fn load_native_build_config(file: &str) -> (Vec<crate::project::NativeDep>, Option<std::path::PathBuf>) {
     let Some(toml_path) = crate::project::manifest_for_entry(file) else { return (Vec::new(), None) };
@@ -625,8 +639,9 @@ pub(crate) fn load_native_build_config(file: &str) -> (Vec<crate::project::Nativ
     // opaque `E0433: could not find <mod> in the crate root` pointing at
     // generated code the user cannot see.
     let has_native_dir = toml_dir.join("native").is_dir();
+    let has_allocator = build_allocator::for_this_build(parsed.allocator).is_some();
     let source_root =
-        if !native_deps.is_empty() || has_deps || has_native_dir { Some(toml_dir) } else { None };
+        if !native_deps.is_empty() || has_deps || has_native_dir || has_allocator { Some(toml_dir) } else { None };
     (native_deps, source_root)
 }
 

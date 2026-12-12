@@ -191,6 +191,28 @@ started
 finished
 ```
 
+### `fs.append_text_private(path: String, content: String) -> Result[Unit, String]`
+
+Append text as `fs.append_text` does, to a file for its owner alone: a file
+this call makes has mode `0600`, and a symbolic link at `path` is an `err`
+rather than followed to wherever it points. For a log or a record whose text is
+nobody else's to read. A file that is already there keeps the mode it has, and a
+link in a directory on the way is followed, as in any path.
+
+Native only, on Linux and macOS: WASI gives a file no mode, so `--target wasm`
+refuses the call at check time (E081), and on Windows it is an `err`.
+
+```almd check
+import fs
+
+effect fn main() -> Unit = {
+  fs.append_text_private("audit.log", "asked example.com\n")!
+}
+```
+
+To replace a private file whole, append to a new name beside it and
+`fs.rename` it into place.
+
 ### `fs.mkdir_p(path: String) -> Result[Unit, String]`
 
 Create a directory and all parent directories
@@ -707,7 +729,7 @@ scope's refusal, one that is not there or not a directory the listing's err.
 
 <!-- BEGIN GENERATED SIGNATURE INDEX (make stdlib-docs) — do not edit by hand -->
 
-## Signature index (40 functions)
+## Signature index (41 functions)
 
 ```
 // Whole regular file (<= 1 GiB) as UTF-8; err if missing or not UTF-8.
@@ -737,6 +759,10 @@ effect fs.append_bytes(path: String, data: Bytes) -> Unit
 // Appends content as append_text does and returns once the data is on disk.
 // @since unreleased
 effect fs.append_text_synced(path: String, content: String) -> Unit
+
+// Appends content to a file only its owner can read (made so if missing); err at a symlink.
+// @since unreleased
+effect fs.append_text_private(path: String, content: String) -> Unit
 
 // Creates dir and parents; ok if it exists.
 // @since 0.5.0 or earlier

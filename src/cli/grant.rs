@@ -77,7 +77,10 @@ fn stated_by_the_dependency(proj: &crate::project::Project, table: &[String], ki
     let fetched = crate::project_fetch::fetch_all_deps(proj).ok()?;
     let fd = fetched.iter().find(|fd| crate::native_grant::entry_for(proj, fd) == *entry)?;
     let own = crate::project::parse_toml(&fd.package_dir.join("almide.toml")).ok()?;
-    let items: Vec<String> = kind.list(&own.places)?.iter().filter(|place| *place != crate::project::EVERY_PLACE).cloned().collect();
+    // Neither is handed on: every place, and the dependency started as a
+    // program of its own (`.`), which would be this program here.
+    let of_its_own = |place: &str| place == crate::project::EVERY_PLACE || (kind == PlaceKind::Proc && place == crate::project::SELF_COMMAND);
+    let items: Vec<String> = kind.list(&own.places)?.iter().filter(|place| !of_its_own(place)).cloned().collect();
     (!items.is_empty()).then(|| Stated { package: fd.pkg_id.name.clone(), items })
 }
 

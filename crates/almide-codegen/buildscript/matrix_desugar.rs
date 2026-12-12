@@ -81,9 +81,7 @@ pub fn generate(workspace_root: &Path, out_dir: &Path) {
     out.push_str("    }\n");
     out.push_str("}\n");
 
-    let out_path = out_dir.join("matrix_desugar_gen.rs");
-    std::fs::write(&out_path, out)
-        .unwrap_or_else(|e| panic!("failed to write {}: {}", out_path.display(), e));
+    crate::in_checkout::write_if_changed(&out_dir.join("matrix_desugar_gen.rs"), &out);
 }
 
 /// Emit a Rust expression building the un-fused IR for `from`: each `?cap` maps

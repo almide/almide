@@ -28,6 +28,9 @@ wasmtime-wasi-http = { version = "51.0.1", default-features = false, features = 
 tokio = { version = "1", features = ["rt-multi-thread", "time", "net", "macros", "sync"] }
 http = "1"
 http-body-util = "0.1"
-hyper = { version = "1", features = ["client", "http1"] }
+hyper = { version = "1", features = ["client", "server", "http1"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 sha2 = "0.10"
+# linux (ADR-0044), as stdlib/linux.almd's `@crate` line spells it; wasmhost
+# asks it whose a file of compiled code must be.
+rustix = { version = "1.1", features = ["event", "fs", "mount", "net", "process", "system", "time"] }

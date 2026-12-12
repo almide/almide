@@ -1,3 +1,9 @@
+// @module(description = "zlib compression and decompression", effects = "pure", host_calls = "true")
+// @crate flate2 = "1"
+// @crate miniz_oxide = "0.8"
+// `zlib`'s `effect fn`s are compress/decompress over in-memory bytes:
+// `effect` there buys the error channel (ADR-0002 §D6), not host access.
+//
 // zlib — compression/decompression module.
 //
 // Supports zlib (with header), deflate (raw), and gzip formats.

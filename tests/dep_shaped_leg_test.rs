@@ -519,14 +519,14 @@ fn run_limited(mut cmd: Command) -> (Option<i32>, String, String) {
     }
 }
 
-fn observe(kind: Kind, cwd: &Path, entry: &str) -> Outcome {
+fn observe(kind: Kind, cwd: &Path, entry: &str, own_build_dir: &Path) -> Outcome {
     let verb = match kind {
         Kind::Test => "test",
         Kind::Run => "run",
         Kind::Check => "check",
     };
     let mut cmd = Command::new(almide());
-    cmd.current_dir(cwd).args([verb, entry]);
+    cmd.current_dir(cwd).args([verb, entry]).env("ALMIDE_RUN_PROJECT_DIR", own_build_dir);
     let (exit, out, err) = run_limited(cmd);
     let mut codes = diag_codes(&out);
     codes.extend(diag_codes(&err));
@@ -610,6 +610,7 @@ fn every_multi_module_project_agrees_in_dependency_shape() {
     let discovered: BTreeSet<String> = cases.iter().map(|c| c.id.clone()).collect();
     let cases = almide_corpus::select(cases, "dep_shaped_leg", |c| c.id.clone());
     grant_what_each_shape_reaches(&cases);
+    let own_build_dir = scratch.path().join("native-build");
 
     let results: Mutex<Vec<(String, Outcome, Outcome)>> = Mutex::new(Vec::new());
     let queue = Mutex::new(cases.iter());
@@ -618,8 +619,8 @@ fn every_multi_module_project_agrees_in_dependency_shape() {
         for _ in 0..workers {
             s.spawn(|| loop {
                 let Some(c) = queue.lock().unwrap().next() else { break };
-                let d = observe(c.kind, &c.direct, &c.entry);
-                let p = observe(c.kind, &c.dep, &c.entry);
+                let d = observe(c.kind, &c.direct, &c.entry, &own_build_dir);
+                let p = observe(c.kind, &c.dep, &c.entry, &own_build_dir);
                 results.lock().unwrap().push((c.id.clone(), d, p));
             });
         }

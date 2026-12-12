@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""http.serve_with_limits against hyper's HTTP/1.1 server, on one echo (#5139).
+"""Almide's http server against hyper's HTTP/1.1 server, on one echo (#5139).
 
 Builds httpserve.almd (native, --release), hyper-ref/ (cargo) and load/load.rs
 (rustc), then runs every server under every mode and connection count for
@@ -10,9 +10,9 @@ request as the median of the rounds with the least and the most of them.
            [--modes keep,close] [--requests N] [--out FILE.json]
            [--server NAME=BINARY ...]   more servers, for an A/B of two builds
 
-Mode keep asks for persistent connections; a server that answers
-`Connection: close` pays for a new connection on each request, which is what
-its clients pay. Mode close asks every server for one request a connection.
+Mode keep is persistent connections: Almide serves with http.serve_keep_alive
+and the run fails if a server closes one. Mode close asks every server for one
+request a connection, Almide serving with http.serve_with_limits.
 Each of those leaves an entry in the kernel's tables for a minute or two;
 --requests ends a round early, so that a machine with small tables (a CI
 runner) does not start dropping connections.
@@ -45,7 +45,9 @@ def free_port():
 def measure(binary, client, conns, seconds, body, mode, requests):
     """One server process under one load; its tally as the client printed it."""
     port = free_port()
-    server = subprocess.Popen([binary, str(port)], stdout=subprocess.DEVNULL)
+    # The idle time of a kept connection; the hyper reference keeps them anyway.
+    keep = ["10000"] if mode == "keep" else []
+    server = subprocess.Popen([binary, str(port), *keep], stdout=subprocess.DEVNULL)
     try:
         for _ in range(200):
             try:
@@ -63,6 +65,9 @@ def measure(binary, client, conns, seconds, body, mode, requests):
     if tally["requests"] == 0:
         sys.exit(f"{binary}: no request was answered in a round ({mode}, {conns} connections, {tally['errors']} errors): "
                  "the machine is refusing connections, so this run measures nothing")
+    # The warm-up opens them, so a connect after it is one that was closed.
+    if mode == "keep" and tally["connects"] > 0:
+        sys.exit(f"{binary}: {tally['connects']} connections were opened again in mode keep: it does not keep them")
     return tally
 
 

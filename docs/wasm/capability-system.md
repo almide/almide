@@ -137,7 +137,8 @@ Running a WebAssembly guest (`wasmhost.run`, the `Wasm` capability) takes
 the same route, through
 [`run.wit`](../../crates/almide-wasm-run/wit/wasmhost/run.wit) (ADR-0043):
 
-- The embedded core host serves op 158 with the engine native runs
+- The embedded core host serves op 158 (and 159 to 161 and 166 to 168, the
+  rest of `wasmhost`) with the engine native runs
   (`crates/almide-rt-core/src/wasmhost_core.rs`), and judges each directory
   handed to the guest by its `[permissions] fs` first.
 - A stock-p1 artifact that runs a guest imports `almide:wasmhost/run::call`

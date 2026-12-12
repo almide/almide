@@ -33,7 +33,7 @@ test "run_with runs a guest whose policy opens no network" {
   let policy = wasmhost.GuestPolicy {
     sockets: false,
     lookups: false,
-    socket: (u, a, p) => false,
+    socket: (u, a, p) => wasmhost.Deny,
     lookup: (n) => none,
     request: (r) => wasmhost.Refuse,
     sent: (r, s) => (),
@@ -41,4 +41,35 @@ test "run_with runs a guest whose policy opens no network" {
   let run = wasmhost.run_with(hex.decode(HELLO)!, wasmhost.GuestCommand { capture: 1024 }, policy)!
   assert_eq(run.ended, wasmhost.Exited(3))
   assert_eq(bytes.to_string_lossy(run.stdout), "hello from guest\n")
+}
+
+test "a prepared guest runs once for each call, with or without a policy" {
+  let g = wasmhost.guest("hello")
+  let policy = wasmhost.GuestPolicy {
+    sockets: false,
+    lookups: false,
+    socket: (u, a, p) => wasmhost.Deny,
+    lookup: (n) => none,
+    request: (r) => wasmhost.Refuse,
+    sent: (r, s) => (),
+  }
+  assert(result.is_err(wasmhost.invoke(g, wasmhost.GuestCall {})))
+  let fit = wasmhost.prepare(g, hex.decode(HELLO)!, wasmhost.GuestCommand { capture: 1024 }, 2)!
+  assert_eq(fit, wasmhost.Ready)
+  match wasmhost.invoke(g, wasmhost.GuestCall {})! {
+    Finished(run) => {
+      assert_eq(run.ended, wasmhost.Exited(3))
+      assert_eq(bytes.to_string_lossy(run.stdout), "hello from guest\n")
+      assert_eq(bytes.len(run.stderr), 0)
+    },
+    PoolFull => assert(false),
+  }
+  match wasmhost.invoke_with(g, wasmhost.GuestCall { env: [("A", "b")] }, policy)! {
+    Finished(run) => {
+      assert_eq(run.ended, wasmhost.Exited(3))
+      assert_eq(bytes.to_string_lossy(run.stdout), "hello from guest\n")
+      assert_eq(bytes.len(run.stderr), 0)
+    },
+    PoolFull => assert(false),
+  }
 }

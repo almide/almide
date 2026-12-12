@@ -106,8 +106,9 @@ changes a trusted component, so before it lands:
    two versions. Write in the PR which of them the generated Rust or the
    emitted wasm can reach. The generated Rust keeps its `unsafe` to
    `runtime/rs` and two compiler-emitted preludes (the region arena and the
-   SIGPIPE setup, #4007), and to wasmtime itself in a program that uses
-   `wasmhost`, so a soundness bug in safe-Rust checking is the
+   SIGPIPE setup, #4007), to wasmtime itself in a program that uses
+   `wasmhost`, and to rustix's system calls in one that uses `linux`
+   (ADR-0044), so a soundness bug in safe-Rust checking is the
    case that matters most.
 2. Run the cross-target corpus and REQ-VM-9 on the new version. A difference
    is a finding, not noise.
@@ -1047,7 +1048,7 @@ filesystem. The render carries those functions' code from the runtime's `fs`
 module (`runtime/rs/src/fs.rs` with the rt-core files it includes), the text
 the standard build compiles, each `#[cfg]` twin under its own gate
 (`crates/almide-mir/src/native_floor_host.rs`). The named set, in witness-id
-order: `almide_rt_fs_read_text`, `almide_rt_fs_read_bytes`, `almide_rt_fs_read_lines`, `almide_rt_fs_read_text_if_exists`, `almide_rt_fs_list_dir`, `almide_rt_fs_exists`, `almide_rt_fs_is_dir`, `almide_rt_fs_is_file`, `almide_rt_fs_is_symlink`, `almide_rt_fs_walk`, `almide_rt_fs_glob`, `almide_rt_fs___root_read_text`, `almide_rt_fs___root_read_bytes`, `almide_rt_fs___root_list_dir`, `almide_rt_fs___root_exists`, `almide_rt_fs_temp_dir`, `almide_rt_fs_write`, `almide_rt_fs_write_bytes`, `almide_rt_fs_mkdir_p`, `almide_rt_fs_remove_all`, `almide_rt_fs___root_write_text`, `almide_rt_fs_rename`, `almide_rt_fs_copy`, `almide_rt_fs_append`, `almide_rt_fs_append_bytes`, `almide_rt_fs_remove`, `almide_rt_fs___root_remove`, `almide_rt_fs_create_temp_dir`, `almide_rt_fs_create_temp_file`, `almide_rt_fs_read_bytes_if_exists`, `almide_rt_fs_read_lines_if_exists`, `almide_rt_fs_stat`, `almide_rt_fs_fold_lines`, `almide_rt_fs_for_each_line`, `almide_rt_fs_fold_lines_effect`, `almide_rt_fs_for_each_line_effect`, `almide_rt_fs_fold_lines_range`, `almide_rt_fs_fold_lines_chunked`, `almide_rt_fs_append_synced` (#5132). Every call to one is recorded as a host call in the program's
+order: `almide_rt_fs_read_text`, `almide_rt_fs_read_bytes`, `almide_rt_fs_read_lines`, `almide_rt_fs_read_text_if_exists`, `almide_rt_fs_list_dir`, `almide_rt_fs_exists`, `almide_rt_fs_is_dir`, `almide_rt_fs_is_file`, `almide_rt_fs_is_symlink`, `almide_rt_fs_walk`, `almide_rt_fs_glob`, `almide_rt_fs___root_read_text`, `almide_rt_fs___root_read_bytes`, `almide_rt_fs___root_list_dir`, `almide_rt_fs___root_exists`, `almide_rt_fs_temp_dir`, `almide_rt_fs_write`, `almide_rt_fs_write_bytes`, `almide_rt_fs_mkdir_p`, `almide_rt_fs_remove_all`, `almide_rt_fs___root_write_text`, `almide_rt_fs_rename`, `almide_rt_fs_copy`, `almide_rt_fs_append`, `almide_rt_fs_append_bytes`, `almide_rt_fs_remove`, `almide_rt_fs___root_remove`, `almide_rt_fs_create_temp_dir`, `almide_rt_fs_create_temp_file`, `almide_rt_fs_read_bytes_if_exists`, `almide_rt_fs_read_lines_if_exists`, `almide_rt_fs_stat`, `almide_rt_fs_fold_lines`, `almide_rt_fs_for_each_line`, `almide_rt_fs_fold_lines_effect`, `almide_rt_fs_for_each_line_effect`, `almide_rt_fs_fold_lines_range`, `almide_rt_fs_fold_lines_chunked`, `almide_rt_fs_append_synced` (#5132), `almide_rt_fs_append_private` (#5200, owner ruling 2026-12-11). Every call to one is recorded as a host call in the program's
 `native-calls` witness, and `NativeCalls.hosts_ok` (the extracted checker,
 the Rocq kernel and almide-verify) refuses a host call outside the set; a
 floor body outside the set that would carry fs code is refused by the render.

@@ -489,14 +489,15 @@ at = "src/cli/place_gate.rs::judge"
 items = [
   "src/cli/place_gate.rs::judge",
   "src/cli/place_gate.rs::Uses::record",
+  "src/cli/place_gate.rs::is_this_program",
 ]
 keys = []
-decides = "every call that reaches a process spawn must name its command as a string literal on [permissions] proc; the spawning fns are read off the @spawns_process leaves and what each bundled fn reaches (src/cli/proc_spawn.rs, #4817); a computed command, or a spawning fn passed as a value, is refused"
+decides = "every call that reaches a process spawn must name its command as a string literal on [permissions] proc, or start this program itself (`process.current_exe()!` written as the command) under `\".\"`, which only the program's own list may hold (#5202); the spawning fns are read off the @spawns_process leaves and what each bundled fn reaches (src/cli/proc_spawn.rs, #4817); a computed command, or a spawning fn passed as a value, is refused"
 from = "reach"
 unknown = "refuse"
 unknown_note = "Stale draft (PROC_SPAWNING name table) superseded by #4817: the spawning fns are read off @spawns_process and reach (src/cli/proc_spawn.rs). Driven 2026-11-21 (ds-2): every route but lsp refuses the probe inside and outside the project."
 routes = { check = "runs", check_json = "runs", check_effects = "runs", run = "runs", build = "runs", test = "runs", bench = "runs", native = "runs (only bound on native)", wasm = "runs (+ host bound perm.proc-host-bound)", wasi = "runs", component = "runs", lsp = "n.a.: produces and runs no code", mcp = "runs", emit = "runs" }
-tests = ["tests/proc_allowlist_test.rs::a_command_outside_the_list_is_refused_by_name_on_every_route", "tests/proc_allowlist_test.rs::a_command_the_list_cannot_check_is_refused_too", "tests/proc_allowlist_test.rs::a_listed_command_runs_on_both_targets_and_every_command_written_bounds_nothing"]
+tests = ["tests/proc_allowlist_test.rs::a_command_outside_the_list_is_refused_by_name_on_every_route", "tests/proc_allowlist_test.rs::a_command_the_list_cannot_check_is_refused_too", "tests/proc_allowlist_test.rs::a_listed_command_runs_on_both_targets_and_every_command_written_bounds_nothing", "tests/proc_allowlist_test.rs::naming_itself_opens_no_other_command", "tests/package_grants_test.rs::a_dependency_is_never_granted_the_program_itself"]
 control_note = "NONE"
 issues = [4817, 4815]
 status = "STAMPED"
@@ -590,7 +591,7 @@ tests = ["tests/effect_category_flow_test.rs::a_parameter_carries_the_set_of_the
 control_note = "proofs/decision-controls/effect.flow-categories.patch: an unknown call charges nothing again; .dispatch.patch: a type-variable dispatch charges no conformer again"
 issues = [4827, 4815]
 status = "UNSTAMPED"
-reasons = ["c1: a stdlib callee's declaration falls back to its module's row (STDLIB_MODULE_EFFECTS, keyed by module name), and a program fn spelled another way is matched by its module-qualified spelling (the linker's)", "c3: no route-matrix probe; check_json / mcp cells still cite #4815 (closed)"]
+reasons = ["c1: a stdlib callee's declaration falls back to its module's row (its `// @module` line's effects, read by stdlib_module_effects), and a program fn spelled another way is matched by its module-qualified spelling (the linker's)", "c3: no route-matrix probe; check_json / mcp cells still cite #4815 (closed)"]
 note = "the_rows_3246_fixed asserts an unknown module / undeclared fn is every category. #4815 closed: check --json / --effects run the gate over the whole program, so those cells are runs-candidates (VM). 2026-11-26 (fail-open-front, 33rd engineer): unknown -> refuse; each callee kind classified structurally (census over the corpus: 8495 unknown sites / 1447 files -> 0)."
 novel = "tests/decision_novel_test.rs::novel_an_unknown_callee_is_charged_every_category"
 control_test = "tests/decision_novel_test.rs::novel_an_unknown_callee_is_charged_every_category"
@@ -750,7 +751,7 @@ tests = ["tests/diagnostics/e092-pure-calls-println", "tests/diagnostics/e092-pu
 control_note = "tests/diagnostics/e092-* broken.almd (refusal expected)"
 issues = [4824, 4827, 4951]
 status = "UNSTAMPED"
-reasons = ["c1: a stdlib callee's categories come from the module table when the fn declares none (STDLIB_MODULE_EFFECTS is keyed by module name; owned by purity.effect-classification)"]
+reasons = ["c1: a stdlib callee's categories come from the module table when the fn declares none (stdlib_module_effects, read from the `// @module` lines, is keyed by module name; owned by purity.effect-classification)"]
 note = "#4824 closed (8deacf27c3). The bare-name builtin table (pure_attr.rs:83) is the builtin's identity, not a spelling; c1 then rests on the stdlib module table (#4827). 2026-11-26 (fail-open-front, 33rd engineer): unknown -> refuse — the generalized host-reach gate (every fn charged nothing reaches no host op / output builtin) and #4951 (the testing assertions declare Abort + IO.stderr; test enumerates every public testing.assert_* and refuses each through a fresh @pure fn)."
 novel = "tests/decision_batch1a_test.rs::novel_pure_reaching_a_fresh_template_through_a_fresh_module_is_refused"
 control_test = "tests/decision_batch1a_test.rs::novel_pure_reaching_a_fresh_template_through_a_fresh_module_is_refused"
@@ -3749,7 +3750,7 @@ probe = "tests/decision-probes/witness.native-route-refusals"
 novel = "tests/decision_fixes_test.rs::novel_native_route_refuses_what_no_native_form_exists_for"
 control_patch = "proofs/decision-controls/witness.native-route-refusals.patch"
 control_test = "tests/decision_fixes_test.rs::novel_native_route_refuses_what_no_native_form_exists_for"
-control_seen = "8ed7f8a601 2026-12-09 declared-targets: base green, patched red (scripts/run-decision-controls.sh), the patch re-derived against the refusal list, which now also carries the `@targets` refusals; before it 0e28f10590 2026-11-25"
+control_seen = "3a06553483 2026-12-11 linux-module: base green, patched red (scripts/run-decision-controls.sh), the patch re-derived after the `@targets` refusals moved to `declared_refusals`; before it 8ed7f8a601 2026-12-09 declared-targets: base green, patched red (scripts/run-decision-controls.sh), the patch re-derived against the refusal list, which now also carries the `@targets` refusals; before it 0e28f10590 2026-11-25"
 stamp = "0e28f10590 2026-11-25"
 
 [[site]]
@@ -3988,7 +3989,7 @@ keys = []
 decides = "a stdlib <module>.<func> call may lower as a bare CallFn contributing zero capabilities to the MIR caps witness"
 from = "mixed:name+prefix"
 unknown = "refuse"
-unknown_note = "a module not in PURE_MODULES is not pure, but inside the impure modules: http `__http_request_*`/`__http_response_*` prefixes and a name list (incl. `logger`/`recover`/`wrap`, which stdlib does not declare) are pure (purity.rs:408-447), `ffi` => true for every fn (399), zlib by declaration"
+unknown_note = "a module is_pure_module does not admit is not pure, but inside the impure modules: http `__http_request_*`/`__http_response_*` prefixes and a name list (incl. `logger`/`recover`/`wrap`, which stdlib does not declare) are pure (purity.rs:408-447), `ffi` => true for every fn (399), zlib by declaration"
 routes = { check = "n.a.", check_json = "n.a.", check_effects = "n.a.", run = "runs: native v1 lowering admission (certs discarded)", build = "runs: same", test = "skipped: #4827 v0", bench = "skipped: #4827 v0", native = "runs: v1 render; verify --mir; proofs/gate.sh", wasm = "n.a.: structural leg uses cert_project", wasi = "skipped: #4827", component = "n.a.", lsp = "n.a.", mcp = "n.a.", emit = "skipped: #4827" }
 tests = [
   "crates/almide-mir/src/purity.rs::tests::effectful_and_impure_plain_modules_are_walled",
@@ -3998,7 +3999,7 @@ control_note = "proofs/check-stdlib-purity-registry.sh (PURITY / EXISTENCE / COM
 issues = [4827]
 status = "UNSTAMPED"
 reasons = [
-  "c1: PURE_MODULES is a hand list of module names (purity.rs:59); the per-fn half is derived (is_pure_fn_in_impure_module over host_reach, #4827 2f3a490159) and a PURE_MODULES entry that reaches a declared host op is refused by a gate (0fed7e5825), so c2's prefix hole is closed (re-read 2026-11-24, 23rd)",
+  "c1: PURE_MODULES is a hand list of module parts (purity.rs; a public module is pure by its own `// @module` line, #5148); the per-fn half is derived (is_pure_fn_in_impure_module over host_reach, #4827 2f3a490159) and an admitted module that reaches a declared host op is refused by a gate (0fed7e5825), so c2's prefix hole is closed (re-read 2026-11-24, 23rd)",
   "c3: native v1 only (test / bench / wasi / emit cells skipped #4827)",
 ]
 note = "Drift gate keys on the `effect` keyword, which prim host ops do not carry (#4827)."
@@ -4019,7 +4020,7 @@ tests = ["crates/almide-mir/src/host_ops.rs::tests::an_uncounted_host_call_is_re
 control_note = "proofs/decision-controls/purity.host-ops-classify.patch: a call outside CAP_MODULES is never uncounted again"
 issues = [4827]
 status = "UNSTAMPED"
-reasons = ["c1: the CAP_MODULES / PURE_MODULES partition is a module-name list (the reach rule covers what lies outside it)", "c3: no route-matrix probe (the corpus classifier is a CI example, not a CLI route)"]
+reasons = ["c1: the CAP_MODULES / pure partition is read from the `// @module` lines, PURE_MODULES by name (the reach rule covers what lies outside it)", "c3: no route-matrix probe (the corpus classifier is a CI example, not a CLI route)"]
 note = "Partition test excludes `prim` (host_ops_contract.rs:329); the reach rule covers it. 2026-11-26 (fail-open-zero): classify_corpus over spec/ on ds-2: 14000 functions, uncounted host calls 0 (no corpus program refused)."
 novel = "tests/decision_novel_test.rs::novel_every_floor_host_op_without_a_row_is_an_uncounted_host_call"
 control_patch = "proofs/decision-controls/purity.host-ops-classify.patch"
@@ -4028,9 +4029,9 @@ control_seen = "1172cf7862 2026-11-26 ds-2: base green, patched red (scripts/run
 
 [[site]]
 id = "purity.effect-classification"
-at = "crates/almide-ir/src/effect.rs::STDLIB_MODULE_EFFECTS / runtime_symbol_effect"
+at = "crates/almide-ir/src/effect.rs::stdlib_module_effects / runtime_symbol_effect"
 items = [
-  "crates/almide-ir/src/effect.rs::STDLIB_MODULE_EFFECTS",
+  "crates/almide-ir/src/effect.rs::stdlib_module_effects",
   "crates/almide-ir/src/effect.rs::runtime_symbol_effect",
 ]
 keys = []
@@ -4043,7 +4044,7 @@ tests = ["tests/effect_category_flow_test.rs", "tests/effect_permissions_test.rs
 control_note = "proofs/decision-controls/purity.effect-classification.patch: an unknown call carries no category again; .uncharged-reach.patch: a fn charged nothing may reach a host op again"
 issues = [4827, 4815, 4951]
 status = "UNSTAMPED"
-reasons = ["c1: module rows are keyed by module name (STDLIB_MODULE_EFFECTS) and a runtime symbol that no `@intrinsic` declares finds its module by the `almide_rt_<module>_` prefix (fail-closed to the module's default)", "c3: no route-matrix probe (the registry is read by the consumers' rows; lsp / emit cells unknown)"]
+reasons = ["c1: module rows are keyed by module name (stdlib_module_effects, from each module's `// @module` line) and a runtime symbol that no `@intrinsic` declares finds its module by the `almide_rt_<module>_` prefix (fail-closed to the module's default)", "c3: no route-matrix probe (the registry is read by the consumers' rows; lsp / emit cells unknown)"]
 note = "The perm/effect sweep owns the consumers; this row is the registry. #4815 closed: check --json and the MCP check now run the consumers, so those cells are runs-candidates (VM). 2026-11-26 (fail-open-front, 33rd engineer): unknown -> refuse; the #4827 gate generalized to every fn charged nothing (63 offenders on fail-open-zero -> 0: datetime/http builders declared, testing assertions charged, a local spelled like a fn no longer read as a call of it, the io handle fns judged at the conformer)."
 novel = "tests/decision_novel_test.rs::novel_an_unknown_stdlib_call_or_runtime_symbol_is_every_category"
 control_test = "tests/decision_novel_test.rs::novel_an_unknown_stdlib_call_or_runtime_symbol_is_every_category"
@@ -4115,7 +4116,7 @@ unknown = "refuse"
 unknown_note = "allowlist with E074 fallback (bounded.rs:946-970); a stdlib plain fn inside an admitted module that reaches a prim host op is admitted (#4827)"
 routes = { check = "runs: @bounded / --profile critical", check_json = "skipped:#4815", check_effects = "unknown", run = "runs", build = "runs", test = "unknown: critical skips test blocks", bench = "unknown", native = "runs", wasm = "runs", wasi = "runs", component = "runs", lsp = "unknown", mcp = "skipped: #4815 check --json", emit = "unknown" }
 tests = ["crates/almide-frontend/src/check/bounded.rs::tests::bounded_tables_name_real_modules"]
-control_note = "proofs/check-stdlib-purity-registry.sh + effect.rs classification gate (BOUNDED_PURE ⊆ MIR PURE_MODULES)"
+control_note = "proofs/check-stdlib-purity-registry.sh + effect.rs classification gate (BOUNDED_PURE ⊆ MIR is_pure_module)"
 issues = [4827, 4823]
 status = "UNSTAMPED"
 reasons = ["c1: name-keyed module registry (bounded.rs:115-130)", "c2: a plain fn of an admitted module that reaches a prim host op is admitted (#4827)", "c3: routes not traced"]

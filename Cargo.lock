@@ -99,6 +99,7 @@ dependencies = [
  "wat",
  "webpki-roots",
  "wit-component 0.264.0",
+ "wit-parser 0.264.0",
 ]
 
 [[package]]
@@ -283,6 +284,7 @@ dependencies = [
  "libc",
  "libcrux-ml-kem",
  "rcgen",
+ "rustix",
  "rustls",
  "rustls-native-certs",
  "sha2 0.10.9",

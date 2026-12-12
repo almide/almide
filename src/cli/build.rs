@@ -160,9 +160,9 @@ fn install_artifact(built: &std::path::Path, dest: &std::path::Path) -> std::io:
 /// write it to `dest`. Exits the process on a compile error, otherwise prints
 /// the written path and returns.
 fn cmd_build_cdylib(rs_code: &str, crate_name: &str, dest: &std::path::Path, use_release: bool, native_deps: &[project::NativeDep], source_root: Option<&std::path::Path>, note: &str) {
-    let project_dir = super::build_dir::cache_base().join("build-cdylib");
     // Strip fn main() from the code — cdylib has no entry point
     let lib_code = rs_code.replace("fn main()", "fn __almide_unused_main()");
+    let project_dir = super::build_dir::dir_for_program(super::build_dir::cache_base().join("build-cdylib"), &lib_code);
     // Serialize across processes: the shared scratch dir's src + target would
     // otherwise be corrupted by a concurrent `almide build`. The lock is held
     // through the install so the library copied out is this build's.
@@ -197,7 +197,7 @@ fn cmd_build_cdylib(rs_code: &str, crate_name: &str, dest: &std::path::Path, use
 /// to `output` are one critical section: a concurrent build, run or cache
 /// sweep of that dir waits instead of changing the binary under the copy.
 fn cmd_build_native(rs_code: &str, output: &str, use_release: bool, native_deps: &[project::NativeDep], source_root: Option<&std::path::Path>, note: &str) {
-    let project_dir = super::build_dir::shared_run_project_dir();
+    let project_dir = super::build_dir::dir_for_program(super::build_dir::shared_run_project_dir(), rs_code);
     let _ = std::fs::create_dir_all(&project_dir);
     let flock = super::build_dir::BuildDirLock::acquire(&project_dir)
         .unwrap_or_else(|e| { err(&e); std::process::exit(1); });
@@ -397,15 +397,8 @@ pub fn cmd_build(args: BuildArgs) {
     let use_release = release || fast;
     let (native_deps, source_root) = super::load_native_build_config(file);
     super::phase_lap("source-prep");
-    // #5130: a native module that sets the allocator (`[native-deps]`
-    // mimalloc and its `#[global_allocator]`) and `--heap-cap`, which sets
-    // its own counting allocator, cannot both hold: a program has one.
-    if heap_cap.is_some() && super::crate_inputs::CrateInputs::collect(source_root.as_deref()).is_ok_and(|i| i.sets_allocator()) {
-        crate::err(
-            "error: --heap-cap sets the program's allocator, and a native module of this project sets it too \
-             (a #[global_allocator] in native/*.rs): a program has one allocator",
-        );
-        crate::err("  hint: build without --heap-cap, or without the native allocator, to measure the heap ceiling");
+    if let Err(e) = refuse_a_second_allocator(heap_cap, source_root.as_deref()) {
+        crate::err(&e);
         std::process::exit(1);
     }
 
@@ -421,6 +414,31 @@ pub fn cmd_build(args: BuildArgs) {
     }
 
     cmd_build_native(&rs_code, &output, use_release, &native_deps, source_root.as_deref(), &guarantee_note(&outside_guarantee));
+}
+
+/// #5130: `--heap-cap` and `ALMIDE_ALLOC_COUNT` each set the program's
+/// allocator (a counting one over the target's own), so neither can hold
+/// beside an allocator the project sets: `[build] allocator`, on a target it
+/// acts on, or a native module's `#[global_allocator]`. A program has one.
+fn refuse_a_second_allocator(heap_cap: Option<u32>, source_root: Option<&std::path::Path>) -> Result<(), String> {
+    let counting = match heap_cap {
+        Some(_) => "--heap-cap",
+        None if alloc_count_armed() => "ALMIDE_ALLOC_COUNT",
+        None => return Ok(()),
+    };
+    // Inputs that cannot be collected are reported by the build's own collection.
+    let Ok(inputs) = super::crate_inputs::CrateInputs::collect(source_root) else { return Ok(()) };
+    let (other, without) = if inputs.manifest_sets_allocator() {
+        ("[build] allocator in almide.toml sets it too for this target", "the [build] allocator key")
+    } else if inputs.sets_allocator() {
+        ("a native module of this project sets it too (a #[global_allocator] in native/*.rs)", "the native allocator")
+    } else {
+        return Ok(());
+    };
+    Err(format!(
+        "error: {counting} sets the program's allocator, and {other}: a program has one allocator\n  \
+         hint: build without {counting}, or without {without}, to measure the heap"
+    ))
 }
 
 /// `--heap-cap` (#1530): wrap the generated program's allocator in a counting

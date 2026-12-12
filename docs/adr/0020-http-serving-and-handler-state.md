@@ -700,6 +700,18 @@ handler still running, and the connection's slot stays taken until that
 handler has ended. No answer, limit or connection rule changed. The embedded
 lane, and a serve fn called as a value, keep the pool of reading threads.
 
+**Status (2026-12-11, #5139, owner ruling): persistent connections, opt-in.**
+`http.serve_keep_alive(port, app, limits, keep_alive_ms)` keeps a connection
+for the client's next request; `http.serve` and `http.serve_with_limits` close
+each one, as before. It is a fn of its own because both smaller forms stop
+programs that 0.71 compiles: a fifth field of `ServeLimits`, default included,
+is missing from a record literal that writes the four (a default fills a named
+literal only), and a defaulted parameter changes the type of
+`http.serve_with_limits` used as a value. One number is the switch and the idle
+bound, so neither can be set without the other. The last place under
+`max_in_flight` is never given to a waiting connection, so idle clients cannot
+fill a server. C-475 holds the rules for both socket hosts.
+
 **The listening address (#2826, #2829).** `http.serve` keeps binding
 `0.0.0.0:<port>`. C-367 states that address, and a server deployed in a
 container or on a VM is reached from outside its host. A silent switch to

@@ -244,7 +244,7 @@ pub(crate) fn build_helper_body(
     f.instructions().end();
     crate::witness::helper::finish(hw, recorded, footprint, &f, anchor_serial);
     crate::witness::anchor::seal(anchor_serial, &f);
-    Ok((f, calls))
+    Ok((crate::used_locals::declare_used(f, shell.params), calls))
 }
 
 /// One `(block, stride, off, needle) -> address|0` DEEP scan body: walk

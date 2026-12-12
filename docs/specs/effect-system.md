@@ -567,17 +567,18 @@ Tests: `tests/review_rulings_test.rs` (`a_parent_name_is_refused_even_when_every
 | — | `Abort` | `panic`, a failing `assert*`, `process.exit` (`panic` and a failing assert also write `IO.stderr`) |
 | — | `KV` | `kv`: every operation on a store (`get`, `set`, `delete`, `take`, `update` and their `_secret` twins, and `incr`). Naming a store (`kv.store`, `kv.secrets`, the `_with_limits` forms, `kv.limits`) carries none. No parent grants it: a store outlives the request that wrote it (ADR-0040) |
 | — | `Wasm` | `wasmhost.run`: running a WebAssembly guest (ADR-0043). No parent grants it, and it grants nothing else: a guest reaches what its command opens to it |
+| — | `System` | `linux`: changing the system the program runs on — mounts, network interfaces, power, being the first process its orphans and signals go to (ADR-0044). `linux.start_workload` carries `Proc` too. No parent grants it |
 
-A module's row in `STDLIB_MODULE_EFFECTS` (`crates/almide-ir/src/effect.rs`)
+The `effects` of a module's `// @module` line in `stdlib/<module>.almd`
 is its default; a function whose operation differs declares its own leaves on
-its declaration, `@category("FS.write")`. The gate beside the table refuses a
-stdlib module with no row, an `@intrinsic` whose runtime symbol classifies
+its declaration, `@category("FS.write")`. The build refuses a module line
+with no `effects`, and the gate in `crates/almide-ir/src/effect.rs` an `@intrinsic` whose runtime symbol classifies
 unlike the function that declares it (#3246), a `@category` naming no leaf,
 and an `effect fn` of a classified module with no category.
 
 `path`, `url`, `json`, `regex`, `zlib`, the collections and numerics carry
 none. A call to an **`@extern` fn is every leaf** (⊤, #3245): its body is
-foreign, so it passes `[permissions]` only when `allow` grants all sixteen.
+foreign, so it passes `[permissions]` only when `allow` grants all seventeen.
 An **`@inline_rust` fn outside the stdlib is every leaf too** (#4100): the
 native build splices its Rust template in place of the Almide body, so the
 body inference reads is not the code that runs. The stdlib's own templates
@@ -599,7 +600,7 @@ table's gate is the `classification_gate` module in `crates/almide-ir/src/effect
 
 ### Unknown names
 
-`allow` reads the four parents and the sixteen leaves; a parent is read so that
+`allow` reads the four parents and the seventeen leaves; a parent is read so that
 the judgment can name it and propose its leaves (above). Any other
 name, including a different case (`io`), is an error on the manifest line that
 writes it, before any command runs (#3247):
@@ -818,8 +819,19 @@ the list of the package whose source writes the call, then the program's.
 | `fs` | `FS.read`, `FS.write` | a directory (or file); `fs = [..]` is both sides, `fs = { read = [..], write = [..] }` one each | where the path lands (below) |
 | `net` | `Net.fetch` | `host` or `host:port` | the url's host and port; a url is read only as `scheme://host[:port]/…` with no user part, any other form is refused |
 | `env` | `Env.read`, `Env.write` | a variable's name | the name, exactly; `env.vars()` returns only the listed names |
-| `proc` | `Proc` | a command | the build only: a command that is not a literal is refused under a list. `proc = ["*"]` is every command, which `--profile critical` refuses |
+| `proc` | `Proc` | a command | the build only: a command that is not a literal is refused under a list, but for `"."` (below). `proc = ["*"]` is every command, which `--profile critical` refuses |
 | `kv` | `KV` | a store's name | the build only: a store's name is a literal (E123). The list is exact (below) |
+
+**The program itself.** `proc = ["."]` lets a program start itself again, written
+`process.current_exe()!` where the command goes: the argument, or the `cmd` field
+of a record written in the call. The same path held in a variable, given a
+fallback or passed through a function is a computed command, and is refused as
+one. A path is read before the program at it is started, so the entry says what
+the source starts, not what is at that path by then. `"."` is the program's own
+entry: `[permissions.of.<package>]` cannot hold it, and a dependency that starts
+`process.current_exe()!` is refused unless its own list is every command. Tests:
+`tests/proc_allowlist_test.rs`, `tests/package_grants_test.rs`
+(`a_dependency_is_never_granted_the_program_itself`).
 
 **Stores (D16).** `kv` lists the stores the package names in its own source,
 and nothing else: a store it names and the list lacks is refused, and so is a

@@ -403,6 +403,7 @@ fn emit_program_pass(
                             // Self-tail-recursion → loop (tco.rs): only fns
                             // whose call set includes THEMSELVES are scanned.
                             let (body, fcalls) = ok;
+                            let body = used_locals::declare_used(body, params.len() as u32);
                             let body = if fcalls.contains(&i) {
                                 let info = &table.infos[i];
                                 let pvts: Vec<ValType> =
@@ -412,7 +413,7 @@ fn emit_program_pass(
                                 tco::loop_convert(&body, &pvts, rvt, info.wasm_index, &mut origin)
                                     .inspect(|new| {
                                         dbg.remap(debug_lines::Body::Program(i), &origin);
-                                        crate::witness::anchor::retarget(&body, new, &origin);
+                                        crate::witness::anchor::retarget(&body, new, &origin, None);
                                     })
                                     .unwrap_or(body)
                             } else {
@@ -468,6 +469,7 @@ fn emit_program_pass(
     let (main_fn, mut main_calls) =
         main_lowered.inspect_err(|_| crate::decline_site::set(Some(crate::decline_site::take_main_site())))?;
     dbg.record(debug_lines::Body::Main, "main".into(), 0, &main_fn, frame);
+    let main_fn = used_locals::declare_used(main_fn, 0);
     let init_fn = crate::emit_top_lets_init::lower(main_plan_for_init, &init_lets, &ctx, &mut pool, &mut main_calls)?;
     let main_lambdas = main_lambdas_from..work.lifted.borrow().len();
     display_helper_calls.extend(display::build_display_helpers(&table, &types, &work, &mut pool)?);
@@ -523,7 +525,7 @@ fn emit_program_pass(
                 Ok((f, calls)) => {
                     let name = ll.site_name.clone().map_or(lambda_name.clone(), |s| format!("{s}::{lambda_name}"));
                     dbg.record(debug_lines::Body::Lambda(lifted_fns.len()), name, ll.var_space, &f, frame);
-                    (f, calls, None)
+                    (used_locals::declare_used(f, 1 + ll.params.len() as u32), calls, None)
                 }
                 Err(EmitError::Unsupported(r)) => {
                     // The stub ships unrecorded: counted, never certified.
@@ -761,7 +763,7 @@ fn emit_program_pass(
         pre_declare: &pre_declare,
         stubs: declared.iter().map(|d| d.index).collect(),
     });
-    let creators = decls_rec::Creators { fns: &fn_lambdas, main: main_lambdas.clone(), lambdas: &lambda_children, entry_fn_indices: &entry_fn_indices };
+    let creators = decls_rec::Creators { fns: &fn_lambdas, main: main_lambdas.clone(), lambdas: &lambda_children, entry_fn_indices: &entry_fn_indices, types: &types };
     decls_rec::record_decls(&program_fns, (main, main_index), &work, &declared, &creators, (&pre_declare, &bytes));
     let host_ops = work.host_ops.borrow().clone();
 Ok(Pass { bytes, visited, total, ops: host_ops, bounded_fired: work.bounded_fired.get(), lines })

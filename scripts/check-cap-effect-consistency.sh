@@ -56,7 +56,7 @@ for fname in sorted(os.listdir("stdlib")):
     for m in fn_head.finditer(src):
         public_effect[f"{module}.{m.group(2)}"] = bool(m.group(1))
 
-info = open("crates/almide-types/src/stdlib_info.rs").read()
+info = open("crates/almide-types/src/generated/modules.rs").read()
 arrays = re.findall(r"pub const (?:STDLIB_MODULES|BUNDLED_MODULES): &\[&str\] = &\[(.*?)\];", info, re.S)
 public_modules = set(re.findall(r'"([a-z0-9_]+)"', " ".join(arrays)))
 

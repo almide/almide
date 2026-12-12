@@ -84,7 +84,8 @@ the handler as `/p?q`.
 The response goes out as `HTTP/1.1 <status> <reason>` (the registered reason,
 empty for an unregistered code), the response's headers in order,
 `Connection: close`, `Content-Length`, the body, and then the connection
-closes. A HEAD request, a `204` and a `304` get no body. The server owns the
+closes ([`http.serve_keep_alive`](#httpserve_keep_aliveport-int-handler-httphandler-limits-servelimits-keep_alive_ms-int---unit)
+keeps it). A HEAD request, a `204` and a `304` get no body. The server owns the
 framing: a handler's `Connection`, `Content-Length`, `Transfer-Encoding` and
 `Keep-Alive` fields are dropped. Every response carries
 `X-Content-Type-Options: nosniff` unless the handler set that field (C-407).
@@ -131,8 +132,8 @@ request-head deadline and its `408`), so a slow client does not hold up the
 others there either. A stock artifact from `almide build --target wasm` has no
 listening socket: a program whose `main` is exactly one `http.serve(port, app)`
 call builds as a `wasi:http` handler for `wasmtime serve` (C-375), and any
-other program that reaches `http.serve` or `http.serve_with_limits` is refused
-by `almide build` and `almide check --target wasm`.
+other program that reaches `http.serve`, `http.serve_with_limits` or
+`http.serve_keep_alive` is refused by `almide build` and `almide check --target wasm`.
 
 ### `http.serve_with_limits(port: Int, handler: HttpHandler, limits: ServeLimits) -> Unit`
 
@@ -164,6 +165,53 @@ effect fn main() -> Unit = {
 `max_body_bytes` is 0. Bind `"127.0.0.1"` when the server sits behind a proxy
 on the same machine or serves a tool of your own; keep `"0.0.0.0"` in a
 container, whose port is reached from outside it.
+
+### `http.serve_keep_alive(port: Int, handler: HttpHandler, limits: ServeLimits, keep_alive_ms: Int) -> Unit`
+
+`http.serve_with_limits` with persistent connections (C-475): once an answer is
+written, the connection waits up to `keep_alive_ms` for the client's next
+request. `http.serve` and `http.serve_with_limits` keep none, and neither does
+a `keep_alive_ms` of 0 or less.
+
+```almd check
+import http
+
+effect fn hello(req: HttpRequest) -> HttpResponse = http.response(200, "hello ${http.path(req)}")
+
+effect fn main() -> Unit = {
+  let limits = { ...http.serve_limits(), host: "127.0.0.1" }
+  http.serve_keep_alive(8080, hello, limits, 5000)!
+}
+```
+
+Use it when the same clients send many small requests, such as a proxy or a
+program of your own. Clients that each ask once gain nothing from it.
+
+| What happens | What the server does |
+|---|---|
+| An HTTP/1.1 request without `Connection: close` | answers with no `Connection` field and keeps the connection |
+| `Connection: close` in the request, or an HTTP/1.0 request (`Connection: keep-alive` included) | answers with `Connection: close` and closes |
+| No byte for `keep_alive_ms` | closes, sending nothing |
+| The next request | its 10 s for the head and its `request_timeout_ms` count from its first byte; the first request's count from accept, as always |
+| A handler `err` or abort, or a refused response (`500`) | keeps the connection |
+| A `400`, `408`, `413`, `414`, `431`, `501` or `503` of the server's own | closes |
+| A body the handler never read | was read whole before the handler ran, so the next request starts where it should |
+| A request read together with the one before it (pipelining) | is not run: the answer before it says `Connection: close`, and the client sends it again |
+| A request that arrives while the one before it is being answered | is answered next, on the same connection |
+| A stop signal | closes waiting connections at once; the request in flight is answered with `Connection: close` |
+
+A kept connection holds one of the `max_in_flight` places, so idle clients
+could fill the server. The last place is therefore never kept: when a new
+connection takes it, the one that has waited longest is closed, and while no
+place is free every answer says `Connection: close`. With `max_in_flight: 1`
+no connection is kept.
+
+A connection can close just as a client sends on it. The client then gets no
+answer, and the handler has not run, so the request can be sent again. HTTP
+clients do that by themselves for a `GET`, and many do not for a `POST`.
+
+`almide run --target wasm` keeps connections the same way. A stock wasm
+artifact owns no connections, so `almide build --target wasm` refuses the call.
 
 ### `http.serve_limits() -> ServeLimits`
 
@@ -1295,7 +1343,7 @@ effect fn main() -> Unit = {
 
 <!-- BEGIN GENERATED SIGNATURE INDEX (make stdlib-docs) — do not edit by hand -->
 
-## Signature index (39 functions)
+## Signature index (40 functions)
 
 ```
 // Serves 0.0.0.0:port until a stop signal; handler err is a 500. Up to 64 requests run at once natively.
@@ -1309,6 +1357,10 @@ http.serve_limits() -> ServeLimits
 // `serve` under `limits`: a larger body is 413 unhandled, a later answer 503; `host` is an IP literal ("127.0.0.1": this machine only).
 // @since unreleased
 effect http.serve_with_limits(port: Int, handler: HttpHandler, limits: ServeLimits) -> Unit
+
+// `serve_with_limits`, keeping each connection for the client's next request until it idles `keep_alive_ms`; 0: none is kept.
+// @since unreleased
+effect http.serve_keep_alive(port: Int, handler: HttpHandler, limits: ServeLimits, keep_alive_ms: Int) -> Unit
 
 // Reply with body; its type gives the Content-Type (String: text/plain; charset=utf-8).
 // @since 0.5.0 or earlier

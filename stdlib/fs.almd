@@ -1,3 +1,5 @@
+// @module(description = "file system operations", effects = "all FS.read")
+//
 // fs — bundled-Almide stdlib module (Stdlib Declarative Unification Stage 4c).
 //
 // Migrated mechanically from `stdlib/defs/fs.toml` (27 fns + the
@@ -75,6 +77,17 @@ effect fn append_bytes(path: String, data: Bytes) -> Result[Unit, String] = _
 @fs_path(path)
 @category("FS.write")
 effect fn append_text_synced(path: String, content: String) -> Result[Unit, String] = _
+
+// append_text_private (#5200) is append_text's true append to a file of the
+// user's alone. WASI has no file mode, so a wasm module could not keep the
+// promise: it is native only, and refused at check time elsewhere.
+/// Appends content to a file only its owner can read (made so if missing); err at a symlink.
+@ordered
+@targets(native)
+@intrinsic("almide_rt_fs_append_private")
+@fs_path(path)
+@category("FS.write")
+effect fn append_text_private(path: String, content: String) -> Result[Unit, String] = _
 
 /// Creates dir and parents; ok if it exists.
 @ordered

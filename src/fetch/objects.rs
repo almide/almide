@@ -37,6 +37,24 @@ pub fn tree_of_commit(objs: &Objects, commit: &str) -> Result<PackageTree, TreeE
     Ok(out)
 }
 
+pub fn reaches(objs: &Objects, head: &str, commit: &str) -> bool {
+    let (Some(head), Some(wanted)) = (hex_to_bytes(head), hex_to_bytes(commit)) else { return false };
+    let mut seen = std::collections::HashSet::new();
+    let mut next = vec![head];
+    while let Some(id) = next.pop() {
+        let Some((Kind::Commit, body)) = objs.get(&id) else { continue };
+        if id == wanted {
+            return true;
+        }
+        if !seen.insert(id) {
+            continue;
+        }
+        let headers = body.split(|b| *b == b'\n').take_while(|l| !l.is_empty());
+        next.extend(headers.filter_map(|l| l.strip_prefix(b"parent ")).filter_map(|h| std::str::from_utf8(h).ok()).filter_map(hex_to_bytes));
+    }
+    false
+}
+
 fn walk(objs: &Objects, id: &[u8], at: &mut Vec<Vec<u8>>, out: &mut PackageTree) -> Result<(), TreeError> {
     let Some((Kind::Tree, body)) = objs.get(id) else {
         return Err(TreeError::Remote(format!("the remote did not send tree {}", crate::package_tree::hex(id))));

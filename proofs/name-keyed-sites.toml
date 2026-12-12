@@ -156,11 +156,6 @@ class = "legacy"
 names = 3
 
 [[site]]
-id = "crates/almide-codegen/src/runtime_crates.rs::RUNTIME_MODULE_CRATES::table"
-class = "legacy"
-names = 3
-
-[[site]]
 id = "crates/almide-codegen/src/walker/expressions.rs::render_expr_index_access::table"
 class = "legacy"
 names = 2
@@ -274,11 +269,6 @@ class = "legacy"
 names = 38
 
 [[site]]
-id = "crates/almide-frontend/src/stdlib.rs::MODULE_DESCRIPTIONS::table"
-class = "legacy"
-names = 53
-
-[[site]]
 id = "crates/almide-frontend/src/stdlib.rs::comparison_operator_of::or-pattern"
 class = "legacy"
 names = 4
@@ -379,11 +369,6 @@ class = "legacy"
 names = 5
 
 [[site]]
-id = "crates/almide-ir/src/effect.rs::STDLIB_MODULE_EFFECTS::table"
-class = "legacy"
-names = 53
-
-[[site]]
 id = "crates/almide-ir/src/fusion.rs::TOTAL_MODULES::table"
 class = "legacy"
 names = 4
@@ -412,11 +397,6 @@ names = 55
 id = "crates/almide-mir/src/coown_names.rs::COOWN_SET_REPLACE::table"
 class = "legacy"
 names = 6
-
-[[site]]
-id = "crates/almide-mir/src/host_ops.rs::CAP_MODULES::table"
-class = "legacy"
-names = 16
 
 [[site]]
 id = "crates/almide-mir/src/lower/binds_p2_c.rs::seed_call_module_heap_read_shape::or-pattern"
@@ -671,7 +651,7 @@ names = 9
 [[site]]
 id = "crates/almide-mir/src/purity.rs::PURE_MODULES::table"
 class = "legacy"
-names = 139
+names = 102
 
 [[site]]
 id = "crates/almide-mir/src/render_native_shims.rs::SHIMS::table"
@@ -711,7 +691,7 @@ names = 46
 [[site]]
 id = "crates/almide-types/src/self_host_registry.rs::self_host_runtime::table"
 class = "legacy"
-names = 1218
+names = 1214
 
 [[site]]
 id = "crates/almide-types/src/stdlib_info.rs::AUTO_IMPORT_BUNDLED::table"
@@ -719,19 +699,9 @@ class = "legacy"
 names = 25
 
 [[site]]
-id = "crates/almide-types/src/stdlib_info.rs::BUNDLED_MODULES::table"
-class = "legacy"
-names = 53
-
-[[site]]
 id = "crates/almide-types/src/stdlib_info.rs::RUNTIME_BACKED_TYPES::table"
 class = "legacy"
 names = 1
-
-[[site]]
-id = "crates/almide-types/src/stdlib_info.rs::STDLIB_MODULES::table"
-class = "legacy"
-names = 47
 
 [[site]]
 id = "crates/almide-types/src/stdlib_info.rs::TIER1_ALWAYS_ACCESSIBLE::table"

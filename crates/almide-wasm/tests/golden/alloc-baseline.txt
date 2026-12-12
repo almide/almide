@@ -175,6 +175,7 @@
 66192	spec/wasm_cross/effect_assign_unwrap.almd
 66128	spec/wasm_cross/effect_branch_keeps_result.almd
 70208	spec/wasm_cross/effect_call_arg_credit.almd
+~	spec/wasm_cross/effect_closure_from_plain_fn.almd
 68368	spec/wasm_cross/effect_dispatcher_many_arms.almd
 66304	spec/wasm_cross/effect_fn_value.almd
 73424	spec/wasm_cross/effect_fn_value_slot_family.almd
@@ -669,6 +670,7 @@
 67248	spec/wasm_cross/negative_count_rule.almd
 66432	spec/wasm_cross/negative_float_literal_sized.almd
 67488	spec/wasm_cross/negative_offset_and_width_totality.almd
+~	spec/wasm_cross/nested_abort_arms.almd
 65840	spec/wasm_cross/nested_box_guard_binder.almd
 65808	spec/wasm_cross/nested_ctor_pattern.almd
 65952	spec/wasm_cross/nested_ctor_swap_two_types.almd
@@ -1066,7 +1068,7 @@
 65856	spec/wasm_cross/variant_record_literal_equality.almd
 68624	spec/wasm_cross/variant_result_credit_shapes.almd
 1114032	spec/wasm_cross/variant_result_one_credit_churn.almd
-69824	spec/wasm_cross/wasm_surface_binaries.almd
+70112	spec/wasm_cross/wasm_surface_binaries.almd
 65648	spec/wasm_cross/while_loops.almd
 65920	spec/wasm_cross/whilep_str.almd
 69584	spec/wasm_cross/wide_function_body.almd

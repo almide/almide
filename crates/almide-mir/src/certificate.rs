@@ -516,6 +516,7 @@ pub fn leaf_capability(leaf: almide_ir::effect::Effect) -> Option<Capability> {
         Effect::NetFetch | Effect::NetListen => Some(Capability::Net),
         Effect::Kv => Some(Capability::Kv),
         Effect::Wasm => Some(Capability::Wasm),
+        Effect::System => Some(Capability::System),
         Effect::Fan | Effect::Abort => None,
     }
 }

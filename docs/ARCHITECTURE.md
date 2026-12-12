@@ -136,7 +136,8 @@ almide/                    Workspace root
 │   ├── almide-base/       Foundation: Sym interning (lasso), Span, Diagnostic
 │   ├── almide-syntax/     Lexer, recursive-descent parser, untyped AST
 │   ├── almide-types/      Resolved Ty, unification, protocol defs,
-│   │                      stdlib_info.rs (module registry, auto-import lists,
+│   │                      stdlib_info.rs (auto-import lists, module registry via
+│   │                      generated/modules.rs, from each `// @module` line,
 │   │                      bundled stdlib sources via generated/embedded.rs)
 │   ├── almide-lang/       Facade crate: re-exports syntax + types (no logic)
 │   ├── almide-frontend/   Type checker (Infer → Solve → Resolve), AST→IR

@@ -254,9 +254,9 @@ Evidence classes (weakest → strongest): `doc-only` < `by-construction` <
 | C-216 | explicit ! on a declared-Option effect call is the implicit strip's identical twin | 0.54.1 | active | fixture | 1 |
 | C-217 | let _ = f() discards the Result — the err does not propagate | 0.55.0 | active | fixture | 1 |
 | C-218 | a heap-payload ?? returned as the fn tail yields the same value on both targets | 0.56.0 | active | fixture | 3 |
-| C-219 | a Never-typed call in a branch arm runs on both targets and sets the exit code | 0.56.0 | active | fixture | 6 |
+| C-219 | a Never-typed call in a branch arm runs on both targets and sets the exit code | 0.56.0 | active | fixture | 7 |
 | C-220 | fs streaming line walkers fold/each with read_lines line semantics | 0.56.1 | active | fixture | 2 |
-| C-221 | An effect fn-typed slot admits pure and fallible lambdas with one carrier semantics | 0.56.1 | active | fixture | 9 |
+| C-221 | An effect fn-typed slot admits pure and fallible lambdas with one carrier semantics | 0.56.1 | active | fixture | 10 |
 | C-222 | An expression-nested scalar unwrap propagates the err identically on both legs | 0.56.1 | active | fixture | 1 |
 | C-223 | Matrix arithmetic computes through the vendored musl-libm and native's product order, not the platform's | 0.56.1 | active | fixture | 2 |
 | C-224 | if let / guard let bind and release heap payloads identically on both targets | 0.56.1 | active | fixture | 1 |
@@ -528,4 +528,11 @@ Evidence classes (weakest → strongest): `doc-only` < `by-construction` <
 | C-490 | process.current_exe exists on the native target only, process.output_bytes and process.spawn_detached on native and the embedded host, and the other wasm legs refuse them at check time | 0.72.0 | active | fixture | 0 |
 | C-491 | fs.append_text_synced appends text as fs.append_text does and answers ok only once the data is on disk, on every leg | 0.72.0 | active | fixture | 0 |
 | C-492 | http.start_to connects only to the IP addresses it is given, in order, while the URL's host stays the TLS server name and the Host field | 0.72.0 | active | fixture | 0 |
+| C-493 | linux's functions exist on the native build for Linux only, and a first process starts, signals and waits for its workload and powers off without a fork or a panic | 0.72.0 | active | fixture | 0 |
+| C-494 | linux.mount, interface_up, add_address and set_default_route set a Linux system up, an address or a default route already there being ok, and answer the kernel's refusal as an err | 0.72.0 | active | fixture | 0 |
+| C-495 | a wasmhost policy can make a guest's bind at another address: nothing is opened where the guest asked, and the guest is told the address it asked for | 0.72.0 | active | fixture | 0 |
+| C-496 | GuestForward.replace puts something else in place of each value in a forwarded response's headers and streamed body before the guest or the sent hook sees it | 0.72.0 | active | fixture | 0 |
+| C-497 | a prepared wasmhost guest runs in a fresh instance for each invoke, ends as wasmhost.run ends, and a full set of instances is a value | 0.72.0 | active | fixture | 0 |
+| C-498 | wasmhost.serve publishes a wasi:http component on the address wasmhost.listen bound, its guest's network asked of the program's policy, until a stop signal | 0.72.0 | active | fixture | 0 |
+| C-499 | fs.append_text_private appends to a file made for its owner alone and never through a symbolic link at its name, on the native target only | 0.72.0 | active | fixture | 0 |
 

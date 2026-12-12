@@ -1,13 +1,13 @@
 # Negative control of perm.proc-allowlist-static (c2, proofs/decision-sites.toml): a call reaching a spawn is not judged against [permissions] proc
 # control_test: tests/decision_batch1a_test.rs::novel_check_judges_a_fresh_module_against_the_entrys_manifest
 diff --git a/src/cli/place_gate.rs b/src/cli/place_gate.rs
-index 67645b5c55..3c62bac0d0 100644
+index 5dd8bd73da..54fd26942c 100644
 --- a/src/cli/place_gate.rs
 +++ b/src/cli/place_gate.rs
-@@ -173,7 +173,7 @@ impl Uses {
-         for (mark, index) in MARKS {
-             let Some(at) = marked(mark, *index).get(&(module.to_string(), func.to_string())) else { continue };
-             let place = args.and_then(|args| at.as_ref().and_then(|at| literal_at(at, args))).map(str::to_string);
+@@ -189,7 +189,7 @@ impl Uses {
+                 if *mark == "spawns_process" && is_this_program(at, args) { Some(SELF_COMMAND) } else { literal_at(at, args) }
+             });
+             let place = place.map(str::to_string);
 -            for kind in kinds_of(mark, module, func) {
 +            for kind in kinds_of(mark, module, func).into_iter().filter(|k| *k != PlaceKind::Proc) {
                  self.found.push(PlaceUse { kind, place: place.clone(), callee: format!("{module}.{func}"), line });

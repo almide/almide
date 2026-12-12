@@ -353,8 +353,7 @@ It needs `Proc` for `c.cmd` and `FS.write` for `log`.
 import process
 
 effect fn main() -> Unit = {
-  let me = process.current_exe()!
-  let pid = process.spawn_detached(process.ProcessCommand { cmd: me, args: ["serve"] }, "serve.log")!
+  let pid = process.spawn_detached(process.ProcessCommand { cmd: process.current_exe()!, args: ["serve"] }, "serve.log")!
   println("started ${pid}")
 }
 ```
@@ -371,12 +370,15 @@ The path of the executable file this program runs from, for starting this
 same program again (a background copy of itself, a helper mode). A wasm
 module has no executable file of its own, so no wasm target has it.
 
+A project that lists its commands names this one `"."` (`proc = ["."]`) and
+writes the call where the command goes, as below. Held in a variable first, it
+is a computed command, which a list refuses.
+
 ```almd check
 import process
 
 effect fn main() -> Unit = {
-  let me = process.current_exe()!
-  let again = process.output(process.ProcessCommand { cmd: me, args: ["--version"] })!
+  let again = process.output(process.ProcessCommand { cmd: process.current_exe()!, args: ["--version"] })!
   println(again.stdout)
 }
 ```

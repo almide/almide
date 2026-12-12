@@ -1,3 +1,5 @@
+// @module(description = "URL parsing, building, and percent-encoding (RFC 3986-lite)", effects = "pure")
+//
 // url — CORE-TIER pure URL handling (RFC 3986-lite).
 //
 // First module authored under the stdlib-excellence constitution

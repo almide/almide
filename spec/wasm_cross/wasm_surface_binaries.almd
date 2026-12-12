@@ -15,8 +15,10 @@ fn component() -> String = "0061736d0d000100" + "012a" + core_module() + "0a0a01
 
 fn memory(m: WasmMemory) -> String = "${m.memory64}/${m.shared}/${int.to_string(m.min)}/${int.to_string(m.max ?? -1)}"
 
+fn custom(c: (String, Bytes)) -> String = "${c.0}=${hex.encode(c.1)}"
+
 fn show(text: String) -> String = match wasm.surface(hex.decode(text) ?? bytes.new()) {
-  ok(s) => "${s.kind} ${s.imports} ${s.exports} ${s.memories |> list.map(memory)}",
+  ok(s) => "${s.kind} ${s.imports} ${s.exports} ${s.memories |> list.map(memory)} ${s.customs |> list.map(custom)}",
   err(e) => e,
 }
 
@@ -28,4 +30,8 @@ effect fn main() -> Unit = {
   println(show("0061736d01000000" + "050100" + "010100"))
   println(show("0061736d02000000"))
   println(show("0061736d01000000" + "07050101ff0200"))
+  // Custom sections: the outer layer's, in order, a repeated name kept apart.
+  println(show("0061736d01000000" + "0003017807" + "070501016d0200" + "00020179" + "0003017808"))
+  println(show("0061736d0d000100" + "010d" + "0061736d01000000" + "0003017807" + "0003017a01"))
+  println(show("0061736d01000000" + "000201ff"))
 }

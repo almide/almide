@@ -33,15 +33,16 @@ wasmtime-wasi = { version = "51.0.1", default-features = false, features = ["p1"
 wasmtime-wasi-http = { version = "51.0.1", default-features = false, features = ["p2", "p3", "component-model-async"], optional = true }
 tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread", "time", "net", "macros", "sync"], optional = true }
 sha2 = { version = "0.10", optional = true }
+rustix = { version = "1", features = ["process"], optional = true }
 http = { version = "1", optional = true }
 # run_with's policy (#5136) forwards a guest's request over hyper and
 # tokio-rustls, on the rustls and webpki roots this crate's http client uses.
 http-body-util = { version = "0.1", optional = true }
-hyper = { version = "1", features = ["client", "http1"], optional = true }
+hyper = { version = "1", features = ["client", "server", "http1"], optional = true }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"], optional = true }
 
 [features]
-wasmhost = ["dep:wasmtime", "dep:wasmtime-wasi", "dep:wasmtime-wasi-http", "dep:tokio", "dep:sha2", "dep:http", "dep:http-body-util", "dep:hyper", "dep:tokio-rustls"]
+wasmhost = ["dep:wasmtime", "dep:wasmtime-wasi", "dep:wasmtime-wasi-http", "dep:tokio", "dep:sha2", "dep:rustix", "dep:http", "dep:http-body-util", "dep:hyper", "dep:tokio-rustls"]
 
 [dev-dependencies]
 # Test-only: the audit tests (tests/http_client_audit.rs) mint a throwaway CA

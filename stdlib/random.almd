@@ -1,3 +1,5 @@
+// @module(description = "random number generation", effects = "all Rand")
+//
 // random — bundled-Almide stdlib module (Stdlib Declarative Unification Stage 4b).
 //
 // Migrated mechanically from `stdlib/defs/random.toml` (4 fns). All

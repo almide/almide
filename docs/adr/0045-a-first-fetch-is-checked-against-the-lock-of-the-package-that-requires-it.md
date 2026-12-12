@@ -1,6 +1,6 @@
 # ADR-0045: A first fetch is checked against the lock of the package that requires it
 
-- **Status**: Accepted (design), 2026-12-11. The owner ruled the direction (the hash comes from the lock a dependency publishes, never from `almide.toml`) and D2–D6; D1 is that direction written out.
+- **Status**: Accepted, 2026-12-11. Implemented in #5233, except the ledger half of D4 and D6, which waits for the ledger. The owner ruled the direction (the hash comes from the lock a dependency publishes, never from `almide.toml`) and D2–D6; D1 is that direction written out.
 - **Date**: 2026-12-11
 - **Scope**: how a package required through another one is resolved and checked when the root's `almide.lock` does not name it yet. Not in scope: the first fetch of a direct dependency (decision C of the charter, the ledger), what enters the ledger (decision E).
 - **Related**: ADR-0035 (D4, the lock's `sum`; "What stays trusted", the host on the first fetch); the [dependency trust charter](../roadmap/active/dependencies-checked-not-trusted.md), rows 4 and 5, decision B; #5102 (the lock names every walked package); #5205 (`almide update` advances a branch required through another package).

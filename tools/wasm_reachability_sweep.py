@@ -41,13 +41,15 @@ ALMIDE = os.environ.get("ALMIDE_BIN", os.path.join(REPO, "target/release/almide"
 JOBS = max(1, int(os.environ.get("REACHABILITY_JOBS") or min(os.cpu_count() or 1, 4)))
 _worker = threading.local()
 
-STDLIB_INFO = os.path.join(REPO, "crates/almide-types/src/stdlib_info.rs")
+# The module tables: the ones generated from the modules' `// @module` lines
+# (#5148) and the auto-import lists.
+REGISTRY = [os.path.join(REPO, "crates/almide-types/src", p) for p in ("generated/modules.rs", "stdlib_info.rs")]
 
 
 def rust_str_list(const):
-    """The names of a `pub const <const>: &[&str]` in stdlib_info.rs, re-read
+    """The names of a `pub const <const>: &[&str]` in the registry, re-read
     so the sweep holds no copy that can drift."""
-    src = open(STDLIB_INFO, encoding="utf-8").read()
+    src = "\n".join(open(p, encoding="utf-8").read() for p in REGISTRY)
     m = re.search(rf"pub const {const}[^=]*= &\[(.*?)\];", src, re.S)
     body = re.sub(r"//[^\n]*", "", m.group(1))
     return re.findall(r'"([a-z0-9_]+)"', body)
@@ -126,7 +128,7 @@ DECL_RX = re.compile(
 
 
 def stdlib_modules():
-    """STDLIB_MODULES re-read from stdlib_info.rs so the list cannot drift."""
+    """STDLIB_MODULES re-read from the registry so the list cannot drift."""
     return rust_str_list("STDLIB_MODULES")
 
 
@@ -189,6 +191,8 @@ NAMED_CANDIDATES = {
     "Regex": ['regex.new("a")'],
     "IpAddr": ['match net.parse_ip("10.0.0.1") { ok(a) => a, err(e) => panic(e) }'],
     "IpRange": ['match net.parse_range("10.0.0.0/8") { ok(r) => r, err(e) => panic(e) }'],
+    "GuestPolicy": ["wasmhost.GuestPolicy { sockets: false, lookups: false, socket: (_, _, _) => wasmhost.Deny, "
+                    "lookup: (_) => none, request: (_) => wasmhost.Refuse, sent: (_, _) => () }"],
 }
 
 

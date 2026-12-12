@@ -188,10 +188,16 @@ mod almide_fs_beneath_sys {
         CreateNew,
         /// A file to append to: created (0o666 before the umask) when missing.
         Append,
+        /// A file to append to: created private to its owner (0o600) when
+        /// missing (#5200).
+        AppendPrivate,
         /// An entry to take the metadata of: read-only and non-blocking (a
         /// FIFO answers at once), whatever its type.
         Meta,
     }
+
+    /// O_NOFOLLOW, for an open by path that refuses a symlink at its last name.
+    pub const NOFOLLOW: i32 = flags::O_NOFOLLOW;
 
     fn open_flags(how: Open) -> CInt {
         let base = flags::O_NOFOLLOW | flags::O_CLOEXEC | flags::O_LARGEFILE;
@@ -200,7 +206,7 @@ mod almide_fs_beneath_sys {
             Open::Read => base,
             Open::WriteTrunc => base | flags::O_WRONLY | flags::O_CREAT | flags::O_TRUNC,
             Open::CreateNew => base | flags::O_WRONLY | flags::O_CREAT | flags::O_EXCL,
-            Open::Append => base | flags::O_WRONLY | flags::O_CREAT | flags::O_APPEND,
+            Open::Append | Open::AppendPrivate => base | flags::O_WRONLY | flags::O_CREAT | flags::O_APPEND,
             Open::Meta => base | flags::O_NONBLOCK,
         }
     }
@@ -208,12 +214,17 @@ mod almide_fs_beneath_sys {
     /// `name` (one path segment) under `dir`, opened as `how` says; a symlink
     /// at `name` fails (ELOOP, or ENOTDIR for a directory open).
     pub fn open_at(dir: &Handle, name: &str, how: Open) -> std::io::Result<std::os::fd::OwnedFd> {
+        let mode: CInt = if matches!(how, Open::CreateNew | Open::AppendPrivate) { 0o600 } else { 0o666 };
+        open_with(dir, name, open_flags(how), mode)
+    }
+
+    /// The module's one openat. Private: what may be opened, and how, is what
+    /// [`Open`] and `meta_at` say.
+    fn open_with(dir: &Handle, name: &str, how: CInt, mode: CInt) -> std::io::Result<std::os::fd::OwnedFd> {
         let c = cname(name)?;
-        let mode: CInt = if matches!(how, Open::CreateNew) { 0o600 } else { 0o666 };
         // SAFETY: `c` is a NUL-terminated string alive for the call and `dir`
         // is borrowed from a held OwnedFd; the mode is read only with O_CREAT.
-        let fd = unsafe { openat(raw(dir), c.as_ptr(), open_flags(how), mode) };
-        owned(fd)
+        owned(unsafe { openat(raw(dir), c.as_ptr(), how, mode) })
     }
 
     /// Whether `name` under `dir` is itself a symlink: `Ok(true)` when it is,
@@ -327,11 +338,9 @@ mod almide_fs_beneath_sys {
     /// and its fstat. macOS: fstatat(AT_SYMLINK_NOFOLLOW) on `dir`.
     #[cfg(target_os = "linux")]
     pub fn meta_at(dir: &Handle, name: &str) -> std::io::Result<super::FsScopedMeta> {
-        let c = cname(name)?;
+        // No O_CREAT, so no mode is read.
         let how = flags::O_PATH | flags::O_NOFOLLOW | flags::O_CLOEXEC | flags::O_LARGEFILE;
-        // SAFETY: as in `open_at`; O_PATH reads no mode argument.
-        let fd = owned(unsafe { openat(raw(dir), c.as_ptr(), how) })?;
-        std::fs::File::from(fd).metadata().map(super::FsScopedMeta::from)
+        std::fs::File::from(open_with(dir, name, how, 0)?).metadata().map(super::FsScopedMeta::from)
     }
 
     #[cfg(target_os = "macos")]
