@@ -530,7 +530,7 @@ pub fn almide_wasmhost_answers_selected(answers: impl AlmideWasmhostAnswersView)
 }
 
 /// One question to the program, and its answer as the engine's cells.
-fn almide_wasmhost_put(answers: &AlmideWasmhostAnswers, question: std::vec::Vec<u8>) -> Result<std::vec::Vec<u8>, String> {
+fn almide_wasmhost_put(answers: &dyn Fn(AlmideRcCow<AlmideList<u8>>) -> Result<AlmideRcCow<AlmideList<u8>>, AlmideString>, question: std::vec::Vec<u8>) -> Result<std::vec::Vec<u8>, String> {
     let answer = answers(AlmideRcCow::from(AlmideList::from(question))).map_err(|error| error.to_string())?;
     Ok(answer.iter().copied().collect())
 }
@@ -549,7 +549,7 @@ const ALMIDE_WASMHOST_ANSWERING: usize = 64;
 
 /// Answers questions with `answers` until the service has stopped, and starts
 /// another thread when a question leaves none waiting for the next one.
-fn almide_wasmhost_attend<'s>(scope: &'s std::thread::Scope<'s, '_>, desk: &'s AlmideWasmhostDesk<'_>, answers: &AlmideWasmhostAnswers) {
+fn almide_wasmhost_attend<'s>(scope: &'s std::thread::Scope<'s, '_>, desk: &'s AlmideWasmhostDesk<'_>, answers: &dyn Fn(AlmideRcCow<AlmideList<u8>>) -> Result<AlmideRcCow<AlmideList<u8>>, AlmideString>) {
     use std::sync::atomic::Ordering::SeqCst;
     loop {
         desk.free.fetch_add(1, SeqCst);
@@ -577,7 +577,7 @@ fn almide_wasmhost_join_in<'s>(scope: &'s std::thread::Scope<'s, '_>, desk: &'s 
     let run = move || {
         almide_host_worker_enter();
         if let Ok(answers) = factory() {
-            almide_wasmhost_attend(scope, desk, &answers);
+            almide_wasmhost_attend(scope, desk, &*answers);
         }
         desk.threads.fetch_sub(1, SeqCst);
     };
@@ -587,20 +587,32 @@ fn almide_wasmhost_join_in<'s>(scope: &'s std::thread::Scope<'s, '_>, desk: &'s 
 }
 
 /// `wasmhost.__serve`: what `wasmhost.serve` is lowered to, its `GuestSite`
-/// passed as the record's fields.
+/// passed as the record's fields. The body is `almide_wasmhost_serve_on`, which
+/// borrows the program's answers, as `http.serve`'s is `almide_http_serve_on`:
+/// a native build that takes the closure without boxing it calls the same body.
 pub fn almide_rt_wasmhost___serve(id: i64, _port: i64, answers: std::rc::Rc<dyn Fn(AlmideRcCow<AlmideList<u8>>) -> Result<AlmideRcCow<AlmideList<u8>>, AlmideString>>) -> Result<(), AlmideString> {
-    // Taken before anything can fail, so it is this call's or nobody's.
-    let factory = ALMIDE_WASMHOST_ANSWERS_ENTRIES.with(|all| match all.borrow_mut().last_mut() {
+    almide_wasmhost_serve_on(id, &*answers)
+}
+
+/// The factory of the serve call running now, taken: the innermost entry when
+/// it is this call's own. A call that registered none finds none.
+fn almide_wasmhost_answers_factory_take() -> Option<AlmideWasmhostAnswersFactory> {
+    ALMIDE_WASMHOST_ANSWERS_ENTRIES.with(|all| match all.borrow_mut().last_mut() {
         Some(AlmideWasmhostAnswersEntry::Here(factory)) => factory.take(),
         _ => None,
-    });
-    let switches = almide_wasmhost_put(&answers, almide_wasmhost::ask_switches())?;
+    })
+}
+
+fn almide_wasmhost_serve_on(id: i64, answers: &dyn Fn(AlmideRcCow<AlmideList<u8>>) -> Result<AlmideRcCow<AlmideList<u8>>, AlmideString>) -> Result<(), AlmideString> {
+    // Taken before anything can fail, so it is this call's or nobody's.
+    let factory = almide_wasmhost_answers_factory_take();
+    let switches = almide_wasmhost_put(answers, almide_wasmhost::ask_switches())?;
     let net = almide_wasmhost::switches(&mut almide_wasmhost::Cells { rest: &switches })?;
     almide_stdout_flush();
     let signals = almide_wasmhost_signals::arm();
     let service = almide_wasmhost::serve_kept(id, net, almide_wasmhost_signals::SIGNALS)?;
     let desk = AlmideWasmhostDesk { service: &service, factory, threads: 1.into(), free: 0.into() };
-    std::thread::scope(|scope| almide_wasmhost_attend(scope, &desk, &answers));
+    std::thread::scope(|scope| almide_wasmhost_attend(scope, &desk, answers));
     almide_wasmhost_signals::disarm(signals);
     Ok(())
 }
