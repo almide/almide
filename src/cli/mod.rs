@@ -227,7 +227,7 @@ pub fn proc_grant_of_every_command(proj: &crate::project::Project) -> Result<(),
 
 pub fn unchecked_dependencies(proj: &crate::project::Project) -> Result<(), String> {
     let found = crate::project_fetch::unvouched_deps(proj).inspect_err(|e| err(e))?;
-    if found.unchecked.is_empty() && found.outside_ledger.is_empty() {
+    if found.unchecked.is_empty() {
         return Ok(());
     }
     for (_, why) in found.unchecked.iter().chain(&found.outside_ledger) {
