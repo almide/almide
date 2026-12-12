@@ -438,7 +438,7 @@ impl Emitter<'_> {
             .or_else(|| self.table.by_name.get(name))
             .copied()?;
         let info = &self.table.infos[i];
-        if info.refuse.is_some() {
+        if info.refuse.is_some() || info.import.is_some() {
             return None;
         }
         info.ret

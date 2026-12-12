@@ -141,7 +141,7 @@ pub(crate) fn resolve_extras(
                 let idx = extra_base + extra_fns.len() as u32;
                 extra_fns.push((
                     ti,
-                    emit_env_shim(F_FN_BASE + i as u32, &info.params, info.ret, false),
+                    emit_env_shim(F_FN_BASE + i as u32, &info.params, info.ret, false, info.import.is_some()),
                 ));
                 entry_fn_indices.push(idx);
             }
@@ -154,7 +154,7 @@ pub(crate) fn resolve_extras(
                 let _ = raw;
                 extra_fns.push((
                     ti,
-                    emit_env_shim(F_FN_BASE + target as u32, &info.params, info.ret, true),
+                    emit_env_shim(F_FN_BASE + target as u32, &info.params, info.ret, true, info.import.is_some()),
                 ));
                 entry_fn_indices.push(idx);
             }
