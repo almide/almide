@@ -263,3 +263,25 @@ fn packages_that_locked_one_branch_at_two_commits_get_its_head_in_either_order()
         assert!(ok && entry.commit.as_str() == head && entry.unchecked, "{order:?}:\n{text}\n{entry:?}");
     }
 }
+
+/// A package that publishes no commit for a branch asked for the branch: what
+/// another package recorded does not take it back to an older commit.
+#[test]
+fn a_published_commit_does_not_roll_back_a_package_that_records_none() {
+    let Some(w) = World::new("silent") else { return };
+    w.leaf("old");
+    w.locked_requirer("stale", &w.branch("leaf"));
+    let head = w.leaf("repaired");
+    w.requirer("silent", &w.branch("leaf"));
+    w.locked_requirer("sumless", &w.branch("leaf"));
+    w.rewrite_lock("sumless", &w.branch("leaf"), |text| {
+        text.lines().map(|l| l.split(", sum = ").next().unwrap().to_string() + if l.contains(", sum = ") { " }\n" } else { "\n" }).collect()
+    });
+    for order in [["stale", "silent"], ["silent", "stale"], ["stale", "sumless"], ["sumless", "stale"]] {
+        let proj = w.project(&order.map(|p| w.tagged(p)).concat());
+        let _ = std::fs::remove_file(proj.join("almide.lock"));
+        let (ok, text) = w.almide(&order.concat(), &proj, &["check", "src/main.almd"]);
+        let entry = leaf_entry(&proj);
+        assert!(ok && entry.commit.as_str() == head, "{order:?} took the older commit:\n{text}\n{entry:?}");
+    }
+}
