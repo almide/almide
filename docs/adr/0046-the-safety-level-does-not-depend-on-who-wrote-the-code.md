@@ -18,11 +18,29 @@ They went in for a reason that will recur: today the standard library is the onl
 4. is measured and certified (`proofs/stdlib-inspection.toml`, the certificates);
 5. declares its targets (`@targets`) and reaches the embedded host's entry points (E085 elsewhere).
 
+The census in `proofs/stdlib-branch-census.tsv` (2026-12-12) shows the five are families, not single features:
+
+- **Refused outside the stdlib (E085, `RuntimeReach::of`)**: `@intrinsic`, `@wasm_intrinsic`, `@prim_op`, `@sized_by`, `@caller_package`, `@instance_factory`, `@spread_record`, `@targets`, wasm imports from host modules, and `prim`.
+- **Silently ignored outside the stdlib**: about 25 attributes take effect only when read from bundled source, among them `@place_judge`, `@ordered`, `@memory_unsafe`, `@spawns_process`, `@signals_process`, the `@fs_*` family, `@input_sink`, `@header_write`, `@store_name`, `@key_read`, `@category`, `@halts` and `@value_op`. A package that writes one is neither refused nor obeyed.
+- **Exemptions for stdlib sources**: E100 (no `import ffi` needed), E118, and the outside-guarantee ledger (`intrinsic_authority::record_outside_guarantee`).
+- **Effects by declaration**: a stdlib callee's effects come from its declaration, a package callee's from its scanned body, and a package's `@extern` or `@inline_rust` collapses into one whole-package native grant (`effect_flow`, `pass_effect_inference::foreign_code`).
+
 So the heavier a feature, the stronger the pull to put it in the standard library. A boundary drawn by taste does not hold against that pull; removing the reason does.
 
 Trust in the standard library is itself not proof. Its Rust is trusted on evidence: `TRUSTED_BASE.md`, the runtime `unsafe` allowlist, the owner's rulings, the inspection stamps. That evidence can be asked of anyone.
 
-A rough search of the compiler (`is_stdlib|from_stdlib|in_stdlib|stdlib_only|is_bundled` outside tests) finds 89 lines on 2026-12-12. Not every one is a safety decision; D1's census sorts them.
+The census sorts 106 sites (repeats folded per function) in non-test compiler code that depend on code being the stdlib's:
+
+| Class | Sites |
+|---|---|
+| safety (permission, effect, place, certificate, inspection) | 34 |
+| distribution (where a module comes from, how it is loaded) | 24 |
+| other (type naming, lints, hints, bench harnesses) | 24 |
+| codegen for stdlib modules such as `fs` and `http` | 12 |
+| privilege gate (refusing a stdlib-only attribute) | 7 |
+| codegen for the runtime core | 5 |
+
+A name pattern (`is_stdlib|from_stdlib|in_stdlib|stdlib_only|is_bundled`) finds 152 of these lines and misses about 60 that read attributes through `bundled_source()` or `BUNDLED_MODULES`. The stdlib is identified by origin in `stdlib_authority` (the bundled flag, `--stdlib-authority`, or a `stdlib/` file equal to the embedded text); most other sites compare module names, which is sound only because `refuse_library_name` keeps a package from taking a stdlib name.
 
 ### What other languages do
 
@@ -42,9 +60,11 @@ Several keep the core small or name the packages that may use native code. None 
 ### D1. One invariant, counted in CI
 The permission checker and the evidence checker hold no branch on whether code is the standard SDK's. Two exceptions only:
 - resolving where a module is distributed from;
-- code generation for performance, and only for the runtime core (D2), never for SDK modules such as `fs` or `http`.
+- code generation for performance, and only for the runtime core (D2), never for SDK modules such as `fs` or `http`. The 12 such sites today (`pass_stdlib_lowering` inlining `@inline_rust` templates for every stdlib module, `@instance_factory` for `http.serve`) are opened to packages whose native code meets D3, or removed.
 
-The first deliverable is a census of the 89 lines, each sorted as distribution, runtime-core codegen, or safety. A CI gate then counts the safety ones and refuses an increase, the way `uninspected_ceiling` works. Done when the count is zero.
+The census is `proofs/stdlib-branch-census.tsv`. A CI gate keeps it current and refuses a new site that is not classed distribution or runtime-core codegen, the way `uninspected_ceiling` works. The gate counts calls into the origin test (`stdlib_authority`, `is_stdlib_module`, `bundled_source()`, `BUNDLED_MODULES` and the name lists), not a name pattern, which misses a third of the sites. Done when the safety, privilege-gate and stdlib-module codegen counts are zero.
+
+Until a stdlib-only attribute is opened, writing it outside the stdlib is refused, never silently ignored. This is the first change, and it needs no other part of this ADR: a package that writes `@place_judge` today believes its argument is judged, and it is not.
 
 ### D2. `TRUSTED_BASE` splits into the runtime core and the SDK modules
 - **The runtime core**: the allocator, value representations, the code generator's conventions, everything the Coq development (`NativeCalls.v` and the rest) is about. This is the language's proof boundary. It is trusted as the language itself, and no package can add to it.
@@ -65,14 +85,16 @@ The record has two floors:
 ### D5. Measurement and certificates run on any package
 The inspection tool and the certificates run on any package at a version, and their results are stored by content hash. `--profile critical` can then require evidence for every package a build reaches. No package is named anywhere as trusted: there is no `trusted_packages` list and no other exception by name.
 
-### D6. The five privileges
+### D6. The privileges
 | Privilege | Decision |
 |---|---|
 | `@intrinsic` (callbacks into Almide) | opened later. Policies are first passed as data and as unforgeable capability values (D8); callbacks are designed afterwards as a host and application boundary |
 | native effect and place declarations | opened, with D3 |
 | `@place_judge` | opened. On an Almide function, the compiler checks from the call graph that the body touches only the declared argument's place, and a false declaration is a compile error. On a native function, "touches nothing outside the given place", symbolic links and `..` included, is part of the review record (D3) |
 | measurement and certificates | opened, with D4 and D5 |
-| `@targets` / the embedded host's entry points (E085) | `@targets` is opened, because a package with native code is target-bound. E085 stays closed |
+| `@targets` | opened, because a package with native code is target-bound; it leaves E085's list |
+| the rest of E085 (`@wasm_intrinsic`, `@prim_op`, `prim`, wasm imports from host modules, and the others) | stays refused for now: these reach the runtime core (D2). Each leaves E085's list only when its own decision opens it, `@intrinsic` with the callback design |
+| the silently ignored attributes and the stdlib exemptions (E100, E118, the outside-guarantee ledger) | refused outside the stdlib at once (D1); then each is opened with the declaration and review it needs (D3), or the exemption is dropped. E100's exemption is dropped outright: a stdlib source states `import ffi` like any other |
 
 ### D7. The vocabulary of permissions is the language's floor
 The capability kinds (`FS`, `Net`, `Proc`, `Env`, `KV`, `System`, …) and the target words stay a closed set the language defines. A package declares effects from that set and cannot invent a kind. `System` and the `linux` target stay although no standard-SDK function uses them now.
