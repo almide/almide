@@ -263,58 +263,6 @@ how = "construction"
 evidence = "spec/stdlib/utf8_string_producers_test.almd::equality-keyed containers hand back the caller's valid Strings"
 
 [[fn]]
-id = "fs.preopen_read"
-how = "host"
-ops = [11]
-
-[[fn]]
-id = "fs.preopen_write"
-how = "host"
-ops = [11, 7]
-
-[[fn]]
-id = "linux.add_address"
-how = "construction"
-why = "the only String is the err text, a Rust String (runtime/rs/src/linux.rs): the runtime's own words, the platform's error text, and the program's operands, valid Strings, through errtext's quoting; native for Linux only, declared @targets(linux)"
-evidence = "spec/stdlib/linux_utf8_test.almd::linux's err texts stay valid UTF-8 over operands repaired from invalid bytes"
-
-[[fn]]
-id = "linux.interface_up"
-how = "construction"
-why = "the only String is the err text, a Rust String (runtime/rs/src/linux.rs): the runtime's own words, the platform's error text, and the program's operands, valid Strings, through errtext's quoting; native for Linux only, declared @targets(linux)"
-evidence = "spec/stdlib/linux_utf8_test.almd::linux's err texts stay valid UTF-8 over operands repaired from invalid bytes"
-
-[[fn]]
-id = "linux.mount"
-how = "construction"
-why = "the only String is the err text, a Rust String (runtime/rs/src/linux.rs): the runtime's own words, the platform's error text, and the program's operands, valid Strings, through errtext's quoting; native for Linux only, declared @targets(linux)"
-evidence = "spec/stdlib/linux_utf8_test.almd::linux's err texts stay valid UTF-8 over operands repaired from invalid bytes"
-
-[[fn]]
-id = "linux.power_off"
-how = "construction"
-why = "the only String is the err text, a Rust String (runtime/rs/src/linux.rs): the runtime's own words, the platform's error text, and the program's operands, valid Strings, through errtext's quoting; native for Linux only, declared @targets(linux)"
-evidence = "spec/stdlib/linux_utf8_test.almd::linux's err texts stay valid UTF-8 over operands repaired from invalid bytes"
-
-[[fn]]
-id = "linux.set_default_route"
-how = "construction"
-why = "the only String is the err text, a Rust String (runtime/rs/src/linux.rs): the runtime's own words, the platform's error text, and the program's operands, valid Strings, through errtext's quoting; native for Linux only, declared @targets(linux)"
-evidence = "spec/stdlib/linux_utf8_test.almd::linux's err texts stay valid UTF-8 over operands repaired from invalid bytes"
-
-[[fn]]
-id = "linux.start_workload"
-how = "construction"
-why = "the only String is the err text, a Rust String (runtime/rs/src/linux.rs): the runtime's own words, the platform's error text, and the program's operands, valid Strings, through errtext's quoting; native for Linux only, declared @targets(linux)"
-evidence = "spec/stdlib/linux_utf8_test.almd::linux's err texts stay valid UTF-8 over operands repaired from invalid bytes"
-
-[[fn]]
-id = "linux.wait_workload"
-how = "construction"
-why = "the only String is the err text, a Rust String (runtime/rs/src/linux.rs): the runtime's own words, the platform's error text, and the program's operands, valid Strings, through errtext's quoting; native for Linux only, declared @targets(linux)"
-evidence = "spec/stdlib/linux_utf8_test.almd::linux's err texts stay valid UTF-8 over operands repaired from invalid bytes"
-
-[[fn]]
 id = "map.group_by"
 how = "construction"
 evidence = "spec/stdlib/utf8_string_producers_test.almd::equality-keyed containers hand back the caller's valid Strings"
@@ -972,11 +920,6 @@ evidence = "spec/stdlib/utf8_http_producers_test.almd::http messages built from 
 id = "http.start"
 how = "host"
 ops = [53]
-
-[[fn]]
-id = "http.start_to"
-how = "host"
-ops = [165]
 
 [[fn]]
 id = "http.typed"
@@ -2120,52 +2063,6 @@ why = "every name is made by bytes.to_string, which refuses invalid bytes; the k
 evidence = "spec/stdlib/utf8_bytes_producers_test.almd::wasm.surface reads names as UTF-8 or refuses them"
 
 [[fn]]
-id = "wasmhost.answers"
-how = "validates"
-why = "the closure it answers reads every text with bytes.to_string, which refuses invalid bytes, and no text is taken then"
-evidence = "spec/stdlib/utf8_bytes_producers_test.almd::wasmhost.answers reads a question's text as UTF-8 or as none"
-
-[[fn]]
-id = "wasmhost.guest"
-how = "construction"
-evidence = "spec/stdlib/utf8_bytes_producers_test.almd::wasmhost.guest takes a name built from invalid bytes"
-
-[[fn]]
-id = "wasmhost.invoke"
-how = "host"
-ops = [167]
-
-[[fn]]
-id = "wasmhost.invoke_with"
-how = "host"
-ops = [160, 161, 168]
-
-[[fn]]
-id = "wasmhost.listen"
-how = "host"
-ops = [169]
-
-[[fn]]
-id = "wasmhost.prepare"
-how = "host"
-ops = [166]
-
-[[fn]]
-id = "wasmhost.run"
-how = "host"
-ops = [158]
-
-[[fn]]
-id = "wasmhost.run_with"
-how = "host"
-ops = [159, 160, 161]
-
-[[fn]]
-id = "wasmhost.serve"
-how = "host"
-ops = [160, 161, 170]
-
-[[fn]]
 id = "zlib.compress"
 how = "construction"
 evidence = "spec/stdlib/utf8_bytes_producers_test.almd::zlib err texts stay valid on invalid input"
@@ -2653,14 +2550,6 @@ p1 = "unserved"
 component = "unserved"
 why = "the call handle: the embedded host answers through the shared http_call_core, whose text is a lossily decoded Rust String"
 evidence = ["tests/utf8_host_boundary_test.rs::response_text_reaches_the_guest_valid"]
-
-[[op]]
-id = 165
-name = "http.start_to"
-embedded = "message"
-p1 = "unserved"
-component = "unserved"
-why = "op 53's open to given addresses (#5134): it answers the host call id in the len half and no text; an err is a Rust String over the quoted address or the shared http_call_core's dial and limit texts; declared @targets(native, embedded), so no stock artifact carries the op"
 
 [[op]]
 id = 54
@@ -4352,38 +4241,6 @@ reached_by = ["string.slice"]
 evidence = ["spec/stdlib/utf8_string_producers_test.almd::index cuts land on character boundaries"]
 
 [[op]]
-id = 158
-name = "wasmhost.run"
-embedded = "message"
-p1 = "message"
-component = "unserved"
-why = "a guest run (ADR-0043): the answer is a frame of Bytes cells; its only text, the trap text, is a Rust String from wasmtime, and stdlib/wasmhost.almd reads it with bytes.to_string, which refuses bytes that are not UTF-8; err texts are Rust Strings (wasmhost_core); the p1 module forwards to the private almide:wasmhost/run import, which only the almide host serves (a stock runtime refuses the import at load, and the function is declared @targets(native, embedded)); no component world declares that interface"
-
-[[op]]
-id = 159
-name = "wasmhost.run_with's start (the run's frame in, its handle out)"
-embedded = "message"
-p1 = "message"
-component = "unserved"
-why = "its answer is a frame of Bytes cells, and the program reads every text in it (a host name, a header, a URL part) with bytes.to_string, which refuses bytes that are not UTF-8; err texts are Rust Strings (wasmhost_core); the p1 module forwards to the private almide:wasmhost/run import, which only the almide host serves (a stock runtime refuses the import at load, and run_with is declared @targets(native, embedded)); no component world declares that interface"
-
-[[op]]
-id = 160
-name = "wasmhost.run_with's next question"
-embedded = "message"
-p1 = "message"
-component = "unserved"
-why = "its answer is a frame of Bytes cells, and the program reads every text in it (a host name, a header, a URL part) with bytes.to_string, which refuses bytes that are not UTF-8; err texts are Rust Strings (wasmhost_core); the p1 module forwards to the private almide:wasmhost/run import, which only the almide host serves (a stock runtime refuses the import at load, and run_with is declared @targets(native, embedded)); no component world declares that interface"
-
-[[op]]
-id = 161
-name = "wasmhost.run_with's answer"
-embedded = "message"
-p1 = "message"
-component = "unserved"
-why = "its answer is a frame of Bytes cells, and the program reads every text in it (a host name, a header, a URL part) with bytes.to_string, which refuses bytes that are not UTF-8; err texts are Rust Strings (wasmhost_core); the p1 module forwards to the private almide:wasmhost/run import, which only the almide host serves (a stock runtime refuses the import at load, and run_with is declared @targets(native, embedded)); no component world declares that interface"
-
-[[op]]
 id = 162
 name = "process.output_bytes"
 embedded = "message"
@@ -4398,43 +4255,3 @@ embedded = "message"
 p1 = "unserved"
 component = "unserved"
 why = "the answer is the pid as an eight-byte integer; err texts are Rust Strings over the quoted command and log and the host error (process_core.rs almide_proc_spawn_detached); declared @targets(native, embedded), so no stock artifact carries the op"
-
-[[op]]
-id = 166
-name = "wasmhost.prepare"
-embedded = "message"
-p1 = "message"
-component = "unserved"
-why = "the answer is why a guest does not fit the pool, a Rust String from wasmtime, and stdlib/wasmhost_wasm.almd reads it with bytes.to_string, which refuses bytes that are not UTF-8; err texts are Rust Strings"
-
-[[op]]
-id = 167
-name = "wasmhost.invoke"
-embedded = "message"
-p1 = "message"
-component = "unserved"
-why = "the end of a run in the frame op 158 answers, read by the same stdlib/wasmhost.almd code; err texts are Rust Strings"
-
-[[op]]
-id = 168
-name = "wasmhost.invoke_with's start (the guest's name and what the run is given in, its handle out)"
-embedded = "message"
-p1 = "message"
-component = "unserved"
-why = "its answer is one number, the handle op 160 and op 161 take; err texts are Rust Strings"
-
-[[op]]
-id = 169
-name = "wasmhost.listen"
-embedded = "message"
-p1 = "message"
-component = "unserved"
-why = "its answer is two numbers, the site's and its port; err texts are Rust Strings"
-
-[[op]]
-id = 170
-name = "wasmhost.serve's start (the site and the policy's switches in, the handle its questions are answered by out)"
-embedded = "message"
-p1 = "message"
-component = "unserved"
-why = "its answer is one number, the handle op 160 and op 161 take; err texts are Rust Strings"

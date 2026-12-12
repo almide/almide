@@ -70,8 +70,6 @@ const GENUINE_SKIPS: &[(&str, SkipReason)] = &[
     // the child as a host resource). Both files run the wasm leg.
     // `http.serve` binds a TCP listener.
     ("spec/lang/effect_intrinsic_tail_test.almd", SkipReason::NativeOnlyApi),
-    // (wasmhost row RETIRED with ADR-0043's wasm leg: the embedded host runs
-    // the guest on the engine native runs, so the file runs the wasm leg.)
     // (zlib row RETIRED 2026-09-01: #1700 implemented DEFLATE in Almide —
     // the C-326 decoder promoted to stdlib plus a stored-block encoder —
     // so the file runs the wasm leg for real.)

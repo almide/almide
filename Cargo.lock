@@ -99,7 +99,6 @@ dependencies = [
  "wat",
  "webpki-roots",
  "wit-component 0.264.0",
- "wit-parser 0.264.0",
 ]
 
 [[package]]
@@ -278,22 +277,12 @@ name = "almide-rt-core"
 version = "0.12.2"
 dependencies = [
  "almide-str",
- "http",
- "http-body-util",
- "hyper",
  "libc",
  "libcrux-ml-kem",
  "rcgen",
- "rustix",
  "rustls",
  "rustls-native-certs",
- "sha2 0.10.9",
  "tempfile",
- "tokio",
- "tokio-rustls",
- "wasmtime",
- "wasmtime-wasi",
- "wasmtime-wasi-http",
  "webpki-roots",
 ]
 
@@ -411,7 +400,6 @@ dependencies = [
  "wasmtime",
  "wasmtime-wasi",
  "wasmtime-wasi-http",
- "wat",
  "wit-component 0.264.0",
  "wit-parser 0.264.0",
 ]
@@ -3482,16 +3470,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
-]
-
-[[package]]
-name = "tokio-rustls"
-version = "0.26.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c9cc2678c2cdd569ef8215e2afd7954ada2ae20b4fdd2c5fe6139a3b02d105db"
-dependencies = [
- "rustls",
- "tokio",
 ]
 
 [[package]]

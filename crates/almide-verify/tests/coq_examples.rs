@@ -352,8 +352,8 @@ fn native_calls_examples() {
             ("||| 38\nid", true),
             ("||| 39\nid", true),
             ("||| 40 45 51\nid", true),
-            ("||| 52 78 139\nid", true),
-            ("||| 140\nid", false),
+            ("||| 52 78 123\nid", true),
+            ("||| 124\nid", false),
         ],
     );
 }

@@ -302,54 +302,6 @@ effect fn open_root(dir: String) -> Result[FsRoot, String] =
   if fs.is_dir(dir) then ok(FsRoot(__root_trim(dir)))
   else err("fs.open_root(\"" + dir + "\"): not a directory")
 
-// A directory handed on whole — to a WebAssembly guest, as wasmhost's
-// GuestCommand.dirs (ADR-0043). Only the two functions below make one, and
-// each judges the directory as the fs calls it stands for are judged: a
-// read-only one is read (listed), a read-write one is also written to (made
-// again, where it already is, which changes nothing), so `[permissions] fs`
-// refuses one outside its scope here, with the refusal every fs call gives,
-// and the capability it reaches (FS.read, FS.write) is charged to the program
-// that makes it.
-/// A directory of this machine as a guest sees it at its guest path; made by preopen_read or preopen_write.
-mod type Preopen = String
-
-/// host as a directory a guest sees at guest and only reads; err if host cannot be listed, outside [permissions] fs.read included.
-effect fn preopen_read(host: String, guest: String) -> Result[Preopen, String] = {
-  let _ = fs.list_dir(host)!
-  ok(Preopen("r" + host + "\u{0}" + guest))
-}
-
-/// host as a directory a guest sees at guest and may change; err if host cannot be listed and written, outside [permissions] fs.write included.
-effect fn preopen_write(host: String, guest: String) -> Result[Preopen, String] = {
-  let _ = fs.list_dir(host)!
-  fs.mkdir_p(host)!
-  ok(Preopen("w" + host + "\u{0}" + guest))
-}
-
-// A preopen's parts, for the module that hands it on (wasmhost). They
-// declare no category of their own (`@category()`): the preopen is the
-// capability, charged where it was made. Its text is its mode
-// ("r" or "w"), then the host path and the guest path apart by a NUL, which
-// no path holds.
-local fn __preopen_text(p: Preopen) -> String = match p {
-  Preopen(t) => t
-}
-
-@category
-fn __preopen_host(p: Preopen) -> String = {
-  let t = string.drop(__preopen_text(p), 1)
-  string.take(t, string.index_of(t, "\u{0}") ?? string.len(t))
-}
-
-@category
-fn __preopen_guest(p: Preopen) -> String = {
-  let t = string.drop(__preopen_text(p), 1)
-  string.drop(t, (string.index_of(t, "\u{0}") ?? string.len(t)) + 1)
-}
-
-@category
-fn __preopen_readonly(p: Preopen) -> Bool = string.starts_with(__preopen_text(p), "r")
-
 local fn __root_trim(dir: String) -> String =
   if string.len(dir) > 1 and string.ends_with(dir, "/") then __root_trim(string.drop_end(dir, 1))
   else dir

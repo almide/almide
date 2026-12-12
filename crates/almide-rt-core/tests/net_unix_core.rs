@@ -155,8 +155,7 @@ fn a_huge_read_length_answers_the_bytes_there_are() -> Result<(), String> {
 /// lints deny it so ONE module can be sanctioned): the descriptor syscalls
 /// std has no safe form of (sendmsg / recvmsg with SCM_RIGHTS, poll, fcntl)
 /// live in net_unix_sys.rs, fs_beneath_sys.rs and proc_detach_sys.rs (the
-/// double fork of process.spawn_detached), and the loading of code wasmtime
-/// compiled before in wasmhost_code_sys.rs, alone, every block under a SAFETY line.
+/// double fork of process.spawn_detached), alone, every block under a SAFETY line.
 #[test]
 fn unsafe_lives_in_the_one_sanctioned_module() -> std::io::Result<()> {
     // Every .rs file under src/, subdirectories included (src/generated/
@@ -186,7 +185,7 @@ fn unsafe_lives_in_the_one_sanctioned_module() -> std::io::Result<()> {
             if !opens {
                 continue;
             }
-            assert!(matches!(name.as_str(), "net_unix_sys.rs" | "fs_beneath_sys.rs" | "proc_detach_sys.rs" | "wasmhost_code_sys.rs"), "{name}:{}: unsafe outside the sanctioned modules", i + 1);
+            assert!(matches!(name.as_str(), "net_unix_sys.rs" | "fs_beneath_sys.rs" | "proc_detach_sys.rs"), "{name}:{}: unsafe outside the sanctioned modules", i + 1);
             if code.contains("unsafe {") || code.contains("unsafe extern") {
                 let above = lines[..i].iter().rev().take(4).any(|l| l.trim_start().starts_with("// SAFETY:"));
                 assert!(above, "{name}:{}: an unsafe block without a SAFETY line", i + 1);
