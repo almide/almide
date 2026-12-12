@@ -34,7 +34,6 @@ pub mod http_client_core {
 /// the module inlines the escaper's predicate beside itself.
 pub mod http_server_core {
     include!("generated/err_text.rs");
-    include!("http_poll_sys.rs");
     include!("http_server_core.rs");
 }
 /// The subprocess family (#2589, ADR-0025): `runtime/rs/src/process.rs`
