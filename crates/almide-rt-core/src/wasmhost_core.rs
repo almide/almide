@@ -61,7 +61,7 @@ pub(crate) mod almide_wasmhost {
     use hyper::body::{Body, Bytes, Frame, SizeHint};
     use sha2::{Digest, Sha256};
     use wasmtime::component::{Accessor, Component, HasData, Linker as ComponentLinker, Resource, ResourceTable};
-    use wasmtime::{Config, Engine, Error, Linker, Module, Store, StoreLimits, StoreLimitsBuilder, Trap, UpdateDeadline};
+    use wasmtime::{Config, Engine, Error, Linker, Module, Store, Trap, UpdateDeadline};
     use wasmtime_wasi::p1::WasiP1Ctx;
     use wasmtime_wasi::p2::pipe::{MemoryInputPipe, MemoryOutputPipe};
     use wasmtime_wasi::sockets::{SocketAddrUse, WasiSockets, WasiSocketsCtxView, WasiSocketsView};
@@ -337,43 +337,7 @@ pub(crate) mod almide_wasmhost {
     include!("wasmhost_prepared_core.rs");
     include!("wasmhost_code_sys.rs");
 
-    /// The deadline, kept two ways. A computing guest is stopped at its next
-    /// loop or call once the epoch has passed the due time (`prepare`); a
-    /// waiting guest runs no code for a trap to reach, so `hold` ends the
-    /// wait itself by dropping the run.
-    #[derive(Clone, Copy)]
-    struct Deadline {
-        due: Option<Instant>,
-    }
-
-    impl Deadline {
-        fn arm(timeout_ms: u64) -> Deadline {
-            Deadline { due: (timeout_ms > 0).then(|| Instant::now() + Duration::from_millis(timeout_ms)) }
-        }
-
-        async fn hold<T>(self, run: impl Future<Output = Result<T, Error>>) -> Result<T, Error> {
-            let Some(due) = self.due else { return run.await };
-            match tokio::time::timeout_at(due.into(), run).await {
-                Ok(ended) => ended,
-                Err(_) => Err(Error::new(Trap::Interrupt)),
-            }
-        }
-    }
-
-    fn prepare<T: 'static>(store: &mut Store<T>, settings: &Settings, deadline: Deadline) {
-        if settings.fuel > 0 {
-            let _ = store.set_fuel(settings.fuel);
-        }
-        if let Some(due) = deadline.due {
-            store.set_epoch_deadline(1);
-            store.epoch_deadline_callback(move |_| Ok(if Instant::now() >= due { UpdateDeadline::Interrupt } else { UpdateDeadline::Continue(1) }));
-        }
-    }
-
-    fn store_limits(settings: &Settings) -> StoreLimits {
-        let builder = StoreLimitsBuilder::new();
-        if settings.memory_bytes > 0 { builder.memory_size(settings.memory_bytes).build() } else { builder.build() }
-    }
+    include!("wasmhost_limits_core.rs");
 
     /// What the guest writes, when it is kept.
     struct Capture {
@@ -435,15 +399,17 @@ pub(crate) mod almide_wasmhost {
 
     struct ModuleCtx {
         wasi: WasiP1Ctx,
-        limits: StoreLimits,
+        room: Room,
     }
 
     struct ComponentCtx {
         wasi: WasiCtx,
         table: ResourceTable,
-        limits: StoreLimits,
+        room: Room,
         http: WasiHttpCtx,
         outgoing: Outgoing,
+        /// Whom a name lookup is asked of, when the policy lets it look names up.
+        lookups: Option<Asker>,
         /// The guest's binds, when the policy lets it have sockets.
         binds: Option<Arc<Binds>>,
         /// The addresses each open WASI 0.2 lookup has still to hand out.
@@ -559,6 +525,7 @@ pub(crate) mod almide_wasmhost {
         wasi: WasiCtxBuilder,
         asker: Option<Asker>,
         binds: Option<Arc<Binds>>,
+        lookups: bool,
     }
 
     /// One run of a linked guest, in a store and an instance of its own.
@@ -570,10 +537,13 @@ pub(crate) mod almide_wasmhost {
     }
 
     async fn run_module(engine: &Engine, pre: &wasmtime::InstancePre<ModuleCtx>, mut given: Given, settings: &Settings, deadline: Deadline) -> Reached {
-        let mut store = Store::new(engine, ModuleCtx { wasi: given.wasi.build_p1(), limits: store_limits(settings) });
-        store.limiter(|ctx| &mut ctx.limits);
+        let mut store = Store::new(engine, ModuleCtx { wasi: given.wasi.build_p1(), room: Room::of(settings) });
+        store.limiter(|ctx| &mut ctx.room);
         prepare(&mut store, settings, deadline);
-        let instance = pre.instantiate_async(&mut store).await.map_err(not_instantiated)?;
+        let instance = match deadline.instance(pre.instantiate_async(&mut store)).await? {
+            Ok(instance) => instance,
+            Err(stopped) => return Ok(Err(stopped)),
+        };
         let start = instance
             .get_typed_func::<(), ()>(&mut store, "_start")
             .map_err(|_| NotRun::Because("wasmhost.run: the module exports no `_start`; a guest is a WASI command".to_string()))?;
@@ -584,8 +554,9 @@ pub(crate) mod almide_wasmhost {
         ComponentCtx {
             wasi: given.wasi.build(),
             table: ResourceTable::new(),
-            limits: store_limits(settings),
+            room: Room::of(settings),
             http: WasiHttpCtx::new(),
+            lookups: given.asker.clone().filter(|_| given.lookups),
             outgoing: Outgoing { asker: given.asker },
             binds: given.binds,
             answers: HashMap::new(),
@@ -594,11 +565,14 @@ pub(crate) mod almide_wasmhost {
 
     async fn run_component(engine: &Engine, command: &Command, given: Given, settings: &Settings, deadline: Deadline) -> Reached {
         let mut store = Store::new(engine, component_ctx(given, settings));
-        store.limiter(|ctx| &mut ctx.limits);
+        store.limiter(|ctx| &mut ctx.room);
         prepare(&mut store, settings, deadline);
         let ran: Result<Result<(), ()>, Error> = match command {
             Command::P3(pre) => {
-                let command = pre.instantiate_async(&mut store).await.map_err(not_instantiated)?;
+                let command = match deadline.instance(pre.instantiate_async(&mut store)).await? {
+                    Ok(command) => command,
+                    Err(stopped) => return Ok(Err(stopped)),
+                };
                 let run = async {
                     match store.run_concurrent(async |accessor| command.wasi_cli_run().call_run(accessor).await).await {
                         Ok(inner) => inner,
@@ -608,7 +582,10 @@ pub(crate) mod almide_wasmhost {
                 deadline.hold(run).await
             }
             Command::P2(pre) => {
-                let command = pre.instantiate_async(&mut store).await.map_err(not_instantiated)?;
+                let command = match deadline.instance(pre.instantiate_async(&mut store)).await? {
+                    Ok(command) => command,
+                    Err(stopped) => return Ok(Err(stopped)),
+                };
                 deadline.hold(command.wasi_cli_run().call_run(&mut store)).await
             }
         };
@@ -732,6 +709,7 @@ pub(crate) mod almide_wasmhost {
     /// directory that cannot be opened, a guest that is not a WASI command.
     pub fn start(bytes: &[u8], mut settings: Settings, net: Option<(bool, bool)>) -> Result<StartedRun, String> {
         let ceilings = Ceilings::of(&settings, false);
+        kept_apart(&settings)?;
         let engine = shared_engine(ceilings)?;
         let capture = capture_of(&settings);
         let stdin = std::mem::replace(&mut settings.stdin, Input::Closed);
@@ -754,7 +732,7 @@ pub(crate) mod almide_wasmhost {
         let (sockets, lookups) = net.unwrap_or((false, false));
         let binds = asker.clone().filter(|_| sockets).map(|asker| Arc::new(Binds::new(asker)));
         let wasi = wasi_builder(settings, stdin, capture, binds.as_ref(), lookups)?;
-        Ok(Given { wasi, asker, binds })
+        Ok(Given { wasi, asker, binds, lookups })
     }
 
     /// Runs `bytes` to its end under `settings`, its network decided by

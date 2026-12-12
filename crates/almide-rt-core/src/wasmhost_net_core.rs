@@ -19,7 +19,7 @@
     }
 
     fn view(ctx: &mut ComponentCtx) -> View<'_> {
-        let asker = ctx.outgoing.asker.clone();
+        let asker = ctx.lookups.clone();
         let ComponentCtx { wasi, table, answers, .. } = ctx;
         View { asker, answers, sockets: WasiSocketsCtxView { ctx: wasi.sockets(), table } }
     }
@@ -52,7 +52,7 @@
             let mut interface = linker.instance("wasi:sockets/ip-name-lookup@0.2.12")?;
             interface.func_wrap_async("resolve-addresses", |mut store: wasmtime::StoreContextMut<'_, ComponentCtx>, (network, name): (Resource<Network>, String)| {
                 Box::new(async move {
-                    let asker = store.data().outgoing.asker.clone();
+                    let asker = store.data().lookups.clone();
                     let answer = match asker {
                         Some(asker) => asker.ask(Call::Lookup(name)).await.ok(),
                         None => None,
@@ -247,7 +247,7 @@
                     };
                     parts.headers = header_map(&headers)?;
                     if !replace.is_empty() {
-                        ask_plain(&mut parts.headers);
+                        ask_whole(&mut parts.headers);
                     }
                     let request = http::Request::from_parts(parts, body);
                     return forward(Asked { asker: &asker, head: &head, seen: &seen }, request, options, &addresses, keep, Arc::new(replace)).await;

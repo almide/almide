@@ -138,8 +138,8 @@
 | ALS-R25 | C-493 | `spec/stdlib/linux_test.almd` (both-target test) |
 | ALS-R26 | C-494 | `spec/stdlib/linux_test.almd` (both-target test) |
 | ALS-R27 | C-495, C-496 | `tests/wasmhost_bind_test.rs` (cargo gate)<br>`tests/wasmhost_replace_test.rs` (cargo gate) |
-| ALS-R28 | C-497 | `spec/embedded_cross/wasmhost_prepared.almd` (both-target test)<br>`tests/wasmhost_prepared_test.rs` (cargo gate) |
-| ALS-R29 | C-498 | `tests/wasmhost_serve_test.rs` (cargo gate)<br>`crates/almide-wasm-run/tests/wasmhost_serve.rs` (other) |
+| ALS-R28 | C-497 | `spec/embedded_cross/wasmhost_prepared.almd` (both-target test)<br>`tests/wasmhost_prepared_test.rs` (cargo gate)<br>`tests/wasmhost_ceilings_test.rs` (cargo gate) |
+| ALS-R29 | C-498 | `tests/wasmhost_serve_test.rs` (cargo gate)<br>`crates/almide-wasm-run/tests/wasmhost_serve.rs` (other)<br>`tests/wasmhost_ceilings_test.rs` (cargo gate) |
 | ALS-S1 | C-016, C-065 | `spec/wasm_cross/string_bidi_controls_literal.almd` (byte-compare)<br>`spec/wasm_cross/string_codepoint.almd` (byte-compare)<br>`spec/wasm_cross/string_ops.almd` (byte-compare)<br>`spec/wasm_cross/string_slice_concat_short_unaligned.almd` (byte-compare)<br>`spec/wasm_cross/string_codepoint_index.almd` (byte-compare)<br>`spec/wasm_cross/string_lines.almd` (byte-compare)<br>`spec/wasm_cross/string_position_large_offset.almd` (byte-compare) |
 | ALS-S2 | C-017 | `spec/wasm_cross/string_empty_pattern.almd` (byte-compare)<br>`spec/wasm_cross/string_position_large_offset.almd` (byte-compare) |
 | ALS-S3 | C-018, C-019 | `spec/wasm_cross/string_predicates.almd` (byte-compare)<br>`spec/wasm_cross/string_ops_drain.almd` (byte-compare)<br>`spec/wasm_cross/string_rle.almd` (byte-compare) |

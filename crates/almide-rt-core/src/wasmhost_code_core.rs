@@ -83,6 +83,18 @@
         Ok(code)
     }
 
+    /// Refuses settings that let the guest write where compiled code is kept:
+    /// what is there is run as this program's own code, so a guest that could
+    /// put a file there would leave its confinement by the next run. Read-only
+    /// keeping is refused too, since it loads what it finds.
+    fn kept_apart(settings: &Settings) -> Result<(), String> {
+        let Some(keep) = &settings.keep else { return Ok(()) };
+        match settings.dirs.iter().find(|dir| !dir.readonly && kept::meet(&dir.host, &keep.dir)) {
+            None => Ok(()),
+            Some(dir) => Err(format!("wasmhost.run: the guest may write {}, and its compiled code is kept in {}: code kept there would be the guest's to change, so keep it in a directory the guest is not given", dir.host, keep.dir)),
+        }
+    }
+
     #[cfg(not(unix))]
     pub mod kept {
         use super::{Code, Engine, Keep};
@@ -91,6 +103,10 @@
 
         pub fn user() -> u32 {
             0
+        }
+
+        pub fn meet(_: &str, _: &str) -> bool {
+            false
         }
 
         pub fn place(_: &Keep, _: &Engine, _: bool, _: &[u8; 32], _: u32) -> Option<Place> {
@@ -142,6 +158,22 @@
             pub fn component(&self) -> bool {
                 self.component
             }
+        }
+
+        /// Each directory from `path` up to the root, links resolved, as what
+        /// it is (device and inode) and not what it is called. A path that does
+        /// not exist yet starts at the nearest directory that does.
+        fn upwards(path: &str) -> Vec<(u64, u64)> {
+            let path = Path::new(if path.is_empty() { "." } else { path });
+            let here = path.ancestors().map(|at| if at.as_os_str().is_empty() { Path::new(".") } else { at }).find_map(|at| at.canonicalize().ok());
+            here.iter().flat_map(|here| here.ancestors()).filter_map(|at| fs::metadata(at).ok()).map(|at| (at.dev(), at.ino())).collect()
+        }
+
+        /// Whether one of two directories is the other or lies inside it.
+        pub fn meet(one: &str, other: &str) -> bool {
+            let is = |path: &str| fs::metadata(path).ok().map(|at| (at.dev(), at.ino()));
+            let inside = |inner: &str, outer: &str| is(outer).is_some_and(|outer| upwards(inner).contains(&outer));
+            inside(one, other) || inside(other, one)
         }
 
         /// The user this process acts as.

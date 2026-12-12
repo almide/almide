@@ -14,7 +14,7 @@
 // program's threads is free answers it ([`Service::next`]): a slow answer
 // holds up the request it is for and no other.
 
-    use wasmtime_wasi_http::handler::{HandlerState, Instance, ProxyHandler, ProxyPre, ShouldAccept, WorkerExpiration, WorkerState, WorkerStatus};
+    use wasmtime_wasi_http::handler::{HandlerState, Instance, InstantiationError, ProxyHandler, ProxyPre, ShouldAccept, WorkerExpiration, WorkerState, WorkerStatus};
 
     /// How long past its deadline a request's instance may live before it is
     /// dropped from outside its own event loop.
@@ -85,6 +85,7 @@
         if !is_component(bytes) {
             return Err("wasmhost.listen: a core module has no wasi:http handler to serve".to_string());
         }
+        kept_apart(&settings)?;
         settings.stdin = Input::Closed;
         // In the pool when the guest fits it, as a prepared one is.
         let code = |pooled: bool| {
@@ -101,7 +102,10 @@
         let bound = listener.local_addr().map_err(cannot)?;
         let (told, asks) = mpsc::channel();
         let (stopping, _) = tokio::sync::watch::channel(false);
-        Ok(Site { listener, bound, keep_alive: *keep_alive, places, serving: Serving { engine, pre, settings, net: (false, false), asker: Asker::Waiting(told.clone()), stopping }, asks, told })
+        let (wanted, _) = tokio::sync::watch::channel(0);
+        let instances = Arc::new(tokio::sync::Semaphore::new(places));
+        let serving = Serving { engine, pre, settings, net: (false, false), asker: Asker::Waiting(told.clone()), stopping, instances, wanted };
+        Ok(Site { listener, bound, keep_alive: *keep_alive, places, serving, asks, told })
     }
 
     /// The component linked to WASI 0.2 and 0.3, and the handler it exports:
@@ -141,11 +145,48 @@
         asker: Asker,
         /// Becomes true when the service has answered its last request.
         stopping: tokio::sync::watch::Sender<bool>,
+        /// The instances there may be, as many as requests in flight: one that
+        /// still computes for a request that was given up counts until it is gone.
+        instances: Arc<tokio::sync::Semaphore>,
+        /// How many requests wait for an instance to be gone: an idle one goes.
+        wanted: tokio::sync::watch::Sender<usize>,
+    }
+
+    /// Why a request got no instance: those there may be were all in use for
+    /// as long as a request may take.
+    #[derive(Debug)]
+    struct NoneFree;
+
+    impl std::fmt::Display for NoneFree {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("every instance the service may have is in use")
+        }
+    }
+
+    impl std::error::Error for NoneFree {}
+
+    /// `work`, for at most `limit`.
+    async fn within<T>(limit: Option<Duration>, work: impl Future<Output = T>) -> Option<T> {
+        match limit {
+            Some(limit) => tokio::time::timeout(limit, work).await.ok(),
+            None => Some(work.await),
+        }
     }
 
     impl Serving {
         fn deadline(&self) -> Option<Duration> {
             (self.settings.timeout_ms > 0).then(|| Duration::from_millis(self.settings.timeout_ms))
+        }
+
+        /// The right to make one more instance.
+        async fn one_more(&self) -> wasmtime::Result<tokio::sync::OwnedSemaphorePermit> {
+            if let Ok(free) = self.instances.clone().try_acquire_owned() {
+                return Ok(free);
+            }
+            self.wanted.send_modify(|wanted| *wanted += 1);
+            let free = within(self.deadline(), self.instances.clone().acquire_owned()).await.and_then(Result::ok);
+            self.wanted.send_modify(|wanted| *wanted -= 1);
+            free.ok_or_else(|| Error::new(NoneFree))
         }
     }
 
@@ -155,9 +196,10 @@
         type WorkerState = OneInstance;
 
         async fn instantiate(&self) -> wasmtime::Result<Instance<ComponentCtx, Expiry, OneInstance>> {
+            let one = self.one_more().await?;
             let given = given(&self.settings, Input::Closed, None, Some(self.net), Some(self.asker.clone())).map_err(Error::msg)?;
             let mut store = Store::new(&self.engine, component_ctx(given, &self.settings));
-            store.limiter(|ctx| &mut ctx.limits);
+            store.limiter(|ctx| &mut ctx.room);
             if self.settings.fuel > 0 {
                 store.set_fuel(self.settings.fuel)?;
             }
@@ -165,35 +207,65 @@
             if deadline.is_some() {
                 store.epoch_deadline_async_yield_and_update(1);
             }
-            let mut stopping = self.stopping.subscribe();
-            let stopped = async move {
-                let _ = stopping.wait_for(|stopping| *stopping).await;
+            let (mut stopping, mut wanted) = (self.stopping.subscribe(), self.wanted.subscribe());
+            let leave = async move {
+                tokio::select! {
+                    _ = stopping.wait_for(|stopping| *stopping) => {}
+                    _ = wanted.wait_for(|wanted| *wanted > 0) => {}
+                }
             };
-            let proxy = self.pre.instantiate_async(&mut store).await?;
+            // Making an instance runs the guest's start functions; the epoch
+            // has a computing one let go of the thread, so this ends it too.
+            let Some(made) = within(deadline, self.pre.instantiate_async(&mut store)).await else {
+                return Err(Error::msg("the instance was not made within the time a request may take"));
+            };
+            let proxy = made?;
             let shared = matches!(self.pre, ProxyPre::P3(_));
-            Ok(Instance { store, proxy, view: |ctx| ctx.http(), expiration: Expiry { deadline, timer: None, stopped: Box::pin(stopped) }, state: OneInstance { shared, deadline } })
+            let taken = Arc::new(Mutex::new(Taken { latest: Instant::now(), overdue: Vec::new() }));
+            let expiration = Expiry { deadline, timer: None, leave: Box::pin(leave), taken: taken.clone() };
+            Ok(Instance { store, proxy, view: |ctx| ctx.http(), expiration, state: OneInstance { shared, deadline, taken, _one: one } })
         }
+    }
+
+    /// A request's place among those in flight, held by its response's body and
+    /// by the instance that computes it, whichever lasts longer.
+    type Place = Arc<tokio::sync::OwnedSemaphorePermit>;
+
+    /// What an instance has taken on: when its latest request came, and the
+    /// places of those past their deadline, which it may still compute for and
+    /// so keeps until it is dropped.
+    struct Taken {
+        latest: Instant,
+        overdue: Vec<Place>,
     }
 
     struct OneInstance {
         shared: bool,
         deadline: Option<Duration>,
+        taken: Arc<Mutex<Taken>>,
+        _one: tokio::sync::OwnedSemaphorePermit,
     }
 
     impl WorkerState for OneInstance {
         type StoreData = ComponentCtx;
-        type RequestData = ();
+        type RequestData = Place;
 
         fn should_accept_request(&self, _concurrent: usize, total: usize) -> ShouldAccept {
             if self.shared || total == 0 { ShouldAccept::Yes } else { ShouldAccept::Never }
         }
 
-        /// The returned future ending is the request's deadline passing.
-        fn on_request_start(&self, _: wasmtime::StoreContextMut<'_, ComponentCtx>, _: (), _: wasmtime::component::TaskGroupId) -> Pin<Box<dyn Future<Output = ()> + 'static + Send + Sync>> {
-            match self.deadline {
-                Some(limit) => Box::pin(tokio::time::sleep(limit)),
-                None => Box::pin(std::future::pending()),
-            }
+        /// The returned future ending is the request's deadline passing. It is
+        /// dropped when the guest is done with the request, and its place with it.
+        fn on_request_start(&self, _: wasmtime::StoreContextMut<'_, ComponentCtx>, place: Place, _: wasmtime::component::TaskGroupId) -> Pin<Box<dyn Future<Output = ()> + 'static + Send + Sync>> {
+            let (deadline, taken) = (self.deadline, self.taken.clone());
+            taken.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).latest = Instant::now();
+            Box::pin(async move {
+                match deadline {
+                    Some(limit) => tokio::time::sleep(limit).await,
+                    None => std::future::pending().await,
+                }
+                taken.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).overdue.push(place);
+            })
         }
 
         fn drop(&self, _: Store<ComponentCtx>, result: wasmtime::Result<()>) {
@@ -203,22 +275,29 @@
         }
     }
 
-    /// Drops an instance whose requests are all past their deadline, from
-    /// outside its own event loop. Without a deadline an instance is kept, and
-    /// an idle one is until the service stops.
+    /// Drops an instance once the time its latest request may take has passed,
+    /// from outside its own event loop, whether it still answers or has work
+    /// left after it: a guest whose client was told 500 does not compute on.
+    /// Without a deadline it is kept until that work is done. An idle one is
+    /// kept until the service stops or another instance needs its place.
     struct Expiry {
         deadline: Option<Duration>,
-        stopped: Pin<Box<dyn Future<Output = ()> + Send + Sync>>,
+        leave: Pin<Box<dyn Future<Output = ()> + Send + Sync>>,
+        taken: Arc<Mutex<Taken>>,
         timer: Option<Pin<Box<tokio::time::Sleep>>>,
     }
 
     impl WorkerExpiration for Expiry {
         fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>, status: WorkerStatus, start: Instant) -> Poll<()> {
             let this = self.get_mut();
-            match (status, this.deadline) {
-                (WorkerStatus::Requests, Some(limit)) => this.timer.insert(Box::pin(tokio::time::sleep_until((start + limit + GRACE).into()))).as_mut().poll(cx),
-                (WorkerStatus::Idle, _) => this.stopped.as_mut().poll(cx),
-                _ => Poll::Pending,
+            let since = match status {
+                WorkerStatus::Idle => return this.leave.as_mut().poll(cx),
+                WorkerStatus::Requests => start,
+                WorkerStatus::PostReturn => this.taken.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).latest,
+            };
+            match this.deadline {
+                Some(limit) => this.timer.insert(Box::pin(tokio::time::sleep_until((since + limit + GRACE).into()))).as_mut().poll(cx),
+                None => Poll::Pending,
             }
         }
     }
@@ -371,7 +450,7 @@
     /// A response's body, with the place its request has.
     struct Placed {
         body: WasiBody,
-        _place: tokio::sync::OwnedSemaphorePermit,
+        _place: Place,
     }
 
     impl hyper::body::Body for Placed {
@@ -401,7 +480,7 @@
             (Err(_), Some(limit)) => tokio::time::timeout(limit, places.acquire_owned()).await.ok().and_then(Result::ok),
             (Err(_), None) => places.acquire_owned().await.ok(),
         };
-        let Some(place) = place else { return Ok(empty(http::StatusCode::SERVICE_UNAVAILABLE)) };
+        let Some(place) = place.map(Place::new) else { return Ok(empty(http::StatusCode::SERVICE_UNAVAILABLE)) };
         let (mut parts, body) = request.into_parts();
         if parts.uri.scheme().is_none() {
             let authority = parts.headers.get(http::header::HOST).and_then(|host| host.to_str().ok()).map(str::to_owned).unwrap_or_else(|| bound.to_string());
@@ -411,9 +490,11 @@
             }
         }
         let body = body.map_err(HttpError::from).boxed_unsync();
-        Ok(match handler.handle((), http::Request::from_parts(parts, body)).await {
-            // The place is given up with the last of the body.
+        Ok(match handler.handle(place.clone(), http::Request::from_parts(parts, body)).await {
+            // The place is given up with the last of the body, unless the
+            // guest is still at it.
             Ok(response) => response.map(|body| Placed { body, _place: place }.boxed_unsync()),
+            Err(error) if error.downcast_ref::<InstantiationError<Place>>().is_some_and(|failed| failed.error.is::<NoneFree>()) => empty(http::StatusCode::SERVICE_UNAVAILABLE),
             Err(error) => {
                 eprintln!("wasmhost.serve: a request failed: {error:#}");
                 empty(http::StatusCode::INTERNAL_SERVER_ERROR)
