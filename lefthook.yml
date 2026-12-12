@@ -1,3 +1,9 @@
+# A hook that cannot find lefthook used to print one line and exit 0, so every
+# gate below was off and the commit looked checked (2026-12-12: lefthook was
+# installed through mise, which had no version set for this repository;
+# .tool-versions now sets it). Baked into the hooks by `lefthook install`.
+assert_lefthook_installed: true
+
 pre-commit:
   commands:
     roadmap-readme:
@@ -125,6 +131,10 @@ pre-push:
           echo "clippy-ratchet: NO VERDICT — pinned 1.94.0 not installed (local: $(rustc --version 2>/dev/null || echo unknown)); CI judges the ratchet. Set CLIPPY_REQUIRE_PIN=1 to fail instead."
           [ "${CLIPPY_REQUIRE_PIN:-}" != "1" ]
         fi
+    # The gates that need no build and that PR runs keep going red on: the same
+    # scripts CI runs, over the same range, in under a minute.
+    preflight:
+      run: bash scripts/preflight.sh
     run-parity:
       run: cargo test --release -p almide-spine --test run_parity
 

@@ -167,7 +167,10 @@
 # and is not a statement the kernel proves of the module with the bug alone)
 # as UNCOMPENSATED: 59 -> 62. The same inventory reading: the gate is new, and
 # it names what it leaves open.
-# uncompensated_blind_ceiling = "62"
+# 2026-12-12: the red-routes gate (#3033) maps two limits it does not cover (the
+# listener failing when it runs, and a self-delivering workflow that never closes
+# its issue) as UNCOMPENSATED: 62 -> 64. The same inventory reading.
+# uncompensated_blind_ceiling = "64"
 #
 # History of the unverified ceiling: it moved 0 -> 2 when enumerating the
 # Almide gates (#2128) brought `output-parity` and `fuzz-track-record` INTO the
@@ -1958,3 +1961,21 @@ blind = "a memory bug with no replay patch (twelve have one) -> UNCOMPENSATED; t
 [[not_a_gate]]
 path = "scripts/probe-replay-path-rule.sh"
 reason = "the replay itself (run by scripts/check-history-replay-path-rule.sh replay): it re-injects one bug, emits the reproduction twice, asks the Rocq kernel and prints the VERDICT lines; it exits non-zero only when the proofs do not compile or the unpatched tree does not build, and judges nothing — the verdict over its lines is check-history-replay-path-rule.sh's"
+
+[[gate]]
+path = "scripts/check-red-routes.py"
+reads = "structured"
+wired_by = ".github/workflows/ci.yml"
+class = "NEGATIVE_TESTED"
+evidence = "#3033 landing (2026-12-12): `--self-test` runs in CI and is kept as the drill. It forges seven trees from the committed one and requires each refused for its own reason (a scheduled workflow with no row, a new nightly nobody routed, a route dropped from the listener, a renamed workflow, a deleted workflow, an `own` file that writes no issue, an empty `means`), and it drives the router's decisions: open, comment, quiet, close, and no close when the red job was skipped, is gone, or the green run is older. Dry runs over real runs: shard-balance 47901988550 and the landed merge-queue run 48957871722 open an issue, a red pull_request run does not."
+measures = "per workflow that runs on a schedule or on pushes to develop: whether .github/red-routes.toml has one row for it, and whether red-route.yml listens to it or its named file writes an issue; read from .github/workflows/*.yml and the table"
+varies = "2026-12-12 (develop e0fb057543): 15 of 22 unattended workflows delivered a red to nobody, shard-balance.yml red on eight weekly runs in a row with no open issue; 0 of 22 with the table and the listener"
+blind = "a listener that is wired and fails when it runs (a token permission, an API change): its own red is in the Actions tab only -> UNCOMPENSATED; a workflow whose own step opens an issue and never closes it -> UNCOMPENSATED"
+
+[[not_a_gate]]
+path = "scripts/route-red-run.py"
+reason = "the delivery step (#3033): it reads a finished run and opens, updates or closes that workflow's issue. The verdict it carries is the run's; its decisions are driven by scripts/check-red-routes.py --self-test"
+
+[[not_a_gate]]
+path = "scripts/preflight.sh"
+reason = "a runner: it starts nine gates together over the branch's commits and fails when one does. Each has its own row and its own CI step, so nothing is judged only here"

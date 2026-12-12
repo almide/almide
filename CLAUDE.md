@@ -133,6 +133,17 @@ gate failure that a hook would have caught in seconds costs a CI round (30–56 
 instead — measured 2026-09-21, three rounds in one night. `which lefthook` before
 the first push of a session.
 
+`.tool-versions` names the lefthook version for mise / asdf. Hooks installed since
+2026-12-12 FAIL when lefthook cannot be found; older ones print a line and pass, so
+run `lefthook install` again in an existing clone. `bash scripts/preflight.sh` runs
+the no-build gates over your commits against `origin/develop` without lefthook
+(about 40 s); the pre-push hook runs the same script.
+
+**A red nobody is waiting on becomes an issue (#3033).** A workflow on a schedule or
+on develop needs a row in `.github/red-routes.toml` saying what its red means;
+`red-route.yml` opens, updates and closes one `gate-red` issue from it, and
+`scripts/check-red-routes.py` refuses a workflow without a row.
+
 Submodules (`actions/checkout` does NOT fetch them, so CI never sees these — they are
 local-only conveniences and nothing in the build depends on them):
 
