@@ -58,6 +58,10 @@ distinct=$(printf '%s\n' "$numbers" | sort -u | grep -c . || true)
 multi=$(printf '%s\n' "$numbers" | sort | uniq -c | awk '$1 > 1' | grep -c . || true)
 
 echo "label-memberships: $memberships across $distinct issues ($multi carry more than one blocker label)"
+if [ "$from_stdin" -eq 0 ]; then
+  red=$(gh issue list --repo "$REPO" --state open --label gate-red --limit 200 --json number --jq length) || red="unknown (listing failed)"
+  echo "gate-red: $red open (red runs on develop, #3033; printed, not blocking)"
+fi
 echo "release-blockers: $distinct"
 if [ "$gate" -eq 1 ] && [ "$distinct" -gt 0 ]; then
   echo "release-blockers: a FINAL tag must not ship over an open blocker —" >&2
