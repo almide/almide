@@ -87,13 +87,13 @@ impl Objects {
 /// or commit is far smaller than one. One byte past the per-file budget is
 /// still inflated, so a file just over it reaches the package format check,
 /// which names it; a larger object is refused here, before it is inflated.
-const MAX_OBJECT: usize = crate::package_tree::MAX_FILE_BYTES as usize + 1;
+pub const MAX_OBJECT: usize = crate::package_tree::MAX_FILE_BYTES as usize + 1;
 /// Inflated bytes of every object of one pack together.
-const MAX_INFLATED: usize = 2 * crate::package_tree::MAX_PACKAGE_BYTES as usize;
+pub const MAX_INFLATED: usize = 2 * crate::package_tree::MAX_PACKAGE_BYTES as usize;
 /// Objects one pack may hold: the package's files plus its trees and commit.
-const MAX_OBJECTS: usize = 4 * crate::package_tree::MAX_FILES;
+pub const MAX_OBJECTS: usize = 4 * crate::package_tree::MAX_FILES;
 /// Delta chain length.
-const MAX_CHAIN: usize = 1000;
+pub const MAX_CHAIN: usize = 1000;
 
 enum Raw {
     Full(Kind, Vec<u8>),
