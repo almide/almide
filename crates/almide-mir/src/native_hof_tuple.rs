@@ -56,8 +56,32 @@ fn bind_callback_shape(env: &mut Env, d: &DTy, got: NTy) -> Option<()> {
     }
 }
 
+// A runtime callback is the standard render's closure, which holds a `Bytes`
+// as `AlmideRcCow<AlmideList<u8>>` (the wasmhost answers, #5138); a runtime
+// fn's own params and results hold it as the list this render does. Set only
+// while `tuple_callback_adapter` spells a callback.
+thread_local! {
+    static CALLBACK_BYTES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn callback_bytes() -> bool {
+    CALLBACK_BYTES.with(|c| c.get())
+}
+
+/// Whether `d` holds a `Bytes` a callback's runtime spelling converts.
+fn mentions_bytes(d: &DTy) -> bool {
+    match d {
+        DTy::Bytes => true,
+        DTy::Tuple(es) => es.iter().any(mentions_bytes),
+        DTy::List(e) | DTy::Opt(e) => mentions_bytes(e),
+        DTy::Result(a, b) => mentions_bytes(a) || mentions_bytes(b),
+        _ => false,
+    }
+}
+
 fn runtime_type(env: &Env, d: &DTy) -> Option<String> {
     Some(match d {
+        DTy::Bytes if callback_bytes() => "AlmideRcCow<AlmideList<u8>>".into(),
         DTy::Unit => "()".into(),
         DTy::Bool => "bool".into(),
         DTy::Tuple(es) => {
@@ -84,6 +108,9 @@ fn convert_callback_value(env: &Env, d: &DTy, native: NTy, code: &str, into_nati
             DTy::Unit if native == NTy::I64 => Some(if into_native {
                 format!("{{ {code}; 0_i64 }}")
             } else { format!("{{ let _ = {code}; () }}") }),
+            DTy::Bytes if callback_bytes() && rec::is_bytes(native) => Some(if into_native {
+                format!("std::rc::Rc::unwrap_or_clone(({code}).into_rc())")
+            } else { format!("AlmideRcCow::from({code})") }),
             _ => {
                 let runtime = kind_of(env, d)?;
                 if crate::native_value_repr::same_owned(runtime, native) { return Some(code.into()); }
@@ -139,6 +166,14 @@ fn convert_callback_value(env: &Env, d: &DTy, native: NTy, code: &str, into_nati
 /// `lent`: the one param arrives by reference (a list receiver's element,
 /// `elem_lent_twin`); only an element that converts to itself is taken so.
 fn tuple_callback_adapter(env: &Env, lambda: Option<&str>, captured: &str, (dps, dret): (&[DTy], &DTy),
+    (ps, moved): (&[NativeSigKind], &[bool]), (ret, lent): (Option<NativeSigKind>, bool)) -> Option<String> {
+    let outer = CALLBACK_BYTES.with(|c| c.replace(true));
+    let adapter = spell_callback_adapter(env, lambda, captured, (dps, dret), (ps, moved), (ret, lent));
+    CALLBACK_BYTES.with(|c| c.set(outer));
+    adapter
+}
+
+fn spell_callback_adapter(env: &Env, lambda: Option<&str>, captured: &str, (dps, dret): (&[DTy], &DTy),
     (ps, moved): (&[NativeSigKind], &[bool]), (ret, lent): (Option<NativeSigKind>, bool)) -> Option<String> {
     if ps.iter().chain(ret.iter()).any(|k| matches!(k, NativeSigKind::Narrow { .. })) { return None; }
     let mut params = Vec::new();
@@ -208,5 +243,25 @@ mod tuple_callback_tests {
         assert_eq!(output.matches("result_once()").count(), 1);
         assert!(output.contains("f64::from_bits"));
         assert!(convert_callback_value(&env, &pair, NTy::Rec(1), "wrong", true).is_none());
+    }
+
+    #[test]
+    fn a_callbacks_bytes_cross_as_the_standard_closures_wrapper_and_nothing_else_does() {
+        let _guard = rec::install(vec![]);
+        let env = Env::new();
+        let bytes = NTy::Rec(rec::bytes_index());
+        let answer = DTy::Result(Box::new(DTy::Bytes), Box::new(DTy::Str));
+        assert!(mentions_bytes(&answer) && !mentions_bytes(&DTy::Var("A".into())));
+        // A runtime fn's own Bytes stays the list this render holds.
+        assert_eq!(convert_callback_value(&env, &DTy::Bytes, bytes, "b", true).as_deref(), Some("b"));
+        assert_ne!(runtime_type(&env, &DTy::Bytes).as_deref(), Some("AlmideRcCow<AlmideList<u8>>"));
+        let outer = CALLBACK_BYTES.with(|c| c.replace(true));
+        let input = convert_callback_value(&env, &DTy::Bytes, bytes, "q", true);
+        let output = convert_callback_value(&env, &DTy::Bytes, bytes, "a", false);
+        let spelled = runtime_type(&env, &answer);
+        CALLBACK_BYTES.with(|c| c.set(outer));
+        assert_eq!(input.as_deref(), Some("std::rc::Rc::unwrap_or_clone((q).into_rc())"));
+        assert_eq!(output.as_deref(), Some("AlmideRcCow::from(a)"));
+        assert_eq!(spelled.as_deref(), Some("Result<AlmideRcCow<AlmideList<u8>>, AlmideString>"));
     }
 }
