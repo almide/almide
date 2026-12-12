@@ -480,7 +480,8 @@ effect fn __place_send(grant: String, req: HttpRequest) -> Result[HttpResponse, 
 effect fn __place_start_to(grant: String, req: HttpRequest, limits: HttpLimits, addresses: List[String]) -> Result[HttpCall, String] = {
   let url = http.path(req)
   let named = __place_refusal(grant, "http.start_to", url)
-  let refusal = if named == "" then __place_addresses(grant, url, addresses, 0) else named
+  let refusal = if named == "" then __place_addresses(grant, url, addresses, 0)
+  else named
   if refusal == "" then start_to(http.__with_path(req, __place_with(grant, url)), limits, addresses)
   else err(refusal)
 }
@@ -510,12 +511,16 @@ fn __place_refusal(grant: String, call: String, url: String) -> String = {
 // start_to connects to its addresses, not to the URL's host, so a grant for
 // the host says nothing about them: each is judged at the URL's port.
 @category
-fn __place_addresses(grant: String, url: String, addresses: List[String], i: Int) -> String = match list.get(addresses, i) {
+fn __place_addresses(grant: String, url: String, addresses: List[String], i: Int) -> String = match list.get(
+  addresses,
+  i,
+) {
   none => "",
   some(address) => {
     let shown = "http.start_to(\"" + string.__err_text(url) + "\") to \"" + string.__err_text(address) + "\""
     let refusal = __place_judged(grant, shown, string.to_lower(address), __place_authority(url).1)
-    if refusal == "" then __place_addresses(grant, url, addresses, i + 1) else refusal
+    if refusal == "" then __place_addresses(grant, url, addresses, i + 1)
+    else refusal
   },
 }
 
