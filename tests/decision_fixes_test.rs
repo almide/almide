@@ -214,8 +214,7 @@ fn novel_fan_arms_reaching_ordered_through_a_minted_symbol_run_in_order() {
 /// subject is fresh: an `@extern` fn bound only for another target (a fresh
 /// host module and fn, reached from `main`) is E081; a fresh `@extern(rust)`
 /// fn returning a Region is E090; a fresh record type whose field holds a
-/// Float two containers deep, held in a Set, is E081 (the refusal names the
-/// type it read, not the fresh name). `check --target native`
+/// Float two containers deep, held in a Set, is E081. `check --target native`
 /// reports the verdict and `build` refuses before rustc runs. The control: the
 /// same fresh fn given an Almide body checks clean on the native target.
 #[test]
@@ -237,7 +236,7 @@ fn novel_native_route_refuses_what_no_native_form_exists_for() {
         (
             format!("type {key} = {{ xs: List[List[Float]] }}\n\neffect fn main() -> Unit = {{\n  let s: Set[{key}] = set.from_list([{{ xs: [[1.5]] }}])\n  println(int.to_string(set.len(s)))\n}}\n"),
             "E081",
-            "holds a `Set[{ xs: List[List[Float]] }]`".to_string(),
+            format!("holds a `Set[{key}]`"),
             PRINTS,
         ),
     ];
