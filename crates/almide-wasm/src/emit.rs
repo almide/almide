@@ -599,7 +599,7 @@ fn emit_program_pass(
             .and_then(|i| lowered[i].as_ref().err().cloned())
             .or_else(|| lam_err.and_then(|k| lambda_errs[k].clone()));
         let site = match fn_err {
-            Some(i) => Some(fn_site(&program_fns[i], fail_lines.get(&i).copied())),
+            Some(i) => Some(crate::decline_site::fn_site(&program_fns[i], fail_lines.get(&i).copied())),
             None => lam_err.and_then(|k| lambda_sites[k].clone()),
         };
         (fns, err, site)
@@ -782,20 +782,4 @@ Ok(Pass { bytes, visited, total, ops: host_ops, bounded_fired: work.bounded_fire
 /// it (#2904: `gramide.lex`'s own calls resolved against `gramide`).
 pub(crate) fn fn_module<'a>(qual: Option<&'a str>, f: &IrFunction) -> Option<&'a str> {
     qual?.strip_suffix(f.name.as_str())?.strip_suffix('.')
-}
-
-/// Where a program function's wall points (#2807): its qualified name, its
-/// module, and the line of the expression that refused — the body's first
-/// line when the refusing node carried no span (a signature-level refusal).
-fn fn_site(entry: &(&IrFunction, Option<String>, u32), refused_at: Option<usize>) -> DeclineSite {
-    let (f, qual, _) = entry;
-    // A re-keyed package module (#2865) is shown under the key its source wrote.
-    let module = qual
-        .as_ref()
-        .and_then(|q| q.rsplit_once('.').map(|(m, _)| package_keys::display_key(m).to_string()));
-    let function = match &module {
-        Some(m) => format!("{m}.{}", f.name.as_str()),
-        None => qual.clone().unwrap_or_else(|| f.name.as_str().to_string()),
-    };
-    DeclineSite { function, module, line: refused_at.or(f.body.span.map(|s| s.line)), top_let: false }
 }
