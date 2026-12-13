@@ -1,0 +1,6 @@
+// The policy trusts the key for both floors.
+@extern(rs, "crate::host", "now_ms")
+@category("Time")
+fn now_ms() -> Int
+
+fn main() -> Unit = println(int.to_string(now_ms()))
