@@ -1,6 +1,6 @@
 # ADR-0046: The safety level does not depend on who wrote the code
 
-- **Status**: Proposed, 2026-12-12. The owner set the direction: two layers, the standard SDK and every other package, held to one safety level; trust comes from evidence bound to a hash, never from who wrote the code. D1–D9 write that direction out.
+- **Status**: Accepted, 2026-12-13 (proposed 2026-12-12). The owner set the direction: two layers, the standard SDK and every other package, held to one safety level; trust comes from evidence bound to a hash, never from who wrote the code. D1–D9 write that direction out.
 - **Date**: 2026-12-12
 - **Scope**: what may be in the standard SDK, what evidence any code must carry to be trusted, and which of the standard SDK's present privileges are opened to every package or removed. Not in scope: the package registry and its distribution (ADR-0035), the ledger of first fetches (ADR-0045).
 - **Supersedes**: [ADR-0043](./0043-a-program-hosts-wasm-through-the-stdlib.md) (a program hosts wasm through the stdlib) and the module half of [ADR-0044](./0044-a-linux-only-module-and-the-linux-target.md) (the `linux` module). The `linux` target word and the `System` capability kind of ADR-0044 stay (D7).
