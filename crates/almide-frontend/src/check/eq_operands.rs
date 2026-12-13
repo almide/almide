@@ -120,6 +120,11 @@ pub(crate) fn operands_agree(env: &TypeEnv, a: &Ty, b: &Ty, sa: &LitShape, sb: &
             if almide_lang::stdlib_info::stdlib_type_vs_user_shadow(na.as_str(), nb.as_str()) => false,
         (Ty::Named(..), _) | (_, Ty::Named(..)) => {
             let (ra, rb) = (env.resolve_named(a), env.resolve_named(b));
+            if let (Ty::Named(na, _), Ty::Named(nb, _)) = (a, b)
+                && super::solving::distinct_declared_records((*na, &ra), (*nb, &rb))
+            {
+                return false;
+            }
             if ra != *a || rb != *b {
                 operands_agree(env, &ra, &rb, sa, sb, depth + 1)
             } else {

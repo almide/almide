@@ -407,7 +407,9 @@ impl Checker {
         }
         let ra = self.env.resolve_named(a);
         let rb = self.env.resolve_named(b);
-        let out = if ra != *a || rb != *b {
+        let out = if distinct_declared_records((na, &ra), (nb, &rb)) {
+            false
+        } else if ra != *a || rb != *b {
             self.unify_infer(&ra, &rb)
         } else {
             a.compatible(b)
@@ -427,6 +429,11 @@ impl Checker {
             _ => return None,
         })
     }
+}
+
+pub(crate) fn distinct_declared_records(a: (almide_base::intern::Sym, &Ty), b: (almide_base::intern::Sym, &Ty)) -> bool {
+    let bare = |n: almide_base::intern::Sym| n.as_str().rsplit('.').next().unwrap_or_default().to_string();
+    matches!((a.1, b.1), (Ty::Record { .. }, Ty::Record { .. })) && bare(a.0) != bare(b.0)
 }
 
 pub(crate) fn collect_inference_vars(t: &Ty, out: &mut Vec<Ty>) {
