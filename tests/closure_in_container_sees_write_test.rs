@@ -175,3 +175,91 @@ routes! {
     from_a_branch: "let f = if 1 > 0 then () => READ else () => 0", "f()";
     a_rebound_variable: "var f = () => 0\n  f = () => READ", "f()";
 }
+
+fn prints(main: &str, expected: &str) -> String {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("main.almd"), main).unwrap();
+    let native = Command::new(std::env::var("ALMIDE_BIN").unwrap_or_else(|_| format!("{}/target/release/almide", env!("CARGO_MANIFEST_DIR"))))
+        .args(["run", "main.almd"])
+        .env("ALMIDE_DBG_CELLS", "1")
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    let wasm = almide(dir.path(), &["run", "main.almd", "--target", "wasm"]);
+    for (route, out) in [("standard codegen", &standard(dir.path())), ("rust", &native), ("wasm", &wasm)] {
+        assert!(out.status.success(), "{route}: {}", text(out));
+        assert_eq!(String::from_utf8_lossy(&out.stdout), expected, "{route}");
+    }
+    String::from_utf8_lossy(&native.stderr).into_owned()
+}
+
+/// An element write the closure can miss is not only one spelled after it: the
+/// next iteration's, and one another closure makes.
+#[test]
+fn an_element_write_in_a_loop_or_a_closure() {
+    prints(
+        r#"fn sum(fs: List[() -> Int]) -> Int = {
+  var t = 0
+  for f in fs {
+    t = t + f()
+  }
+  t
+}
+
+effect fn main() -> Unit = {
+  var x = [0]
+  var fs: List[() -> Int] = []
+  for i in 0..<3 {
+    x[0] = x[0] + 1
+    list.push(fs, () => x[0])
+  }
+  println("${sum(fs)}")
+  var y = [0]
+  let up = () => {
+    y[0] = y[0] + 1
+  }
+  let at = () => y[0]
+  up()
+  up()
+  println("${at()} ${y}")
+  var gs: List[() -> Int] = []
+  for i in 0..<3 {
+    var z = [i]
+    z[0] = z[0] + 10
+    list.push(gs, () => z[0])
+  }
+  println("${sum(gs)}")
+  var w = [1]
+  var n = 0
+  for i in 0..<3 {
+    n = n + list.fold([1, 2], 0, (a, k) => a + k * w[0])
+    w[0] = w[0] + 1
+  }
+  println("${n}")
+}
+"#,
+        "9\n2 [2]\n33\n18\n",
+    );
+}
+
+/// A list filled before the closure that reads it, or read by a callback, is
+/// no shared cell on the verified render: the closure's copy is exact, and the
+/// cell made the fill loop 3.7 times slower.
+#[test]
+fn a_fill_no_closure_can_miss_keeps_the_plain_list() {
+    let trace = prints(
+        r#"effect fn main() -> Unit = {
+  var xs = list.repeat(0, 10)
+  for i in 0..<10 {
+    xs[i] = i * list.fold([1, 2], 0, (a, k) => a + xs[k] - xs[k] + 1)
+  }
+  let at = (k: Int) => xs[k]
+  println("${at(3)} ${at(9)}")
+}
+"#,
+        "6 18\n",
+    );
+    let cells: Vec<&str> = trace.lines().filter(|l| l.starts_with("[cells]")).collect();
+    assert!(!cells.is_empty(), "no cell trace: {trace}");
+    assert!(cells.iter().all(|l| l.ends_with("cells=[]")), "{cells:?}");
+}

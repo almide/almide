@@ -99,7 +99,8 @@ pub(crate) fn collect_cell_vars(
                 IrStmtKind::Assign { var, .. } => {
                     self.mutated.insert(*var);
                 }
-                // `IndexAssign` is deliberately NOT here off native: `xs[0] = v` writes an
+                // `IndexAssign` is deliberately NOT here (native adds its own
+                // verdict below, `index_written_under_closure`): `xs[0] = v` writes an
                 // element SLOT of the shared block through the handle — no
                 // rebind, no realloc — so a plain env value-copy capture is
                 // already correct in both directions (the same physics as the
@@ -115,13 +116,6 @@ pub(crate) fn collect_cell_vars(
                 | IrStmtKind::MapInsert { target, .. } => {
                     self.mutated.insert(*target);
                 }
-                // A native closure environment holds a COPY of the value, not
-                // the block's handle, so an element write is a write like any
-                // other there (#5308: `hooks = [() => xs[0]]; xs[0] = 3` read
-                // the old element).
-                IrStmtKind::IndexAssign { target, .. } if crate::lower::owned_tco_slots() => {
-                    self.mutated.insert(*target);
-                }
                 _ => {}
             }
             almide_ir::visit::walk_stmt(self, s);
@@ -129,6 +123,9 @@ pub(crate) fn collect_cell_vars(
     }
     let mut scan = Scan { globals, captured: HashSet::new(), mutated: HashSet::new() };
     almide_ir::visit::IrVisitor::visit_expr(&mut scan, body);
+    if crate::lower::owned_tco_slots() {
+        scan.mutated.extend(index_written_under_closure(body));
+    }
     let param_ids: HashSet<VarId> = params.iter().map(|p| p.var).collect();
     let out: HashSet<VarId> = scan
         .captured
@@ -149,6 +146,143 @@ pub(crate) fn collect_cell_vars(
                 show(&scan.captured), show(&scan.mutated), show(&out))
     });
     out
+}
+
+/// The vars an element write (`xs[i] = v`) must share with a closure on the
+/// native render. A native closure environment holds a COPY of the value, not
+/// the block's handle, so a closure misses an element write made after it
+/// captured the list (#5308: `hooks = [() => xs[0]]; xs[0] = 3` read the old
+/// element). A copy is exact when no write can follow it while the closure is
+/// alive, and it is what keeps a fill loop on the plain list: a sieve read by a
+/// closure made after it paid 3.7x for a cell it did not need. So a var counts
+/// only when some element write of it
+///   - sits inside a closure that did not bind the var, or
+///   - comes after a KEPT closure that captures it, or
+///   - shares with that closure a loop that does not rebind the var.
+/// A closure is not kept when it is an argument of a stdlib call that has
+/// nowhere to put it ([`stdlib_call_keeps_closure`]) and that holds no write.
+fn index_written_under_closure(body: &IrExpr) -> HashSet<VarId> {
+    /// Where an event sits: its turn in evaluation order, the loops around
+    /// it, and how many closures it is inside of.
+    #[derive(Clone)]
+    struct At {
+        turn: usize,
+        loops: Vec<usize>,
+        closures: usize,
+    }
+    #[derive(Default)]
+    struct Scan {
+        turn: usize,
+        loops: Vec<usize>,
+        closures: usize,
+        /// The next closure visited is the operand of a call that drops it.
+        dropped: bool,
+        bound: HashMap<VarId, At>,
+        kept: Vec<(VarId, At)>,
+        writes: Vec<(VarId, At)>,
+    }
+    impl Scan {
+        fn at(&mut self) -> At {
+            self.turn += 1;
+            At { turn: self.turn, loops: self.loops.clone(), closures: self.closures }
+        }
+        fn in_loop(&mut self, visit: impl FnOnce(&mut Self)) {
+            self.turn += 1;
+            self.loops.push(self.turn);
+            visit(self);
+            self.loops.pop();
+        }
+    }
+    impl almide_ir::visit::IrVisitor for Scan {
+        fn visit_expr(&mut self, e: &IrExpr) {
+            let dropped = std::mem::take(&mut self.dropped);
+            match &e.kind {
+                IrExprKind::Lambda { params, body, .. } => {
+                    if !dropped {
+                        let own: HashSet<VarId> = params.iter().map(|(v, _)| *v).collect();
+                        let at = self.at();
+                        self.kept.extend(almide_ir::free_vars::free_vars(body, &own).into_iter().map(|v| (v, at.clone())));
+                    }
+                    self.closures += 1;
+                    almide_ir::visit::walk_expr(self, e);
+                    self.closures -= 1;
+                }
+                IrExprKind::Call { target: CallTarget::Module { module, func, .. }, args, .. }
+                    if !stdlib_call_keeps_closure(module.as_str(), func.as_str(), args, &e.ty) && !args.iter().any(writes_an_element) =>
+                {
+                    for a in args {
+                        self.dropped = matches!(a.kind, IrExprKind::Lambda { .. });
+                        self.visit_expr(a);
+                    }
+                }
+                IrExprKind::ForIn { iterable, .. } => {
+                    self.visit_expr(iterable);
+                    self.in_loop(|s| almide_ir::visit::walk_expr(s, e));
+                }
+                IrExprKind::While { .. } => self.in_loop(|s| almide_ir::visit::walk_expr(s, e)),
+                _ => almide_ir::visit::walk_expr(self, e),
+            }
+        }
+        fn visit_stmt(&mut self, s: &almide_ir::IrStmt) {
+            // The value and the operands run before the bind or the write.
+            almide_ir::visit::walk_stmt(self, s);
+            match &s.kind {
+                IrStmtKind::Bind { var, .. } => {
+                    let at = self.at();
+                    self.bound.insert(*var, at);
+                }
+                IrStmtKind::IndexAssign { target, .. } => {
+                    let at = self.at();
+                    self.writes.push((*target, at));
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut scan = Scan::default();
+    almide_ir::visit::IrVisitor::visit_expr(&mut scan, body);
+    let outermost = At { turn: 0, loops: Vec::new(), closures: 0 };
+    scan.writes
+        .iter()
+        .filter(|(v, w)| {
+            let bound = scan.bound.get(v).unwrap_or(&outermost);
+            w.closures > bound.closures
+                || scan.kept.iter().filter(|(k, _)| k == v).any(|(_, c)| {
+                    let shared = c.loops.iter().zip(&w.loops).take_while(|(a, b)| a == b).count();
+                    c.closures > bound.closures || w.turn > c.turn || shared > bound.loops.len()
+                })
+        })
+        .map(|(v, _)| *v)
+        .collect()
+}
+
+/// Could a stdlib call hold on to a closure it is handed, in its answer, in an
+/// argument it writes, or through another closure that takes one? A declared
+/// type or a type variable counts as room for it.
+fn stdlib_call_keeps_closure(module: &str, func: &str, args: &[IrExpr], answer: &Ty) -> bool {
+    fn room(ty: &Ty) -> bool {
+        use almide_lang::types::constructor::TypeConstructorId;
+        matches!(ty, Ty::Fn { .. } | Ty::Named(..) | Ty::TypeVar(_) | Ty::Unknown | Ty::Applied(TypeConstructorId::UserDefined(_), _))
+            || ty.children().into_iter().any(room)
+    }
+    let written = almide_ir::mut_args::stdlib_mut_positions(module, func).unwrap_or_default();
+    room(answer)
+        || written.iter().any(|&k| args.get(k).is_none_or(|a| room(&a.ty)))
+        || args.iter().any(|a| matches!(&a.ty, Ty::Fn { params, .. } if params.iter().any(room)))
+}
+
+/// Does `e` hold an element write at any depth?
+fn writes_an_element(e: &IrExpr) -> bool {
+    struct W(bool);
+    impl almide_ir::visit::IrVisitor for W {
+        fn visit_stmt(&mut self, s: &almide_ir::IrStmt) {
+            self.0 |= matches!(s.kind, IrStmtKind::IndexAssign { .. });
+            almide_ir::visit::walk_stmt(self, s);
+        }
+    }
+    let mut w = W(false);
+    almide_ir::visit::IrVisitor::visit_expr(&mut w, e);
+    w.0
 }
 
 /// The cell INNER classes this brick admits, chosen so the cell rides EXISTING drop
