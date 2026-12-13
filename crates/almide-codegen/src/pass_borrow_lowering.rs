@@ -550,17 +550,27 @@ impl Lower<'_> {
         }
         let is_ref = |e: &IrExpr| var_id(e).is_some_and(|id| {
             matches!(param_mode(self.params, id), Some(ParamBorrow::Ref | ParamBorrow::RefSlice))
-                || (self.ref_binders.contains(&id) && !is_copy_scalar(&e.ty))
+                || ((self.ref_binders.contains(&id) || is_ref_mut_param(self.params, id)) && !is_copy_scalar(&e.ty))
         });
         let (l, r) = (is_ref(left), is_ref(right));
+        let deref = |side: &mut IrExpr| {
+            let value = std::mem::replace(side, mk(IrExprKind::Unit, Ty::Unit, None));
+            let (ty, span) = (value.ty.clone(), value.span);
+            *side = mk(IrExprKind::Deref { expr: Box::new(value) }, ty, span);
+        };
         if l == r {
+            let mode = |e: &IrExpr| var_id(e).and_then(|id| param_mode(self.params, id));
+            let (list, slice) = match (mode(left), mode(right)) {
+                (Some(ParamBorrow::RefMut), Some(ParamBorrow::RefSlice)) => (left, right),
+                (Some(ParamBorrow::RefSlice), Some(ParamBorrow::RefMut)) => (right, left),
+                _ => return,
+            };
+            deref(list);
+            deref(list);
+            deref(slice);
             return;
         }
-        let side = if l { left } else { right };
-        let value = std::mem::replace(side.as_mut(), mk(IrExprKind::Unit, Ty::Unit, None));
-        let ty = value.ty.clone();
-        let span = value.span;
-        *side.as_mut() = mk(IrExprKind::Deref { expr: Box::new(value) }, ty, span);
+        deref(if l { left } else { right });
     }
 
     /// The `map_get` template borrows the key itself (`.get(&{key})`), so
