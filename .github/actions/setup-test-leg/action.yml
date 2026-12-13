@@ -83,4 +83,8 @@ runs:
       # it the test silently early-returns as a pass, so `--wasm-opt`'s
       # differential-equivalence claim would never actually be checked here.
       shell: bash
-      run: sudo apt-get update && sudo apt-get install -y binaryen && wasm-opt --version
+      run: |
+        bash scripts/fetch-pinned.sh "https://github.com/WebAssembly/binaryen/releases/download/version_117/binaryen-version_117-x86_64-linux.tar.gz" binaryen.tar.gz
+        sudo tar -xzf binaryen.tar.gz -C /opt
+        sudo ln -sf /opt/binaryen-version_117/bin/wasm-opt /usr/local/bin/wasm-opt
+        wasm-opt --version
