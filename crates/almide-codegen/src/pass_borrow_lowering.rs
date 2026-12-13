@@ -702,6 +702,9 @@ impl Lower<'_> {
             IrExprKind::IterChain { source, consume: true, .. } => vec![source.as_mut()],
             IrExprKind::OptionSome { expr: e } | IrExprKind::ResultOk { expr: e }
             | IrExprKind::ResultErr { expr: e } => vec![e.as_mut()],
+            IrExprKind::UnwrapOr { expr: e, fallback } => vec![e.as_mut(), fallback.as_mut()],
+            IrExprKind::Unwrap { expr: e } | IrExprKind::Try { expr: e } | IrExprKind::ToOption { expr: e } => vec![e.as_mut()],
+            IrExprKind::MapLiteral { entries } => entries.iter_mut().flat_map(|(k, v)| [k, v]).collect(),
             IrExprKind::Record { fields, .. } => fields.iter_mut().map(|(_, f)| f).collect(),
             IrExprKind::List { elements } | IrExprKind::Tuple { elements } => elements.iter_mut().collect(),
             IrExprKind::BinOp { op: BinOp::ConcatStr | BinOp::ConcatList, left, right } => {
