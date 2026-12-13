@@ -117,6 +117,7 @@ impl Checker {
         let saved_uf = std::mem::replace(&mut self.uf, UnionFind::new());
         let saved_type_map = std::mem::take(&mut self.type_map);
         let saved_diag_len = self.diagnostics.len();
+        let saved_literal_patterns = self.deferred_literal_patterns.len();
         let saved_deferred_lens = (
             self.deferred_tuple_indices.len(),
             self.deferred_field_accesses.len(),
@@ -138,7 +139,6 @@ impl Checker {
             self.deferred_protocol_bounds.len(),
             self.deferred_opaque_spreads.len(),
             self.deferred_eq_pair_checks.len(),
-            self.deferred_literal_patterns.len(),
         );
 
         let self_name = self.env.self_module_name.map(|s| s.to_string());
@@ -174,6 +174,7 @@ impl Checker {
         self.env.import_table = saved_import_table;
         self.env.restore_keys(snapshot);
         self.diagnostics.truncate(saved_diag_len);
+        self.deferred_literal_patterns.truncate(saved_literal_patterns);
         self.deferred_tuple_indices.truncate(saved_deferred_lens.0);
         self.deferred_field_accesses.truncate(saved_deferred_lens.1);
         self.deferred_map_key_checks.truncate(saved_deferred_lens.2);
@@ -194,7 +195,6 @@ impl Checker {
         self.deferred_protocol_bounds.truncate(saved_deferred_lens.17);
         self.deferred_opaque_spreads.truncate(saved_deferred_lens.18);
         self.deferred_eq_pair_checks.truncate(saved_deferred_lens.19);
-        self.deferred_literal_patterns.truncate(saved_deferred_lens.20);
         if matches!(scope, toplet_order::TopLetScope::Entry) {
             toplet_order::adopt_top_lets(&mut self.env, toplet_order::unqualify_entry(refreshed));
         }
