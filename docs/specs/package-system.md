@@ -422,7 +422,13 @@ trusts:
 - `path =` dependencies are exempt, since nobody can register a name there
   (a `file://` or plain-path `git` source is refused outright, §6.5);
 - a dependency's own `[trust]` is never read: a package cannot grant trust on
-  the root's behalf.
+  the root's behalf;
+- the owner is the one that serves the content. GitHub keeps answering the git
+  requests of a repository moved to another owner under its old URL, with no
+  redirect, so before the first request to a `github.com` https source the
+  repository's page is asked once; a redirect to another repository refuses
+  the source, naming the new URL (#5319, `tests/moved_repository_test.rs`).
+  An ssh source to github.com is not asked.
 
 ```toml
 [dependencies]
