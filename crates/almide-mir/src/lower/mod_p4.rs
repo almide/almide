@@ -69,6 +69,22 @@ pub(crate) fn loop_reassigned_vars(body: &IrExpr) -> std::collections::HashSet<V
     s.found
 }
 
+pub(crate) fn reassigned_vars(body: &IrExpr) -> std::collections::HashSet<VarId> {
+    use almide_ir::visit::IrVisitor;
+    struct Scan(std::collections::HashSet<VarId>);
+    impl IrVisitor for Scan {
+        fn visit_stmt(&mut self, stmt: &IrStmt) {
+            if let IrStmtKind::Assign { var, .. } = &stmt.kind {
+                self.0.insert(*var);
+            }
+            almide_ir::visit::walk_stmt(self, stmt);
+        }
+    }
+    let mut s = Scan(std::collections::HashSet::new());
+    s.visit_expr(body);
+    s.0
+}
+
 pub(crate) fn body_reassigns_heap(stmts: &[IrStmt]) -> bool {
     use almide_ir::visit::{walk_expr, walk_stmt, IrVisitor};
     struct Scan {

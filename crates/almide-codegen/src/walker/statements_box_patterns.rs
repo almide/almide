@@ -475,7 +475,7 @@ fn render_pattern_literal(ctx: &RenderContext, expr: &IrExpr) -> String {
             format!("\"{}\"", super::helpers::escape_rust_str(value))
         }
         IrExprKind::LitInt { value } => format!("{}", value),
-        IrExprKind::LitFloat { value } => format!("{}", value),
+        IrExprKind::LitFloat { value } if value.is_finite() => format!("{:?}", value),
         IrExprKind::LitBool { value } => format!("{}", value),
         _ => render_expr(ctx, expr),
     }

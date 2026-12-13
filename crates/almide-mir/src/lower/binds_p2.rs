@@ -52,6 +52,7 @@ impl LowerCtx {
     }
 
     pub(crate) fn lower_bind(&mut self, var: VarId, ty: &Ty, value: &IrExpr) -> Result<(), LowerError> {
+        self.lambda_bindings.remove(&var);
         // `let r = e!` (Unwrap — effect-fn error propagation) bound to a let/var was a deferred
         // `Const`/`Alloc{Opaque}` = a SILENT MISCOMPILE (`int.parse(s)!` bound 0, `g()!` empty).
         // The early-return brick HAS now arrived (`Op::Return`, R2): under the probe the ONE

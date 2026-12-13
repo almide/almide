@@ -306,6 +306,7 @@ impl LowerCtx {
         for v in crate::lower::loop_reassigned_vars(body) {
             self.loop_reassigned_vars.insert(v);
         }
+        self.reassigned_vars.extend(crate::lower::reassigned_vars(body));
         // #1400: same shape, same place — computed once over the (possibly
         // tail-duplicated) body. A recompute over a rewritten body can only
         // SHRINK the set (a new non-head read disqualifies), and shrinking it

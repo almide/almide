@@ -350,6 +350,7 @@ pub(crate) struct LowerCtx {
     /// straight-line top level is NOT here (that owned-Dup + scope-end drop is balanced). Computed
     /// once per function in `lower_body_into`.
     loop_reassigned_vars: std::collections::HashSet<VarId>,
+    reassigned_vars: std::collections::HashSet<VarId>,
     /// Named-record layout registry (the VALUE-MODEL field structure): type NAME →
     /// (declared generic param names, declared fields in declaration order). A record
     /// literal / field access typed `Ty::Named(name, args)` resolves its fields here

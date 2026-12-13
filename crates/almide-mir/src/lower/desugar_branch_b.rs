@@ -551,6 +551,28 @@ pub fn desugar_unit_if_heap_reassign(body: &IrExpr, next_var: &mut u32) -> Optio
         s.visit_expr(e);
         s.found
     }
+    fn captured_by_closure(stmts: &[IrStmt], tail: &Option<Box<IrExpr>>, var: VarId) -> bool {
+        use almide_ir::visit::IrVisitor;
+        struct S {
+            var: VarId,
+            found: bool,
+        }
+        impl IrVisitor for S {
+            fn visit_expr(&mut self, e: &IrExpr) {
+                if let IrExprKind::Lambda { params, body, .. } = &e.kind {
+                    let bound = params.iter().map(|(v, _)| *v).collect();
+                    self.found |= almide_ir::free_vars::free_vars(body, &bound).contains(&self.var);
+                }
+                almide_ir::visit::walk_expr(self, e);
+            }
+        }
+        let mut s = S { var, found: false };
+        stmts.iter().for_each(|stmt| s.visit_stmt(stmt));
+        if let Some(tail) = tail {
+            s.visit_expr(tail);
+        }
+        s.found
+    }
     fn heap_assigned_vars(e: &IrExpr, out: &mut std::collections::HashSet<VarId>) {
         use almide_ir::visit::IrVisitor;
         struct S<'a>(&'a mut std::collections::HashSet<VarId>);
@@ -639,6 +661,9 @@ pub fn desugar_unit_if_heap_reassign(body: &IrExpr, next_var: &mut u32) -> Optio
             _ => Option::None,
         })?;
         if !is_heap_ty(&rty) {
+            return None;
+        }
+        if captured_by_closure(stmts, tail, r) {
             return None;
         }
         // The condition is evaluated before the arms — it must not assign r.
