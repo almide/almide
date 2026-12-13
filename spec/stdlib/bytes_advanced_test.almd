@@ -116,3 +116,37 @@ test "assert_eq and assert_ne take Bytes operands" {
   assert_ne(a, bytes.from_list([1, 2]))
   assert_eq(bytes.len(a), 2)
 }
+
+fn dirtied(n: Int) -> Int = {
+  var b = bytes.zeros(n)
+  bytes.fill(b, 0xFF)
+  bytes.get(b, n - 1) ?? 0
+}
+
+fn nonzero_seen(b: Bytes, step: Int) -> Int = {
+  let n = bytes.len(b)
+  var seen = 0
+  for i in 0..<(n / step) {
+    if (bytes.get(b, i * step) ?? 1) != 0 then { seen = seen + 1 }
+  }
+  if n > 0 and (bytes.get(b, n - 1) ?? 1) != 0 then seen + 1 else seen
+}
+
+test "zeros over a block used before reads zero" {
+  for n in [16, 4096, 70000, 3000000] {
+    assert_eq(dirtied(n), 0xFF)
+    let z = bytes.zeros(n)
+    assert_eq(bytes.len(z), n)
+    assert_eq(nonzero_seen(z, 7), 0)
+  }
+}
+
+test "zeros past the memory reached so far reads zero" {
+  var b = bytes.zeros(5000000)
+  assert_eq(nonzero_seen(b, 509), 0)
+  bytes.fill(b, 7)
+  assert_eq(bytes.get(b, 4999999) ?? 0, 7)
+  let c = bytes.zeros(9000000)
+  assert_eq(nonzero_seen(c, 509), 0)
+  assert_eq(bytes.get(b, 0) ?? 0, 7)
+}
