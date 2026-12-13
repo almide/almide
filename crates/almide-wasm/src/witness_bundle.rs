@@ -356,7 +356,7 @@ fn rc_lines(
                         match (at, m) {
                             (Some((_, x, y)), _) => Some(format!("{m}@{x}-{y}")),
                             (None, "(" | "|") => Some(m.to_string()),
-                            (None, m) if m.starts_with('w') => Some(format!("{m}@?")),
+                            (None, m) if m.starts_with(['w', '^']) => Some(format!("{m}@?")),
                             (None, _) => None,
                         }
                     }
@@ -491,7 +491,7 @@ impl Locator {
     }
 
     fn window(&self, serial: u64, from: usize, to: usize) -> Option<(u32, usize, usize)> {
-        let (from, to) = (self.remap(serial, from)?, self.remap(serial, to)?);
+        let (from, to) = (self.remap_start(serial, from)?, self.remap(serial, to)?);
         let &i = self.pos.get(&serial)?;
         let j = self.ships_at[i]?;
         let ends = &self.ends[i];
@@ -541,6 +541,13 @@ impl Locator {
     fn remap(&self, serial: u64, off: usize) -> Option<usize> {
         match self.remaps.get(&serial) {
             Some(m) => m.get(&off).copied(),
+            None => Some(off),
+        }
+    }
+
+    fn remap_start(&self, serial: u64, off: usize) -> Option<usize> {
+        match self.remaps.get(&serial) {
+            Some(m) => (0..=off).rev().find_map(|boundary| m.get(&boundary)).copied(),
             None => Some(off),
         }
     }
