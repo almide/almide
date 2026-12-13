@@ -209,7 +209,7 @@ impl Checker {
         }).collect();
         match tys.len() {
             1 => tys.into_iter().next().unwrap_or(Ty::Unknown),
-            _ => Ty::Tuple(tys.iter().map(|t| resolve_ty(t, &self.uf)).collect()),
+            _ => Ty::Tuple(tys.iter().map(|t| super::types::resolve_ty_keeping_records(t, &self.uf)).collect()),
         }
     }
 
@@ -221,7 +221,7 @@ impl Checker {
             if !matches!(e.kind, ExprKind::Unwrap { .. }) {
                 self.deferred_implicit_prop_checks.push((ty.clone(), e.span, "of this fan field", true, false));
             }
-            field_tys.push((*name, resolve_ty(&ty, &self.uf)));
+            field_tys.push((*name, super::types::resolve_ty_keeping_records(&ty, &self.uf)));
         }
         let id = self.uf.fresh_record_literal(Ty::Record { fields: field_tys });
         Ty::TypeVar(sym(&format!("?{}", id)))

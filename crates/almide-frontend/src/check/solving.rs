@@ -342,7 +342,7 @@ impl Checker {
             return ty.clone();
         }
         let shape = self.env.resolve_named(ty);
-        if super::types::is_structural_record(&shape) && !self.opaque_against_record(ty, &shape) { shape } else { ty.clone() }
+        if super::types::is_structural_record(&shape) { shape } else { ty.clone() }
     }
 
     pub(crate) fn join_record_literals(&mut self, a: &Ty, b: &Ty) {
@@ -463,8 +463,17 @@ impl Checker {
                 return es.into_iter().zip(as_).find_map(|(e, a)| self.anonymous_record_hint(e, a));
             }
         };
-        if !declared_beside_anonymous(&self.env.resolve_named(named), shape) {
+        let declared = self.env.resolve_named(named);
+        if !declared_beside_anonymous(&declared, shape) {
             return None;
+        }
+        if let (Ty::Record { fields: df }, Ty::Record { fields: sf }) = (&declared, shape)
+            && let Some(inner) = df.iter().find_map(|(n, d)| {
+                let (_, s) = sf.iter().find(|(m, _)| m == n)?;
+                if declared_expected { self.anonymous_record_hint(d, s) } else { self.anonymous_record_hint(s, d) }
+            })
+        {
+            return Some(inner);
         }
         let (name, written) = (named.display(), shape.display());
         let open = written.strip_suffix(" }").map_or_else(|| written.clone(), |head| format!("{head}, .. }}"));

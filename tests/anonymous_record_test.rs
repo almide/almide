@@ -81,6 +81,20 @@ const ACCEPTED: &[(&str, &str)] = &[
     ("user({ id: a.id })", "9"),
 ];
 
+#[test]
+fn a_top_level_let_has_the_type_it_is_written_with() {
+    let source = |annotation: &str| format!(
+        "type Item = {{ id: Int }}\ntype User = {{ id: Int }}\nlet first{annotation} = {{ id: 7 }}\n\
+         fn user(r: User) -> Int = r.id\nfn main() -> Unit = println(\"${{user(first)}}\")\n"
+    );
+    let (ok, out, err) = almide(&["check"], &source(""));
+    assert!(!ok && format!("{out}{err}").contains("annotate it `User`"), "{out}{err}");
+    for target in ["rust", "wasm"] {
+        let (ok, out, err) = almide(&["run", "--target", target], &source(": User"));
+        assert!(ok && out == "7\n", "{target}: {out}{err}");
+    }
+}
+
 fn program(rows: &[&str]) -> String {
     let mut out = TYPES.to_string();
     for (i, row) in rows.iter().enumerate() {
