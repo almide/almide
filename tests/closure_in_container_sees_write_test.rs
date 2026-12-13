@@ -62,7 +62,8 @@ fn add_byte(mut b: Bytes) -> Unit = bytes.push(b, 2)
 
 fn sum(fs: List[() -> Int]) -> Int = {
   var t = 0
-  for f in fs {
+  let held = fs // iterating `fs` itself trips the ownership certifier (#5317)
+  for f in held {
     t = t + f()
   }
   t
@@ -200,7 +201,8 @@ fn an_element_write_in_a_loop_or_a_closure() {
     prints(
         r#"fn sum(fs: List[() -> Int]) -> Int = {
   var t = 0
-  for f in fs {
+  let held = fs // iterating `fs` itself trips the ownership certifier (#5317)
+  for f in held {
     t = t + f()
   }
   t
