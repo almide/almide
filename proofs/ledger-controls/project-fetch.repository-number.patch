@@ -1,0 +1,15 @@
+# Negative control of project-fetch.repository-number (ADR-0048; applied by the probe branch, kept applicable by tests/ledger_test.rs): a GitHub repository created again under a locked URL is taken, its new number written over the recorded one.
+# control_test: tests/repository_number_test.rs::a_repository_created_again_under_the_locked_url_is_refused_on_update
+diff --git a/src/project_fetch.rs b/src/project_fetch.rs
+index 648b40a75b..2ab2244c71 100644
+--- a/src/project_fetch.rs
++++ b/src/project_fetch.rs
+@@ -916,7 +916,7 @@ fn confirm_repository(name: &str, src: &GitSource, recorded: Option<(u64, String
+     match answer {
+         None => Ok(None),
+         Some(fetch::GithubRepository::Here { id }) => match recorded {
+-            Some((was, by)) if was != id => Err(format!(
++            Some((was, by)) if was != id && was == 0 => Err(format!(
+                 "error: dependency `{name}`: a different repository answers at {src}: {by} records GitHub repository {was}, and GitHub now answers with repository {id}\n  \
+                  note: a repository keeps its number when it is renamed or moved, so the one recorded was deleted and another was created under this name, or its owner's name was taken by someone else; nothing was written\n  \
+                  hint: if the new repository is the one you mean, delete the `{name}` entry from almide.lock and run the command again, which records the new number"

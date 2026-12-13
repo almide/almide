@@ -33,12 +33,12 @@ A lock entry whose `git` is an `https://github.com/<owner>/<repo>` source on the
 
 ### D2. The compiler asks GitHub when it writes an entry from the network
 
-When the compiler fetches a `github.com` source from the network to write a lock entry or change one (`almide add`, a first fetch, `almide update`, a re-lock after the manifest changed), it asks `GET https://api.github.com/repos/<owner>/<repo>` once per source in the run, before the fetch:
+When the compiler writes a lock entry for a `github.com` source that is new, changed, or has no number yet (`almide add`, a first fetch, `almide update`, a re-lock after the manifest changed, the first write of a lock from an earlier compiler), it asks `GET https://api.github.com/repos/<owner>/<repo>` once per source in the run. The question is asked after the tree is fetched into the cache and before the lock is written or anything is built; a refusal leaves the lock as it was:
 
 - **200**, the repository is there under that name. Its id is written to the entry. If the entry, or the lock of a package that requires this one (ADR-0045), already records a different number, the fetch is refused: the repository at this URL is not the one the lock recorded. It was deleted and created again, or the owner's name was taken by someone else.
 - **301**, the repository moved. The fetch is refused, naming the new place, as #5322 does.
 - **404**, there is no public repository by that name. The fetch is refused as not found. The fetcher reads public repositories only, so this costs nothing that worked.
-- **Anything else** (a rate limit, a network failure), the fetch is refused with "could not confirm which repository answers at `<url>`" and the status. Writing an entry whose repository is not known would record it as if it had been checked.
+- **Anything else** (a rate limit, a refused token, a network failure), the fetch is refused with "could not confirm which repository answers at `<url>`" and the status. Writing an entry whose repository is not known would record it as if it had been checked.
 
 A build that uses a lock it does not change and a tree already in the cache does not ask. `--locked` does not count a missing `repo` as a change.
 
@@ -80,6 +80,8 @@ Every package in the name table writes `repository` with its URL and publishes a
 
 Patches in `proofs/ledger-controls/` that turn each check off, each named with the test that fails under it:
 
-- D2: the recorded number is not compared.
-- D2: a 301 from the API is taken as 200.
-- D4: a mismatched `repository` passes.
+- `project-fetch.repository-number`: the recorded number is not compared.
+- `project-fetch.unanswered-repository`: a question GitHub does not answer is taken as a repository with no number.
+- `project-fetch.package-repository`: a mismatched `repository` passes.
+
+A move is refused by both D2 and #5322, so turning one of them off leaves the move refused; #5322's control (`fetch.moved-repository`) stays as it is.
