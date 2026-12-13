@@ -341,7 +341,12 @@ impl Lower<'_> {
             let value = std::mem::replace(inner.as_mut(), mk(IrExprKind::Unit, Ty::Unit, None));
             let ty = value.ty.clone();
             let span = value.span;
-            *inner.as_mut() = mk(IrExprKind::Deref { expr: Box::new(value) }, ty, span);
+            let through_ref = var_id(&value).is_some_and(|id| self.binds_fn_handle_by_ref(id));
+            let mut callable = mk(IrExprKind::Deref { expr: Box::new(value) }, ty.clone(), span);
+            if through_ref {
+                callable = mk(IrExprKind::Deref { expr: Box::new(callable) }, ty, span);
+            }
+            *inner.as_mut() = callable;
             return;
         }
         // `&c` of a loop binder bound `&String` off `xs.iter()` (#1673) is
@@ -687,6 +692,12 @@ impl Lower<'_> {
             }
             _ => {}
         }
+    }
+
+    fn binds_fn_handle_by_ref(&self, id: VarId) -> bool {
+        is_ref_mut_param(self.params, id)
+            || self.ref_binders.contains(&id)
+            || (self.ann.borrowed_loop_vars.contains(&id) && param_mode(self.params, id).is_none())
     }
 
     /// A var the walker renders as a reference or as a place nothing may be
