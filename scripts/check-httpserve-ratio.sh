@@ -28,24 +28,35 @@ CEILING="${HTTPSERVE_CEILING:-1.25}"
 RUNS="${HTTPSERVE_RUNS:-7}"
 keep=$(mktemp -t httpserve-keep.XXXXXX.json)
 close=$(mktemp -t httpserve-close.XXXXXX.json)
-trap 'rm -f "$keep" "$close"' EXIT
+trap 'rm -f "$keep" "$close" "$close".*' EXIT
 
 B=research/benchmark/perf/httpserve/bench.py
 # --requests bounds a round: a runner's small connection tables must not
 # start refusing connections (bench.py's docstring). A closed connection stays
-# in the kernel's tables for a minute or two, so every closed round of the run
-# is in them at once: 2000 requests (perf-ratio's rounds, #5219) over 7 rounds,
-# 3 counts and 2 servers are 84,000 connections. At 20000 they were 840,000,
-# and the CI runner refused hyper's too.
+# in the kernel's table of tracked connections for two minutes, and a full
+# table drops new ones for both servers, so each closed count waits until the
+# table has room for its rounds, which open about 5000 connections each.
+room() {
+  local now=/proc/sys/net/netfilter/nf_conntrack_count most=/proc/sys/net/netfilter/nf_conntrack_max waited=0
+  [ -r "$now" ] && [ -r "$most" ] || return 0
+  while [ "$(cat "$now")" -gt $(($(cat "$most") / 4)) ] && [ "$waited" -lt 180 ]; do
+    sleep 5
+    waited=$((waited + 5))
+  done
+  echo "connections tracked: $(cat "$now") of $(cat "$most") after waiting ${waited} s"
+}
 python3 "$B" --runs "$RUNS" --seconds 1 --conns 1,8,32 --modes keep --requests 200000 --out "$keep"
-python3 "$B" --runs "$RUNS" --seconds 1 --conns 1,8,32 --modes close --requests 2000 --out "$close"
+for conns in 1 8 32; do
+  room
+  python3 "$B" --runs "$RUNS" --seconds 1 --conns "$conns" --modes close --requests 2000 --out "$close.$conns"
+done
 
 python3 - "$keep" "$close" "$FLOOR" "$CLOSE_FLOOR" "$CEILING" <<'PY'
 import json, sys
 keep, close, floor, close_floor, ceiling = sys.argv[1], sys.argv[2], *map(float, sys.argv[3:6])
 bad = []
-for path, mode, least in ((keep, "keep", floor), (close, "close", close_floor)):
-    rows = json.load(open(path))["results"]
+for paths, mode, least in (([keep], "keep", floor), ([f"{close}.{c}" for c in (1, 8, 32)], "close", close_floor)):
+    rows = [r for path in paths for r in json.load(open(path))["results"]]
     by = {(r["conns"], r["server"]): r for r in rows}
     for conns in sorted({r["conns"] for r in rows}):
         a, h = by[(conns, "almide")], by[(conns, "hyper")]
