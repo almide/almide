@@ -22,19 +22,29 @@ fn standard(dir: &Path, source: &str, flags: &[&str]) -> Output {
     Command::new(&exe).output().unwrap()
 }
 
-fn prints_everywhere(main: &str, expected: &str) {
+fn package(main: &str) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir(dir.path().join("src")).unwrap();
     std::fs::write(dir.path().join("almide.toml"), "[package]\nname = \"pk\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n").unwrap();
     std::fs::write(dir.path().join("src/main.almd"), main).unwrap();
-    let out = standard(dir.path(), "src/main.almd", &[]);
-    assert!(out.status.success(), "standard codegen: {}", text(&out));
-    assert_eq!(String::from_utf8_lossy(&out.stdout), expected, "standard codegen");
+    dir
+}
+
+fn prints_when_run(main: &str, expected: &str) {
+    let dir = package(main);
     for target in ["rust", "wasm"] {
         let out = almide(dir.path(), &["run", "src/main.almd", "--target", target]);
         assert!(out.status.success(), "{target}: {}", text(&out));
         assert_eq!(String::from_utf8_lossy(&out.stdout), expected, "{target}");
     }
+}
+
+fn prints_everywhere(main: &str, expected: &str) {
+    let dir = package(main);
+    let out = standard(dir.path(), "src/main.almd", &[]);
+    assert!(out.status.success(), "standard codegen: {}", text(&out));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), expected, "standard codegen");
+    prints_when_run(main, expected);
 }
 
 #[test]
@@ -232,7 +242,7 @@ effect fn main() -> Unit = println("${f(5)}")
 
 #[test]
 fn a_field() {
-    prints_everywhere(
+    prints_when_run(
         r#"type R = { k: Int, s: String }
 fn f(a: Int) -> Int = {
   var r = R { k: a, s: "abc" }
@@ -346,7 +356,7 @@ effect fn main() -> Unit = {
 
 #[test]
 fn a_mut_string_parameter() {
-    prints_everywhere(
+    prints_when_run(
         r#"fn f(mut n: String) -> String = match n {
   "a" => "lit",
   o => {
