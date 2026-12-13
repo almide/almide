@@ -1143,6 +1143,20 @@ mod tests {
     }
 
     #[test]
+    fn every_attribute_of_a_native_fn_is_in_its_hashed_declaration() {
+        let text = |src: &str| {
+            let program = crate::parser::Parser::new(crate::lexer::Lexer::tokenize(src)).parse().expect("parses");
+            declaration_text(&program, &program.decls[0])
+        };
+        let plain = text("@extern(rs, \"crate::host\", \"f\")\n@category(\"FS.read\")\nfn f(p: String) -> Int\n");
+        let ordered = text("@extern(rs, \"crate::host\", \"f\")\n@ordered\n@category(\"FS.read\")\nfn f(p: String) -> Int\n");
+        assert_ne!(plain, ordered);
+        assert!(ordered.contains("@ordered"), "{ordered}");
+        let reordered = text("@extern(rs, \"crate::host\", \"f\")\n@category(\"FS.read\")\n@ordered\nfn f(p: String) -> Int\n");
+        assert_eq!(ordered, reordered, "the attributes are hashed sorted by name");
+    }
+
+    #[test]
     fn the_lock_digest_is_over_the_crates_in_any_order() {
         let e = |n: &str| LockEntry { name: n.into(), version: "1.0.0".into(), source: String::new(), checksum: String::new() };
         assert_eq!(lock_digest(&[e("a"), e("b")]), lock_digest(&[e("b"), e("a")]));
