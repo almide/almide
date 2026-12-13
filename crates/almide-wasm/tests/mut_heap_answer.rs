@@ -266,12 +266,13 @@ fn main() -> Unit = {
   println("${bytes.to_list(m)} ${bytes.to_list(q)}")
   var z = bytes.zeros(2)
   let kz = z
-  both(z, z, 7)
-  swap(z, z)
-  println("${bytes.to_list(z)} ${bytes.to_list(kz)}")
+  var w = z
+  both(z, w, 7)
+  swap(z, w)
+  println("${bytes.to_list(z)} ${bytes.to_list(w)} ${bytes.to_list(kz)}")
 }
 "#,
-        "[3, 4, 5] [1, 2]\n3 [3, 21, 5] [1, 32]\n[200, 21, 5] [3, 21, 5]\n[0, 8] [0, 0]\n",
+        "[3, 4, 5] [1, 2]\n3 [3, 21, 5] [1, 32]\n[200, 21, 5] [3, 21, 5]\n[0, 8] [7, 0] [0, 0]\n",
         0,
         2,
     );
