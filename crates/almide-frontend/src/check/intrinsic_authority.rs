@@ -21,6 +21,49 @@ fn under_granted_dir(path: &std::path::Path) -> bool {
 use crate::ast::{Attribute, Decl, ExternAttr, Span};
 use almide_base::intern::Sym;
 
+const RUNTIME_ATTRS: &[&str] =
+    &["intrinsic", "wasm_intrinsic", "prim_op", "sized_by", "caller_package", "instance_factory", "spread_record", "targets"];
+
+pub const STDLIB_ONLY_ATTRS: &[&str] = &[
+    "place_judge",
+    "placed_by",
+    "fs_path",
+    "fs_glob",
+    "fs_temp",
+    "fs_root",
+    "fs_shm_dir",
+    "fs_reads",
+    "fs_rooted",
+    "env_name",
+    "net_host",
+    "net_url",
+    "spawns_process",
+    "signals_process",
+    "ordered",
+    "memory_unsafe",
+    "category",
+    "halts",
+    "header_write",
+    "literal_media",
+    "media_table",
+    "script_capable",
+    "store_name",
+    "key_read",
+    "key_overwrite",
+    "instance_closed",
+    "value_op",
+    "writes_within",
+    "reads_only",
+    "specializes",
+    "scalar_text",
+    "implements",
+    "reuse",
+    "appends",
+    "consume",
+    "borrow_ref",
+    "rewrite",
+];
+
 enum RuntimeReach<'a> {
     Attr(&'a Attribute),
     HostImport(&'a ExternAttr),
@@ -30,7 +73,7 @@ impl<'a> RuntimeReach<'a> {
     fn of(attrs: &'a [Attribute], extern_attrs: &'a [ExternAttr]) -> Option<Self> {
         let attr = attrs
             .iter()
-            .find(|a| matches!(a.name.as_str(), "intrinsic" | "wasm_intrinsic" | "prim_op" | "sized_by" | "caller_package" | "instance_factory" | "spread_record" | "targets"));
+            .find(|a| RUNTIME_ATTRS.contains(&a.name.as_str()) || STDLIB_ONLY_ATTRS.contains(&a.name.as_str()));
         let host_import = extern_attrs
             .iter()
             .find(|a| a.target.as_str() == "wasm" && almide_lang::types::extern_abi::is_host_import_module(a.module.as_str()));
@@ -58,7 +101,13 @@ impl<'a> RuntimeReach<'a> {
                     .to_string();
             }
         };
-        if attr.name.as_str() == "caller_package" {
+        if STDLIB_ONLY_ATTRS.contains(&attr.name.as_str()) {
+            format!(
+                "`@{}` is read only from the standard library's own declarations: written here it would do \
+                 nothing, and nothing it declares would be checked or applied. Remove it",
+                attr.name
+            )
+        } else if attr.name.as_str() == "caller_package" {
             "`@caller_package` is how the stdlib has the compiler write the calling package into a call \
              (`kv.store`, ADR-0040); a declaration of your own would let a package read who calls it. Remove \
              it, and take what the fn needs as a parameter"
