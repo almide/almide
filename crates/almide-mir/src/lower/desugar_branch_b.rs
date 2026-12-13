@@ -328,7 +328,7 @@ fn recurse_lambda_branches_hof_args(src: &IrExpr) -> Option<IrExpr> {
     }
 }
 
-pub fn desugar_let_bound_heap_branch(body: &IrExpr) -> Option<IrExpr> {
+pub(crate) fn desugar_let_bound_heap_branch(body: &IrExpr) -> Option<IrExpr> {
     let IrExprKind::Block { stmts, expr: tail } = &body.kind else {
         return None;
     };

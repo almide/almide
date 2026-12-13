@@ -340,14 +340,7 @@ fn is_first_ok_chain(e: &IrExpr) -> bool {
     }
 }
 
-/// Rewrite a `fan { e1; e2; … }` BLOCK whose expressions are all NON-Result into the
-/// plain tuple `(e1, e2, …)` — v0's wasm emission for the fan block IS the sequential
-/// fallback (expressions_g2 "Fan block — no parallelism in WASM"): each expr evaluated
-/// in list order, results stored into a fresh tuple. A Tuple literal evaluates its
-/// elements in exactly that order, so the rewrite is byte-identical on the wasm
-/// target (contract C-004's determinism family). A Result-typed arm takes the
-/// sequential settle (`fan_settle_block`). Count-invariant: every expr appears once.
-pub fn desugar_fan_block(body: &IrExpr) -> Option<IrExpr> {
+pub(crate) fn desugar_fan_block(body: &IrExpr) -> Option<IrExpr> {
     use almide_ir::visit_mut::{walk_expr_mut, IrMutVisitor};
     struct V {
         changed: bool,

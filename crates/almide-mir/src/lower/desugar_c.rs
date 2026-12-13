@@ -7,7 +7,7 @@
 /// DECLINES a lambda whose own body propagates with `!` (`lambda_call_inlines`,
 /// #3465): inlined, that `!` would exit the ENCLOSING fn instead of the lambda, so
 /// the application stays a Computed call and walls honestly.
-pub fn desugar_beta_reduce(body: &IrExpr) -> Option<IrExpr> {
+pub(crate) fn desugar_beta_reduce(body: &IrExpr) -> Option<IrExpr> {
     fn rewrite(e: IrExpr, changed: &mut bool) -> IrExpr {
         let e = e.map_children(&mut |c| rewrite(c, changed));
         if let IrExprKind::Call { target: CallTarget::Computed { callee }, args, .. } = &e.kind {
@@ -49,7 +49,7 @@ pub fn desugar_beta_reduce(body: &IrExpr) -> Option<IrExpr> {
 /// subject dropped after the arms). Without this the UnwrapOr path treats the tuple payload
 /// as a SCALAR (an i32 handle in an i64 slot — invalid wasm the engine rejects). Bottom-up;
 /// `None` = no change.
-pub fn desugar_tuple_unwrap_or(body: &IrExpr) -> Option<IrExpr> {
+pub(crate) fn desugar_tuple_unwrap_or(body: &IrExpr) -> Option<IrExpr> {
     use almide_lang::types::constructor::TypeConstructorId;
     fn is_scalar_tuple(ty: &Ty) -> bool {
         matches!(ty, Ty::Tuple(ts) if !ts.is_empty() && ts.iter().all(|t| !is_heap_ty(t)))
@@ -136,7 +136,7 @@ fn carrier_patterns(
     }
 }
 
-pub fn desugar_unwrap_or_unwrap_fallback(body: &IrExpr) -> Option<IrExpr> {
+pub(crate) fn desugar_unwrap_or_unwrap_fallback(body: &IrExpr) -> Option<IrExpr> {
     use almide_lang::types::constructor::TypeConstructorId;
     fn rewrite(e: IrExpr, changed: &mut bool, next: &mut u32) -> IrExpr {
         let e = e.map_children(&mut |c| rewrite(c, changed, next));

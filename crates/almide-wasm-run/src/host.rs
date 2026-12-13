@@ -420,18 +420,7 @@ pub fn run_wasm_real_stdin_args(bytes: &[u8], args: &[String]) -> anyhow::Result
     run_wasm_src(bytes, StdinSource::RealOnce, None, args, None, true)
 }
 
-/// The embedded host's wasm call-stack budget (#3435), set as wasmtime's
-/// `Config::max_wasm_stack` on the one engine every run (and every fan
-/// instance of that run) uses. wasmtime's default is 512 KiB, which made a
-/// plain non-tail recursion (a tree walk, a type checker's `infer`) trap
-/// with `call stack exhausted` 5–8x shallower than the native binary, whose
-/// main thread has an 8 MiB stack. 8 MiB matches native's budget; measured
-/// on 2026-10-06, the embedded lane then reaches at least native's depth on
-/// a non-tail tree walk and on a recursion with heap locals per frame (a
-/// wasm frame is smaller than its native twin). Exhaustion stays the
-/// resource limit C-196 names; this only sets where it is. Stock runtimes
-/// (`wasmtime run`, browsers) keep their own limits.
-pub const EMBEDDED_WASM_STACK: usize = 8 * 1024 * 1024;
+pub(crate) const EMBEDDED_WASM_STACK: usize = 8 * 1024 * 1024;
 
 pub(crate) const EMBEDDED_HOST_THREAD_STACK: usize = EMBEDDED_WASM_STACK + 56 * 1024 * 1024;
 

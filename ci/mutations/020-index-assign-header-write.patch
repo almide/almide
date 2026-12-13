@@ -1,13 +1,13 @@
 diff --git a/crates/almide-wasm/src/stmts_index.rs b/crates/almide-wasm/src/stmts_index.rs
-index 11c62b3c7..a34e4cd11 100644
+index 9c3458c..e8fad1d 100644
 --- a/crates/almide-wasm/src/stmts_index.rs
 +++ b/crates/almide-wasm/src/stmts_index.rs
-@@ -196,7 +196,7 @@ impl Emitter<'_> {
+@@ -146,7 +146,7 @@ impl Emitter<'_> {
                          Ok(())
                      })?;
                  }
 -                let off = self.emit_elem_addr(list, hb, hi, index, stride)?;
-+                let off = self.emit_elem_addr(list, hb, hi, index, stride)?.saturating_sub(u64::from(almide_layout::PAYLOAD)); // [MUTANT: header write]
++                let off = self.emit_elem_addr(list, hb, hi, index, stride)?.saturating_sub(u64::from(almide_layout::PAYLOAD));
                  self.f.instructions().local_get(hv);
                  self.store_slot_off(el, off);
                  crate::witness::bounds::access(site, true, self.f);

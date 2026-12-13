@@ -6,7 +6,7 @@ use almide_ir::visit_mut::{walk_expr_mut, IrMutVisitor};
 use super::pass::{NanoPass, PassResult, Target};
 
 #[derive(Debug)]
-pub struct ThreadShareMarksPass;
+pub(crate) struct ThreadShareMarksPass;
 
 impl NanoPass for ThreadShareMarksPass {
     fn name(&self) -> &str { "ThreadShareMarks" }

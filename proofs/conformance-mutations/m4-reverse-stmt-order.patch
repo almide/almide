@@ -1,8 +1,8 @@
 diff --git a/crates/almide-mir/src/lower/mod_p3.rs b/crates/almide-mir/src/lower/mod_p3.rs
-index 88480265c..9414bb69e 100644
+index e1633f7..492c302 100644
 --- a/crates/almide-mir/src/lower/mod_p3.rs
 +++ b/crates/almide-mir/src/lower/mod_p3.rs
-@@ -323,7 +323,7 @@ impl LowerCtx {
+@@ -181,7 +181,7 @@ impl LowerCtx {
              IrExprKind::Block { stmts, expr } => (stmts, expr.as_deref()),
              _ => (&[], Some(body)),
          };
@@ -10,4 +10,4 @@ index 88480265c..9414bb69e 100644
 +        for stmt in stmts.iter().rev() {
              self.lower_stmt(stmt)?;
          }
-         // The tail expression is the function's return value. A HEAP tail is MOVED
+         let ret = self.lower_tail(tail)?;

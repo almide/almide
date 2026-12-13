@@ -3,7 +3,8 @@
 diff --git a/src/project_fetch.rs b/src/project_fetch.rs
 --- a/src/project_fetch.rs
 +++ b/src/project_fetch.rs
-@@ -1085,4 +1085,4 @@
+@@ -921,7 +921,7 @@
+             }
              Ok((dep_project.package.name, src_dir, dep_project.dependencies))
          }
 -        Err(e) => Err(format!("error: the manifest of dependency `{fallback_name}`{} is refused:\n{e}", chain_text(chain))),

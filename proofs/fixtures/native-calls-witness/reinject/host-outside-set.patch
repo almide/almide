@@ -1,26 +1,24 @@
 diff --git a/crates/almide-mir/src/host_ops.rs b/crates/almide-mir/src/host_ops.rs
-index 8d0a3cd1ca..8395665405 100644
+index 23734a4..c503370 100644
 --- a/crates/almide-mir/src/host_ops.rs
 +++ b/crates/almide-mir/src/host_ops.rs
-@@ -443,7 +443,8 @@ pub fn native_fs_host_id(symbol: &str) -> Option<usize> {
+@@ -375,7 +375,7 @@ pub fn native_fs_host_id(symbol: &str) -> Option<usize> {
  pub fn native_host_id(symbol: &str) -> Option<usize> {
      let mut base = 0;
      for calls in NATIVE_HOST_CLASSES.iter().map(|(_, c)| *c).chain([native_row_host_calls()]) {
 -        if let Some(i) = calls.iter().position(|s| *s == symbol) {
-+        // RE-INJECTED (#4006 class E drill): a served fs function the named set does not name.
 +        if let Some(i) = calls.iter().position(|s| *s == symbol && symbol != "almide_rt_fs_write") {
              return Some(base + i);
          }
          base += calls.len();
 diff --git a/crates/almide-mir/src/native_floor_resolve.rs b/crates/almide-mir/src/native_floor_resolve.rs
-index 7ef620ca54..f6475ee044 100644
+index 357a2f0..b39343d 100644
 --- a/crates/almide-mir/src/native_floor_resolve.rs
 +++ b/crates/almide-mir/src/native_floor_resolve.rs
-@@ -126,6 +126,10 @@ fn is_native_host_body(module: &str, symbol: &str) -> bool {
- /// neither a call named for that module's class nor its generated Send-free
- /// twin. Witnesses name the operation.
+@@ -120,6 +120,9 @@ fn is_native_host_body(module: &str, symbol: &str) -> bool {
+ }
+ 
  fn host_gate(symbol: &str, items: &[&'static str]) -> Result<(), String> {
-+    // RE-INJECTED (#4006 class E drill): the render's refusal is bypassed.
 +    if !symbol.is_empty() {
 +        return Ok(());
 +    }

@@ -3,7 +3,7 @@
 diff --git a/src/project.rs b/src/project.rs
 --- a/src/project.rs
 +++ b/src/project.rs
-@@ -891,7 +891,7 @@
+@@ -953,7 +953,7 @@ pub fn allowed_effects(allow: &[String]) -> Result<std::collections::HashSet<alm
      use almide_ir::effect::Effect;
      let mut out = std::collections::HashSet::new();
      for name in allow {

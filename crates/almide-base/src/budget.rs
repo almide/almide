@@ -28,8 +28,7 @@ pub enum BudgetId {
     ExhaustivenessSteps = 6,
 }
 
-/// Every budget, in [`BudgetId`] order.
-pub const BUDGETS: &[Budget] = &[
+pub(crate) const BUDGETS: &[Budget] = &[
     Budget {
         name: "nesting",
         default: 500,

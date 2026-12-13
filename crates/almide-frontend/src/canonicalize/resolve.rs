@@ -150,15 +150,7 @@ pub fn register_scoped_bare_type_keys(env: &mut crate::types::TypeEnv, scope: Op
     }
 }
 
-/// Mirror a dependency module's nominal type keys under every import-ALIAS
-/// spelling the current file can write for it (#1955): `import dep.shape as
-/// sh` (and the implicit last-segment alias `shape`) gets `sh.Box` /
-/// `shape.Box` → `Ty::Named("dep.shape.Box")` indirections, so every
-/// type-expression resolver — registration, checker, lowering — finds the
-/// declaration through `canonical_user_type_sym_qualified` without carrying
-/// the import table. Only the module's OWN types (no submodule segment);
-/// a real key under the alias spelling is never overwritten.
-pub fn register_alias_type_keys(env: &mut crate::types::TypeEnv) {
+pub(crate) fn register_alias_type_keys(env: &mut crate::types::TypeEnv) {
     let mut adds: Vec<(Sym, Ty)> = Vec::new();
     for (alias, canonical) in &env.import_table.aliases {
         if alias == canonical {
@@ -375,12 +367,7 @@ fn canonical_user_type_sym_bare(name: &str, types: &HashMap<Sym, Ty>, cur_mod: O
     None
 }
 
-/// Like `resolve_type_expr`, but aware of the module currently being resolved
-/// (`cur_mod`), so a USER module's reference to one of its own types is pinned to
-/// the qualified canonical name `mod.Type` instead of the bare name. This is what
-/// keeps two packages' same-name types distinct end-to-end (#433). Stdlib modules
-/// are exempt — their types stay bare to match the bare-named Rust runtime.
-pub fn resolve_type_expr_in(te: &ast::TypeExpr, known_types: Option<&HashMap<Sym, Ty>>, cur_mod: Option<&str>) -> Ty {
+pub(crate) fn resolve_type_expr_in(te: &ast::TypeExpr, known_types: Option<&HashMap<Sym, Ty>>, cur_mod: Option<&str>) -> Ty {
     match te {
         ast::TypeExpr::Simple { name } => match builtin_type_head(name.as_str(), TypeSpelling::Bare) {
             Some(_) if declares_builtin_named_type(known_types, cur_mod, name.as_str()) => {

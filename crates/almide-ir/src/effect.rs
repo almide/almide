@@ -164,17 +164,7 @@ pub enum ModuleEffects {
     EffectFns(&'static [Effect]),
 }
 
-/// THE classification of every stdlib module, by what its functions do to the
-/// host (#3246): the `effects` of its `// @module(...)` line in
-/// `stdlib/<module>.almd` (#5148), plus the `fan` language module. The gate in
-/// this file's tests refuses a declaration naming no leaf, a `pure` module
-/// that declares an unexplained `effect fn`, and an `@intrinsic` symbol whose
-/// classification disagrees with the function that declares it.
-///
-/// A row is the module's default; a function whose operation differs says so
-/// with `@category(…)` in its own declaration (`fs.write_text` is `FS.write`,
-/// `process.pid` `Env.read`), never in a list here (#4155).
-pub fn stdlib_module_effects() -> &'static [(&'static str, ModuleEffects)] {
+pub(crate) fn stdlib_module_effects() -> &'static [(&'static str, ModuleEffects)] {
     static ROWS: std::sync::OnceLock<Vec<(&'static str, ModuleEffects)>> = std::sync::OnceLock::new();
     ROWS.get_or_init(|| {
         let mut rows: Vec<_> = almide_lang::stdlib_info::MODULE_EFFECTS.iter().map(|(m, text)| (*m, declared_module_effects(m, text))).collect();

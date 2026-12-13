@@ -3,7 +3,7 @@
 diff --git a/src/media_grant.rs b/src/media_grant.rs
 --- a/src/media_grant.rs
 +++ b/src/media_grant.rs
-@@ -137,7 +137,7 @@
+@@ -134,7 +134,7 @@ pub fn refusal(proj: &Project, deps: &[DepMedia]) -> Option<String> {
      let mut missing: Vec<(String, String)> = Vec::new();
      for d in deps {
          let how = if d.direct { "" } else { " (required by another dependency)" };

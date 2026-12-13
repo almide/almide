@@ -1,10 +1,4 @@
-/// Almide diagnostic: every error includes an actionable fix hint.
-
-/// Levenshtein edit distance between two strings (case-insensitive).
-/// Public for cross-crate uses that need the raw distance rather than
-/// the threshold-bounded `suggest(...)` helper (e.g. the
-/// `reimpl-lint` pass scans stdlib fn names with a strict `≤ 2` cap).
-pub fn levenshtein(a: &str, b: &str) -> usize {
+pub(crate) fn levenshtein(a: &str, b: &str) -> usize {
     let a: Vec<char> = a.chars().collect();
     let b: Vec<char> = b.chars().collect();
     let (m, n) = (a.len(), b.len());

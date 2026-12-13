@@ -152,9 +152,7 @@ const ALIASES: &[(&str, &str, &str)] = &[
     ("int", "sqrt", "math.sqrt(float.from(n))"),
 ];
 
-/// Suggest the correct stdlib function for a commonly hallucinated name.
-/// Returns `Some("module.function")` if a known alias exists.
-pub fn suggest_alias(module: &str, func: &str) -> Option<&'static str> {
+pub(crate) fn suggest_alias(module: &str, func: &str) -> Option<&'static str> {
     if let Some((_, _, fix)) = ALIASES.iter().find(|(m, f, _)| *m == module && *f == func) {
         return Some(fix);
     }

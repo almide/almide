@@ -3,7 +3,7 @@
 diff --git a/crates/almide-wasm/src/witness_hooks.rs b/crates/almide-wasm/src/witness_hooks.rs
 --- a/crates/almide-wasm/src/witness_hooks.rs
 +++ b/crates/almide-wasm/src/witness_hooks.rs
-@@ -450,7 +450,7 @@ impl Emitter<'_> {
+@@ -296,7 +296,7 @@ impl Emitter<'_> {
              };
              root.is_some_and(|id| w.hooked_since(hooks_before, witness_mut::var_key(id)))
          };
@@ -11,4 +11,4 @@ diff --git a/crates/almide-wasm/src/witness_hooks.rs b/crates/almide-wasm/src/wi
 +        if false && !args.iter().all(|a| scalar(a) || w.hooked_since(hooks_before, node(a)) || rebound(a)) {
              self.witness_decline(&format!("module-arm:unaudited:{name}"));
          }
-         // #2755: a droppable `View` result is a block the frame does not
+     }

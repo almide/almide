@@ -60,9 +60,7 @@ impl Paths {
         self.render_bit(g, start, bit(c))
     }
 
-    /// The first step from `start` toward the operation that set `b`: the
-    /// edge's source site, where a diagnostic anchors.
-    pub fn first_site(&self, g: &Graph, start: NodeId, b: u64) -> Option<almide_base::span::Span> {
+    pub(crate) fn first_site(&self, g: &Graph, start: NodeId, b: u64) -> Option<almide_base::span::Span> {
         let parents = &self.per_cat[searched_bits(g).position(|x| x == b)?];
         let hop = parents.get(&start)?;
         g.sites.get(hop.edge).copied().flatten()

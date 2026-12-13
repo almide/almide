@@ -92,7 +92,7 @@ mod native_slot_order;
 mod native_slot_chain;
 mod native_cell_window;
 mod native_map_entries;
-pub mod native_move_params;
+pub(crate) mod native_move_params;
 mod native_tail_unnest;
 mod render_native_spine_clone;
 pub(crate) mod native_inout;

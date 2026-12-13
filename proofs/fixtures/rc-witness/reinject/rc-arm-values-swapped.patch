@@ -1,8 +1,8 @@
 diff --git a/crates/almide-wasm/src/witness_guard.rs b/crates/almide-wasm/src/witness_guard.rs
-index d1188597d0..6a8326f0ac 100644
+index 8b5c954..f599e26 100644
 --- a/crates/almide-wasm/src/witness_guard.rs
 +++ b/crates/almide-wasm/src/witness_guard.rs
-@@ -139,7 +139,7 @@ fn record_select(w: &mut crate::witness::WitnessRecorder, src: &Src, leaf: &mut
+@@ -82,7 +82,7 @@ fn record_select(w: &mut crate::witness::WitnessRecorder, src: &Src, leaf: &mut
          Src::View => leaf(w, None),
          Src::Select(site, arms) => {
              select_open(w, site.map(|s| s.0));

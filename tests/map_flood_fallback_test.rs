@@ -112,8 +112,8 @@ fn the_wasm_int_hash_is_the_emitters() {
     let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/crates/almide-wasm/src/map_index.rs")).unwrap();
     assert!(src.contains("0x9E37_79B9_7F4A_7C15"), "$mapidx_hash_int no longer uses the Fibonacci constant: update this test");
     assert!(
-        src.contains("HASH_STR_MUL: u64 = 0x9E37_79B1;") && src.contains("word-wise multiplicative hash"),
-        "$mapidx_hash_str is no longer the word-wise hash times 0x9E37_79B1: update this test's mirror and its inverse"
+        src.contains("HASH_STR_MUL: u64 = 0x9E37_79B1;"),
+        "$mapidx_hash_str no longer multiplies by 0x9E37_79B1: update this test's mirror and its inverse"
     );
     assert_eq!(str_hash_wasm(b""), 0);
     assert_eq!(str_hash_wasm(b"a"), fold((1 ^ 0x61u64).wrapping_mul(STR_MUL)));

@@ -98,10 +98,7 @@ pub fn declaring_module(env: &TypeEnv, type_name: &str) -> Option<String> {
     env.types.keys().find_map(|k| k.as_str().strip_suffix(needle.as_str()).map(str::to_string))
 }
 
-/// Does declared type `type_name` conform to a protocol that requires
-/// `method`? The conformance table keys a type by the spelling its
-/// declaration registered, so the bare and qualified names are both tried.
-pub fn type_requires(env: &TypeEnv, type_name: &str, method: &str) -> bool {
+pub(crate) fn type_requires(env: &TypeEnv, type_name: &str, method: &str) -> bool {
     let bare = type_name.rsplit_once('.').map_or(type_name, |(_, b)| b);
     [type_name, bare].iter().filter_map(|n| env.type_protocols.get(&sym(n))).flatten().any(|p| {
         env.protocols.get(p).is_some_and(|d| d.methods.iter().any(|m| m.name.as_str() == method))

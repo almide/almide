@@ -112,8 +112,7 @@ pub fn list_fusion_rules() -> Vec<Rewrite<AlmideExpr, ()>> {
 
 include!("generated/matrix_rules_gen.rs");
 
-/// Matrix fusion rules, read from `stdlib/matrix.almd` at build time.
-pub fn matrix_fusion_rules() -> Vec<Rewrite<AlmideExpr, ()>> {
+pub(crate) fn matrix_fusion_rules() -> Vec<Rewrite<AlmideExpr, ()>> {
     generated_matrix_fusion_rules()
 }
 

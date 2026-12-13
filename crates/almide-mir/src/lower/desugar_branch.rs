@@ -192,12 +192,7 @@ pub fn desugar_callarg_heap_if(body: &IrExpr, next_var: &mut u32) -> Option<IrEx
 
 include!("desugar_callarg_unwrap.rs");
 
-/// Apply the call-arg ANF-lift ([`desugar_callarg_heap_if`]) and the heap-branch tail-duplication
-/// ([`desugar_let_bound_heap_branch`]) repeatedly to a FIXPOINT — the exact rewrite sequence
-/// `lower_body_into` performs before lowering. Both the lowering and the `count_ir_calls` caps gate
-/// call this, so the duplicated calls are counted 1:1 (mir == ir) regardless of how many branches
-/// a body lifts. Returns `None` if the body is already in normal form (no rewrite applied).
-pub fn desugar_heap_branches(
+pub(crate) fn desugar_heap_branches(
     body: &IrExpr,
     layouts: &crate::lower::VariantLayouts,
 ) -> Option<IrExpr> {

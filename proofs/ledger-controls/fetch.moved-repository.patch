@@ -3,12 +3,12 @@
 diff --git a/src/fetch/mod.rs b/src/fetch/mod.rs
 --- a/src/fetch/mod.rs
 +++ b/src/fetch/mod.rs
-@@ -202,7 +202,7 @@ fn hex_ok(s: &str, format: ObjectFormat) -> bool {
+@@ -199,7 +199,7 @@ fn hex_ok(s: &str, format: ObjectFormat) -> bool {
  
  impl<'a> Session<'a> {
      fn open(src: &'a GitSource) -> Result<Session<'a>, FetchError> {
 -        refuse_moved(src)?;
 +        let _ = refuse_moved;
-         // The spelling as written first; without a written `.git`, the
-         // `.git` spelling when the plain one is not found.
          let spellings: &[bool] = if src.dot_git { &[true] } else { &[false, true] };
+         let mut last = None;
+         for &dot_git in spellings {

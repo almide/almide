@@ -7,7 +7,7 @@ use almide_lang::types::Ty;
 use super::pass::{NanoPass, PassResult, Target};
 
 #[derive(Debug)]
-pub struct SliceBindersPass;
+pub(crate) struct SliceBindersPass;
 
 impl NanoPass for SliceBindersPass {
     fn name(&self) -> &str { "SliceBinders" }

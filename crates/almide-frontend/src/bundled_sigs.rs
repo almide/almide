@@ -252,10 +252,7 @@ fn build_fn_sig(
     }
 }
 
-/// Register type declarations from a bundled stdlib module into the TypeEnv.
-/// Ensures aliases like `type TcpStream = Int` (from net.almd) are available
-/// for lowering's type resolution.
-pub fn register_bundled_types(module: &str, env: &mut crate::types::TypeEnv) {
+pub(crate) fn register_bundled_types(module: &str, env: &mut crate::types::TypeEnv) {
     if !almide_lang::stdlib_info::is_bundled_module(module) {
         return;
     }

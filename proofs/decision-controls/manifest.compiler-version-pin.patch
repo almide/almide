@@ -3,7 +3,7 @@
 diff --git a/src/project.rs b/src/project.rs
 --- a/src/project.rs
 +++ b/src/project.rs
-@@ -1181,7 +1181,7 @@
+@@ -1590,7 +1590,7 @@ pub fn check_compiler_version_with(project: &Project, skip: bool) -> Result<(),
          ))?;
      let have = semver::Version::parse(installed)
          .map_err(|e| format!("internal: installed version '{}' unparseable: {}", installed, e))?;

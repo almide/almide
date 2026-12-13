@@ -3,7 +3,7 @@
 diff --git a/crates/almide-anchor-check/src/operands.rs b/crates/almide-anchor-check/src/operands.rs
 --- a/crates/almide-anchor-check/src/operands.rs
 +++ b/crates/almide-anchor-check/src/operands.rs
-@@ -771,7 +771,7 @@ impl<'b, 'a> Flow<'b, 'a> {
+@@ -609,7 +609,7 @@ impl<'b, 'a> Flow<'b, 'a> {
              _ => (&addr, off),
          };
          let word = LEN_OFF as i64;

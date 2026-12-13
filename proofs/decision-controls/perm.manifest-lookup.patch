@@ -1,10 +1,10 @@
 # Negative control of perm.manifest-lookup (proofs/decision-sites.toml): the walk up from the entry is skipped, so no manifest governs a fresh entry (there is no working-directory fallback since #4830)
 # control_test: tests/decision_batch1a_test.rs::novel_the_nearest_manifest_above_a_fresh_entry_governs_it
 diff --git a/src/project.rs b/src/project.rs
-index 4164388075..4e5109735f 100644
+index 68d27b0..5dc2b07 100644
 --- a/src/project.rs
 +++ b/src/project.rs
-@@ -926,7 +926,7 @@ pub fn manifest_for_entry(entry: &str) -> Option<std::path::PathBuf> {
+@@ -987,7 +987,7 @@ pub fn manifest_for_entry(entry: &str) -> Option<std::path::PathBuf> {
              .map(|p| if p.as_os_str().is_empty() { std::path::Path::new(".") } else { p })
              .and_then(|d| d.canonicalize().ok()),
      };
@@ -12,4 +12,4 @@ index 4164388075..4e5109735f 100644
 +    let mut dir = start.filter(|_| false);
      while let Some(d) = dir {
          let candidate = d.join("almide.toml");
-         // Whatever stands there governs — a link to a device, a dangling
+         if std::fs::symlink_metadata(&candidate).is_ok() {

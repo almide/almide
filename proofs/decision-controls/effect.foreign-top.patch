@@ -3,7 +3,7 @@
 diff --git a/crates/almide-codegen/src/pass_effect_inference.rs b/crates/almide-codegen/src/pass_effect_inference.rs
 --- a/crates/almide-codegen/src/pass_effect_inference.rs
 +++ b/crates/almide-codegen/src/pass_effect_inference.rs
-@@ -52,7 +52,7 @@ pub(crate) enum ForeignCode {
+@@ -23,7 +23,7 @@ pub(crate) enum ForeignCode {
  }
  
  pub(crate) fn foreign_code(func: &IrFunction, in_stdlib: bool) -> ForeignCode {

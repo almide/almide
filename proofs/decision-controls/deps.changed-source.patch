@@ -3,10 +3,10 @@
 diff --git a/src/project_fetch.rs b/src/project_fetch.rs
 --- a/src/project_fetch.rs
 +++ b/src/project_fetch.rs
-@@ -896,7 +896,7 @@
-         // #4852: the locked source still stands only when THIS dependency's
-         // own resolution came from it — not when some other package in the
-         // walk happened to fetch that URL.
+@@ -860,7 +860,7 @@ fn refuse_changed_sources(project: &Project, locked: &[LockedDep], resolved: &[R
+     for dep in project.dependencies.iter() {
+         let Some(src) = &dep.git else { continue };
+         let Some(entry) = locked.iter().find(|l| l.name == dep.name) else { continue };
 -        if entry.git == *src || resolved.iter().any(|r| r.lock.name == dep.name && r.lock.git == entry.git) {
 +        if entry.git == *src || resolved.iter().any(|r| r.lock.git == entry.git) {
              continue;

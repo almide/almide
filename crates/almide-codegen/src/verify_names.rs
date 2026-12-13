@@ -463,11 +463,7 @@ pub fn repair_bare_type_names(program: &mut IrProgram) {
     }
 }
 
-/// HARD codegen-entry gate (both targets, debug AND release). A bare type
-/// name whose only declaration is module-qualified can never resolve after
-/// link — refusing the build here turns the silent E0425 / wasm-trap class
-/// into a structured compiler-bug report. Controlled error, not an ICE.
-pub fn assert_names_resolvable(program: &IrProgram) {
+pub(crate) fn assert_names_resolvable(program: &IrProgram) {
     let offenders = collect_unresolvable_names(program);
     if almide_base::env::flag("ALMIDE_NAMES_DEBUG") {
         let decls = index_decls(program);

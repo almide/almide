@@ -1,23 +1,21 @@
 diff --git a/crates/almide-mir/src/render_native_bounds.rs b/crates/almide-mir/src/render_native_bounds.rs
-index 1830cb127c..0caee18d4c 100644
+index 6b2b64a..eb26029 100644
 --- a/crates/almide-mir/src/render_native_bounds.rs
 +++ b/crates/almide-mir/src/render_native_bounds.rs
-@@ -67,7 +67,8 @@ pub(crate) fn begin(func: &MirFunction) {
+@@ -35,7 +35,7 @@ pub(crate) fn begin(func: &MirFunction) {
  pub(crate) fn exit_covered(s: Slot) -> bool {
      REC.with(|r| {
          let r = r.borrow();
 -        r.exits.iter().any(|(t, x, last)| *x == s && *t < r.op && r.op <= *last)
-+        // RE-INJECTED (#4006 row 4 drill): a test of any list covers the slot.
 +        r.exits.iter().any(|(t, x, last)| x.idx == s.idx && x.k == s.k && *t < r.op && r.op <= *last)
      })
  }
  
-@@ -210,7 +211,9 @@ impl ExitFacts {
+@@ -165,7 +165,8 @@ impl ExitFacts {
              _ => d,
          }) == 0;
          let Some(&(i, n)) = self.lt.get(cond) else { return };
 -        let Some(&base) = self.len_of.get(&n) else { return };
-+        // RE-INJECTED (#4006 row 4 drill): the first length read stands for the test's list.
 +        let Some(&base) = self.len_of.values().next() else { return };
 +        let _ = self.len_of.get(&n);
          if !direct || !self.counter(i) || self.rebound.contains_key(&base) || self.resized.contains(&base) {
