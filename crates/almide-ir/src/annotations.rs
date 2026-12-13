@@ -12,8 +12,6 @@ pub enum VarStorage {
     /// Local `var` of non-Copy type → `RcCow<T>` (Swift-style COW).
     RcCow,
 }
-// Module-global storage (Cell / RcRefCell / Const / Lazy) lives in
-// `top_let_storage::TopLetStorage` since §4 — VarStorage is LOCALS-ONLY.
 
 /// How a package fn's host face (the `pub fn` native code calls back, in the
 /// host's std spelling) hands one param to the fn it wraps. Decided by
