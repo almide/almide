@@ -1,4 +1,3 @@
-use super::eq_operands::{numeric_agree, LitShape};
 use super::{err, is_literal_numeric_ast, mentions_rigid_generic, mentions_unresolved, propagate_reqs, resolve_ty};
 use super::infer::time_clock_of;
 use super::{Checker, InterpLoc, InterpReq};
@@ -66,8 +65,11 @@ fn undecided(t: &Ty) -> bool {
 }
 
 fn same_number(a: &(Ty, bool), b: &(Ty, bool)) -> bool {
-    let shape = |literal: bool| if literal { LitShape::Num } else { LitShape::Opaque };
-    a.0 == b.0 || numeric_agree(&a.0, &b.0, &shape(a.1), &shape(b.1))
+    a.0 == b.0 || (b.1 && a.0.compatible(&b.0)) || (a.1 && b.0.compatible(&a.0))
+}
+
+fn is_word_pair(a: &Ty, b: &Ty) -> bool {
+    matches!((a, b), (Ty::Int, Ty::Int64) | (Ty::Int64, Ty::Int))
 }
 
 pub(crate) fn operator_defined(env: &TypeEnv, op: &str, left: &(Ty, bool), right: &(Ty, bool)) -> bool {
@@ -86,7 +88,7 @@ pub(crate) fn operator_defined(env: &TypeEnv, op: &str, left: &(Ty, bool), right
         return true;
     }
     match op {
-        RANGE => is_int(&l.0) && is_int(&r.0) && same_number(&l, &r),
+        RANGE => is_int(&l.0) && is_int(&r.0) && (same_number(&l, &r) || is_word_pair(&l.0, &r.0)),
         _ if is_ordering(op) => is_number(&l.0) || env.is_ord(&left.0),
         _ if is_matrix(&l.0) || is_matrix(&r.0) => true,
         "+" if l.0 == Ty::String || l.0 == Ty::Bytes => l.0 == r.0,
