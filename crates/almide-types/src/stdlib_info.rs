@@ -458,7 +458,7 @@ pub fn ordered_stdlib_fns() -> &'static [(&'static str, String, Option<String>)]
 /// `bytes` raw-pointer spellings. `--profile critical` refuses a call to one
 /// (E100), and an `effect fn` carrying it in a `Pure` effect module is
 /// explained by it (its effect is memory, not a host capability).
-pub fn memory_unsafe_stdlib_fns() -> &'static [(&'static str, String, Option<String>)] {
+pub(crate) fn memory_unsafe_stdlib_fns() -> &'static [(&'static str, String, Option<String>)] {
     use std::sync::OnceLock;
     static TABLE: OnceLock<Vec<(&'static str, String, Option<String>)>> = OnceLock::new();
     TABLE.get_or_init(|| marked_stdlib_fns("@memory_unsafe"))
@@ -488,7 +488,7 @@ pub const REGION_ATTR: &str = "region";
 /// Every bundled stdlib fn declared `@signals_process` (#4125): it starts no
 /// child but signals or probes a pid, so `[permissions] proc` bounds it as the
 /// `kill` command it used to run. Derived from the one declaration site.
-pub fn signals_process_stdlib_fns() -> &'static [(&'static str, String, Option<String>)] {
+pub(crate) fn signals_process_stdlib_fns() -> &'static [(&'static str, String, Option<String>)] {
     use std::sync::OnceLock;
     static TABLE: OnceLock<Vec<(&'static str, String, Option<String>)>> = OnceLock::new();
     TABLE.get_or_init(|| marked_stdlib_fns("@signals_process"))

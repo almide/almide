@@ -284,7 +284,7 @@ pub struct IrFunction {
 /// Prefix applied to test function names in lowering to guarantee
 /// uniqueness against same-named user fns (`fn foo` + `test "foo"`).
 /// All downstream passes see a pre-normalized, unique `func.name`.
-pub const TEST_NAME_PREFIX: &str = "__test_almd_";
+pub(crate) const TEST_NAME_PREFIX: &str = "__test_almd_";
 
 /// `testing.assert_aborts` (ADR-0029): the IR name of the program's abort-site
 /// dispatcher, `effect fn (site: Int) -> Unit`, which runs the site fn
