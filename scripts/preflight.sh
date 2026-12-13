@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# The gates that need no build, over this branch's commits: what a PR round in CI
-# would say in an hour. Each is the script CI runs; this only runs them together.
 set -uo pipefail
 export LC_ALL=C
 cd "$(dirname "$0")/.."
@@ -29,6 +27,7 @@ gate gate-verification bash scripts/check-gate-verification.sh
 gate workflows bash scripts/check-workflows.sh
 gate action-pins bash scripts/check-action-pins.sh
 gate red-routes python3 scripts/check-red-routes.py
+gate comments python3 scripts/check-comments.py
 gate forbidden-impurities bash scripts/check-forbidden-impurities.sh
 
 rc=0

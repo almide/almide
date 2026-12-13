@@ -27,17 +27,12 @@ STATE = re.compile(r"<!-- red-route (\{.*?\}) -->")
 
 
 def speaks_for_develop(event, branch, landed):
-    """A pull request's red is its author's; a queue commit counts once it landed."""
     if event == "merge_group":
         return landed
     return event in {"schedule", "push", "workflow_dispatch"} and branch == "develop"
 
 
 def decide(conclusion, run_number, jobs, last, hours_since):
-    """One of ignore / open / comment / quiet / close.
-
-    jobs: {name: conclusion}. last: the state the issue last recorded, or None.
-    """
     if last and run_number < last["run"]:
         return "ignore"
     if conclusion in RED:
@@ -53,11 +48,6 @@ def decide(conclusion, run_number, jobs, last, hours_since):
 
 
 def has_landed(status_of, wait=time.sleep, tries=12):
-    """Whether a queue commit reached develop; `status_of` reads develop...sha.
-
-    `ahead` is a commit the queue may still be about to merge (this run can end
-    moments before develop moves), so it is asked again; `diverged` was dropped.
-    """
     for _ in range(tries):
         status = status_of()
         if status in {"behind", "identical"}:
@@ -73,7 +63,6 @@ def marker(workflow):
 
 
 def state_line(run_number, red):
-    # `--` would end the HTML comment early; JSON reads - back as `-`.
     body = json.dumps({"run": run_number, "red": red}).replace("-", "\\u002d")
     return f"<!-- red-route {body} -->"
 

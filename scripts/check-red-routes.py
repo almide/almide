@@ -1,13 +1,4 @@
 #!/usr/bin/env python3
-"""Every workflow that can go red with nobody waiting has somewhere to say so (#3033).
-
-    check-red-routes.py [--self-test]
-
-Reads .github/workflows/*.yml, .github/red-routes.toml and the `workflows:` list
-of red-route.yml. A workflow on a schedule, or on pushes to develop, needs one
-row: `means` (the listener opens its issue, so the listener must name it) or
-`own` (a file that writes an issue itself, and that the workflow runs).
-"""
 import glob
 import importlib.util
 import os
@@ -37,7 +28,6 @@ def unattended(doc):
 
 
 def problems(texts, routes, read):
-    """texts: {file name: yaml text}; routes: rows; read: path -> text or None."""
     docs = {f: yaml.safe_load(t) for f, t in texts.items()}
     errs, rows = [], {}
     for r in routes:
