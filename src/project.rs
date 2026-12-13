@@ -871,6 +871,10 @@ fn find_duplicate_key(content: &str, tables: Option<&[&str]>) -> Option<Duplicat
     for (idx, raw) in content.lines().enumerate() {
         let lineno = idx + 1;
         let line = raw.trim();
+        if line.starts_with("[[") && line.ends_with("]]") {
+            section = format!("{}[{lineno}]", line[2..line.len() - 2].trim());
+            continue;
+        }
         if line.starts_with('[') && !line.starts_with("[[") && line.ends_with(']') {
             section = line[1..line.len() - 1].trim().to_string();
             let read = tables.is_none_or(|t| t.contains(&section.as_str()));
