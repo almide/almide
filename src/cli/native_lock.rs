@@ -174,7 +174,7 @@ fn packages(lock: &[u8]) -> Vec<(String, String)> {
         .filter_map(toml::Value::as_table)
         .map(|t| {
             let field = |k: &str| t.get(k).and_then(toml::Value::as_str).unwrap_or_default().to_string();
-            (format!("{} {}", field("name"), field("version")), t.to_string())
+            (format!("{} {}", field("name"), field("version")), format!("{t:?}"))
         })
         .collect()
 }
