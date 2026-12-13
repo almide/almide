@@ -977,7 +977,9 @@ pub fn set_locked_mode(on: bool) {
     LOCKED_MODE.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
-pub(crate) fn locked_mode() -> bool {
+/// Whether `--locked` is on for this process (`set_locked_mode`); the native
+/// build reads it for `almide-native.lock`.
+pub fn locked_mode() -> bool {
     LOCKED_MODE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
