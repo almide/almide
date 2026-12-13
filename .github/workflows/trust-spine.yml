@@ -128,8 +128,6 @@ jobs:
       # ── opam root (OCaml + Rocq) cache — built ONCE, restored thereafter ──
       # Self-managed opam (not ocaml/setup-ocaml) so a single actions/cache owns
       # ~/.opam end-to-end with a stable key.
-      # Restore now; SAVE only at the end on success (below) so a half-built or
-      # broken opam root is never cached.
       - name: Restore opam root (OCaml + Rocq)
         id: opam-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -205,6 +203,26 @@ jobs:
           ocamlopt --version || true
           cargo --version
 
+      - name: The built toolchain proves, checks and compiles
+        if: steps.opam-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          eval "$(opam env)"
+          cd "$(mktemp -d)"
+          printf 'Theorem probe : 1 + 1 = 2.\nProof. reflexivity. Qed.\n' > probe.v
+          coqc probe.v
+          coqchk probe
+          printf 'let () = print_endline "probe"\n' > native.ml
+          ocamlopt native.ml -o native
+          [ "$(./native)" = probe ]
+
+      - name: Save opam root (OCaml + Rocq)
+        if: success() && steps.opam-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.opam
+          key: opam-${{ runner.os }}-ocaml${{ env.OCAML_VERSION }}-rocq${{ env.ROCQ_CORE_VERSION }}-${{ env.OPAM_CACHE_VERSION }}-${{ env.OPAM_REPO_SHA }}
+
       - name: make verify-trust (proof spine + axiom audit + PCC gate + tests)
         # A PR into develop certifies the CI slice of the structural wall's
         # fixtures (ALMIDE_CI_SLICE, set at the top of this workflow); every
@@ -241,15 +259,6 @@ jobs:
             git --no-pager diff docs/TRUST-SPINE.md docs/benchmarks/README.md
             exit 1
           fi
-
-      # Save the opam (Rocq) root ONLY after a green run and only on a miss, so
-      # the cache always holds a known-good toolchain.
-      - name: Save opam root (OCaml + Rocq)
-        if: success() && steps.opam-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.opam
-          key: opam-${{ runner.os }}-ocaml${{ env.OCAML_VERSION }}-rocq${{ env.ROCQ_CORE_VERSION }}-${{ env.OPAM_CACHE_VERSION }}-${{ env.OPAM_REPO_SHA }}
 
       # ── #571: the qualification dossier, on release tags only ──────────
       # The spine just verified THIS tree, so the receipt inside the dossier

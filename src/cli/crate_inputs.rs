@@ -30,6 +30,10 @@ pub(super) struct CrateInputs {
     /// takes it (`build_allocator::for_this_build`). A dependency's `[build]`
     /// decides nothing: a program has one allocator, and it is the program's.
     allocator: Option<crate::project::Allocator>,
+    /// `almide-native.lock` as this build uses it (`native_lock::settle`):
+    /// the resolved closure of every `[native-deps]` above and of the
+    /// building package's own. `None` when the build declares no crate.
+    native_lock: Option<super::native_lock::NativeLock>,
 }
 
 #[derive(Default, Debug)]
@@ -65,7 +69,9 @@ impl CrateInputs {
     }
 
     /// Read the `native/` trees and dependency `[native-deps]` reachable from
-    /// `source_root`. Nothing is written.
+    /// `source_root`, and settle `almide-native.lock` for them
+    /// (`native_lock::settle`: under `--locked` a missing or drifted lock is
+    /// refused here, before the cache is consulted). Nothing else is written.
     ///
     /// The dependency packages are the ones module resolution selected:
     /// `project_fetch::fetch_all_deps`, the function the compiler resolves
@@ -83,7 +89,7 @@ impl CrateInputs {
         if !toml_path.exists() { return Ok(inputs); }
         let proj = crate::project::parse_toml(&toml_path).map_err(|e| format!("parse almide.toml: {}", e))?;
         inputs.allocator = super::build_allocator::for_this_build(proj.allocator);
-        if proj.dependencies.is_empty() { return inputs.with_one_allocator(&proj); }
+        if proj.dependencies.is_empty() { return inputs.with_one_allocator(&proj)?.with_native_lock(root, &proj); }
         let fetched = crate::project_fetch::fetch_all_deps(&proj)?;
         // The injection point itself refuses an ungranted dependency's native
         // code (#4093), whichever command reached it; `dispatch` refuses the
@@ -96,7 +102,14 @@ impl CrateInputs {
                 inputs.dep_native_deps.extend(dep_proj.native_deps);
             }
         }
-        inputs.with_one_allocator(&proj)
+        inputs.with_one_allocator(&proj)?.with_native_lock(root, &proj)
+    }
+
+    /// Settle `almide-native.lock` for the package at `root` and the
+    /// dependency `[native-deps]` collected so far (`native_lock::settle`).
+    fn with_native_lock(mut self, root: &std::path::Path, proj: &crate::project::Project) -> Result<Self, String> {
+        self.native_lock = super::native_lock::settle(root, &proj.native_deps, &self.dep_native_deps)?;
+        Ok(self)
     }
 
     /// [`Self::collect`] for a `--cdylib` build: a library is loaded into a
@@ -140,7 +153,31 @@ impl CrateInputs {
         for nd in &self.dep_native_deps {
             acc.push_str(&format!("dep:{}={}@{};", nd.name, nd.spec, nd.target.as_deref().unwrap_or("")));
         }
+        if let Some(lock) = &self.native_lock {
+            acc.push_str(&format!("native-lock:{:016x};", super::hash64(lock.bytes())));
+        }
         acc
+    }
+
+    /// Start the generated crate in `project_dir` from `almide-native.lock`,
+    /// so cargo builds the locked versions of the `[native-deps]` closure
+    /// (and resolves only the crates the runtime adds). Without a lock the
+    /// crate's `Cargo.lock` is left as it is.
+    pub(super) fn seed_cargo_lock(&self, project_dir: &std::path::Path) -> Result<(), String> {
+        self.native_lock.as_ref().map_or(Ok(()), |lock| lock.seed(project_dir))
+    }
+
+    /// Before cargo compiles the crate in `project_dir` (seeded, manifest
+    /// written): with a lock, resolve the crate's full `Cargo.lock` without
+    /// building and hold it to `almide-native.lock` crate for crate
+    /// (`NativeLock::resolve_and_check`), and pass `--locked` to the
+    /// compiling cargo so it builds exactly what was checked. Every route
+    /// that runs cargo calls it. Without a lock nothing changes.
+    pub(super) fn lock_cargo_build(&self, project_dir: &std::path::Path, cmd: &mut std::process::Command) -> Result<(), String> {
+        let Some(lock) = &self.native_lock else { return Ok(()) };
+        lock.resolve_and_check(project_dir)?;
+        cmd.arg("--locked");
+        Ok(())
     }
 
     /// Write the collected files into `src_dir`, declare their modules in
@@ -301,7 +338,7 @@ fn read_tree(dir: &std::path::Path, rel: &std::path::Path, out: &mut Vec<(std::p
 /// environment, next to [`CrateInputs::cache_key`] for its contents (#3091).
 ///
 /// - **The recipe**: this file, `cargo_build.rs`, `cargo_toml.rs`,
-///   `build_allocator.rs`, `cargo_ice.rs`, `native_target.rs` and `std_split.rs` as compiled into this
+///   `build_allocator.rs`, `cargo_ice.rs`, `native_target.rs`, `std_split.rs` and `native_lock.rs` as compiled into this
 ///   almide — the Cargo.toml templates (opt-level is load-bearing for
 ///   correctness, see [`GENERATED_CARGO_TOML`]), the rustc/cargo invocations
 ///   of every build path, the injection. The sources themselves are hashed,
@@ -326,6 +363,7 @@ pub(super) fn build_environment_key(project_dir: &std::path::Path) -> String {
             include_str!("cargo_ice.rs"),
             include_str!("native_target.rs"),
             include_str!("std_split.rs"),
+            include_str!("native_lock.rs"),
         )
         .as_bytes(),
     );

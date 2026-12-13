@@ -14,6 +14,7 @@ mod deprecation_warn;
 mod exit_literal;
 mod eq_operands;
 mod mut_args;
+mod operand_rules;
 mod mut_fn_value;
 mod pure_attr;
 mod bang_error_channel;
@@ -287,6 +288,9 @@ pub struct Checker {
     /// Comparison operand pairs awaiting the post-solve one-type check
     /// (E037, #4018 / security row 11b): see `eq_operands.rs`.
     pub(crate) deferred_eq_pair_checks: Vec<eq_operands::EqPairSite>,
+    pub(crate) deferred_operand_checks: Vec<operand_rules::OperandSite>,
+    pub(crate) operand_reqs: std::collections::HashMap<Sym, std::collections::HashMap<Sym, Vec<InterpReq>>>,
+    pub(crate) operand_reported: std::collections::HashSet<(Option<String>, usize, usize, Sym)>,
     /// Annotation-resolved types awaiting the post-solve UNKNOWN-NAME check
     /// (E029): a `Ty::Named` whose sym is not a declared type compiles to a
     /// nonexistent Rust type (E0412/E0422/E0425) after `check` accepted — the
@@ -639,6 +643,9 @@ impl Checker {
             eq_reported: std::collections::HashSet::new(),
             deferred_opaque_spreads: Vec::new(),
             deferred_eq_pair_checks: Vec::new(),
+            deferred_operand_checks: Vec::new(),
+            operand_reqs: std::collections::HashMap::new(),
+            operand_reported: std::collections::HashSet::new(),
             deferred_empty_collection_checks: Vec::new(),
             deferred_int_overflow_checks: Vec::new(),
             deferred_float_overflow_checks: Vec::new(),

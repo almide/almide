@@ -51,7 +51,8 @@
 //!   - a scalar argument is evaluated once, in order, into a `let`;
 //!   - a heap argument that is a bare LOCAL other than `x` is substituted.
 //!     The body cannot name the caller's locals, so nothing in it can change
-//!     what that local holds while it runs; what could is a LATER ARGUMENT
+//!     what that local holds while it runs (a closure it runs could, so a
+//!     local one shares is never `x` nor substituted, #5309); what else could is a LATER ARGUMENT
 //!     that assigns it (`f(y, x, { y = 0; 1 })`), so a `var` local is
 //!     substituted only when every argument is a variable or a literal, and
 //!     a `let` local always;
@@ -393,6 +394,10 @@ struct Inliner<'a> {
     /// and a by-value argument naming one is bound, not substituted (the
     /// body can reach it under its own name).
     globals: &'a HashSet<VarId>,
+    /// The caller's locals a closure shares (cells.rs). The body can run such a
+    /// closure, handed to it or kept by a module `var`, which must not meet the
+    /// body's writes before the write-back (#5309): the site keeps its call.
+    shared: HashSet<VarId>,
     /// The caller being rewritten (a fn is not written out into itself).
     me: &'a str,
     vars: &'a mut VarTable,
@@ -503,6 +508,7 @@ impl<'a> Inliner<'a> {
             || callee.value != site.answer.is_some()
             || callee.params.len() != site.args.len()
             || self.globals.contains(&site.buffer)
+            || self.shared.contains(&site.buffer)
             || self.assigning.contains(&site.buffer)
             || read_after(rest, tail, site.temp)
         {
@@ -526,6 +532,7 @@ impl<'a> Inliner<'a> {
                 IrExprKind::Var { id }
                     if *id != site.buffer
                         && !self.globals.contains(id)
+                        && !self.shared.contains(id)
                         && (quiet || self.vars.get(*id).mutability == Mutability::Let) =>
                 {
                     names.insert(*param, *id);
@@ -640,6 +647,7 @@ pub(crate) fn inline_mut_loop_sites(ir: &IrProgram) -> Option<IrProgram> {
         let mut inliner = Inliner {
             callees: &callees,
             globals: &globals,
+            shared: crate::cells::cell_vars_of(&f.body),
             me: &me,
             vars: &mut out.var_table,
             assigning: Vec::new(),

@@ -23,7 +23,7 @@ impl TimeOperands<'_> {
     }
 }
 
-fn time_clock_of(t: &Ty) -> Option<&'static str> {
+pub(super) fn time_clock_of(t: &Ty) -> Option<&'static str> {
     let Ty::Named(n, args) = t else { return None };
     let is_time = args.is_empty()
         && almide_lang::time_units::TIME_MODULES

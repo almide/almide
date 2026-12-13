@@ -8,7 +8,10 @@
 //!   The proxy only carries the TLS stream (`CONNECT`); the certificate is
 //!   still checked against the source's host.
 //! - No redirect is followed: a repository that moved is reported with its
-//!   new location, so trust is decided on the URL the manifest names.
+//!   new location, so trust is decided on the URL the manifest names. GitHub
+//!   answers the git requests of a moved repository's old URL without a
+//!   redirect, so for github.com the repository's page is asked first
+//!   ([`page_redirect`], #5319).
 //! - No credentials are sent.
 
 use std::io::{Read, Write};
@@ -116,19 +119,7 @@ pub fn request(src: &GitSource, dot_git: bool, suffix: &str, body: Option<(&str,
     let host = src.host.as_str();
     let port = src.port.unwrap_or(443);
     let authority = if port == 443 { host.to_string() } else { format!("{host}:{port}") };
-    let mut tcp = match proxy_for(host) {
-        Some(proxy) => {
-            let mut s = connect(&proxy)?;
-            write!(s, "CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n\r\n").map_err(|e| failed(format!("proxy {proxy}: {e}")))?;
-            let head = read_head(&mut s).map_err(|e| failed(format!("proxy {proxy}: {e}")))?;
-            let status = status_of(&head).map_err(|e| failed(format!("proxy {proxy}: {e}")))?;
-            if status != 200 {
-                return Err(failed(format!("proxy {proxy} refused CONNECT {host}:{port} ({status})")));
-            }
-            s
-        }
-        None => connect(&format!("{host}:{port}"))?,
-    };
+    let mut tcp = tunnel(host, port)?;
     let name = rustls::pki_types::ServerName::try_from(host.to_string()).map_err(|e| failed(format!("{host}: {e}")))?;
     let conn = rustls::ClientConnection::new(tls_config()?, name).map_err(|e| failed(format!("TLS to {host}: {e}")))?;
     let mut tls = rustls::StreamOwned::new(conn, &mut tcp);
@@ -201,6 +192,42 @@ pub fn request(src: &GitSource, dot_git: bool, suffix: &str, body: Option<(&str,
         }
     }
     Ok(body)
+}
+
+pub fn page_redirect(src: &GitSource) -> Result<Option<String>, HttpError> {
+    let host = src.host.as_str();
+    let port = src.port.unwrap_or(443);
+    let authority = if port == 443 { host.to_string() } else { format!("{host}:{port}") };
+    let mut tcp = tunnel(host, port)?;
+    let name = rustls::pki_types::ServerName::try_from(host.to_string()).map_err(|e| failed(format!("{host}: {e}")))?;
+    let conn = rustls::ClientConnection::new(tls_config()?, name).map_err(|e| failed(format!("TLS to {host}: {e}")))?;
+    let mut tls = rustls::StreamOwned::new(conn, &mut tcp);
+    let shown = src.https_url(false);
+    let req = format!("HEAD {} HTTP/1.1\r\nHost: {authority}\r\nUser-Agent: almide/{}\r\nAccept: */*\r\nConnection: close\r\n\r\n", src.remote_path(false), env!("CARGO_PKG_VERSION"));
+    tls.write_all(req.as_bytes()).and_then(|_| tls.flush()).map_err(|e| failed(format!("{shown}: {e}")))?;
+    let head = read_head(&mut tls).map_err(|e| failed(format!("{shown}: {e}")))?;
+    let status = status_of(&head).map_err(|e| failed(format!("{shown}: {e}")))?;
+    let location = head.lines().skip(1).find_map(|l| l.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case("location")).map(|(_, v)| v.trim().to_string()));
+    match status {
+        301 | 302 | 303 | 307 | 308 => Ok(Some(location.map(|l| crate::fetch::pktline::shown(l.as_bytes())).unwrap_or_default())),
+        _ => Ok(None),
+    }
+}
+
+fn tunnel(host: &str, port: u16) -> Result<TcpStream, HttpError> {
+    Ok(match proxy_for(host) {
+        Some(proxy) => {
+            let mut s = connect(&proxy)?;
+            write!(s, "CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n\r\n").map_err(|e| failed(format!("proxy {proxy}: {e}")))?;
+            let head = read_head(&mut s).map_err(|e| failed(format!("proxy {proxy}: {e}")))?;
+            let status = status_of(&head).map_err(|e| failed(format!("proxy {proxy}: {e}")))?;
+            if status != 200 {
+                return Err(failed(format!("proxy {proxy} refused CONNECT {host}:{port} ({status})")));
+            }
+            s
+        }
+        None => connect(&format!("{host}:{port}"))?,
+    })
 }
 
 fn status_of(head: &str) -> Result<u16, String> {
