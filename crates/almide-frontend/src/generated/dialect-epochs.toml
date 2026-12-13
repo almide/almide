@@ -868,6 +868,9 @@ breaks = [
   "`almide.lock` names every package the walk fetches from git, a package required through another one included, keyed by its source `(git, ref, subdir)` (#5060): a lock written before is rewritten with the added entries on the next run, and under `--locked` a walked package the lock does not name is refused before it is fetched, with `--locked: not in almide.lock: <name> (...), required through <chain>`",
   "a lock entry with no `sum` (a lock written before tree sums) is not read on any command (#5060, decision K of #5057), where it pinned a commit only: the run is refused with `lock entry '<name>' has no \\`sum\\``, and `almide update --sums` writes the sum of each such entry from the commit it pins (fetched and re-hashed; nothing moves)",
 ]
+notes = [
+  "2026-12-14, after 0.71.2: a `let`, a parameter or a name bound by a pattern stays unassignable when a `var` of the same name was declared in an inner block before the write. `{ let x = n; let r = { var x = 5; x }; x = x + r; x }` passed `check` and rewrote the `let`; it is E009, and the fix is to declare the outer name `var`",
+]
 
 # DEPRECATIONS — spellings accepted for a window, with the epoch that removes them
 # =============================================================

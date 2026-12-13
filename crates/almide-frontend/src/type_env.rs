@@ -137,6 +137,7 @@ pub struct TypeEnv {
     /// slot) is the effect use a call of `rd` is. Same lifetime as
     /// `let_origins`.
     pub effect_aliases: Vec<std::collections::HashMap<Sym, Sym>>,
+    pub(crate) shadowed_mutability: Vec<std::collections::HashMap<Sym, Option<Option<MutableDecl>>>>,
     /// #3274: the module-scope twin of `effect_aliases` — a top-level
     /// `let g = rd`, keyed by the bare name.
     pub top_effect_aliases: std::collections::HashMap<Sym, Sym>,
@@ -390,6 +391,7 @@ impl TypeEnv {
             scopes: vec![std::collections::HashMap::new()],
             let_origins: vec![std::collections::HashMap::new()],
             effect_aliases: vec![std::collections::HashMap::new()],
+            shadowed_mutability: vec![std::collections::HashMap::new()],
             top_effect_aliases: std::collections::HashMap::new(),
             current_ret: None,
             lambda_ret: None,
@@ -851,12 +853,23 @@ impl TypeEnv {
         self.scopes.push(std::collections::HashMap::new());
         self.let_origins.push(std::collections::HashMap::new());
         self.effect_aliases.push(std::collections::HashMap::new());
+        self.shadowed_mutability.push(std::collections::HashMap::new());
     }
 
     pub fn pop_scope(&mut self) {
         self.scopes.pop();
         self.let_origins.pop();
         self.effect_aliases.pop();
+        for (name, before) in self.shadowed_mutability.pop().unwrap_or_default() {
+            self.mutable_vars.remove(&name);
+            self.mutable_decl.remove(&name);
+            if let Some(decl) = before {
+                self.mutable_vars.insert(name);
+                if let Some(decl) = decl {
+                    self.mutable_decl.insert(name, decl);
+                }
+            }
+        }
     }
 
     pub fn define_var(&mut self, name: &str, ty: Ty) {
@@ -875,6 +888,15 @@ impl TypeEnv {
         // A new binding also shadows a parameter of the same name; the fn
         // decl re-inserts its own parameters right after defining them.
         self.param_vars.remove(&sym(name));
+        self.shadow_mutability(sym(name));
+    }
+
+    fn shadow_mutability(&mut self, name: Sym) {
+        let was_mutable = self.mutable_vars.remove(&name);
+        let decl = self.mutable_decl.remove(&name);
+        if let Some(shadowed) = self.shadowed_mutability.last_mut() {
+            shadowed.entry(name).or_insert(was_mutable.then_some(decl));
+        }
     }
 
     /// #2097: remember the value expression a `let` bound in the CURRENT
