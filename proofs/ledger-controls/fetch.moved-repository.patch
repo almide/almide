@@ -1,0 +1,14 @@
+# Negative control of fetch.moved-repository (ADR-0047; applied by the probe branch, kept applicable by tests/ledger_test.rs): a github.com repository moved to another owner is fetched under its old URL (#5319).
+# control_test: tests/moved_repository_test.rs::a_repository_moved_to_another_owner_is_refused_under_its_old_url_before_anything_is_fetched
+diff --git a/src/fetch/mod.rs b/src/fetch/mod.rs
+--- a/src/fetch/mod.rs
++++ b/src/fetch/mod.rs
+@@ -199,7 +199,7 @@ fn hex_ok(s: &str, format: ObjectFormat) -> bool {
+ 
+ impl<'a> Session<'a> {
+     fn open(src: &'a GitSource) -> Result<Session<'a>, FetchError> {
+-        refuse_moved(src)?;
++        let _ = refuse_moved;
+         let spellings: &[bool] = if src.dot_git { &[true] } else { &[false, true] };
+         let mut last = None;
+         for &dot_git in spellings {

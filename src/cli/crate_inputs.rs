@@ -5,6 +5,7 @@ pub(super) struct CrateInputs {
     packages: Vec<PackageNatives>,
     dep_native_deps: Vec<crate::project::NativeDep>,
     allocator: Option<crate::project::Allocator>,
+    native_lock: Option<super::native_lock::NativeLock>,
 }
 
 #[derive(Default, Debug)]
@@ -38,7 +39,7 @@ impl CrateInputs {
         if !toml_path.exists() { return Ok(inputs); }
         let proj = crate::project::parse_toml(&toml_path).map_err(|e| format!("parse almide.toml: {}", e))?;
         inputs.allocator = super::build_allocator::for_this_build(proj.allocator);
-        if proj.dependencies.is_empty() { return inputs.with_one_allocator(&proj); }
+        if proj.dependencies.is_empty() { return inputs.with_one_allocator(&proj)?.with_native_lock(root, &proj); }
         let fetched = crate::project_fetch::fetch_all_deps(&proj)?;
         super::enforce_native_grants(&proj, &fetched, true)?;
         for dep in fetched {
@@ -48,7 +49,12 @@ impl CrateInputs {
                 inputs.dep_native_deps.extend(dep_proj.native_deps);
             }
         }
-        inputs.with_one_allocator(&proj)
+        inputs.with_one_allocator(&proj)?.with_native_lock(root, &proj)
+    }
+
+    fn with_native_lock(mut self, root: &std::path::Path, proj: &crate::project::Project) -> Result<Self, String> {
+        self.native_lock = super::native_lock::settle(root, &proj.native_deps, &self.dep_native_deps)?;
+        Ok(self)
     }
 
     pub(super) fn collect_for_library(source_root: Option<&std::path::Path>) -> Result<Self, String> {
@@ -81,7 +87,21 @@ impl CrateInputs {
         for nd in &self.dep_native_deps {
             acc.push_str(&format!("dep:{}={}@{};", nd.name, nd.spec, nd.target.as_deref().unwrap_or("")));
         }
+        if let Some(lock) = &self.native_lock {
+            acc.push_str(&format!("native-lock:{:016x};", super::hash64(lock.bytes())));
+        }
         acc
+    }
+
+    pub(super) fn seed_cargo_lock(&self, project_dir: &std::path::Path) -> Result<(), String> {
+        self.native_lock.as_ref().map_or(Ok(()), |lock| lock.seed(project_dir))
+    }
+
+    pub(super) fn lock_cargo_build(&self, project_dir: &std::path::Path, cmd: &mut std::process::Command) -> Result<(), String> {
+        let Some(lock) = &self.native_lock else { return Ok(()) };
+        lock.resolve_and_check(project_dir)?;
+        cmd.arg("--locked");
+        Ok(())
     }
 
     pub(super) fn apply(&self, code: &mut String, src_dir: &std::path::Path, cargo_toml: &mut String) -> Result<(), String> {
@@ -216,6 +236,7 @@ pub(super) fn build_environment_key(project_dir: &std::path::Path) -> String {
             include_str!("cargo_ice.rs"),
             include_str!("native_target.rs"),
             include_str!("std_split.rs"),
+            include_str!("native_lock.rs"),
         )
         .as_bytes(),
     );
