@@ -1,0 +1,4 @@
+fn main() -> Unit = {
+  let xs = 0.0..<3.0
+  println("${list.len(xs)}")
+}

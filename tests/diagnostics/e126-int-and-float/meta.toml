@@ -1,0 +1,3 @@
+expects_code = "E126"
+expects_error = "operator '*' is not defined for Float and Int"
+hint_substring = "nothing converts a side implicitly"

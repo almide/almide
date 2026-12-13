@@ -1,0 +1,5808 @@
+Int	+	Int	Int
+Int	+	Int8	-
+Int	+	Int16	-
+Int	+	Int32	-
+Int	+	Int64	-
+Int	+	UInt8	-
+Int	+	UInt16	-
+Int	+	UInt32	-
+Int	+	UInt64	-
+Int	+	Float	-
+Int	+	Float32	-
+Int	+	Float64	-
+Int	+	Bool	-
+Int	+	String	-
+Int	+	Bytes	-
+Int	+	List[Int]	-
+Int	+	List[String]	-
+Int	+	Int?	-
+Int	+	(Int, Int)	-
+Int	+	Map[String, Int]	-
+Int	+	Rec	-
+Int	+	Col	-
+Int8	+	Int	-
+Int8	+	Int8	Int8
+Int8	+	Int16	-
+Int8	+	Int32	-
+Int8	+	Int64	-
+Int8	+	UInt8	-
+Int8	+	UInt16	-
+Int8	+	UInt32	-
+Int8	+	UInt64	-
+Int8	+	Float	-
+Int8	+	Float32	-
+Int8	+	Float64	-
+Int8	+	Bool	-
+Int8	+	String	-
+Int8	+	Bytes	-
+Int8	+	List[Int]	-
+Int8	+	List[String]	-
+Int8	+	Int?	-
+Int8	+	(Int, Int)	-
+Int8	+	Map[String, Int]	-
+Int8	+	Rec	-
+Int8	+	Col	-
+Int16	+	Int	-
+Int16	+	Int8	-
+Int16	+	Int16	Int16
+Int16	+	Int32	-
+Int16	+	Int64	-
+Int16	+	UInt8	-
+Int16	+	UInt16	-
+Int16	+	UInt32	-
+Int16	+	UInt64	-
+Int16	+	Float	-
+Int16	+	Float32	-
+Int16	+	Float64	-
+Int16	+	Bool	-
+Int16	+	String	-
+Int16	+	Bytes	-
+Int16	+	List[Int]	-
+Int16	+	List[String]	-
+Int16	+	Int?	-
+Int16	+	(Int, Int)	-
+Int16	+	Map[String, Int]	-
+Int16	+	Rec	-
+Int16	+	Col	-
+Int32	+	Int	-
+Int32	+	Int8	-
+Int32	+	Int16	-
+Int32	+	Int32	Int32
+Int32	+	Int64	-
+Int32	+	UInt8	-
+Int32	+	UInt16	-
+Int32	+	UInt32	-
+Int32	+	UInt64	-
+Int32	+	Float	-
+Int32	+	Float32	-
+Int32	+	Float64	-
+Int32	+	Bool	-
+Int32	+	String	-
+Int32	+	Bytes	-
+Int32	+	List[Int]	-
+Int32	+	List[String]	-
+Int32	+	Int?	-
+Int32	+	(Int, Int)	-
+Int32	+	Map[String, Int]	-
+Int32	+	Rec	-
+Int32	+	Col	-
+Int64	+	Int	-
+Int64	+	Int8	-
+Int64	+	Int16	-
+Int64	+	Int32	-
+Int64	+	Int64	Int64
+Int64	+	UInt8	-
+Int64	+	UInt16	-
+Int64	+	UInt32	-
+Int64	+	UInt64	-
+Int64	+	Float	-
+Int64	+	Float32	-
+Int64	+	Float64	-
+Int64	+	Bool	-
+Int64	+	String	-
+Int64	+	Bytes	-
+Int64	+	List[Int]	-
+Int64	+	List[String]	-
+Int64	+	Int?	-
+Int64	+	(Int, Int)	-
+Int64	+	Map[String, Int]	-
+Int64	+	Rec	-
+Int64	+	Col	-
+UInt8	+	Int	-
+UInt8	+	Int8	-
+UInt8	+	Int16	-
+UInt8	+	Int32	-
+UInt8	+	Int64	-
+UInt8	+	UInt8	UInt8
+UInt8	+	UInt16	-
+UInt8	+	UInt32	-
+UInt8	+	UInt64	-
+UInt8	+	Float	-
+UInt8	+	Float32	-
+UInt8	+	Float64	-
+UInt8	+	Bool	-
+UInt8	+	String	-
+UInt8	+	Bytes	-
+UInt8	+	List[Int]	-
+UInt8	+	List[String]	-
+UInt8	+	Int?	-
+UInt8	+	(Int, Int)	-
+UInt8	+	Map[String, Int]	-
+UInt8	+	Rec	-
+UInt8	+	Col	-
+UInt16	+	Int	-
+UInt16	+	Int8	-
+UInt16	+	Int16	-
+UInt16	+	Int32	-
+UInt16	+	Int64	-
+UInt16	+	UInt8	-
+UInt16	+	UInt16	UInt16
+UInt16	+	UInt32	-
+UInt16	+	UInt64	-
+UInt16	+	Float	-
+UInt16	+	Float32	-
+UInt16	+	Float64	-
+UInt16	+	Bool	-
+UInt16	+	String	-
+UInt16	+	Bytes	-
+UInt16	+	List[Int]	-
+UInt16	+	List[String]	-
+UInt16	+	Int?	-
+UInt16	+	(Int, Int)	-
+UInt16	+	Map[String, Int]	-
+UInt16	+	Rec	-
+UInt16	+	Col	-
+UInt32	+	Int	-
+UInt32	+	Int8	-
+UInt32	+	Int16	-
+UInt32	+	Int32	-
+UInt32	+	Int64	-
+UInt32	+	UInt8	-
+UInt32	+	UInt16	-
+UInt32	+	UInt32	UInt32
+UInt32	+	UInt64	-
+UInt32	+	Float	-
+UInt32	+	Float32	-
+UInt32	+	Float64	-
+UInt32	+	Bool	-
+UInt32	+	String	-
+UInt32	+	Bytes	-
+UInt32	+	List[Int]	-
+UInt32	+	List[String]	-
+UInt32	+	Int?	-
+UInt32	+	(Int, Int)	-
+UInt32	+	Map[String, Int]	-
+UInt32	+	Rec	-
+UInt32	+	Col	-
+UInt64	+	Int	-
+UInt64	+	Int8	-
+UInt64	+	Int16	-
+UInt64	+	Int32	-
+UInt64	+	Int64	-
+UInt64	+	UInt8	-
+UInt64	+	UInt16	-
+UInt64	+	UInt32	-
+UInt64	+	UInt64	UInt64
+UInt64	+	Float	-
+UInt64	+	Float32	-
+UInt64	+	Float64	-
+UInt64	+	Bool	-
+UInt64	+	String	-
+UInt64	+	Bytes	-
+UInt64	+	List[Int]	-
+UInt64	+	List[String]	-
+UInt64	+	Int?	-
+UInt64	+	(Int, Int)	-
+UInt64	+	Map[String, Int]	-
+UInt64	+	Rec	-
+UInt64	+	Col	-
+Float	+	Int	-
+Float	+	Int8	-
+Float	+	Int16	-
+Float	+	Int32	-
+Float	+	Int64	-
+Float	+	UInt8	-
+Float	+	UInt16	-
+Float	+	UInt32	-
+Float	+	UInt64	-
+Float	+	Float	Float
+Float	+	Float32	-
+Float	+	Float64	-
+Float	+	Bool	-
+Float	+	String	-
+Float	+	Bytes	-
+Float	+	List[Int]	-
+Float	+	List[String]	-
+Float	+	Int?	-
+Float	+	(Int, Int)	-
+Float	+	Map[String, Int]	-
+Float	+	Rec	-
+Float	+	Col	-
+Float32	+	Int	-
+Float32	+	Int8	-
+Float32	+	Int16	-
+Float32	+	Int32	-
+Float32	+	Int64	-
+Float32	+	UInt8	-
+Float32	+	UInt16	-
+Float32	+	UInt32	-
+Float32	+	UInt64	-
+Float32	+	Float	-
+Float32	+	Float32	Float32
+Float32	+	Float64	-
+Float32	+	Bool	-
+Float32	+	String	-
+Float32	+	Bytes	-
+Float32	+	List[Int]	-
+Float32	+	List[String]	-
+Float32	+	Int?	-
+Float32	+	(Int, Int)	-
+Float32	+	Map[String, Int]	-
+Float32	+	Rec	-
+Float32	+	Col	-
+Float64	+	Int	-
+Float64	+	Int8	-
+Float64	+	Int16	-
+Float64	+	Int32	-
+Float64	+	Int64	-
+Float64	+	UInt8	-
+Float64	+	UInt16	-
+Float64	+	UInt32	-
+Float64	+	UInt64	-
+Float64	+	Float	-
+Float64	+	Float32	-
+Float64	+	Float64	Float64
+Float64	+	Bool	-
+Float64	+	String	-
+Float64	+	Bytes	-
+Float64	+	List[Int]	-
+Float64	+	List[String]	-
+Float64	+	Int?	-
+Float64	+	(Int, Int)	-
+Float64	+	Map[String, Int]	-
+Float64	+	Rec	-
+Float64	+	Col	-
+Bool	+	Int	-
+Bool	+	Int8	-
+Bool	+	Int16	-
+Bool	+	Int32	-
+Bool	+	Int64	-
+Bool	+	UInt8	-
+Bool	+	UInt16	-
+Bool	+	UInt32	-
+Bool	+	UInt64	-
+Bool	+	Float	-
+Bool	+	Float32	-
+Bool	+	Float64	-
+Bool	+	Bool	-
+Bool	+	String	-
+Bool	+	Bytes	-
+Bool	+	List[Int]	-
+Bool	+	List[String]	-
+Bool	+	Int?	-
+Bool	+	(Int, Int)	-
+Bool	+	Map[String, Int]	-
+Bool	+	Rec	-
+Bool	+	Col	-
+String	+	Int	-
+String	+	Int8	-
+String	+	Int16	-
+String	+	Int32	-
+String	+	Int64	-
+String	+	UInt8	-
+String	+	UInt16	-
+String	+	UInt32	-
+String	+	UInt64	-
+String	+	Float	-
+String	+	Float32	-
+String	+	Float64	-
+String	+	Bool	-
+String	+	String	String
+String	+	Bytes	-
+String	+	List[Int]	-
+String	+	List[String]	-
+String	+	Int?	-
+String	+	(Int, Int)	-
+String	+	Map[String, Int]	-
+String	+	Rec	-
+String	+	Col	-
+Bytes	+	Int	-
+Bytes	+	Int8	-
+Bytes	+	Int16	-
+Bytes	+	Int32	-
+Bytes	+	Int64	-
+Bytes	+	UInt8	-
+Bytes	+	UInt16	-
+Bytes	+	UInt32	-
+Bytes	+	UInt64	-
+Bytes	+	Float	-
+Bytes	+	Float32	-
+Bytes	+	Float64	-
+Bytes	+	Bool	-
+Bytes	+	String	-
+Bytes	+	Bytes	Bytes
+Bytes	+	List[Int]	-
+Bytes	+	List[String]	-
+Bytes	+	Int?	-
+Bytes	+	(Int, Int)	-
+Bytes	+	Map[String, Int]	-
+Bytes	+	Rec	-
+Bytes	+	Col	-
+List[Int]	+	Int	-
+List[Int]	+	Int8	-
+List[Int]	+	Int16	-
+List[Int]	+	Int32	-
+List[Int]	+	Int64	-
+List[Int]	+	UInt8	-
+List[Int]	+	UInt16	-
+List[Int]	+	UInt32	-
+List[Int]	+	UInt64	-
+List[Int]	+	Float	-
+List[Int]	+	Float32	-
+List[Int]	+	Float64	-
+List[Int]	+	Bool	-
+List[Int]	+	String	-
+List[Int]	+	Bytes	-
+List[Int]	+	List[Int]	List[Int]
+List[Int]	+	List[String]	-
+List[Int]	+	Int?	-
+List[Int]	+	(Int, Int)	-
+List[Int]	+	Map[String, Int]	-
+List[Int]	+	Rec	-
+List[Int]	+	Col	-
+List[String]	+	Int	-
+List[String]	+	Int8	-
+List[String]	+	Int16	-
+List[String]	+	Int32	-
+List[String]	+	Int64	-
+List[String]	+	UInt8	-
+List[String]	+	UInt16	-
+List[String]	+	UInt32	-
+List[String]	+	UInt64	-
+List[String]	+	Float	-
+List[String]	+	Float32	-
+List[String]	+	Float64	-
+List[String]	+	Bool	-
+List[String]	+	String	-
+List[String]	+	Bytes	-
+List[String]	+	List[Int]	-
+List[String]	+	List[String]	List[String]
+List[String]	+	Int?	-
+List[String]	+	(Int, Int)	-
+List[String]	+	Map[String, Int]	-
+List[String]	+	Rec	-
+List[String]	+	Col	-
+Int?	+	Int	-
+Int?	+	Int8	-
+Int?	+	Int16	-
+Int?	+	Int32	-
+Int?	+	Int64	-
+Int?	+	UInt8	-
+Int?	+	UInt16	-
+Int?	+	UInt32	-
+Int?	+	UInt64	-
+Int?	+	Float	-
+Int?	+	Float32	-
+Int?	+	Float64	-
+Int?	+	Bool	-
+Int?	+	String	-
+Int?	+	Bytes	-
+Int?	+	List[Int]	-
+Int?	+	List[String]	-
+Int?	+	Int?	-
+Int?	+	(Int, Int)	-
+Int?	+	Map[String, Int]	-
+Int?	+	Rec	-
+Int?	+	Col	-
+(Int, Int)	+	Int	-
+(Int, Int)	+	Int8	-
+(Int, Int)	+	Int16	-
+(Int, Int)	+	Int32	-
+(Int, Int)	+	Int64	-
+(Int, Int)	+	UInt8	-
+(Int, Int)	+	UInt16	-
+(Int, Int)	+	UInt32	-
+(Int, Int)	+	UInt64	-
+(Int, Int)	+	Float	-
+(Int, Int)	+	Float32	-
+(Int, Int)	+	Float64	-
+(Int, Int)	+	Bool	-
+(Int, Int)	+	String	-
+(Int, Int)	+	Bytes	-
+(Int, Int)	+	List[Int]	-
+(Int, Int)	+	List[String]	-
+(Int, Int)	+	Int?	-
+(Int, Int)	+	(Int, Int)	-
+(Int, Int)	+	Map[String, Int]	-
+(Int, Int)	+	Rec	-
+(Int, Int)	+	Col	-
+Map[String, Int]	+	Int	-
+Map[String, Int]	+	Int8	-
+Map[String, Int]	+	Int16	-
+Map[String, Int]	+	Int32	-
+Map[String, Int]	+	Int64	-
+Map[String, Int]	+	UInt8	-
+Map[String, Int]	+	UInt16	-
+Map[String, Int]	+	UInt32	-
+Map[String, Int]	+	UInt64	-
+Map[String, Int]	+	Float	-
+Map[String, Int]	+	Float32	-
+Map[String, Int]	+	Float64	-
+Map[String, Int]	+	Bool	-
+Map[String, Int]	+	String	-
+Map[String, Int]	+	Bytes	-
+Map[String, Int]	+	List[Int]	-
+Map[String, Int]	+	List[String]	-
+Map[String, Int]	+	Int?	-
+Map[String, Int]	+	(Int, Int)	-
+Map[String, Int]	+	Map[String, Int]	-
+Map[String, Int]	+	Rec	-
+Map[String, Int]	+	Col	-
+Rec	+	Int	-
+Rec	+	Int8	-
+Rec	+	Int16	-
+Rec	+	Int32	-
+Rec	+	Int64	-
+Rec	+	UInt8	-
+Rec	+	UInt16	-
+Rec	+	UInt32	-
+Rec	+	UInt64	-
+Rec	+	Float	-
+Rec	+	Float32	-
+Rec	+	Float64	-
+Rec	+	Bool	-
+Rec	+	String	-
+Rec	+	Bytes	-
+Rec	+	List[Int]	-
+Rec	+	List[String]	-
+Rec	+	Int?	-
+Rec	+	(Int, Int)	-
+Rec	+	Map[String, Int]	-
+Rec	+	Rec	-
+Rec	+	Col	-
+Col	+	Int	-
+Col	+	Int8	-
+Col	+	Int16	-
+Col	+	Int32	-
+Col	+	Int64	-
+Col	+	UInt8	-
+Col	+	UInt16	-
+Col	+	UInt32	-
+Col	+	UInt64	-
+Col	+	Float	-
+Col	+	Float32	-
+Col	+	Float64	-
+Col	+	Bool	-
+Col	+	String	-
+Col	+	Bytes	-
+Col	+	List[Int]	-
+Col	+	List[String]	-
+Col	+	Int?	-
+Col	+	(Int, Int)	-
+Col	+	Map[String, Int]	-
+Col	+	Rec	-
+Col	+	Col	-
+Int	-	Int	Int
+Int	-	Int8	-
+Int	-	Int16	-
+Int	-	Int32	-
+Int	-	Int64	-
+Int	-	UInt8	-
+Int	-	UInt16	-
+Int	-	UInt32	-
+Int	-	UInt64	-
+Int	-	Float	-
+Int	-	Float32	-
+Int	-	Float64	-
+Int	-	Bool	-
+Int	-	String	-
+Int	-	Bytes	-
+Int	-	List[Int]	-
+Int	-	List[String]	-
+Int	-	Int?	-
+Int	-	(Int, Int)	-
+Int	-	Map[String, Int]	-
+Int	-	Rec	-
+Int	-	Col	-
+Int8	-	Int	-
+Int8	-	Int8	Int8
+Int8	-	Int16	-
+Int8	-	Int32	-
+Int8	-	Int64	-
+Int8	-	UInt8	-
+Int8	-	UInt16	-
+Int8	-	UInt32	-
+Int8	-	UInt64	-
+Int8	-	Float	-
+Int8	-	Float32	-
+Int8	-	Float64	-
+Int8	-	Bool	-
+Int8	-	String	-
+Int8	-	Bytes	-
+Int8	-	List[Int]	-
+Int8	-	List[String]	-
+Int8	-	Int?	-
+Int8	-	(Int, Int)	-
+Int8	-	Map[String, Int]	-
+Int8	-	Rec	-
+Int8	-	Col	-
+Int16	-	Int	-
+Int16	-	Int8	-
+Int16	-	Int16	Int16
+Int16	-	Int32	-
+Int16	-	Int64	-
+Int16	-	UInt8	-
+Int16	-	UInt16	-
+Int16	-	UInt32	-
+Int16	-	UInt64	-
+Int16	-	Float	-
+Int16	-	Float32	-
+Int16	-	Float64	-
+Int16	-	Bool	-
+Int16	-	String	-
+Int16	-	Bytes	-
+Int16	-	List[Int]	-
+Int16	-	List[String]	-
+Int16	-	Int?	-
+Int16	-	(Int, Int)	-
+Int16	-	Map[String, Int]	-
+Int16	-	Rec	-
+Int16	-	Col	-
+Int32	-	Int	-
+Int32	-	Int8	-
+Int32	-	Int16	-
+Int32	-	Int32	Int32
+Int32	-	Int64	-
+Int32	-	UInt8	-
+Int32	-	UInt16	-
+Int32	-	UInt32	-
+Int32	-	UInt64	-
+Int32	-	Float	-
+Int32	-	Float32	-
+Int32	-	Float64	-
+Int32	-	Bool	-
+Int32	-	String	-
+Int32	-	Bytes	-
+Int32	-	List[Int]	-
+Int32	-	List[String]	-
+Int32	-	Int?	-
+Int32	-	(Int, Int)	-
+Int32	-	Map[String, Int]	-
+Int32	-	Rec	-
+Int32	-	Col	-
+Int64	-	Int	-
+Int64	-	Int8	-
+Int64	-	Int16	-
+Int64	-	Int32	-
+Int64	-	Int64	Int64
+Int64	-	UInt8	-
+Int64	-	UInt16	-
+Int64	-	UInt32	-
+Int64	-	UInt64	-
+Int64	-	Float	-
+Int64	-	Float32	-
+Int64	-	Float64	-
+Int64	-	Bool	-
+Int64	-	String	-
+Int64	-	Bytes	-
+Int64	-	List[Int]	-
+Int64	-	List[String]	-
+Int64	-	Int?	-
+Int64	-	(Int, Int)	-
+Int64	-	Map[String, Int]	-
+Int64	-	Rec	-
+Int64	-	Col	-
+UInt8	-	Int	-
+UInt8	-	Int8	-
+UInt8	-	Int16	-
+UInt8	-	Int32	-
+UInt8	-	Int64	-
+UInt8	-	UInt8	UInt8
+UInt8	-	UInt16	-
+UInt8	-	UInt32	-
+UInt8	-	UInt64	-
+UInt8	-	Float	-
+UInt8	-	Float32	-
+UInt8	-	Float64	-
+UInt8	-	Bool	-
+UInt8	-	String	-
+UInt8	-	Bytes	-
+UInt8	-	List[Int]	-
+UInt8	-	List[String]	-
+UInt8	-	Int?	-
+UInt8	-	(Int, Int)	-
+UInt8	-	Map[String, Int]	-
+UInt8	-	Rec	-
+UInt8	-	Col	-
+UInt16	-	Int	-
+UInt16	-	Int8	-
+UInt16	-	Int16	-
+UInt16	-	Int32	-
+UInt16	-	Int64	-
+UInt16	-	UInt8	-
+UInt16	-	UInt16	UInt16
+UInt16	-	UInt32	-
+UInt16	-	UInt64	-
+UInt16	-	Float	-
+UInt16	-	Float32	-
+UInt16	-	Float64	-
+UInt16	-	Bool	-
+UInt16	-	String	-
+UInt16	-	Bytes	-
+UInt16	-	List[Int]	-
+UInt16	-	List[String]	-
+UInt16	-	Int?	-
+UInt16	-	(Int, Int)	-
+UInt16	-	Map[String, Int]	-
+UInt16	-	Rec	-
+UInt16	-	Col	-
+UInt32	-	Int	-
+UInt32	-	Int8	-
+UInt32	-	Int16	-
+UInt32	-	Int32	-
+UInt32	-	Int64	-
+UInt32	-	UInt8	-
+UInt32	-	UInt16	-
+UInt32	-	UInt32	UInt32
+UInt32	-	UInt64	-
+UInt32	-	Float	-
+UInt32	-	Float32	-
+UInt32	-	Float64	-
+UInt32	-	Bool	-
+UInt32	-	String	-
+UInt32	-	Bytes	-
+UInt32	-	List[Int]	-
+UInt32	-	List[String]	-
+UInt32	-	Int?	-
+UInt32	-	(Int, Int)	-
+UInt32	-	Map[String, Int]	-
+UInt32	-	Rec	-
+UInt32	-	Col	-
+UInt64	-	Int	-
+UInt64	-	Int8	-
+UInt64	-	Int16	-
+UInt64	-	Int32	-
+UInt64	-	Int64	-
+UInt64	-	UInt8	-
+UInt64	-	UInt16	-
+UInt64	-	UInt32	-
+UInt64	-	UInt64	UInt64
+UInt64	-	Float	-
+UInt64	-	Float32	-
+UInt64	-	Float64	-
+UInt64	-	Bool	-
+UInt64	-	String	-
+UInt64	-	Bytes	-
+UInt64	-	List[Int]	-
+UInt64	-	List[String]	-
+UInt64	-	Int?	-
+UInt64	-	(Int, Int)	-
+UInt64	-	Map[String, Int]	-
+UInt64	-	Rec	-
+UInt64	-	Col	-
+Float	-	Int	-
+Float	-	Int8	-
+Float	-	Int16	-
+Float	-	Int32	-
+Float	-	Int64	-
+Float	-	UInt8	-
+Float	-	UInt16	-
+Float	-	UInt32	-
+Float	-	UInt64	-
+Float	-	Float	Float
+Float	-	Float32	-
+Float	-	Float64	-
+Float	-	Bool	-
+Float	-	String	-
+Float	-	Bytes	-
+Float	-	List[Int]	-
+Float	-	List[String]	-
+Float	-	Int?	-
+Float	-	(Int, Int)	-
+Float	-	Map[String, Int]	-
+Float	-	Rec	-
+Float	-	Col	-
+Float32	-	Int	-
+Float32	-	Int8	-
+Float32	-	Int16	-
+Float32	-	Int32	-
+Float32	-	Int64	-
+Float32	-	UInt8	-
+Float32	-	UInt16	-
+Float32	-	UInt32	-
+Float32	-	UInt64	-
+Float32	-	Float	-
+Float32	-	Float32	Float32
+Float32	-	Float64	-
+Float32	-	Bool	-
+Float32	-	String	-
+Float32	-	Bytes	-
+Float32	-	List[Int]	-
+Float32	-	List[String]	-
+Float32	-	Int?	-
+Float32	-	(Int, Int)	-
+Float32	-	Map[String, Int]	-
+Float32	-	Rec	-
+Float32	-	Col	-
+Float64	-	Int	-
+Float64	-	Int8	-
+Float64	-	Int16	-
+Float64	-	Int32	-
+Float64	-	Int64	-
+Float64	-	UInt8	-
+Float64	-	UInt16	-
+Float64	-	UInt32	-
+Float64	-	UInt64	-
+Float64	-	Float	-
+Float64	-	Float32	-
+Float64	-	Float64	Float64
+Float64	-	Bool	-
+Float64	-	String	-
+Float64	-	Bytes	-
+Float64	-	List[Int]	-
+Float64	-	List[String]	-
+Float64	-	Int?	-
+Float64	-	(Int, Int)	-
+Float64	-	Map[String, Int]	-
+Float64	-	Rec	-
+Float64	-	Col	-
+Bool	-	Int	-
+Bool	-	Int8	-
+Bool	-	Int16	-
+Bool	-	Int32	-
+Bool	-	Int64	-
+Bool	-	UInt8	-
+Bool	-	UInt16	-
+Bool	-	UInt32	-
+Bool	-	UInt64	-
+Bool	-	Float	-
+Bool	-	Float32	-
+Bool	-	Float64	-
+Bool	-	Bool	-
+Bool	-	String	-
+Bool	-	Bytes	-
+Bool	-	List[Int]	-
+Bool	-	List[String]	-
+Bool	-	Int?	-
+Bool	-	(Int, Int)	-
+Bool	-	Map[String, Int]	-
+Bool	-	Rec	-
+Bool	-	Col	-
+String	-	Int	-
+String	-	Int8	-
+String	-	Int16	-
+String	-	Int32	-
+String	-	Int64	-
+String	-	UInt8	-
+String	-	UInt16	-
+String	-	UInt32	-
+String	-	UInt64	-
+String	-	Float	-
+String	-	Float32	-
+String	-	Float64	-
+String	-	Bool	-
+String	-	String	-
+String	-	Bytes	-
+String	-	List[Int]	-
+String	-	List[String]	-
+String	-	Int?	-
+String	-	(Int, Int)	-
+String	-	Map[String, Int]	-
+String	-	Rec	-
+String	-	Col	-
+Bytes	-	Int	-
+Bytes	-	Int8	-
+Bytes	-	Int16	-
+Bytes	-	Int32	-
+Bytes	-	Int64	-
+Bytes	-	UInt8	-
+Bytes	-	UInt16	-
+Bytes	-	UInt32	-
+Bytes	-	UInt64	-
+Bytes	-	Float	-
+Bytes	-	Float32	-
+Bytes	-	Float64	-
+Bytes	-	Bool	-
+Bytes	-	String	-
+Bytes	-	Bytes	-
+Bytes	-	List[Int]	-
+Bytes	-	List[String]	-
+Bytes	-	Int?	-
+Bytes	-	(Int, Int)	-
+Bytes	-	Map[String, Int]	-
+Bytes	-	Rec	-
+Bytes	-	Col	-
+List[Int]	-	Int	-
+List[Int]	-	Int8	-
+List[Int]	-	Int16	-
+List[Int]	-	Int32	-
+List[Int]	-	Int64	-
+List[Int]	-	UInt8	-
+List[Int]	-	UInt16	-
+List[Int]	-	UInt32	-
+List[Int]	-	UInt64	-
+List[Int]	-	Float	-
+List[Int]	-	Float32	-
+List[Int]	-	Float64	-
+List[Int]	-	Bool	-
+List[Int]	-	String	-
+List[Int]	-	Bytes	-
+List[Int]	-	List[Int]	-
+List[Int]	-	List[String]	-
+List[Int]	-	Int?	-
+List[Int]	-	(Int, Int)	-
+List[Int]	-	Map[String, Int]	-
+List[Int]	-	Rec	-
+List[Int]	-	Col	-
+List[String]	-	Int	-
+List[String]	-	Int8	-
+List[String]	-	Int16	-
+List[String]	-	Int32	-
+List[String]	-	Int64	-
+List[String]	-	UInt8	-
+List[String]	-	UInt16	-
+List[String]	-	UInt32	-
+List[String]	-	UInt64	-
+List[String]	-	Float	-
+List[String]	-	Float32	-
+List[String]	-	Float64	-
+List[String]	-	Bool	-
+List[String]	-	String	-
+List[String]	-	Bytes	-
+List[String]	-	List[Int]	-
+List[String]	-	List[String]	-
+List[String]	-	Int?	-
+List[String]	-	(Int, Int)	-
+List[String]	-	Map[String, Int]	-
+List[String]	-	Rec	-
+List[String]	-	Col	-
+Int?	-	Int	-
+Int?	-	Int8	-
+Int?	-	Int16	-
+Int?	-	Int32	-
+Int?	-	Int64	-
+Int?	-	UInt8	-
+Int?	-	UInt16	-
+Int?	-	UInt32	-
+Int?	-	UInt64	-
+Int?	-	Float	-
+Int?	-	Float32	-
+Int?	-	Float64	-
+Int?	-	Bool	-
+Int?	-	String	-
+Int?	-	Bytes	-
+Int?	-	List[Int]	-
+Int?	-	List[String]	-
+Int?	-	Int?	-
+Int?	-	(Int, Int)	-
+Int?	-	Map[String, Int]	-
+Int?	-	Rec	-
+Int?	-	Col	-
+(Int, Int)	-	Int	-
+(Int, Int)	-	Int8	-
+(Int, Int)	-	Int16	-
+(Int, Int)	-	Int32	-
+(Int, Int)	-	Int64	-
+(Int, Int)	-	UInt8	-
+(Int, Int)	-	UInt16	-
+(Int, Int)	-	UInt32	-
+(Int, Int)	-	UInt64	-
+(Int, Int)	-	Float	-
+(Int, Int)	-	Float32	-
+(Int, Int)	-	Float64	-
+(Int, Int)	-	Bool	-
+(Int, Int)	-	String	-
+(Int, Int)	-	Bytes	-
+(Int, Int)	-	List[Int]	-
+(Int, Int)	-	List[String]	-
+(Int, Int)	-	Int?	-
+(Int, Int)	-	(Int, Int)	-
+(Int, Int)	-	Map[String, Int]	-
+(Int, Int)	-	Rec	-
+(Int, Int)	-	Col	-
+Map[String, Int]	-	Int	-
+Map[String, Int]	-	Int8	-
+Map[String, Int]	-	Int16	-
+Map[String, Int]	-	Int32	-
+Map[String, Int]	-	Int64	-
+Map[String, Int]	-	UInt8	-
+Map[String, Int]	-	UInt16	-
+Map[String, Int]	-	UInt32	-
+Map[String, Int]	-	UInt64	-
+Map[String, Int]	-	Float	-
+Map[String, Int]	-	Float32	-
+Map[String, Int]	-	Float64	-
+Map[String, Int]	-	Bool	-
+Map[String, Int]	-	String	-
+Map[String, Int]	-	Bytes	-
+Map[String, Int]	-	List[Int]	-
+Map[String, Int]	-	List[String]	-
+Map[String, Int]	-	Int?	-
+Map[String, Int]	-	(Int, Int)	-
+Map[String, Int]	-	Map[String, Int]	-
+Map[String, Int]	-	Rec	-
+Map[String, Int]	-	Col	-
+Rec	-	Int	-
+Rec	-	Int8	-
+Rec	-	Int16	-
+Rec	-	Int32	-
+Rec	-	Int64	-
+Rec	-	UInt8	-
+Rec	-	UInt16	-
+Rec	-	UInt32	-
+Rec	-	UInt64	-
+Rec	-	Float	-
+Rec	-	Float32	-
+Rec	-	Float64	-
+Rec	-	Bool	-
+Rec	-	String	-
+Rec	-	Bytes	-
+Rec	-	List[Int]	-
+Rec	-	List[String]	-
+Rec	-	Int?	-
+Rec	-	(Int, Int)	-
+Rec	-	Map[String, Int]	-
+Rec	-	Rec	-
+Rec	-	Col	-
+Col	-	Int	-
+Col	-	Int8	-
+Col	-	Int16	-
+Col	-	Int32	-
+Col	-	Int64	-
+Col	-	UInt8	-
+Col	-	UInt16	-
+Col	-	UInt32	-
+Col	-	UInt64	-
+Col	-	Float	-
+Col	-	Float32	-
+Col	-	Float64	-
+Col	-	Bool	-
+Col	-	String	-
+Col	-	Bytes	-
+Col	-	List[Int]	-
+Col	-	List[String]	-
+Col	-	Int?	-
+Col	-	(Int, Int)	-
+Col	-	Map[String, Int]	-
+Col	-	Rec	-
+Col	-	Col	-
+Int	*	Int	Int
+Int	*	Int8	-
+Int	*	Int16	-
+Int	*	Int32	-
+Int	*	Int64	-
+Int	*	UInt8	-
+Int	*	UInt16	-
+Int	*	UInt32	-
+Int	*	UInt64	-
+Int	*	Float	-
+Int	*	Float32	-
+Int	*	Float64	-
+Int	*	Bool	-
+Int	*	String	-
+Int	*	Bytes	-
+Int	*	List[Int]	-
+Int	*	List[String]	-
+Int	*	Int?	-
+Int	*	(Int, Int)	-
+Int	*	Map[String, Int]	-
+Int	*	Rec	-
+Int	*	Col	-
+Int8	*	Int	-
+Int8	*	Int8	Int8
+Int8	*	Int16	-
+Int8	*	Int32	-
+Int8	*	Int64	-
+Int8	*	UInt8	-
+Int8	*	UInt16	-
+Int8	*	UInt32	-
+Int8	*	UInt64	-
+Int8	*	Float	-
+Int8	*	Float32	-
+Int8	*	Float64	-
+Int8	*	Bool	-
+Int8	*	String	-
+Int8	*	Bytes	-
+Int8	*	List[Int]	-
+Int8	*	List[String]	-
+Int8	*	Int?	-
+Int8	*	(Int, Int)	-
+Int8	*	Map[String, Int]	-
+Int8	*	Rec	-
+Int8	*	Col	-
+Int16	*	Int	-
+Int16	*	Int8	-
+Int16	*	Int16	Int16
+Int16	*	Int32	-
+Int16	*	Int64	-
+Int16	*	UInt8	-
+Int16	*	UInt16	-
+Int16	*	UInt32	-
+Int16	*	UInt64	-
+Int16	*	Float	-
+Int16	*	Float32	-
+Int16	*	Float64	-
+Int16	*	Bool	-
+Int16	*	String	-
+Int16	*	Bytes	-
+Int16	*	List[Int]	-
+Int16	*	List[String]	-
+Int16	*	Int?	-
+Int16	*	(Int, Int)	-
+Int16	*	Map[String, Int]	-
+Int16	*	Rec	-
+Int16	*	Col	-
+Int32	*	Int	-
+Int32	*	Int8	-
+Int32	*	Int16	-
+Int32	*	Int32	Int32
+Int32	*	Int64	-
+Int32	*	UInt8	-
+Int32	*	UInt16	-
+Int32	*	UInt32	-
+Int32	*	UInt64	-
+Int32	*	Float	-
+Int32	*	Float32	-
+Int32	*	Float64	-
+Int32	*	Bool	-
+Int32	*	String	-
+Int32	*	Bytes	-
+Int32	*	List[Int]	-
+Int32	*	List[String]	-
+Int32	*	Int?	-
+Int32	*	(Int, Int)	-
+Int32	*	Map[String, Int]	-
+Int32	*	Rec	-
+Int32	*	Col	-
+Int64	*	Int	-
+Int64	*	Int8	-
+Int64	*	Int16	-
+Int64	*	Int32	-
+Int64	*	Int64	Int64
+Int64	*	UInt8	-
+Int64	*	UInt16	-
+Int64	*	UInt32	-
+Int64	*	UInt64	-
+Int64	*	Float	-
+Int64	*	Float32	-
+Int64	*	Float64	-
+Int64	*	Bool	-
+Int64	*	String	-
+Int64	*	Bytes	-
+Int64	*	List[Int]	-
+Int64	*	List[String]	-
+Int64	*	Int?	-
+Int64	*	(Int, Int)	-
+Int64	*	Map[String, Int]	-
+Int64	*	Rec	-
+Int64	*	Col	-
+UInt8	*	Int	-
+UInt8	*	Int8	-
+UInt8	*	Int16	-
+UInt8	*	Int32	-
+UInt8	*	Int64	-
+UInt8	*	UInt8	UInt8
+UInt8	*	UInt16	-
+UInt8	*	UInt32	-
+UInt8	*	UInt64	-
+UInt8	*	Float	-
+UInt8	*	Float32	-
+UInt8	*	Float64	-
+UInt8	*	Bool	-
+UInt8	*	String	-
+UInt8	*	Bytes	-
+UInt8	*	List[Int]	-
+UInt8	*	List[String]	-
+UInt8	*	Int?	-
+UInt8	*	(Int, Int)	-
+UInt8	*	Map[String, Int]	-
+UInt8	*	Rec	-
+UInt8	*	Col	-
+UInt16	*	Int	-
+UInt16	*	Int8	-
+UInt16	*	Int16	-
+UInt16	*	Int32	-
+UInt16	*	Int64	-
+UInt16	*	UInt8	-
+UInt16	*	UInt16	UInt16
+UInt16	*	UInt32	-
+UInt16	*	UInt64	-
+UInt16	*	Float	-
+UInt16	*	Float32	-
+UInt16	*	Float64	-
+UInt16	*	Bool	-
+UInt16	*	String	-
+UInt16	*	Bytes	-
+UInt16	*	List[Int]	-
+UInt16	*	List[String]	-
+UInt16	*	Int?	-
+UInt16	*	(Int, Int)	-
+UInt16	*	Map[String, Int]	-
+UInt16	*	Rec	-
+UInt16	*	Col	-
+UInt32	*	Int	-
+UInt32	*	Int8	-
+UInt32	*	Int16	-
+UInt32	*	Int32	-
+UInt32	*	Int64	-
+UInt32	*	UInt8	-
+UInt32	*	UInt16	-
+UInt32	*	UInt32	UInt32
+UInt32	*	UInt64	-
+UInt32	*	Float	-
+UInt32	*	Float32	-
+UInt32	*	Float64	-
+UInt32	*	Bool	-
+UInt32	*	String	-
+UInt32	*	Bytes	-
+UInt32	*	List[Int]	-
+UInt32	*	List[String]	-
+UInt32	*	Int?	-
+UInt32	*	(Int, Int)	-
+UInt32	*	Map[String, Int]	-
+UInt32	*	Rec	-
+UInt32	*	Col	-
+UInt64	*	Int	-
+UInt64	*	Int8	-
+UInt64	*	Int16	-
+UInt64	*	Int32	-
+UInt64	*	Int64	-
+UInt64	*	UInt8	-
+UInt64	*	UInt16	-
+UInt64	*	UInt32	-
+UInt64	*	UInt64	UInt64
+UInt64	*	Float	-
+UInt64	*	Float32	-
+UInt64	*	Float64	-
+UInt64	*	Bool	-
+UInt64	*	String	-
+UInt64	*	Bytes	-
+UInt64	*	List[Int]	-
+UInt64	*	List[String]	-
+UInt64	*	Int?	-
+UInt64	*	(Int, Int)	-
+UInt64	*	Map[String, Int]	-
+UInt64	*	Rec	-
+UInt64	*	Col	-
+Float	*	Int	-
+Float	*	Int8	-
+Float	*	Int16	-
+Float	*	Int32	-
+Float	*	Int64	-
+Float	*	UInt8	-
+Float	*	UInt16	-
+Float	*	UInt32	-
+Float	*	UInt64	-
+Float	*	Float	Float
+Float	*	Float32	-
+Float	*	Float64	-
+Float	*	Bool	-
+Float	*	String	-
+Float	*	Bytes	-
+Float	*	List[Int]	-
+Float	*	List[String]	-
+Float	*	Int?	-
+Float	*	(Int, Int)	-
+Float	*	Map[String, Int]	-
+Float	*	Rec	-
+Float	*	Col	-
+Float32	*	Int	-
+Float32	*	Int8	-
+Float32	*	Int16	-
+Float32	*	Int32	-
+Float32	*	Int64	-
+Float32	*	UInt8	-
+Float32	*	UInt16	-
+Float32	*	UInt32	-
+Float32	*	UInt64	-
+Float32	*	Float	-
+Float32	*	Float32	Float32
+Float32	*	Float64	-
+Float32	*	Bool	-
+Float32	*	String	-
+Float32	*	Bytes	-
+Float32	*	List[Int]	-
+Float32	*	List[String]	-
+Float32	*	Int?	-
+Float32	*	(Int, Int)	-
+Float32	*	Map[String, Int]	-
+Float32	*	Rec	-
+Float32	*	Col	-
+Float64	*	Int	-
+Float64	*	Int8	-
+Float64	*	Int16	-
+Float64	*	Int32	-
+Float64	*	Int64	-
+Float64	*	UInt8	-
+Float64	*	UInt16	-
+Float64	*	UInt32	-
+Float64	*	UInt64	-
+Float64	*	Float	-
+Float64	*	Float32	-
+Float64	*	Float64	Float64
+Float64	*	Bool	-
+Float64	*	String	-
+Float64	*	Bytes	-
+Float64	*	List[Int]	-
+Float64	*	List[String]	-
+Float64	*	Int?	-
+Float64	*	(Int, Int)	-
+Float64	*	Map[String, Int]	-
+Float64	*	Rec	-
+Float64	*	Col	-
+Bool	*	Int	-
+Bool	*	Int8	-
+Bool	*	Int16	-
+Bool	*	Int32	-
+Bool	*	Int64	-
+Bool	*	UInt8	-
+Bool	*	UInt16	-
+Bool	*	UInt32	-
+Bool	*	UInt64	-
+Bool	*	Float	-
+Bool	*	Float32	-
+Bool	*	Float64	-
+Bool	*	Bool	-
+Bool	*	String	-
+Bool	*	Bytes	-
+Bool	*	List[Int]	-
+Bool	*	List[String]	-
+Bool	*	Int?	-
+Bool	*	(Int, Int)	-
+Bool	*	Map[String, Int]	-
+Bool	*	Rec	-
+Bool	*	Col	-
+String	*	Int	-
+String	*	Int8	-
+String	*	Int16	-
+String	*	Int32	-
+String	*	Int64	-
+String	*	UInt8	-
+String	*	UInt16	-
+String	*	UInt32	-
+String	*	UInt64	-
+String	*	Float	-
+String	*	Float32	-
+String	*	Float64	-
+String	*	Bool	-
+String	*	String	-
+String	*	Bytes	-
+String	*	List[Int]	-
+String	*	List[String]	-
+String	*	Int?	-
+String	*	(Int, Int)	-
+String	*	Map[String, Int]	-
+String	*	Rec	-
+String	*	Col	-
+Bytes	*	Int	-
+Bytes	*	Int8	-
+Bytes	*	Int16	-
+Bytes	*	Int32	-
+Bytes	*	Int64	-
+Bytes	*	UInt8	-
+Bytes	*	UInt16	-
+Bytes	*	UInt32	-
+Bytes	*	UInt64	-
+Bytes	*	Float	-
+Bytes	*	Float32	-
+Bytes	*	Float64	-
+Bytes	*	Bool	-
+Bytes	*	String	-
+Bytes	*	Bytes	-
+Bytes	*	List[Int]	-
+Bytes	*	List[String]	-
+Bytes	*	Int?	-
+Bytes	*	(Int, Int)	-
+Bytes	*	Map[String, Int]	-
+Bytes	*	Rec	-
+Bytes	*	Col	-
+List[Int]	*	Int	-
+List[Int]	*	Int8	-
+List[Int]	*	Int16	-
+List[Int]	*	Int32	-
+List[Int]	*	Int64	-
+List[Int]	*	UInt8	-
+List[Int]	*	UInt16	-
+List[Int]	*	UInt32	-
+List[Int]	*	UInt64	-
+List[Int]	*	Float	-
+List[Int]	*	Float32	-
+List[Int]	*	Float64	-
+List[Int]	*	Bool	-
+List[Int]	*	String	-
+List[Int]	*	Bytes	-
+List[Int]	*	List[Int]	-
+List[Int]	*	List[String]	-
+List[Int]	*	Int?	-
+List[Int]	*	(Int, Int)	-
+List[Int]	*	Map[String, Int]	-
+List[Int]	*	Rec	-
+List[Int]	*	Col	-
+List[String]	*	Int	-
+List[String]	*	Int8	-
+List[String]	*	Int16	-
+List[String]	*	Int32	-
+List[String]	*	Int64	-
+List[String]	*	UInt8	-
+List[String]	*	UInt16	-
+List[String]	*	UInt32	-
+List[String]	*	UInt64	-
+List[String]	*	Float	-
+List[String]	*	Float32	-
+List[String]	*	Float64	-
+List[String]	*	Bool	-
+List[String]	*	String	-
+List[String]	*	Bytes	-
+List[String]	*	List[Int]	-
+List[String]	*	List[String]	-
+List[String]	*	Int?	-
+List[String]	*	(Int, Int)	-
+List[String]	*	Map[String, Int]	-
+List[String]	*	Rec	-
+List[String]	*	Col	-
+Int?	*	Int	-
+Int?	*	Int8	-
+Int?	*	Int16	-
+Int?	*	Int32	-
+Int?	*	Int64	-
+Int?	*	UInt8	-
+Int?	*	UInt16	-
+Int?	*	UInt32	-
+Int?	*	UInt64	-
+Int?	*	Float	-
+Int?	*	Float32	-
+Int?	*	Float64	-
+Int?	*	Bool	-
+Int?	*	String	-
+Int?	*	Bytes	-
+Int?	*	List[Int]	-
+Int?	*	List[String]	-
+Int?	*	Int?	-
+Int?	*	(Int, Int)	-
+Int?	*	Map[String, Int]	-
+Int?	*	Rec	-
+Int?	*	Col	-
+(Int, Int)	*	Int	-
+(Int, Int)	*	Int8	-
+(Int, Int)	*	Int16	-
+(Int, Int)	*	Int32	-
+(Int, Int)	*	Int64	-
+(Int, Int)	*	UInt8	-
+(Int, Int)	*	UInt16	-
+(Int, Int)	*	UInt32	-
+(Int, Int)	*	UInt64	-
+(Int, Int)	*	Float	-
+(Int, Int)	*	Float32	-
+(Int, Int)	*	Float64	-
+(Int, Int)	*	Bool	-
+(Int, Int)	*	String	-
+(Int, Int)	*	Bytes	-
+(Int, Int)	*	List[Int]	-
+(Int, Int)	*	List[String]	-
+(Int, Int)	*	Int?	-
+(Int, Int)	*	(Int, Int)	-
+(Int, Int)	*	Map[String, Int]	-
+(Int, Int)	*	Rec	-
+(Int, Int)	*	Col	-
+Map[String, Int]	*	Int	-
+Map[String, Int]	*	Int8	-
+Map[String, Int]	*	Int16	-
+Map[String, Int]	*	Int32	-
+Map[String, Int]	*	Int64	-
+Map[String, Int]	*	UInt8	-
+Map[String, Int]	*	UInt16	-
+Map[String, Int]	*	UInt32	-
+Map[String, Int]	*	UInt64	-
+Map[String, Int]	*	Float	-
+Map[String, Int]	*	Float32	-
+Map[String, Int]	*	Float64	-
+Map[String, Int]	*	Bool	-
+Map[String, Int]	*	String	-
+Map[String, Int]	*	Bytes	-
+Map[String, Int]	*	List[Int]	-
+Map[String, Int]	*	List[String]	-
+Map[String, Int]	*	Int?	-
+Map[String, Int]	*	(Int, Int)	-
+Map[String, Int]	*	Map[String, Int]	-
+Map[String, Int]	*	Rec	-
+Map[String, Int]	*	Col	-
+Rec	*	Int	-
+Rec	*	Int8	-
+Rec	*	Int16	-
+Rec	*	Int32	-
+Rec	*	Int64	-
+Rec	*	UInt8	-
+Rec	*	UInt16	-
+Rec	*	UInt32	-
+Rec	*	UInt64	-
+Rec	*	Float	-
+Rec	*	Float32	-
+Rec	*	Float64	-
+Rec	*	Bool	-
+Rec	*	String	-
+Rec	*	Bytes	-
+Rec	*	List[Int]	-
+Rec	*	List[String]	-
+Rec	*	Int?	-
+Rec	*	(Int, Int)	-
+Rec	*	Map[String, Int]	-
+Rec	*	Rec	-
+Rec	*	Col	-
+Col	*	Int	-
+Col	*	Int8	-
+Col	*	Int16	-
+Col	*	Int32	-
+Col	*	Int64	-
+Col	*	UInt8	-
+Col	*	UInt16	-
+Col	*	UInt32	-
+Col	*	UInt64	-
+Col	*	Float	-
+Col	*	Float32	-
+Col	*	Float64	-
+Col	*	Bool	-
+Col	*	String	-
+Col	*	Bytes	-
+Col	*	List[Int]	-
+Col	*	List[String]	-
+Col	*	Int?	-
+Col	*	(Int, Int)	-
+Col	*	Map[String, Int]	-
+Col	*	Rec	-
+Col	*	Col	-
+Int	/	Int	Int
+Int	/	Int8	-
+Int	/	Int16	-
+Int	/	Int32	-
+Int	/	Int64	-
+Int	/	UInt8	-
+Int	/	UInt16	-
+Int	/	UInt32	-
+Int	/	UInt64	-
+Int	/	Float	-
+Int	/	Float32	-
+Int	/	Float64	-
+Int	/	Bool	-
+Int	/	String	-
+Int	/	Bytes	-
+Int	/	List[Int]	-
+Int	/	List[String]	-
+Int	/	Int?	-
+Int	/	(Int, Int)	-
+Int	/	Map[String, Int]	-
+Int	/	Rec	-
+Int	/	Col	-
+Int8	/	Int	-
+Int8	/	Int8	Int8
+Int8	/	Int16	-
+Int8	/	Int32	-
+Int8	/	Int64	-
+Int8	/	UInt8	-
+Int8	/	UInt16	-
+Int8	/	UInt32	-
+Int8	/	UInt64	-
+Int8	/	Float	-
+Int8	/	Float32	-
+Int8	/	Float64	-
+Int8	/	Bool	-
+Int8	/	String	-
+Int8	/	Bytes	-
+Int8	/	List[Int]	-
+Int8	/	List[String]	-
+Int8	/	Int?	-
+Int8	/	(Int, Int)	-
+Int8	/	Map[String, Int]	-
+Int8	/	Rec	-
+Int8	/	Col	-
+Int16	/	Int	-
+Int16	/	Int8	-
+Int16	/	Int16	Int16
+Int16	/	Int32	-
+Int16	/	Int64	-
+Int16	/	UInt8	-
+Int16	/	UInt16	-
+Int16	/	UInt32	-
+Int16	/	UInt64	-
+Int16	/	Float	-
+Int16	/	Float32	-
+Int16	/	Float64	-
+Int16	/	Bool	-
+Int16	/	String	-
+Int16	/	Bytes	-
+Int16	/	List[Int]	-
+Int16	/	List[String]	-
+Int16	/	Int?	-
+Int16	/	(Int, Int)	-
+Int16	/	Map[String, Int]	-
+Int16	/	Rec	-
+Int16	/	Col	-
+Int32	/	Int	-
+Int32	/	Int8	-
+Int32	/	Int16	-
+Int32	/	Int32	Int32
+Int32	/	Int64	-
+Int32	/	UInt8	-
+Int32	/	UInt16	-
+Int32	/	UInt32	-
+Int32	/	UInt64	-
+Int32	/	Float	-
+Int32	/	Float32	-
+Int32	/	Float64	-
+Int32	/	Bool	-
+Int32	/	String	-
+Int32	/	Bytes	-
+Int32	/	List[Int]	-
+Int32	/	List[String]	-
+Int32	/	Int?	-
+Int32	/	(Int, Int)	-
+Int32	/	Map[String, Int]	-
+Int32	/	Rec	-
+Int32	/	Col	-
+Int64	/	Int	-
+Int64	/	Int8	-
+Int64	/	Int16	-
+Int64	/	Int32	-
+Int64	/	Int64	Int64
+Int64	/	UInt8	-
+Int64	/	UInt16	-
+Int64	/	UInt32	-
+Int64	/	UInt64	-
+Int64	/	Float	-
+Int64	/	Float32	-
+Int64	/	Float64	-
+Int64	/	Bool	-
+Int64	/	String	-
+Int64	/	Bytes	-
+Int64	/	List[Int]	-
+Int64	/	List[String]	-
+Int64	/	Int?	-
+Int64	/	(Int, Int)	-
+Int64	/	Map[String, Int]	-
+Int64	/	Rec	-
+Int64	/	Col	-
+UInt8	/	Int	-
+UInt8	/	Int8	-
+UInt8	/	Int16	-
+UInt8	/	Int32	-
+UInt8	/	Int64	-
+UInt8	/	UInt8	UInt8
+UInt8	/	UInt16	-
+UInt8	/	UInt32	-
+UInt8	/	UInt64	-
+UInt8	/	Float	-
+UInt8	/	Float32	-
+UInt8	/	Float64	-
+UInt8	/	Bool	-
+UInt8	/	String	-
+UInt8	/	Bytes	-
+UInt8	/	List[Int]	-
+UInt8	/	List[String]	-
+UInt8	/	Int?	-
+UInt8	/	(Int, Int)	-
+UInt8	/	Map[String, Int]	-
+UInt8	/	Rec	-
+UInt8	/	Col	-
+UInt16	/	Int	-
+UInt16	/	Int8	-
+UInt16	/	Int16	-
+UInt16	/	Int32	-
+UInt16	/	Int64	-
+UInt16	/	UInt8	-
+UInt16	/	UInt16	UInt16
+UInt16	/	UInt32	-
+UInt16	/	UInt64	-
+UInt16	/	Float	-
+UInt16	/	Float32	-
+UInt16	/	Float64	-
+UInt16	/	Bool	-
+UInt16	/	String	-
+UInt16	/	Bytes	-
+UInt16	/	List[Int]	-
+UInt16	/	List[String]	-
+UInt16	/	Int?	-
+UInt16	/	(Int, Int)	-
+UInt16	/	Map[String, Int]	-
+UInt16	/	Rec	-
+UInt16	/	Col	-
+UInt32	/	Int	-
+UInt32	/	Int8	-
+UInt32	/	Int16	-
+UInt32	/	Int32	-
+UInt32	/	Int64	-
+UInt32	/	UInt8	-
+UInt32	/	UInt16	-
+UInt32	/	UInt32	UInt32
+UInt32	/	UInt64	-
+UInt32	/	Float	-
+UInt32	/	Float32	-
+UInt32	/	Float64	-
+UInt32	/	Bool	-
+UInt32	/	String	-
+UInt32	/	Bytes	-
+UInt32	/	List[Int]	-
+UInt32	/	List[String]	-
+UInt32	/	Int?	-
+UInt32	/	(Int, Int)	-
+UInt32	/	Map[String, Int]	-
+UInt32	/	Rec	-
+UInt32	/	Col	-
+UInt64	/	Int	-
+UInt64	/	Int8	-
+UInt64	/	Int16	-
+UInt64	/	Int32	-
+UInt64	/	Int64	-
+UInt64	/	UInt8	-
+UInt64	/	UInt16	-
+UInt64	/	UInt32	-
+UInt64	/	UInt64	UInt64
+UInt64	/	Float	-
+UInt64	/	Float32	-
+UInt64	/	Float64	-
+UInt64	/	Bool	-
+UInt64	/	String	-
+UInt64	/	Bytes	-
+UInt64	/	List[Int]	-
+UInt64	/	List[String]	-
+UInt64	/	Int?	-
+UInt64	/	(Int, Int)	-
+UInt64	/	Map[String, Int]	-
+UInt64	/	Rec	-
+UInt64	/	Col	-
+Float	/	Int	-
+Float	/	Int8	-
+Float	/	Int16	-
+Float	/	Int32	-
+Float	/	Int64	-
+Float	/	UInt8	-
+Float	/	UInt16	-
+Float	/	UInt32	-
+Float	/	UInt64	-
+Float	/	Float	Float
+Float	/	Float32	-
+Float	/	Float64	-
+Float	/	Bool	-
+Float	/	String	-
+Float	/	Bytes	-
+Float	/	List[Int]	-
+Float	/	List[String]	-
+Float	/	Int?	-
+Float	/	(Int, Int)	-
+Float	/	Map[String, Int]	-
+Float	/	Rec	-
+Float	/	Col	-
+Float32	/	Int	-
+Float32	/	Int8	-
+Float32	/	Int16	-
+Float32	/	Int32	-
+Float32	/	Int64	-
+Float32	/	UInt8	-
+Float32	/	UInt16	-
+Float32	/	UInt32	-
+Float32	/	UInt64	-
+Float32	/	Float	-
+Float32	/	Float32	Float32
+Float32	/	Float64	-
+Float32	/	Bool	-
+Float32	/	String	-
+Float32	/	Bytes	-
+Float32	/	List[Int]	-
+Float32	/	List[String]	-
+Float32	/	Int?	-
+Float32	/	(Int, Int)	-
+Float32	/	Map[String, Int]	-
+Float32	/	Rec	-
+Float32	/	Col	-
+Float64	/	Int	-
+Float64	/	Int8	-
+Float64	/	Int16	-
+Float64	/	Int32	-
+Float64	/	Int64	-
+Float64	/	UInt8	-
+Float64	/	UInt16	-
+Float64	/	UInt32	-
+Float64	/	UInt64	-
+Float64	/	Float	-
+Float64	/	Float32	-
+Float64	/	Float64	Float64
+Float64	/	Bool	-
+Float64	/	String	-
+Float64	/	Bytes	-
+Float64	/	List[Int]	-
+Float64	/	List[String]	-
+Float64	/	Int?	-
+Float64	/	(Int, Int)	-
+Float64	/	Map[String, Int]	-
+Float64	/	Rec	-
+Float64	/	Col	-
+Bool	/	Int	-
+Bool	/	Int8	-
+Bool	/	Int16	-
+Bool	/	Int32	-
+Bool	/	Int64	-
+Bool	/	UInt8	-
+Bool	/	UInt16	-
+Bool	/	UInt32	-
+Bool	/	UInt64	-
+Bool	/	Float	-
+Bool	/	Float32	-
+Bool	/	Float64	-
+Bool	/	Bool	-
+Bool	/	String	-
+Bool	/	Bytes	-
+Bool	/	List[Int]	-
+Bool	/	List[String]	-
+Bool	/	Int?	-
+Bool	/	(Int, Int)	-
+Bool	/	Map[String, Int]	-
+Bool	/	Rec	-
+Bool	/	Col	-
+String	/	Int	-
+String	/	Int8	-
+String	/	Int16	-
+String	/	Int32	-
+String	/	Int64	-
+String	/	UInt8	-
+String	/	UInt16	-
+String	/	UInt32	-
+String	/	UInt64	-
+String	/	Float	-
+String	/	Float32	-
+String	/	Float64	-
+String	/	Bool	-
+String	/	String	-
+String	/	Bytes	-
+String	/	List[Int]	-
+String	/	List[String]	-
+String	/	Int?	-
+String	/	(Int, Int)	-
+String	/	Map[String, Int]	-
+String	/	Rec	-
+String	/	Col	-
+Bytes	/	Int	-
+Bytes	/	Int8	-
+Bytes	/	Int16	-
+Bytes	/	Int32	-
+Bytes	/	Int64	-
+Bytes	/	UInt8	-
+Bytes	/	UInt16	-
+Bytes	/	UInt32	-
+Bytes	/	UInt64	-
+Bytes	/	Float	-
+Bytes	/	Float32	-
+Bytes	/	Float64	-
+Bytes	/	Bool	-
+Bytes	/	String	-
+Bytes	/	Bytes	-
+Bytes	/	List[Int]	-
+Bytes	/	List[String]	-
+Bytes	/	Int?	-
+Bytes	/	(Int, Int)	-
+Bytes	/	Map[String, Int]	-
+Bytes	/	Rec	-
+Bytes	/	Col	-
+List[Int]	/	Int	-
+List[Int]	/	Int8	-
+List[Int]	/	Int16	-
+List[Int]	/	Int32	-
+List[Int]	/	Int64	-
+List[Int]	/	UInt8	-
+List[Int]	/	UInt16	-
+List[Int]	/	UInt32	-
+List[Int]	/	UInt64	-
+List[Int]	/	Float	-
+List[Int]	/	Float32	-
+List[Int]	/	Float64	-
+List[Int]	/	Bool	-
+List[Int]	/	String	-
+List[Int]	/	Bytes	-
+List[Int]	/	List[Int]	-
+List[Int]	/	List[String]	-
+List[Int]	/	Int?	-
+List[Int]	/	(Int, Int)	-
+List[Int]	/	Map[String, Int]	-
+List[Int]	/	Rec	-
+List[Int]	/	Col	-
+List[String]	/	Int	-
+List[String]	/	Int8	-
+List[String]	/	Int16	-
+List[String]	/	Int32	-
+List[String]	/	Int64	-
+List[String]	/	UInt8	-
+List[String]	/	UInt16	-
+List[String]	/	UInt32	-
+List[String]	/	UInt64	-
+List[String]	/	Float	-
+List[String]	/	Float32	-
+List[String]	/	Float64	-
+List[String]	/	Bool	-
+List[String]	/	String	-
+List[String]	/	Bytes	-
+List[String]	/	List[Int]	-
+List[String]	/	List[String]	-
+List[String]	/	Int?	-
+List[String]	/	(Int, Int)	-
+List[String]	/	Map[String, Int]	-
+List[String]	/	Rec	-
+List[String]	/	Col	-
+Int?	/	Int	-
+Int?	/	Int8	-
+Int?	/	Int16	-
+Int?	/	Int32	-
+Int?	/	Int64	-
+Int?	/	UInt8	-
+Int?	/	UInt16	-
+Int?	/	UInt32	-
+Int?	/	UInt64	-
+Int?	/	Float	-
+Int?	/	Float32	-
+Int?	/	Float64	-
+Int?	/	Bool	-
+Int?	/	String	-
+Int?	/	Bytes	-
+Int?	/	List[Int]	-
+Int?	/	List[String]	-
+Int?	/	Int?	-
+Int?	/	(Int, Int)	-
+Int?	/	Map[String, Int]	-
+Int?	/	Rec	-
+Int?	/	Col	-
+(Int, Int)	/	Int	-
+(Int, Int)	/	Int8	-
+(Int, Int)	/	Int16	-
+(Int, Int)	/	Int32	-
+(Int, Int)	/	Int64	-
+(Int, Int)	/	UInt8	-
+(Int, Int)	/	UInt16	-
+(Int, Int)	/	UInt32	-
+(Int, Int)	/	UInt64	-
+(Int, Int)	/	Float	-
+(Int, Int)	/	Float32	-
+(Int, Int)	/	Float64	-
+(Int, Int)	/	Bool	-
+(Int, Int)	/	String	-
+(Int, Int)	/	Bytes	-
+(Int, Int)	/	List[Int]	-
+(Int, Int)	/	List[String]	-
+(Int, Int)	/	Int?	-
+(Int, Int)	/	(Int, Int)	-
+(Int, Int)	/	Map[String, Int]	-
+(Int, Int)	/	Rec	-
+(Int, Int)	/	Col	-
+Map[String, Int]	/	Int	-
+Map[String, Int]	/	Int8	-
+Map[String, Int]	/	Int16	-
+Map[String, Int]	/	Int32	-
+Map[String, Int]	/	Int64	-
+Map[String, Int]	/	UInt8	-
+Map[String, Int]	/	UInt16	-
+Map[String, Int]	/	UInt32	-
+Map[String, Int]	/	UInt64	-
+Map[String, Int]	/	Float	-
+Map[String, Int]	/	Float32	-
+Map[String, Int]	/	Float64	-
+Map[String, Int]	/	Bool	-
+Map[String, Int]	/	String	-
+Map[String, Int]	/	Bytes	-
+Map[String, Int]	/	List[Int]	-
+Map[String, Int]	/	List[String]	-
+Map[String, Int]	/	Int?	-
+Map[String, Int]	/	(Int, Int)	-
+Map[String, Int]	/	Map[String, Int]	-
+Map[String, Int]	/	Rec	-
+Map[String, Int]	/	Col	-
+Rec	/	Int	-
+Rec	/	Int8	-
+Rec	/	Int16	-
+Rec	/	Int32	-
+Rec	/	Int64	-
+Rec	/	UInt8	-
+Rec	/	UInt16	-
+Rec	/	UInt32	-
+Rec	/	UInt64	-
+Rec	/	Float	-
+Rec	/	Float32	-
+Rec	/	Float64	-
+Rec	/	Bool	-
+Rec	/	String	-
+Rec	/	Bytes	-
+Rec	/	List[Int]	-
+Rec	/	List[String]	-
+Rec	/	Int?	-
+Rec	/	(Int, Int)	-
+Rec	/	Map[String, Int]	-
+Rec	/	Rec	-
+Rec	/	Col	-
+Col	/	Int	-
+Col	/	Int8	-
+Col	/	Int16	-
+Col	/	Int32	-
+Col	/	Int64	-
+Col	/	UInt8	-
+Col	/	UInt16	-
+Col	/	UInt32	-
+Col	/	UInt64	-
+Col	/	Float	-
+Col	/	Float32	-
+Col	/	Float64	-
+Col	/	Bool	-
+Col	/	String	-
+Col	/	Bytes	-
+Col	/	List[Int]	-
+Col	/	List[String]	-
+Col	/	Int?	-
+Col	/	(Int, Int)	-
+Col	/	Map[String, Int]	-
+Col	/	Rec	-
+Col	/	Col	-
+Int	%	Int	Int
+Int	%	Int8	-
+Int	%	Int16	-
+Int	%	Int32	-
+Int	%	Int64	-
+Int	%	UInt8	-
+Int	%	UInt16	-
+Int	%	UInt32	-
+Int	%	UInt64	-
+Int	%	Float	-
+Int	%	Float32	-
+Int	%	Float64	-
+Int	%	Bool	-
+Int	%	String	-
+Int	%	Bytes	-
+Int	%	List[Int]	-
+Int	%	List[String]	-
+Int	%	Int?	-
+Int	%	(Int, Int)	-
+Int	%	Map[String, Int]	-
+Int	%	Rec	-
+Int	%	Col	-
+Int8	%	Int	-
+Int8	%	Int8	Int8
+Int8	%	Int16	-
+Int8	%	Int32	-
+Int8	%	Int64	-
+Int8	%	UInt8	-
+Int8	%	UInt16	-
+Int8	%	UInt32	-
+Int8	%	UInt64	-
+Int8	%	Float	-
+Int8	%	Float32	-
+Int8	%	Float64	-
+Int8	%	Bool	-
+Int8	%	String	-
+Int8	%	Bytes	-
+Int8	%	List[Int]	-
+Int8	%	List[String]	-
+Int8	%	Int?	-
+Int8	%	(Int, Int)	-
+Int8	%	Map[String, Int]	-
+Int8	%	Rec	-
+Int8	%	Col	-
+Int16	%	Int	-
+Int16	%	Int8	-
+Int16	%	Int16	Int16
+Int16	%	Int32	-
+Int16	%	Int64	-
+Int16	%	UInt8	-
+Int16	%	UInt16	-
+Int16	%	UInt32	-
+Int16	%	UInt64	-
+Int16	%	Float	-
+Int16	%	Float32	-
+Int16	%	Float64	-
+Int16	%	Bool	-
+Int16	%	String	-
+Int16	%	Bytes	-
+Int16	%	List[Int]	-
+Int16	%	List[String]	-
+Int16	%	Int?	-
+Int16	%	(Int, Int)	-
+Int16	%	Map[String, Int]	-
+Int16	%	Rec	-
+Int16	%	Col	-
+Int32	%	Int	-
+Int32	%	Int8	-
+Int32	%	Int16	-
+Int32	%	Int32	Int32
+Int32	%	Int64	-
+Int32	%	UInt8	-
+Int32	%	UInt16	-
+Int32	%	UInt32	-
+Int32	%	UInt64	-
+Int32	%	Float	-
+Int32	%	Float32	-
+Int32	%	Float64	-
+Int32	%	Bool	-
+Int32	%	String	-
+Int32	%	Bytes	-
+Int32	%	List[Int]	-
+Int32	%	List[String]	-
+Int32	%	Int?	-
+Int32	%	(Int, Int)	-
+Int32	%	Map[String, Int]	-
+Int32	%	Rec	-
+Int32	%	Col	-
+Int64	%	Int	-
+Int64	%	Int8	-
+Int64	%	Int16	-
+Int64	%	Int32	-
+Int64	%	Int64	Int64
+Int64	%	UInt8	-
+Int64	%	UInt16	-
+Int64	%	UInt32	-
+Int64	%	UInt64	-
+Int64	%	Float	-
+Int64	%	Float32	-
+Int64	%	Float64	-
+Int64	%	Bool	-
+Int64	%	String	-
+Int64	%	Bytes	-
+Int64	%	List[Int]	-
+Int64	%	List[String]	-
+Int64	%	Int?	-
+Int64	%	(Int, Int)	-
+Int64	%	Map[String, Int]	-
+Int64	%	Rec	-
+Int64	%	Col	-
+UInt8	%	Int	-
+UInt8	%	Int8	-
+UInt8	%	Int16	-
+UInt8	%	Int32	-
+UInt8	%	Int64	-
+UInt8	%	UInt8	UInt8
+UInt8	%	UInt16	-
+UInt8	%	UInt32	-
+UInt8	%	UInt64	-
+UInt8	%	Float	-
+UInt8	%	Float32	-
+UInt8	%	Float64	-
+UInt8	%	Bool	-
+UInt8	%	String	-
+UInt8	%	Bytes	-
+UInt8	%	List[Int]	-
+UInt8	%	List[String]	-
+UInt8	%	Int?	-
+UInt8	%	(Int, Int)	-
+UInt8	%	Map[String, Int]	-
+UInt8	%	Rec	-
+UInt8	%	Col	-
+UInt16	%	Int	-
+UInt16	%	Int8	-
+UInt16	%	Int16	-
+UInt16	%	Int32	-
+UInt16	%	Int64	-
+UInt16	%	UInt8	-
+UInt16	%	UInt16	UInt16
+UInt16	%	UInt32	-
+UInt16	%	UInt64	-
+UInt16	%	Float	-
+UInt16	%	Float32	-
+UInt16	%	Float64	-
+UInt16	%	Bool	-
+UInt16	%	String	-
+UInt16	%	Bytes	-
+UInt16	%	List[Int]	-
+UInt16	%	List[String]	-
+UInt16	%	Int?	-
+UInt16	%	(Int, Int)	-
+UInt16	%	Map[String, Int]	-
+UInt16	%	Rec	-
+UInt16	%	Col	-
+UInt32	%	Int	-
+UInt32	%	Int8	-
+UInt32	%	Int16	-
+UInt32	%	Int32	-
+UInt32	%	Int64	-
+UInt32	%	UInt8	-
+UInt32	%	UInt16	-
+UInt32	%	UInt32	UInt32
+UInt32	%	UInt64	-
+UInt32	%	Float	-
+UInt32	%	Float32	-
+UInt32	%	Float64	-
+UInt32	%	Bool	-
+UInt32	%	String	-
+UInt32	%	Bytes	-
+UInt32	%	List[Int]	-
+UInt32	%	List[String]	-
+UInt32	%	Int?	-
+UInt32	%	(Int, Int)	-
+UInt32	%	Map[String, Int]	-
+UInt32	%	Rec	-
+UInt32	%	Col	-
+UInt64	%	Int	-
+UInt64	%	Int8	-
+UInt64	%	Int16	-
+UInt64	%	Int32	-
+UInt64	%	Int64	-
+UInt64	%	UInt8	-
+UInt64	%	UInt16	-
+UInt64	%	UInt32	-
+UInt64	%	UInt64	UInt64
+UInt64	%	Float	-
+UInt64	%	Float32	-
+UInt64	%	Float64	-
+UInt64	%	Bool	-
+UInt64	%	String	-
+UInt64	%	Bytes	-
+UInt64	%	List[Int]	-
+UInt64	%	List[String]	-
+UInt64	%	Int?	-
+UInt64	%	(Int, Int)	-
+UInt64	%	Map[String, Int]	-
+UInt64	%	Rec	-
+UInt64	%	Col	-
+Float	%	Int	-
+Float	%	Int8	-
+Float	%	Int16	-
+Float	%	Int32	-
+Float	%	Int64	-
+Float	%	UInt8	-
+Float	%	UInt16	-
+Float	%	UInt32	-
+Float	%	UInt64	-
+Float	%	Float	Float
+Float	%	Float32	-
+Float	%	Float64	-
+Float	%	Bool	-
+Float	%	String	-
+Float	%	Bytes	-
+Float	%	List[Int]	-
+Float	%	List[String]	-
+Float	%	Int?	-
+Float	%	(Int, Int)	-
+Float	%	Map[String, Int]	-
+Float	%	Rec	-
+Float	%	Col	-
+Float32	%	Int	-
+Float32	%	Int8	-
+Float32	%	Int16	-
+Float32	%	Int32	-
+Float32	%	Int64	-
+Float32	%	UInt8	-
+Float32	%	UInt16	-
+Float32	%	UInt32	-
+Float32	%	UInt64	-
+Float32	%	Float	-
+Float32	%	Float32	Float32
+Float32	%	Float64	-
+Float32	%	Bool	-
+Float32	%	String	-
+Float32	%	Bytes	-
+Float32	%	List[Int]	-
+Float32	%	List[String]	-
+Float32	%	Int?	-
+Float32	%	(Int, Int)	-
+Float32	%	Map[String, Int]	-
+Float32	%	Rec	-
+Float32	%	Col	-
+Float64	%	Int	-
+Float64	%	Int8	-
+Float64	%	Int16	-
+Float64	%	Int32	-
+Float64	%	Int64	-
+Float64	%	UInt8	-
+Float64	%	UInt16	-
+Float64	%	UInt32	-
+Float64	%	UInt64	-
+Float64	%	Float	-
+Float64	%	Float32	-
+Float64	%	Float64	Float64
+Float64	%	Bool	-
+Float64	%	String	-
+Float64	%	Bytes	-
+Float64	%	List[Int]	-
+Float64	%	List[String]	-
+Float64	%	Int?	-
+Float64	%	(Int, Int)	-
+Float64	%	Map[String, Int]	-
+Float64	%	Rec	-
+Float64	%	Col	-
+Bool	%	Int	-
+Bool	%	Int8	-
+Bool	%	Int16	-
+Bool	%	Int32	-
+Bool	%	Int64	-
+Bool	%	UInt8	-
+Bool	%	UInt16	-
+Bool	%	UInt32	-
+Bool	%	UInt64	-
+Bool	%	Float	-
+Bool	%	Float32	-
+Bool	%	Float64	-
+Bool	%	Bool	-
+Bool	%	String	-
+Bool	%	Bytes	-
+Bool	%	List[Int]	-
+Bool	%	List[String]	-
+Bool	%	Int?	-
+Bool	%	(Int, Int)	-
+Bool	%	Map[String, Int]	-
+Bool	%	Rec	-
+Bool	%	Col	-
+String	%	Int	-
+String	%	Int8	-
+String	%	Int16	-
+String	%	Int32	-
+String	%	Int64	-
+String	%	UInt8	-
+String	%	UInt16	-
+String	%	UInt32	-
+String	%	UInt64	-
+String	%	Float	-
+String	%	Float32	-
+String	%	Float64	-
+String	%	Bool	-
+String	%	String	-
+String	%	Bytes	-
+String	%	List[Int]	-
+String	%	List[String]	-
+String	%	Int?	-
+String	%	(Int, Int)	-
+String	%	Map[String, Int]	-
+String	%	Rec	-
+String	%	Col	-
+Bytes	%	Int	-
+Bytes	%	Int8	-
+Bytes	%	Int16	-
+Bytes	%	Int32	-
+Bytes	%	Int64	-
+Bytes	%	UInt8	-
+Bytes	%	UInt16	-
+Bytes	%	UInt32	-
+Bytes	%	UInt64	-
+Bytes	%	Float	-
+Bytes	%	Float32	-
+Bytes	%	Float64	-
+Bytes	%	Bool	-
+Bytes	%	String	-
+Bytes	%	Bytes	-
+Bytes	%	List[Int]	-
+Bytes	%	List[String]	-
+Bytes	%	Int?	-
+Bytes	%	(Int, Int)	-
+Bytes	%	Map[String, Int]	-
+Bytes	%	Rec	-
+Bytes	%	Col	-
+List[Int]	%	Int	-
+List[Int]	%	Int8	-
+List[Int]	%	Int16	-
+List[Int]	%	Int32	-
+List[Int]	%	Int64	-
+List[Int]	%	UInt8	-
+List[Int]	%	UInt16	-
+List[Int]	%	UInt32	-
+List[Int]	%	UInt64	-
+List[Int]	%	Float	-
+List[Int]	%	Float32	-
+List[Int]	%	Float64	-
+List[Int]	%	Bool	-
+List[Int]	%	String	-
+List[Int]	%	Bytes	-
+List[Int]	%	List[Int]	-
+List[Int]	%	List[String]	-
+List[Int]	%	Int?	-
+List[Int]	%	(Int, Int)	-
+List[Int]	%	Map[String, Int]	-
+List[Int]	%	Rec	-
+List[Int]	%	Col	-
+List[String]	%	Int	-
+List[String]	%	Int8	-
+List[String]	%	Int16	-
+List[String]	%	Int32	-
+List[String]	%	Int64	-
+List[String]	%	UInt8	-
+List[String]	%	UInt16	-
+List[String]	%	UInt32	-
+List[String]	%	UInt64	-
+List[String]	%	Float	-
+List[String]	%	Float32	-
+List[String]	%	Float64	-
+List[String]	%	Bool	-
+List[String]	%	String	-
+List[String]	%	Bytes	-
+List[String]	%	List[Int]	-
+List[String]	%	List[String]	-
+List[String]	%	Int?	-
+List[String]	%	(Int, Int)	-
+List[String]	%	Map[String, Int]	-
+List[String]	%	Rec	-
+List[String]	%	Col	-
+Int?	%	Int	-
+Int?	%	Int8	-
+Int?	%	Int16	-
+Int?	%	Int32	-
+Int?	%	Int64	-
+Int?	%	UInt8	-
+Int?	%	UInt16	-
+Int?	%	UInt32	-
+Int?	%	UInt64	-
+Int?	%	Float	-
+Int?	%	Float32	-
+Int?	%	Float64	-
+Int?	%	Bool	-
+Int?	%	String	-
+Int?	%	Bytes	-
+Int?	%	List[Int]	-
+Int?	%	List[String]	-
+Int?	%	Int?	-
+Int?	%	(Int, Int)	-
+Int?	%	Map[String, Int]	-
+Int?	%	Rec	-
+Int?	%	Col	-
+(Int, Int)	%	Int	-
+(Int, Int)	%	Int8	-
+(Int, Int)	%	Int16	-
+(Int, Int)	%	Int32	-
+(Int, Int)	%	Int64	-
+(Int, Int)	%	UInt8	-
+(Int, Int)	%	UInt16	-
+(Int, Int)	%	UInt32	-
+(Int, Int)	%	UInt64	-
+(Int, Int)	%	Float	-
+(Int, Int)	%	Float32	-
+(Int, Int)	%	Float64	-
+(Int, Int)	%	Bool	-
+(Int, Int)	%	String	-
+(Int, Int)	%	Bytes	-
+(Int, Int)	%	List[Int]	-
+(Int, Int)	%	List[String]	-
+(Int, Int)	%	Int?	-
+(Int, Int)	%	(Int, Int)	-
+(Int, Int)	%	Map[String, Int]	-
+(Int, Int)	%	Rec	-
+(Int, Int)	%	Col	-
+Map[String, Int]	%	Int	-
+Map[String, Int]	%	Int8	-
+Map[String, Int]	%	Int16	-
+Map[String, Int]	%	Int32	-
+Map[String, Int]	%	Int64	-
+Map[String, Int]	%	UInt8	-
+Map[String, Int]	%	UInt16	-
+Map[String, Int]	%	UInt32	-
+Map[String, Int]	%	UInt64	-
+Map[String, Int]	%	Float	-
+Map[String, Int]	%	Float32	-
+Map[String, Int]	%	Float64	-
+Map[String, Int]	%	Bool	-
+Map[String, Int]	%	String	-
+Map[String, Int]	%	Bytes	-
+Map[String, Int]	%	List[Int]	-
+Map[String, Int]	%	List[String]	-
+Map[String, Int]	%	Int?	-
+Map[String, Int]	%	(Int, Int)	-
+Map[String, Int]	%	Map[String, Int]	-
+Map[String, Int]	%	Rec	-
+Map[String, Int]	%	Col	-
+Rec	%	Int	-
+Rec	%	Int8	-
+Rec	%	Int16	-
+Rec	%	Int32	-
+Rec	%	Int64	-
+Rec	%	UInt8	-
+Rec	%	UInt16	-
+Rec	%	UInt32	-
+Rec	%	UInt64	-
+Rec	%	Float	-
+Rec	%	Float32	-
+Rec	%	Float64	-
+Rec	%	Bool	-
+Rec	%	String	-
+Rec	%	Bytes	-
+Rec	%	List[Int]	-
+Rec	%	List[String]	-
+Rec	%	Int?	-
+Rec	%	(Int, Int)	-
+Rec	%	Map[String, Int]	-
+Rec	%	Rec	-
+Rec	%	Col	-
+Col	%	Int	-
+Col	%	Int8	-
+Col	%	Int16	-
+Col	%	Int32	-
+Col	%	Int64	-
+Col	%	UInt8	-
+Col	%	UInt16	-
+Col	%	UInt32	-
+Col	%	UInt64	-
+Col	%	Float	-
+Col	%	Float32	-
+Col	%	Float64	-
+Col	%	Bool	-
+Col	%	String	-
+Col	%	Bytes	-
+Col	%	List[Int]	-
+Col	%	List[String]	-
+Col	%	Int?	-
+Col	%	(Int, Int)	-
+Col	%	Map[String, Int]	-
+Col	%	Rec	-
+Col	%	Col	-
+Int	^	Int	Int
+Int	^	Int8	-
+Int	^	Int16	-
+Int	^	Int32	-
+Int	^	Int64	-
+Int	^	UInt8	-
+Int	^	UInt16	-
+Int	^	UInt32	-
+Int	^	UInt64	-
+Int	^	Float	-
+Int	^	Float32	-
+Int	^	Float64	-
+Int	^	Bool	-
+Int	^	String	-
+Int	^	Bytes	-
+Int	^	List[Int]	-
+Int	^	List[String]	-
+Int	^	Int?	-
+Int	^	(Int, Int)	-
+Int	^	Map[String, Int]	-
+Int	^	Rec	-
+Int	^	Col	-
+Int8	^	Int	-
+Int8	^	Int8	Int8
+Int8	^	Int16	-
+Int8	^	Int32	-
+Int8	^	Int64	-
+Int8	^	UInt8	-
+Int8	^	UInt16	-
+Int8	^	UInt32	-
+Int8	^	UInt64	-
+Int8	^	Float	-
+Int8	^	Float32	-
+Int8	^	Float64	-
+Int8	^	Bool	-
+Int8	^	String	-
+Int8	^	Bytes	-
+Int8	^	List[Int]	-
+Int8	^	List[String]	-
+Int8	^	Int?	-
+Int8	^	(Int, Int)	-
+Int8	^	Map[String, Int]	-
+Int8	^	Rec	-
+Int8	^	Col	-
+Int16	^	Int	-
+Int16	^	Int8	-
+Int16	^	Int16	Int16
+Int16	^	Int32	-
+Int16	^	Int64	-
+Int16	^	UInt8	-
+Int16	^	UInt16	-
+Int16	^	UInt32	-
+Int16	^	UInt64	-
+Int16	^	Float	-
+Int16	^	Float32	-
+Int16	^	Float64	-
+Int16	^	Bool	-
+Int16	^	String	-
+Int16	^	Bytes	-
+Int16	^	List[Int]	-
+Int16	^	List[String]	-
+Int16	^	Int?	-
+Int16	^	(Int, Int)	-
+Int16	^	Map[String, Int]	-
+Int16	^	Rec	-
+Int16	^	Col	-
+Int32	^	Int	-
+Int32	^	Int8	-
+Int32	^	Int16	-
+Int32	^	Int32	Int32
+Int32	^	Int64	-
+Int32	^	UInt8	-
+Int32	^	UInt16	-
+Int32	^	UInt32	-
+Int32	^	UInt64	-
+Int32	^	Float	-
+Int32	^	Float32	-
+Int32	^	Float64	-
+Int32	^	Bool	-
+Int32	^	String	-
+Int32	^	Bytes	-
+Int32	^	List[Int]	-
+Int32	^	List[String]	-
+Int32	^	Int?	-
+Int32	^	(Int, Int)	-
+Int32	^	Map[String, Int]	-
+Int32	^	Rec	-
+Int32	^	Col	-
+Int64	^	Int	-
+Int64	^	Int8	-
+Int64	^	Int16	-
+Int64	^	Int32	-
+Int64	^	Int64	Int64
+Int64	^	UInt8	-
+Int64	^	UInt16	-
+Int64	^	UInt32	-
+Int64	^	UInt64	-
+Int64	^	Float	-
+Int64	^	Float32	-
+Int64	^	Float64	-
+Int64	^	Bool	-
+Int64	^	String	-
+Int64	^	Bytes	-
+Int64	^	List[Int]	-
+Int64	^	List[String]	-
+Int64	^	Int?	-
+Int64	^	(Int, Int)	-
+Int64	^	Map[String, Int]	-
+Int64	^	Rec	-
+Int64	^	Col	-
+UInt8	^	Int	-
+UInt8	^	Int8	-
+UInt8	^	Int16	-
+UInt8	^	Int32	-
+UInt8	^	Int64	-
+UInt8	^	UInt8	UInt8
+UInt8	^	UInt16	-
+UInt8	^	UInt32	-
+UInt8	^	UInt64	-
+UInt8	^	Float	-
+UInt8	^	Float32	-
+UInt8	^	Float64	-
+UInt8	^	Bool	-
+UInt8	^	String	-
+UInt8	^	Bytes	-
+UInt8	^	List[Int]	-
+UInt8	^	List[String]	-
+UInt8	^	Int?	-
+UInt8	^	(Int, Int)	-
+UInt8	^	Map[String, Int]	-
+UInt8	^	Rec	-
+UInt8	^	Col	-
+UInt16	^	Int	-
+UInt16	^	Int8	-
+UInt16	^	Int16	-
+UInt16	^	Int32	-
+UInt16	^	Int64	-
+UInt16	^	UInt8	-
+UInt16	^	UInt16	UInt16
+UInt16	^	UInt32	-
+UInt16	^	UInt64	-
+UInt16	^	Float	-
+UInt16	^	Float32	-
+UInt16	^	Float64	-
+UInt16	^	Bool	-
+UInt16	^	String	-
+UInt16	^	Bytes	-
+UInt16	^	List[Int]	-
+UInt16	^	List[String]	-
+UInt16	^	Int?	-
+UInt16	^	(Int, Int)	-
+UInt16	^	Map[String, Int]	-
+UInt16	^	Rec	-
+UInt16	^	Col	-
+UInt32	^	Int	-
+UInt32	^	Int8	-
+UInt32	^	Int16	-
+UInt32	^	Int32	-
+UInt32	^	Int64	-
+UInt32	^	UInt8	-
+UInt32	^	UInt16	-
+UInt32	^	UInt32	UInt32
+UInt32	^	UInt64	-
+UInt32	^	Float	-
+UInt32	^	Float32	-
+UInt32	^	Float64	-
+UInt32	^	Bool	-
+UInt32	^	String	-
+UInt32	^	Bytes	-
+UInt32	^	List[Int]	-
+UInt32	^	List[String]	-
+UInt32	^	Int?	-
+UInt32	^	(Int, Int)	-
+UInt32	^	Map[String, Int]	-
+UInt32	^	Rec	-
+UInt32	^	Col	-
+UInt64	^	Int	-
+UInt64	^	Int8	-
+UInt64	^	Int16	-
+UInt64	^	Int32	-
+UInt64	^	Int64	-
+UInt64	^	UInt8	-
+UInt64	^	UInt16	-
+UInt64	^	UInt32	-
+UInt64	^	UInt64	UInt64
+UInt64	^	Float	-
+UInt64	^	Float32	-
+UInt64	^	Float64	-
+UInt64	^	Bool	-
+UInt64	^	String	-
+UInt64	^	Bytes	-
+UInt64	^	List[Int]	-
+UInt64	^	List[String]	-
+UInt64	^	Int?	-
+UInt64	^	(Int, Int)	-
+UInt64	^	Map[String, Int]	-
+UInt64	^	Rec	-
+UInt64	^	Col	-
+Float	^	Int	-
+Float	^	Int8	-
+Float	^	Int16	-
+Float	^	Int32	-
+Float	^	Int64	-
+Float	^	UInt8	-
+Float	^	UInt16	-
+Float	^	UInt32	-
+Float	^	UInt64	-
+Float	^	Float	Float
+Float	^	Float32	-
+Float	^	Float64	-
+Float	^	Bool	-
+Float	^	String	-
+Float	^	Bytes	-
+Float	^	List[Int]	-
+Float	^	List[String]	-
+Float	^	Int?	-
+Float	^	(Int, Int)	-
+Float	^	Map[String, Int]	-
+Float	^	Rec	-
+Float	^	Col	-
+Float32	^	Int	-
+Float32	^	Int8	-
+Float32	^	Int16	-
+Float32	^	Int32	-
+Float32	^	Int64	-
+Float32	^	UInt8	-
+Float32	^	UInt16	-
+Float32	^	UInt32	-
+Float32	^	UInt64	-
+Float32	^	Float	-
+Float32	^	Float32	Float32
+Float32	^	Float64	-
+Float32	^	Bool	-
+Float32	^	String	-
+Float32	^	Bytes	-
+Float32	^	List[Int]	-
+Float32	^	List[String]	-
+Float32	^	Int?	-
+Float32	^	(Int, Int)	-
+Float32	^	Map[String, Int]	-
+Float32	^	Rec	-
+Float32	^	Col	-
+Float64	^	Int	-
+Float64	^	Int8	-
+Float64	^	Int16	-
+Float64	^	Int32	-
+Float64	^	Int64	-
+Float64	^	UInt8	-
+Float64	^	UInt16	-
+Float64	^	UInt32	-
+Float64	^	UInt64	-
+Float64	^	Float	-
+Float64	^	Float32	-
+Float64	^	Float64	Float64
+Float64	^	Bool	-
+Float64	^	String	-
+Float64	^	Bytes	-
+Float64	^	List[Int]	-
+Float64	^	List[String]	-
+Float64	^	Int?	-
+Float64	^	(Int, Int)	-
+Float64	^	Map[String, Int]	-
+Float64	^	Rec	-
+Float64	^	Col	-
+Bool	^	Int	-
+Bool	^	Int8	-
+Bool	^	Int16	-
+Bool	^	Int32	-
+Bool	^	Int64	-
+Bool	^	UInt8	-
+Bool	^	UInt16	-
+Bool	^	UInt32	-
+Bool	^	UInt64	-
+Bool	^	Float	-
+Bool	^	Float32	-
+Bool	^	Float64	-
+Bool	^	Bool	-
+Bool	^	String	-
+Bool	^	Bytes	-
+Bool	^	List[Int]	-
+Bool	^	List[String]	-
+Bool	^	Int?	-
+Bool	^	(Int, Int)	-
+Bool	^	Map[String, Int]	-
+Bool	^	Rec	-
+Bool	^	Col	-
+String	^	Int	-
+String	^	Int8	-
+String	^	Int16	-
+String	^	Int32	-
+String	^	Int64	-
+String	^	UInt8	-
+String	^	UInt16	-
+String	^	UInt32	-
+String	^	UInt64	-
+String	^	Float	-
+String	^	Float32	-
+String	^	Float64	-
+String	^	Bool	-
+String	^	String	-
+String	^	Bytes	-
+String	^	List[Int]	-
+String	^	List[String]	-
+String	^	Int?	-
+String	^	(Int, Int)	-
+String	^	Map[String, Int]	-
+String	^	Rec	-
+String	^	Col	-
+Bytes	^	Int	-
+Bytes	^	Int8	-
+Bytes	^	Int16	-
+Bytes	^	Int32	-
+Bytes	^	Int64	-
+Bytes	^	UInt8	-
+Bytes	^	UInt16	-
+Bytes	^	UInt32	-
+Bytes	^	UInt64	-
+Bytes	^	Float	-
+Bytes	^	Float32	-
+Bytes	^	Float64	-
+Bytes	^	Bool	-
+Bytes	^	String	-
+Bytes	^	Bytes	-
+Bytes	^	List[Int]	-
+Bytes	^	List[String]	-
+Bytes	^	Int?	-
+Bytes	^	(Int, Int)	-
+Bytes	^	Map[String, Int]	-
+Bytes	^	Rec	-
+Bytes	^	Col	-
+List[Int]	^	Int	-
+List[Int]	^	Int8	-
+List[Int]	^	Int16	-
+List[Int]	^	Int32	-
+List[Int]	^	Int64	-
+List[Int]	^	UInt8	-
+List[Int]	^	UInt16	-
+List[Int]	^	UInt32	-
+List[Int]	^	UInt64	-
+List[Int]	^	Float	-
+List[Int]	^	Float32	-
+List[Int]	^	Float64	-
+List[Int]	^	Bool	-
+List[Int]	^	String	-
+List[Int]	^	Bytes	-
+List[Int]	^	List[Int]	-
+List[Int]	^	List[String]	-
+List[Int]	^	Int?	-
+List[Int]	^	(Int, Int)	-
+List[Int]	^	Map[String, Int]	-
+List[Int]	^	Rec	-
+List[Int]	^	Col	-
+List[String]	^	Int	-
+List[String]	^	Int8	-
+List[String]	^	Int16	-
+List[String]	^	Int32	-
+List[String]	^	Int64	-
+List[String]	^	UInt8	-
+List[String]	^	UInt16	-
+List[String]	^	UInt32	-
+List[String]	^	UInt64	-
+List[String]	^	Float	-
+List[String]	^	Float32	-
+List[String]	^	Float64	-
+List[String]	^	Bool	-
+List[String]	^	String	-
+List[String]	^	Bytes	-
+List[String]	^	List[Int]	-
+List[String]	^	List[String]	-
+List[String]	^	Int?	-
+List[String]	^	(Int, Int)	-
+List[String]	^	Map[String, Int]	-
+List[String]	^	Rec	-
+List[String]	^	Col	-
+Int?	^	Int	-
+Int?	^	Int8	-
+Int?	^	Int16	-
+Int?	^	Int32	-
+Int?	^	Int64	-
+Int?	^	UInt8	-
+Int?	^	UInt16	-
+Int?	^	UInt32	-
+Int?	^	UInt64	-
+Int?	^	Float	-
+Int?	^	Float32	-
+Int?	^	Float64	-
+Int?	^	Bool	-
+Int?	^	String	-
+Int?	^	Bytes	-
+Int?	^	List[Int]	-
+Int?	^	List[String]	-
+Int?	^	Int?	-
+Int?	^	(Int, Int)	-
+Int?	^	Map[String, Int]	-
+Int?	^	Rec	-
+Int?	^	Col	-
+(Int, Int)	^	Int	-
+(Int, Int)	^	Int8	-
+(Int, Int)	^	Int16	-
+(Int, Int)	^	Int32	-
+(Int, Int)	^	Int64	-
+(Int, Int)	^	UInt8	-
+(Int, Int)	^	UInt16	-
+(Int, Int)	^	UInt32	-
+(Int, Int)	^	UInt64	-
+(Int, Int)	^	Float	-
+(Int, Int)	^	Float32	-
+(Int, Int)	^	Float64	-
+(Int, Int)	^	Bool	-
+(Int, Int)	^	String	-
+(Int, Int)	^	Bytes	-
+(Int, Int)	^	List[Int]	-
+(Int, Int)	^	List[String]	-
+(Int, Int)	^	Int?	-
+(Int, Int)	^	(Int, Int)	-
+(Int, Int)	^	Map[String, Int]	-
+(Int, Int)	^	Rec	-
+(Int, Int)	^	Col	-
+Map[String, Int]	^	Int	-
+Map[String, Int]	^	Int8	-
+Map[String, Int]	^	Int16	-
+Map[String, Int]	^	Int32	-
+Map[String, Int]	^	Int64	-
+Map[String, Int]	^	UInt8	-
+Map[String, Int]	^	UInt16	-
+Map[String, Int]	^	UInt32	-
+Map[String, Int]	^	UInt64	-
+Map[String, Int]	^	Float	-
+Map[String, Int]	^	Float32	-
+Map[String, Int]	^	Float64	-
+Map[String, Int]	^	Bool	-
+Map[String, Int]	^	String	-
+Map[String, Int]	^	Bytes	-
+Map[String, Int]	^	List[Int]	-
+Map[String, Int]	^	List[String]	-
+Map[String, Int]	^	Int?	-
+Map[String, Int]	^	(Int, Int)	-
+Map[String, Int]	^	Map[String, Int]	-
+Map[String, Int]	^	Rec	-
+Map[String, Int]	^	Col	-
+Rec	^	Int	-
+Rec	^	Int8	-
+Rec	^	Int16	-
+Rec	^	Int32	-
+Rec	^	Int64	-
+Rec	^	UInt8	-
+Rec	^	UInt16	-
+Rec	^	UInt32	-
+Rec	^	UInt64	-
+Rec	^	Float	-
+Rec	^	Float32	-
+Rec	^	Float64	-
+Rec	^	Bool	-
+Rec	^	String	-
+Rec	^	Bytes	-
+Rec	^	List[Int]	-
+Rec	^	List[String]	-
+Rec	^	Int?	-
+Rec	^	(Int, Int)	-
+Rec	^	Map[String, Int]	-
+Rec	^	Rec	-
+Rec	^	Col	-
+Col	^	Int	-
+Col	^	Int8	-
+Col	^	Int16	-
+Col	^	Int32	-
+Col	^	Int64	-
+Col	^	UInt8	-
+Col	^	UInt16	-
+Col	^	UInt32	-
+Col	^	UInt64	-
+Col	^	Float	-
+Col	^	Float32	-
+Col	^	Float64	-
+Col	^	Bool	-
+Col	^	String	-
+Col	^	Bytes	-
+Col	^	List[Int]	-
+Col	^	List[String]	-
+Col	^	Int?	-
+Col	^	(Int, Int)	-
+Col	^	Map[String, Int]	-
+Col	^	Rec	-
+Col	^	Col	-
+Int	<	Int	Bool
+Int	<	Int8	-
+Int	<	Int16	-
+Int	<	Int32	-
+Int	<	Int64	Bool
+Int	<	UInt8	-
+Int	<	UInt16	-
+Int	<	UInt32	-
+Int	<	UInt64	-
+Int	<	Float	-
+Int	<	Float32	-
+Int	<	Float64	-
+Int	<	Bool	-
+Int	<	String	-
+Int	<	Bytes	-
+Int	<	List[Int]	-
+Int	<	List[String]	-
+Int	<	Int?	-
+Int	<	(Int, Int)	-
+Int	<	Map[String, Int]	-
+Int	<	Rec	-
+Int	<	Col	-
+Int8	<	Int	-
+Int8	<	Int8	Bool
+Int8	<	Int16	-
+Int8	<	Int32	-
+Int8	<	Int64	-
+Int8	<	UInt8	-
+Int8	<	UInt16	-
+Int8	<	UInt32	-
+Int8	<	UInt64	-
+Int8	<	Float	-
+Int8	<	Float32	-
+Int8	<	Float64	-
+Int8	<	Bool	-
+Int8	<	String	-
+Int8	<	Bytes	-
+Int8	<	List[Int]	-
+Int8	<	List[String]	-
+Int8	<	Int?	-
+Int8	<	(Int, Int)	-
+Int8	<	Map[String, Int]	-
+Int8	<	Rec	-
+Int8	<	Col	-
+Int16	<	Int	-
+Int16	<	Int8	-
+Int16	<	Int16	Bool
+Int16	<	Int32	-
+Int16	<	Int64	-
+Int16	<	UInt8	-
+Int16	<	UInt16	-
+Int16	<	UInt32	-
+Int16	<	UInt64	-
+Int16	<	Float	-
+Int16	<	Float32	-
+Int16	<	Float64	-
+Int16	<	Bool	-
+Int16	<	String	-
+Int16	<	Bytes	-
+Int16	<	List[Int]	-
+Int16	<	List[String]	-
+Int16	<	Int?	-
+Int16	<	(Int, Int)	-
+Int16	<	Map[String, Int]	-
+Int16	<	Rec	-
+Int16	<	Col	-
+Int32	<	Int	-
+Int32	<	Int8	-
+Int32	<	Int16	-
+Int32	<	Int32	Bool
+Int32	<	Int64	-
+Int32	<	UInt8	-
+Int32	<	UInt16	-
+Int32	<	UInt32	-
+Int32	<	UInt64	-
+Int32	<	Float	-
+Int32	<	Float32	-
+Int32	<	Float64	-
+Int32	<	Bool	-
+Int32	<	String	-
+Int32	<	Bytes	-
+Int32	<	List[Int]	-
+Int32	<	List[String]	-
+Int32	<	Int?	-
+Int32	<	(Int, Int)	-
+Int32	<	Map[String, Int]	-
+Int32	<	Rec	-
+Int32	<	Col	-
+Int64	<	Int	Bool
+Int64	<	Int8	-
+Int64	<	Int16	-
+Int64	<	Int32	-
+Int64	<	Int64	Bool
+Int64	<	UInt8	-
+Int64	<	UInt16	-
+Int64	<	UInt32	-
+Int64	<	UInt64	-
+Int64	<	Float	-
+Int64	<	Float32	-
+Int64	<	Float64	-
+Int64	<	Bool	-
+Int64	<	String	-
+Int64	<	Bytes	-
+Int64	<	List[Int]	-
+Int64	<	List[String]	-
+Int64	<	Int?	-
+Int64	<	(Int, Int)	-
+Int64	<	Map[String, Int]	-
+Int64	<	Rec	-
+Int64	<	Col	-
+UInt8	<	Int	-
+UInt8	<	Int8	-
+UInt8	<	Int16	-
+UInt8	<	Int32	-
+UInt8	<	Int64	-
+UInt8	<	UInt8	Bool
+UInt8	<	UInt16	-
+UInt8	<	UInt32	-
+UInt8	<	UInt64	-
+UInt8	<	Float	-
+UInt8	<	Float32	-
+UInt8	<	Float64	-
+UInt8	<	Bool	-
+UInt8	<	String	-
+UInt8	<	Bytes	-
+UInt8	<	List[Int]	-
+UInt8	<	List[String]	-
+UInt8	<	Int?	-
+UInt8	<	(Int, Int)	-
+UInt8	<	Map[String, Int]	-
+UInt8	<	Rec	-
+UInt8	<	Col	-
+UInt16	<	Int	-
+UInt16	<	Int8	-
+UInt16	<	Int16	-
+UInt16	<	Int32	-
+UInt16	<	Int64	-
+UInt16	<	UInt8	-
+UInt16	<	UInt16	Bool
+UInt16	<	UInt32	-
+UInt16	<	UInt64	-
+UInt16	<	Float	-
+UInt16	<	Float32	-
+UInt16	<	Float64	-
+UInt16	<	Bool	-
+UInt16	<	String	-
+UInt16	<	Bytes	-
+UInt16	<	List[Int]	-
+UInt16	<	List[String]	-
+UInt16	<	Int?	-
+UInt16	<	(Int, Int)	-
+UInt16	<	Map[String, Int]	-
+UInt16	<	Rec	-
+UInt16	<	Col	-
+UInt32	<	Int	-
+UInt32	<	Int8	-
+UInt32	<	Int16	-
+UInt32	<	Int32	-
+UInt32	<	Int64	-
+UInt32	<	UInt8	-
+UInt32	<	UInt16	-
+UInt32	<	UInt32	Bool
+UInt32	<	UInt64	-
+UInt32	<	Float	-
+UInt32	<	Float32	-
+UInt32	<	Float64	-
+UInt32	<	Bool	-
+UInt32	<	String	-
+UInt32	<	Bytes	-
+UInt32	<	List[Int]	-
+UInt32	<	List[String]	-
+UInt32	<	Int?	-
+UInt32	<	(Int, Int)	-
+UInt32	<	Map[String, Int]	-
+UInt32	<	Rec	-
+UInt32	<	Col	-
+UInt64	<	Int	-
+UInt64	<	Int8	-
+UInt64	<	Int16	-
+UInt64	<	Int32	-
+UInt64	<	Int64	-
+UInt64	<	UInt8	-
+UInt64	<	UInt16	-
+UInt64	<	UInt32	-
+UInt64	<	UInt64	Bool
+UInt64	<	Float	-
+UInt64	<	Float32	-
+UInt64	<	Float64	-
+UInt64	<	Bool	-
+UInt64	<	String	-
+UInt64	<	Bytes	-
+UInt64	<	List[Int]	-
+UInt64	<	List[String]	-
+UInt64	<	Int?	-
+UInt64	<	(Int, Int)	-
+UInt64	<	Map[String, Int]	-
+UInt64	<	Rec	-
+UInt64	<	Col	-
+Float	<	Int	-
+Float	<	Int8	-
+Float	<	Int16	-
+Float	<	Int32	-
+Float	<	Int64	-
+Float	<	UInt8	-
+Float	<	UInt16	-
+Float	<	UInt32	-
+Float	<	UInt64	-
+Float	<	Float	Bool
+Float	<	Float32	-
+Float	<	Float64	Bool
+Float	<	Bool	-
+Float	<	String	-
+Float	<	Bytes	-
+Float	<	List[Int]	-
+Float	<	List[String]	-
+Float	<	Int?	-
+Float	<	(Int, Int)	-
+Float	<	Map[String, Int]	-
+Float	<	Rec	-
+Float	<	Col	-
+Float32	<	Int	-
+Float32	<	Int8	-
+Float32	<	Int16	-
+Float32	<	Int32	-
+Float32	<	Int64	-
+Float32	<	UInt8	-
+Float32	<	UInt16	-
+Float32	<	UInt32	-
+Float32	<	UInt64	-
+Float32	<	Float	-
+Float32	<	Float32	Bool
+Float32	<	Float64	-
+Float32	<	Bool	-
+Float32	<	String	-
+Float32	<	Bytes	-
+Float32	<	List[Int]	-
+Float32	<	List[String]	-
+Float32	<	Int?	-
+Float32	<	(Int, Int)	-
+Float32	<	Map[String, Int]	-
+Float32	<	Rec	-
+Float32	<	Col	-
+Float64	<	Int	-
+Float64	<	Int8	-
+Float64	<	Int16	-
+Float64	<	Int32	-
+Float64	<	Int64	-
+Float64	<	UInt8	-
+Float64	<	UInt16	-
+Float64	<	UInt32	-
+Float64	<	UInt64	-
+Float64	<	Float	Bool
+Float64	<	Float32	-
+Float64	<	Float64	Bool
+Float64	<	Bool	-
+Float64	<	String	-
+Float64	<	Bytes	-
+Float64	<	List[Int]	-
+Float64	<	List[String]	-
+Float64	<	Int?	-
+Float64	<	(Int, Int)	-
+Float64	<	Map[String, Int]	-
+Float64	<	Rec	-
+Float64	<	Col	-
+Bool	<	Int	-
+Bool	<	Int8	-
+Bool	<	Int16	-
+Bool	<	Int32	-
+Bool	<	Int64	-
+Bool	<	UInt8	-
+Bool	<	UInt16	-
+Bool	<	UInt32	-
+Bool	<	UInt64	-
+Bool	<	Float	-
+Bool	<	Float32	-
+Bool	<	Float64	-
+Bool	<	Bool	Bool
+Bool	<	String	-
+Bool	<	Bytes	-
+Bool	<	List[Int]	-
+Bool	<	List[String]	-
+Bool	<	Int?	-
+Bool	<	(Int, Int)	-
+Bool	<	Map[String, Int]	-
+Bool	<	Rec	-
+Bool	<	Col	-
+String	<	Int	-
+String	<	Int8	-
+String	<	Int16	-
+String	<	Int32	-
+String	<	Int64	-
+String	<	UInt8	-
+String	<	UInt16	-
+String	<	UInt32	-
+String	<	UInt64	-
+String	<	Float	-
+String	<	Float32	-
+String	<	Float64	-
+String	<	Bool	-
+String	<	String	Bool
+String	<	Bytes	-
+String	<	List[Int]	-
+String	<	List[String]	-
+String	<	Int?	-
+String	<	(Int, Int)	-
+String	<	Map[String, Int]	-
+String	<	Rec	-
+String	<	Col	-
+Bytes	<	Int	-
+Bytes	<	Int8	-
+Bytes	<	Int16	-
+Bytes	<	Int32	-
+Bytes	<	Int64	-
+Bytes	<	UInt8	-
+Bytes	<	UInt16	-
+Bytes	<	UInt32	-
+Bytes	<	UInt64	-
+Bytes	<	Float	-
+Bytes	<	Float32	-
+Bytes	<	Float64	-
+Bytes	<	Bool	-
+Bytes	<	String	-
+Bytes	<	Bytes	-
+Bytes	<	List[Int]	-
+Bytes	<	List[String]	-
+Bytes	<	Int?	-
+Bytes	<	(Int, Int)	-
+Bytes	<	Map[String, Int]	-
+Bytes	<	Rec	-
+Bytes	<	Col	-
+List[Int]	<	Int	-
+List[Int]	<	Int8	-
+List[Int]	<	Int16	-
+List[Int]	<	Int32	-
+List[Int]	<	Int64	-
+List[Int]	<	UInt8	-
+List[Int]	<	UInt16	-
+List[Int]	<	UInt32	-
+List[Int]	<	UInt64	-
+List[Int]	<	Float	-
+List[Int]	<	Float32	-
+List[Int]	<	Float64	-
+List[Int]	<	Bool	-
+List[Int]	<	String	-
+List[Int]	<	Bytes	-
+List[Int]	<	List[Int]	-
+List[Int]	<	List[String]	-
+List[Int]	<	Int?	-
+List[Int]	<	(Int, Int)	-
+List[Int]	<	Map[String, Int]	-
+List[Int]	<	Rec	-
+List[Int]	<	Col	-
+List[String]	<	Int	-
+List[String]	<	Int8	-
+List[String]	<	Int16	-
+List[String]	<	Int32	-
+List[String]	<	Int64	-
+List[String]	<	UInt8	-
+List[String]	<	UInt16	-
+List[String]	<	UInt32	-
+List[String]	<	UInt64	-
+List[String]	<	Float	-
+List[String]	<	Float32	-
+List[String]	<	Float64	-
+List[String]	<	Bool	-
+List[String]	<	String	-
+List[String]	<	Bytes	-
+List[String]	<	List[Int]	-
+List[String]	<	List[String]	-
+List[String]	<	Int?	-
+List[String]	<	(Int, Int)	-
+List[String]	<	Map[String, Int]	-
+List[String]	<	Rec	-
+List[String]	<	Col	-
+Int?	<	Int	-
+Int?	<	Int8	-
+Int?	<	Int16	-
+Int?	<	Int32	-
+Int?	<	Int64	-
+Int?	<	UInt8	-
+Int?	<	UInt16	-
+Int?	<	UInt32	-
+Int?	<	UInt64	-
+Int?	<	Float	-
+Int?	<	Float32	-
+Int?	<	Float64	-
+Int?	<	Bool	-
+Int?	<	String	-
+Int?	<	Bytes	-
+Int?	<	List[Int]	-
+Int?	<	List[String]	-
+Int?	<	Int?	-
+Int?	<	(Int, Int)	-
+Int?	<	Map[String, Int]	-
+Int?	<	Rec	-
+Int?	<	Col	-
+(Int, Int)	<	Int	-
+(Int, Int)	<	Int8	-
+(Int, Int)	<	Int16	-
+(Int, Int)	<	Int32	-
+(Int, Int)	<	Int64	-
+(Int, Int)	<	UInt8	-
+(Int, Int)	<	UInt16	-
+(Int, Int)	<	UInt32	-
+(Int, Int)	<	UInt64	-
+(Int, Int)	<	Float	-
+(Int, Int)	<	Float32	-
+(Int, Int)	<	Float64	-
+(Int, Int)	<	Bool	-
+(Int, Int)	<	String	-
+(Int, Int)	<	Bytes	-
+(Int, Int)	<	List[Int]	-
+(Int, Int)	<	List[String]	-
+(Int, Int)	<	Int?	-
+(Int, Int)	<	(Int, Int)	-
+(Int, Int)	<	Map[String, Int]	-
+(Int, Int)	<	Rec	-
+(Int, Int)	<	Col	-
+Map[String, Int]	<	Int	-
+Map[String, Int]	<	Int8	-
+Map[String, Int]	<	Int16	-
+Map[String, Int]	<	Int32	-
+Map[String, Int]	<	Int64	-
+Map[String, Int]	<	UInt8	-
+Map[String, Int]	<	UInt16	-
+Map[String, Int]	<	UInt32	-
+Map[String, Int]	<	UInt64	-
+Map[String, Int]	<	Float	-
+Map[String, Int]	<	Float32	-
+Map[String, Int]	<	Float64	-
+Map[String, Int]	<	Bool	-
+Map[String, Int]	<	String	-
+Map[String, Int]	<	Bytes	-
+Map[String, Int]	<	List[Int]	-
+Map[String, Int]	<	List[String]	-
+Map[String, Int]	<	Int?	-
+Map[String, Int]	<	(Int, Int)	-
+Map[String, Int]	<	Map[String, Int]	-
+Map[String, Int]	<	Rec	-
+Map[String, Int]	<	Col	-
+Rec	<	Int	-
+Rec	<	Int8	-
+Rec	<	Int16	-
+Rec	<	Int32	-
+Rec	<	Int64	-
+Rec	<	UInt8	-
+Rec	<	UInt16	-
+Rec	<	UInt32	-
+Rec	<	UInt64	-
+Rec	<	Float	-
+Rec	<	Float32	-
+Rec	<	Float64	-
+Rec	<	Bool	-
+Rec	<	String	-
+Rec	<	Bytes	-
+Rec	<	List[Int]	-
+Rec	<	List[String]	-
+Rec	<	Int?	-
+Rec	<	(Int, Int)	-
+Rec	<	Map[String, Int]	-
+Rec	<	Rec	-
+Rec	<	Col	-
+Col	<	Int	-
+Col	<	Int8	-
+Col	<	Int16	-
+Col	<	Int32	-
+Col	<	Int64	-
+Col	<	UInt8	-
+Col	<	UInt16	-
+Col	<	UInt32	-
+Col	<	UInt64	-
+Col	<	Float	-
+Col	<	Float32	-
+Col	<	Float64	-
+Col	<	Bool	-
+Col	<	String	-
+Col	<	Bytes	-
+Col	<	List[Int]	-
+Col	<	List[String]	-
+Col	<	Int?	-
+Col	<	(Int, Int)	-
+Col	<	Map[String, Int]	-
+Col	<	Rec	-
+Col	<	Col	-
+Int	>	Int	Bool
+Int	>	Int8	-
+Int	>	Int16	-
+Int	>	Int32	-
+Int	>	Int64	Bool
+Int	>	UInt8	-
+Int	>	UInt16	-
+Int	>	UInt32	-
+Int	>	UInt64	-
+Int	>	Float	-
+Int	>	Float32	-
+Int	>	Float64	-
+Int	>	Bool	-
+Int	>	String	-
+Int	>	Bytes	-
+Int	>	List[Int]	-
+Int	>	List[String]	-
+Int	>	Int?	-
+Int	>	(Int, Int)	-
+Int	>	Map[String, Int]	-
+Int	>	Rec	-
+Int	>	Col	-
+Int8	>	Int	-
+Int8	>	Int8	Bool
+Int8	>	Int16	-
+Int8	>	Int32	-
+Int8	>	Int64	-
+Int8	>	UInt8	-
+Int8	>	UInt16	-
+Int8	>	UInt32	-
+Int8	>	UInt64	-
+Int8	>	Float	-
+Int8	>	Float32	-
+Int8	>	Float64	-
+Int8	>	Bool	-
+Int8	>	String	-
+Int8	>	Bytes	-
+Int8	>	List[Int]	-
+Int8	>	List[String]	-
+Int8	>	Int?	-
+Int8	>	(Int, Int)	-
+Int8	>	Map[String, Int]	-
+Int8	>	Rec	-
+Int8	>	Col	-
+Int16	>	Int	-
+Int16	>	Int8	-
+Int16	>	Int16	Bool
+Int16	>	Int32	-
+Int16	>	Int64	-
+Int16	>	UInt8	-
+Int16	>	UInt16	-
+Int16	>	UInt32	-
+Int16	>	UInt64	-
+Int16	>	Float	-
+Int16	>	Float32	-
+Int16	>	Float64	-
+Int16	>	Bool	-
+Int16	>	String	-
+Int16	>	Bytes	-
+Int16	>	List[Int]	-
+Int16	>	List[String]	-
+Int16	>	Int?	-
+Int16	>	(Int, Int)	-
+Int16	>	Map[String, Int]	-
+Int16	>	Rec	-
+Int16	>	Col	-
+Int32	>	Int	-
+Int32	>	Int8	-
+Int32	>	Int16	-
+Int32	>	Int32	Bool
+Int32	>	Int64	-
+Int32	>	UInt8	-
+Int32	>	UInt16	-
+Int32	>	UInt32	-
+Int32	>	UInt64	-
+Int32	>	Float	-
+Int32	>	Float32	-
+Int32	>	Float64	-
+Int32	>	Bool	-
+Int32	>	String	-
+Int32	>	Bytes	-
+Int32	>	List[Int]	-
+Int32	>	List[String]	-
+Int32	>	Int?	-
+Int32	>	(Int, Int)	-
+Int32	>	Map[String, Int]	-
+Int32	>	Rec	-
+Int32	>	Col	-
+Int64	>	Int	Bool
+Int64	>	Int8	-
+Int64	>	Int16	-
+Int64	>	Int32	-
+Int64	>	Int64	Bool
+Int64	>	UInt8	-
+Int64	>	UInt16	-
+Int64	>	UInt32	-
+Int64	>	UInt64	-
+Int64	>	Float	-
+Int64	>	Float32	-
+Int64	>	Float64	-
+Int64	>	Bool	-
+Int64	>	String	-
+Int64	>	Bytes	-
+Int64	>	List[Int]	-
+Int64	>	List[String]	-
+Int64	>	Int?	-
+Int64	>	(Int, Int)	-
+Int64	>	Map[String, Int]	-
+Int64	>	Rec	-
+Int64	>	Col	-
+UInt8	>	Int	-
+UInt8	>	Int8	-
+UInt8	>	Int16	-
+UInt8	>	Int32	-
+UInt8	>	Int64	-
+UInt8	>	UInt8	Bool
+UInt8	>	UInt16	-
+UInt8	>	UInt32	-
+UInt8	>	UInt64	-
+UInt8	>	Float	-
+UInt8	>	Float32	-
+UInt8	>	Float64	-
+UInt8	>	Bool	-
+UInt8	>	String	-
+UInt8	>	Bytes	-
+UInt8	>	List[Int]	-
+UInt8	>	List[String]	-
+UInt8	>	Int?	-
+UInt8	>	(Int, Int)	-
+UInt8	>	Map[String, Int]	-
+UInt8	>	Rec	-
+UInt8	>	Col	-
+UInt16	>	Int	-
+UInt16	>	Int8	-
+UInt16	>	Int16	-
+UInt16	>	Int32	-
+UInt16	>	Int64	-
+UInt16	>	UInt8	-
+UInt16	>	UInt16	Bool
+UInt16	>	UInt32	-
+UInt16	>	UInt64	-
+UInt16	>	Float	-
+UInt16	>	Float32	-
+UInt16	>	Float64	-
+UInt16	>	Bool	-
+UInt16	>	String	-
+UInt16	>	Bytes	-
+UInt16	>	List[Int]	-
+UInt16	>	List[String]	-
+UInt16	>	Int?	-
+UInt16	>	(Int, Int)	-
+UInt16	>	Map[String, Int]	-
+UInt16	>	Rec	-
+UInt16	>	Col	-
+UInt32	>	Int	-
+UInt32	>	Int8	-
+UInt32	>	Int16	-
+UInt32	>	Int32	-
+UInt32	>	Int64	-
+UInt32	>	UInt8	-
+UInt32	>	UInt16	-
+UInt32	>	UInt32	Bool
+UInt32	>	UInt64	-
+UInt32	>	Float	-
+UInt32	>	Float32	-
+UInt32	>	Float64	-
+UInt32	>	Bool	-
+UInt32	>	String	-
+UInt32	>	Bytes	-
+UInt32	>	List[Int]	-
+UInt32	>	List[String]	-
+UInt32	>	Int?	-
+UInt32	>	(Int, Int)	-
+UInt32	>	Map[String, Int]	-
+UInt32	>	Rec	-
+UInt32	>	Col	-
+UInt64	>	Int	-
+UInt64	>	Int8	-
+UInt64	>	Int16	-
+UInt64	>	Int32	-
+UInt64	>	Int64	-
+UInt64	>	UInt8	-
+UInt64	>	UInt16	-
+UInt64	>	UInt32	-
+UInt64	>	UInt64	Bool
+UInt64	>	Float	-
+UInt64	>	Float32	-
+UInt64	>	Float64	-
+UInt64	>	Bool	-
+UInt64	>	String	-
+UInt64	>	Bytes	-
+UInt64	>	List[Int]	-
+UInt64	>	List[String]	-
+UInt64	>	Int?	-
+UInt64	>	(Int, Int)	-
+UInt64	>	Map[String, Int]	-
+UInt64	>	Rec	-
+UInt64	>	Col	-
+Float	>	Int	-
+Float	>	Int8	-
+Float	>	Int16	-
+Float	>	Int32	-
+Float	>	Int64	-
+Float	>	UInt8	-
+Float	>	UInt16	-
+Float	>	UInt32	-
+Float	>	UInt64	-
+Float	>	Float	Bool
+Float	>	Float32	-
+Float	>	Float64	Bool
+Float	>	Bool	-
+Float	>	String	-
+Float	>	Bytes	-
+Float	>	List[Int]	-
+Float	>	List[String]	-
+Float	>	Int?	-
+Float	>	(Int, Int)	-
+Float	>	Map[String, Int]	-
+Float	>	Rec	-
+Float	>	Col	-
+Float32	>	Int	-
+Float32	>	Int8	-
+Float32	>	Int16	-
+Float32	>	Int32	-
+Float32	>	Int64	-
+Float32	>	UInt8	-
+Float32	>	UInt16	-
+Float32	>	UInt32	-
+Float32	>	UInt64	-
+Float32	>	Float	-
+Float32	>	Float32	Bool
+Float32	>	Float64	-
+Float32	>	Bool	-
+Float32	>	String	-
+Float32	>	Bytes	-
+Float32	>	List[Int]	-
+Float32	>	List[String]	-
+Float32	>	Int?	-
+Float32	>	(Int, Int)	-
+Float32	>	Map[String, Int]	-
+Float32	>	Rec	-
+Float32	>	Col	-
+Float64	>	Int	-
+Float64	>	Int8	-
+Float64	>	Int16	-
+Float64	>	Int32	-
+Float64	>	Int64	-
+Float64	>	UInt8	-
+Float64	>	UInt16	-
+Float64	>	UInt32	-
+Float64	>	UInt64	-
+Float64	>	Float	Bool
+Float64	>	Float32	-
+Float64	>	Float64	Bool
+Float64	>	Bool	-
+Float64	>	String	-
+Float64	>	Bytes	-
+Float64	>	List[Int]	-
+Float64	>	List[String]	-
+Float64	>	Int?	-
+Float64	>	(Int, Int)	-
+Float64	>	Map[String, Int]	-
+Float64	>	Rec	-
+Float64	>	Col	-
+Bool	>	Int	-
+Bool	>	Int8	-
+Bool	>	Int16	-
+Bool	>	Int32	-
+Bool	>	Int64	-
+Bool	>	UInt8	-
+Bool	>	UInt16	-
+Bool	>	UInt32	-
+Bool	>	UInt64	-
+Bool	>	Float	-
+Bool	>	Float32	-
+Bool	>	Float64	-
+Bool	>	Bool	Bool
+Bool	>	String	-
+Bool	>	Bytes	-
+Bool	>	List[Int]	-
+Bool	>	List[String]	-
+Bool	>	Int?	-
+Bool	>	(Int, Int)	-
+Bool	>	Map[String, Int]	-
+Bool	>	Rec	-
+Bool	>	Col	-
+String	>	Int	-
+String	>	Int8	-
+String	>	Int16	-
+String	>	Int32	-
+String	>	Int64	-
+String	>	UInt8	-
+String	>	UInt16	-
+String	>	UInt32	-
+String	>	UInt64	-
+String	>	Float	-
+String	>	Float32	-
+String	>	Float64	-
+String	>	Bool	-
+String	>	String	Bool
+String	>	Bytes	-
+String	>	List[Int]	-
+String	>	List[String]	-
+String	>	Int?	-
+String	>	(Int, Int)	-
+String	>	Map[String, Int]	-
+String	>	Rec	-
+String	>	Col	-
+Bytes	>	Int	-
+Bytes	>	Int8	-
+Bytes	>	Int16	-
+Bytes	>	Int32	-
+Bytes	>	Int64	-
+Bytes	>	UInt8	-
+Bytes	>	UInt16	-
+Bytes	>	UInt32	-
+Bytes	>	UInt64	-
+Bytes	>	Float	-
+Bytes	>	Float32	-
+Bytes	>	Float64	-
+Bytes	>	Bool	-
+Bytes	>	String	-
+Bytes	>	Bytes	-
+Bytes	>	List[Int]	-
+Bytes	>	List[String]	-
+Bytes	>	Int?	-
+Bytes	>	(Int, Int)	-
+Bytes	>	Map[String, Int]	-
+Bytes	>	Rec	-
+Bytes	>	Col	-
+List[Int]	>	Int	-
+List[Int]	>	Int8	-
+List[Int]	>	Int16	-
+List[Int]	>	Int32	-
+List[Int]	>	Int64	-
+List[Int]	>	UInt8	-
+List[Int]	>	UInt16	-
+List[Int]	>	UInt32	-
+List[Int]	>	UInt64	-
+List[Int]	>	Float	-
+List[Int]	>	Float32	-
+List[Int]	>	Float64	-
+List[Int]	>	Bool	-
+List[Int]	>	String	-
+List[Int]	>	Bytes	-
+List[Int]	>	List[Int]	-
+List[Int]	>	List[String]	-
+List[Int]	>	Int?	-
+List[Int]	>	(Int, Int)	-
+List[Int]	>	Map[String, Int]	-
+List[Int]	>	Rec	-
+List[Int]	>	Col	-
+List[String]	>	Int	-
+List[String]	>	Int8	-
+List[String]	>	Int16	-
+List[String]	>	Int32	-
+List[String]	>	Int64	-
+List[String]	>	UInt8	-
+List[String]	>	UInt16	-
+List[String]	>	UInt32	-
+List[String]	>	UInt64	-
+List[String]	>	Float	-
+List[String]	>	Float32	-
+List[String]	>	Float64	-
+List[String]	>	Bool	-
+List[String]	>	String	-
+List[String]	>	Bytes	-
+List[String]	>	List[Int]	-
+List[String]	>	List[String]	-
+List[String]	>	Int?	-
+List[String]	>	(Int, Int)	-
+List[String]	>	Map[String, Int]	-
+List[String]	>	Rec	-
+List[String]	>	Col	-
+Int?	>	Int	-
+Int?	>	Int8	-
+Int?	>	Int16	-
+Int?	>	Int32	-
+Int?	>	Int64	-
+Int?	>	UInt8	-
+Int?	>	UInt16	-
+Int?	>	UInt32	-
+Int?	>	UInt64	-
+Int?	>	Float	-
+Int?	>	Float32	-
+Int?	>	Float64	-
+Int?	>	Bool	-
+Int?	>	String	-
+Int?	>	Bytes	-
+Int?	>	List[Int]	-
+Int?	>	List[String]	-
+Int?	>	Int?	-
+Int?	>	(Int, Int)	-
+Int?	>	Map[String, Int]	-
+Int?	>	Rec	-
+Int?	>	Col	-
+(Int, Int)	>	Int	-
+(Int, Int)	>	Int8	-
+(Int, Int)	>	Int16	-
+(Int, Int)	>	Int32	-
+(Int, Int)	>	Int64	-
+(Int, Int)	>	UInt8	-
+(Int, Int)	>	UInt16	-
+(Int, Int)	>	UInt32	-
+(Int, Int)	>	UInt64	-
+(Int, Int)	>	Float	-
+(Int, Int)	>	Float32	-
+(Int, Int)	>	Float64	-
+(Int, Int)	>	Bool	-
+(Int, Int)	>	String	-
+(Int, Int)	>	Bytes	-
+(Int, Int)	>	List[Int]	-
+(Int, Int)	>	List[String]	-
+(Int, Int)	>	Int?	-
+(Int, Int)	>	(Int, Int)	-
+(Int, Int)	>	Map[String, Int]	-
+(Int, Int)	>	Rec	-
+(Int, Int)	>	Col	-
+Map[String, Int]	>	Int	-
+Map[String, Int]	>	Int8	-
+Map[String, Int]	>	Int16	-
+Map[String, Int]	>	Int32	-
+Map[String, Int]	>	Int64	-
+Map[String, Int]	>	UInt8	-
+Map[String, Int]	>	UInt16	-
+Map[String, Int]	>	UInt32	-
+Map[String, Int]	>	UInt64	-
+Map[String, Int]	>	Float	-
+Map[String, Int]	>	Float32	-
+Map[String, Int]	>	Float64	-
+Map[String, Int]	>	Bool	-
+Map[String, Int]	>	String	-
+Map[String, Int]	>	Bytes	-
+Map[String, Int]	>	List[Int]	-
+Map[String, Int]	>	List[String]	-
+Map[String, Int]	>	Int?	-
+Map[String, Int]	>	(Int, Int)	-
+Map[String, Int]	>	Map[String, Int]	-
+Map[String, Int]	>	Rec	-
+Map[String, Int]	>	Col	-
+Rec	>	Int	-
+Rec	>	Int8	-
+Rec	>	Int16	-
+Rec	>	Int32	-
+Rec	>	Int64	-
+Rec	>	UInt8	-
+Rec	>	UInt16	-
+Rec	>	UInt32	-
+Rec	>	UInt64	-
+Rec	>	Float	-
+Rec	>	Float32	-
+Rec	>	Float64	-
+Rec	>	Bool	-
+Rec	>	String	-
+Rec	>	Bytes	-
+Rec	>	List[Int]	-
+Rec	>	List[String]	-
+Rec	>	Int?	-
+Rec	>	(Int, Int)	-
+Rec	>	Map[String, Int]	-
+Rec	>	Rec	-
+Rec	>	Col	-
+Col	>	Int	-
+Col	>	Int8	-
+Col	>	Int16	-
+Col	>	Int32	-
+Col	>	Int64	-
+Col	>	UInt8	-
+Col	>	UInt16	-
+Col	>	UInt32	-
+Col	>	UInt64	-
+Col	>	Float	-
+Col	>	Float32	-
+Col	>	Float64	-
+Col	>	Bool	-
+Col	>	String	-
+Col	>	Bytes	-
+Col	>	List[Int]	-
+Col	>	List[String]	-
+Col	>	Int?	-
+Col	>	(Int, Int)	-
+Col	>	Map[String, Int]	-
+Col	>	Rec	-
+Col	>	Col	-
+Int	<=	Int	Bool
+Int	<=	Int8	-
+Int	<=	Int16	-
+Int	<=	Int32	-
+Int	<=	Int64	Bool
+Int	<=	UInt8	-
+Int	<=	UInt16	-
+Int	<=	UInt32	-
+Int	<=	UInt64	-
+Int	<=	Float	-
+Int	<=	Float32	-
+Int	<=	Float64	-
+Int	<=	Bool	-
+Int	<=	String	-
+Int	<=	Bytes	-
+Int	<=	List[Int]	-
+Int	<=	List[String]	-
+Int	<=	Int?	-
+Int	<=	(Int, Int)	-
+Int	<=	Map[String, Int]	-
+Int	<=	Rec	-
+Int	<=	Col	-
+Int8	<=	Int	-
+Int8	<=	Int8	Bool
+Int8	<=	Int16	-
+Int8	<=	Int32	-
+Int8	<=	Int64	-
+Int8	<=	UInt8	-
+Int8	<=	UInt16	-
+Int8	<=	UInt32	-
+Int8	<=	UInt64	-
+Int8	<=	Float	-
+Int8	<=	Float32	-
+Int8	<=	Float64	-
+Int8	<=	Bool	-
+Int8	<=	String	-
+Int8	<=	Bytes	-
+Int8	<=	List[Int]	-
+Int8	<=	List[String]	-
+Int8	<=	Int?	-
+Int8	<=	(Int, Int)	-
+Int8	<=	Map[String, Int]	-
+Int8	<=	Rec	-
+Int8	<=	Col	-
+Int16	<=	Int	-
+Int16	<=	Int8	-
+Int16	<=	Int16	Bool
+Int16	<=	Int32	-
+Int16	<=	Int64	-
+Int16	<=	UInt8	-
+Int16	<=	UInt16	-
+Int16	<=	UInt32	-
+Int16	<=	UInt64	-
+Int16	<=	Float	-
+Int16	<=	Float32	-
+Int16	<=	Float64	-
+Int16	<=	Bool	-
+Int16	<=	String	-
+Int16	<=	Bytes	-
+Int16	<=	List[Int]	-
+Int16	<=	List[String]	-
+Int16	<=	Int?	-
+Int16	<=	(Int, Int)	-
+Int16	<=	Map[String, Int]	-
+Int16	<=	Rec	-
+Int16	<=	Col	-
+Int32	<=	Int	-
+Int32	<=	Int8	-
+Int32	<=	Int16	-
+Int32	<=	Int32	Bool
+Int32	<=	Int64	-
+Int32	<=	UInt8	-
+Int32	<=	UInt16	-
+Int32	<=	UInt32	-
+Int32	<=	UInt64	-
+Int32	<=	Float	-
+Int32	<=	Float32	-
+Int32	<=	Float64	-
+Int32	<=	Bool	-
+Int32	<=	String	-
+Int32	<=	Bytes	-
+Int32	<=	List[Int]	-
+Int32	<=	List[String]	-
+Int32	<=	Int?	-
+Int32	<=	(Int, Int)	-
+Int32	<=	Map[String, Int]	-
+Int32	<=	Rec	-
+Int32	<=	Col	-
+Int64	<=	Int	Bool
+Int64	<=	Int8	-
+Int64	<=	Int16	-
+Int64	<=	Int32	-
+Int64	<=	Int64	Bool
+Int64	<=	UInt8	-
+Int64	<=	UInt16	-
+Int64	<=	UInt32	-
+Int64	<=	UInt64	-
+Int64	<=	Float	-
+Int64	<=	Float32	-
+Int64	<=	Float64	-
+Int64	<=	Bool	-
+Int64	<=	String	-
+Int64	<=	Bytes	-
+Int64	<=	List[Int]	-
+Int64	<=	List[String]	-
+Int64	<=	Int?	-
+Int64	<=	(Int, Int)	-
+Int64	<=	Map[String, Int]	-
+Int64	<=	Rec	-
+Int64	<=	Col	-
+UInt8	<=	Int	-
+UInt8	<=	Int8	-
+UInt8	<=	Int16	-
+UInt8	<=	Int32	-
+UInt8	<=	Int64	-
+UInt8	<=	UInt8	Bool
+UInt8	<=	UInt16	-
+UInt8	<=	UInt32	-
+UInt8	<=	UInt64	-
+UInt8	<=	Float	-
+UInt8	<=	Float32	-
+UInt8	<=	Float64	-
+UInt8	<=	Bool	-
+UInt8	<=	String	-
+UInt8	<=	Bytes	-
+UInt8	<=	List[Int]	-
+UInt8	<=	List[String]	-
+UInt8	<=	Int?	-
+UInt8	<=	(Int, Int)	-
+UInt8	<=	Map[String, Int]	-
+UInt8	<=	Rec	-
+UInt8	<=	Col	-
+UInt16	<=	Int	-
+UInt16	<=	Int8	-
+UInt16	<=	Int16	-
+UInt16	<=	Int32	-
+UInt16	<=	Int64	-
+UInt16	<=	UInt8	-
+UInt16	<=	UInt16	Bool
+UInt16	<=	UInt32	-
+UInt16	<=	UInt64	-
+UInt16	<=	Float	-
+UInt16	<=	Float32	-
+UInt16	<=	Float64	-
+UInt16	<=	Bool	-
+UInt16	<=	String	-
+UInt16	<=	Bytes	-
+UInt16	<=	List[Int]	-
+UInt16	<=	List[String]	-
+UInt16	<=	Int?	-
+UInt16	<=	(Int, Int)	-
+UInt16	<=	Map[String, Int]	-
+UInt16	<=	Rec	-
+UInt16	<=	Col	-
+UInt32	<=	Int	-
+UInt32	<=	Int8	-
+UInt32	<=	Int16	-
+UInt32	<=	Int32	-
+UInt32	<=	Int64	-
+UInt32	<=	UInt8	-
+UInt32	<=	UInt16	-
+UInt32	<=	UInt32	Bool
+UInt32	<=	UInt64	-
+UInt32	<=	Float	-
+UInt32	<=	Float32	-
+UInt32	<=	Float64	-
+UInt32	<=	Bool	-
+UInt32	<=	String	-
+UInt32	<=	Bytes	-
+UInt32	<=	List[Int]	-
+UInt32	<=	List[String]	-
+UInt32	<=	Int?	-
+UInt32	<=	(Int, Int)	-
+UInt32	<=	Map[String, Int]	-
+UInt32	<=	Rec	-
+UInt32	<=	Col	-
+UInt64	<=	Int	-
+UInt64	<=	Int8	-
+UInt64	<=	Int16	-
+UInt64	<=	Int32	-
+UInt64	<=	Int64	-
+UInt64	<=	UInt8	-
+UInt64	<=	UInt16	-
+UInt64	<=	UInt32	-
+UInt64	<=	UInt64	Bool
+UInt64	<=	Float	-
+UInt64	<=	Float32	-
+UInt64	<=	Float64	-
+UInt64	<=	Bool	-
+UInt64	<=	String	-
+UInt64	<=	Bytes	-
+UInt64	<=	List[Int]	-
+UInt64	<=	List[String]	-
+UInt64	<=	Int?	-
+UInt64	<=	(Int, Int)	-
+UInt64	<=	Map[String, Int]	-
+UInt64	<=	Rec	-
+UInt64	<=	Col	-
+Float	<=	Int	-
+Float	<=	Int8	-
+Float	<=	Int16	-
+Float	<=	Int32	-
+Float	<=	Int64	-
+Float	<=	UInt8	-
+Float	<=	UInt16	-
+Float	<=	UInt32	-
+Float	<=	UInt64	-
+Float	<=	Float	Bool
+Float	<=	Float32	-
+Float	<=	Float64	Bool
+Float	<=	Bool	-
+Float	<=	String	-
+Float	<=	Bytes	-
+Float	<=	List[Int]	-
+Float	<=	List[String]	-
+Float	<=	Int?	-
+Float	<=	(Int, Int)	-
+Float	<=	Map[String, Int]	-
+Float	<=	Rec	-
+Float	<=	Col	-
+Float32	<=	Int	-
+Float32	<=	Int8	-
+Float32	<=	Int16	-
+Float32	<=	Int32	-
+Float32	<=	Int64	-
+Float32	<=	UInt8	-
+Float32	<=	UInt16	-
+Float32	<=	UInt32	-
+Float32	<=	UInt64	-
+Float32	<=	Float	-
+Float32	<=	Float32	Bool
+Float32	<=	Float64	-
+Float32	<=	Bool	-
+Float32	<=	String	-
+Float32	<=	Bytes	-
+Float32	<=	List[Int]	-
+Float32	<=	List[String]	-
+Float32	<=	Int?	-
+Float32	<=	(Int, Int)	-
+Float32	<=	Map[String, Int]	-
+Float32	<=	Rec	-
+Float32	<=	Col	-
+Float64	<=	Int	-
+Float64	<=	Int8	-
+Float64	<=	Int16	-
+Float64	<=	Int32	-
+Float64	<=	Int64	-
+Float64	<=	UInt8	-
+Float64	<=	UInt16	-
+Float64	<=	UInt32	-
+Float64	<=	UInt64	-
+Float64	<=	Float	Bool
+Float64	<=	Float32	-
+Float64	<=	Float64	Bool
+Float64	<=	Bool	-
+Float64	<=	String	-
+Float64	<=	Bytes	-
+Float64	<=	List[Int]	-
+Float64	<=	List[String]	-
+Float64	<=	Int?	-
+Float64	<=	(Int, Int)	-
+Float64	<=	Map[String, Int]	-
+Float64	<=	Rec	-
+Float64	<=	Col	-
+Bool	<=	Int	-
+Bool	<=	Int8	-
+Bool	<=	Int16	-
+Bool	<=	Int32	-
+Bool	<=	Int64	-
+Bool	<=	UInt8	-
+Bool	<=	UInt16	-
+Bool	<=	UInt32	-
+Bool	<=	UInt64	-
+Bool	<=	Float	-
+Bool	<=	Float32	-
+Bool	<=	Float64	-
+Bool	<=	Bool	Bool
+Bool	<=	String	-
+Bool	<=	Bytes	-
+Bool	<=	List[Int]	-
+Bool	<=	List[String]	-
+Bool	<=	Int?	-
+Bool	<=	(Int, Int)	-
+Bool	<=	Map[String, Int]	-
+Bool	<=	Rec	-
+Bool	<=	Col	-
+String	<=	Int	-
+String	<=	Int8	-
+String	<=	Int16	-
+String	<=	Int32	-
+String	<=	Int64	-
+String	<=	UInt8	-
+String	<=	UInt16	-
+String	<=	UInt32	-
+String	<=	UInt64	-
+String	<=	Float	-
+String	<=	Float32	-
+String	<=	Float64	-
+String	<=	Bool	-
+String	<=	String	Bool
+String	<=	Bytes	-
+String	<=	List[Int]	-
+String	<=	List[String]	-
+String	<=	Int?	-
+String	<=	(Int, Int)	-
+String	<=	Map[String, Int]	-
+String	<=	Rec	-
+String	<=	Col	-
+Bytes	<=	Int	-
+Bytes	<=	Int8	-
+Bytes	<=	Int16	-
+Bytes	<=	Int32	-
+Bytes	<=	Int64	-
+Bytes	<=	UInt8	-
+Bytes	<=	UInt16	-
+Bytes	<=	UInt32	-
+Bytes	<=	UInt64	-
+Bytes	<=	Float	-
+Bytes	<=	Float32	-
+Bytes	<=	Float64	-
+Bytes	<=	Bool	-
+Bytes	<=	String	-
+Bytes	<=	Bytes	-
+Bytes	<=	List[Int]	-
+Bytes	<=	List[String]	-
+Bytes	<=	Int?	-
+Bytes	<=	(Int, Int)	-
+Bytes	<=	Map[String, Int]	-
+Bytes	<=	Rec	-
+Bytes	<=	Col	-
+List[Int]	<=	Int	-
+List[Int]	<=	Int8	-
+List[Int]	<=	Int16	-
+List[Int]	<=	Int32	-
+List[Int]	<=	Int64	-
+List[Int]	<=	UInt8	-
+List[Int]	<=	UInt16	-
+List[Int]	<=	UInt32	-
+List[Int]	<=	UInt64	-
+List[Int]	<=	Float	-
+List[Int]	<=	Float32	-
+List[Int]	<=	Float64	-
+List[Int]	<=	Bool	-
+List[Int]	<=	String	-
+List[Int]	<=	Bytes	-
+List[Int]	<=	List[Int]	-
+List[Int]	<=	List[String]	-
+List[Int]	<=	Int?	-
+List[Int]	<=	(Int, Int)	-
+List[Int]	<=	Map[String, Int]	-
+List[Int]	<=	Rec	-
+List[Int]	<=	Col	-
+List[String]	<=	Int	-
+List[String]	<=	Int8	-
+List[String]	<=	Int16	-
+List[String]	<=	Int32	-
+List[String]	<=	Int64	-
+List[String]	<=	UInt8	-
+List[String]	<=	UInt16	-
+List[String]	<=	UInt32	-
+List[String]	<=	UInt64	-
+List[String]	<=	Float	-
+List[String]	<=	Float32	-
+List[String]	<=	Float64	-
+List[String]	<=	Bool	-
+List[String]	<=	String	-
+List[String]	<=	Bytes	-
+List[String]	<=	List[Int]	-
+List[String]	<=	List[String]	-
+List[String]	<=	Int?	-
+List[String]	<=	(Int, Int)	-
+List[String]	<=	Map[String, Int]	-
+List[String]	<=	Rec	-
+List[String]	<=	Col	-
+Int?	<=	Int	-
+Int?	<=	Int8	-
+Int?	<=	Int16	-
+Int?	<=	Int32	-
+Int?	<=	Int64	-
+Int?	<=	UInt8	-
+Int?	<=	UInt16	-
+Int?	<=	UInt32	-
+Int?	<=	UInt64	-
+Int?	<=	Float	-
+Int?	<=	Float32	-
+Int?	<=	Float64	-
+Int?	<=	Bool	-
+Int?	<=	String	-
+Int?	<=	Bytes	-
+Int?	<=	List[Int]	-
+Int?	<=	List[String]	-
+Int?	<=	Int?	-
+Int?	<=	(Int, Int)	-
+Int?	<=	Map[String, Int]	-
+Int?	<=	Rec	-
+Int?	<=	Col	-
+(Int, Int)	<=	Int	-
+(Int, Int)	<=	Int8	-
+(Int, Int)	<=	Int16	-
+(Int, Int)	<=	Int32	-
+(Int, Int)	<=	Int64	-
+(Int, Int)	<=	UInt8	-
+(Int, Int)	<=	UInt16	-
+(Int, Int)	<=	UInt32	-
+(Int, Int)	<=	UInt64	-
+(Int, Int)	<=	Float	-
+(Int, Int)	<=	Float32	-
+(Int, Int)	<=	Float64	-
+(Int, Int)	<=	Bool	-
+(Int, Int)	<=	String	-
+(Int, Int)	<=	Bytes	-
+(Int, Int)	<=	List[Int]	-
+(Int, Int)	<=	List[String]	-
+(Int, Int)	<=	Int?	-
+(Int, Int)	<=	(Int, Int)	-
+(Int, Int)	<=	Map[String, Int]	-
+(Int, Int)	<=	Rec	-
+(Int, Int)	<=	Col	-
+Map[String, Int]	<=	Int	-
+Map[String, Int]	<=	Int8	-
+Map[String, Int]	<=	Int16	-
+Map[String, Int]	<=	Int32	-
+Map[String, Int]	<=	Int64	-
+Map[String, Int]	<=	UInt8	-
+Map[String, Int]	<=	UInt16	-
+Map[String, Int]	<=	UInt32	-
+Map[String, Int]	<=	UInt64	-
+Map[String, Int]	<=	Float	-
+Map[String, Int]	<=	Float32	-
+Map[String, Int]	<=	Float64	-
+Map[String, Int]	<=	Bool	-
+Map[String, Int]	<=	String	-
+Map[String, Int]	<=	Bytes	-
+Map[String, Int]	<=	List[Int]	-
+Map[String, Int]	<=	List[String]	-
+Map[String, Int]	<=	Int?	-
+Map[String, Int]	<=	(Int, Int)	-
+Map[String, Int]	<=	Map[String, Int]	-
+Map[String, Int]	<=	Rec	-
+Map[String, Int]	<=	Col	-
+Rec	<=	Int	-
+Rec	<=	Int8	-
+Rec	<=	Int16	-
+Rec	<=	Int32	-
+Rec	<=	Int64	-
+Rec	<=	UInt8	-
+Rec	<=	UInt16	-
+Rec	<=	UInt32	-
+Rec	<=	UInt64	-
+Rec	<=	Float	-
+Rec	<=	Float32	-
+Rec	<=	Float64	-
+Rec	<=	Bool	-
+Rec	<=	String	-
+Rec	<=	Bytes	-
+Rec	<=	List[Int]	-
+Rec	<=	List[String]	-
+Rec	<=	Int?	-
+Rec	<=	(Int, Int)	-
+Rec	<=	Map[String, Int]	-
+Rec	<=	Rec	-
+Rec	<=	Col	-
+Col	<=	Int	-
+Col	<=	Int8	-
+Col	<=	Int16	-
+Col	<=	Int32	-
+Col	<=	Int64	-
+Col	<=	UInt8	-
+Col	<=	UInt16	-
+Col	<=	UInt32	-
+Col	<=	UInt64	-
+Col	<=	Float	-
+Col	<=	Float32	-
+Col	<=	Float64	-
+Col	<=	Bool	-
+Col	<=	String	-
+Col	<=	Bytes	-
+Col	<=	List[Int]	-
+Col	<=	List[String]	-
+Col	<=	Int?	-
+Col	<=	(Int, Int)	-
+Col	<=	Map[String, Int]	-
+Col	<=	Rec	-
+Col	<=	Col	-
+Int	>=	Int	Bool
+Int	>=	Int8	-
+Int	>=	Int16	-
+Int	>=	Int32	-
+Int	>=	Int64	Bool
+Int	>=	UInt8	-
+Int	>=	UInt16	-
+Int	>=	UInt32	-
+Int	>=	UInt64	-
+Int	>=	Float	-
+Int	>=	Float32	-
+Int	>=	Float64	-
+Int	>=	Bool	-
+Int	>=	String	-
+Int	>=	Bytes	-
+Int	>=	List[Int]	-
+Int	>=	List[String]	-
+Int	>=	Int?	-
+Int	>=	(Int, Int)	-
+Int	>=	Map[String, Int]	-
+Int	>=	Rec	-
+Int	>=	Col	-
+Int8	>=	Int	-
+Int8	>=	Int8	Bool
+Int8	>=	Int16	-
+Int8	>=	Int32	-
+Int8	>=	Int64	-
+Int8	>=	UInt8	-
+Int8	>=	UInt16	-
+Int8	>=	UInt32	-
+Int8	>=	UInt64	-
+Int8	>=	Float	-
+Int8	>=	Float32	-
+Int8	>=	Float64	-
+Int8	>=	Bool	-
+Int8	>=	String	-
+Int8	>=	Bytes	-
+Int8	>=	List[Int]	-
+Int8	>=	List[String]	-
+Int8	>=	Int?	-
+Int8	>=	(Int, Int)	-
+Int8	>=	Map[String, Int]	-
+Int8	>=	Rec	-
+Int8	>=	Col	-
+Int16	>=	Int	-
+Int16	>=	Int8	-
+Int16	>=	Int16	Bool
+Int16	>=	Int32	-
+Int16	>=	Int64	-
+Int16	>=	UInt8	-
+Int16	>=	UInt16	-
+Int16	>=	UInt32	-
+Int16	>=	UInt64	-
+Int16	>=	Float	-
+Int16	>=	Float32	-
+Int16	>=	Float64	-
+Int16	>=	Bool	-
+Int16	>=	String	-
+Int16	>=	Bytes	-
+Int16	>=	List[Int]	-
+Int16	>=	List[String]	-
+Int16	>=	Int?	-
+Int16	>=	(Int, Int)	-
+Int16	>=	Map[String, Int]	-
+Int16	>=	Rec	-
+Int16	>=	Col	-
+Int32	>=	Int	-
+Int32	>=	Int8	-
+Int32	>=	Int16	-
+Int32	>=	Int32	Bool
+Int32	>=	Int64	-
+Int32	>=	UInt8	-
+Int32	>=	UInt16	-
+Int32	>=	UInt32	-
+Int32	>=	UInt64	-
+Int32	>=	Float	-
+Int32	>=	Float32	-
+Int32	>=	Float64	-
+Int32	>=	Bool	-
+Int32	>=	String	-
+Int32	>=	Bytes	-
+Int32	>=	List[Int]	-
+Int32	>=	List[String]	-
+Int32	>=	Int?	-
+Int32	>=	(Int, Int)	-
+Int32	>=	Map[String, Int]	-
+Int32	>=	Rec	-
+Int32	>=	Col	-
+Int64	>=	Int	Bool
+Int64	>=	Int8	-
+Int64	>=	Int16	-
+Int64	>=	Int32	-
+Int64	>=	Int64	Bool
+Int64	>=	UInt8	-
+Int64	>=	UInt16	-
+Int64	>=	UInt32	-
+Int64	>=	UInt64	-
+Int64	>=	Float	-
+Int64	>=	Float32	-
+Int64	>=	Float64	-
+Int64	>=	Bool	-
+Int64	>=	String	-
+Int64	>=	Bytes	-
+Int64	>=	List[Int]	-
+Int64	>=	List[String]	-
+Int64	>=	Int?	-
+Int64	>=	(Int, Int)	-
+Int64	>=	Map[String, Int]	-
+Int64	>=	Rec	-
+Int64	>=	Col	-
+UInt8	>=	Int	-
+UInt8	>=	Int8	-
+UInt8	>=	Int16	-
+UInt8	>=	Int32	-
+UInt8	>=	Int64	-
+UInt8	>=	UInt8	Bool
+UInt8	>=	UInt16	-
+UInt8	>=	UInt32	-
+UInt8	>=	UInt64	-
+UInt8	>=	Float	-
+UInt8	>=	Float32	-
+UInt8	>=	Float64	-
+UInt8	>=	Bool	-
+UInt8	>=	String	-
+UInt8	>=	Bytes	-
+UInt8	>=	List[Int]	-
+UInt8	>=	List[String]	-
+UInt8	>=	Int?	-
+UInt8	>=	(Int, Int)	-
+UInt8	>=	Map[String, Int]	-
+UInt8	>=	Rec	-
+UInt8	>=	Col	-
+UInt16	>=	Int	-
+UInt16	>=	Int8	-
+UInt16	>=	Int16	-
+UInt16	>=	Int32	-
+UInt16	>=	Int64	-
+UInt16	>=	UInt8	-
+UInt16	>=	UInt16	Bool
+UInt16	>=	UInt32	-
+UInt16	>=	UInt64	-
+UInt16	>=	Float	-
+UInt16	>=	Float32	-
+UInt16	>=	Float64	-
+UInt16	>=	Bool	-
+UInt16	>=	String	-
+UInt16	>=	Bytes	-
+UInt16	>=	List[Int]	-
+UInt16	>=	List[String]	-
+UInt16	>=	Int?	-
+UInt16	>=	(Int, Int)	-
+UInt16	>=	Map[String, Int]	-
+UInt16	>=	Rec	-
+UInt16	>=	Col	-
+UInt32	>=	Int	-
+UInt32	>=	Int8	-
+UInt32	>=	Int16	-
+UInt32	>=	Int32	-
+UInt32	>=	Int64	-
+UInt32	>=	UInt8	-
+UInt32	>=	UInt16	-
+UInt32	>=	UInt32	Bool
+UInt32	>=	UInt64	-
+UInt32	>=	Float	-
+UInt32	>=	Float32	-
+UInt32	>=	Float64	-
+UInt32	>=	Bool	-
+UInt32	>=	String	-
+UInt32	>=	Bytes	-
+UInt32	>=	List[Int]	-
+UInt32	>=	List[String]	-
+UInt32	>=	Int?	-
+UInt32	>=	(Int, Int)	-
+UInt32	>=	Map[String, Int]	-
+UInt32	>=	Rec	-
+UInt32	>=	Col	-
+UInt64	>=	Int	-
+UInt64	>=	Int8	-
+UInt64	>=	Int16	-
+UInt64	>=	Int32	-
+UInt64	>=	Int64	-
+UInt64	>=	UInt8	-
+UInt64	>=	UInt16	-
+UInt64	>=	UInt32	-
+UInt64	>=	UInt64	Bool
+UInt64	>=	Float	-
+UInt64	>=	Float32	-
+UInt64	>=	Float64	-
+UInt64	>=	Bool	-
+UInt64	>=	String	-
+UInt64	>=	Bytes	-
+UInt64	>=	List[Int]	-
+UInt64	>=	List[String]	-
+UInt64	>=	Int?	-
+UInt64	>=	(Int, Int)	-
+UInt64	>=	Map[String, Int]	-
+UInt64	>=	Rec	-
+UInt64	>=	Col	-
+Float	>=	Int	-
+Float	>=	Int8	-
+Float	>=	Int16	-
+Float	>=	Int32	-
+Float	>=	Int64	-
+Float	>=	UInt8	-
+Float	>=	UInt16	-
+Float	>=	UInt32	-
+Float	>=	UInt64	-
+Float	>=	Float	Bool
+Float	>=	Float32	-
+Float	>=	Float64	Bool
+Float	>=	Bool	-
+Float	>=	String	-
+Float	>=	Bytes	-
+Float	>=	List[Int]	-
+Float	>=	List[String]	-
+Float	>=	Int?	-
+Float	>=	(Int, Int)	-
+Float	>=	Map[String, Int]	-
+Float	>=	Rec	-
+Float	>=	Col	-
+Float32	>=	Int	-
+Float32	>=	Int8	-
+Float32	>=	Int16	-
+Float32	>=	Int32	-
+Float32	>=	Int64	-
+Float32	>=	UInt8	-
+Float32	>=	UInt16	-
+Float32	>=	UInt32	-
+Float32	>=	UInt64	-
+Float32	>=	Float	-
+Float32	>=	Float32	Bool
+Float32	>=	Float64	-
+Float32	>=	Bool	-
+Float32	>=	String	-
+Float32	>=	Bytes	-
+Float32	>=	List[Int]	-
+Float32	>=	List[String]	-
+Float32	>=	Int?	-
+Float32	>=	(Int, Int)	-
+Float32	>=	Map[String, Int]	-
+Float32	>=	Rec	-
+Float32	>=	Col	-
+Float64	>=	Int	-
+Float64	>=	Int8	-
+Float64	>=	Int16	-
+Float64	>=	Int32	-
+Float64	>=	Int64	-
+Float64	>=	UInt8	-
+Float64	>=	UInt16	-
+Float64	>=	UInt32	-
+Float64	>=	UInt64	-
+Float64	>=	Float	Bool
+Float64	>=	Float32	-
+Float64	>=	Float64	Bool
+Float64	>=	Bool	-
+Float64	>=	String	-
+Float64	>=	Bytes	-
+Float64	>=	List[Int]	-
+Float64	>=	List[String]	-
+Float64	>=	Int?	-
+Float64	>=	(Int, Int)	-
+Float64	>=	Map[String, Int]	-
+Float64	>=	Rec	-
+Float64	>=	Col	-
+Bool	>=	Int	-
+Bool	>=	Int8	-
+Bool	>=	Int16	-
+Bool	>=	Int32	-
+Bool	>=	Int64	-
+Bool	>=	UInt8	-
+Bool	>=	UInt16	-
+Bool	>=	UInt32	-
+Bool	>=	UInt64	-
+Bool	>=	Float	-
+Bool	>=	Float32	-
+Bool	>=	Float64	-
+Bool	>=	Bool	Bool
+Bool	>=	String	-
+Bool	>=	Bytes	-
+Bool	>=	List[Int]	-
+Bool	>=	List[String]	-
+Bool	>=	Int?	-
+Bool	>=	(Int, Int)	-
+Bool	>=	Map[String, Int]	-
+Bool	>=	Rec	-
+Bool	>=	Col	-
+String	>=	Int	-
+String	>=	Int8	-
+String	>=	Int16	-
+String	>=	Int32	-
+String	>=	Int64	-
+String	>=	UInt8	-
+String	>=	UInt16	-
+String	>=	UInt32	-
+String	>=	UInt64	-
+String	>=	Float	-
+String	>=	Float32	-
+String	>=	Float64	-
+String	>=	Bool	-
+String	>=	String	Bool
+String	>=	Bytes	-
+String	>=	List[Int]	-
+String	>=	List[String]	-
+String	>=	Int?	-
+String	>=	(Int, Int)	-
+String	>=	Map[String, Int]	-
+String	>=	Rec	-
+String	>=	Col	-
+Bytes	>=	Int	-
+Bytes	>=	Int8	-
+Bytes	>=	Int16	-
+Bytes	>=	Int32	-
+Bytes	>=	Int64	-
+Bytes	>=	UInt8	-
+Bytes	>=	UInt16	-
+Bytes	>=	UInt32	-
+Bytes	>=	UInt64	-
+Bytes	>=	Float	-
+Bytes	>=	Float32	-
+Bytes	>=	Float64	-
+Bytes	>=	Bool	-
+Bytes	>=	String	-
+Bytes	>=	Bytes	-
+Bytes	>=	List[Int]	-
+Bytes	>=	List[String]	-
+Bytes	>=	Int?	-
+Bytes	>=	(Int, Int)	-
+Bytes	>=	Map[String, Int]	-
+Bytes	>=	Rec	-
+Bytes	>=	Col	-
+List[Int]	>=	Int	-
+List[Int]	>=	Int8	-
+List[Int]	>=	Int16	-
+List[Int]	>=	Int32	-
+List[Int]	>=	Int64	-
+List[Int]	>=	UInt8	-
+List[Int]	>=	UInt16	-
+List[Int]	>=	UInt32	-
+List[Int]	>=	UInt64	-
+List[Int]	>=	Float	-
+List[Int]	>=	Float32	-
+List[Int]	>=	Float64	-
+List[Int]	>=	Bool	-
+List[Int]	>=	String	-
+List[Int]	>=	Bytes	-
+List[Int]	>=	List[Int]	-
+List[Int]	>=	List[String]	-
+List[Int]	>=	Int?	-
+List[Int]	>=	(Int, Int)	-
+List[Int]	>=	Map[String, Int]	-
+List[Int]	>=	Rec	-
+List[Int]	>=	Col	-
+List[String]	>=	Int	-
+List[String]	>=	Int8	-
+List[String]	>=	Int16	-
+List[String]	>=	Int32	-
+List[String]	>=	Int64	-
+List[String]	>=	UInt8	-
+List[String]	>=	UInt16	-
+List[String]	>=	UInt32	-
+List[String]	>=	UInt64	-
+List[String]	>=	Float	-
+List[String]	>=	Float32	-
+List[String]	>=	Float64	-
+List[String]	>=	Bool	-
+List[String]	>=	String	-
+List[String]	>=	Bytes	-
+List[String]	>=	List[Int]	-
+List[String]	>=	List[String]	-
+List[String]	>=	Int?	-
+List[String]	>=	(Int, Int)	-
+List[String]	>=	Map[String, Int]	-
+List[String]	>=	Rec	-
+List[String]	>=	Col	-
+Int?	>=	Int	-
+Int?	>=	Int8	-
+Int?	>=	Int16	-
+Int?	>=	Int32	-
+Int?	>=	Int64	-
+Int?	>=	UInt8	-
+Int?	>=	UInt16	-
+Int?	>=	UInt32	-
+Int?	>=	UInt64	-
+Int?	>=	Float	-
+Int?	>=	Float32	-
+Int?	>=	Float64	-
+Int?	>=	Bool	-
+Int?	>=	String	-
+Int?	>=	Bytes	-
+Int?	>=	List[Int]	-
+Int?	>=	List[String]	-
+Int?	>=	Int?	-
+Int?	>=	(Int, Int)	-
+Int?	>=	Map[String, Int]	-
+Int?	>=	Rec	-
+Int?	>=	Col	-
+(Int, Int)	>=	Int	-
+(Int, Int)	>=	Int8	-
+(Int, Int)	>=	Int16	-
+(Int, Int)	>=	Int32	-
+(Int, Int)	>=	Int64	-
+(Int, Int)	>=	UInt8	-
+(Int, Int)	>=	UInt16	-
+(Int, Int)	>=	UInt32	-
+(Int, Int)	>=	UInt64	-
+(Int, Int)	>=	Float	-
+(Int, Int)	>=	Float32	-
+(Int, Int)	>=	Float64	-
+(Int, Int)	>=	Bool	-
+(Int, Int)	>=	String	-
+(Int, Int)	>=	Bytes	-
+(Int, Int)	>=	List[Int]	-
+(Int, Int)	>=	List[String]	-
+(Int, Int)	>=	Int?	-
+(Int, Int)	>=	(Int, Int)	-
+(Int, Int)	>=	Map[String, Int]	-
+(Int, Int)	>=	Rec	-
+(Int, Int)	>=	Col	-
+Map[String, Int]	>=	Int	-
+Map[String, Int]	>=	Int8	-
+Map[String, Int]	>=	Int16	-
+Map[String, Int]	>=	Int32	-
+Map[String, Int]	>=	Int64	-
+Map[String, Int]	>=	UInt8	-
+Map[String, Int]	>=	UInt16	-
+Map[String, Int]	>=	UInt32	-
+Map[String, Int]	>=	UInt64	-
+Map[String, Int]	>=	Float	-
+Map[String, Int]	>=	Float32	-
+Map[String, Int]	>=	Float64	-
+Map[String, Int]	>=	Bool	-
+Map[String, Int]	>=	String	-
+Map[String, Int]	>=	Bytes	-
+Map[String, Int]	>=	List[Int]	-
+Map[String, Int]	>=	List[String]	-
+Map[String, Int]	>=	Int?	-
+Map[String, Int]	>=	(Int, Int)	-
+Map[String, Int]	>=	Map[String, Int]	-
+Map[String, Int]	>=	Rec	-
+Map[String, Int]	>=	Col	-
+Rec	>=	Int	-
+Rec	>=	Int8	-
+Rec	>=	Int16	-
+Rec	>=	Int32	-
+Rec	>=	Int64	-
+Rec	>=	UInt8	-
+Rec	>=	UInt16	-
+Rec	>=	UInt32	-
+Rec	>=	UInt64	-
+Rec	>=	Float	-
+Rec	>=	Float32	-
+Rec	>=	Float64	-
+Rec	>=	Bool	-
+Rec	>=	String	-
+Rec	>=	Bytes	-
+Rec	>=	List[Int]	-
+Rec	>=	List[String]	-
+Rec	>=	Int?	-
+Rec	>=	(Int, Int)	-
+Rec	>=	Map[String, Int]	-
+Rec	>=	Rec	-
+Rec	>=	Col	-
+Col	>=	Int	-
+Col	>=	Int8	-
+Col	>=	Int16	-
+Col	>=	Int32	-
+Col	>=	Int64	-
+Col	>=	UInt8	-
+Col	>=	UInt16	-
+Col	>=	UInt32	-
+Col	>=	UInt64	-
+Col	>=	Float	-
+Col	>=	Float32	-
+Col	>=	Float64	-
+Col	>=	Bool	-
+Col	>=	String	-
+Col	>=	Bytes	-
+Col	>=	List[Int]	-
+Col	>=	List[String]	-
+Col	>=	Int?	-
+Col	>=	(Int, Int)	-
+Col	>=	Map[String, Int]	-
+Col	>=	Rec	-
+Col	>=	Col	-
+Int	..<	Int	List[Int]
+Int	..<	Int8	-
+Int	..<	Int16	-
+Int	..<	Int32	-
+Int	..<	Int64	List[Int]
+Int	..<	UInt8	-
+Int	..<	UInt16	-
+Int	..<	UInt32	-
+Int	..<	UInt64	-
+Int	..<	Float	-
+Int	..<	Float32	-
+Int	..<	Float64	-
+Int	..<	Bool	-
+Int	..<	String	-
+Int	..<	Bytes	-
+Int	..<	List[Int]	-
+Int	..<	List[String]	-
+Int	..<	Int?	-
+Int	..<	(Int, Int)	-
+Int	..<	Map[String, Int]	-
+Int	..<	Rec	-
+Int	..<	Col	-
+Int8	..<	Int	-
+Int8	..<	Int8	List[Int8]
+Int8	..<	Int16	-
+Int8	..<	Int32	-
+Int8	..<	Int64	-
+Int8	..<	UInt8	-
+Int8	..<	UInt16	-
+Int8	..<	UInt32	-
+Int8	..<	UInt64	-
+Int8	..<	Float	-
+Int8	..<	Float32	-
+Int8	..<	Float64	-
+Int8	..<	Bool	-
+Int8	..<	String	-
+Int8	..<	Bytes	-
+Int8	..<	List[Int]	-
+Int8	..<	List[String]	-
+Int8	..<	Int?	-
+Int8	..<	(Int, Int)	-
+Int8	..<	Map[String, Int]	-
+Int8	..<	Rec	-
+Int8	..<	Col	-
+Int16	..<	Int	-
+Int16	..<	Int8	-
+Int16	..<	Int16	List[Int16]
+Int16	..<	Int32	-
+Int16	..<	Int64	-
+Int16	..<	UInt8	-
+Int16	..<	UInt16	-
+Int16	..<	UInt32	-
+Int16	..<	UInt64	-
+Int16	..<	Float	-
+Int16	..<	Float32	-
+Int16	..<	Float64	-
+Int16	..<	Bool	-
+Int16	..<	String	-
+Int16	..<	Bytes	-
+Int16	..<	List[Int]	-
+Int16	..<	List[String]	-
+Int16	..<	Int?	-
+Int16	..<	(Int, Int)	-
+Int16	..<	Map[String, Int]	-
+Int16	..<	Rec	-
+Int16	..<	Col	-
+Int32	..<	Int	-
+Int32	..<	Int8	-
+Int32	..<	Int16	-
+Int32	..<	Int32	List[Int32]
+Int32	..<	Int64	-
+Int32	..<	UInt8	-
+Int32	..<	UInt16	-
+Int32	..<	UInt32	-
+Int32	..<	UInt64	-
+Int32	..<	Float	-
+Int32	..<	Float32	-
+Int32	..<	Float64	-
+Int32	..<	Bool	-
+Int32	..<	String	-
+Int32	..<	Bytes	-
+Int32	..<	List[Int]	-
+Int32	..<	List[String]	-
+Int32	..<	Int?	-
+Int32	..<	(Int, Int)	-
+Int32	..<	Map[String, Int]	-
+Int32	..<	Rec	-
+Int32	..<	Col	-
+Int64	..<	Int	List[Int64]
+Int64	..<	Int8	-
+Int64	..<	Int16	-
+Int64	..<	Int32	-
+Int64	..<	Int64	List[Int64]
+Int64	..<	UInt8	-
+Int64	..<	UInt16	-
+Int64	..<	UInt32	-
+Int64	..<	UInt64	-
+Int64	..<	Float	-
+Int64	..<	Float32	-
+Int64	..<	Float64	-
+Int64	..<	Bool	-
+Int64	..<	String	-
+Int64	..<	Bytes	-
+Int64	..<	List[Int]	-
+Int64	..<	List[String]	-
+Int64	..<	Int?	-
+Int64	..<	(Int, Int)	-
+Int64	..<	Map[String, Int]	-
+Int64	..<	Rec	-
+Int64	..<	Col	-
+UInt8	..<	Int	-
+UInt8	..<	Int8	-
+UInt8	..<	Int16	-
+UInt8	..<	Int32	-
+UInt8	..<	Int64	-
+UInt8	..<	UInt8	List[UInt8]
+UInt8	..<	UInt16	-
+UInt8	..<	UInt32	-
+UInt8	..<	UInt64	-
+UInt8	..<	Float	-
+UInt8	..<	Float32	-
+UInt8	..<	Float64	-
+UInt8	..<	Bool	-
+UInt8	..<	String	-
+UInt8	..<	Bytes	-
+UInt8	..<	List[Int]	-
+UInt8	..<	List[String]	-
+UInt8	..<	Int?	-
+UInt8	..<	(Int, Int)	-
+UInt8	..<	Map[String, Int]	-
+UInt8	..<	Rec	-
+UInt8	..<	Col	-
+UInt16	..<	Int	-
+UInt16	..<	Int8	-
+UInt16	..<	Int16	-
+UInt16	..<	Int32	-
+UInt16	..<	Int64	-
+UInt16	..<	UInt8	-
+UInt16	..<	UInt16	List[UInt16]
+UInt16	..<	UInt32	-
+UInt16	..<	UInt64	-
+UInt16	..<	Float	-
+UInt16	..<	Float32	-
+UInt16	..<	Float64	-
+UInt16	..<	Bool	-
+UInt16	..<	String	-
+UInt16	..<	Bytes	-
+UInt16	..<	List[Int]	-
+UInt16	..<	List[String]	-
+UInt16	..<	Int?	-
+UInt16	..<	(Int, Int)	-
+UInt16	..<	Map[String, Int]	-
+UInt16	..<	Rec	-
+UInt16	..<	Col	-
+UInt32	..<	Int	-
+UInt32	..<	Int8	-
+UInt32	..<	Int16	-
+UInt32	..<	Int32	-
+UInt32	..<	Int64	-
+UInt32	..<	UInt8	-
+UInt32	..<	UInt16	-
+UInt32	..<	UInt32	List[UInt32]
+UInt32	..<	UInt64	-
+UInt32	..<	Float	-
+UInt32	..<	Float32	-
+UInt32	..<	Float64	-
+UInt32	..<	Bool	-
+UInt32	..<	String	-
+UInt32	..<	Bytes	-
+UInt32	..<	List[Int]	-
+UInt32	..<	List[String]	-
+UInt32	..<	Int?	-
+UInt32	..<	(Int, Int)	-
+UInt32	..<	Map[String, Int]	-
+UInt32	..<	Rec	-
+UInt32	..<	Col	-
+UInt64	..<	Int	-
+UInt64	..<	Int8	-
+UInt64	..<	Int16	-
+UInt64	..<	Int32	-
+UInt64	..<	Int64	-
+UInt64	..<	UInt8	-
+UInt64	..<	UInt16	-
+UInt64	..<	UInt32	-
+UInt64	..<	UInt64	List[UInt64]
+UInt64	..<	Float	-
+UInt64	..<	Float32	-
+UInt64	..<	Float64	-
+UInt64	..<	Bool	-
+UInt64	..<	String	-
+UInt64	..<	Bytes	-
+UInt64	..<	List[Int]	-
+UInt64	..<	List[String]	-
+UInt64	..<	Int?	-
+UInt64	..<	(Int, Int)	-
+UInt64	..<	Map[String, Int]	-
+UInt64	..<	Rec	-
+UInt64	..<	Col	-
+Float	..<	Int	-
+Float	..<	Int8	-
+Float	..<	Int16	-
+Float	..<	Int32	-
+Float	..<	Int64	-
+Float	..<	UInt8	-
+Float	..<	UInt16	-
+Float	..<	UInt32	-
+Float	..<	UInt64	-
+Float	..<	Float	-
+Float	..<	Float32	-
+Float	..<	Float64	-
+Float	..<	Bool	-
+Float	..<	String	-
+Float	..<	Bytes	-
+Float	..<	List[Int]	-
+Float	..<	List[String]	-
+Float	..<	Int?	-
+Float	..<	(Int, Int)	-
+Float	..<	Map[String, Int]	-
+Float	..<	Rec	-
+Float	..<	Col	-
+Float32	..<	Int	-
+Float32	..<	Int8	-
+Float32	..<	Int16	-
+Float32	..<	Int32	-
+Float32	..<	Int64	-
+Float32	..<	UInt8	-
+Float32	..<	UInt16	-
+Float32	..<	UInt32	-
+Float32	..<	UInt64	-
+Float32	..<	Float	-
+Float32	..<	Float32	-
+Float32	..<	Float64	-
+Float32	..<	Bool	-
+Float32	..<	String	-
+Float32	..<	Bytes	-
+Float32	..<	List[Int]	-
+Float32	..<	List[String]	-
+Float32	..<	Int?	-
+Float32	..<	(Int, Int)	-
+Float32	..<	Map[String, Int]	-
+Float32	..<	Rec	-
+Float32	..<	Col	-
+Float64	..<	Int	-
+Float64	..<	Int8	-
+Float64	..<	Int16	-
+Float64	..<	Int32	-
+Float64	..<	Int64	-
+Float64	..<	UInt8	-
+Float64	..<	UInt16	-
+Float64	..<	UInt32	-
+Float64	..<	UInt64	-
+Float64	..<	Float	-
+Float64	..<	Float32	-
+Float64	..<	Float64	-
+Float64	..<	Bool	-
+Float64	..<	String	-
+Float64	..<	Bytes	-
+Float64	..<	List[Int]	-
+Float64	..<	List[String]	-
+Float64	..<	Int?	-
+Float64	..<	(Int, Int)	-
+Float64	..<	Map[String, Int]	-
+Float64	..<	Rec	-
+Float64	..<	Col	-
+Bool	..<	Int	-
+Bool	..<	Int8	-
+Bool	..<	Int16	-
+Bool	..<	Int32	-
+Bool	..<	Int64	-
+Bool	..<	UInt8	-
+Bool	..<	UInt16	-
+Bool	..<	UInt32	-
+Bool	..<	UInt64	-
+Bool	..<	Float	-
+Bool	..<	Float32	-
+Bool	..<	Float64	-
+Bool	..<	Bool	-
+Bool	..<	String	-
+Bool	..<	Bytes	-
+Bool	..<	List[Int]	-
+Bool	..<	List[String]	-
+Bool	..<	Int?	-
+Bool	..<	(Int, Int)	-
+Bool	..<	Map[String, Int]	-
+Bool	..<	Rec	-
+Bool	..<	Col	-
+String	..<	Int	-
+String	..<	Int8	-
+String	..<	Int16	-
+String	..<	Int32	-
+String	..<	Int64	-
+String	..<	UInt8	-
+String	..<	UInt16	-
+String	..<	UInt32	-
+String	..<	UInt64	-
+String	..<	Float	-
+String	..<	Float32	-
+String	..<	Float64	-
+String	..<	Bool	-
+String	..<	String	-
+String	..<	Bytes	-
+String	..<	List[Int]	-
+String	..<	List[String]	-
+String	..<	Int?	-
+String	..<	(Int, Int)	-
+String	..<	Map[String, Int]	-
+String	..<	Rec	-
+String	..<	Col	-
+Bytes	..<	Int	-
+Bytes	..<	Int8	-
+Bytes	..<	Int16	-
+Bytes	..<	Int32	-
+Bytes	..<	Int64	-
+Bytes	..<	UInt8	-
+Bytes	..<	UInt16	-
+Bytes	..<	UInt32	-
+Bytes	..<	UInt64	-
+Bytes	..<	Float	-
+Bytes	..<	Float32	-
+Bytes	..<	Float64	-
+Bytes	..<	Bool	-
+Bytes	..<	String	-
+Bytes	..<	Bytes	-
+Bytes	..<	List[Int]	-
+Bytes	..<	List[String]	-
+Bytes	..<	Int?	-
+Bytes	..<	(Int, Int)	-
+Bytes	..<	Map[String, Int]	-
+Bytes	..<	Rec	-
+Bytes	..<	Col	-
+List[Int]	..<	Int	-
+List[Int]	..<	Int8	-
+List[Int]	..<	Int16	-
+List[Int]	..<	Int32	-
+List[Int]	..<	Int64	-
+List[Int]	..<	UInt8	-
+List[Int]	..<	UInt16	-
+List[Int]	..<	UInt32	-
+List[Int]	..<	UInt64	-
+List[Int]	..<	Float	-
+List[Int]	..<	Float32	-
+List[Int]	..<	Float64	-
+List[Int]	..<	Bool	-
+List[Int]	..<	String	-
+List[Int]	..<	Bytes	-
+List[Int]	..<	List[Int]	-
+List[Int]	..<	List[String]	-
+List[Int]	..<	Int?	-
+List[Int]	..<	(Int, Int)	-
+List[Int]	..<	Map[String, Int]	-
+List[Int]	..<	Rec	-
+List[Int]	..<	Col	-
+List[String]	..<	Int	-
+List[String]	..<	Int8	-
+List[String]	..<	Int16	-
+List[String]	..<	Int32	-
+List[String]	..<	Int64	-
+List[String]	..<	UInt8	-
+List[String]	..<	UInt16	-
+List[String]	..<	UInt32	-
+List[String]	..<	UInt64	-
+List[String]	..<	Float	-
+List[String]	..<	Float32	-
+List[String]	..<	Float64	-
+List[String]	..<	Bool	-
+List[String]	..<	String	-
+List[String]	..<	Bytes	-
+List[String]	..<	List[Int]	-
+List[String]	..<	List[String]	-
+List[String]	..<	Int?	-
+List[String]	..<	(Int, Int)	-
+List[String]	..<	Map[String, Int]	-
+List[String]	..<	Rec	-
+List[String]	..<	Col	-
+Int?	..<	Int	-
+Int?	..<	Int8	-
+Int?	..<	Int16	-
+Int?	..<	Int32	-
+Int?	..<	Int64	-
+Int?	..<	UInt8	-
+Int?	..<	UInt16	-
+Int?	..<	UInt32	-
+Int?	..<	UInt64	-
+Int?	..<	Float	-
+Int?	..<	Float32	-
+Int?	..<	Float64	-
+Int?	..<	Bool	-
+Int?	..<	String	-
+Int?	..<	Bytes	-
+Int?	..<	List[Int]	-
+Int?	..<	List[String]	-
+Int?	..<	Int?	-
+Int?	..<	(Int, Int)	-
+Int?	..<	Map[String, Int]	-
+Int?	..<	Rec	-
+Int?	..<	Col	-
+(Int, Int)	..<	Int	-
+(Int, Int)	..<	Int8	-
+(Int, Int)	..<	Int16	-
+(Int, Int)	..<	Int32	-
+(Int, Int)	..<	Int64	-
+(Int, Int)	..<	UInt8	-
+(Int, Int)	..<	UInt16	-
+(Int, Int)	..<	UInt32	-
+(Int, Int)	..<	UInt64	-
+(Int, Int)	..<	Float	-
+(Int, Int)	..<	Float32	-
+(Int, Int)	..<	Float64	-
+(Int, Int)	..<	Bool	-
+(Int, Int)	..<	String	-
+(Int, Int)	..<	Bytes	-
+(Int, Int)	..<	List[Int]	-
+(Int, Int)	..<	List[String]	-
+(Int, Int)	..<	Int?	-
+(Int, Int)	..<	(Int, Int)	-
+(Int, Int)	..<	Map[String, Int]	-
+(Int, Int)	..<	Rec	-
+(Int, Int)	..<	Col	-
+Map[String, Int]	..<	Int	-
+Map[String, Int]	..<	Int8	-
+Map[String, Int]	..<	Int16	-
+Map[String, Int]	..<	Int32	-
+Map[String, Int]	..<	Int64	-
+Map[String, Int]	..<	UInt8	-
+Map[String, Int]	..<	UInt16	-
+Map[String, Int]	..<	UInt32	-
+Map[String, Int]	..<	UInt64	-
+Map[String, Int]	..<	Float	-
+Map[String, Int]	..<	Float32	-
+Map[String, Int]	..<	Float64	-
+Map[String, Int]	..<	Bool	-
+Map[String, Int]	..<	String	-
+Map[String, Int]	..<	Bytes	-
+Map[String, Int]	..<	List[Int]	-
+Map[String, Int]	..<	List[String]	-
+Map[String, Int]	..<	Int?	-
+Map[String, Int]	..<	(Int, Int)	-
+Map[String, Int]	..<	Map[String, Int]	-
+Map[String, Int]	..<	Rec	-
+Map[String, Int]	..<	Col	-
+Rec	..<	Int	-
+Rec	..<	Int8	-
+Rec	..<	Int16	-
+Rec	..<	Int32	-
+Rec	..<	Int64	-
+Rec	..<	UInt8	-
+Rec	..<	UInt16	-
+Rec	..<	UInt32	-
+Rec	..<	UInt64	-
+Rec	..<	Float	-
+Rec	..<	Float32	-
+Rec	..<	Float64	-
+Rec	..<	Bool	-
+Rec	..<	String	-
+Rec	..<	Bytes	-
+Rec	..<	List[Int]	-
+Rec	..<	List[String]	-
+Rec	..<	Int?	-
+Rec	..<	(Int, Int)	-
+Rec	..<	Map[String, Int]	-
+Rec	..<	Rec	-
+Rec	..<	Col	-
+Col	..<	Int	-
+Col	..<	Int8	-
+Col	..<	Int16	-
+Col	..<	Int32	-
+Col	..<	Int64	-
+Col	..<	UInt8	-
+Col	..<	UInt16	-
+Col	..<	UInt32	-
+Col	..<	UInt64	-
+Col	..<	Float	-
+Col	..<	Float32	-
+Col	..<	Float64	-
+Col	..<	Bool	-
+Col	..<	String	-
+Col	..<	Bytes	-
+Col	..<	List[Int]	-
+Col	..<	List[String]	-
+Col	..<	Int?	-
+Col	..<	(Int, Int)	-
+Col	..<	Map[String, Int]	-
+Col	..<	Rec	-
+Col	..<	Col	-
+Int	...	Int	List[Int]
+Int	...	Int8	-
+Int	...	Int16	-
+Int	...	Int32	-
+Int	...	Int64	List[Int]
+Int	...	UInt8	-
+Int	...	UInt16	-
+Int	...	UInt32	-
+Int	...	UInt64	-
+Int	...	Float	-
+Int	...	Float32	-
+Int	...	Float64	-
+Int	...	Bool	-
+Int	...	String	-
+Int	...	Bytes	-
+Int	...	List[Int]	-
+Int	...	List[String]	-
+Int	...	Int?	-
+Int	...	(Int, Int)	-
+Int	...	Map[String, Int]	-
+Int	...	Rec	-
+Int	...	Col	-
+Int8	...	Int	-
+Int8	...	Int8	List[Int8]
+Int8	...	Int16	-
+Int8	...	Int32	-
+Int8	...	Int64	-
+Int8	...	UInt8	-
+Int8	...	UInt16	-
+Int8	...	UInt32	-
+Int8	...	UInt64	-
+Int8	...	Float	-
+Int8	...	Float32	-
+Int8	...	Float64	-
+Int8	...	Bool	-
+Int8	...	String	-
+Int8	...	Bytes	-
+Int8	...	List[Int]	-
+Int8	...	List[String]	-
+Int8	...	Int?	-
+Int8	...	(Int, Int)	-
+Int8	...	Map[String, Int]	-
+Int8	...	Rec	-
+Int8	...	Col	-
+Int16	...	Int	-
+Int16	...	Int8	-
+Int16	...	Int16	List[Int16]
+Int16	...	Int32	-
+Int16	...	Int64	-
+Int16	...	UInt8	-
+Int16	...	UInt16	-
+Int16	...	UInt32	-
+Int16	...	UInt64	-
+Int16	...	Float	-
+Int16	...	Float32	-
+Int16	...	Float64	-
+Int16	...	Bool	-
+Int16	...	String	-
+Int16	...	Bytes	-
+Int16	...	List[Int]	-
+Int16	...	List[String]	-
+Int16	...	Int?	-
+Int16	...	(Int, Int)	-
+Int16	...	Map[String, Int]	-
+Int16	...	Rec	-
+Int16	...	Col	-
+Int32	...	Int	-
+Int32	...	Int8	-
+Int32	...	Int16	-
+Int32	...	Int32	List[Int32]
+Int32	...	Int64	-
+Int32	...	UInt8	-
+Int32	...	UInt16	-
+Int32	...	UInt32	-
+Int32	...	UInt64	-
+Int32	...	Float	-
+Int32	...	Float32	-
+Int32	...	Float64	-
+Int32	...	Bool	-
+Int32	...	String	-
+Int32	...	Bytes	-
+Int32	...	List[Int]	-
+Int32	...	List[String]	-
+Int32	...	Int?	-
+Int32	...	(Int, Int)	-
+Int32	...	Map[String, Int]	-
+Int32	...	Rec	-
+Int32	...	Col	-
+Int64	...	Int	List[Int64]
+Int64	...	Int8	-
+Int64	...	Int16	-
+Int64	...	Int32	-
+Int64	...	Int64	List[Int64]
+Int64	...	UInt8	-
+Int64	...	UInt16	-
+Int64	...	UInt32	-
+Int64	...	UInt64	-
+Int64	...	Float	-
+Int64	...	Float32	-
+Int64	...	Float64	-
+Int64	...	Bool	-
+Int64	...	String	-
+Int64	...	Bytes	-
+Int64	...	List[Int]	-
+Int64	...	List[String]	-
+Int64	...	Int?	-
+Int64	...	(Int, Int)	-
+Int64	...	Map[String, Int]	-
+Int64	...	Rec	-
+Int64	...	Col	-
+UInt8	...	Int	-
+UInt8	...	Int8	-
+UInt8	...	Int16	-
+UInt8	...	Int32	-
+UInt8	...	Int64	-
+UInt8	...	UInt8	List[UInt8]
+UInt8	...	UInt16	-
+UInt8	...	UInt32	-
+UInt8	...	UInt64	-
+UInt8	...	Float	-
+UInt8	...	Float32	-
+UInt8	...	Float64	-
+UInt8	...	Bool	-
+UInt8	...	String	-
+UInt8	...	Bytes	-
+UInt8	...	List[Int]	-
+UInt8	...	List[String]	-
+UInt8	...	Int?	-
+UInt8	...	(Int, Int)	-
+UInt8	...	Map[String, Int]	-
+UInt8	...	Rec	-
+UInt8	...	Col	-
+UInt16	...	Int	-
+UInt16	...	Int8	-
+UInt16	...	Int16	-
+UInt16	...	Int32	-
+UInt16	...	Int64	-
+UInt16	...	UInt8	-
+UInt16	...	UInt16	List[UInt16]
+UInt16	...	UInt32	-
+UInt16	...	UInt64	-
+UInt16	...	Float	-
+UInt16	...	Float32	-
+UInt16	...	Float64	-
+UInt16	...	Bool	-
+UInt16	...	String	-
+UInt16	...	Bytes	-
+UInt16	...	List[Int]	-
+UInt16	...	List[String]	-
+UInt16	...	Int?	-
+UInt16	...	(Int, Int)	-
+UInt16	...	Map[String, Int]	-
+UInt16	...	Rec	-
+UInt16	...	Col	-
+UInt32	...	Int	-
+UInt32	...	Int8	-
+UInt32	...	Int16	-
+UInt32	...	Int32	-
+UInt32	...	Int64	-
+UInt32	...	UInt8	-
+UInt32	...	UInt16	-
+UInt32	...	UInt32	List[UInt32]
+UInt32	...	UInt64	-
+UInt32	...	Float	-
+UInt32	...	Float32	-
+UInt32	...	Float64	-
+UInt32	...	Bool	-
+UInt32	...	String	-
+UInt32	...	Bytes	-
+UInt32	...	List[Int]	-
+UInt32	...	List[String]	-
+UInt32	...	Int?	-
+UInt32	...	(Int, Int)	-
+UInt32	...	Map[String, Int]	-
+UInt32	...	Rec	-
+UInt32	...	Col	-
+UInt64	...	Int	-
+UInt64	...	Int8	-
+UInt64	...	Int16	-
+UInt64	...	Int32	-
+UInt64	...	Int64	-
+UInt64	...	UInt8	-
+UInt64	...	UInt16	-
+UInt64	...	UInt32	-
+UInt64	...	UInt64	List[UInt64]
+UInt64	...	Float	-
+UInt64	...	Float32	-
+UInt64	...	Float64	-
+UInt64	...	Bool	-
+UInt64	...	String	-
+UInt64	...	Bytes	-
+UInt64	...	List[Int]	-
+UInt64	...	List[String]	-
+UInt64	...	Int?	-
+UInt64	...	(Int, Int)	-
+UInt64	...	Map[String, Int]	-
+UInt64	...	Rec	-
+UInt64	...	Col	-
+Float	...	Int	-
+Float	...	Int8	-
+Float	...	Int16	-
+Float	...	Int32	-
+Float	...	Int64	-
+Float	...	UInt8	-
+Float	...	UInt16	-
+Float	...	UInt32	-
+Float	...	UInt64	-
+Float	...	Float	-
+Float	...	Float32	-
+Float	...	Float64	-
+Float	...	Bool	-
+Float	...	String	-
+Float	...	Bytes	-
+Float	...	List[Int]	-
+Float	...	List[String]	-
+Float	...	Int?	-
+Float	...	(Int, Int)	-
+Float	...	Map[String, Int]	-
+Float	...	Rec	-
+Float	...	Col	-
+Float32	...	Int	-
+Float32	...	Int8	-
+Float32	...	Int16	-
+Float32	...	Int32	-
+Float32	...	Int64	-
+Float32	...	UInt8	-
+Float32	...	UInt16	-
+Float32	...	UInt32	-
+Float32	...	UInt64	-
+Float32	...	Float	-
+Float32	...	Float32	-
+Float32	...	Float64	-
+Float32	...	Bool	-
+Float32	...	String	-
+Float32	...	Bytes	-
+Float32	...	List[Int]	-
+Float32	...	List[String]	-
+Float32	...	Int?	-
+Float32	...	(Int, Int)	-
+Float32	...	Map[String, Int]	-
+Float32	...	Rec	-
+Float32	...	Col	-
+Float64	...	Int	-
+Float64	...	Int8	-
+Float64	...	Int16	-
+Float64	...	Int32	-
+Float64	...	Int64	-
+Float64	...	UInt8	-
+Float64	...	UInt16	-
+Float64	...	UInt32	-
+Float64	...	UInt64	-
+Float64	...	Float	-
+Float64	...	Float32	-
+Float64	...	Float64	-
+Float64	...	Bool	-
+Float64	...	String	-
+Float64	...	Bytes	-
+Float64	...	List[Int]	-
+Float64	...	List[String]	-
+Float64	...	Int?	-
+Float64	...	(Int, Int)	-
+Float64	...	Map[String, Int]	-
+Float64	...	Rec	-
+Float64	...	Col	-
+Bool	...	Int	-
+Bool	...	Int8	-
+Bool	...	Int16	-
+Bool	...	Int32	-
+Bool	...	Int64	-
+Bool	...	UInt8	-
+Bool	...	UInt16	-
+Bool	...	UInt32	-
+Bool	...	UInt64	-
+Bool	...	Float	-
+Bool	...	Float32	-
+Bool	...	Float64	-
+Bool	...	Bool	-
+Bool	...	String	-
+Bool	...	Bytes	-
+Bool	...	List[Int]	-
+Bool	...	List[String]	-
+Bool	...	Int?	-
+Bool	...	(Int, Int)	-
+Bool	...	Map[String, Int]	-
+Bool	...	Rec	-
+Bool	...	Col	-
+String	...	Int	-
+String	...	Int8	-
+String	...	Int16	-
+String	...	Int32	-
+String	...	Int64	-
+String	...	UInt8	-
+String	...	UInt16	-
+String	...	UInt32	-
+String	...	UInt64	-
+String	...	Float	-
+String	...	Float32	-
+String	...	Float64	-
+String	...	Bool	-
+String	...	String	-
+String	...	Bytes	-
+String	...	List[Int]	-
+String	...	List[String]	-
+String	...	Int?	-
+String	...	(Int, Int)	-
+String	...	Map[String, Int]	-
+String	...	Rec	-
+String	...	Col	-
+Bytes	...	Int	-
+Bytes	...	Int8	-
+Bytes	...	Int16	-
+Bytes	...	Int32	-
+Bytes	...	Int64	-
+Bytes	...	UInt8	-
+Bytes	...	UInt16	-
+Bytes	...	UInt32	-
+Bytes	...	UInt64	-
+Bytes	...	Float	-
+Bytes	...	Float32	-
+Bytes	...	Float64	-
+Bytes	...	Bool	-
+Bytes	...	String	-
+Bytes	...	Bytes	-
+Bytes	...	List[Int]	-
+Bytes	...	List[String]	-
+Bytes	...	Int?	-
+Bytes	...	(Int, Int)	-
+Bytes	...	Map[String, Int]	-
+Bytes	...	Rec	-
+Bytes	...	Col	-
+List[Int]	...	Int	-
+List[Int]	...	Int8	-
+List[Int]	...	Int16	-
+List[Int]	...	Int32	-
+List[Int]	...	Int64	-
+List[Int]	...	UInt8	-
+List[Int]	...	UInt16	-
+List[Int]	...	UInt32	-
+List[Int]	...	UInt64	-
+List[Int]	...	Float	-
+List[Int]	...	Float32	-
+List[Int]	...	Float64	-
+List[Int]	...	Bool	-
+List[Int]	...	String	-
+List[Int]	...	Bytes	-
+List[Int]	...	List[Int]	-
+List[Int]	...	List[String]	-
+List[Int]	...	Int?	-
+List[Int]	...	(Int, Int)	-
+List[Int]	...	Map[String, Int]	-
+List[Int]	...	Rec	-
+List[Int]	...	Col	-
+List[String]	...	Int	-
+List[String]	...	Int8	-
+List[String]	...	Int16	-
+List[String]	...	Int32	-
+List[String]	...	Int64	-
+List[String]	...	UInt8	-
+List[String]	...	UInt16	-
+List[String]	...	UInt32	-
+List[String]	...	UInt64	-
+List[String]	...	Float	-
+List[String]	...	Float32	-
+List[String]	...	Float64	-
+List[String]	...	Bool	-
+List[String]	...	String	-
+List[String]	...	Bytes	-
+List[String]	...	List[Int]	-
+List[String]	...	List[String]	-
+List[String]	...	Int?	-
+List[String]	...	(Int, Int)	-
+List[String]	...	Map[String, Int]	-
+List[String]	...	Rec	-
+List[String]	...	Col	-
+Int?	...	Int	-
+Int?	...	Int8	-
+Int?	...	Int16	-
+Int?	...	Int32	-
+Int?	...	Int64	-
+Int?	...	UInt8	-
+Int?	...	UInt16	-
+Int?	...	UInt32	-
+Int?	...	UInt64	-
+Int?	...	Float	-
+Int?	...	Float32	-
+Int?	...	Float64	-
+Int?	...	Bool	-
+Int?	...	String	-
+Int?	...	Bytes	-
+Int?	...	List[Int]	-
+Int?	...	List[String]	-
+Int?	...	Int?	-
+Int?	...	(Int, Int)	-
+Int?	...	Map[String, Int]	-
+Int?	...	Rec	-
+Int?	...	Col	-
+(Int, Int)	...	Int	-
+(Int, Int)	...	Int8	-
+(Int, Int)	...	Int16	-
+(Int, Int)	...	Int32	-
+(Int, Int)	...	Int64	-
+(Int, Int)	...	UInt8	-
+(Int, Int)	...	UInt16	-
+(Int, Int)	...	UInt32	-
+(Int, Int)	...	UInt64	-
+(Int, Int)	...	Float	-
+(Int, Int)	...	Float32	-
+(Int, Int)	...	Float64	-
+(Int, Int)	...	Bool	-
+(Int, Int)	...	String	-
+(Int, Int)	...	Bytes	-
+(Int, Int)	...	List[Int]	-
+(Int, Int)	...	List[String]	-
+(Int, Int)	...	Int?	-
+(Int, Int)	...	(Int, Int)	-
+(Int, Int)	...	Map[String, Int]	-
+(Int, Int)	...	Rec	-
+(Int, Int)	...	Col	-
+Map[String, Int]	...	Int	-
+Map[String, Int]	...	Int8	-
+Map[String, Int]	...	Int16	-
+Map[String, Int]	...	Int32	-
+Map[String, Int]	...	Int64	-
+Map[String, Int]	...	UInt8	-
+Map[String, Int]	...	UInt16	-
+Map[String, Int]	...	UInt32	-
+Map[String, Int]	...	UInt64	-
+Map[String, Int]	...	Float	-
+Map[String, Int]	...	Float32	-
+Map[String, Int]	...	Float64	-
+Map[String, Int]	...	Bool	-
+Map[String, Int]	...	String	-
+Map[String, Int]	...	Bytes	-
+Map[String, Int]	...	List[Int]	-
+Map[String, Int]	...	List[String]	-
+Map[String, Int]	...	Int?	-
+Map[String, Int]	...	(Int, Int)	-
+Map[String, Int]	...	Map[String, Int]	-
+Map[String, Int]	...	Rec	-
+Map[String, Int]	...	Col	-
+Rec	...	Int	-
+Rec	...	Int8	-
+Rec	...	Int16	-
+Rec	...	Int32	-
+Rec	...	Int64	-
+Rec	...	UInt8	-
+Rec	...	UInt16	-
+Rec	...	UInt32	-
+Rec	...	UInt64	-
+Rec	...	Float	-
+Rec	...	Float32	-
+Rec	...	Float64	-
+Rec	...	Bool	-
+Rec	...	String	-
+Rec	...	Bytes	-
+Rec	...	List[Int]	-
+Rec	...	List[String]	-
+Rec	...	Int?	-
+Rec	...	(Int, Int)	-
+Rec	...	Map[String, Int]	-
+Rec	...	Rec	-
+Rec	...	Col	-
+Col	...	Int	-
+Col	...	Int8	-
+Col	...	Int16	-
+Col	...	Int32	-
+Col	...	Int64	-
+Col	...	UInt8	-
+Col	...	UInt16	-
+Col	...	UInt32	-
+Col	...	UInt64	-
+Col	...	Float	-
+Col	...	Float32	-
+Col	...	Float64	-
+Col	...	Bool	-
+Col	...	String	-
+Col	...	Bytes	-
+Col	...	List[Int]	-
+Col	...	List[String]	-
+Col	...	Int?	-
+Col	...	(Int, Int)	-
+Col	...	Map[String, Int]	-
+Col	...	Rec	-
+Col	...	Col	-

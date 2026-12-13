@@ -1,0 +1,27 @@
+# Release evidence seal — v0.71.2. IMMUTABLE: every [derived] field is
+# re-measured from the tag's tree by `scripts/release-seal.sh check`;
+# an edit that disagrees with the tag fails CI. [recorded] fields are
+# facts the tag cannot re-derive (fill them in before committing).
+
+[release]
+version = "0.71.2"
+tag = "v0.71.2"
+tag_commit = "8e5880ab66bf3fedd42430cdf100893613aa3e73"
+date = "2026-12-13"
+url = "https://github.com/almide/almide/releases/tag/v0.71.2"
+
+[derived]
+cargo_version = "0.71.2"
+contracts_sha256 = "6da7d77eeef6a16d6a5e243beba27a1c0204e01ef40ba5a337904eb92ea7e7b5"
+contracts_total = "485"
+contracts_flagged = "0"
+abstain_ledger_sha256 = "7a7f93ea3d0406a836e27d0aed571d172566060f10a50c1b91a60482985060a6"
+abstain_ledger_entries = "11"
+wasm_cross_fixtures = "1080"
+rust_toolchain = "1.97.0"
+wasmtime = "v50.0.1"
+
+[recorded]
+release_gate = "Tag on the merge of #5310 (8e5880ab66): v0.71.1 plus the three security fixes and the release commit of #5296 (83e44ddb57), two CI-only changes from develop (#5190, #5196), and the known problems added to the notes (#5310); nothing else from develop. #5296: 66 checks passed, 2 skipped, after one rerun of a job that hit its 30-minute limit. #5310: 39 passed, 22 skipped. Main CI on the tagged commit green (run 49074799922); Acceptance Ring on main green (run 49074799975). Main CI on 83e44ddb57 failed only the compile-time ratio (#4289), which passed on the tagged commit, whose code is the same. Release workflow on the tag green (run 49075087397). Trust spine on the tag green (run 49075087366, dossier attached, its Sigstore attestation verifies). Interface diff v0.71.1 -> HEAD: identical (added=0 removed=0) (#1488). Downstream canary on 0b88207bbd against v0.71.1 (run 49057408594; the tag differs from it in docs/releases/v0.71.2.md only): no command that passes with v0.71.1 fails with the candidate; eight projects fail with both. Blocker gate at the tag: 0 after the demotion recorded in known_problems. Release-gate fuzz: not run for this release. With the published macOS aarch64 binary, the U+001E request (GHSA-c5hh-q6vx-pwr3) is refused on native and wasm, where v0.71.1 reaches the excluded address, and a slow reader (GHSA-vmw3-4g2j-rhx2) loses its place after 160 s, where v0.71.1 still held it after 260 s. GHSA-r8q8-frm3-m7v9 is covered by its test in CI, not by a run of the published binary."
+assets = "7: almide-linux-x86_64.tar.gz, almide-linux-aarch64.tar.gz, almide-macos-x86_64.tar.gz, almide-macos-aarch64.tar.gz, almide-windows-x86_64.zip, almide-checksums.sha256, almide-dossier-v0.71.2.md (release run 49075087397, published 2026-12-13, not a prerelease; every archive matches almide-checksums.sha256 and carries almide, almide-verify and LICENSE; the attestation of the macOS aarch64 archive verifies; its almide reports `almide 0.71.2 (release, 8e5880ab6)`)"
+known_problems = "Six issues labeled I-miscompile or I-divergence were open. The owner decided on 2026-12-13 to demote them for this release (docs/project/ISSUE-TAXONOMY.md): the labels were taken off before the tag, with the reason on each issue, and put back after it. All six are in v0.71.1 too: #5210 (native: a `!` in a let-bound lambda can end its caller), #5300 (native: a write to a scalar module variable through a mut parameter can be lost), #5305 (wasm: `!` on a none in a function with a mut parameter ends the program), #5307 (native: a captured local passed to a mut parameter with a closure that reads it can panic), #5308 (native: a closure pushed into a list misses a later write through a mut parameter), #5309 (both targets: a closure in a module-level list misses such a write). Named under Known problems in docs/releases/v0.71.2.md. Reason: the three security fixes were already public. They keep blocking the v0.72.0 final."

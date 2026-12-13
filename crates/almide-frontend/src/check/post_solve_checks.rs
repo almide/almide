@@ -337,18 +337,23 @@ impl Checker {
         }
     }
 
+    fn literal_number_type(&self, context: &Option<Ty>, literal: almide_lang::ast::ExprId) -> Option<Ty> {
+        let number = |t: Option<&Ty>| {
+            t.map(|t| resolve_ty(t, &self.uf)).filter(crate::check::solving::is_numeric_scalar)
+        };
+        let solved = number(self.type_map.get(&literal));
+        if solved.as_ref().is_some_and(|t| !matches!(t, Ty::Int | Ty::Float)) {
+            return solved;
+        }
+        number(context.as_ref()).or(solved)
+    }
+
     fn validate_int_overflow_literals(&mut self) {
         let checks = std::mem::take(&mut self.deferred_int_overflow_checks);
         for site in checks {
-            let eff = site.context_ty.clone()
-                .map(|t| resolve_ty(&t, &self.uf))
-                .or_else(|| self.type_map.get(&site.expr_id).map(|t| resolve_ty(t, &self.uf)))
+            let eff = self.literal_number_type(&site.context_ty, site.expr_id)
+                .filter(|t| int_type_range(t).is_some())
                 .unwrap_or(Ty::Int);
-            let eff = match eff {
-                Ty::Int | Ty::Int8 | Ty::Int16 | Ty::Int32 | Ty::Int64
-                | Ty::UInt8 | Ty::UInt16 | Ty::UInt32 | Ty::UInt64 => eff,
-                _ => Ty::Int,
-            };
             let hint = match classify_int_literal(&site.raw, &eff, site.negated) {
                 LiteralFit::Fits => continue,
                 LiteralFit::Sign => format!(
@@ -383,11 +388,7 @@ impl Checker {
     fn validate_float_overflow_literals(&mut self) {
         let checks = std::mem::take(&mut self.deferred_float_overflow_checks);
         for site in checks {
-            let eff = site
-                .context_ty
-                .clone()
-                .map(|t| resolve_ty(&t, &self.uf))
-                .or_else(|| self.type_map.get(&site.expr_id).map(|t| resolve_ty(t, &self.uf)));
+            let eff = self.literal_number_type(&site.context_ty, site.expr_id);
             if !matches!(eff, Some(Ty::Float32)) {
                 continue;
             }
