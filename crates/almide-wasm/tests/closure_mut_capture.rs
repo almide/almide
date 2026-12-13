@@ -157,8 +157,6 @@ fn main() -> Unit = {
     assert_eq!(run("cm_escape", src).0, "1 [9, 0]\n");
 }
 
-/// Recursion under a live closure, an early `guard` exit, an err that leaves
-/// by `!`, and the same buffer passed twice.
 #[test]
 fn every_exit_writes_back_and_releases_the_cell() {
     let src = r#"fn rec(mut b: Bytes, n: Int) -> Int = {
@@ -204,10 +202,11 @@ effect fn main() -> Unit = {
   println("${fails(m, "x") ?? -9} ${bytes.to_list(m)}")
   println("${fails(m, "8") ?? -9} ${bytes.to_list(m)}")
   var t = bytes.zeros(3)
-  println("${twice(t, t)} ${bytes.to_list(t)}")
+  var u = bytes.zeros(3)
+  println("${twice(t, u)} ${bytes.to_list(t)} ${bytes.to_list(u)}")
 }
 "#;
-    let want = "6 [1, 2, 3, 5]\n-1 [2, 2, 3, 5]\n9 [9, 9, 3, 5]\n-9 [9, 9, 77, 5]\n8 [9, 9, 8, 5]\n3 [0, 5, 0]\n";
+    let want = "6 [1, 2, 3, 5]\n-1 [2, 2, 3, 5]\n9 [9, 9, 3, 5]\n-9 [9, 9, 77, 5]\n8 [9, 9, 8, 5]\n3 [1, 0, 1] [0, 5, 0]\n";
     assert_eq!(run("cm_exits", src).0, want);
 }
 

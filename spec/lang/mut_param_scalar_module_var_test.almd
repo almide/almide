@@ -194,14 +194,15 @@ test "the callee reads and writes the variable it was given" {
   assert_eq(count, 3)
 }
 
-test "the same variable twice, and beside a list" {
+test "two variables, and one beside a list" {
   count = 1
-  two(count, count)
-  assert_eq(count, 11)
+  shared = 1
+  two(count, shared)
+  assert_eq((count, shared), (2, 11))
   items = []
   push_count(items, count)
   push_count(items, count)
-  assert_eq((items, count), ([11, 12], 13))
+  assert_eq((items, count), ([2, 3], 4))
 }
 
 test "a field and a tuple slot" {

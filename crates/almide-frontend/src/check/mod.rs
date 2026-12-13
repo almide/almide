@@ -13,6 +13,7 @@ mod diagnostics;
 mod deprecation_warn;
 mod exit_literal;
 mod eq_operands;
+mod mut_args;
 mod operand_rules;
 mod mut_fn_value;
 mod pure_attr;
