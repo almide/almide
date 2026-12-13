@@ -4,14 +4,15 @@
 //! the two parallel phases `cmd_test_fast` drives.
 
 use crate::{parse_file, project, project_fetch, resolve, canonicalize, check, diagnostic, err, err_no_nl};
+use almide_driver::test_progress::{ProgressMark, TestProgress};
 use super::commands::{discover_test_files, finish_test_run};
 use super::test_report::{TestCounts, TestRun};
 use super::test_scratch::TestScratch;
 use super::worker_pool::{bounded_parallel, cpu_slots, guard_worker_panic};
 
 pub(super) enum WasmTestOutcome {
-    /// `stdout`/`stderr` are what the run printed — `--show-output` shows them.
-    Pass { file: String, count: usize, filtered_out: usize, bytes: usize, stdout: String, stderr: String },
+    /// `printed` is what the run printed — `--show-output` shows it.
+    Pass { file: String, count: usize, filtered_out: usize, bytes: usize, printed: super::test_output::TestOutput },
     /// `raw` is the run's whole stdout+stderr (the same concatenation the
     /// native capture makes) — the accept step reads the snapshot block out
     /// of it (#1314); `detail` is the two-line summary the harness prints;
@@ -172,7 +173,7 @@ impl TestModule {
     }
 }
 
-fn structural_test_render(test_file: &str, source_text: &str, run_filter: Option<&str>, explain: bool) -> Option<TestModule> {
+fn structural_test_render(test_file: &str, source_text: &str, run_filter: Option<&str>, mark: &ProgressMark, explain: bool) -> Option<TestModule> {
     let wall = |stage: &str, detail: String| {
         if explain { err(&format!("[wall] {}: structural {}: {}", test_file, stage, detail)); }
     };
@@ -190,7 +191,7 @@ fn structural_test_render(test_file: &str, source_text: &str, run_filter: Option
     // #4836: judged by the linked verifier like the module `build` writes.
     let mut walled: Option<(&'static str, String)> = None;
     let routed = super::verify::certified_test(test_file, || {
-        match almide::wasm_route::route_wasm_tests(test_file, source_text, &wasm_test_dep_paths(test_file), run_filter, &gate) {
+        match almide::wasm_route::route_wasm_tests(test_file, source_text, &wasm_test_dep_paths(test_file), run_filter, Some(mark), &gate) {
             Ok(r) => Ok((r.bytes, r.host_ops)),
             Err(w) => {
                 walled = Some(w);
@@ -306,17 +307,16 @@ impl RunEnd {
         }
     }
 
-    /// A stock runtime reports only the status, so a status-0 run is checked
-    /// against the runner's per-test headers: fewer `test: ` lines than
-    /// selected tests means the run stopped before reaching the rest. (An exit
-    /// inside the LAST selected test is invisible to this lane; the embedded
-    /// host, the default, sees it.)
-    fn stock(success: bool, stdout: &str, selected: usize) -> RunEnd {
-        if !success {
-            return RunEnd::Failed;
+    /// A stock runtime reports only the status, so a status-0 run completed
+    /// when the runner's own record of its end is there (#5290: counting the
+    /// `test: ` lines of stdout counted the ones a test printed). A runner
+    /// over no test has no record to make.
+    fn stock(success: bool, progress: &TestProgress, selected: usize) -> RunEnd {
+        match (success, progress.ended || selected == 0) {
+            (true, true) => RunEnd::Completed,
+            (true, false) => RunEnd::ExitedZeroEarly,
+            (false, _) => RunEnd::Failed,
         }
-        let started = stdout.lines().filter(|l| l.starts_with("test: ")).count();
-        if started < selected { RunEnd::ExitedZeroEarly } else { RunEnd::Completed }
     }
 }
 
@@ -325,10 +325,12 @@ impl RunEnd {
 /// runner was synthesized over ([`almide_driver::test_runner::runs_test`]): the
 /// runner runs them in order and any failure ends the run non-zero, so a run
 /// that reached the end of `main` ran all of them (exit status 0 alone does
-/// not say that, #4255). The count is NOT read off stdout (#3489): the
-/// runner's `ok` line shares stdout with the tests, and a test that printed
-/// `ok` counted as a test.
-fn wasm_run_outcome(test_file: &str, (declared_tests, selected): (usize, usize), bytes_len: usize, run: RunEnd, stdout: &str, stderr: &str) -> WasmTestOutcome {
+/// not say that, #4255). Nothing is read off the lines of stdout (#3489,
+/// #5290): the tests share it with the runner and print any line the runner
+/// prints. Which test the run stopped in and how many finished come from
+/// `progress`, the records only the runner can make.
+fn wasm_run_outcome(test_file: &str, (declared_tests, selected): (usize, usize), bytes_len: usize, run: RunEnd, progress: &TestProgress, stderr: &str) -> WasmTestOutcome {
+    let printed = super::test_output::TestOutput::wasm(progress, stderr);
     if run == RunEnd::Completed {
         let ran = selected;
         return WasmTestOutcome::Pass {
@@ -338,20 +340,17 @@ fn wasm_run_outcome(test_file: &str, (declared_tests, selected): (usize, usize),
             // what `--run` excluded is only knowable from the source.
             filtered_out: declared_tests.saturating_sub(ran),
             bytes: bytes_len,
-            stdout: stdout.to_string(),
-            stderr: stderr.to_string(),
+            printed,
         };
     }
-    let mut last_test = String::new();
-    for line in stdout.lines() {
-        if line.starts_with("test: ") { last_test = line.to_string(); }
-    }
     let mut detail = String::new();
-    if !last_test.is_empty() { detail.push_str(&format!("  trapped at: {}\n", last_test)); }
+    if let Some(test) = progress.stopped_in() {
+        detail.push_str(&format!("  trapped at: test: {} ... \n", almide_base::err_text::escape_hidden(&test.name)));
+    }
     if run == RunEnd::ExitedZeroEarly {
         detail.push_str(&format!(
             "  the test run ended with exit status 0 before every test reported (process.exit inside a test?) — {} of {} selected test(s) never finished\n",
-            selected.saturating_sub(stdout.lines().filter(|l| l.starts_with("test: ")).count().saturating_sub(1)),
+            selected.saturating_sub(progress.finished()),
             selected,
         ));
     }
@@ -361,8 +360,7 @@ fn wasm_run_outcome(test_file: &str, (declared_tests, selected): (usize, usize),
     for line in super::test_output::wasm_failure_lines(stderr) {
         detail.push_str(&format!("  {}\n", line));
     }
-    let printed = super::test_output::TestOutput::wasm(stdout, stderr);
-    WasmTestOutcome::Fail { file: test_file.to_string(), detail, raw: format!("{stdout}{stderr}"), printed }
+    WasmTestOutcome::Fail { file: test_file.to_string(), detail, raw: format!("{}{stderr}", progress.stdout), printed }
 }
 
 /// The one-line note for every cause that kept the wasm leg from STARTING on
@@ -583,7 +581,8 @@ pub(super) fn compile_and_run_wasm_test(test_file: &str, wasm_path: std::path::P
 
     // The SAME leg `almide build --target wasm` uses (#2179): the test lane
     // and the product lane are one compiler.
-    let module_bytes = structural_test_render(test_file, &source_text, run_filter, explain);
+    let runner_mark = ProgressMark::fresh();
+    let module_bytes = structural_test_render(test_file, &source_text, run_filter, &runner_mark, explain);
     let runner = WasmTestRunner::from_env();
     let run_module = |module: &TestModule| -> WasmTestOutcome {
         // #4324: a declared `@extern(wasm, ..)` import no host here serves.
@@ -605,11 +604,11 @@ pub(super) fn compile_and_run_wasm_test(test_file: &str, wasm_path: std::path::P
             return match almide_wasm_run::run_wasm_unbounded(&module.almide) {
                 Ok(r) => {
                     report_alloc_count(&r);
-                    wasm_run_outcome(test_file, counts, module.reported_len(), RunEnd::embedded(&r), &r.stdout, &r.stderr)
+                    wasm_run_outcome(test_file, counts, module.reported_len(), RunEnd::embedded(&r), &runner_mark.read(&r.stdout), &r.stderr)
                 }
                 // A module the host cannot instantiate FAILS, as the CLI's
                 // non-zero exit did — it is not a benign skip.
-                Err(e) => wasm_run_outcome(test_file, counts, module.reported_len(), RunEnd::Failed, "", &format!("Error: embedded wasm host: {e:#}\n")),
+                Err(e) => wasm_run_outcome(test_file, counts, module.reported_len(), RunEnd::Failed, &runner_mark.read(""), &format!("Error: embedded wasm host: {e:#}\n")),
             };
         }
         // A stock runtime cannot start the fresh instance an abort site runs
@@ -621,11 +620,11 @@ pub(super) fn compile_and_run_wasm_test(test_file: &str, wasm_path: std::path::P
                 module.no_stock.as_deref().unwrap_or("there is no stock artifact")
             ));
         };
-        // `ALMIDE_TEST_WASM_RUNNER=wasmtime`: write the stock artifact and run
-        // it under the wasmtime CLI. `-S inherit-env=y` mirrors the embedded
-        // host: `env.get` in a test observes the same host variables native
-        // does (the env cross-target contract).
-        if let Err(e) = std::fs::write(&wasm_path, wasi) {
+        // `ALMIDE_TEST_WASM_RUNNER=wasmtime`: run the stock artifact under the
+        // wasmtime CLI. `-S inherit-env=y` mirrors the embedded host:
+        // `env.get` in a test observes the same host variables native does
+        // (the env cross-target contract).
+        if STOCK_MODULE_IN_A_FILE && let Err(e) = std::fs::write(&wasm_path, wasi) {
             return skip_env(format!("write: {}", e));
         }
         let mut cmd = std::process::Command::new("wasmtime");
@@ -642,11 +641,11 @@ pub(super) fn compile_and_run_wasm_test(test_file: &str, wasm_path: std::path::P
                 cmd.arg(format!("--env=ALMIDE_CWD={}", cwd));
             }
         }
-        match cmd.arg(&wasm_path).output() {
+        match output_of_stock_module(cmd, &wasm_path, wasi) {
             Ok(result) => {
-                let stdout = String::from_utf8_lossy(&result.stdout);
-                let end = RunEnd::stock(result.status.success(), &stdout, counts.1);
-                wasm_run_outcome(test_file, counts, wasi.len(), end, &stdout, &String::from_utf8_lossy(&result.stderr))
+                let progress = runner_mark.read(&String::from_utf8_lossy(&result.stdout));
+                let end = RunEnd::stock(result.status.success(), &progress, counts.1);
+                wasm_run_outcome(test_file, counts, wasi.len(), end, &progress, &String::from_utf8_lossy(&result.stderr))
             }
             Err(e) => skip_env(format!("ALMIDE_TEST_WASM_RUNNER=wasmtime, and the `wasmtime` CLI did not start: {e}")),
         }
@@ -672,6 +671,39 @@ pub(super) fn compile_and_run_wasm_test(test_file: &str, wasm_path: std::path::P
             if declared_tests > 0 { format!(" ({declared_tests} test block(s) route to native)") } else { String::new() }
         )),
     }
+}
+
+/// Whether the stock lane hands the wasmtime CLI a file. The CLI reads a
+/// module from its stdin (`-`) on unix only. Stdin is the better way: the
+/// tests may read any file their project's scope grants, and the module's
+/// bytes hold the [`ProgressMark`] (#5290). On Windows a test that looks for
+/// the scratch file can still find it.
+/// [`output_of_stock_module`] turns the CLI's compile cache off for the same
+/// reason: it is a copy of the module, in the user's cache directory.
+const STOCK_MODULE_IN_A_FILE: bool = cfg!(not(unix));
+
+/// Run the wasmtime CLI `cmd` on the module `wasi` and capture its output. The
+/// program's stdin is at its end either way, as it was when the module was a
+/// file. `ALMIDE_KEEP_SCRATCH` still leaves the module at `wasm_path`, once
+/// the tests are over.
+fn output_of_stock_module(mut cmd: std::process::Command, wasm_path: &std::path::Path, wasi: &[u8]) -> std::io::Result<std::process::Output> {
+    use std::io::Write;
+    use std::process::Stdio;
+    cmd.args(["-C", "cache=n"]);
+    if STOCK_MODULE_IN_A_FILE {
+        return cmd.arg(wasm_path).output();
+    }
+    let mut child = cmd.arg("-").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    // The CLI reads the whole module before it runs any of it. One that gave
+    // up earlier closed the pipe, and its status and stderr say why.
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(wasi);
+    }
+    let out = child.wait_with_output();
+    if almide_base::env::flag("ALMIDE_KEEP_SCRATCH") {
+        let _ = std::fs::write(wasm_path, wasi);
+    }
+    out
 }
 
 pub fn cmd_test_wasm(file: &str, run_filter: Option<&str>, allow_no_tests: bool, show_output: bool) {
@@ -702,10 +734,10 @@ pub fn cmd_test_wasm(file: &str, run_filter: Option<&str>, allow_no_tests: bool,
     let mut counts = TestCounts::default();
     for o in &outcomes {
         match o {
-            WasmTestOutcome::Pass { file, count, filtered_out, bytes, stdout, stderr } => {
+            WasmTestOutcome::Pass { file, count, filtered_out, bytes, printed } => {
                 err(&format!("{}: {} tests passed ({} bytes)", file, count, bytes));
                 if show_output {
-                    err_no_nl(&super::test_output::TestOutput::wasm(stdout, stderr).render_passing(file));
+                    err_no_nl(&printed.render_passing(file));
                 }
                 counts.add(TestCounts { ran: *count, filtered_out: *filtered_out });
                 passed += 1;
@@ -924,7 +956,8 @@ fn run_one_program(batch: &[String], dep_paths: &[(project::PkgId, std::path::Pa
     super::install_place_guards(&batch[0]);
     let refused = || "[permissions] refuse the program".to_string();
     let judge = |ir: &almide::ir::IrProgram| if wasm_test_permissions_refuse(&batch[0], ir) { Err(refused()) } else { Ok(()) };
-    let (ir, counts) = almide::wasm_leg::lower_test_run_to_ir(&sources, dep_paths, run_filter, &judge)?;
+    let mark = ProgressMark::fresh();
+    let (ir, counts) = almide::wasm_leg::lower_test_run_to_ir(&sources, dep_paths, run_filter, Some(&mark), &judge)?;
     t.lap("wasm lower");
     if wasm_test_places_unbounded(&batch[0]) {
         return Err(refused());
@@ -976,9 +1009,9 @@ fn run_one_program(batch: &[String], dep_paths: &[(project::PkgId, std::path::Pa
         match run {
             Ok(r) => {
                 report_alloc_count(&r);
-                wasm_run_outcome(&file, counts, reported_len, RunEnd::embedded(&r), &r.stdout, &r.stderr)
+                wasm_run_outcome(&file, counts, reported_len, RunEnd::embedded(&r), &mark.read(&r.stdout), &r.stderr)
             }
-            Err(e) => wasm_run_outcome(&file, counts, reported_len, RunEnd::Failed, "", &format!("Error: embedded wasm host: {e}\n")),
+            Err(e) => wasm_run_outcome(&file, counts, reported_len, RunEnd::Failed, &mark.read(""), &format!("Error: embedded wasm host: {e}\n")),
         }
     });
     t.lap("wasm runs");

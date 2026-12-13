@@ -301,9 +301,9 @@ pub fn cmd_test_fast(file: &str, no_check: bool, run_filter: Option<&str>, allow
     let mut counts = TestCounts::default();
     for o in wasm_outcomes {
         match o {
-            WasmTestOutcome::Pass { file, count, filtered_out, stdout, stderr, .. } => {
+            WasmTestOutcome::Pass { file, count, filtered_out, printed, .. } => {
                 if show_output {
-                    err_no_nl(&super::test_output::TestOutput::wasm(&stdout, &stderr).render_passing(&file));
+                    err_no_nl(&printed.render_passing(&file));
                 }
                 counts.add(TestCounts { ran: count, filtered_out });
                 wasm_pass += 1

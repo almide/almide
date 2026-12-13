@@ -1,6 +1,8 @@
 //! The `__test_runner` protocol: promote a test file's `test` fns to ordinary
 //! effect fns and synthesize the runner `main` that calls each in declaration
-//! order, printing `test: <name> ... ` / `ok` per test.
+//! order, printing `test: <name> ... ` / `ok` per test. A caller that reads
+//! the run's progress back gives the runner a [`ProgressMark`]
+//! (`test_progress`), which the tests cannot print.
 //!
 //! # Why it is HERE and not in a wasm leg
 //!
@@ -18,6 +20,7 @@
 //! incumbent-brick refusal before calling this, and neither leg's refusal can
 //! silently become the other's.
 
+use crate::test_progress::ProgressMark;
 use almide_ir::IrProgram;
 
 /// Why a program cannot be rendered as a test module. Leg-independent: this is
@@ -55,7 +58,7 @@ pub fn synthesize_test_runner_main(
     ir: &mut IrProgram,
     run_filter: Option<&str>,
 ) -> Result<(), NotTestable> {
-    synthesize(ir, run_filter, ModuleReinit::ProgramUniqueIds)
+    synthesize(ir, run_filter, None, ModuleReinit::ProgramUniqueIds)
 }
 
 /// The same synthesis for a leg whose module VarIds are NOT program-unique —
@@ -67,11 +70,13 @@ pub fn synthesize_test_runner_main(
 /// module's initializer. Each such module instead gets a synthesized
 /// `__almd_test_reinit` fn holding its re-assigns, lowered in the module's
 /// own space like any module fn, and the runner calls it before every test.
+/// `mark` signs the runner's lines, for a caller that reads them back (#5290).
 pub fn synthesize_test_runner_main_spaced(
     ir: &mut IrProgram,
     run_filter: Option<&str>,
+    mark: Option<&ProgressMark>,
 ) -> Result<(), NotTestable> {
-    synthesize(ir, run_filter, ModuleReinit::PerModuleFn)
+    synthesize(ir, run_filter, mark, ModuleReinit::PerModuleFn)
 }
 
 /// How the runner re-initializes a MODULE's mutable top-lets before a test.
@@ -126,7 +131,7 @@ fn test_enter_stmts(ir: &IrProgram) -> Vec<(almide_lang::intern::Sym, almide_ir:
         .collect()
 }
 
-fn synthesize(ir: &mut IrProgram, run_filter: Option<&str>, module_reinit: ModuleReinit) -> Result<(), NotTestable> {
+fn synthesize(ir: &mut IrProgram, run_filter: Option<&str>, mark: Option<&ProgressMark>, module_reinit: ModuleReinit) -> Result<(), NotTestable> {
     use almide_ir::{CallTarget, IrExpr, IrExprKind, IrStmt, IrStmtKind};
     use almide_lang::intern::sym;
     use almide_lang::types::Ty;
@@ -248,6 +253,7 @@ fn synthesize(ir: &mut IrProgram, run_filter: Option<&str>, module_reinit: Modul
     }
     let mut stmts: Vec<IrStmt> = Vec::new();
     let mut idx = 0usize;
+    let selected = ir.functions.iter().filter(|f| f.is_test).count();
     for f in ir.functions.iter_mut() {
         if !f.is_test {
             continue;
@@ -263,7 +269,7 @@ fn synthesize(ir: &mut IrProgram, run_filter: Option<&str>, module_reinit: Modul
         // v0 isolation parity: reset every mutable top-let to its initializer
         // before the test body runs (see the reinit_stmts derivation above).
         stmts.extend(reinit_stmts.iter().cloned());
-        stmts.push(println_stmt(format!("test: {display} ... ")));
+        stmts.push(println_stmt(ProgressMark::header(mark, &display)));
         // The stmt-position effect call, in the SAME shape the frontend gives user
         // code: `Try { call }` with the LIFTED `Result[Unit, String]` call type — the
         // never-err strips / can-err propagation then classify it exactly like any
@@ -289,7 +295,7 @@ fn synthesize(ir: &mut IrProgram, run_filter: Option<&str>, module_reinit: Modul
             },
             span: None,
         });
-        stmts.push(println_stmt("ok".to_string()));
+        stmts.push(println_stmt(ProgressMark::passed(mark, idx == selected)));
     }
     let body = IrExpr {
         kind: IrExprKind::Block { stmts, expr: Some(Box::new(unit())) },
@@ -429,11 +435,13 @@ pub struct TestRunFile {
 /// test file `k`'s tests, in order, exactly as file `k`'s own runner ran them
 /// (`test: <name> ... ` / `ok`, its modules' mutable top-lets re-initialized
 /// before each), or an abort-site child of file `k`. Returns, per file, the
-/// lowered test count and how many `run_filter` selects.
+/// lowered test count and how many `run_filter` selects. `mark` signs the
+/// runner's lines, as [`synthesize_test_runner_main_spaced`]'s does.
 pub fn synthesize_test_run_main(
     ir: &mut IrProgram,
     files: &[TestRunFile],
     run_filter: Option<&str>,
+    mark: Option<&ProgressMark>,
 ) -> Result<Vec<(usize, usize)>, NotTestable> {
     use almide_base::names::test_run_selection::{self as sel, TEST_RUN_SITE_STRIDE};
     use almide_ir::{BinOp, CallTarget, IrExpr, IrExprKind, IrStmt, IrStmtKind};
@@ -485,20 +493,19 @@ pub fn synthesize_test_run_main(
             m.functions.retain(|f| !f.is_test || runs_test(f, Some(pattern)));
         }
         let mut stmts = Vec::new();
-        let mut selected = 0usize;
+        let selected = m.functions.iter().filter(|f| f.is_test).count();
         let module = m.name;
         let has_dispatch = m.functions.iter().any(|f| f.name.as_str() == almide_ir::ABORT_DISPATCH_FN);
         for (idx, f) in m.functions.iter_mut().filter(|f| f.is_test).enumerate() {
             let display = f.display_name().to_string();
             let mangled = format!("__almd_test_{idx}");
-            selected = idx + 1;
             f.name = sym(&mangled);
             f.is_test = false;
             stmts.extend(reinit.iter().filter(|(name, _)| file.reached.contains(name) || *name == module).map(|(_, s)| s.clone()));
-            stmts.push(println_stmt(format!("test: {display} ... ")));
+            stmts.push(println_stmt(ProgressMark::header(mark, &display)));
             let call = module_call(module, &mangled, Vec::new(), Ty::result(Ty::Unit, Ty::String));
             stmts.push(stmt(mk(IrExprKind::Try { expr: Box::new(call) }, Ty::Unit)));
-            stmts.push(println_stmt("ok".to_string()));
+            stmts.push(println_stmt(ProgressMark::passed(mark, idx + 1 == selected)));
         }
         any_test |= lowered > 0;
         counts.push((lowered, selected));

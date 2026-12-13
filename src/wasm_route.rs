@@ -160,7 +160,7 @@ pub fn route_wasm(
     }
     let ast_inputs = RouteInputs::of_ast(&program);
     let generic_export = generic_wasm_export(&program, &resolved);
-    let lowered = crate::wasm_leg::lower_resolved(file, source_text, program, resolved, None);
+    let lowered = crate::wasm_leg::lower_resolved(file, source_text, program, resolved, crate::wasm_leg::Tests::None);
     let RouteInputs { has_main } = match (inputs, &lowered) {
         (Some(i), _) => i,
         (None, Ok(ir)) => RouteInputs::of_ir(ir),
@@ -290,18 +290,21 @@ pub fn render_wasm_routed(
 /// CLI's `[permissions]` refusal). `almide test --target wasm` renders
 /// through here, and so does the stdlib-test leg of proofs/structural-wall.sh
 /// (crates/almide-wasm/examples/emit_structural_bundle.rs `--tests`): the
-/// module the wall judges is the module the test lane runs. A refusal names
-/// its stage (`lower`, `permissions`, `emit`, `validate`).
+/// module the wall judges is the module the test lane runs, up to the `mark`
+/// the lane draws per run for the runner's own lines (#5290; the wall passes
+/// none, and the calls are the same). A refusal names its stage (`lower`,
+/// `permissions`, `emit`, `validate`).
 pub fn route_wasm_tests(
     file: &str,
     source_text: &str,
     dep_paths: &[(crate::project::PkgId, std::path::PathBuf)],
     run_filter: Option<&str>,
+    mark: Option<&almide_driver::test_progress::ProgressMark>,
     gate: &dyn Fn(&IrProgram) -> Result<(), String>,
 ) -> Result<RoutedWasm, (&'static str, String)> {
     let refused = std::cell::Cell::new(false);
     let judged = |ir: &IrProgram| gate(ir).inspect_err(|_| refused.set(true));
-    let lowered = crate::wasm_leg::lower_to_ir_tests_with_deps(file, source_text, dep_paths, run_filter, &judged);
+    let lowered = crate::wasm_leg::lower_to_ir_tests_with_deps(file, source_text, dep_paths, run_filter, mark, &judged);
     let ir = lowered.map_err(|e| (if refused.get() { "permissions" } else { "lower" }, e))?;
     let (bytes, host_ops) = almide_wasm::emit_program_with_ops(&ir).map_err(|e| ("emit", format!("{e:?}")))?;
     wasmparser::validate(&bytes).map_err(|e| ("validate", e.to_string()))?;
