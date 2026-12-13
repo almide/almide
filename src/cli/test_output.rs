@@ -9,9 +9,9 @@
 //!
 //! - **stdout** is attributed PER TEST. Both harnesses bracket each test on
 //!   stdout — libtest (run with `--test-threads=1`) prints `test <path> ... `
-//!   before a test and `ok` / `FAILED` after it; the wasm runner prints
-//!   `test: <name> ... ` and `ok` — so everything between the two brackets is
-//!   that test's.
+//!   before a test and `ok` / `FAILED` after it; the wasm runner prints a
+//!   signed record (`almide_driver::test_progress`, #5290) — so everything
+//!   between the two brackets is that test's.
 //! - **stderr** is attributed per FILE. Neither harness writes a boundary to
 //!   stderr, so the stream cannot be split by test; it is shown whole, with the
 //!   harness's own failure text (the panic banner, the T18 abort block) removed
@@ -19,6 +19,7 @@
 //!
 //! Passing tests stay silent unless `--show-output` asks for everything.
 
+use almide_driver::test_progress::TestProgress;
 use super::test_report::{display_name, is_block_end, panic_header};
 
 /// One test's stdout, in run order.
@@ -52,12 +53,13 @@ impl TestOutput {
         TestOutput { tests, stderr: native_program_stderr(stderr) }
     }
 
-    /// A wasm test-runner run (`test: <name> ... ` / `ok` on stdout).
-    pub fn wasm(stdout: &str, stderr: &str) -> Self {
-        let tests = segment(stdout, |line| {
-            let name = line.strip_prefix("test: ")?.strip_suffix(" ... \n")?;
-            Some((name.to_string(), String::new()))
-        });
+    /// A wasm test-runner run, split where its own report says (#5290).
+    pub fn wasm(progress: &TestProgress, stderr: &str) -> Self {
+        let tests = progress
+            .tests
+            .iter()
+            .map(|t| TestStdout { name: t.name.clone(), stdout: t.stdout.trim_end_matches('\n').to_string(), finished: t.finished })
+            .collect();
         TestOutput { tests, stderr: wasm_program_stderr(stderr) }
     }
 
@@ -131,7 +133,7 @@ fn segment(stdout: &str, marker: impl Fn(&str) -> Option<(String, String)>) -> V
     tests
 }
 
-/// A segment's text minus the harness's verdict, which both runners print
+/// A segment's text minus the harness's verdict, which libtest prints
 /// right after the test's own output (glued to it when that output did not
 /// end in a newline).
 fn close((name, text): (String, String)) -> TestStdout {
@@ -220,6 +222,7 @@ fn indent(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use almide_driver::test_progress::StartedTest;
 
     const NATIVE_STDOUT: &str = "\nrunning 3 tests\ntest tests::__test_almd_one ... P1\nok\ntest tests::__test_almd_two ... nonlok\ntest tests::__test_almd_three ... STDOUT: value is 42\nFAILED\n\nfailures:\n\nfailures:\n    tests::__test_almd_three\n\ntest result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n";
     const NATIVE_STDERR: &str = "E1\nDEBUG: value is 42\n\nthread 'tests::__test_almd_three' (1) panicked at x.rs:1:9:\nassertion `left == right` failed: at line 4\n  left: 1\n right: 2\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n";
@@ -253,9 +256,14 @@ mod tests {
 
     #[test]
     fn wasm_stdout_is_split_per_test() {
-        let stdout = "test: one ... \nP1\nok\ntest: three ... \nSTDOUT: value is 42\n";
+        let started = |name: &str, stdout: &str, finished| StartedTest { name: name.into(), stdout: stdout.into(), finished };
+        let progress = TestProgress {
+            stdout: String::new(),
+            tests: vec![started("one", "P1\n", true), started("three", "STDOUT: value is 42\n", false)],
+            ended: false,
+        };
         let stderr = "E1\nDEBUG: value is 42\nError: assertion failed\n  at: line 4\n  expected: 2\n  found: 1\n";
-        let out = TestOutput::wasm(stdout, stderr);
+        let out = TestOutput::wasm(&progress, stderr);
         assert_eq!(out.failure_stdout(Some("three")), "  stdout:\n    STDOUT: value is 42\n");
         assert_eq!(out.failure_stdout(None), "  stdout:\n    STDOUT: value is 42\n");
         assert_eq!(out.stderr, "E1\nDEBUG: value is 42\n");

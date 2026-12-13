@@ -406,9 +406,16 @@ FAILED: e.almd
 最後まで到達したときに `ALMIDE_TEST_LEDGER` の指すファイルへ自分の名前を追記し
 （`test_module` テンプレート。プログラムの stdout ではないハーネス自身の記録）、選んだ
 全テストの完了記録があるときだけ通し、wasm は組み込みホストがランナーの `main` が最後まで戻ったことを確かめる。
+stock ランタイム(`ALMIDE_TEST_WASM_RUNNER=wasmtime`)は終了コードしか返さないので、ランナーが最後に出す完了の記録で確かめる。
 足りなければそのファイルは失敗し、最初に終わらなかったテストの名前を出す。
 
-テスト: `tests/wasm_test_filter_parity_test.rs`
+wasm のランナーは、開始と完了の記録をテストと同じ stdout に出す。記録にはモジュールごとに乱数で作る
+128 ビットの印が付き、ハーネスは印のある行だけを記録として読み、表示からは取り除く(#5290)。
+プログラムは自分のモジュールを読めないので、テストが `test: x ... ok` のような行を出しても、
+判定も、止まったテストの名前も、終わらなかった数も変わらない。stock ランタイムにはモジュールを
+ファイルではなく stdin で渡す(wasmtime CLI が stdin から読めるのは unix だけで、Windows ではスクラッチのファイルを渡す)。
+
+テスト: `tests/wasm_test_filter_parity_test.rs`、`tests/wasm_test_progress_report_test.rs`
 
 wasm レグは `almide` バイナリに組み込まれた wasmtime ホスト（`almide run --target wasm` と同じもの）で動くので、PATH に `wasmtime` は要らない（#3046）。`ALMIDE_TEST_WASM_RUNNER=wasmtime` のときだけ、`almide build --target wasm` が出す stock 成果物（`to_wasi` 済み）を `wasmtime` CLI で動かす（比較用の経路）。どちらの経路でも、wasm レグが起動できなかったファイルがあれば、原因ごとに一度 `note: the wasm leg could not start for N file(s) (<原因>); they run on the native fallback` を出す。件数だけが痕跡になることはない。
 

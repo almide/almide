@@ -38,6 +38,7 @@
 //! `almide-mir`, which is the only placement that introduces no cycle and no layering
 //! inversion.
 
+pub mod test_progress;
 pub mod test_runner;
 
 use almide_ir::IrProgram;

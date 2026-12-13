@@ -26,7 +26,7 @@ pub fn lower_to_ir_with_deps(
     source_text: &str,
     dep_paths: &[(crate::project::PkgId, std::path::PathBuf)],
 ) -> Result<crate::ir::IrProgram, String> {
-    lower_to_ir_impl(path, source_text, dep_paths, None)
+    lower_to_ir_impl(path, source_text, dep_paths, Tests::None)
 }
 
 /// The TEST-MODE form (#2179): the same front, with the leg-independent
@@ -34,16 +34,20 @@ pub fn lower_to_ir_with_deps(
 /// incumbent applies it — after module lowering, BEFORE `link_ir`, so the
 /// runner `main` is what keeps the promoted test fns alive through DCE. This
 /// is what lets `almide test --target wasm` render through the structural leg
-/// with the same routing `almide build --target wasm` uses.
+/// with the same routing `almide build --target wasm` uses. `mark` signs the
+/// runner's lines for the lane, which reads its verdict from them (#5290).
 pub fn lower_to_ir_tests_with_deps(
     path: &str,
     source_text: &str,
     dep_paths: &[(crate::project::PkgId, std::path::PathBuf)],
     run_filter: Option<&str>,
+    mark: Option<&ProgressMark>,
     judge: Judge<'_>,
 ) -> Result<crate::ir::IrProgram, String> {
-    lower_to_ir_impl(path, source_text, dep_paths, Some((run_filter, judge)))
+    lower_to_ir_impl(path, source_text, dep_paths, Tests::File(run_filter, mark, judge))
 }
+
+use almide_driver::test_progress::ProgressMark;
 
 pub type Judge<'a> = &'a dyn Fn(&crate::ir::IrProgram) -> Result<(), String>;
 
@@ -61,7 +65,7 @@ fn lower_to_ir_impl(
     path: &str,
     source_text: &str,
     dep_paths: &[(crate::project::PkgId, std::path::PathBuf)],
-    tests: Option<(Option<&str>, Judge<'_>)>,
+    tests: Tests<'_>,
 ) -> Result<crate::ir::IrProgram, String> {
     let program = parse_entry(path, source_text)?;
     let resolved = resolve_modules(path, &program, ModuleSource::Disk { dep_paths })?;
@@ -191,23 +195,19 @@ pub(crate) fn lower_resolved(
     source_text: &str,
     program: crate::ast::Program,
     resolved: crate::resolve::ResolvedModules,
-    tests: Option<(Option<&str>, Judge<'_>)>,
+    tests: Tests<'_>,
 ) -> Result<crate::ir::IrProgram, String> {
-    let tests = match tests {
-        Some((filter, judge)) => Tests::File(filter, judge),
-        None => Tests::None,
-    };
     lower_resolved_as(path, source_text, program, resolved, tests).map(|(ir, _)| ir)
 }
 
 /// What [`lower_resolved_as`] synthesizes the program's `main` for.
-enum Tests<'a> {
+pub(crate) enum Tests<'a> {
     /// A program: its own `main`.
     None,
     /// One test file's tests (`__test_runner`), filtered by `--run`.
-    File(Option<&'a str>, Judge<'a>),
+    File(Option<&'a str>, Option<&'a ProgressMark>, Judge<'a>),
     /// The test run's one program (#4441): every test file a module.
-    Run(Vec<almide_driver::test_runner::TestRunFile>, Option<&'a str>, Judge<'a>),
+    Run(Vec<almide_driver::test_runner::TestRunFile>, Option<&'a str>, Option<&'a ProgressMark>, Judge<'a>),
 }
 
 /// The wasm test run's one program (#4441): `files` (path, source) each
@@ -219,6 +219,7 @@ pub fn lower_test_run_to_ir(
     files: &[(String, String)],
     dep_paths: &[(crate::project::PkgId, std::path::PathBuf)],
     run_filter: Option<&str>,
+    mark: Option<&ProgressMark>,
     judge: Judge<'_>,
 ) -> Result<(crate::ir::IrProgram, Vec<(usize, usize)>), String> {
     let first = files.first().map(|(p, _)| p.clone()).ok_or("no test file")?;
@@ -249,7 +250,7 @@ pub fn lower_test_run_to_ir(
     }
     let resolved = crate::resolve::ResolvedModules { modules, sources, test_modules };
     let entry = parse_entry(&first, "")?;
-    lower_resolved_as(&first, "", entry, resolved, Tests::Run(run_files, run_filter, judge))
+    lower_resolved_as(&first, "", entry, resolved, Tests::Run(run_files, run_filter, mark, judge))
 }
 
 fn lower_resolved_as(
@@ -337,22 +338,22 @@ fn lower_resolved_as(
         let text: Vec<String> = refused.iter().map(|d| crate::diagnostic_render::display_with_source(d, source_text).to_string()).collect();
         return Err(text.join("\n"));
     }
-    if let Tests::File(_, judge) | Tests::Run(_, _, judge) = &tests {
+    if let Tests::File(_, _, judge) | Tests::Run(_, _, _, judge) = &tests {
         judge(&ir)?;
     }
     let mut counts = Vec::new();
     match tests {
         Tests::None => {}
-        Tests::File(run_filter, _) => {
+        Tests::File(run_filter, mark, _) => {
             // The structural leg's in-test assert lowering (the frontend's
             // non-test abort form), then the shared runner synthesis.
             almide_driver::test_runner::desugar_test_asserts(&mut ir);
             // Spaced (#2751): this leg keeps per-module VarTables, so a module's
             // re-inits run in a fn of its own space.
-            almide_driver::test_runner::synthesize_test_runner_main_spaced(&mut ir, run_filter)
+            almide_driver::test_runner::synthesize_test_runner_main_spaced(&mut ir, run_filter, mark)
                 .map_err(|e| format!("tests: {e}"))?;
         }
-        Tests::Run(mut files, run_filter, _) => {
+        Tests::Run(mut files, run_filter, mark, _) => {
             almide_driver::test_runner::desugar_module_test_asserts(&mut ir);
             // A test file's module may have been re-keyed above (`prim` →
             // `prim#pkg`); the runner names it as the IR now does.
@@ -366,7 +367,7 @@ fn lower_resolved_as(
                     .filter_map(|r| ir.modules.iter().find(|m| almide_wasm::package_keys::display_key(m.name.as_str()) == r.as_str()).map(|m| m.name))
                     .collect();
             }
-            counts = almide_driver::test_runner::synthesize_test_run_main(&mut ir, &files, run_filter).map_err(|e| format!("tests: {e}"))?;
+            counts = almide_driver::test_runner::synthesize_test_run_main(&mut ir, &files, run_filter, mark).map_err(|e| format!("tests: {e}"))?;
         }
     }
     link_self_host(&mut ir, &mut checker, &sources);
