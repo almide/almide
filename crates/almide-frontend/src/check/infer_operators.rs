@@ -93,6 +93,9 @@ impl Checker {
         let judged = matches!(op.as_str(), "+" | "-" | "*" | "/" | "%" | "^" | "<" | ">" | "<=" | ">=");
         let diags_before = self.diagnostics.len();
         let operands = (lt.clone(), rt.clone());
+        if matches!(op.as_str(), "+" | "-" | "*" | "/" | "%" | "^") {
+            self.join_number_literals(&lt, &rt);
+        }
         let ty = match op.as_str() {
             "+" => {
                 let lc = resolve_ty(&lt, &self.uf);
@@ -351,6 +354,8 @@ impl Checker {
                 lc
             } else if lc.compatible(&rc) && is_sized_scalar(&lc) {
                 lc
+            } else if let Some(t) = self.literal_beside_open(lt, rt) {
+                t
             } else if lc != rc && (lc == Ty::Float || rc == Ty::Float) {
                 Ty::Float
             } else if self.is_number_literal(lt) {

@@ -116,3 +116,101 @@ fn a_type_already_found_is_not_replaced_by_another() {
     let (ok, out, err) = almide(&["run"], "fn main() -> Unit = {\n  let g = (a, b) => [a, b]\n  println(\"${g(1, 2)}\")\n}\n");
     assert!(ok && out == "[1, 2]\n", "{out}{err}");
 }
+
+const THROUGH: &str = "fn same[T](a: T, b: T) -> T = b\nfn wrap[T](a: T, b: T) -> T = same(a, b)\nfn id[T](a: T) -> T = a\nfn pick[T](a: T, o: Option[T]) -> T = o ?? a\n";
+
+const LITERAL_INTO_PARAMETER: &[&str] = &[
+    "same(q, @)",
+    "same(@, q)",
+    "wrap(q, @)",
+    "q |> same(@)",
+    "pick(q, some(@))",
+    "{ var xs = [q]; list.push(xs, @); list.get(xs, 1) ?? q }",
+    "{ let f = (a, b) => if c then b else a; f(q, @) }",
+    "list.get([q] + [@], 1) ?? q",
+    "list.get([q, q] |> list.map((x) => same(x, @)), 0) ?? q",
+];
+
+const LITERAL_BACK_FROM_RESULT: &[&str] = &[
+    "id(@)",
+    "id(id(@))",
+    "same(@, @)",
+    "some(@) ?? @",
+    "list.get(list.repeat(@, 3), 0) ?? @",
+    "list.get(list.reverse([@, @]), 0) ?? @",
+    "list.get([@, @] |> list.map((x) => x), 0) ?? @",
+    "list.get([1, 2] |> list.map((i) => @), 0) ?? @",
+    "list.get([@] + [@], 0) ?? @",
+    "[@] |> list.fold(@, (a, b) => b)",
+    "map.get(map.from_list([(\"k\", @)]), \"k\") ?? @",
+];
+
+const LITERAL_IN_OPEN_CLOSURE: &[(&str, &str, &str)] = &[
+    ("{ let f = (x) => x + @; f(q) }", "8", "4"),
+    ("{ let f = (x) => @ + x; f(q) }", "8", "4"),
+    ("{ let f = (x, y) => x * y + @; f(q, @) }", "18", "6.25"),
+    ("{ let f = (x) => if x > @ then x else @; f(q) }", "5", "2.5"),
+    ("{ let f = (x) => [x, @]; list.get(f(q), 1) ?? q }", "3", "2.5"),
+    ("{ let f = (x) => x + @; f(@) }", "6", "5"),
+    ("[q] |> list.fold(q, (a, x) => a + x * @)", "20", "5.25"),
+];
+
+fn through_parameter(slot: &str, filler: &str, form: &str, literal: &str) -> String {
+    let body = form.replace('@', literal);
+    format!("{THROUGH}fn go(q: {slot}, c: Bool) -> {slot} = {body}\neffect fn main() -> Unit = println(\"${{go({filler}, true)}}\")\n")
+}
+
+#[test]
+fn a_literal_out_of_range_is_refused_behind_a_type_parameter() {
+    for (slot, filler, literals) in [
+        ("Int8", "5", &["300", "-300", "(300)", "-(300)", "200 + 100", "1 * 300", "if c then 300 else 1", "{ 300 }"][..]),
+        ("UInt8", "5", &["300", "-1", "if c then 300 else 1"][..]),
+        ("UInt64", "5", &["18446744073709551616", "-1"][..]),
+        ("Float32", "1.5", &["1.0e39", "-1.0e39", "if c then 1.0e39 else 1.0"][..]),
+    ] {
+        for form in LITERAL_INTO_PARAMETER.iter().chain(LITERAL_BACK_FROM_RESULT) {
+            for literal in literals {
+                let (ok, out, err) = almide(&["check"], &through_parameter(slot, filler, form, literal));
+                assert!(!ok && format!("{out}{err}").contains("error[E024]"), "{literal} as {slot} in `{form}`:\n{out}{err}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_literal_in_range_takes_the_width_behind_a_type_parameter_on_both_targets() {
+    for (slot, filler, literal) in [("Int8", "5", "-7"), ("UInt64", "5", "18446744073709551615"), ("Int", "5", "7"), ("Float32", "1.5", "2.5")] {
+        for form in LITERAL_INTO_PARAMETER.iter().chain(LITERAL_BACK_FROM_RESULT) {
+            let source = through_parameter(slot, filler, form, literal);
+            let (native_ok, native, native_err) = almide(&["run"], &source);
+            let (wasm_ok, wasm, wasm_err) = almide(&["run", "--target", "wasm"], &source);
+            let want = if *form == "same(@, q)" { filler } else { literal };
+            assert!(native_ok && wasm_ok, "{literal} as {slot} in `{form}`:\n{native_err}\n{wasm_err}");
+            assert_eq!((native.trim(), wasm.trim()), (want, want), "{literal} as {slot} in `{form}`");
+        }
+    }
+}
+
+#[test]
+fn a_literal_in_a_closure_takes_the_width_found_at_the_call() {
+    for (slot, filler, literal, outside) in [("Int8", "5", "3", "300"), ("UInt64", "5", "3", "-1"), ("Int", "5", "3", "99999999999999999999"), ("Float32", "1.5", "2.5", "1.0e39")] {
+        for (form, whole, fraction) in LITERAL_IN_OPEN_CLOSURE {
+            let source = through_parameter(slot, filler, form, literal);
+            let want = if slot == "Float32" { fraction } else { whole };
+            for target in [&["run"][..], &["run", "--target", "wasm"][..]] {
+                let (ok, out, err) = almide(target, &source);
+                assert!(ok && out.trim() == *want, "{target:?} {slot} `{form}` wants {want}:\n{out}{err}");
+            }
+            let (ok, out, err) = almide(&["check"], &through_parameter(slot, filler, form, outside));
+            assert!(!ok && format!("{out}{err}").contains("error[E024]"), "{outside} as {slot} in `{form}`:\n{out}{err}");
+        }
+    }
+}
+
+#[test]
+fn a_binding_without_an_annotation_keeps_the_plain_type() {
+    for body in ["{ let z = 3; same(q, z) }", "{ var xs = [3]; list.push(xs, q); list.get(xs, 0) ?? q }"] {
+        let (ok, out, err) = almide(&["check"], &through_parameter("Int8", "5", body, ""));
+        assert!(!ok && format!("{out}{err}").contains("error[E001]"), "`{body}`:\n{out}{err}");
+    }
+}
