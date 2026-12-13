@@ -69,6 +69,7 @@ codegen-units = 1
     let mut lib_code = rs_code.to_string();
     let inputs = CrateInputs::collect_for_library(source_root)?;
     inputs.apply(&mut lib_code, &src_dir, &mut cargo_toml)?;
+    inputs.seed_cargo_lock(project_dir)?;
     std::fs::write(project_dir.join("Cargo.toml"), &cargo_toml)
         .map_err(|e| format!("failed to write Cargo.toml: {}", e))?;
     std::fs::write(src_dir.join("lib.rs"), &lib_code)
@@ -292,6 +293,8 @@ fn write_generated_cargo_project(
     }
     std::fs::write(project_dir.join("Cargo.toml"), &cargo_toml)
         .map_err(|e| format!("failed to write Cargo.toml: {}", e))?;
+    // The `[native-deps]` closure is built at the versions `almide-native.lock` holds.
+    inputs.seed_cargo_lock(project_dir)?;
 
     // Library modules may not define main — auto-generate an empty one
     if !defines_entry_point(&final_code) {

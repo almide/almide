@@ -109,7 +109,7 @@ almide run app.almd -- arg1 arg2        # ファイル指定 + プログラム�
 |---|---|
 | `--target rust\|wasm` | 実行ターゲット。`rust`（既定、ネイティブバイナリ）または `wasm`（構造的エミッタが WASM を生成し、埋め込み wasmtime ホストで実行。外部の `wasmtime` CLI・rustc のインストールは不要）。未対応のプログラムは診断付き wall になり、別レンダラへフォールバックしない。クロスターゲット等価性の範囲と制約は [WASM-OUTPUT](../wasm/WASM-OUTPUT.md) を参照 |
 | `--no-check` | 型チェックをスキップ |
-| `--locked` | `almide.lock` に無い依存のフェッチと、ロックを変える解決を拒否し、ロックを書かない(#4093)。CI 向け |
+| `--locked` | `almide.lock` に無い依存のフェッチと、ロックを変える解決を拒否し、ロックを書かない(#4093)。`[native-deps]` を宣言するビルドでは、`almide-native.lock` が無いことと、`[native-deps]` の解決がそれと食い違うことも拒否する([package-system.md §6.2](package-system.md#62-native-rust-dependencies-native-deps))。CI 向け |
 | `--release` | 最適化ビルド。opt-level=3、fat LTO、codegen-units=1。ターゲットが x86_64 なら **`x86-64-v3`（AVX2・FMA。Intel は 2013 年の Haswell 以降、AMD は 2017 年の Zen 以降）に合わせて調整する**（#3604）。実測（spectralnorm、実行時の `n`）では汎用 → v3 が AMD Zen3 で 87.8 → 67.2 ms、Intel Xeon 8581C で 57.1 → 45.4 ms。`native` は Zen3 で 109.8 ms と逆に遅く、一度既定にして取り消した（#3727 → #3734）。AVX2 を持たない CPU では `SIGILL` で落ちるので、そこに配るなら `--target-cpu portable`。aarch64 などほかのターゲットは汎用のまま。x86_64 Linux で rustup の `llvm-tools` が入っていれば、std のバックトレース表示部（gimli・addr2line・デマングラ。パニック時の `RUST_BACKTRACE` 表示にだけ使われる）をツールチェーンごとに一度だけ前もってコンパイルし、fat LTO の対象から外す（#4459）。fib のビルドが 2.2 秒から 0.8 秒になる。パニック時の表示は同じで、同じことを確かめたうえで使う。`ALMIDE_RELEASE_STD_UNSPLIT=1` で外さない従来の形に戻る |
 
 `almide` 自身のフラグ（`--target` / `--no-check` / `--release`）は `--` の前で解釈され、`--` 以降はそのままプログラムに渡る（`cargo run` と同じ規約）。プログラム内で `env.args()` を呼ぶと `--` 以降の引数が `List[String]` で返る。
@@ -249,7 +249,7 @@ almide build --release --target-cpu portable -o app  # AVX2 の無い CPU にも
 | `--fast` | `--release` と同じ（互換のために残す） |
 | `--unchecked-index` | 配列の境界チェックを無効化（unsafe） |
 | `--no-check` | 型チェックをスキップ |
-| `--locked` | `almide.lock` に無い依存のフェッチと、ロックを変える解決を拒否し、ロックを書かない(#4093)。CI 向け |
+| `--locked` | `almide.lock` に無い依存のフェッチと、ロックを変える解決を拒否し、ロックを書かない(#4093)。`[native-deps]` を宣言するビルドでは、`almide-native.lock` が無いことと、`[native-deps]` の解決がそれと食い違うことも拒否する([package-system.md §6.2](package-system.md#62-native-rust-dependencies-native-deps))。CI 向け |
 | `--repr-c` | struct/enum に `#[repr(C)]` を付与（C ABI 互換） |
 | `--cdylib` | 共有ライブラリ（`.so` / `.dylib` / `.dll`）を生成。`-o` 省略時はカレントディレクトリの `lib<名前>.<拡張子>`（Windows は `<名前>.dll`）。Cargo の crate 名は `-o` ではなくパッケージ名（`almide.toml` の `[package].name`、無ければエントリファイル名）から作る（#3349） |
 
@@ -297,7 +297,7 @@ almide test --update-snapshots x_test.almd  # スナップショットの受理(
 |---|---|
 | `-r, --run <pattern>` | テスト名のパターンフィルタ(下記) |
 | `--no-check` | 型チェックをスキップ |
-| `--locked` | `almide.lock` に無い依存のフェッチと、ロックを変える解決を拒否し、ロックを書かない(#4093)。CI 向け |
+| `--locked` | `almide.lock` に無い依存のフェッチと、ロックを変える解決を拒否し、ロックを書かない(#4093)。`[native-deps]` を宣言するビルドでは、`almide-native.lock` が無いことと、`[native-deps]` の解決がそれと食い違うことも拒否する([package-system.md §6.2](package-system.md#62-native-rust-dependencies-native-deps))。CI 向け |
 | `--json` | The [`--json` envelope](#the---json-envelope); `result` is `{"files":[…]}`, one object per test file |
 | `--target wasm` | wasm レグだけで実行（native fallback なし） |
 | `--update-snapshots` | `testing.assert_snapshot` の不一致を受理し、呼び出し側の期待値リテラルをソース内で書き換える(`ALMIDE_UPDATE_SNAPSHOTS=1` でも同じ) |

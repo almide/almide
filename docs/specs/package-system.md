@@ -409,6 +409,42 @@ declarations are written and Cargo merges them.
 Tests: `tests/manifest_toml_reader_test.rs`, `tests/native_deps_target_cfg_test.rs`,
 and the `cargo_build` unit tests.
 
+**The lock: `almide-native.lock`** (ADR-0046 D3, D4). The crates a build's
+native deps resolve to are locked at the package root, beside `almide.lock`:
+
+- **What it holds.** The `[native-deps]` and `[target.<platform>.native-deps]`
+  of the building package and of every dependency package the build reaches,
+  resolved by Cargo as one package of their own (`almide-native-deps`, the
+  lock's root entry). The file is Cargo's `Cargo.lock`, as cargo wrote it:
+  every crate of the closure with its version and source and, for a
+  registry crate, the sha256 `checksum` of its `.crate`. Cargo locks every
+  platform's crates, so a target table is locked on every host, including
+  one it is never compiled for. The crates the runtime adds for the stdlib
+  modules a program calls (`flate2`, the TLS crates) are not in it; they
+  follow the program's code, and the lock is one per package.
+- **Written as `almide.lock` is.** A build with no lock writes it. A later
+  build resolves from it with `cargo update --workspace`, which keeps every
+  locked crate whose requirement still holds, and rewrites it only when
+  `[native-deps]` change what it holds. The generated crate's `Cargo.lock`
+  starts as this file, so cargo builds the locked versions. A build that
+  declares no native crate writes no lock. Commit the file.
+- **`--locked`** (`build`, `run`, `test`, `bench`) refuses a build that
+  declares native crates and has no `almide-native.lock`, and one whose
+  `[native-deps]` would resolve to anything other than the lock, naming each
+  crate that would come (`+`) or go (`-`). Nothing is written:
+
+```text
+error: --locked: almide-native.lock does not match what [native-deps] resolve to, and --locked writes no lock
+  note: resolving [native-deps] now would change: +itoa 1.0.15, -itoa 1.0.11
+  hint: run the command without --locked to update almide-native.lock, review the diff, and commit it
+```
+
+Tests: `tests/native_deps_lock_test.rs` (the first build writes the lock; a
+target table is locked; a drifted and a missing lock are refused under
+`--locked`), with local path crates and no network; the `native_lock` unit
+tests (the manifest the lock resolves, the refusal's text). That a registry
+crate's `checksum` enters the lock is Cargo's behaviour and is not tested here.
+
 ### 6.3 Trusted sources: `[trust] owners`
 
 Models invent repository names, and an invented name repeats across runs, so

@@ -977,7 +977,7 @@ pub fn set_locked_mode(on: bool) {
     LOCKED_MODE.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
-fn locked_mode() -> bool {
+pub(crate) fn locked_mode() -> bool {
     LOCKED_MODE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
