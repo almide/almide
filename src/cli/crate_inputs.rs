@@ -89,23 +89,27 @@ impl CrateInputs {
         if !toml_path.exists() { return Ok(inputs); }
         let proj = crate::project::parse_toml(&toml_path).map_err(|e| format!("parse almide.toml: {}", e))?;
         inputs.allocator = super::build_allocator::for_this_build(proj.allocator);
-        if !proj.dependencies.is_empty() {
-            let fetched = crate::project_fetch::fetch_all_deps(&proj)?;
-            // The injection point itself refuses an ungranted dependency's native
-            // code (#4093), whichever command reached it; `dispatch` refuses the
-            // same graph earlier, on every target.
-            super::enforce_native_grants(&proj, &fetched, true)?;
-            for dep in fetched {
-                inputs.packages.push(PackageNatives::read(&dep.package_dir)?);
-                let dep_toml = dep.package_dir.join("almide.toml");
-                if let Some(dep_proj) = dep_toml.exists().then(|| crate::project::parse_toml(&dep_toml).ok()).flatten() {
-                    inputs.dep_native_deps.extend(dep_proj.native_deps);
-                }
+        if proj.dependencies.is_empty() { return inputs.with_one_allocator(&proj)?.with_native_lock(root, &proj); }
+        let fetched = crate::project_fetch::fetch_all_deps(&proj)?;
+        // The injection point itself refuses an ungranted dependency's native
+        // code (#4093), whichever command reached it; `dispatch` refuses the
+        // same graph earlier, on every target.
+        super::enforce_native_grants(&proj, &fetched, true)?;
+        for dep in fetched {
+            inputs.packages.push(PackageNatives::read(&dep.package_dir)?);
+            let dep_toml = dep.package_dir.join("almide.toml");
+            if let Some(dep_proj) = dep_toml.exists().then(|| crate::project::parse_toml(&dep_toml).ok()).flatten() {
+                inputs.dep_native_deps.extend(dep_proj.native_deps);
             }
         }
-        let mut inputs = inputs.with_one_allocator(&proj)?;
-        inputs.native_lock = super::native_lock::settle(root, &proj.native_deps, &inputs.dep_native_deps)?;
-        Ok(inputs)
+        inputs.with_one_allocator(&proj)?.with_native_lock(root, &proj)
+    }
+
+    /// Settle `almide-native.lock` for the package at `root` and the
+    /// dependency `[native-deps]` collected so far (`native_lock::settle`).
+    fn with_native_lock(mut self, root: &std::path::Path, proj: &crate::project::Project) -> Result<Self, String> {
+        self.native_lock = super::native_lock::settle(root, &proj.native_deps, &self.dep_native_deps)?;
+        Ok(self)
     }
 
     /// [`Self::collect`] for a `--cdylib` build: a library is loaded into a
