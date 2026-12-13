@@ -12,3 +12,6 @@ import AlmideEditBelt.Generics
 import AlmideEditBelt.OperatorTable
 import AlmideEditBelt.Flow
 import AlmideEditBelt.FlowTable
+import AlmideEditBelt.Core
+import AlmideEditBelt.CoreText
+import AlmideEditBelt.CoreGen
