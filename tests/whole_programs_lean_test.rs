@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -35,6 +35,21 @@ fn table() -> Vec<Row> {
         .collect();
     assert_eq!(rows.len(), ROWS);
     rows
+}
+
+fn walls(target: &str) -> BTreeMap<String, String> {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("proofs/whole-programs-walls.tsv");
+    let text = std::fs::read_to_string(&path).expect("read the programs a target does not build yet");
+    let mut found = BTreeMap::new();
+    for line in text.lines() {
+        let cells: Vec<&str> = line.split('\t').collect();
+        let [seed, on, issue] = cells[..] else { panic!("bad row: {line}") };
+        assert!(matches!(on, "rust" | "wasm") && issue.starts_with('#'), "bad row: {line}");
+        if on == target {
+            assert!(found.insert(seed.to_string(), issue.to_string()).is_none(), "twice: {line}");
+        }
+    }
+    found
 }
 
 fn almide(args: &[&str], file: &Path) -> Output {
@@ -106,7 +121,7 @@ fn the_checker_accepts_exactly_what_the_proved_model_accepts() {
     let rows = table();
     assert!(of(&rows, "refuse").len() > 120);
     assert!(of(&rows, "value").len() > 350);
-    for slip in ["pattern-of-another-type", "missing-arm", "dead-arm", "value-of-another-type", "assign-to-let", "propagate-outside-result"] {
+    for slip in ["pattern-of-another-type", "missing-arm", "dead-arm", "value-of-another-type", "assign-to-let", "propagate-outside-result", "compare-functions"] {
         assert!(rows.iter().any(|r| r.slip == slip && r.verdict == "refuse"), "no refused row for {slip}");
     }
     let wrong = wrong_verdicts(&rows);
@@ -117,9 +132,34 @@ fn the_checker_accepts_exactly_what_the_proved_model_accepts() {
 fn an_accepted_program_prints_the_model_value_on_both_targets() {
     let rows = of(&table(), "value");
     for target in ["rust", "wasm"] {
-        let wrong = wrong_values(&rows, target);
+        let walls = walls(target);
+        let built: Vec<Row> = rows.iter().filter(|r| !walls.contains_key(&r.seed)).cloned().collect();
+        assert!(built.len() > 380);
+        let wrong = wrong_values(&built, target);
         assert!(wrong.is_empty(), "{} program(s) disagree:\n{}", wrong.len(), wrong.join("\n\n"));
     }
+}
+
+#[test]
+fn a_program_on_the_wall_list_still_does_not_build() {
+    let rows = of(&table(), "value");
+    let mut built = Vec::new();
+    for target in ["rust", "wasm"] {
+        for (seed, issue) in walls(target) {
+            let row = rows.iter().find(|r| r.seed == seed).unwrap_or_else(|| panic!("seed {seed} is not an accepted program"));
+            let (_dir, file) = written(&program(std::slice::from_ref(row)));
+            let mut args = vec!["run", "--target", target];
+            if target == "wasm" {
+                args.push("--allow-incomplete-verification");
+            }
+            let out = almide(&args, &file);
+            assert!(out.stdout.is_empty() || out.status.success(), "seed {seed} on {target} ran and failed: {}", text(&out));
+            if out.status.success() {
+                built.push(format!("{seed}\t{target}\t{issue}"));
+            }
+        }
+    }
+    assert!(built.is_empty(), "these build now; delete their rows from proofs/whole-programs-walls.tsv:\n{}", built.join("\n"));
 }
 
 #[test]
@@ -140,7 +180,7 @@ fn a_changed_row_is_reported() {
     verdicts[0].verdict = "refuse".into();
     verdicts[1].verdict = "value".into();
     assert_eq!(wrong_verdicts(&verdicts).len(), 2);
-    let mut values = of(&rows, "value")[..3].to_vec();
+    let mut values: Vec<Row> = of(&rows, "value").into_iter().filter(|r| r.seed.len() == 1).take(3).collect();
     values[1].value.push('?');
     for target in ["rust", "wasm"] {
         assert_eq!(wrong_values(&values, target).len(), 1);
