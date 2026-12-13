@@ -429,17 +429,21 @@ native deps resolve to are locked at the package root, beside `almide.lock`:
   starts as this file. A build that declares no native crate writes no lock.
   Commit the file.
 - **What is compiled is what is locked.** On every route that runs cargo
-  (binary, `--cdylib`, `almide run`, `almide test`), after cargo has built the
-  generated crate, every crate the lock holds (its root entry aside) must be
-  in the crate's `Cargo.lock` with the same name, version, source and
-  checksum. The crates the runtime adds may be there besides. When cargo
-  changed a locked entry (a path crate whose version moved, a runtime crate
-  that needs another version), the build fails, naming each crate, and its
-  output is not used; the next build without `--locked` resolves anew:
+  (binary, `--cdylib`, `almide run`, `almide test`), before anything is
+  compiled, the generated crate's full lock is resolved with `cargo update
+  --workspace` (which runs no build script and no proc-macro), and every
+  crate `almide-native.lock` holds (its root entry aside) must be in it with
+  the same name, version, source and checksum. The crates the runtime adds
+  may be there besides. Only then does cargo compile, with `--locked`, so it
+  builds exactly the lock that was checked. When resolving changed a locked
+  entry (a path crate whose version moved, a runtime crate that needs
+  another version), the build fails before compiling, naming each crate, so
+  no crate the lock does not name has its build-time code run; the next
+  build without `--locked` resolves anew:
 
 ```text
-error: the build did not compile the crates almide-native.lock locks: `probe 0.1.0` (built 0.2.0)
-  note: cargo changed the locked crates for this build, so the build fails and its output is not used
+error: the build would not compile the crates almide-native.lock locks: `probe 0.1.0` (resolved to 0.2.0)
+  note: cargo had to change the locked crates for this build; nothing was compiled
   hint: run the command again without --locked to resolve [native-deps] anew, review the almide-native.lock diff, and commit it
 ```
 

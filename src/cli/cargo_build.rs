@@ -95,6 +95,8 @@ codegen-units = 1
     let lib_path = super::native_target::artifact_dir(project_dir, triple.as_deref(), profile).join(&lib_filename);
     // A library left by an earlier build must not stand in for this one.
     let _ = std::fs::remove_file(&lib_path);
+    // The locked `[native-deps]` closure, checked before anything compiles.
+    inputs.lock_cargo_build(project_dir, &mut cmd)?;
     let output = cmd.output().map_err(|e| format!("failed to run cargo: {}", e))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).to_string();
@@ -102,7 +104,6 @@ codegen-units = 1
             .and_then(|t| super::native_target::cross_toolchain_error(&stderr, t))
             .unwrap_or(stderr));
     }
-    inputs.check_cargo_lock(project_dir)?;
     if !lib_path.exists() {
         return Err(format!("expected library not found at {}", lib_path.display()));
     }
@@ -358,6 +359,8 @@ fn run_cargo_build_and_locate_binary(
     // inherited `CARGO_BUILD_TARGET` removed, so the binary lands at
     // `bin_path` and nowhere else.
     super::native_target::pin_cargo_target(&mut cmd, triple.as_deref());
+    // The locked `[native-deps]` closure, checked before anything compiles.
+    inputs.lock_cargo_build(project_dir, &mut cmd)?;
 
     let output = cmd.output().map_err(|e| format!("failed to run cargo: {}", e))?;
     if !output.status.success() {
@@ -367,7 +370,6 @@ fn run_cargo_build_and_locate_binary(
         }
         return Err(wrap_codegen_leak(stderr));
     }
-    inputs.check_cargo_lock(project_dir)?;
 
     if !bin_path.exists() {
         return Err(format!(
@@ -743,6 +745,8 @@ fn run_cargo_test_no_run_and_locate_binary(project_dir: &std::path::Path, inputs
     inputs.set_cargo_env(&mut cmd);
     // A test binary must run on this machine: never inherit a cross target.
     super::native_target::pin_cargo_target(&mut cmd, None);
+    // The locked `[native-deps]` closure, checked before anything compiles.
+    inputs.lock_cargo_build(project_dir, &mut cmd)?;
 
     let output = cmd.output().map_err(|e| format!("failed to run cargo: {}", e))?;
     if !output.status.success() {
@@ -758,7 +762,6 @@ fn run_cargo_test_no_run_and_locate_binary(project_dir: &std::path::Path, inputs
         );
         return Err(wrap_codegen_leak(combined));
     }
-    inputs.check_cargo_lock(project_dir)?;
 
     locate_test_binary(&String::from_utf8_lossy(&output.stdout))
         .ok_or_else(|| "could not determine test binary path from cargo output".to_string())

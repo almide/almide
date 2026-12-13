@@ -167,12 +167,17 @@ impl CrateInputs {
         self.native_lock.as_ref().map_or(Ok(()), |lock| lock.seed(project_dir))
     }
 
-    /// After cargo built the crate in `project_dir`: what it compiled is the
-    /// closure `almide-native.lock` holds, crate for crate
-    /// (`NativeLock::check_built`). Every route that runs cargo calls it
-    /// before its artifact is used.
-    pub(super) fn check_cargo_lock(&self, project_dir: &std::path::Path) -> Result<(), String> {
-        self.native_lock.as_ref().map_or(Ok(()), |lock| lock.check_built(project_dir))
+    /// Before cargo compiles the crate in `project_dir` (seeded, manifest
+    /// written): with a lock, resolve the crate's full `Cargo.lock` without
+    /// building and hold it to `almide-native.lock` crate for crate
+    /// (`NativeLock::resolve_and_check`), and pass `--locked` to the
+    /// compiling cargo so it builds exactly what was checked. Every route
+    /// that runs cargo calls it. Without a lock nothing changes.
+    pub(super) fn lock_cargo_build(&self, project_dir: &std::path::Path, cmd: &mut std::process::Command) -> Result<(), String> {
+        let Some(lock) = &self.native_lock else { return Ok(()) };
+        lock.resolve_and_check(project_dir)?;
+        cmd.arg("--locked");
+        Ok(())
     }
 
     /// Write the collected files into `src_dir`, declare their modules in
