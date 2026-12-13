@@ -1,0 +1,10 @@
+type UserId = { id: Int }
+
+type OrderId = { id: Int }
+
+fn show(u: UserId) -> Int = u.id
+
+fn main() -> Unit = {
+  let order = OrderId { id: 7 }
+  println("${show(order)}")
+}
