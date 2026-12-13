@@ -2,7 +2,8 @@
 //! a closure captures and the frame mutates lives in a refcounted cell: the
 //! local holds the CELL, the cell holds the occupant. The Bind route hands
 //! the occupant to the new cell (`im` for an owned rhs, `am` on a borrowed
-//! Var's line) and the local owns the fresh cell (`i`); each env that
+//! Var's line, `m` alone when the bind is the Var's last read and its credit
+//! moves in, #5292) and the local owns the fresh cell (`i`); each env that
 //! captures it takes a share that moves into the env (`am`, the route's
 //! `F_INC`); every exit releases it (`d`, `$dec_cell`). A write through the
 //! cell in the allocating frame is the outer holder's (#3138): received at
@@ -34,6 +35,13 @@ fn shared(xs: List[Int]) -> Int = {
   peek()
 }
 
+fn kept(xs: List[Int]) -> Int = {
+  var t = xs
+  let peek = () => list.len(t)
+  t = t + [1]
+  peek() + list.len(xs)
+}
+
 fn stored(steps: List[Int]) -> List[List[Int]] = {
   var t = [0]
   var out: List[List[Int]] = []
@@ -46,7 +54,7 @@ fn stored(steps: List[Int]) -> List[List[Int]] = {
 }
 
 effect fn main() -> Unit = {
-  println("${scalar(1)} ${list.len(latest([1, 2]))} ${shared([3])} ${list.len(stored([4]))}")
+  println("${scalar(1)} ${list.len(latest([1, 2]))} ${shared([3])} ${kept([3])} ${list.len(stored([4]))}")
 }
 "#;
 
@@ -65,7 +73,7 @@ fn accepted(cert: &str) -> bool {
 fn cell_frames_witness_exactly_and_a_dropped_cell_release_is_refused() {
     // ONE test: the witness sink is process-global.
     let w = witnesses();
-    for name in ["scalar", "latest", "shared", "stored"] {
+    for name in ["scalar", "latest", "shared", "kept", "stored"] {
         let cert = w.get(name).unwrap_or_else(|| panic!("{name} is witnessed: {w:?}"));
         assert!(!cert.starts_with('!'), "{name} no longer declines bind:cell: {cert:?}");
         assert!(accepted(cert), "{name}: the portable checker must accept {cert:?}");
@@ -74,9 +82,13 @@ fn cell_frames_witness_exactly_and_a_dropped_cell_release_is_refused() {
     // and released at the exit (`d`); the closure is lent to its call and
     // released (`ibd`). The scalar occupant carries no site.
     assert_eq!(w["scalar"], "iamd\nibd\n");
-    // A heap cell bound from a borrowed param: the param's block shares
-    // into the cell (`am`), the cell's own line is `iamd`.
-    assert!(w["shared"].starts_with("am\niamd\n"), "{:?}", w["shared"]);
+    // A heap cell bound from a param the frame still reads after: the
+    // param's block shares into the cell (`am`) and keeps its own credit to
+    // the exit (`d`); the cell's own line is `iamd`.
+    assert!(w["kept"].starts_with("ibambd\niamd\n"), "{:?}", w["kept"]);
+    // Bound from a param that dies there (#5292): the param is received owned
+    // and its one credit moves into the cell (`i` … `m`), with no share taken.
+    assert!(w["shared"].starts_with("ibm\niamd\n"), "{:?}", w["shared"]);
 
     // A READ of the cell var stored into a list literal: `rc_share_guard`
     // shares the occupant (#2010) and the share moves into the literal

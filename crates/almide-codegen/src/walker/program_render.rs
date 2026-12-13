@@ -364,6 +364,7 @@ pub fn render_program(ctx: &RenderContext, program: &IrProgram) -> String {
         target: ctx.target,
         auto_unwrap: ctx.auto_unwrap,
         is_test: ctx.is_test,
+        bang_unwraps: ctx.bang_unwraps,
         ann: std::rc::Rc::new(ann),
         type_aliases: std::rc::Rc::new(type_aliases),
         generic_types: std::rc::Rc::new(generic_types),
@@ -376,6 +377,8 @@ pub fn render_program(ctx: &RenderContext, program: &IrProgram) -> String {
         temps: Default::default(),
     };
     register_ctor_to_enum(&mut ctx, program);
+    let var_global_holds_fn = program.top_lets.iter().any(|tl| tl.mutable && may_hold_closure(&ctx, &tl.ty));
+    std::rc::Rc::make_mut(&mut ctx.ann).var_global_holds_fn = var_global_holds_fn;
 
     // Build anonymous record maps (populated by target-specific pipeline).
     // The Rc is still unshared here (setup, before any function render), so

@@ -998,14 +998,43 @@ fn try_render_numeric_cast(ctx: &RenderContext, symbol: &almide_base::intern::Sy
     }
 }
 
+/// A `&mut` argument's place in a cell ([`global_mut_place`]).
+enum GlobalPlace {
+    /// A `var` global in a `RefCell<Rc<T>>`, and the field path below it
+    /// (`.a.xs`, empty for the global itself).
+    Block { static_name: String, suffix: String },
+    /// A scalar in a `Cell`, whose value is read and set whole: there is no
+    /// block to borrow or take. A `var` global (`TopLetStorage::Cell`), or a
+    /// local a closure shares (`Rc<Cell<T>>`).
+    Scalar { name: String, global: bool },
+    /// A heap local a closure shares (`AlmideSharedMut<T>`), and the field path
+    /// below it. A place only for a call that may run the closure
+    /// ([`may_run_closures`]); any other borrows the cell for the call
+    /// (`try_render_borrow_shared_mut`), which copies nothing.
+    Shared { name: String, suffix: String },
+}
+
+impl GlobalPlace {
+    fn scalar_read(name: &str, global: bool) -> String {
+        if global { format!("{name}.with(|__almide_gc| __almide_gc.get())") } else { format!("{name}.get()") }
+    }
+    fn scalar_set(name: &str, global: bool, value: &str) -> String {
+        if global { format!("{name}.with(|__almide_gc| __almide_gc.set({value}));") } else { format!("{name}.set({value});") }
+    }
+}
+
 /// A `&mut` argument whose place is rooted at a `var` global (#2946): the
-/// global's static and the field path below it — `&mut g` → `("G", "")`,
-/// `&mut g.a.xs` → `("G", ".a.xs")`. Such a place has no Rust spelling
+/// global's static and the field path below it — `&mut g` → `G` and no path,
+/// `&mut g.a.xs` → `G` and `.a.xs`. Such a place has no Rust spelling
 /// outside the global's cell: rendered as an ordinary expression it became
 /// `&mut G.with(|c| (**c.borrow()).clone()).xs`, a write onto a discarded
-/// clone (native lost the write, wasm kept it). `allow_clone` admits the
+/// clone (native lost the write, wasm kept it) — or, for a scalar global,
+/// `&mut G.with(|c| c.get())`, a write onto a copy (#5300). A scalar local a
+/// closure shares has the same trouble (`&mut x.get()`) and is a place here
+/// too. A heap one is when the callee may run that closure (`runs_closures`),
+/// and lends its cell otherwise (`try_render_borrow_shared_mut`). `allow_clone` admits the
 /// `Clone` spelling an in-place runtime mutator's `args[0]` may carry.
-fn global_mut_place(ctx: &RenderContext, arg: &IrExpr, allow_clone: bool) -> Option<(String, String)> {
+fn global_mut_place(ctx: &RenderContext, arg: &IrExpr, allow_clone: bool, runs_closures: bool) -> Option<GlobalPlace> {
     use almide_ir::top_let_storage::TopLetStorage as Tls;
     let inner = match &arg.kind {
         IrExprKind::Borrow { expr, mutable: true, .. } => expr,
@@ -1013,6 +1042,7 @@ fn global_mut_place(ctx: &RenderContext, arg: &IrExpr, allow_clone: bool) -> Opt
         _ => return None,
     };
     let mut path: Vec<String> = Vec::new();
+    let suffix = |path: &[String]| path.iter().rev().map(|f| format!(".{f}")).collect::<String>();
     let mut cur: &IrExpr = inner;
     loop {
         match &cur.kind {
@@ -1027,11 +1057,22 @@ fn global_mut_place(ctx: &RenderContext, arg: &IrExpr, allow_clone: bool) -> Opt
             // Clone insertion spells a tuple projection's object as
             // `Clone(Var t)` (`t.clone().0`); the place is still `t.0`.
             IrExprKind::Clone { expr } if !path.is_empty() => cur = expr,
+            IrExprKind::Var { id } if ctx.ann.is_shared_mut(id) => {
+                let name = ctx.var_name(*id).to_string();
+                return if almide_ir::top_let_storage::capture_copy_cell(&ctx.var_table.get(*id).ty) {
+                    path.is_empty().then_some(GlobalPlace::Scalar { name, global: false })
+                } else {
+                    runs_closures.then(|| GlobalPlace::Shared { name, suffix: suffix(&path) })
+                };
+            }
             IrExprKind::Var { id } => {
                 let info = ctx.ann.global(*id)?;
-                if !matches!(info.storage, Tls::RcRefCell) { return None; }
-                let suffix: String = path.iter().rev().map(|f| format!(".{f}")).collect();
-                return Some((info.static_name.clone(), suffix));
+                let static_name = info.static_name.clone();
+                return match info.storage {
+                    Tls::RcRefCell => Some(GlobalPlace::Block { static_name, suffix: suffix(&path) }),
+                    Tls::Cell => Some(GlobalPlace::Scalar { name: static_name, global: true }),
+                    Tls::Const | Tls::Lazy { .. } => None,
+                };
             }
             _ => return None,
         }
@@ -1057,8 +1098,9 @@ fn global_mut_place(ctx: &RenderContext, arg: &IrExpr, allow_clone: bool) -> Opt
 /// arguments is a closure. Any other callee — a user fn, or a call handed a
 /// closure — may read or write the same global from inside the call and
 /// would re-borrow the held cell (`already mutably borrowed`, #2960). Such a
-/// call copies each place out, calls on the copy, and writes it back
-/// ([`render_call_with_copied_global_places`]).
+/// call, and any call with a scalar place (a `Cell` lends none), copies each place out, calls on the copy, and writes it back
+/// ([`render_call_with_copied_global_places`]). So does a heap local handed to a
+/// callee that may run the closure sharing it.
 fn render_call_through_global_places(
     ctx: &RenderContext,
     callee: &str,
@@ -1067,14 +1109,21 @@ fn render_call_through_global_places(
     kind: GlobalPlaceCallee,
     render_arg: &dyn Fn(&IrExpr) -> String,
 ) -> Option<String> {
-    let places: Vec<Option<(String, String)>> = args.iter().enumerate()
-        .map(|(i, a)| global_mut_place(ctx, a, allow_clone_at_0 && i == 0))
+    let places: Vec<Option<GlobalPlace>> = args.iter().enumerate()
+        .map(|(i, a)| global_mut_place(ctx, a, allow_clone_at_0 && i == 0, false))
         .collect();
-    if places.iter().all(Option::is_none) { return None; }
     let closure_arg = args.iter().any(|a| matches!(a.ty, almide_lang::types::Ty::Fn { .. }));
+    let shares = |a: &IrExpr| matches!(global_mut_place(ctx, a, false, true), Some(GlobalPlace::Shared { .. }));
+    if args.iter().any(shares) && may_run_closures(ctx, args, closure_arg, kind) {
+        let places: Vec<Option<GlobalPlace>> = args.iter().enumerate()
+            .map(|(i, a)| global_mut_place(ctx, a, allow_clone_at_0 && i == 0, true))
+            .collect();
+        return Some(render_call_with_copied_global_places(callee, args, &places, render_arg));
+    }
+    if places.iter().all(Option::is_none) { return None; }
     match kind {
         GlobalPlaceCallee::User => return Some(render_call_with_copied_global_places(callee, args, &places, render_arg)),
-        _ if closure_arg => return Some(render_call_with_copied_global_places(callee, args, &places, render_arg)),
+        _ if closure_arg || places.iter().flatten().any(|p| matches!(p, GlobalPlace::Scalar { .. })) => return Some(render_call_with_copied_global_places(callee, args, &places, render_arg)),
         GlobalPlaceCallee::Stdlib => {
             return Some(match render_call_with_taken_global_places(callee, args, &places, render_arg) {
                 Some(taken) => taken,
@@ -1085,12 +1134,13 @@ fn render_call_through_global_places(
     }
     let mut cells: Vec<String> = Vec::new();
     let rendered: Vec<String> = args.iter().zip(&places).map(|(a, place)| match place {
-        Some((static_name, suffix)) => {
+        Some(GlobalPlace::Block { static_name, suffix }) => {
             let k = cells.len();
             cells.push(static_name.clone());
             let target = format!("std::rc::Rc::make_mut(&mut *__almide_gc{k}.borrow_mut())");
             if suffix.is_empty() { target } else { format!("&mut {target}{suffix}") }
         }
+        Some(GlobalPlace::Scalar { .. } | GlobalPlace::Shared { .. }) => unreachable!("a call with such a place took the copying form"),
         None => render_arg(a),
     }).collect();
     let mut out = format!("{}({})", callee, rendered.join(", "));
@@ -1098,6 +1148,17 @@ fn render_call_through_global_places(
         out = format!("{static_name}.with(|__almide_gc{k}| {out})");
     }
     Some(out)
+}
+
+/// May the callee run a closure of this program, and so reach a local one
+/// shares? A fn names no local, so it can only be handed the closure: by an
+/// argument whose type has room for one (the `mut` one's own included), or
+/// through a module `var` that has. A native runtime fn reads no module `var`
+/// and calls only an argument that is itself a closure.
+fn may_run_closures(ctx: &RenderContext, args: &[IrExpr], closure_arg: bool, kind: GlobalPlaceCallee) -> bool {
+    closure_arg
+        || kind == GlobalPlaceCallee::User
+            && (ctx.ann.var_global_holds_fn || args.iter().any(|a| super::may_hold_closure(ctx, &a.ty)))
 }
 
 /// Who a call with a global `&mut` place reaches ([`render_call_through_global_places`]).
@@ -1112,6 +1173,20 @@ enum GlobalPlaceCallee {
     Stdlib,
     /// Anything that may run user code: copy in, write back.
     User,
+}
+
+/// Who a call of the runtime spelling `symbol` reaches. A user-module fn
+/// normalized into it runs user code. A bundled stdlib fn with an Almide body
+/// does not, unless an argument can carry it in (#4550): it takes the global's
+/// block for the call.
+fn runtime_symbol_callee(symbol: &str, args: &[IrExpr]) -> GlobalPlaceCallee {
+    if rc_cow_symbol_is_native_runtime(symbol) {
+        GlobalPlaceCallee::Runtime
+    } else if stdlib_symbol_has_almide_body(symbol) && args.iter().all(|a| inert_arg_ty(&a.ty)) {
+        GlobalPlaceCallee::Stdlib
+    } else {
+        GlobalPlaceCallee::User
+    }
 }
 
 /// Does `symbol` (the runtime spelling `almide_rt_<module>_<fn>`) name a
@@ -1163,13 +1238,17 @@ fn inert_arg_ty(t: &Ty) -> bool {
 fn render_call_with_taken_global_places(
     callee: &str,
     args: &[IrExpr],
-    places: &[Option<(String, String)>],
+    places: &[Option<GlobalPlace>],
     render_arg: &dyn Fn(&IrExpr) -> String,
 ) -> Option<String> {
     use almide_lang::types::constructor::TypeConstructorId as TC;
     let mut taken: Vec<&str> = Vec::new();
     for (a, place) in args.iter().zip(places) {
-        let Some((static_name, _)) = place else { continue };
+        let static_name = match place {
+            Some(GlobalPlace::Block { static_name, .. }) => static_name,
+            Some(GlobalPlace::Scalar { .. } | GlobalPlace::Shared { .. }) => return None,
+            None => continue,
+        };
         let ty = match &a.kind {
             IrExprKind::Borrow { expr: inner, .. } | IrExprKind::Clone { expr: inner } => &inner.ty,
             _ => &a.ty,
@@ -1182,7 +1261,8 @@ fn render_call_with_taken_global_places(
     let mut take_out: Vec<String> = Vec::new();
     let mut put_back: Vec<String> = Vec::new();
     let rendered: Vec<String> = args.iter().zip(places).map(|(a, place)| match place {
-        Some((static_name, suffix)) => {
+        Some(GlobalPlace::Scalar { .. } | GlobalPlace::Shared { .. }) => unreachable!("returned above"),
+        Some(GlobalPlace::Block { static_name, suffix }) => {
             let k = take_out.len();
             let ty = match &a.kind {
                 IrExprKind::Borrow { expr: inner, .. } | IrExprKind::Clone { expr: inner } => &inner.ty,
@@ -1233,6 +1313,9 @@ fn render_call_with_taken_global_places(
 /// write-back overwrites whatever the callee stored into that same place
 /// (other fields the callee wrote are kept).
 ///
+/// A heap local shared with a closure the callee may run has the same form
+/// over its own cell (`(*x.borrow()).clone()`, `*x.borrow_mut() = ..`).
+///
 /// `({ let mut __almide_gp0 = G.with(|__almide_gc| (**__almide_gc.borrow()).xs.clone());
 ///     let __almide_gr = f(&mut __almide_gp0, a);
 ///     G.with(|__almide_gc| std::rc::Rc::make_mut(&mut *__almide_gc.borrow_mut()).xs = __almide_gp0);
@@ -1244,13 +1327,27 @@ fn render_call_with_taken_global_places(
 fn render_call_with_copied_global_places(
     callee: &str,
     args: &[IrExpr],
-    places: &[Option<(String, String)>],
+    places: &[Option<GlobalPlace>],
     render_arg: &dyn Fn(&IrExpr) -> String,
 ) -> String {
     let mut copy_in: Vec<String> = Vec::new();
     let mut write_back: Vec<String> = Vec::new();
     let rendered: Vec<String> = args.iter().zip(places).map(|(a, place)| match place {
-        Some((static_name, suffix)) => {
+        // A scalar's `Cell` is read and set whole (#5300).
+        Some(GlobalPlace::Scalar { name, global }) => {
+            let k = copy_in.len();
+            copy_in.push(format!("let mut __almide_gp{k} = {};", GlobalPlace::scalar_read(name, *global)));
+            write_back.push(GlobalPlace::scalar_set(name, *global, &format!("__almide_gp{k}")));
+            format!("&mut __almide_gp{k}")
+        }
+        // The cell holds the callee's own type, so neither way needs glue.
+        Some(GlobalPlace::Shared { name, suffix }) => {
+            let k = copy_in.len();
+            copy_in.push(format!("let mut __almide_gp{k} = (*{name}.borrow()){suffix}.clone();"));
+            write_back.push(format!("(*{name}.borrow_mut()){suffix} = __almide_gp{k};"));
+            format!("&mut __almide_gp{k}")
+        }
+        Some(GlobalPlace::Block { static_name, suffix }) => {
             let k = copy_in.len();
             // The global stores the RAW Bytes/Matrix shape (#617); the callee's
             // `&mut` param is the mapped `AlmideRcCow` one (a runtime callee's raw
@@ -1316,6 +1413,22 @@ fn render_runtime_call_args_owned(ctx: &RenderContext, symbol: &almide_base::int
         .map(|a| render_runtime_call_arg_owned(ctx, symbol, a))
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// A call that reached the walker as `module.func`, `symbol` being its Rust
+/// name. A package module's fn is user code: its Bytes/Matrix params are the
+/// mapped `&AlmideRcCow<…>`, so a module variable reaches it glued (#5211), and
+/// a module variable its `mut` param writes goes through the variable's cell
+/// (#5300), both as for a fn of the caller's own file. A stdlib fn is judged by
+/// its symbol.
+fn render_module_call(ctx: &RenderContext, module: &str, symbol: &str, args: &[IrExpr]) -> String {
+    let stdlib = almide_lang::stdlib_info::is_stdlib_module(module);
+    let sym = almide_base::intern::sym(symbol);
+    let render_arg = |a: &IrExpr| if stdlib { render_runtime_call_arg_owned(ctx, &sym, a) } else { render_user_call_arg(ctx, a) };
+    let callee = if stdlib { runtime_symbol_callee(symbol, args) } else { GlobalPlaceCallee::User };
+    let allow_clone = stdlib && crate::pass_licm::is_inplace_mutator(symbol);
+    render_call_through_global_places(ctx, symbol, args, allow_clone, callee, &render_arg)
+        .unwrap_or_else(|| format!("{symbol}({})", args.iter().map(render_arg).collect::<Vec<_>>().join(", ")))
 }
 
 /// One argument of [`render_runtime_call_args_owned`].
@@ -1385,18 +1498,8 @@ fn render_runtime_call(ctx: &RenderContext, symbol: &almide_base::intern::Sym, a
         return rendered;
     }
     let allow_clone = crate::pass_licm::is_inplace_mutator(symbol.as_str());
-    // A user-module fn normalized into the runtime spelling runs user code.
-    // A bundled stdlib fn with an Almide body does not, unless an argument can
-    // carry it in (#4550): it takes the global's block for the call.
-    let callee = if rc_cow_symbol_is_native_runtime(symbol.as_str()) {
-        GlobalPlaceCallee::Runtime
-    } else if stdlib_symbol_has_almide_body(symbol.as_str()) && args.iter().all(|a| inert_arg_ty(&a.ty)) {
-        GlobalPlaceCallee::Stdlib
-    } else {
-        GlobalPlaceCallee::User
-    };
     if let Some(rendered) = render_call_through_global_places(ctx, symbol.as_str(), args, allow_clone,
-        callee, &|a| render_runtime_call_arg_owned(ctx, symbol, a))
+        runtime_symbol_callee(symbol.as_str(), args), &|a| render_runtime_call_arg_owned(ctx, symbol, a))
     {
         return rendered;
     }

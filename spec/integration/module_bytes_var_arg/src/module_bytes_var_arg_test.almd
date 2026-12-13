@@ -1,0 +1,14 @@
+import self.sink
+
+var out: Bytes = bytes.new()
+
+let fixed: Bytes = bytes.from_string("abc")
+
+test "a module variable of type Bytes reaches another module's fn" {
+  assert_eq(sink.sum(out, 1), err("empty"))
+  out = bytes.from_list([7, 8])
+  assert_eq(sink.size(out), 2)
+  assert(sink.sum(out, 1)! == 8)
+  assert_eq(sink.size(fixed), 3)
+  assert_eq(bytes.len(out), 2)
+}

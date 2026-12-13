@@ -258,19 +258,17 @@ pub fn run_all() -> String {
 "#;
 
 #[test]
-fn a_mut_callback_whose_error_arm_carries_nothing_is_refused_by_name_and_still_runs_on_the_standard_codegen() {
+fn a_mut_callback_that_fails_through_an_option_keeps_its_write() {
     if !available() {
         return;
     }
-    let refusal = "has `mut` parameters, and it can fail without carrying them";
     let root = package("uncarried", UNCARRIED_MODULE, UNCARRIED_HOST_RS);
     let (ok, out, err) = almide(&root, &["run", "src/main.almd"]);
     assert!(ok, "the package did not build and run:\n{err}");
     assert_eq!(out, "Err(\"none\")[1, 2, 9]\nhello main\n");
-    assert!(err.contains("walled") && err.contains(refusal), "the refusal is not named:\n{err}");
+    assert!(!err.contains("without carrying them"), "it is still refused:\n{err}");
     let (ok, out, err) = almide(&root, &["test", "src/cb_test.almd", "--target", "rust"]);
-    assert!(ok, "the package's tests did not build on the standard codegen:\n{out}{err}");
-    assert!(err.contains("walled") && err.contains(refusal), "the refusal is not named:\n{out}{err}");
+    assert!(ok, "the package's tests did not build and pass:\n{out}{err}");
     let _ = std::fs::remove_dir_all(&root);
 }
 

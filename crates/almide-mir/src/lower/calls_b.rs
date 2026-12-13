@@ -597,7 +597,7 @@ impl LowerCtx {
                 almide_ir::visit::IrVisitor::visit_expr(&mut r, &body);
                 r.found
             };
-            if params.is_empty() && !recurses {
+            if params.is_empty() && !recurses && crate::lower::lambda_call_inlines(&body) {
                 let ops_mark = self.ops.len();
                 let lhh_mark = self.live_heap_handles.len();
                 let stmt = almide_ir::IrStmt {

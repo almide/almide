@@ -111,8 +111,10 @@ impl Checker {
                         }
                     }
                 }
-                else if let Some(ty) = self.selective_top_let_ty(name) { ty }
-                else if let Some(ty) = self.env.top_lets.get(&sym(name)).cloned() { ty }
+                else if self.selective_top_let_ty(name).is_some() || self.env.top_lets.contains_key(&sym(name)) {
+                    expr.kind = ExprKind::Ident { name: *name };
+                    self.infer_expr_g2_ident(expr)
+                }
                 else if self.env.types.contains_key(&sym(name)) { Ty::Named(sym(name), Default::default()) }
                 else {
                     let name = name.as_str().to_string();

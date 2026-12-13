@@ -454,3 +454,17 @@ paths) is recorded in flight-evidence-gaps F2. The structural fix direction is c
 (shrink the trusted zone); the tactical direction is the wall discipline (every
 consumer of an untracked/unknown shape must wall, never guess) — which is now
 enforced at the match-linearization and Map-repr routing sites.
+
+## 2026-12-13: the SDK-module trust debt split out (ADR-0046 D2)
+
+ADR-0046, accepted 2026-12-13, split TRUSTED_BASE.md into the runtime core and
+the SDK modules. Eight paragraphs that trusted a standard-SDK module's own
+native code moved, unchanged in substance, into its last part, "SDK modules:
+the trust debt": the native fs, unix and row host calls (previously under
+"Known limitations"), and the range and chunked line folds, the native HTTP
+values, native host I/O, the OS entropy wrappers and the matrix kernels (the
+last five previously untitled, given titles then). The debt started at 19
+rows over 13 modules in `proofs/sdk-trust-debt.tsv`: `fs` 4, `http` 2, `io`
+2, `random` 2, and one each for `unix`, `process`, `net`, `env`, `kv`,
+`datetime`, `testing`, `uuid` and `matrix`. Each later removal is recorded
+here with the evidence that retired it.
