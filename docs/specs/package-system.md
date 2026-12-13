@@ -199,7 +199,7 @@ error: almide.toml:5: unknown key `brnach` in dependency `foo` is refused — al
 | `[package]` | `name`, `version`, `almide`; and `description`, `edition`, `license`, `repository`, which describe the package and change nothing |
 | a `[dependencies]` entry (inline table, dotted keys or `[dependencies.<name>]`) | `git`, `tag`, `branch`, `version`, `path`, `subdir` |
 | `[permissions]` | `allow`, `proc`, `native`, `fs` |
-| `[trust]` | `owners`, `media` |
+| `[trust]` | `owners`, `media`, `signer`, `sdk_debt`, `default_signers` |
 | `[build]` | `allocator` |
 | `[target.<platform>]` | `native-deps` |
 
@@ -580,6 +580,24 @@ carries no trust bit.
 
 Tests: `tests/dependency_trust_test.rs`, the `trust`, `git_source` and
 `project_fetch` unit tests.
+
+**Whose review records `--profile critical` trusts** is the root manifest's
+`[trust]` too (ADR-0046 D3, D4). A native fn's declaration is admitted under
+the profile only when its review record (`review/native.toml`, E127) is signed
+by keys this policy trusts for both floors; the standard SDK's native code that
+is still trusted on debt (`proofs/sdk-trust-debt.tsv`) is accepted unless the
+policy refuses it. The policy starts from almide's own, `src/default_trust.toml`.
+No package is trusted by name: a key vouches only through a record whose hashes
+match the package (E100).
+
+```toml
+[trust]
+sdk_debt = "refuse"          # default "accept"
+default_signers = false      # default true: keep the default policy's signers
+[[trust.signer]]
+key = "ed25519:<base64 of the 32-byte public key>"
+floors = ["no_malice", "contained"]   # one floor or both
+```
 
 ### 6.4 Native code from a dependency needs a grant: `[permissions] native`
 
