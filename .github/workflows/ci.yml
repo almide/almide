@@ -1989,6 +1989,13 @@ jobs:
           lean --version && lake --version
           lake build
 
+      - name: Operator table is what the Lean model answers
+        run: |
+          cd crates/almide-edit-belt
+          lake exe operatortable > /tmp/operator-table.tsv
+          diff -u ../../proofs/operator-table.tsv /tmp/operator-table.tsv \
+            || { echo "::error::proofs/operator-table.tsv is stale: cd crates/almide-edit-belt && lake exe operatortable > ../../proofs/operator-table.tsv"; exit 1; }
+
       - name: Kernel-conformance corpus is in sync with its generator
         # The committed corpus (proofs/kernel-conformance) is a pure function
         # of Corpus.lean; editing one without the other is the only way this

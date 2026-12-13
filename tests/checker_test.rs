@@ -335,7 +335,9 @@ fn check_int_modulo() {
 
 #[test]
 fn check_mixed_int_float_arithmetic() {
-    has_no_errors("fn f(a: Int, b: Float) -> Float = a + b");
+    let errs = errors("fn f(a: Int, b: Float) -> Float = a + b");
+    assert_eq!(errs, ["operator '+' is not defined for Int and Float"]);
+    has_no_errors("fn f(a: Int, b: Float) -> Float = float.from(a) + b");
 }
 
 #[test]

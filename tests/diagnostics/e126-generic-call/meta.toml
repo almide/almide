@@ -1,0 +1,3 @@
+expects_code = "E126"
+expects_error = "uses operator '+' on its type parameter, and Bool does not define it"
+hint_substring = "Call it with a numeric type"
