@@ -47,6 +47,10 @@ pub mod http {
     pub fn request(src: &GitSource, _dot_git: bool, _suffix: &str, _body: Option<(&str, &[u8])>, _protocol_v2: bool) -> Result<Vec<u8>, HttpError> {
         Err(HttpError::Failed(format!("{}: no https fetch on this target", src.host.as_str())))
     }
+
+    pub fn page_redirect(src: &GitSource) -> Result<Option<String>, HttpError> {
+        Err(HttpError::Failed(format!("{}: no https fetch on this target", src.host.as_str())))
+    }
 }
 pub mod objects;
 pub mod pack;
@@ -164,12 +168,41 @@ fn from_http(e: http::HttpError) -> FetchError {
     }
 }
 
+const MOVES_SILENTLY: &str = "github.com";
+
+fn refuse_moved(src: &GitSource) -> Result<(), FetchError> {
+    if src.transport != Transport::Https || src.host.as_str() != MOVES_SILENTLY || src.port.is_some() {
+        return Ok(());
+    }
+    static CONFIRMED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let key = src.https_url(false);
+    if CONFIRMED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains(&key) {
+        return Ok(());
+    }
+    let here = format!("https://{MOVES_SILENTLY}{}", src.remote_path(false)).to_ascii_lowercase();
+    match http::page_redirect(src) {
+        Ok(Some(to)) if to.trim_end_matches('/').to_ascii_lowercase() != here && to.trim_end_matches('/').to_ascii_lowercase() != src.remote_path(false).to_ascii_lowercase() => {
+            Err(FetchError::NotFound(format!(
+                "{src} has moved: {MOVES_SILENTLY} sends its page to `{to}`, and answers git requests for the old URL with that repository\n  \
+                 note: trust is decided on the owner the URL in almide.toml names, and that is not the owner who serves this content\n  \
+                 hint: write the new URL in almide.toml; if its owner is not github.com/almide, grant it in [trust] owners"
+            )))
+        }
+        Ok(_) => {
+            CONFIRMED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(key);
+            Ok(())
+        }
+        Err(e) => Err(FetchError::Unreachable(format!("{src}: could not confirm which repository {MOVES_SILENTLY} serves under this URL: {}", e.text()))),
+    }
+}
+
 fn hex_ok(s: &str, format: ObjectFormat) -> bool {
     s.len() == 2 * format.len() && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 impl<'a> Session<'a> {
     fn open(src: &'a GitSource) -> Result<Session<'a>, FetchError> {
+        refuse_moved(src)?;
         // The spelling as written first; without a written `.git`, the
         // `.git` spelling when the plain one is not found.
         let spellings: &[bool] = if src.dot_git { &[true] } else { &[false, true] };
