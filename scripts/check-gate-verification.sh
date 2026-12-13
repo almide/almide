@@ -53,7 +53,9 @@ UNWIRED = "UNWIRED"
 def names_gate(consumer_text, gate_path):
     if gate_path.startswith("tools/almide-gates:"):
         cmd = gate_path.split(":", 1)[1]
-        return re.search(r"almide-gates\S*\s+(?:--\s+)?" + re.escape(cmd) + r"\b", consumer_text) is not None
+        return re.search(r"almide-gates\S*\s+(?:--\s+)?" + re.escape(cmd) + r"\b", consumer_text) is not None \
+            or ("almide-gates/src/main.almd" in consumer_text
+                and re.search(r'\btwin(?:_env)?\(&\["' + re.escape(cmd) + '"', consumer_text) is not None)
     return os.path.basename(gate_path) in consumer_text
 
 RATCHET_RE = re.compile(r'-baseline\.txt|\bMAX_[A-Z_]+=[0-9]|_ceiling\b')
