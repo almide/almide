@@ -30,9 +30,19 @@
 //! (`dying_local`): an owned local, an owned param, a fold accumulator. A
 //! param the frame only borrows (param_borrow.rs) is made owned when its
 //! last read is a `var` rebind, so the caller hands its credit over instead
-//! of lending the block the rebind would copy. The target must be a plain
-//! local, not a C-319 cell — which a var a lambda binds and writes itself no
-//! longer is (cells.rs): only a var a lambda captures from outside is.
+//! of lending the block the rebind would copy. The SOURCE must be a plain
+//! local, not a C-319 cell (a closure may read it whenever it runs).
+//!
+//! **A cell target** (#5292). A `mut` param a closure captures and the fn
+//! writes is rebound at entry onto a C-319 cell (cells.rs
+//! `rebind_cell_params`), and that bind is the param's one mention. Sharing
+//! there left the param's own credit on the block for the whole frame, so
+//! every first write through the cell — the closure's or the frame's —
+//! copied the buffer. The bind moves instead: the source's credit becomes the
+//! cell's on its occupant, and the closures hold the CELL, never the block. An
+//! alias anyone takes of the occupant (`let keep = b`, a value the closure
+//! returns, the caller's own) still counts on the block, so the write that
+//! meets it copies as before.
 //!
 //! Value semantics hold by count: a source read after the bind does not die
 //! there and shares as before, and a block another holder still has is at
@@ -249,9 +259,6 @@ enum Ctx {
 struct Liveness<'t, F: FnMut(&IrExpr, Mutability)> {
     tracked: &'t HashSet<VarId>,
     counted: &'t Counted,
-    /// The frame's C-319 cells: a bind into one shares (its cell holds the
-    /// occupant), so it is never a move.
-    cells: &'t HashSet<VarId>,
     ctx: Vec<Ctx>,
     found: F,
 }
@@ -277,10 +284,9 @@ impl<F: FnMut(&IrExpr, Mutability)> Liveness<'_, F> {
     }
 
     fn stmt(&mut self, s: &IrStmt, live: HashSet<VarId>) {
-        if let IrStmtKind::Bind { var, value, mutability, .. } = &s.kind
+        if let IrStmtKind::Bind { value, mutability, .. } = &s.kind
             && let IrExprKind::Var { id } = &value.kind
             && self.tracked.contains(id)
-            && !self.cells.contains(var)
             && !live.contains(id)
         {
             (self.found)(value, *mutability);
@@ -391,9 +397,8 @@ pub(crate) fn dying_rebinds(body: &IrExpr, mut found: impl FnMut(&IrExpr, Mutabi
     if tracked.is_empty() {
         return;
     }
-    let cells = crate::cells::cell_vars_of(body);
     let counted = Counted::of(body, &tracked);
-    let mut l = Liveness { tracked: &tracked, counted: &counted, cells: &cells, ctx: Vec::new(), found: &mut found };
+    let mut l = Liveness { tracked: &tracked, counted: &counted, ctx: Vec::new(), found: &mut found };
     l.visit_expr(body);
 }
 
@@ -408,7 +413,7 @@ impl Emitter<'_> {
         dying_rebinds(body, |read, _| marks.set_dying(read, true));
     }
 
-    /// The source the bind of `value` into a plain `declared` local moves
+    /// The source the bind of `value` into a `declared` local (or cell) moves
     /// out of — its var and local — when the bind is its noted last read
     /// and the frame holds its credit. `None`: the bind shares as before.
     pub(crate) fn take_rebind_move(&mut self, value: &IrExpr, declared: SliceTy) -> Option<(VarId, u32)> {
@@ -427,6 +432,21 @@ impl Emitter<'_> {
                 w.poison();
             }
             w.empty_local(src);
+        }
+    }
+
+    /// The moved source handed its credit to the occupant slot of the C-319
+    /// cell local `cell` (#5292): the cell holds the block from here, as it
+    /// holds any occupant (`m` off the source's line), and is itself a fresh
+    /// block this frame owns.
+    pub(crate) fn empty_rebound_into_cell(&mut self, cell: u32, src: u32) {
+        self.f.instructions().i32_const(0).local_set(src);
+        if let Some(w) = self.witness.as_mut() {
+            if !w.move_local(src) {
+                w.poison();
+            }
+            w.empty_local(src);
+            w.bind_fresh(cell);
         }
     }
 }
