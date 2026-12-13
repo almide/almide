@@ -58,6 +58,8 @@ pub mod media_grant;
 pub mod trust;
 pub mod git_source;
 pub mod package_tree;
+pub mod review;
+pub mod review_unsafe;
 pub mod fetch;
 pub mod resolve;
 pub mod source_overlay;

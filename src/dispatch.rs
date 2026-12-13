@@ -909,6 +909,16 @@ pub(crate) fn dispatch(cli: crate::cli_args::Cli) {
             cli::check_media_grants_or_exit(&entry);
         }
     }
+    if matches!(
+        command,
+        Commands::Run { .. } | Commands::Test { .. } | Commands::Bench { .. } | Commands::Check { .. }
+            | Commands::Build { print_release_rustflags: false, .. }
+            | Commands::Emit { emit_ast: false, emit_ir: false, emit_dialect: false, .. }
+    ) {
+        for entry in entries_or_cwd(&command) {
+            cli::review_records_or_exit(&entry);
+        }
+    }
     match command {
         Commands::Init { json: _ } => cli::cmd_init(),
         Commands::Run { file, no_check, locked: _, release, target, verified: _, no_verified, time_report, allow_incomplete_verification, profile, allow, program_args } => {
