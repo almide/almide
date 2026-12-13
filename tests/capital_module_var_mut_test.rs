@@ -105,9 +105,7 @@ fn a_concurrent_callback_that_writes_it_is_refused() {
 }
 
 /// The standard native codegen, which a program takes when the verified
-/// render walls it, writes the variable too. The fixture's scalar test is left
-/// out: that codegen hands a `mut` parameter a copy of a scalar module `var`
-/// (`&mut CELL.get()`), whatever the case of its name, a defect of its own.
+/// render walls it, writes the variable too.
 #[test]
 fn the_accepted_shapes_run_on_the_standard_codegen() {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("spec/lang/capital_module_var_mut_test.almd");
@@ -118,6 +116,6 @@ fn the_accepted_shapes_run_on_the_standard_codegen() {
     std::fs::write(&rs, &emitted.stdout).unwrap();
     let built = Command::new("rustc").args(["--edition=2021", "--test"]).arg(&rs).arg("-o").arg(&exe).output().unwrap();
     assert!(built.status.success(), "{}", text(&built));
-    let out = Command::new(&exe).args(["--test-threads=1", "--skip", "a_scalar"]).output().unwrap();
-    assert!(out.status.success() && text(&out).contains("5 passed; 0 failed"), "{}", text(&out));
+    let out = Command::new(&exe).arg("--test-threads=1").output().unwrap();
+    assert!(out.status.success() && text(&out).contains("6 passed; 0 failed"), "{}", text(&out));
 }
