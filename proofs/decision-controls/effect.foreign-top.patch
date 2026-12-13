@@ -3,12 +3,12 @@
 diff --git a/crates/almide-codegen/src/pass_effect_inference.rs b/crates/almide-codegen/src/pass_effect_inference.rs
 --- a/crates/almide-codegen/src/pass_effect_inference.rs
 +++ b/crates/almide-codegen/src/pass_effect_inference.rs
-@@ -23,7 +23,7 @@ pub(crate) enum ForeignCode {
+@@ -31,7 +31,7 @@ pub(crate) enum Answered {
  }
  
- pub(crate) fn foreign_code(func: &IrFunction, in_stdlib: bool) -> ForeignCode {
--    let foreign = !func.extern_attrs.is_empty() || (!in_stdlib && has_inline_rust(func));
-+    let foreign = !func.extern_attrs.is_empty() || (false && !in_stdlib && has_inline_rust(func));
-     match (foreign, in_stdlib) {
-         (false, _) => ForeignCode::None,
-         (true, true) => ForeignCode::Unbounded,
+ pub(crate) fn foreign_code(func: &IrFunction, answered: Answered) -> ForeignCode {
+-    let spliced = answered != Answered::ByTheCallTable && has_inline_rust(func);
++    let spliced = false && answered != Answered::ByTheCallTable && has_inline_rust(func);
+     if func.extern_attrs.is_empty() && !spliced {
+         return ForeignCode::None;
+     }
