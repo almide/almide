@@ -1,0 +1,8 @@
+// E129: `@extern(c)` is held to the same words as `rs`. A place is a
+// String; `port` is an Int, so it cannot be the host `@net_host` names.
+@extern(c, "c", "connect_to")
+@category("Net.fetch")
+@net_host(port, host)
+fn connect_to(host: String, port: Int) -> Int = _
+
+fn main() -> Unit = println(int.to_string(connect_to("example.com", 443)))

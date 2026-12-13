@@ -1,0 +1,7 @@
+// The host comes first; the port may follow it.
+@extern(c, "c", "connect_to")
+@category("Net.fetch")
+@net_host(host, port)
+fn connect_to(host: String, port: Int) -> Int = _
+
+fn main() -> Unit = println(int.to_string(connect_to("example.com", 443)))
