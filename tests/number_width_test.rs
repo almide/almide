@@ -214,3 +214,16 @@ fn a_binding_without_an_annotation_keeps_the_plain_type() {
         assert!(!ok && format!("{out}{err}").contains("error[E001]"), "`{body}`:\n{out}{err}");
     }
 }
+
+#[test]
+fn a_float32_made_from_a_literal_prints_its_value_on_both_targets() {
+    for (source, want) in [
+        ("effect fn main() -> Unit = {\n  let xs: List[Float32] = list.repeat(0.5, 2)\n  println(\"${xs}\")\n}\n", "[0.5, 0.5]"),
+        ("fn id[T](a: T) -> T = a\neffect fn main() -> Unit = {\n  let x: Float32 = id(0.1)\n  println(\"${x}\")\n}\n", "0.1"),
+    ] {
+        for target in [&["run"][..], &["run", "--target", "wasm"][..]] {
+            let (ok, out, err) = almide(target, source);
+            assert!(ok && out.trim() == want, "{target:?} wants {want}:\n{source}\n{out}{err}");
+        }
+    }
+}
