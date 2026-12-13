@@ -215,7 +215,6 @@ call:ffi.read
 call:ffi.region
 call:ffi.slice
 call:ffi.write
-call:float.__almd_mono4_from__Float
 call:float.__almd_mono4_from__Float32
 call:float.__almd_mono4_from__Float64
 call:float.__almd_mono4_from__Int
@@ -327,7 +326,6 @@ call:http.set_status
 call:int.__almd_mono12_from_checked__Float
 call:int.__almd_mono12_from_checked__UInt64
 call:int.__almd_mono15_from_saturating__Float
-call:int.__almd_mono4_from__Int
 call:int.__almd_mono4_from__Int16
 call:int.__almd_mono4_from__Int32
 call:int.__almd_mono4_from__Int64
