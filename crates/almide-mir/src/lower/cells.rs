@@ -99,7 +99,7 @@ pub(crate) fn collect_cell_vars(
                 IrStmtKind::Assign { var, .. } => {
                     self.mutated.insert(*var);
                 }
-                // `IndexAssign` is deliberately NOT here: `xs[0] = v` writes an
+                // `IndexAssign` is deliberately NOT here off native: `xs[0] = v` writes an
                 // element SLOT of the shared block through the handle — no
                 // rebind, no realloc — so a plain env value-copy capture is
                 // already correct in both directions (the same physics as the
@@ -113,6 +113,13 @@ pub(crate) fn collect_cell_vars(
                 // map arms), and a record var has no cell class to regress.
                 IrStmtKind::FieldAssign { target, .. }
                 | IrStmtKind::MapInsert { target, .. } => {
+                    self.mutated.insert(*target);
+                }
+                // A native closure environment holds a COPY of the value, not
+                // the block's handle, so an element write is a write like any
+                // other there (#5308: `hooks = [() => xs[0]]; xs[0] = 3` read
+                // the old element).
+                IrStmtKind::IndexAssign { target, .. } if crate::lower::owned_tco_slots() => {
                     self.mutated.insert(*target);
                 }
                 _ => {}

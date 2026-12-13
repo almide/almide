@@ -4167,6 +4167,7 @@ evidence  = [
   { path = "spec/wasm_cross/closure_captured_record_field_mutation.almd", class = "fixture" },
   { path = "spec/wasm_cross/mut_param_closure_capture_read.almd", class = "fixture" },
   { path = "spec/wasm_cross/mut_param_closure_capture_write.almd", class = "fixture" },
+  { path = "spec/lang/closure_in_container_sees_write_test.almd", class = "fixture" },
   { path = "spec/wasm_cross/mut_param_closure_field_path_write.almd", class = "fixture" },
   { path = "spec/wasm_cross/mut_param_cell_tail_capture_read.almd", class = "fixture" },
   { path = "spec/wasm_cross/mut_param_cell_tail_capture_write.almd", class = "fixture" },
