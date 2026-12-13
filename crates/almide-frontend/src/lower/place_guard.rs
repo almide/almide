@@ -43,7 +43,7 @@ impl LegGuards {
     }
 
     fn declared_judges(&self) -> Vec<Sym> {
-        if almide_ir::native_review::is_empty() {
+        if !almide_ir::native_review::any_fetched_native() {
             return Vec::new();
         }
         self.marks.values().flatten().filter(|m| self.holds(m.guard.kind)).map(|m| m.guard.judge.0).collect()
@@ -71,7 +71,7 @@ impl LegGuards {
                 }
             }
         }
-        if almide_ir::native_review::is_empty() {
+        if !almide_ir::native_review::any_fetched_native() {
             return;
         }
         for m in self.marks.values().flatten().filter(|m| self.holds(m.guard.kind)) {
@@ -206,7 +206,7 @@ struct Marked {
 }
 
 fn marked_of(f: &IrFunction, package: &str) -> Vec<Marked> {
-    if !almide_ir::native_review::covers(package, f) {
+    if !almide_ir::native_review::fetched_native(package, f) {
         return Vec::new();
     }
     let effects = almide_ir::native_review::declared_effects(&f.attrs);
@@ -500,7 +500,7 @@ fn own_marks(functions: &[IrFunction], package: Option<Sym>) -> HashMap<Sym, Vec
 }
 
 pub fn apply_declared(program: &mut IrProgram) {
-    if almide_ir::native_review::is_empty() {
+    if !almide_ir::native_review::any_fetched_native() {
         return;
     }
     let Some(guards) = installed() else { return };

@@ -313,29 +313,56 @@ pub(crate) fn resolve_deps_or_exit(entry: &str) {
 }
 
 pub(crate) fn review_records_or_exit(entry: &str) {
-    let Some(proj) = crate::project::permissions_project_for(entry) else { return };
-    let mut roots = vec![(proj.root.clone(), String::new(), true)];
-    if !proj.dependencies.is_empty()
-        && let Ok(fetched) = crate::project_fetch::fetch_all_deps(&proj)
-    {
-        roots.extend(fetched.into_iter().map(|d| (d.package_dir, d.pkg_id.mod_name(), false)));
-    }
-    let policy = almide::review_trust::Policy::of(&proj.trust_policy);
+    let proj = crate::project::permissions_project_for(entry);
+    let policy = match &proj {
+        Some(proj) => almide::review_trust::Policy::of(&proj.trust_policy),
+        None => almide::review_trust::Policy::of(&Default::default()),
+    };
     let mut refused = false;
     let mut reviewed = Vec::new();
-    for (root, package, is_root) in roots {
-        let pkg = crate::review::Package::at(&root);
-        let (diagnostics, covered, signed) = crate::review::judge(&pkg, is_root);
+    let mut take = |diagnostics: Vec<crate::diagnostic::Diagnostic>| {
         for d in diagnostics {
             refused |= matches!(d.level, crate::diagnostic::Level::Error);
             err(&crate::diagnostic_render::display(&d));
         }
-        let distrust = policy.vouch(&signed).err();
+    };
+    for (record, text) in crate::review::SDK_RECORDS {
+        let (diagnostics, covered, signed) = crate::review::judge_sdk(record, text);
+        take(diagnostics);
+        let distrust = policy.vouch_for(&signed, record).err();
         reviewed.extend(covered.into_iter().map(|c| crate::ir::native_review::Reviewed {
-            package: package.clone(),
+            package: String::new(),
+            module: c.module,
             file: c.file,
             name: c.name,
             key: c.key,
+            effects: c.effects,
+            fetched: false,
+            distrust: distrust.clone(),
+        }));
+    }
+    let mut roots = Vec::new();
+    if let Some(proj) = &proj {
+        roots.push((proj.root.clone(), String::new(), true));
+        if !proj.dependencies.is_empty()
+            && let Ok(fetched) = crate::project_fetch::fetch_all_deps(proj)
+        {
+            roots.extend(fetched.into_iter().map(|d| (d.package_dir, d.pkg_id.mod_name(), false)));
+        }
+    }
+    for (root, package, is_root) in roots {
+        let pkg = crate::review::Package::at(&root);
+        let (diagnostics, covered, signed) = crate::review::judge(&pkg, is_root);
+        take(diagnostics);
+        let distrust = policy.vouch(&signed).err();
+        reviewed.extend(covered.into_iter().map(|c| crate::ir::native_review::Reviewed {
+            package: package.clone(),
+            module: c.module,
+            file: c.file,
+            name: c.name,
+            key: c.key,
+            effects: c.effects,
+            fetched: true,
             distrust: distrust.clone(),
         }));
     }
@@ -343,7 +370,7 @@ pub(crate) fn review_records_or_exit(entry: &str) {
         std::process::exit(1);
     }
     crate::ir::native_review::install(reviewed);
-    crate::ir::native_review::refuse_debt(policy.refused_debt());
+    crate::ir::native_review::install_debt(almide::review_trust::Policy::debt_modules(), policy.sdk_debt == almide::review_trust::Debt::Refuse);
 }
 
 fn enforce_media_grants_or_exit(proj: &crate::project::Project, fetched: &[crate::project::FetchedDep]) {

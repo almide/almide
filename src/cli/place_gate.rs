@@ -250,7 +250,8 @@ impl Uses<'_> {
             let place = args.and_then(|args| literal_at(&CommandAt::Arg(*at), args, &self.hoisted)).map(str::to_string);
             self.found.push(PlaceUse { kind: PlaceKind::Kv, place, callee: shown.clone(), line });
         }
-        for (mark, index) in MARKS {
+        let answered = self.declared.contains_key(&(module.to_string(), func.to_string()));
+        for (mark, index) in MARKS.iter().filter(|_| !answered) {
             let Some(at) = marked(mark, *index).get(&(module.to_string(), func.to_string())) else { continue };
             let place = args.zip(at.as_ref()).and_then(|(args, at)| {
                 if *mark == "spawns_process" && is_this_program(at, args, &self.hoisted) { Some(SELF_COMMAND) } else { literal_at(at, args, &self.hoisted) }

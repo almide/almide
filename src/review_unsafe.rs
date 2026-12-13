@@ -275,6 +275,12 @@ fn joined(file: &str, path: &str) -> Option<String> {
 /// The sites and refusals of the Rust source `src`, read from `file` (a
 /// package-root path under `native/`).
 pub fn scan(file: &str, src: &str) -> Scan {
+    scan_within(file, src, &|reached| reached.starts_with("native/"), "native/")
+}
+
+/// [`scan`] for a file whose includes may reach only the files `bound`
+/// admits, which a refusal calls `named`.
+pub fn scan_within(file: &str, src: &str, bound: &dyn Fn(&str) -> bool, named: &str) -> Scan {
     let mut out = Scan::default();
     let tokens = match tokens(src) {
         Ok(t) => t,
@@ -302,9 +308,9 @@ pub fn scan(file: &str, src: &str) -> Scan {
                         _ => None,
                     };
                     match literal.map(|p| (p, joined(file, p))) {
-                        Some((_, Some(reached))) if reached.starts_with("native/") => {}
+                        Some((_, Some(reached))) if bound(&reached) => {}
                         Some((p, _)) => out.refused.push(format!(
-                            "{file}:{}: `{w}!(\"{p}\")` names a file outside native/, which the review does not cover",
+                            "{file}:{}: `{w}!(\"{p}\")` names a file outside {named}, which the review does not cover",
                             t.line
                         )),
                         None => out.refused.push(format!(
