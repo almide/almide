@@ -412,7 +412,8 @@ package root (ADR-0046 D3, D4; `src/review.rs`). It binds, by hash, every file
 under `native/` (`native_tree`, the `h1:` tree hash), the crates
 `almide-native.lock` locks (`native_lock`), and each native fn's declaration
 (`[[fn]]` `decl`: sha256 of the fn alone as `almide fmt` writes it, with its
-`@extern`s and declaration words, no body); by value, the direct
+`@extern`s, `@export`s and every attribute, sorted by name, no body or
+comments); by value, the direct
 `[native-deps]` crates with their features (`[[crate]]`) and every `unsafe`
 site of `native/**/*.rs` with its reason (`[[unsafe]]`, `src/review_unsafe.rs`:
 `unsafe`, extern blocks, `asm!` / `global_asm!` / `naked_asm!`, `#[no_mangle]`,
