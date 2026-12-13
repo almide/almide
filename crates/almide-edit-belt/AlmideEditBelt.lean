@@ -7,3 +7,6 @@ import AlmideEditBelt.Examples
 import AlmideEditBelt.Evaluator
 import AlmideEditBelt.Conformance
 import AlmideEditBelt.Corpus
+import AlmideEditBelt.Operators
+import AlmideEditBelt.Generics
+import AlmideEditBelt.OperatorTable

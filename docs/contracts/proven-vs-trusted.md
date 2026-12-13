@@ -118,6 +118,7 @@ the emitter").
 | Lexer, parser | trusted | differential fuzz, the spec corpus |
 | MIR witness checkers (ownership, type concretization, names) | **proven for their modeled properties** | `proofs/OwnershipChecker.v`, `TypeConcretization.v`, `NameTotality.v`; not a proof of the whole frontend type checker |
 | Coown patterns | **proven** | `proofs/CoownCompose.v`, `CoownLoop.v`, `CowSafety.v` |
+| Operators and generic operator requirements in the type checker | **proven for a model, table-checked against the checker** | `crates/almide-edit-belt/AlmideEditBelt/Operators.lean` and `Generics.lean`: a program the model's rules accept never applies an operator to values it is not defined for, also through a generic function judged at each call (`accepted_program_never_gets_stuck`). `tests/operator_table_lean_test.rs` holds the compiler's checker to the 5,808 rows the model writes. Not covered: the Rust code of the rule, literals that take the other side's width, `Matrix`, time types, types that conform to `Numeric`, equality, the order of compound types, and every other rule of the checker |
 | AST → IR lowering | trusted | the checker's `TypeMap` is the source of truth; 974-file emit baselines |
 | IR → MIR lowering | **trusted** | ← *this is the gap F3 (#777) is about* |
 | MIR ownership witness | **proven to be re-checkable** | `proofs/gate.sh`: the untrusted producer emits a witness, the kernel-proven checker re-verifies it |
