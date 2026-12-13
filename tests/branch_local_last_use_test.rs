@@ -1,14 +1,3 @@
-//! #2316: a local bound inside a branch inside a loop is MOVED at its last
-//! use, not cloned.
-//!
-//! The four cells differ only in whether a loop and a branch enclose the same
-//! statements, and three of them already passed — they are here as controls,
-//! because the defect was not "clones in loops" but the conjunction, and a fix
-//! that moved everything would look identical on the failing cell alone.
-//!
-//! The C3 `clone-at-last-use` certificate cannot see this: it skips any use
-//! with `in_loop` (`certify_ownership.rs`), which is exactly this shape. So
-//! this test is the gate, not the certifier.
 use std::process::Command;
 
 const PROGRAM: &str = r#"
@@ -92,8 +81,6 @@ fn a_local_in_a_branch_in_a_loop_is_moved_at_its_last_use() {
             "`kid` is cloned at its last use in {name} — the value is rebound on \
              every iteration that reaches it, so the last use is a move:\n{body}"
         );
-        // The push must still receive the value, not vanish: a fix that
-        // dropped the argument would also show zero clones.
         assert!(
             body.contains("h.kids, kid)"),
             "{name} must still push the owned value:\n{body}"
@@ -101,8 +88,6 @@ fn a_local_in_a_branch_in_a_loop_is_moved_at_its_last_use() {
     }
 }
 
-/// The answer, not just the shape — a move that is wrong is worse than a
-/// clone that is wasteful.
 #[test]
 fn the_program_still_answers_correctly() {
     let bin =

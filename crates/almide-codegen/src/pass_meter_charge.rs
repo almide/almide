@@ -1,34 +1,3 @@
-//! MeterChargePass (#3673) — the standard native codegen meters the program's
-//! `fan.bounded` / `fan.race` / `fan.timeout` regions itself.
-//!
-//! #3669 hands a region to the v1 render, whose subset refuses a region that
-//! calls a stdlib fn it has no native body for (`string.split`) or whose
-//! signature it spells differently (a record, `List[String]`, a closure). This
-//! pass places the deterministic charges (ALS-DT2) where the wasm leg places
-//! them, on the IR, so a region of any shape this codegen builds is metered:
-//!
-//!   * an ENTRY charge on every user fn the shared plan does not exempt
-//!     (`almide_ir::meter_plan` — the one plan the wasm emitter reads);
-//!   * a LOOP-HEAD charge on every evaluation of a `while` condition and every
-//!     `for` head, the exhausting one included (a `for` head is charged by
-//!     the iterator adapter the walker wraps the iterable in);
-//!   * a HOP charge on every call through a closure value — at the lambda's
-//!     entry. A lambda written directly as the callback of a stdlib
-//!     higher-order call (`almide_ir::meter_plan::INLINED_CALLBACK_MODULES`)
-//!     is the call's loop body on the wasm leg, not a closure: no hop;
-//!   * the size-proportional charge of a string concat (`1 + len / 16`).
-//!
-//! A stdlib body charges nothing, on either leg (the wasm leg's pool bodies
-//! never charge). An effect fn's own body runs outside every region (a region
-//! body is pure), so only the closures it builds are charged.
-//!
-//! At each charge site the CUT (fuel below zero, or a passed deadline)
-//! returns the zero value of the enclosing fn's — or closure's — return type,
-//! as the wasm leg's cut does. A return type with no spellable zero (a fn
-//! value) keeps the charge and drops the cut: the next charge site in a caller
-//! cuts instead. The runtime the charges call is
-//! `almide_mir::pipeline::native_meter_runtime`, which the CLI links.
-
 use almide_base::intern::sym;
 use almide_ir::meter_plan::{meter_plan, program_has_regions, MeterPlan, INLINED_CALLBACK_MODULES};
 use almide_ir::visit_mut::{walk_expr_mut, IrMutVisitor};
@@ -45,10 +14,6 @@ impl NanoPass for MeterChargePass {
     fn name(&self) -> &str { "MeterCharge" }
     fn targets(&self) -> Option<Vec<Target>> { Some(vec![Target::Rust]) }
 
-    /// The charges sit on the IR the wasm leg meters: stdlib calls still
-    /// spelled as module calls (the inline-callback test reads them), loops
-    /// and calls neither hoisted, fused, tail-converted nor cloned into
-    /// region twins — every pass that would move one runs after this.
     fn run_before(&self) -> Vec<&'static str> {
         vec![
             "PatternLiteralGuard", "ResolveCalls", "RegionWindow", "BoxDeref", "LICM",
@@ -78,8 +43,6 @@ impl NanoPass for MeterChargePass {
     }
 }
 
-/// The self-host registry's implementation symbols — the pool bodies the
-/// plan never charges.
 fn registry_impl_names() -> HashSet<&'static str> {
     almide_lang::self_host_registry::self_host_runtime()
         .iter()
@@ -87,7 +50,6 @@ fn registry_impl_names() -> HashSet<&'static str> {
         .collect()
 }
 
-/// Charge one fn: its body's sites, then its entry (unless exempt).
 fn meter_fn(f: &mut IrFunction, plan: &MeterPlan, decls: &[IrTypeDecl], loops: &mut HashSet<VarId>) {
     if !f.extern_attrs.is_empty() || matches!(f.body.kind, IrExprKind::Hole) {
         return;
@@ -102,11 +64,6 @@ fn meter_fn(f: &mut IrFunction, plan: &MeterPlan, decls: &[IrTypeDecl], loops: &
     }
 }
 
-/// What a cut does where it fires. `zero` is the return value of the
-/// current fn or closure (`None`: charge without a cut). `inline`: the site
-/// is in a callback the wasm leg runs as its stdlib call's loop body, so a
-/// cut there leaves the ENCLOSING fn — the closure returns, flags the unwind,
-/// and the call site returns in turn.
 #[derive(Clone)]
 struct Cut {
     zero: Option<IrExpr>,
@@ -114,7 +71,6 @@ struct Cut {
 }
 
 impl Cut {
-    /// `(if <check> { return <zero>; })`, or the bare check without a zero.
     fn guarded(&self, check: &str) -> IrExpr {
         let leave = if self.inline { "__almd_meter_unwind(); return {z};" } else { "return {z};" };
         let (template, args) = match &self.zero {
@@ -128,7 +84,6 @@ impl Cut {
         stmt_of(self.guarded(check))
     }
 
-    /// `{ let __almd_s = <concat>; <cut on its byte length>; __almd_s }`.
     fn concat(&self, concat: IrExpr) -> IrExpr {
         let (ty, span) = (concat.ty.clone(), concat.span);
         let site = self.guarded("__almd_meter_tick_len(__almd_s.len())");
@@ -137,9 +92,6 @@ impl Cut {
         IrExpr { kind: IrExprKind::InlineRust { template, args }, ty, span, def_id: None }
     }
 
-    /// A stdlib call whose inline callback may have cut: leave as the
-    /// callback's cut would have on the wasm leg. In an enclosing fn or
-    /// closure the unwind ends here; in an inline callback it carries on.
     fn after_inline_call(&self, call: IrExpr) -> IrExpr {
         let (ty, span) = (call.ty.clone(), call.span);
         let check = if self.inline { "__almd_meter_unwinding()" } else { "__almd_meter_unwind_take()" };
@@ -150,8 +102,6 @@ impl Cut {
     }
 }
 
-/// The charge-site rewriter. `active` is false in an effect fn's own body,
-/// which no region runs.
 struct Metering<'a> {
     decls: &'a [IrTypeDecl],
     cut: Cut,
@@ -186,8 +136,6 @@ impl IrMutVisitor for Metering<'_> {
     }
 }
 
-/// The args of a stdlib higher-order call whose lambda callbacks the wasm
-/// leg runs inline.
 fn inline_callback_args(e: &mut IrExpr) -> Option<&mut Vec<IrExpr>> {
     match &mut e.kind {
         IrExprKind::Call { target: CallTarget::Module { module, .. }, args, .. }
@@ -197,9 +145,6 @@ fn inline_callback_args(e: &mut IrExpr) -> Option<&mut Vec<IrExpr>> {
 }
 
 impl Metering<'_> {
-    /// A lambda: its body is metered against ITS return type (a cut returns
-    /// from the closure). A closure value is charged a hop at entry; an
-    /// inline callback is not, and returns at entry while an unwind is on.
     fn visit_lambda(&mut self, e: &mut IrExpr, inline: bool) {
         let Ty::Fn { ret, is_effect, .. } = &e.ty else {
             return walk_expr_mut(self, e);
@@ -215,7 +160,6 @@ impl Metering<'_> {
         (self.cut, self.active) = saved;
     }
 
-    /// The charge a node carries, placed after its children were metered.
     fn charge_site(&mut self, e: &mut IrExpr) {
         match &mut e.kind {
             IrExprKind::While { cond, .. } => prepend(&mut **cond, self.cut.stmt("__almd_meter_tick(1)")),
@@ -236,23 +180,17 @@ impl Metering<'_> {
     }
 }
 
-/// `expr` as a statement. A constructor, not a walker, so it does not take
-/// the `*_stmt` name the traversal-totality lint reads as a descent.
 fn stmt_of(expr: IrExpr) -> IrStmt {
     let span = expr.span;
     IrStmt { kind: IrStmtKind::Expr { expr }, span }
 }
 
-/// Put `stmt` before everything `e` evaluates.
 fn prepend(e: &mut IrExpr, stmt: IrStmt) {
     let inner = std::mem::take(e);
     let (ty, span) = (inner.ty.clone(), inner.span);
     *e = IrExpr { kind: IrExprKind::Block { stmts: vec![stmt], expr: Some(Box::new(inner)) }, ty, span, def_id: None };
 }
 
-/// The zero value of `ty`: what the cut returns. A record is its fields'
-/// zeros, a variant its first constructor whose payload has one; `None` when
-/// the type has no spellable zero (a fn value, an unresolved type).
 fn zero_of(ty: &Ty, decls: &[IrTypeDecl], depth: u32) -> Option<IrExpr> {
     if depth > 8 {
         return None;
@@ -278,7 +216,6 @@ fn zeros_of(ts: &[Ty], decls: &[IrTypeDecl], depth: u32) -> Option<Vec<IrExpr>> 
     ts.iter().map(|t| zero_of(t, decls, depth + 1)).collect()
 }
 
-/// The zero of a declared (non-generic) record, variant or alias.
 fn named_zero(ty: &Ty, name: almide_base::intern::Sym, decls: &[IrTypeDecl], depth: u32) -> Option<IrExpr> {
     let decl = decls.iter().find(|d| d.name == name && d.generics.as_ref().is_none_or(|g| g.is_empty()))?;
     let kind = match &decl.kind {

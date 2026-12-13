@@ -1,13 +1,3 @@
-//! #2245: every native stdout write goes through ONE buffer that flushes per
-//! line only when stdout is a terminal. `println` used to lower to Rust's
-//! `println!` — one write syscall per line whatever stdout was attached to —
-//! while `io.write` sat behind a separate buffer flushed per call to keep the
-//! two handles in program order. What is asserted here is what a program can
-//! observe: the emitted shape (the lowering names the buffer's macro, never
-//! `println!`), program order across `println` / `io.write` / `io.print` on
-//! both targets, the flushes that must not be lost (a panic, an `Err` out of
-//! `main`), and a prompt reaching the reader before the program blocks on
-//! stdin.
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -65,10 +55,6 @@ fn lines_printed_before_a_panic_and_before_an_err_out_of_main_reach_a_pipe() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("Error: boom"));
 }
 
-/// A `println` prompt followed by `io.read_line()`: the prompt must be on the
-/// pipe BEFORE the program blocks on stdin, or an interactive reader waits
-/// forever. The reader here has a deadline; the answer is only sent after the
-/// prompt arrived.
 #[test]
 fn a_prompt_printed_before_a_stdin_read_reaches_the_reader_before_the_read_blocks() {
     let dir = tempfile::tempdir().unwrap();
@@ -96,10 +82,6 @@ fn a_prompt_printed_before_a_stdin_read_reaches_the_reader_before_the_read_block
     assert!(child.wait().unwrap().success());
 }
 
-/// Spawn `cmd` with stdout to a pipe and wait (bounded) for its first line,
-/// then kill it: the program never exits on its own, so a line held in the
-/// buffer until exit never arrives and the deadline fails the test instead of
-/// hanging it.
 fn first_line_while_running(mut cmd: Command) -> Option<String> {
     let mut child = cmd.stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
     let stdout = child.stdout.take().unwrap();
@@ -114,16 +96,6 @@ fn first_line_while_running(mut cmd: Command) -> Option<String> {
     got.ok().flatten()
 }
 
-/// #3417: a program that walls the verified native render builds through the
-/// standard codegen, whose stdout buffer held every line until exit when
-/// stdout was a pipe or a file — a watcher or a server never showed its
-/// output. The buffer is line-buffered: a printed line reaches the pipe while
-/// the program still runs.
-///
-/// The wall is a C Region return (`@region(len, release)`): a plain and a
-/// `Handle` `@extern(rust)` fn and an `@export(c)` Region parameter all
-/// render natively now (#4641, #4006, C-452). The twin below holds the same
-/// promise on the native render.
 #[test]
 fn a_line_printed_by_a_long_running_standard_codegen_program_reaches_a_pipe_before_exit() {
     let dir = tempfile::tempdir().unwrap();
@@ -144,8 +116,6 @@ fn a_line_printed_by_a_long_running_standard_codegen_program_reaches_a_pipe_befo
     assert_eq!(line.as_deref(), Some("hello 8"), "the line was held in the stdout buffer while the program ran");
 }
 
-/// The same program without the raw-pointer extern renders on the verified
-/// native route (no fallback note), and its line reaches the pipe as well.
 #[test]
 fn a_line_printed_by_a_long_running_native_render_program_reaches_a_pipe_before_exit() {
     let dir = tempfile::tempdir().unwrap();
@@ -166,7 +136,6 @@ fn a_line_printed_by_a_long_running_native_render_program_reaches_a_pipe_before_
     assert_eq!(line.as_deref(), Some("hello"), "the line was held in the stdout buffer while the program ran");
 }
 
-/// The embedded wasm host's live stdout follows the same rule (#3417).
 #[test]
 fn a_line_printed_by_a_long_running_wasm_program_reaches_a_pipe_before_exit() {
     let dir = tempfile::tempdir().unwrap();

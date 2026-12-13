@@ -1,19 +1,10 @@
-// ── eval.rs, part 5: blocks and the tail-call spine walker ──
-//
-// include!-spliced into `eval.rs` at module level (#1856). `eval_block` and
-// `eval_body_spine` — the iterative walk of a body's tail spine that hands
-// transferable calls back to `run_callable`'s trampoline (lib_run.rs).
-
 impl<'a> Interpreter<'a> {
-    // ── Blocks ──────────────────────────────────────────────────
-
     fn eval_block(
         &mut self,
         stmts: &[IrStmt],
         tail: Option<&IrExpr>,
         scope: &Scope,
     ) -> Flow {
-        // A block introduces a new lexical frame.
         let frame = scope.child();
         for stmt in stmts {
             if let Err(f) = self.exec_stmt(stmt, &frame) {
@@ -26,15 +17,6 @@ impl<'a> Interpreter<'a> {
         }
     }
 
-    // ── The tail-call trampoline's spine walker ─────────────────
-
-    /// Walk a function/closure body's TAIL SPINE iteratively — Block tails,
-    /// If branches, the effect `Try{Call}` wrapper — and report whether it
-    /// ends in a transferable call ([`crate::SpineOutcome::Transfer`]) or in
-    /// anything else (evaluated normally, [`crate::SpineOutcome::Done`]).
-    /// The engine looping on this is [`crate::Interpreter::run_callable`];
-    /// everything NOT on the spine evaluates through the ordinary recursive
-    /// `eval_expr`, so semantics change nowhere except stack growth.
     pub(crate) fn eval_body_spine(
         &mut self,
         body: &IrExpr,
@@ -66,9 +48,6 @@ impl<'a> Interpreter<'a> {
                     }
                     other => return SpineOutcome::Done(other),
                 },
-                // The effect wrapper `f(..)!` in tail position: transfer the
-                // call and let the engine fold the marker's normalization
-                // over the chain's final value (the pending list).
                 IrExprKind::Try { expr: inner } | IrExprKind::Unwrap { expr: inner } => {
                     return match self.spine_tail_call(inner, &scope) {
                         Some(SpineOutcome::Transfer { next, next_args, try_marker: None }) => {
@@ -93,18 +72,6 @@ impl<'a> Interpreter<'a> {
         }
     }
 
-    /// The call half of the spine walk. `None` = "not transferable, and
-    /// NOTHING has been evaluated yet" — the caller re-evaluates the node
-    /// through the ordinary path. `Some(Done)` = a terminal tier (builtin,
-    /// non-Value arg flow) resolved it here. `Some(Transfer)` = tail call to
-    /// a lowered fn / closure with its arguments already evaluated.
-    ///
-    /// Resolution order mirrors `eval_named_call` exactly: builtins first
-    /// (they may evaluate args, so once consulted this fn must complete),
-    /// then variant ctors (pure lookups — declined to the normal
-    /// path), then the fn table. A `mut`-param callee declines the transfer:
-    /// copy-out needs the caller's lvalue, which a transferred frame no
-    /// longer has (#1022).
     fn spine_tail_call(
         &mut self,
         expr: &IrExpr,
@@ -122,9 +89,6 @@ impl<'a> Interpreter<'a> {
                 if self.variant_ctor(*name).is_some() {
                     return None;
                 }
-                // The same definition `eval_named_call` would call: the
-                // executing module's own sibling (#1844), then the caller's
-                // namespace (#3825) — never the flat table's same-spelled fn.
                 let func = self.own_module_sibling(*name).or_else(|| self.resolve_named_fn(*name))?;
                 if func.params.iter().any(|p| p.is_mut) {
                     return None;
@@ -132,8 +96,6 @@ impl<'a> Interpreter<'a> {
                 let mut evaled = Vec::with_capacity(args.len());
                 let mut pushes = Vec::new();
                 for (k, a) in args.iter().enumerate() {
-                    // A pool body's `acc + [x]`: the element now, the push
-                    // once the trampoline has dropped this frame (`tail_pushes`).
                     if let Some((acc, x)) = self.tail_push_operands(a, scope) {
                         match self.eval_expr(x, scope) {
                             Flow::Value(x) => {
@@ -180,18 +142,10 @@ impl<'a> Interpreter<'a> {
                     try_marker: None,
                 })
             }
-            // Module / Method tails keep the ordinary path: their dispatch
-            // has value-keyed pre-body tiers (container ops, prims, bridge)
-            // whose claim order cannot be probed without evaluating.
             _ => None,
         }
     }
 
-    /// `acc + [x]` in a POOL body's tail call, with `acc` a variable bound to
-    /// a list: that list and the element's expression. Only the pool tier —
-    /// fixture code keeps the concat its determinism meter charges node by
-    /// node — and only a list `Value` (an address or a range concats as
-    /// before).
     fn tail_push_operands<'e>(&self, a: &'e IrExpr, scope: &Scope) -> Option<(Value, &'e IrExpr)> {
         if self.pool_depth == 0 || self.det_in_user.get() {
             return None;

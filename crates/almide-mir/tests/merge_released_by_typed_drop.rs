@@ -1,26 +1,7 @@
-//! A branch merge released by the drop of its type. Each arm of the `IfThen`
-//! moves one owned value into the merge (`Consume`, then the arm's `val`), the
-//! frame reads through the merge and releases it once at scope end. Which op
-//! releases it follows the merge's type: a Result of a Value ends in
-//! `DropResultValue`, an Option of a record in `DropWrapperRec`. The certificate
-//! counted a merge as holding a reference only when a `Consume`, `Drop`,
-//! `DropListStr` or `DropVariant` released it, so under any other drop of the
-//! family the merge held nothing: `verify_ownership` reported every read
-//! through it as a use after free and its drop as a double free, and the
-//! certificate wrote the drop as a `d` on a line no `i` opened.
-//!
-//! Every drop of the family is the same single release. Per op, this pins the
-//! accepted shape, and that the verdict still refuses the three ways such a
-//! merge can be wrong: released twice, read after its release, never released
-//! but read. The first two refusals are checked twice — by `verify_ownership`,
-//! and on the certificate by the mirror of the proven check
-//! (`common::reject_reason`).
-
 mod common;
 use almide_mir::{certificate, verify_ownership, CallArg, Init, MirFunction, Op, PrimKind, Repr, RtFn, ValueId, ViolationKind, PLACEHOLDER_LAYOUT};
 use common::reject_reason;
 
-/// Every drop op that releases one reference of its operand, by name.
 fn drops(v: ValueId) -> Vec<(&'static str, Op)> {
     vec![
         ("Drop", Op::Drop { v }),
@@ -54,7 +35,6 @@ fn read(v: ValueId) -> Op {
     Op::Call { dst: None, func: RtFn::PrintStr, args: vec![CallArg::Handle(v)], result: None }
 }
 
-/// `m = if c then a else b; read(m)`, without the release of `m`.
 fn merge_read() -> Vec<Op> {
     let v = ValueId;
     vec![
@@ -120,12 +100,9 @@ fn a_merge_read_after_its_release_is_a_use_after_free() {
 
 #[test]
 fn a_merge_never_released_holds_no_reference_and_an_arm_value_cannot_stand_in() {
-    // No release: the merge holds no reference (the rule this change leaves
-    // as it was), so the read through it is refused.
     let f = function("unreleased", merge_read());
     assert_eq!(certificate::merge_dst_i_credits(&f), 0);
     assert!(kinds(&f).contains(&ViolationKind::UseAfterFree), "an unreleased merge is read through: {:?}", kinds(&f));
-    // Nor can the frame balance by releasing what an arm already moved in.
     for (name, drop) in drops(ValueId(2)) {
         let mut ops = merge_read();
         ops.push(drop);

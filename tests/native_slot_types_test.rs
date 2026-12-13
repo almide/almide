@@ -1,10 +1,3 @@
-//! #4006: untyped slot blocks typed from their stores render natively
-//! (crates/almide-mir/src/render_native_slots.rs), byte-identical to the v0
-//! native pipeline. A tuple of mixed slot kinds is a generated struct of its
-//! slot kinds, built whole when its fields are stored in one straight run;
-//! the last read of a heap slot of an owned record moves the value out
-//! instead of copying it, and every other read copies.
-
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -18,7 +11,6 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-/// stdout + exit code of the v0 native pipeline (the oracle).
 fn run_v0(name: &str, src: &str) -> (String, i32) {
     let file = scratch(name).join("prog.almd");
     std::fs::write(&file, src).unwrap();
@@ -30,7 +22,6 @@ fn run_v0(name: &str, src: &str) -> (String, i32) {
     (String::from_utf8_lossy(&out.stdout).into_owned(), out.status.code().unwrap_or(-1))
 }
 
-/// The v1 render, and its stdout + exit code once rustc compiled it.
 fn run_v1(name: &str, src: &str) -> (String, String, i32) {
     let rust = almide_mir::pipeline::try_render_rust_source(src)
         .unwrap_or_else(|e| panic!("v1 native walled on `{name}`: {e:?}"));
@@ -56,8 +47,6 @@ fn a_mixed_tuple_is_a_struct_of_its_slot_kinds_and_its_one_read_moves() {
         "fn main() -> Unit = {\n  let t: (Int, String) = (4, \"x\")\n  println(match t {\n    (n, s) => int.to_string(n) + s\n  })\n}\n",
     );
     assert!(rust.contains("f0: i64,") && rust.contains("f1: AlmideString,"), "no struct of the slot kinds:\n{rust}");
-    // The one read takes the String slot without a copy: moved out, or (once
-    // the read feeds a fused println, which formats in place) borrowed.
     assert!(
         !rust.contains(".f1.clone()")
             && rust.lines().any(|l| {
@@ -71,8 +60,6 @@ fn a_mixed_tuple_is_a_struct_of_its_slot_kinds_and_its_one_read_moves() {
     );
 }
 
-/// A slot read again later, or read inside a loop, is copied: moving it out
-/// would leave the later read an empty string.
 #[test]
 fn a_slot_read_again_or_in_a_loop_is_copied() {
     same(
@@ -85,9 +72,6 @@ fn a_slot_read_again_or_in_a_loop_is_copied() {
     );
 }
 
-/// A string literal renders as an immortal static block: one grown in place
-/// copies before it writes, so the literal reads the same on every
-/// evaluation, in a loop too.
 #[test]
 fn a_static_literal_grown_in_place_copies_first() {
     same(

@@ -1,14 +1,3 @@
-//! A Bytes argument spelled as an `if` / `match` passed to a function compiled
-//! from Almide (a user fn, or a self-hosted stdlib fn such as `hash.crc32`)
-//! failed rustc E0308 natively after `almide check` accepted it. Native
-//! `BorrowLowering` wrote `&*(if …)` for every propagating Bytes rvalue: that
-//! deref is right at a runtime intrinsic's `&Vec<u8>` slot, but an
-//! Almide-compiled callee takes `&AlmideRcCow<Vec<u8>>`.
-//!
-//! Found by the counted stdlib inspection's parity campaign (8 functions:
-//! `hex.decode`, `regex.*`, `url.decode_component`, `zlib.*`). The expected
-//! outputs are the wasm leg's, which was right; the crc32 value is
-//! `zlib.crc32(bytes([1]))` in Python's zlib module.
 use std::process::Command;
 
 const USER_FN: &str = r#"fn total(b: Bytes) -> Int = bytes.len(b)

@@ -1,6 +1,3 @@
-// Option/Result arm specialization and unreachable-arm pruning (#2473). include!-spliced from desugar_match_b.rs, sharing
-// the lower module's imports.
-
 /// Drop the match arms no value can reach: every arm AFTER an unguarded catch-all
 /// (`_` / a binder), and every arm after an Option / Result match already covers BOTH
 /// constructors with unguarded, irrefutable payload patterns (`some(v)` + `none`,
@@ -27,8 +24,6 @@ pub fn desugar_prune_unreachable_arms(body: &IrExpr) -> Option<IrExpr> {
         }
     }
 
-    /// The number of arms that can run: everything up to (and including) the arm after
-    /// which the match is already exhaustive.
     fn reachable_len(arms: &[almide_ir::IrMatchArm]) -> usize {
         let (mut some, mut none, mut ok, mut err) = (false, false, false, false);
         for (i, arm) in arms.iter().enumerate() {
@@ -116,7 +111,6 @@ pub fn desugar_variant_guard_match(
     fn simple(p: &IrPattern) -> bool {
         matches!(p, IrPattern::Wildcard | IrPattern::Bind { .. })
     }
-    /// The constructor and payload pattern of an arm, `None` for a catch-all.
     fn head(p: &IrPattern) -> Option<(K, Option<&IrPattern>)> {
         match p {
             IrPattern::Some { inner } => Some((K::Some_, Some(inner))),
@@ -135,7 +129,6 @@ pub fn desugar_variant_guard_match(
         closed: bool,
     }
 
-    /// The rewritten match, or `None` to leave it alone.
     fn specialize(e: &IrExpr, next: &mut u32) -> Option<IrExpr> {
         let IrExprKind::Match { subject, arms } = &e.kind else { return None };
         let (ctors, payload_tys): ([K; 2], [Option<Ty>; 2]) = match &subject.ty {
@@ -153,7 +146,6 @@ pub fn desugar_variant_guard_match(
         if !needed {
             return None;
         }
-        // Every pattern must be one of this type's two constructors or a catch-all.
         if !arms.iter().all(|a| match head(&a.pattern) {
             Some((k, _)) => ctors.contains(&k),
             None => simple(&a.pattern),
@@ -161,8 +153,6 @@ pub fn desugar_variant_guard_match(
             return None;
         }
         let span = e.span;
-        // A catch-all BINDER names the whole subject: substitute a Var subject; hoist any
-        // other subject once so the substitution reads a value, never a re-evaluation.
         let binds_subject = arms.iter().any(|a| matches!(a.pattern, IrPattern::Bind { .. }));
         let mut hoist: Vec<IrStmt> = Vec::new();
         let subj: IrExpr = if binds_subject && !matches!(subject.kind, IrExprKind::Var { .. }) {
@@ -237,8 +227,6 @@ pub fn desugar_variant_guard_match(
         })
     }
 
-    /// An arm copied into both branches whose body or guard introduces a
-    /// binder: the copies would bind the same var twice.
     fn duplicates_binder(arms: &[IrMatchArm], copies: &[usize]) -> bool {
         for (i, n) in copies.iter().enumerate() {
             if *n > 1
@@ -251,8 +239,6 @@ pub fn desugar_variant_guard_match(
         false
     }
 
-    /// Constructor `k`'s arm of the specialized match, from its branch's
-    /// closed `rows` (`payload_ty`: its payload's type, `None` if nullary).
     fn branch_arm(
         k: K,
         mut rows: Vec<IrMatchArm>,
@@ -261,8 +247,6 @@ pub fn desugar_variant_guard_match(
         next: &mut u32,
     ) -> Option<IrMatchArm> {
         let (payload_pat, arm_body) = match payload_ty {
-            // A nullary constructor: the guard chain of its rows, ending in the
-            // first unguarded one (the branch is closed, so one exists).
             None => {
                 let last = rows.pop()?;
                 let mut acc = last.body;
@@ -278,7 +262,6 @@ pub fn desugar_variant_guard_match(
                 }
                 (None, acc)
             }
-            // A single unguarded row with a plain payload pattern needs no inner match.
             Some(_) if rows.len() == 1 && rows[0].guard.is_none() && simple(&rows[0].pattern) => {
                 let r = rows.pop()?;
                 (Some(r.pattern), r.body)

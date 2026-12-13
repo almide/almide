@@ -1,11 +1,3 @@
-//! Concurrent `almide query interface <stdlib module> --json` runs each read the whole
-//! module. The bundled source is staged at one temp path per module; a plain
-//! write truncated that file under a concurrent run's read, which then parsed
-//! an empty module and reported an interface with zero functions — the
-//! domain-edge matrix (`tools/domain_edge_matrix.py`) then counted the public
-//! `value.int` / `value.index` as self-host helpers and its forged-signature
-//! test failed under load.
-
 use std::process::Command;
 
 #[test]

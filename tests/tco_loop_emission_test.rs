@@ -1,11 +1,3 @@
-//! The tail-call loop is `loop { … }`, never `while true { … }` (#3460).
-//!
-//! `TailCallOpt` builds its loop as an IR `While` over the literal `true`, and
-//! the walker spelled it `while true`, which rustc's `while_true` lint warns
-//! on. A literal-true `While` now renders as `loop`. The pin: three TCO shapes
-//! (plain, binding a closure, a source `while true` with a `break`) emit no
-//! `while true`, compile warning-free and print the expected value.
-
 use std::process::Command;
 
 fn almide_bin() -> String {

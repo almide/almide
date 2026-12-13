@@ -1,13 +1,3 @@
-//! The tcp family on native answers from the shared core (#3620, the net/tcp
-//! design §4): every failure is the class of the failure, never the
-//! platform's errno text; a negative length is an err, not a panic; a short
-//! `io.read_exact` names how many bytes came (the negative-length and
-//! short-read texts are io's, shared by every stream); `read_timeout` refuses a timeout
-//! that is not positive and puts the stream's own timeout back; a listener
-//! on port 0 reports the port the OS chose. The embedded and p3 legs reuse
-//! these texts, so this pins the side they copy. The handles are opaque
-//! (`net.TcpStream`, `net.TcpListener`), so neither their numbering nor a
-//! handle that was never issued can be written here any more.
 use std::process::Command;
 use std::time::Duration;
 
@@ -67,11 +57,9 @@ fn native_tcp_answers_from_the_shared_core() {
     std::fs::write(&file, PROGRAM).expect("source");
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_almide"));
     cmd.arg("run").arg(&file).current_dir(dir.path());
-    // Seconds normally; a hang fails by name instead of holding the job.
     let out = capped_run::output_capped(cmd, Duration::from_secs(120)).unwrap_or_else(|e| panic!("native tcp program: {e}"));
     let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
     assert!(out.status.success(), "stdout:\n{stdout}\nstderr:\n{}", String::from_utf8_lossy(&out.stderr));
-    // The refused connect names the port the OS chose, which varies per run.
     let port = stdout.lines().find_map(|l| l.strip_prefix("refused: tcp_connect(127.0.0.1:")).and_then(|r| r.split(')').next()).unwrap_or("?").to_string();
     let expected = [
         "port>0: true".to_string(),

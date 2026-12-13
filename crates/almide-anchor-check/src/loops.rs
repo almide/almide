@@ -1,39 +1,3 @@
-//! LOOP reads: the cutter for `proofs/GuardLoop.v`.
-//!
-//! A `for` over a list or a string does not ship as a window (window.rs): the
-//! count is read ONCE, before the loop, into a local, and every turn tests
-//! the counter against that local and leaves the loop when it is not below.
-//! In the shipped bytes that is the capture `local.get b ; i32.load 4 ;
-//! [i32.const s ; i32.div_u ;] local.set n`, then anything, then in one
-//! straight-line run the exit test `local.get i ; local.get n ; i32.ge_u ;
-//! br_if l` and an access whose address is built from `b` and `i`. The proof
-//! script takes four byte strings: the capture, everything up to the test,
-//! the test and the access, and everything from there to the `end` that
-//! closes the outermost block opened since the capture. It runs GuardWindow's
-//! check on the capture's instructions followed by those of the test and the
-//! access, scans the rest with the length of every instruction (none assigns
-//! `b` or `n`, and the nesting closes what it opened and never leaves the
-//! block the capture stands in), and reads which of three things stands
-//! behind the block's length word still being the one the capture read: no
-//! instruction in between writes memory or calls, the capture is preceded by
-//! `local.get b ; call $inc`, or `b` is read nowhere but for the access. Its
-//! theorem (`loop_sound`) then puts the access inside the block's payload in
-//! every run of the test and the access from locals in which `n` holds the
-//! captured count, with the machine's 32-bit wrap-around. No witness is read.
-//!
-//! This file only CUTS, and it tests NO bound, stride, offset or width:
-//! every access addressed by the captured block's local and the tested
-//! counter is proposed, so one the kernel cannot place inside the block is a
-//! proposal it REFUSES (`proofs/check-shipped-loops.sh` fails on one) and not
-//! an access that quietly goes uncounted.
-//!
-//! TRUSTED of this file: that the byte strings it prints are consecutive
-//! bytes of ONE function body, cut at instruction boundaries (the offsets are
-//! wasmparser's), and that the increment routine's index is the one the
-//! caller names. That the function at that index IS the proven increment is
-//! not this file's word: `proofs/check-shipped-routines.sh` has the kernel
-//! decode it to the proven tree.
-
 use wasmparser::Operator as Op;
 
 use crate::decode::Body;
@@ -58,8 +22,6 @@ pub fn shipped(wasm: &[u8], inc: Option<u32>) -> Result<Vec<LoopRead>, String> {
     Ok(loops(wasm, &bodies, inc))
 }
 
-/// The locals an address expression ending at `p` is built from, by adds,
-/// multiplies and shifts over constants; `None` when anything else is in it.
 fn leaves(b: &Body<'_>, p: usize) -> Option<Vec<u32>> {
     let (mut out, mut todo) = (Vec::new(), vec![p]);
     while let Some(u) = todo.pop() {
@@ -95,8 +57,6 @@ pub fn loops(wasm: &[u8], bodies: &[Body<'_>], inc: Option<u32>) -> Vec<LoopRead
                 continue;
             }
             let d = b.depth[k];
-            // The exit test: the nearest conditional branch before the access
-            // at its depth, fed by `local.get i ; local.get n ; i32.ge_u`.
             let Some(t) = (0..k).rev().find(|&t| b.depth[t] == d && matches!(b.ops[t], Op::BrIf { .. })) else { continue };
             if t < 3 || !matches!(b.ops[t - 1], Op::I32GeU) {
                 continue;
@@ -106,8 +66,6 @@ pub fn loops(wasm: &[u8], bodies: &[Body<'_>], inc: Option<u32>) -> Vec<LoopRead
             if !crate::window::reads_past_exits(b, s0, k) {
                 continue;
             }
-            // The capture: the latest assignment of the count's local before
-            // the test.
             let Some(j) = (0..s0).rev().find(|&u| matches!(&b.ops[u], Op::LocalSet { local_index } | Op::LocalTee { local_index } if *local_index == n)) else { continue };
             if !matches!(b.ops[j], Op::LocalSet { .. }) {
                 continue;
@@ -120,7 +78,6 @@ pub fn loops(wasm: &[u8], bodies: &[Body<'_>], inc: Option<u32>) -> Vec<LoopRead
                 continue;
             };
             let Op::LocalGet { local_index: base } = &b.ops[p0] else { continue };
-            // The access addresses the captured block by the tested counter.
             let Some(p) = b.args[k].first().copied().flatten() else { continue };
             let mut want = vec![*base, counter];
             want.sort_unstable();
@@ -131,12 +88,9 @@ pub fn loops(wasm: &[u8], bodies: &[Body<'_>], inc: Option<u32>) -> Vec<LoopRead
             if (p0..=j).any(|u| b.depth[u] != d0) {
                 continue;
             }
-            // From the capture to the access nothing leaves the block the
-            // capture stands in (an `end` or `else` there has that depth).
             if (j + 1..=k).any(|u| b.depth[u] < d0 || (b.depth[u] == d0 && matches!(b.ops[u], Op::End | Op::Else))) {
                 continue;
             }
-            // The `end` of the outermost block opened since the capture.
             let e = if d == d0 {
                 k
             } else {

@@ -1,33 +1,3 @@
-// An `err(..)` arm of a `let`-bound match on the fn-body tail chain (#4640),
-// on the certified native render. include!-spliced from mod_c_tail.rs.
-//
-// The checker joins a match arm written `err(e)` as `Never`: in
-// `let x = match s { some(v) => v, none => err("no x") }` the second arm is an
-// early return of the enclosing fn. On the fn-body tail chain that return is
-// expressible with no new control flow, as `desugar_fn_body_guards` does for
-// `guard`: the rest of the block moves into the one arm that continues.
-//
-// ```text
-// { s1; let x = match s { p => v, q => err(e) }; rest; tail }
-//   ≡  { s1; match s { p => { let x = v; rest; tail }, q => err(e) } }
-// ```
-//
-// Exact because the continuation of a fn-tail bind is the fn tail, and only
-// when exactly one arm continues (the rest is moved, never copied). Nothing
-// is allocated: the earlier `!` form of the same match built an `ok(v)` block
-// per call and ran slower than the standard codegen. The rewrite recurses
-// into the continuation and into tail `if`/`match` arms, never into loops,
-// nested statements or lambdas, whose `err(..)` arm leaves a different scope.
-//
-// The same match written as a call argument on that chain is bound by a `let`
-// first, with the arguments to its left, in their order (#5252):
-//
-// ```text
-// f(a(), match s { p => v, q => err(e) })
-//   ≡  { let t0 = a(); let t1 = match s { p => v, q => err(e) }; f(t0, t1) }
-// ```
-
-/// Restructure the fn-tail err-arm binds of `body`, a fn declared `ret`.
 pub(crate) fn desugar_err_arm_continuations(body: &IrExpr, ret: &Ty) -> Option<IrExpr> {
     if !crate::lower::owned_tco_slots() || !ret.is_result() {
         return None;
@@ -38,8 +8,6 @@ pub(crate) fn desugar_err_arm_continuations(body: &IrExpr, ret: &Ty) -> Option<I
 }
 
 fn err_arm_tail(e: IrExpr, ret: &Ty, changed: &mut bool) -> IrExpr {
-    // A tail typed other than the declared Result (a lifted effect fn's
-    // payload-typed tail) has no `err(..)` value of its own type.
     if e.ty != *ret {
         return e;
     }
@@ -72,15 +40,12 @@ fn err_arm_tail(e: IrExpr, ret: &Ty, changed: &mut bool) -> IrExpr {
     IrExpr { kind, ty, span, def_id }
 }
 
-/// `e` is a match whose `err(..)` arm leaves the fn, or evaluates one as a call
-/// argument, an operand or an `ok(..)` payload.
 fn holds_err_arm_match(e: &IrExpr) -> bool {
     match &e.kind {
         IrExprKind::Match { .. } => continuing_arm(&e.ty, e).is_some(),
         IrExprKind::Call { target: CallTarget::Named { .. } | CallTarget::Module { .. }, args, .. } => {
             args.iter().any(holds_err_arm_match)
         }
-        // The right side of `and` / `or` runs only sometimes.
         IrExprKind::BinOp { op: almide_ir::BinOp::And | almide_ir::BinOp::Or, .. } => false,
         IrExprKind::BinOp { left, right, .. } => holds_err_arm_match(left) || holds_err_arm_match(right),
         IrExprKind::ResultOk { expr } => holds_err_arm_match(expr),
@@ -88,11 +53,6 @@ fn holds_err_arm_match(e: &IrExpr) -> bool {
     }
 }
 
-/// Bind every err-arm match `e` evaluates as an argument to a fresh `let` in
-/// `binds`, and before it each argument to its left that is not a name or a
-/// literal, so everything still runs left to right. `e` reads the names. A
-/// match that writes a variable is left: a name to its left would be read
-/// after the write.
 fn bind_err_arm_args(e: &mut IrExpr, binds: &mut Vec<IrStmt>) {
     if !holds_err_arm_match(e) {
         return;
@@ -129,7 +89,6 @@ fn bind_err_arm_arg(a: &mut IrExpr, binds: &mut Vec<IrStmt>) {
     }
 }
 
-/// `let t = a` in `binds`; `a` becomes `t`.
 fn bind_to_name(a: &mut IrExpr, binds: &mut Vec<IrStmt>) {
     let var = VarId(crate::lower::desugar_var_seed());
     let name = IrExpr { kind: IrExprKind::Var { id: var }, ty: a.ty.clone(), span: a.span, def_id: None };
@@ -140,7 +99,6 @@ fn bind_to_name(a: &mut IrExpr, binds: &mut Vec<IrStmt>) {
     });
 }
 
-/// One fn-tail block (`shell` carries its type, span and def id).
 fn err_arm_block(stmts: Vec<IrStmt>, expr: Option<Box<IrExpr>>, shell: IrExpr, ret: &Ty, changed: &mut bool) -> IrExpr {
     let block = |stmts, expr| IrExpr { kind: IrExprKind::Block { stmts, expr }, ..shell.clone() };
     let mut before = Vec::with_capacity(stmts.len());
@@ -174,7 +132,6 @@ fn err_arm_block(stmts: Vec<IrStmt>, expr: Option<Box<IrExpr>>, shell: IrExpr, r
                     let cont = block(std::iter::once(bind).chain(rest.iter().cloned()).collect(), expr.clone());
                     err_arm_tail(cont, ret, changed)
                 } else {
-                    // The `err(..)` arm, now the block's own value.
                     IrExpr { ty: ret.clone(), ..a.body }
                 };
                 almide_ir::IrMatchArm { body, ..a }
@@ -192,8 +149,6 @@ fn err_arm_block(stmts: Vec<IrStmt>, expr: Option<Box<IrExpr>>, shell: IrExpr, r
     block(before, expr)
 }
 
-/// The index of the one arm that continues, when `value`, read at type `ty`, is
-/// a non-Result guard-free match whose every other arm is a bare `err(..)`.
 fn continuing_arm(ty: &Ty, value: &IrExpr) -> Option<usize> {
     let IrExprKind::Match { arms, .. } = &value.kind else { return None };
     if ty.is_result() || arms.iter().any(|a| a.guard.is_some()) {

@@ -1,58 +1,9 @@
-//! MatrixShapeSpecializationPass — NumPy 超え の起点。
-//!
-//! Detects `matrix.__mul` calls (the `*` operator on two matrices) whose
-//! inputs have a compile-time known **small** shape (both dims ≤ 8) and
-//! rewrites them into a fully-unrolled `InlineRust` expression. NumPy's
-//! baseline for small matmul is ~1μs dispatch overhead; a fully-unrolled
-//! 3×3 matmul drops to <50ns under LLVM register allocation.
-//!
-//! ## Shape propagation
-//!
-//! The pass tracks `VarId → (rows, cols)` via a side-table populated
-//! per block. We recognise a shape producer when:
-//!
-//! - `matrix.ones(r, c)` — shape (r, c)
-//! - `matrix.zeros(r, c)` — shape (r, c)
-//!
-//! Shape-preserving ops (matrix.scale, matrix.__neg) propagate the
-//! source shape. `matrix.transpose(m)` inverts it. Other operations
-//! are treated as shape-opaque and drop the binding.
-//!
-//! ## Rewrite
-//!
-//! `matrix.__mul(a, b)` where `a: (r, k)`, `b: (k, c)`, and
-//! `max(r, k, c) ≤ 8` becomes:
-//!
-//! ```text
-//! {
-//!     let __almide_sa = &a; let __almide_sb = &b;
-//!     let mut __almide_sc: Vec<Vec<f32>> = Vec::with_capacity(r);
-//!     __almide_sc.push(vec![__almide_sa[0][0] * __almide_sb[0][0] + ..., ...]);
-//!     ...
-//!     __almide_sc
-//! }
-//! ```
-//!
-//! LLVM fully unrolls, hoists loads, and emits register-level SIMD.
-//! Zero function call overhead, zero dispatch.
-//!
-//! ## Scope
-//!
-//! - **Rust target only** (WASM SIMD emission follows separately)
-//! - Threshold `SMALL_LIMIT = 8` picked from the `_bench_matmul_small`
-//!   sweep: 8² is where the current path spends 0.39μs — mostly on
-//!   heap allocation that an unrolled emit elides.
-//! - f64 (`matrix.__mul`).
-
 use almide_base::intern::sym;
 use almide_ir::*;
 use almide_lang::types::Ty;
 use std::collections::HashMap;
 use super::pass::{NanoPass, PassResult, Target};
 
-/// Shapes up to and including this many rows/cols/inner-dim are
-/// candidates for unrolled emission. `8` keeps each unrolled mul
-/// under ~512 ops — well within LLVM's register-allocation budget.
 const SMALL_LIMIT: i64 = 8;
 
 #[derive(Debug)]
@@ -62,14 +13,8 @@ impl NanoPass for MatrixShapeSpecPass {
     fn name(&self) -> &str { "MatrixShapeSpec" }
     fn targets(&self) -> Option<Vec<Target>> { Some(vec![Target::Rust]) }
 
-    /// Unrolls small-shape matmuls while they are still structural calls.
     fn depends_on(&self) -> Vec<&'static str> { vec!["EggSaturation"] }
     fn run_before(&self) -> Vec<&'static str> { vec!["IntrinsicLowering", "StdlibLowering"] }
-    // The small-shape unrolls type-expect the fused matrix forms
-    // EggSaturation produces — without it, 4 matrix fusion spec files fail
-    // rustc (E0308, AlmideRcCow vs AlmideMatrix). Found by the #912 pass-ordering
-    // lens round 1: the dep was real but undeclared; declaring it turns the
-    // late rustc refusal into an immediate pipeline panic.
 
     fn run(&self, mut program: IrProgram, _target: Target) -> PassResult {
         let mut changed = false;
@@ -87,8 +32,6 @@ impl NanoPass for MatrixShapeSpecPass {
     }
 }
 
-/// Matrix dtype label — threads through rewrite emission so we pick
-/// the right Rust float width.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Dtype { F64 }
 
@@ -98,11 +41,9 @@ impl Dtype {
     }
 }
 
-/// Statically-known matrix shape.
 #[derive(Debug, Clone, Copy)]
 struct Shape { rows: i64, cols: i64, dtype: Dtype }
 
-/// Extract `matrix.<func>(args)`-style Module calls.
 fn match_module_call<'a>(expr: &'a IrExpr) -> Option<(&'a str, &'a str, &'a [IrExpr])> {
     if let IrExprKind::Call { target: CallTarget::Module { module, func, .. }, args, .. } = &expr.kind {
         return Some((module.as_str(), func.as_str(), args.as_slice()));
@@ -110,31 +51,22 @@ fn match_module_call<'a>(expr: &'a IrExpr) -> Option<(&'a str, &'a str, &'a [IrE
     None
 }
 
-/// Return Some(Shape) when `expr` is a constructor with literal
-/// dimensions. Also handles a few shape-preserving / shape-inverting
-/// wrappers so chained ops still land in the small-shape bucket.
 fn infer_shape(expr: &IrExpr, shapes: &HashMap<VarId, Shape>) -> Option<Shape> {
-    // Var → look up.
     if let IrExprKind::Var { id } = &expr.kind {
         return shapes.get(id).copied();
     }
     let (module, func, args) = match_module_call(expr)?;
     if module != "matrix" { return None; }
     match func {
-        // Constructors with (rows, cols) literals.
         "ones" | "zeros" if args.len() == 2 => {
             let r = lit_int(&args[0])?;
             let c = lit_int(&args[1])?;
             Some(Shape { rows: r, cols: c, dtype: Dtype::F64 })
         }
-        // Shape-preserving unary / binary ops.
         "scale" | "__neg" if !args.is_empty() => {
             infer_shape(&args[0], shapes)
         }
         "__add" | "__sub" | "__div" | "__fma" | "__mul" if args.len() >= 2 => {
-            // For element-wise binary, both sides must share shape. We
-            // trust the checker — taking either side is sufficient for
-            // propagation.
             infer_shape(&args[0], shapes)
         }
         "transpose" if !args.is_empty() => {
@@ -152,16 +84,11 @@ fn lit_int(expr: &IrExpr) -> Option<i64> {
     }
 }
 
-/// True when the shape triple `(m, k, n)` for an `m×k · k×n` matmul
-/// fits under the unroll threshold.
 fn shape_is_small(m: i64, k: i64, n: i64) -> bool {
     m > 0 && k > 0 && n > 0
         && m <= SMALL_LIMIT && k <= SMALL_LIMIT && n <= SMALL_LIMIT
 }
 
-/// `IrExprKind::Block` case of `rewrite_expr`, extracted verbatim (cog>30
-/// decomposition, pattern 2: uniform match arms, mirrors the
-/// `lower_expr`/`infer_expr_inner` extraction shape).
 fn rewrite_expr_block(expr: &mut IrExpr, shapes: &mut HashMap<VarId, Shape>) -> bool {
     let IrExprKind::Block { stmts, expr: tail } = &mut expr.kind else { unreachable!() };
     let mut changed = false;
@@ -174,12 +101,9 @@ fn rewrite_expr_block(expr: &mut IrExpr, shapes: &mut HashMap<VarId, Shape>) -> 
     changed
 }
 
-/// `IrExprKind::If` case of `rewrite_expr`, extracted verbatim.
 fn rewrite_expr_if(expr: &mut IrExpr, shapes: &mut HashMap<VarId, Shape>) -> bool {
     let IrExprKind::If { cond, then, else_ } = &mut expr.kind else { unreachable!() };
     let mut changed = rewrite_expr(cond, shapes);
-    // Branches: shape propagation through if/else is
-    // conservative — drop tracking inside arms.
     let snap = shapes.clone();
     changed |= rewrite_expr(then, shapes);
     *shapes = snap.clone();
@@ -188,7 +112,6 @@ fn rewrite_expr_if(expr: &mut IrExpr, shapes: &mut HashMap<VarId, Shape>) -> boo
     changed
 }
 
-/// `IrExprKind::Match` case of `rewrite_expr`, extracted verbatim.
 fn rewrite_expr_match(expr: &mut IrExpr, shapes: &mut HashMap<VarId, Shape>) -> bool {
     let IrExprKind::Match { subject, arms } = &mut expr.kind else { unreachable!() };
     let mut changed = rewrite_expr(subject, shapes);
@@ -204,20 +127,14 @@ fn rewrite_expr_match(expr: &mut IrExpr, shapes: &mut HashMap<VarId, Shape>) -> 
     changed
 }
 
-/// `IrExprKind::Lambda` case of `rewrite_expr`, extracted verbatim.
 fn rewrite_expr_lambda(expr: &mut IrExpr, shapes: &mut HashMap<VarId, Shape>) -> bool {
     let IrExprKind::Lambda { body, .. } = &mut expr.kind else { unreachable!() };
-    // Lambda captures: keep a shallow copy of outer shapes so
-    // inlineable constants flow in.
     let snap = shapes.clone();
     let changed = rewrite_expr(body, shapes);
     *shapes = snap;
     changed
 }
 
-/// After bottom-up rewriting, check if `expr` itself is a small matmul we
-/// can unroll into scalar ops. Extracted from `rewrite_expr`'s trailing
-/// self-check.
 fn try_unroll_small_matmul(expr: &mut IrExpr, shapes: &HashMap<VarId, Shape>) -> bool {
     let Some((module, func, args)) = match_module_call(expr) else { return false; };
     if module != "matrix" || args.len() != 2 { return false; }
@@ -232,7 +149,6 @@ fn try_unroll_small_matmul(expr: &mut IrExpr, shapes: &HashMap<VarId, Shape>) ->
     if sa.cols != sb.rows || !shape_is_small(sa.rows, sa.cols, sb.cols) {
         return false;
     }
-    // Safe to unroll.
     let new_kind = make_unrolled_mul(
         sa.rows, sa.cols, sb.cols, dtype, &args[0], &args[1], expr.ty.clone(), expr.span);
     let new_expr = IrExpr { kind: new_kind, ty: expr.ty.clone(), span: expr.span, def_id: None };
@@ -241,7 +157,6 @@ fn try_unroll_small_matmul(expr: &mut IrExpr, shapes: &HashMap<VarId, Shape>) ->
 }
 
 fn rewrite_expr(expr: &mut IrExpr, shapes: &mut HashMap<VarId, Shape>) -> bool {
-    // Recurse first so nested matmuls are handled inner-most first.
     let mut changed = match &mut expr.kind {
         IrExprKind::Block { .. } => rewrite_expr_block(expr, shapes),
         IrExprKind::If { .. } => rewrite_expr_if(expr, shapes),
@@ -264,11 +179,6 @@ fn rewrite_expr(expr: &mut IrExpr, shapes: &mut HashMap<VarId, Shape>) -> bool {
             for (_, e) in fields { c |= rewrite_expr(e, shapes); }
             c
         }
-        // Explicit-preserve: every other node kind is left untouched by this
-        // shape-specialization pass. Listing them all (instead of `_ => {}`)
-        // makes the descent total-by-construction — a new IrExprKind variant
-        // becomes a compile error here, forcing a deliberate traversal choice
-        // rather than silently dropping the subtree.
         IrExprKind::LitInt { .. }
         | IrExprKind::LitFloat { .. }
         | IrExprKind::LitStr { .. }
@@ -318,7 +228,6 @@ fn rewrite_expr(expr: &mut IrExpr, shapes: &mut HashMap<VarId, Shape>) -> bool {
         | IrExprKind::Todo { .. } => false,
     };
 
-    // Now look at self: is it a small matmul we can unroll?
     changed |= try_unroll_small_matmul(expr, shapes);
 
     changed
@@ -329,7 +238,6 @@ fn rewrite_stmt(stmt: &mut IrStmt, shapes: &mut HashMap<VarId, Shape>) -> bool {
     match &mut stmt.kind {
         IrStmtKind::Bind { var, value, .. } => {
             if rewrite_expr(value, shapes) { changed = true; }
-            // After rewrite, re-infer the value's shape and store.
             if let Some(s) = infer_shape(value, shapes) {
                 shapes.insert(*var, s);
             } else {
@@ -338,19 +246,11 @@ fn rewrite_stmt(stmt: &mut IrStmt, shapes: &mut HashMap<VarId, Shape>) -> bool {
         }
         IrStmtKind::Assign { var, value } => {
             if rewrite_expr(value, shapes) { changed = true; }
-            // Assignment clobbers the binding — drop shape (the var
-            // might now hold a different matrix).
             shapes.remove(var);
         }
         IrStmtKind::Expr { expr } => {
             if rewrite_expr(expr, shapes) { changed = true; }
         }
-        // Explicit-preserve: the shape-specialization pass only descends into
-        // bind/assign/expr statements (the only ones that introduce or carry a
-        // matmul-bearing expression whose shape table we track). All other
-        // statement kinds are left untouched. Listing them (instead of `_ => {}`)
-        // makes the descent total-by-construction — a new IrStmtKind variant is
-        // a compile error here, not a silent subtree drop.
         IrStmtKind::BindDestructure { .. }
         | IrStmtKind::IndexAssign { .. }
         | IrStmtKind::MapInsert { .. }
@@ -367,23 +267,6 @@ fn rewrite_stmt(stmt: &mut IrStmt, shapes: &mut HashMap<VarId, Shape>) -> bool {
     changed
 }
 
-/// Build the `InlineRust` expression that replaces a small-shape
-/// `matrix.mul_<dtype>` call.
-///
-/// We route through `almide_rt_matrix_get` / `almide_rt_matrix_from_lists`
-/// because those signatures exist in both runtime backends — the Vec-based
-/// one that `almide test` links against, and the burn-backed enum
-/// runtime that `almide run`/`build` uses (injected by
-/// `src/cli::replace_matrix_runtime`). With `lto = true` +
-/// `codegen-units = 1` in the generated Cargo.toml, the two `get` and
-/// one `from_lists` calls per cell inline in release mode, so the emitted
-/// code still collapses to straight-line constant-index arithmetic under
-/// LLVM. Dispatch and allocation are gone before the loop body sees
-/// anything. `get` answers `Option` (C-282); every index here is inside the
-/// statically known shape, so the `unwrap_or(0.0)` never fires.
-///
-/// Shape arguments `(m, k, n)` mean `a` is `m × k`, `b` is `k × n`, and
-/// the result is `m × n`.
 fn make_unrolled_mul(
     m: i64,
     k: i64,
@@ -416,9 +299,6 @@ fn make_unrolled_mul(
         rows.push(format!("almide_list![{}]", cells.join(", ")));
     }
 
-    // #617: Matrix is the AlmideRcCow value type in generated code — the raw
-    // `from_lists` result wraps at this InlineRust boundary (the `&{a}`/`&{b}`
-    // reads deref-coerce through AlmideRcCow unchanged).
     let template = format!(
         "{{ let __almide_sa = &{{a}}; let __almide_sb = &{{b}}; AlmideRcCow::from(almide_rt_matrix_from_lists(&vec![{rows}])) }}",
         rows = rows.join(", "),

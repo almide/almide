@@ -1,26 +1,7 @@
-// unix — Unix-domain sockets and shared-memory files runtime for Almide.
-//
-// NOTE: No top-level `use` lines — the emitter flattens every runtime module
-// into one, so a `use` here could collide with net's or http's.
-
-// ══════════════════════════════════════════════════════════════════════════
-// Unix-domain sockets and shared-memory files
-// ══════════════════════════════════════════════════════════════════════════
-//
-// The `unix` module (R-unix-01; the local half of `net` until #3853): its
-// bodies live in the shared core, which
-// the embedded wasm host links too (interim ops 104..=116), so a call answers
-// the same bytes, descriptors-received and err text on native and on
-// `almide run --target wasm`. Descriptors are raw OS numbers; the table holds
-// every one the program was given and refuses any other. One table for the
-// whole process (#4199), with the lock never held across a call that waits,
-// as for tcp above; the OS closes what is left at exit.
 include!("../../../crates/almide-rt-core/src/net_unix_core.rs");
 
 static ALMIDE_UNIX: std::sync::Mutex<Option<AlmideUnixTables>> = std::sync::Mutex::new(None);
 
-// #4203: a handler that aborts closes the descriptors it came to hold — the
-// unix half of net's hook, registered once per process on first use.
 static ALMIDE_UNIX_HOOK: std::sync::Once = std::sync::Once::new();
 
 fn almide_unix_request_sync() {
@@ -51,11 +32,6 @@ fn almide_unix<R>(f: impl FnOnce(&mut AlmideUnixTables) -> R) -> R {
     f(g.get_or_insert_with(AlmideUnixTables::default))
 }
 
-/// Run `f` without holding the table lock, on a scratch table that holds a
-/// clone of each descriptor in `fds` under its own number (a descriptor the
-/// program does not hold is left out, so the core refuses it with its own
-/// text). Whatever `f` opened or received is moved into the shared table
-/// afterwards; the clones are closed.
 #[cfg(unix)]
 fn almide_unix_io<R>(fds: &[i64], f: impl FnOnce(&mut AlmideUnixTables) -> R) -> R {
     let mut scratch = AlmideUnixTables::default();

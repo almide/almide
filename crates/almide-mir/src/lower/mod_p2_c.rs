@@ -21,13 +21,6 @@ impl VariantLayout {
     }
 }
 
-/// Recursively replace a bare generic-parameter reference (`Ty::Named(p, [])` where `p` is a
-/// key of `subst`) with its concrete binding — the DECLARATION-time field type of a generic
-/// variant (`type Either[L,R] = Left(L) | Right(R)`) stores `L`/`R` verbatim as `Named("L",[])`/
-/// `Named("R",[])` (confirmed via debug trace, NOT `Ty::TypeVar`), so heap/flat classification
-/// over the RAW registry entry is blind to any concrete instantiation. Recurses into `Named`'s
-/// own args and `Applied`'s args (a generic parameter could itself appear nested, e.g.
-/// `List[L]`) so a partially-generic composite field also resolves correctly.
 pub(crate) fn substitute_display_type(ty: &Ty, subst: &HashMap<almide_lang::intern::Sym, Ty>) -> Ty {
     calls::subst_type_var(ty, subst)
 }
@@ -179,34 +172,22 @@ impl VariantLayouts {
         Some((ty.as_str(), layout, case))
     }
 
-    /// The CORE of [`Self::needs_recursive_drop`], factored out so an INSTANTIATED (generic-
-    /// substituted) case list can share the exact same classification as the raw registry entry
-    /// — the two must never disagree (a false "doesn't need recursion" verdict on a heap field
-    /// is a silent leak, not a wall).
     fn cases_need_recursive_drop(
         &self,
         cases: &[VariantCaseLayout],
         is_record: &dyn Fn(&str) -> bool,
     ) -> bool {
         use almide_lang::types::constructor::TypeConstructorId;
-        // Mirrors the generator's `variant_needs_recursive_drop`: a nested-variant field (the
-        // original rule) OR heap fields the generated drop can ALL free (String / List[scalar] /
-        // List[variant] / List[String] (per-element via `__drop_list_str`) / a RECORD — via
-        // `$__drop_<R>` or a scalar-only record's flat rc_dec). The `is_record` predicate is
-        // supplied by the caller (LowerCtx checks its record registry).
         let supported_heap = |t: &Ty| -> bool {
             self.field_is_variant(t)
                 || matches!(t, Ty::Named(n, _) if is_record(n.as_str()))
                 || matches!(t, Ty::String)
-                // A CLOSURE field — freed via `__drop_closure` (mirrors the generator).
                 || matches!(t, Ty::Fn { .. })
                 || matches!(t, Ty::Applied(TypeConstructorId::List, a)
                     if a.len() == 1
                         && (!is_heap_ty(&a[0])
                             || matches!(a[0], Ty::String)
                             || self.field_is_variant(&a[0])
-                            // List[(scalar, …)] — flat tuple elements, freed by the
-                            // generator's `__drop_list_str` sweep (mirror of mod_b.rs).
                             || matches!(&a[0], Ty::Tuple(tys) if tys.iter().all(|t| !is_heap_ty(t)))))
                 || matches!(t, Ty::Applied(TypeConstructorId::Option, a)
                     if a.len() == 1
@@ -246,14 +227,6 @@ impl VariantLayouts {
         self.cases_need_recursive_drop(&layout.cases, is_record)
     }
 
-    /// Substitute a generic variant's DECLARED field types (`Left(L) | Right(R)` → `L`/`R` as
-    /// bare `Ty::Named(sym,[])` placeholders, confirmed via debug trace — never `Ty::TypeVar`)
-    /// with the CONCRETE type args at one instantiation site (`Either[Int,String]`'s `[Int,
-    /// String]`, zipped positionally against `layout.generics`). A NON-generic variant (`layout.
-    /// generics.is_empty()`) returns its cases UNCHANGED (zero-cost passthrough, no behavior
-    /// change for the entire existing non-generic corpus). `None` on an arity mismatch (the
-    /// checker guarantees this never happens for a well-typed program, but a mismatched
-    /// registry/call-site pairing declines rather than substituting garbage).
     fn instantiated_cases(&self, type_name: &str, args: &[Ty]) -> Option<Vec<VariantCaseLayout>> {
         let layout = self.by_type.get(type_name)?;
         if layout.generics.is_empty() {
@@ -298,12 +271,6 @@ impl VariantLayouts {
         }
     }
 
-    /// Extract `(bare type name, concrete type args)` from a variant-type reference — the
-    /// SHARED match arms `is_flat_variant_ty`/`is_rich_variant_ty`/`field_variant_name` each
-    /// duplicated (discarding the args); factored out so the instantiation-aware paths can see
-    /// both halves. `Ty::Named(n, args)` carries a GENERIC variant's concrete instantiation args
-    /// at a USE site (`Either[Int,String]` → `Named("Either", [Int, String])`, confirmed via
-    /// debug trace) — `args` is empty for a non-generic reference or an unresolved bare mention.
     fn variant_name_and_args(ty: &Ty) -> Option<(&str, &[Ty])> {
         use almide_lang::types::constructor::TypeConstructorId;
         match ty {
@@ -351,31 +318,12 @@ impl VariantLayouts {
         if !self.by_type.contains_key(n) {
             return None;
         }
-        // A NON-generic variant element admits the SAME record-field widening the drop
-        // GENERATOR uses (`variant_needs_recursive_drop` counts record fields via
-        // `all_record_names`) — admission ⊆ generation stays intact because both sides now
-        // ask the same question: `$__drop_<V>`/`$__drop_list_<V>` free a record field via
-        // `$__drop_<R>` / a scalar-only record's flat rc_dec (the drop generator's field
-        // loop), so a record-field variant list (`List[Shape]`, `Label { at: Point }`) is
-        // freed exactly. The GENERIC arm below keeps the `|_| false` narrowing (shadow-type
-        // generation covers no record fields).
         if args.is_empty() {
             return self
                 .needs_recursive_drop(n, is_record)
                 .then(|| n.to_string());
         }
         let inst_name = generic_variant_instantiation_name(n, args)?;
-        // ADMISSION must never outrun GENERATION: the shadow `type <inst_name> = ...` +
-        // `$__drop_<inst_name>` source text (`generate_generic_variant_instantiation_sources`,
-        // drop_sources.rs) can only render a field whose SUBSTITUTED type is one of the scalars
-        // `generic_variant_instantiation_name` itself already supports, or another ALREADY-
-        // DECLARED (non-generic) user variant referenced by its real bare name. A field type
-        // outside that set (e.g. a generic field like `Left(List[L])` — Either's OWN fields
-        // happen to be bare type params, so this never fires for it, but a future generic
-        // variant might declare a composite field) declines the WHOLE instantiation here, so a
-        // "yes" from this method is ALWAYS backed by real generated source — never a dangling
-        // `$__drop_list_<inst_name>` call (the exact class of bug this campaign nearly shipped
-        // once already, this session, on a different wall).
         let cases = self.instantiated_cases(n, args)?;
         if !cases.iter().all(|c| {
             c.fields.iter().all(|(_, fty)| {
@@ -424,11 +372,6 @@ pub fn is_value_ty(ty: &Ty) -> bool {
     }
 }
 
-/// Does `ty` CONTAIN a function type anywhere (a `Ty::Fn`, or a List/Option/etc. OF functions —
-/// `List[(Int) -> Int]`)? A self-host list combinator over such an argument (`list.map(fns, …)`
-/// where `fns: List[(Int)->Int]`) cannot faithfully fill its result (the v1 model has no
-/// representation for a list of closures), so the result is empty/garbage and must NOT be treated
-/// as a real `materialized_lists` block (a direct `xs[i]` over it would trap on cap 0).
 pub(crate) fn ty_contains_fn(ty: &Ty) -> bool {
     match ty {
         Ty::Fn { .. } => true,
@@ -438,33 +381,14 @@ pub(crate) fn ty_contains_fn(ty: &Ty) -> bool {
     }
 }
 
-/// Is `ty` a `List[T]` whose element `T` is a SCALAR (non-heap) type (`List[Int/Float/Bool]`)?
-/// Such a list's slots are plain i64 values — a direct `xs[i]` reads one with `Load { width: 8 }`,
-/// and `__list_concat` byte-copies them with no ownership. The complement of `is_heap_elem_list_ty`
-/// for the List constructor.
 pub(crate) fn is_scalar_elem_list_ty(ty: &Ty) -> bool {
     use almide_lang::types::constructor::TypeConstructorId;
     matches!(ty,
         Ty::Applied(TypeConstructorId::List, a) if a.len() == 1 && !is_heap_ty(&a[0]))
 }
 
-/// Is `ty` a `List[T]` / `Option[T]` whose element `T` is itself a HEAP type (e.g. `List[String]`,
-/// `Option[String]`)? Such a container OWNS its element(s) — it needs the recursive
-/// [`Op::DropListStr`], not a flat drop. An `Option[String]` is physically a 0-or-1-element
-/// `List[String]` (Machinery 2), so the SAME recursive free applies (len 0 frees nothing, len 1
-/// frees the one element + the block).
-/// A `List[List[String]]` — its element slots hold owned `List[String]` blocks (the csv `rows`
-/// shape). Its scope-end drop must be [`Op::DropListListStr`] (the nested cell + row free); a flat
-/// `DropListStr` (what `is_heap_elem_list_ty` would route it to, since List[List[String]] is also a
-/// `List[heap]`) would only `rc_dec` each row HANDLE, leaking the cell Strings. So EVERY tracking
-/// site checks this FIRST.
 pub(crate) fn is_list_list_str_ty(ty: &Ty) -> bool {
     use almide_lang::types::constructor::TypeConstructorId;
-    // A `List[Matrix]` (matrix.split_cols_even's result) is the SAME two-level shape: a
-    // v1 Matrix IS a List[List[Float]] block whose slots hold owned row handles, so
-    // `DropListListStr`'s per-element inner sweep (rc_dec each row + the matrix block,
-    // then the outer block) is its exact recursive free — each row is a FLAT f64 block,
-    // like a String. The flat `DropListStr` would leak every row.
     if matches!(ty,
         Ty::Applied(TypeConstructorId::List, a) if a.len() == 1
             && matches!(&a[0], Ty::Matrix | Ty::Applied(TypeConstructorId::Matrix, _)))
@@ -476,11 +400,6 @@ pub(crate) fn is_list_list_str_ty(ty: &Ty) -> bool {
             Ty::Applied(TypeConstructorId::List, b) if b.len() == 1 && matches!(b[0], Ty::String)))
 }
 
-/// An `Option[List[String]]` — the heap-accumulator fold's value (is_balanced's paren
-/// stack). PHYSICALLY a 0/1-element `List[List[String]]`, so `DropListListStr`'s nested
-/// sweep (per outer slot: rc_dec each inner cell String + the inner block, then the outer
-/// block) is its exact recursive free — the flat `DropListStr` (`heap_elem_lists`) would
-/// rc_dec only the inner-list HANDLE, leaking every stack String (a fold loop OOMs).
 pub(crate) fn is_opt_list_str_ty(ty: &Ty) -> bool {
     use almide_lang::types::constructor::TypeConstructorId;
     matches!(ty,
@@ -488,17 +407,8 @@ pub(crate) fn is_opt_list_str_ty(ty: &Ty) -> bool {
             Ty::Applied(TypeConstructorId::List, b) if b.len() == 1 && matches!(b[0], Ty::String)))
 }
 
-/// A `List[(String, String)]` — the `map.to_list` / render_attrs shape. Each element is an owned
-/// (String, String) TUPLE; its scope-end drop must be [`Op::DropListStrStr`] (per tuple: rc_dec BOTH
-/// String slots, then the tuple, then the list). The flat `DropListStr` (`heap_elem_lists`) would
-/// rc_dec only the tuple HANDLE — freeing the tuple block but LEAKING its two Strings (a render loop
-/// OOMs). Checked BEFORE `is_heap_elem_list_ty` (which also matches this List type).
 pub(crate) fn is_list_str_str_ty(ty: &Ty) -> bool {
     use almide_lang::types::constructor::TypeConstructorId;
-    // BOTH pair sides must be single FLAT blocks — a String, a List[scalar] row
-    // (list.zip_rc over matrix rows), or an all-scalar TUPLE (map.to_list over the
-    // hval-tuple flavor, C-039) — so DropListStrStr's two per-slot rc_decs are each
-    // a FULL free. A rich payload (List[heap], record, Value) stays out (would leak).
     let flat = |t: &Ty| {
         matches!(t, Ty::String)
             || matches!(t, Ty::Applied(TypeConstructorId::List, b)
@@ -539,12 +449,6 @@ pub fn is_map_fn_ty(ty: &Ty) -> bool {
 
 pub fn is_map_hval_ty(ty: &Ty) -> bool {
     use almide_lang::types::constructor::TypeConstructorId;
-    // A FLAT heap value: a List[scalar] row OR an all-scalar tuple (`map.map(mi,
-    // (v) => (v, v*v))` — C-039), OR a Flat-class ctor block (`Option[<scalar>]`
-    // — #1527's map-literal family; `lenlist_elem_class` owns the Flat/LenLoop
-    // split, so `Option[String]`/`Result` values stay excluded). Either way
-    // `$__drop_map_hval`'s rc_dec of all 2n slots is the exact free (every
-    // admitted value class is a single flat block).
     matches!(ty,
         Ty::Applied(TypeConstructorId::Map, a)
             if a.len() == 2 && matches!(a[0], Ty::String)
@@ -585,14 +489,9 @@ pub fn is_map_msb_ty(ty: &Ty) -> bool {
                 && matches!(b[1], Ty::Bool | Ty::Int | Ty::Float))
             || matches!(&a[1], Ty::Applied(TypeConstructorId::Option, o)
                 if o.len() == 1 && matches!(o[0], Ty::String))
-            // Result[T, String] with T scalar or String: len-as-tag (Ok = len 0) /
-            // cap-as-tag (len 1) blocks — the len-counted low-32 slots are the owned
-            // Strings, and the high-32 tag is inert under the $rc_dec i32 wrap.
             || matches!(&a[1], Ty::Applied(TypeConstructorId::Result, e)
                 if e.len() == 2 && matches!(e[1], Ty::String)
                     && (!is_heap_ty(&e[0]) || matches!(e[0], Ty::String)))
-            // An all-String tuple value (Wave 4 N2): DynList { len = slot count },
-            // every slot a String handle — len-counted verbatim.
             || matches!(&a[1], Ty::Tuple(ts)
                 if !ts.is_empty() && ts.iter().all(|t| matches!(t, Ty::String)))))
 }
@@ -618,12 +517,6 @@ pub(crate) fn is_list_int_str_ty(ty: &Ty) -> bool {
             Ty::Tuple(tys) if tys.len() == 2 && matches!(tys[0], Ty::Int) && matches!(tys[1], Ty::String)))
 }
 
-/// `Result[Unit, _]` — the static type of an `effect fn … -> Unit` CALL (the auto-`?`
-/// effect Result carrying no value). The v1 MIR pipeline lowers such an effect fn to a
-/// VOID wasm function (no `func.ret`), so a call to it is an EFFECT statement, never a
-/// scalar/heap value. Used to route a `Result[Unit, _]`-typed tail/value call to the
-/// effect-call path instead of the scalar-call path (which would expect an i32 result
-/// the void callee never produces — an invalid-wasm type mismatch).
 pub(crate) fn is_unit_result_ty(ty: &Ty) -> bool {
     use almide_lang::types::constructor::TypeConstructorId;
     matches!(ty, Ty::Applied(TypeConstructorId::Result, a)
@@ -710,27 +603,15 @@ pub fn is_list_value_int_result_ty(ty: &Ty) -> bool {
 pub(crate) fn is_heap_elem_list_ty(ty: &Ty) -> bool {
     use almide_lang::types::constructor::TypeConstructorId;
     match ty {
-        // A `Matrix` VALUE (the v1 value model): a List[List[Float]] block whose slots
-        // hold owned row handles — each row a FLAT f64 block, so the per-slot-rc_dec
-        // `DropListStr` is its exact recursive free (a Matrix drops like a List[String]).
         Ty::Matrix | Ty::Applied(TypeConstructorId::Matrix, _) => true,
-        // `List[heap]` / `Option[heap]` / `Set[heap]` — heap element slots (DynListStr nested
-        // ownership). A `Set[heap]` is physically a `List[heap]` of unique elements, so the SAME
-        // recursive free applies (each owned element + the block).
         Ty::Applied(TypeConstructorId::List | TypeConstructorId::Option | TypeConstructorId::Set, args)
             if args.len() == 1 && is_heap_ty(&args[0]) =>
         {
             true
         }
-        // `Result[_, heap-Err]` is physically the SAME DynListStr (the Ok/Err materialization reuses
-        // it): `Err` owns the heap Err payload in slot 0 (len 1 → DropListStr frees it), `Ok` is
-        // len 0 (frees nothing). So a Result value is dropped recursively, exactly like Option[heap].
         Ty::Applied(TypeConstructorId::Result, args) if args.len() == 2 && is_heap_ty(&args[1]) => {
             true
         }
-        // `Map[heap, heap]` (e.g. `Map[String, String]`) — a DynListStr of INTERLEAVED key+value
-        // String handles [k0,v0,k1,v1,...]; EVERY slot is a heap handle, so the uniform recursive
-        // DropListStr frees all keys and values. (`len` = the slot count; map.len reads len/2.)
         Ty::Applied(TypeConstructorId::Map, args)
             if args.len() == 2 && is_heap_ty(&args[0]) && is_heap_ty(&args[1]) =>
         {

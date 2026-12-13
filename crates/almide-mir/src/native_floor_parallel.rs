@@ -1,7 +1,3 @@
-// Parallel runtime dependencies are closed under the actual fan header.
-// Keep this separate from the ordinary floor: a renderer taking these items
-// must also emit fan_glue and its trap/output routing before every item.
-// This does not select a parallel source call or admit a source ABI.
 pub(crate) fn parallel_runtime_body(symbol: &str) -> Result<(Vec<String>, String, Vec<&'static str>), String> {
     if !almide_codegen::generated::runtime_fn_modes::crosses_threads(symbol) {
         return Err(format!("`{symbol}` is not a thread-crossing runtime call"));
@@ -9,7 +5,6 @@ pub(crate) fn parallel_runtime_body(symbol: &str) -> Result<(Vec<String>, String
     runtime_body_with_fan(symbol)
 }
 
-/// The generated Send-free twin preserves the declared host operation.
 pub(crate) fn send_free_runtime_body(symbol: &str) -> Option<(Vec<String>, String, Vec<&'static str>)> {
     let twin = almide_codegen::generated::runtime_fn_modes::send_free_twin(symbol)?;
     runtime_body_with_fan(twin).ok()
@@ -34,7 +29,6 @@ mod parallel_runtime_tests {
     #[test]
     fn parallel_mapper_dependencies_compile_and_run_both_schedules() {
         assert!(parallel_runtime_body("almide_rt_string_len").is_err());
-        // The normal floor must not assume output/thread hooks are ambient.
         assert!(runtime_body("almide_rt_fan_map_par").is_none());
         let (params, ret, items) = parallel_runtime_body("almide_rt_fan_map_par").expect("the runtime source defines almide_rt_fan_map_par");
         assert_eq!(params, ["AlmideList<A>", "F"]);

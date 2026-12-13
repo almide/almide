@@ -1,25 +1,3 @@
-//! A `guard` in a callback leaves the CALLBACK, not the fn around it.
-//!
-//! The HOF arms inline a literal lambda's body in the enclosing frame
-//! (`hof_lambda`), where a `Guard` statement lowers to that frame's `return`:
-//! `list.map(xs, (x) => { guard x > 1 else 0; x })` ended the enclosing fn with
-//! `0` — a wrong answer with exit 0 where the types agreed, a wall where they
-//! did not. So no callback reaches an arm with a guard that leaves it:
-//!
-//! 1. A guard on the body's value spine is the `if` it stands for, which an
-//!    inlined body runs as is:
-//!
-//!      { a; guard c else E; b }   =>   { a; if c then { b } else E }
-//!
-//! 2. A guard anywhere else (under a loop, in a statement's branch, in an
-//!    operand), or one whose else is not a plain value of the body's type,
-//!    keeps its frame. The lambda is bound and the arm inlines a call of it
-//!    (`eta.rs`):
-//!
-//!      list.map(xs, L)   =>   { let f = L; list.map(xs, (a) => f(a)) }
-//!
-//! A guard whose else is a `break` / `continue` leaves a loop, not the lambda.
-
 use almide_base::intern::sym;
 use almide_ir::meter_plan::INLINED_CALLBACK_MODULES as HOF_MODULES;
 use almide_ir::visit::{walk_expr, walk_stmt, IrVisitor};
@@ -27,7 +5,6 @@ use almide_ir::visit_mut::{walk_expr_mut, IrMutVisitor};
 use almide_ir::{CallTarget, IrExpr, IrExprKind, IrProgram, IrStmt, IrStmtKind, Mutability, VarTable};
 use almide_types::types::Ty;
 
-/// The rewritten program, or `None` when no callback holds such a guard.
 pub(crate) fn keep_guards_in_their_lambda(ir: &IrProgram) -> Option<IrProgram> {
     let mut out = ir.clone();
     let mut changed = false;
@@ -79,14 +56,10 @@ impl IrMutVisitor for Callbacks<'_> {
     }
 }
 
-/// The fallible twin of a HOF is an ordinary self-hosted fn (stdlib/list.almd's
-/// `__fallible_fold`): its callback is a closure with a frame, where a guard
-/// already returns right. Only `fs`'s twins are arms.
 fn takes_a_closure(module: &str, func: &str) -> bool {
     module != "fs" && almide_ir::mono_base_or_self(func).starts_with("__fallible_")
 }
 
-/// Does `e` end in a `break` / `continue`?
 fn ends_in_loop_ctl(e: &IrExpr) -> bool {
     match &e.kind {
         IrExprKind::Break | IrExprKind::Continue => true,
@@ -98,7 +71,6 @@ fn ends_in_loop_ctl(e: &IrExpr) -> bool {
     }
 }
 
-/// Does a guard of this lambda's own body (not of a lambda inside it) leave it?
 fn leaves_lambda(body: &IrExpr) -> bool {
     struct Scan(bool);
     impl IrVisitor for Scan {
@@ -121,8 +93,6 @@ fn leaves_lambda(body: &IrExpr) -> bool {
     s.0
 }
 
-/// Rewrite every guard on `e`'s value spine whose else is a plain value of
-/// `e`'s type.
 fn guards_to_ifs(e: &mut IrExpr) {
     let (ty, span) = (e.ty.clone(), e.span);
     match &mut e.kind {

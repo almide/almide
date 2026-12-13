@@ -1,34 +1,12 @@
-//! Differential fuzzing of the wasm leg — the first verification net that
-//! is INDEPENDENT of the hand-picked 590-fixture corpus (flight-grade gap
-//! A-1, ratified 2026-08-19).
-//!
-//! A seeded, type-directed generator produces Almide SOURCE (so the whole
-//! pipeline is exercised: parse → check → lower → emit), aimed at the
-//! currently-supported slice surface. For every program:
-//!   - checker rejection → counted (generator noise, not a finding);
-//!   - emit refusal → counted (the honest-refusal path, not a finding);
-//!   - emit success + interpreter exit != 0 → the abort-parity-pending
-//!     class, same policy as the burn-up gate: not compared;
-//!   - emit success + interpreter exit == 0 → the wasm run MUST succeed
-//!     and match the interpreter's stdout byte-for-byte. Anything else is
-//!     a FINDING and fails the test with the reproducing seed.
-//!
-//! The seed range is FIXED (0..N) so CI is deterministic — a green run is
-//! a ratchet, not a dice roll. Exploration beyond the range:
-//! `ALMIDE_FUZZ_ITERS=5000 ALMIDE_FUZZ_BASE=123456 cargo test ...`.
-
 mod harness;
 #[path = "gen/host_oracle.rs"]
 mod host_oracle;
 use harness::run_wasm;
 
-// ── deterministic RNG (no deps, reproducible everywhere) ────────────────
-
 struct Rng(u64);
 
 impl Rng {
     fn new(seed: u64) -> Rng {
-        // splitmix-style scramble so small seeds diverge immediately.
         Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15).wrapping_add(0x1234_5678_9ABC_DEF1))
     }
 
@@ -41,7 +19,6 @@ impl Rng {
         x
     }
 
-    /// Uniform in 0..n (n > 0).
     fn below(&mut self, n: usize) -> usize {
         (self.next() % n as u64) as usize
     }
@@ -51,8 +28,6 @@ impl Rng {
     }
 }
 
-// ── typed program generator ─────────────────────────────────────────────
-
 #[derive(Clone, Copy, PartialEq)]
 enum Ty {
     Int,
@@ -60,20 +35,11 @@ enum Ty {
     Str,
     OptInt,
     ListInt,
-    /// The fixed preamble record `Pt { px: Int, py: Int }`.
     Rec,
-    /// An ANONYMOUS record `{ ax: Int, ay: String }` — field order in the
-    /// literal is shuffled half the time (mutant 015's survival exposed
-    /// that nothing exercised by-name field placement).
     AnonRec,
-    /// The fixed preamble variant `Tr = | Lf(Int) | Nd(Int, Int) | Mt`.
     Vart,
-    /// `Map[Int, String]` — exercises entry layout with mixed slot widths.
     MapIS,
-    /// `Float` — arithmetic fuzzed freely; printing routes through the
-    /// linked self-host Dragon4, the same formatter the oracle uses.
     Float,
-    /// `Set[Int]`.
     SetInt,
 }
 
@@ -109,15 +75,11 @@ struct Gen {
     next_id: usize,
     out: String,
     indent: usize,
-    /// The fuel/fs arms need `effect fn main` (and fs its import) —
-    /// the header is chosen AFTER generation.
     needs_effect: bool,
     needs_fs: bool,
     needs_fuel_helper: bool,
 }
 
-// NB: i64::MIN itself cannot be written as one literal (it is -(MAX+1));
-// the corpus's i64_min_literal fixture covers that edge instead.
 const INT_POOL: &[i64] = &[0, 1, 2, 3, 7, 10, -1, -5, 42, 999, i64::MAX, i64::MIN + 1, 1 << 40];
 const STR_POOL: &[&str] = &["", "a", "hello", "第二行", "🦀", "x y z", "-"];
 const FLOAT_POOL: &[&str] = &[
@@ -151,7 +113,6 @@ impl Gen {
         Some(hits[i].name.clone())
     }
 
-    /// An expression of type `ty`. `depth` bounds recursion.
     fn expr(&mut self, ty: Ty, depth: usize) -> String {
         if depth == 0 {
             return self.leaf(ty);
@@ -178,10 +139,6 @@ impl Gen {
                     let op = ["+", "-", "*"][self.rng.below(3)];
                     format!("({} {} {})", self.expr(Ty::Int, depth - 1), op, self.expr(Ty::Int, depth - 1))
                 }
-                // Division/modulo: usually a nonzero literal divisor (the
-                // compared class), sometimes a COMPUTED `(e % 3)` divisor
-                // that CAN be zero — the guarded-abort leg (exit 1 +
-                // stdout-before-abort, C-002) gets fuzz coverage too.
                 3 => {
                     let op = ["/", "%"][self.rng.below(2)];
                     let divisor = if self.rng.below(4) == 0 {
@@ -283,7 +240,6 @@ impl Gen {
                     self.expr(Ty::Int, depth - 1),
                     self.expr(Ty::Int, depth - 1)
                 ),
-                // Functional update — the SpreadRecord path.
                 _ => match self.var_of(Ty::Rec) {
                     Some(v) => format!("{{ ...{v}, px: {} }}", self.expr(Ty::Int, depth - 1)),
                     None => format!(
@@ -432,9 +388,6 @@ impl Gen {
         let value = self.expr(ty, depth);
         self.line(&format!("{kw} {name}: {} = {value}", ty.name()));
         if ty == Ty::AnonRec {
-            // Read BOTH members immediately: any by-name-placement error
-            // (mutant 015's class) is observable in every program that
-            // binds an anonymous record, whatever the literal's order.
             self.line(&format!("println(\"${{{name}.ax}}|${{{name}.ay}}\")"));
         }
         self.vars.push(Var { name, ty, mutable });
@@ -452,8 +405,6 @@ impl Gen {
     }
 
     fn stmt_println(&mut self, depth: usize) {
-        // Interpolation with 1-3 parts over Int/Bool/Str exprs, or a plain
-        // string expression.
         if self.rng.chance(60) {
             let n = 1 + self.rng.below(3);
             let mut parts = String::new();
@@ -502,8 +453,6 @@ impl Gen {
     }
 
     fn stmt_match_opt(&mut self, depth: usize) {
-        // A bare `none` subject has no type context — use a typed var
-        // (binding one when none is in scope) or a `some(...)`.
         let subj = match self.var_of(Ty::OptInt) {
             Some(v) => v,
             None if self.rng.chance(50) => {
@@ -530,7 +479,6 @@ impl Gen {
         self.line(&format!("match {subj} {{"));
         self.indent += 1;
         if self.rng.chance(30) {
-            // A literal ctor arm before the binding arm.
             self.line("Lf(0) => println(\"z\"),");
         }
         self.line(&format!("Lf({a}) => println(\"L ${{{a}}}\"),"));
@@ -549,7 +497,6 @@ impl Gen {
         for _ in 0..n {
             self.stmt(2);
         }
-        // Always end with an observation so no program is a silent no-op.
         self.stmt_println(2);
         let body = std::mem::take(&mut self.out);
         let mut p = String::new();
@@ -572,8 +519,6 @@ impl Gen {
     }
 }
 
-/// The host-oracle mode flag (arm selection must be deterministic per
-/// (seed, mode), so the env is read, not the clock).
 fn host_oracle_mode() -> bool {
     std::env::var("ALMIDE_FUZZ_HOST_ORACLE").is_ok()
 }
@@ -584,19 +529,12 @@ pub fn gen_program_for_probe(seed: u64) -> String {
     Gen::new(seed).program()
 }
 
-// ── finding auto-reduction (V-4, rustlantis' --reduce shape) ────────────
-
-/// Does `src` still show a wasm-leg defect? Returns a short description.
-/// Any pipeline refusal (checker, emitter) means "no" — reduction may only
-/// keep changes that PRESERVE the divergence.
 fn still_diverges(src: &str) -> Option<String> {
     let ir = almide_spine::s5::lower_to_ir("reduce.almd", src).ok()?;
     let bytes = almide_wasm::emit_program(&ir).ok()?;
     let interp = almide_spine::s5::run_file("reduce.almd", src).ok()?;
-    // A stack exhaustion at the interp's own threshold (C-196, exit 1) is an
-    // abstention here exactly as the old depth-as-fuel -3 was.
     if interp.exit < 0 || interp.stack_exhausted {
-        return None; // oracle abstained — nothing to preserve
+        return None;
     }
     match run_wasm(&bytes) {
         Err(e) => Some(format!("wasm leg failed: {e}")),
@@ -608,18 +546,14 @@ fn still_diverges(src: &str) -> Option<String> {
     }
 }
 
-/// Shrink a diverging program: repeatedly drop line windows (8,4,2,1) while
-/// the divergence survives. Brace-unbalanced or use-before-def removals are
-/// rejected by the pipeline itself, so soundness is free.
 fn reduce(src: &str) -> String {
     let mut cur: Vec<String> = src.lines().map(str::to_string).collect();
     let mut changed = true;
     while changed {
         changed = false;
         for window in [8usize, 4, 2, 1] {
-            let mut i = 1; // keep the `fn main` header line
+            let mut i = 1;
             while i + window < cur.len() {
-                // keep the closing brace line intact
                 let mut cand = cur.clone();
                 cand.drain(i..i + window);
                 let cand_src = cand.join("\n");
@@ -635,20 +569,10 @@ fn reduce(src: &str) -> String {
     cur.join("\n")
 }
 
-// ── the differential driver ─────────────────────────────────────────────
-
 struct Tally {
     checker_rejected: usize,
     emit_refused: usize,
-    /// Interp exit != 0: compared like any run (stdout-before-abort +
-    /// exit code) — counted apart so generator drift toward aborts stays
-    /// visible in the report.
     abort_class: usize,
-    /// The ORACLE abstained (interp exit -2 Unsupported / -3 fuel / its own
-    /// C-196 stack exhaustion): the
-    /// wasm leg ran but had nothing to compare against. Kept as its own
-    /// VISIBLE class — a growing number here is a growing blind spot
-    /// (the interp's #1226 heap-bridge burn-down shrinks it).
     oracle_abstained: usize,
     host_compared: usize,
     compared: usize,
@@ -666,7 +590,6 @@ fn run_seed(seed: u64, tally: &mut Tally) -> Result<(), String> {
     };
     let bytes = match almide_wasm::emit_program(&ir) {
         Ok(b) => b,
-        // E083 is a compiler defect, not a refusal: a finding, loudly.
         Err(almide_wasm::EmitError::OwnershipLowering(d)) => panic!("{d}"),
         Err(almide_wasm::EmitError::Unsupported(_)) => {
             tally.emit_refused += 1;
@@ -675,35 +598,14 @@ fn run_seed(seed: u64, tally: &mut Tally) -> Result<(), String> {
     };
     let interp = almide_spine::s5::run_file(&path, &src)
         .map_err(|e| format!("seed {seed}: interpreter harness error: {e}\n--- src ---\n{src}"))?;
-    // `stack_exhausted`: the interp's call stack ran out at ITS declared
-    // C-196 threshold (exit 1, `Error: stack overflow`). The wasm leg's
-    // threshold is its own, so that exit is no vote on this program — it
-    // abstains exactly as the old depth-as-fuel -3 did.
     if interp.exit == -2 || interp.exit == -3 || interp.stack_exhausted {
-        // The THIRD oracle: where the reference interpreter abstains
-        // (host fs, over-cap materializations, matrix), the RELEASED
-        // native binary referees — set ALMIDE_FUZZ_HOST_ORACLE to its
-        // path (CI downloads the pinned release; locally the installed
-        // almide). Without it the program stays an honest abstention.
         if let Ok(oracle) = std::env::var("ALMIDE_FUZZ_HOST_ORACLE") {
-            // JURISDICTION: the pinned oracle referees only constructs
-            // it is demonstrably sound on. Outside it: fuel regions
-            // (pre-C-320 — stale ok(0), its #1572) and anon records
-            // (its wasm leg misplaces by-name shuffled fields — the
-            // class our mutant 015 pins). Both stay interp-refereed in
-            // the normal mode; the host leg's unique value is the fs
-            // boundary, which neither marker touches.
             if src.contains("fan.bounded") || src.contains("ax:") {
                 tally.oracle_abstained += 1;
                 return Ok(());
             }
             let (native_stdout, native_stderr, native_exit) =
                 host_oracle::native_run(&oracle, seed, &src)?;
-            // A native REFUSAL (wall / compiler diagnostic: nonzero exit,
-            // EMPTY stdout, non-"Error:" stderr) is the oracle declining
-            // to referee — the a877 native walls fan.bounded outside its
-            // v1 subset — never a divergence. A genuine runtime abort
-            // announces itself as "Error: ..." and stays compared.
             if native_exit != 0
                 && native_stdout.is_empty()
                 && !native_stderr.contains("Error: ")
@@ -732,10 +634,6 @@ fn run_seed(seed: u64, tally: &mut Tally) -> Result<(), String> {
             "seed {seed}: wasm leg failed to run: {e}\n--- src ---\n{src}\n--- reduced (V-4) ---\n{reduced}"
         )
     })?;
-    // Abort rows compare too (stdout-before-abort + exit code): abort
-    // parity is a CLAIMED surface now, not a skipped class. stderr stays
-    // out of the comparison until the guarded-abort message contract
-    // (native runtime error text) is emitted on the wasm leg.
     if run.stdout != interp.stdout || run.exit != interp.exit {
         let reduced = reduce(&src);
         return Err(format!(
@@ -756,7 +654,6 @@ fn differential_fuzz_fixed_seed_range() {
     let explicit: Option<u64> = std::env::var("ALMIDE_FUZZ_ITERS").ok().and_then(|v| v.parse().ok());
     let base: u64 =
         std::env::var("ALMIDE_FUZZ_BASE").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
-    // CI slice (ALMIDE_CI_SLICE=k): seeds offset, offset+k, … of 0..200 (25 at k=8, rotated per commit); full run = all.
     let seeds: Vec<u64> = match (explicit, almide_corpus::ci_slice()) {
         (None, Some(s)) => (0..200u64).filter(|i| i % s.k == s.offset).map(|i| base + i).collect(),
         (n, _) => (base..base + n.unwrap_or(200)).collect(),
@@ -786,8 +683,6 @@ fn differential_fuzz_fixed_seed_range() {
         findings.len(),
         findings.join("\n\n")
     );
-    // The net must actually bite: if generator drift ever collapses the
-    // compared count, this gate goes red instead of silently passing.
     let min_compared = iters / 4;
     assert!(
         tally.compared as u64 >= min_compared,

@@ -1,6 +1,3 @@
-//! Native test entry identities, kept separate from their libtest names.
-//! The checked bodies still pass through the ordinary native MIR pipeline.
-
 use almide_ir::{IrFunction, IrProgram};
 use almide_lang::intern::sym;
 use std::cell::{Cell, RefCell};
@@ -18,9 +15,6 @@ pub(crate) fn is_entry(name: &str) -> bool {
 
 pub(crate) fn active() -> bool { ACTIVE.with(Cell::get) }
 
-/// A body lifted from an `assert_aborts` closure (`almide_ir::abort_site_fn_name`,
-/// under any module prefix). It runs only in the abort-site child, below the
-/// dispatcher entry, where an err ends the process with the `Error:` line.
 pub(crate) fn is_abort_site(name: &str) -> bool {
     let first = almide_ir::abort_site_fn_name(0);
     let stem = first.trim_end_matches('0');
@@ -57,9 +51,6 @@ pub(crate) struct Plan {
 }
 
 impl Plan {
-    /// Rename test bodies before linking, so punctuation in display names is
-    /// never mistaken for a callable MIR symbol. Preserve the established
-    /// libtest names independently, including non-ASCII name hashes.
     pub(crate) fn prepare(ir: &mut IrProgram) -> Self {
         let mut plan = Self { entries: Vec::new() };
         let mut ordinal = 0;
@@ -149,9 +140,6 @@ impl Plan {
     }
 }
 
-/// The switch the EMITTED harness reads in the test binary (the parent of an
-/// `assert_aborts` child sets it); the compiler itself never reads it, so the
-/// name is spliced into the emitted text and not spelled as a read here.
 const ABORT_PROBE: &str = "ALMIDE_TEST_ABORT_PROBE";
 
 const OUTCOME: &str = r#"

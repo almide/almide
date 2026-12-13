@@ -7,7 +7,6 @@ use super::utils::{MonoKey, BoundedParam, mangle_suffix};
 use super::discovery::{collect_mono_bindings, extract_typevar_binding};
 use super::specialization::substitute_ty;
 
-/// Rewrite call sites to point to specialized functions.
 pub(super) fn rewrite_calls(
     program: &mut IrProgram,
     bound_fns: &HashMap<String, Vec<BoundedParam>>,
@@ -41,8 +40,6 @@ pub(super) fn rewrite_calls(
     }
 }
 
-// ── Visitor implementation ────────────────────────────────────────
-
 struct RewriteVisitor<'a> {
     bound_fns: &'a HashMap<String, Vec<BoundedParam>>,
     instances: &'a BTreeMap<MonoKey, HashMap<String, Ty>>,
@@ -53,9 +50,7 @@ struct RewriteVisitor<'a> {
 
 impl<'a> IrMutVisitor for RewriteVisitor<'a> {
     fn visit_expr_mut(&mut self, expr: &mut IrExpr) {
-        // Recurse into children first (bottom-up rewriting)
         walk_expr_mut(self, expr);
-        // Then rewrite call targets at this node
         if let IrExprKind::Call { target, args, type_args } = &mut expr.kind {
             self.rewrite_call(expr.ty.clone(), target, args, type_args, &mut expr.ty);
         }
@@ -81,8 +76,6 @@ impl<'a> RewriteVisitor<'a> {
         }
     }
 
-    /// `CallTarget::Named`: bind type-vars from args + explicit type_args + return type,
-    /// then redirect to the matching specialized instance if one was created.
     fn rewrite_named_call(&self, target: &mut CallTarget, args: &mut [IrExpr], type_args: &[Ty], expr_ty: &mut Ty) {
         let CallTarget::Named { name } = target else { unreachable!() };
         let Some(bounded_params) = self.bound_fns.get(name.as_str()) else { return };
@@ -90,7 +83,6 @@ impl<'a> RewriteVisitor<'a> {
             .map(|pts| pts.as_slice()).unwrap_or(&[]);
         let mut bindings = collect_mono_bindings(bounded_params, args, pt);
 
-        // Supplement from explicit type_args
         if !type_args.is_empty() {
             if let Some(gnames) = self.fn_generics.get(name.as_str()) {
                 for (gname, ta) in gnames.iter().zip(type_args.iter()) {
@@ -101,7 +93,6 @@ impl<'a> RewriteVisitor<'a> {
             }
         }
 
-        // Infer from return type
         self.infer_from_return_type(name.as_str(), expr_ty, &mut bindings);
 
         if !bindings.is_empty() {
@@ -113,9 +104,6 @@ impl<'a> RewriteVisitor<'a> {
         }
     }
 
-    /// `CallTarget::Method`: bind type-vars from the UFCS-expanded args (receiver + args)
-    /// + return type, then rewrite to a `Named` call on the specialized instance if one
-    /// was created and every binding resolved to a concrete type.
     fn rewrite_method_call(&self, target: &mut CallTarget, args: &mut Vec<IrExpr>, expr_ty: &mut Ty) {
         let CallTarget::Method { object, method } = target else { unreachable!() };
         let Some(bounded_params) = self.bound_fns.get(method.as_str()) else { return };
@@ -125,7 +113,6 @@ impl<'a> RewriteVisitor<'a> {
         ufcs_args.extend(args.iter().cloned());
         let mut bindings = collect_mono_bindings(bounded_params, &ufcs_args, pt);
 
-        // Infer from return type
         self.infer_from_return_type(method.as_str(), expr_ty, &mut bindings);
 
         let all_concrete = super::utils::bindings_all_concrete(&bindings);

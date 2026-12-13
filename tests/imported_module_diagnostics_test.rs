@@ -1,21 +1,3 @@
-//! An imported module's own type errors must reach the importer (#862).
-//!
-//! `canonicalize_program` registers a user module's SIGNATURES but never
-//! inferred its bodies on the check path, and the build drivers appended
-//! `infer_module`'s diagnostics to a `checker.diagnostics` nobody read. The
-//! result: `almide check`/`build`/`test` on a file importing a module with an
-//! E006 (effect fn called from a pure fn) all reported success. Found in the
-//! wild — `base64`'s `decode_chunks` carried that error for weeks while its own
-//! test suite stayed green.
-//!
-//! The locks here:
-//!   1. `almide check` on the IMPORTER fails, citing the module's file.
-//!   2. `almide build` on the importer fails the same way.
-//!   3. `almide test` on an importing test file fails (it used to print
-//!      "All 1 test file(s) passed").
-//!   4. A CLEAN module still checks, builds, and tests green — the gate is not
-//!      a blanket rejection of imports.
-
 use std::path::Path;
 use std::process::Command;
 
@@ -34,7 +16,6 @@ fn tools_available() -> bool {
     Command::new(almide_bin()).arg("--version").output().is_ok()
 }
 
-/// (combined output, exit code) of an `almide …` invocation run inside `dir`.
 fn run_in(dir: &Path, args: &[&str]) -> (String, i32) {
     let output = Command::new(almide_bin())
         .args(args)
@@ -46,8 +27,6 @@ fn run_in(dir: &Path, args: &[&str]) -> (String, i32) {
     (combined, output.status.code().unwrap_or(-1))
 }
 
-/// A scratch dir holding `<name>mod.almd` (the imported module) plus the two
-/// importers used by every case below.
 fn scratch(name: &str, module_body: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("almide-issue862-{}", name));
     let _ = std::fs::remove_dir_all(&dir);

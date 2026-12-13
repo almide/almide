@@ -1,10 +1,3 @@
-//! #4958: a fallible fn whose tail tuple holds an inline spread record
-//! (`(Stock { ...s, lots: e }, n)`, the dojo task `fifo-cost-lots`) walled the
-//! verified native render: the record was moved into the Ok tuple and also
-//! released by the arm's scope-end drop, and the ownership self-check refused
-//! the double release. Every row below now renders on the certified v1 render
-//! (no wall, no standard-codegen fallback) and prints what wasm prints.
-
 use std::process::Command;
 
 const HEAD: &str = "type Stock = { sku: String, lots: List[Int] }\n\nfn split(xs: List[Int]) -> (List[Int], Int) = (list.drop(xs, 1), list.len(xs))\n\n";
@@ -23,8 +16,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// The `ship` bodies of the shape table (#4958's draft): with and without the
-/// guard, with a destructured call before the tail, and the tail spelled `ok(..)`.
 const SHIPS: &[(&str, &str)] = &[
     ("guarded", "fn ship(s: Stock) -> (Stock, Int)! = {\n  guard list.len(s.lots) > 0 else err(\"empty\")\n  (Stock { ...s, lots: list.drop(s.lots, 1) }, 3)\n}\n"),
     ("destructured", "fn ship(s: Stock) -> (Stock, Int)! = {\n  guard list.len(s.lots) > 0 else err(\"empty\")\n  let (left, n) = split(s.lots)\n  (Stock { ...s, lots: left }, n)\n}\n"),

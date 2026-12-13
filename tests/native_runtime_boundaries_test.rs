@@ -1,4 +1,3 @@
-//! Runtime boundaries preserve structural equality and thread-local cache behavior.
 use std::process::Command;
 
 #[test]

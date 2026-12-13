@@ -1,27 +1,18 @@
-//! The prover's replay of RoutineLin's checker over one translated body
-//! (lib.rs): the facts at each item, the holes it fills, the call sites and
-//! returns the contract inference reads.
-
 use super::*;
 
-/// One call site, as the inference reads it.
 #[derive(Clone, Debug)]
 pub(crate) struct Site {
     pub(crate) callee: usize,
     pub(crate) facts: Vec<L>,
-    /// (parameter, argument, its no-wrap proven).
     pub(crate) args: Vec<(Slot, L, bool)>,
 }
 
-/// A procedure's contract.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Contract {
     pub(crate) pre: Vec<L>,
     pub(crate) post: Vec<L>,
 }
 
-/// The slots a body writes and the regions it rebinds (RoutineLin's
-/// `writes` / `rebinds`).
 pub(crate) fn writes_rebinds(items: &[It], w: &mut BTreeSet<Slot>, r: &mut BTreeSet<Slot>) {
     for it in items {
         match it {
@@ -71,9 +62,6 @@ pub(crate) fn region_vars(f: &[L]) -> BTreeSet<Slot> {
     out
 }
 
-/// The caller region each pointer argument points into (`VB r <= arg`), as
-/// the callee's region parameters `RPARAM + i`: the first parameter into a
-/// region names it.
 pub(crate) fn region_map(f: &[L], args: &[(Slot, L, bool)]) -> Vec<(Slot, Slot)> {
     let regions = region_vars(f);
     let mut used = BTreeSet::new();
@@ -120,14 +108,12 @@ impl Sim<'_> {
         Some(out.join(" "))
     }
 
-    /// Default fills for the holes of items the checker never reads.
     fn dead(&mut self, items: &[It]) {
         let mut t = Vec::new();
         let sk = Skel { rslot: 0, body: items.to_vec(), sites: Vec::new() };
         for tok in lin::template(0, &sk) {
             t.push(tok);
         }
-        // The template starts with the procedure's two fact holes.
         for tok in t.into_iter().filter_map(|x| match x {
             Tok::Hole(h) => Some(h),
             Tok::Lit(_) => None,
@@ -140,8 +126,6 @@ impl Sim<'_> {
         }
     }
 
-    /// The facts at an item's end, for the items that only rewrite them
-    /// (`None` for the others).
     fn rewrite(f: &[L], it: &It) -> Option<Vec<L>> {
         let mut g = match it {
             It::Handle { h, r } => {
@@ -178,7 +162,6 @@ impl Sim<'_> {
         Some(g)
     }
 
-    /// An access: some region holds it, by three proofs.
     fn access(&mut self, f: &[L], addr: &lin::Lin, off: u64, w: u32, store: bool) -> Option<()> {
         let addr = from_lin(addr);
         let (off, w) = (i128::from(off), i128::from(w));
@@ -236,7 +219,6 @@ impl Sim<'_> {
         }
     }
 
-    /// A test's facts on its two sides, its six proof holes filled.
     fn test_facts(&mut self, f: &[L], a: &lin::Lin, b: &lin::Lin, sgn: bool) -> (Vec<L>, Vec<L>) {
         let (a, b) = (from_lin(a), from_lin(b));
         let unit = || ("()1".to_string(), "()1".to_string());
@@ -278,7 +260,6 @@ impl Sim<'_> {
         Some(Flow::Joined(j, g))
     }
 
-    /// Houdini: the entry facts, minus what a back edge loses, to a fixpoint.
     fn invariant(&mut self, post: &[L], f: &[L], body: &[It]) -> Option<Vec<L>> {
         let mut cand = f.to_vec();
         let (fm, sm) = (self.fills.len(), self.sites.len());
@@ -339,7 +320,6 @@ impl Sim<'_> {
         Some(Flow::End(None, None))
     }
 
-    /// A call's arguments: each with its no-wrap proven or not.
     fn call_args(&mut self, f: &[L], args: &[(Slot, lin::Lin)]) -> Vec<(Slot, L, bool)> {
         let mut sargs = Vec::new();
         for (p, l) in args {
@@ -357,7 +337,6 @@ impl Sim<'_> {
         let reps = region_map(&f, &sargs);
         self.fill(reps.iter().map(|(a, b)| format!("{a}:{b}")).collect::<Vec<_>>().join(" "));
         self.fill(String::new());
-        // The precondition, translated into the caller's terms.
         let none = BTreeSet::new();
         let tr = |v: &V| translate_var(v, &valid, &reps, None, &none, &none);
         let pre = self.contracts.get(&g).map(|c| c.pre.clone()).unwrap_or_default();
@@ -373,7 +352,6 @@ impl Sim<'_> {
         if self.probe == 0 {
             self.sites.push(Site { callee: g, facts: f.clone(), args: sargs });
         }
-        // The postcondition, translated back (RoutineLin's tr_out).
         let post_c = self.contracts.get(&g).map(|c| c.post.clone()).unwrap_or_default();
         let (mut wr, mut rb) = (BTreeSet::new(), BTreeSet::new());
         if let Some(sk) = self.skels.get(&g) {
@@ -386,8 +364,6 @@ impl Sim<'_> {
         Some(g2)
     }
 
-    /// One item: the facts after it, a join of two arms, or the end of the
-    /// stretch.
     fn step(&mut self, inv: Option<&Vec<L>>, post: &[L], f: Vec<L>, it: &It, rest: &[It]) -> Option<Flow> {
         if let Some(g) = Self::rewrite(&f, it) {
             return Some(Flow::Go(g));
@@ -423,17 +399,12 @@ impl Sim<'_> {
     }
 }
 
-/// What one item leaves: the facts to go on with, a join of two arms with
-/// the facts after it, or the end of the stretch (its state and its break).
 enum Flow {
     Go(Vec<L>),
     Joined(St, Vec<L>),
     End(St, St),
 }
 
-/// A callee's variable in the caller's terms: an argument, the region an
-/// argument points into, and (for a postcondition) the result slot; a slot
-/// the callee writes or a region it rebinds says nothing after the call.
 fn translate_var(v: &V, valid: &[(Slot, L)], reps: &[(Slot, Slot)], ret: Option<(Slot, Slot)>, wr: &BTreeSet<Slot>, rb: &BTreeSet<Slot>) -> Option<L> {
     let region = |r2: &Slot, mk: fn(Slot) -> V| reps.iter().find(|(a, _)| a == r2).map(|(_, r)| v1(mk(*r)));
     match v {
@@ -446,8 +417,6 @@ fn translate_var(v: &V, valid: &[(Slot, L)], reps: &[(Slot, Slot)], ret: Option<
     }
 }
 
-/// RoutineLin's `tr_lin`: a right fold of `ladd (lmul a d) rest`, then the
-/// constant.
 pub(crate) fn tr_lin(tr: &dyn Fn(&V) -> Option<L>, l: &L) -> Option<L> {
     let mut ds = Vec::new();
     for (v, a) in &l.t {

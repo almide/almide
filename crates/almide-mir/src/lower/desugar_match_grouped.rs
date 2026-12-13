@@ -1,10 +1,3 @@
-// ── tail of desugar_match.rs, include!-spliced back at module level ──
-//
-// A pure code move: this file continues its parent verbatim. The split exists
-// only so the parent stays under the 800-line ceiling the codopsy gate holds
-// this crate to; there is no boundary of meaning here, and `include!` at module
-// level is the one splice Rust allows (an impl-item position rejects it).
-
 pub fn desugar_grouped_variant_match(
     body: &IrExpr,
     next_var: &mut u32,
@@ -41,9 +34,6 @@ pub fn desugar_grouped_variant_match(
         layouts,
         changed: false,
     };
-    // Mirror the probe: rewrite the owned region deep, then the root's own
-    // match (the region walk skips exactly the child positions whose OWN
-    // fixpoint runs this row — see `for_each_owned_region`).
     {
         let out_ref = &mut out;
         match &mut out_ref.kind {
@@ -72,7 +62,6 @@ pub fn desugar_grouped_variant_match(
             }
         }
     }
-    // Root-level regroup (post-order: after the owned region).
     if let IrExprKind::Match { subject, arms } = &out.kind {
         if let Some(new_arms) = group_option_result_arms(subject, arms, v.next, v.layouts) {
             let subject = subject.clone();
@@ -83,41 +72,23 @@ pub fn desugar_grouped_variant_match(
     v.changed.then_some(out)
 }
 
-/// A plain scalar leaf column (Bind / Literal / Wildcard) — hoisted from
-/// `group_option_result_arms` for the complexity budget.
 fn grouping_plain_col(p: &almide_ir::IrPattern) -> bool {
     use almide_ir::IrPattern;
     matches!(p, IrPattern::Bind { .. } | IrPattern::Literal { .. } | IrPattern::Wildcard)
 }
 
-/// A column pattern the sub-match can re-dispatch on: a scalar leaf (Bind /
-/// Literal / Wildcard) or a NESTED user-ctor pattern (`err(Overflow(msg))` —
-/// the Result-with-variant-payload class: the inner match over the bound
-/// payload var re-dispatches on the variant tag, which the custom-variant
-/// machinery lowers once the payload bind is seeded). Hoisted from
-/// `group_option_result_arms` for the complexity budget.
 fn grouping_scalar_col(p: &almide_ir::IrPattern) -> bool {
     use almide_ir::IrPattern;
     grouping_plain_col(p)
         || matches!(p, IrPattern::Constructor { args, .. }
             if args.iter().all(grouping_plain_col))
-        // A nested BUILTIN wrapper (`some(some(n))`, `some(ok(v))`, `some(none)` — the
-        // match_exhaustive nested-Option/Result class): the inner match over the bound
-        // payload re-dispatches on the wrapper's own len/cap tag, which the ordinary
-        // Option/Result machinery lowers once the payload bind is seeded.
         || matches!(p, IrPattern::Some { inner } | IrPattern::Ok { inner } | IrPattern::Err { inner }
             if grouping_plain_col(inner))
         || matches!(p, IrPattern::None)
-        // A RECORD-variant pattern (`ok(Tag { name, c })` — the derived-Codec roundtrip
-        // class): the inner match re-dispatches the record-variant pattern over the bound
-        // payload var — the custom-variant machinery the `describe`-style direct matches
-        // already lower. Every named field must carry an explicit plain sub-pattern.
         || matches!(p, IrPattern::RecordPattern { fields, .. }
             if fields.iter().all(|f| matches!(&f.pattern, Some(fp) if grouping_plain_col(fp))))
 }
 
-/// Any constructor-shaped sub-pattern — hoisted from
-/// `group_option_result_arms` for the complexity budget.
 fn grouping_is_nested_ctor(p: &almide_ir::IrPattern) -> bool {
     use almide_ir::IrPattern;
     matches!(p,
@@ -129,10 +100,6 @@ fn grouping_is_nested_ctor(p: &almide_ir::IrPattern) -> bool {
             | IrPattern::Err { .. })
 }
 
-/// The grouping transform for [`desugar_grouped_variant_match`]. `None` when the subject is not an
-/// `Option`/`Result`, an arm is a top-level catch-all (`_`/binder — not a pure constructor dispatch),
-/// a payload pattern is nested (a later brick), or NO arm carries a guard/literal (the plain variant
-/// match already lowers — leave it untouched so nothing regresses).
 fn group_option_result_arms(
     subject: &IrExpr,
     arms: &[almide_ir::IrMatchArm],
@@ -142,9 +109,6 @@ fn group_option_result_arms(
     use almide_ir::{IrMatchArm, IrPattern};
     use almide_lang::types::constructor::TypeConstructorId;
     use almide_lang::types::Ty;
-    // A constructor "slot" key + its ONE payload's type (None for a nullary ctor). Handles Option
-    // (Some/None), Result (Ok/Err), and a SINGLE-FIELD user variant (`Word(String)`); a multi-field
-    // ctor, a record-variant, or a nested payload aborts (a later brick).
     #[derive(Clone, PartialEq, Eq)]
     enum CKey {
         Some_,
@@ -155,11 +119,6 @@ fn group_option_result_arms(
     }
     let scalar_col = grouping_scalar_col;
     let is_nested_ctor = grouping_is_nested_ctor;
-    // A USER-ctor column of ARBITRARY ctor depth (`Node(Leaf(a), Node(Leaf(b), Leaf(c)))` — the
-    // #610 nested-refinement class): the payload sub-match re-dispatches level by level — arity 1
-    // re-enters THIS regroup on the next fixpoint pass; arity ≥2 becomes a tuple sub-match the
-    // deep tuple-variant desugar ([`desugar_tuple_variant_match_deep`]) column-specializes.
-    // Record sub-patterns stay SHALLOW (every named field explicit + plain), same as `scalar_col`.
     fn deep_col(p: &IrPattern) -> bool {
         match p {
             IrPattern::Bind { .. } | IrPattern::Literal { .. } | IrPattern::Wildcard
@@ -176,31 +135,18 @@ fn group_option_result_arms(
             _ => false,
         }
     }
-    // `(key, field_patterns)` for one arm — `None` (bail) for a top-level catch-all/binder, a
-    // record-variant, or a nested column. Field arity: 0 (nullary), 1 (Some/Ok/Err/single-field), or
-    // N (a multi-field user ctor `KV(String, Int)` → grouped via a TUPLE payload sub-match).
     let parse = |p: &IrPattern| -> Option<(CKey, Vec<IrPattern>)> {
         match p {
             IrPattern::Some { inner } if scalar_col(inner) => Some((CKey::Some_, vec![(**inner).clone()])),
             IrPattern::None => Some((CKey::None_, vec![])),
             IrPattern::Ok { inner } if scalar_col(inner) => Some((CKey::Ok_, vec![(**inner).clone()])),
             IrPattern::Err { inner } if scalar_col(inner) => Some((CKey::Err_, vec![(**inner).clone()])),
-            // A USER-variant subject admits DEEP columns (`Node(Leaf(a), Leaf(b))` then
-            // `Node(l, r)` — the #610 fall-through refinement): the regroup turns each ctor
-            // bucket into a payload sub-match (arity 1: re-enters this regroup on the next
-            // fixpoint pass; arity ≥2: a tuple sub-match the deep tuple-variant desugar
-            // column-specializes with in-group fall-through).
             IrPattern::Constructor { name, args } if args.iter().all(deep_col) => {
                 Some((CKey::User(name.clone()), args.clone()))
             }
             _ => Option::None,
         }
     };
-    // A TRAILING `_` catch-all (`_ => assert(false)` — the codec-roundtrip class) regroups:
-    // its body becomes each multi-arm bucket's inner fallback AND the outer last arm (an
-    // `ok(<unmatched ctor>)` value must fall through the INNER match; an `err(_)` through
-    // the OUTER). Body duplication is admissible — the count gate reads this same desugared
-    // tree on both sides (the tail-duplication precedent). A guarded/binder catch-all bails.
     let (ctor_arms, trailing_wild): (&[IrMatchArm], Option<&IrMatchArm>) = match arms.split_last()
     {
         Some((last, rest))
@@ -210,18 +156,10 @@ fn group_option_result_arms(
         }
         _ => (arms, Option::None),
     };
-    // Ordered per-ctor buckets (first-occurrence order — the constructors are DISJOINT so outer arm
-    // order is immaterial). Each entry: (key, Vec<(field_patterns, guard, body)>).
     let mut groups: Vec<(CKey, Vec<(Vec<IrPattern>, Option<IrExpr>, IrExpr)>)> = Vec::new();
     let mut any_guard_or_lit = false;
     for arm in ctor_arms {
         let (key, fields) = parse(&arm.pattern)?;
-        // Only a ctor WITH a payload can be regrouped into a payload sub-match — a NULLARY
-        // ctor (`none`, a unit variant) has nothing to sub-match on, so its guard is kept
-        // verbatim below and must NOT count as a reason to fire: counting it made the regroup
-        // report a rewrite whose output was identical to its input on every pass after the
-        // first (`some(_) if g / none if g` — #2463), and the `desugar_heap_branches` fixpoint
-        // spun forever on that identity.
         if !fields.is_empty()
             && (arm.guard.is_some()
                 || fields.iter().any(|p| matches!(p, IrPattern::Literal { .. }))
@@ -234,13 +172,10 @@ fn group_option_result_arms(
             Option::None => groups.push((key, vec![(fields, arm.guard.clone(), arm.body.clone())])),
         }
     }
-    // Nothing to gain (a plain `some(x)/none` / `Ctor(x)` shape already lowers) — leave untouched.
     if !any_guard_or_lit {
         return Option::None;
     }
     let subject_ty = subject.ty.clone();
-    // The type of field `c` of a ctor group: Option/Result from the subject; a user ctor from a
-    // Literal (its `expr.ty`) / Bind (its `ty`) in that column across the group's arms.
     let field_ty = |key: &CKey, c: usize, bucket: &[(Vec<IrPattern>, Option<IrExpr>, IrExpr)]| -> Option<Ty> {
         match key {
             CKey::Some_ => match &subject_ty {
@@ -263,9 +198,6 @@ fn group_option_result_arms(
                     Some(IrPattern::Literal { expr }) => Some(expr.ty.clone()),
                     _ => Option::None,
                 })
-                // No Bind/Literal in the column (every row refines it with a nested ctor —
-                // `Box(Some(n)) / Box(None)`): the declared field type from the program's
-                // variant-layout registry names it exactly.
                 .or_else(|| {
                     layouts
                         .lookup_ctor_for(name, &subject_ty)
@@ -293,8 +225,6 @@ fn group_option_result_arms(
                         || pats.iter().any(is_nested_ctor)
                 }));
         if !needs_inner {
-            // A single arm for this ctor (a lone `some(x)`/`none`/`Ctor(a, b)` with no guard/literal)
-            // — keep verbatim. A nullary ctor with a guard/duplicate cannot sub-match → bail.
             if bucket.len() != 1 {
                 return Option::None;
             }
@@ -302,8 +232,6 @@ fn group_option_result_arms(
             new_arms.push(IrMatchArm { pattern: rebuild(&key, fields), guard, body });
             continue;
         }
-        // Bind each field to a fresh var; the sub-match subject is that var (1 field) or a TUPLE of
-        // them (N fields — lowered by `desugar_tuple_match`), and each arm re-matches the fields.
         let mut field_tys = Vec::with_capacity(arity);
         let mut binds = Vec::with_capacity(arity);
         for c in 0..arity {
@@ -350,8 +278,6 @@ fn group_option_result_arms(
                 body,
             })
             .collect();
-        // The trailing catch-all falls through INTO this ctor's sub-match (an
-        // `ok(<other ctor>)` subject must reach it, not vanish).
         if let Some(w) = trailing_wild {
             inner_arms.push(IrMatchArm {
                 pattern: IrPattern::Wildcard,

@@ -1,14 +1,3 @@
-//! Dependency fetching: version resolution, recursive deps, the lock, and
-//! the cache of package trees (ADR-0035).
-//!
-//! - A git source is a typed [`GitSource`] (D1); trust, the fetch and every
-//!   cache key are derived from it.
-//! - The fetch itself is [`crate::fetch`]: in process for https, one typed
-//!   ssh launcher for ssh (D2). This module starts no process.
-//! - A fetched commit becomes a tree of regular files, written under
-//!   `cache/trees/<sum>/` (D3), and the lock records its `sum` (D4).
-//! - The sum is re-hashed on EVERY use, a cache hit included: a changed
-//!   cache entry is refused (and fetched again when the network is allowed).
 use std::path::{Path, PathBuf};
 
 use crate::err;
@@ -23,29 +12,14 @@ pub fn fetch_dep(dep: &Dependency) -> Result<PathBuf, String> {
     fetch_dep_with_lock(dep, None)
 }
 
-/// The ref a manifest entry names: its tag, else its branch, else `main`.
-///
-/// One definition on purpose. The lock LOOKUP and the lock WRITE must agree
-/// on which ref a dependency asked for; while this expression was spelled
-/// out in three places they could disagree, and a disagreement is not a slow
-/// build — it is a lock entry describing a fetch that did not happen (#2522).
 fn dep_ref_name(dep: &Dependency) -> &str {
     dep.tag.as_deref().or(dep.branch.as_deref()).unwrap_or("main")
 }
 
-/// The source of a git dependency (a path dependency has none).
 fn source_of(dep: &Dependency) -> Result<&GitSource, String> {
     dep.git.as_ref().ok_or_else(|| format!("dependency `{}` has neither `git` nor `path`", dep.name))
 }
 
-/// One component of a cache path for one piece of text (a ref name),
-/// encoded so that the encoding is injective and every result is a plain
-/// directory name: `a-z`, `0-9`, `-`, `_` and a non-leading `.` stay as
-/// written; every other byte (an uppercase letter included, so a
-/// case-insensitive filesystem cannot fold two names together) becomes
-/// `%XX`. An empty piece is `%`, which no other piece encodes to. A piece too
-/// long for one directory name is split over several, each but the last
-/// marked `%+` (a spelling no encoded piece can start with).
 fn encode_cache_component(piece: &str, out: &mut PathBuf) {
     let mut enc = String::new();
     for (i, b) in piece.bytes().enumerate() {
@@ -60,7 +34,6 @@ fn encode_cache_component(piece: &str, out: &mut PathBuf) {
     }
     const MAX: usize = 180;
     while enc.len() > MAX {
-        // Never split inside a `%XX` escape.
         let mut cut = MAX;
         while enc.as_bytes()[cut - 1] == b'%' || enc.as_bytes()[cut - 2] == b'%' {
             cut -= 1;
@@ -71,18 +44,6 @@ fn encode_cache_component(piece: &str, out: &mut PathBuf) {
     out.push(enc);
 }
 
-// ── The cache (ADR-0035 D4) ────────────────────────────────────────────
-//
-//   cache/trees/<sum hex>/                      a package tree, keyed by its sum
-//   cache/index/<sha256(source)>/commit/<id>    "h1:…": the tree of one commit
-//   cache/index/<sha256(source)>/ref/<ref>      "<id>": a tag's commit, or a
-//                                               floating ref's last resolution
-//
-// The tree directory is named by the sum, never by a lock or manifest
-// string. The index only says where to look: what is found there is hashed
-// again before it is used. Directories of the older layouts (`.sources/`,
-// `<name>/<ref>`, …) are never read; `almide clean` removes them.
-
 fn trees_dir() -> PathBuf {
     cache_dir().join("trees")
 }
@@ -92,9 +53,6 @@ pub fn tree_dir(sum: &TreeSum) -> PathBuf {
     trees_dir().join(sum.hex())
 }
 
-/// The index directory of one source: the sha256 of its canonical form,
-/// so the path is fixed-length and no spelling of a source can name
-/// another's directory.
 fn index_dir(src: &GitSource) -> PathBuf {
     cache_dir().join("index").join(package_tree::hex(&package_tree::sha256(src.key().as_bytes())))
 }
@@ -119,7 +77,6 @@ fn read_index_ref(src: &GitSource, ref_name: &str) -> Option<CommitId> {
     CommitId::parse(text.trim()).ok()
 }
 
-/// Best effort: write `text` to `path` through a sibling temp file.
 fn write_index(path: &Path, text: &str) {
     let Some(parent) = path.parent() else { return };
     if std::fs::create_dir_all(parent).is_err() {
@@ -131,11 +88,6 @@ fn write_index(path: &Path, text: &str) {
     }
 }
 
-/// The package directory a dependency names inside its tree: the tree
-/// itself, or its `subdir` (#3381) — refused unless it is a directory inside
-/// the tree that holds an `almide.toml` whose `[package] name` is the
-/// dependency's key. Without `subdir`, a tree whose root is no package but
-/// whose subdirectories are says which `subdir` to write.
 fn package_dir_in(dep: &Dependency, checkout: &Path) -> Result<PathBuf, String> {
     let at = dep_ref_name(dep);
     let shown = dep.git.as_ref().map(|g| g.to_string()).unwrap_or_default();
@@ -214,14 +166,10 @@ fn package_dir_in(dep: &Dependency, checkout: &Path) -> Result<PathBuf, String> 
     }
 }
 
-/// Whether `dir` directly holds a `.almd` file.
 fn has_almd_file(dir: &Path) -> bool {
     std::fs::read_dir(dir).is_ok_and(|rd| rd.flatten().any(|e| e.path().extension().is_some_and(|x| x == "almd")))
 }
 
-/// The package directories of a tree, relative to it: every directory up to
-/// two levels down (`pkg`, `pkgs/pkg`) holding an `almide.toml`, sorted. Dot
-/// directories are skipped. For hints only.
 fn packages_in(checkout: &Path) -> Vec<String> {
     fn subdirs(dir: &Path) -> Vec<PathBuf> {
         let mut out: Vec<PathBuf> = std::fs::read_dir(dir)
@@ -251,7 +199,6 @@ fn packages_in(checkout: &Path) -> Vec<String> {
 }
 
 thread_local! {
-    /// Set while [`resolve_cached_deps`] runs: no fetch and no lock write.
     static OFFLINE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -262,13 +209,9 @@ pub fn set_cache_only(on: bool) {
 }
 
 fn offline() -> bool {
-    // `ALMIDE_DEPS_CACHE_ONLY` is the same mode for a whole process tree:
-    // `almide mcp` sets it on every tool child, whose own children (the
-    // `survive` legs, a test worker) inherit it (#4179).
     OFFLINE.with(|o| o.get()) || CACHE_ONLY.load(std::sync::atomic::Ordering::Relaxed) || almide_base::env::flag("ALMIDE_DEPS_CACHE_ONLY")
 }
 
-/// Restores the previous offline state when dropped.
 struct OfflineGuard(bool);
 
 impl Drop for OfflineGuard {
@@ -291,15 +234,6 @@ pub fn resolve_cached_deps(project: &Project) -> Result<Vec<FetchedDep>, String>
     fetch_all_deps(project)
 }
 
-/// A cross-process exclusive lock on one cache entry (#4529): the file
-/// `.<leaf>.lock` beside the entry `dir`, held with `flock(LOCK_EX)` /
-/// `LockFileEx` (fs2, as `BuildDirLock` does for build dirs). Each acquire
-/// opens its own file handle, so threads of one process exclude each other
-/// as well as separate `almide` processes sharing `~/.almide`. The OS drops
-/// the lock when the holder exits, so a killed fetch never wedges the next.
-///
-/// The lock file is never deleted: unlinking it while another caller waits
-/// on it would let a third caller lock a new file of the same name.
 struct CacheEntryLock {
     #[cfg(any(unix, windows))]
     _file: std::fs::File,
@@ -332,7 +266,6 @@ impl CacheEntryLock {
 
 static CACHE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// A fresh sibling name for `dir`: `.<leaf>.<what>-<pid>-<seq>`.
 fn cache_sibling(dir: &Path, what: &str) -> Result<PathBuf, String> {
     let parent = dir.parent().ok_or_else(|| "cache dir has no parent".to_string())?;
     let leaf = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -340,9 +273,6 @@ fn cache_sibling(dir: &Path, what: &str) -> Result<PathBuf, String> {
     Ok(parent.join(format!(".{}.{}-{}-{}", leaf, what, std::process::id(), seq)))
 }
 
-/// Remove cache entry `dir` under its [`CacheEntryLock`] (#4529): renamed
-/// aside first, so no fetch holding the lock ever sees it half-deleted, and
-/// the path is either the whole old entry or absent.
 fn remove_cache_dir(dir: &Path) -> Result<(), String> {
     if !dir.exists() {
         return Ok(());
@@ -359,16 +289,6 @@ fn remove_cache_dir(dir: &Path) -> Result<(), String> {
     }
 }
 
-/// Populate cache dir `dir` atomically: run `fill` against a fresh sibling
-/// temp dir, then rename it into place. Callers may race — `almide test`
-/// compiles test files on parallel threads and every thread resolves deps,
-/// and two `almide` processes can share `~/.almide` — so `dir` exists only
-/// when it is complete.
-///
-/// The check → fill → rename runs under the entry's [`CacheEntryLock`]
-/// (#4529), so ONE caller fetches and the others wait for it and reuse its
-/// tree. A caller whose fill failed still succeeds when the entry is there
-/// after all (another process without the lock filled it).
 fn populate_cache_dir(dir: &Path, fill: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
     if dir.exists() {
         return Ok(());
@@ -378,7 +298,6 @@ fn populate_cache_dir(dir: &Path, fill: impl FnOnce(&Path) -> Result<(), String>
     }
     let _lock = CacheEntryLock::acquire(dir)?;
     if dir.exists() {
-        // Another caller filled it while this one waited for the lock.
         return Ok(());
     }
     let tmp = cache_sibling(dir, "tmp")?;
@@ -393,7 +312,6 @@ fn populate_cache_dir(dir: &Path, fill: impl FnOnce(&Path) -> Result<(), String>
     match std::fs::rename(&tmp, dir) {
         Ok(()) => Ok(()),
         Err(_) if dir.exists() => {
-            // Another fill finished first; ours is redundant.
             let _ = std::fs::remove_dir_all(&tmp);
             Ok(())
         }
@@ -404,31 +322,16 @@ fn populate_cache_dir(dir: &Path, fill: impl FnOnce(&Path) -> Result<(), String>
     }
 }
 
-/// The text of a fetch failure for a dependency.
 fn fetch_failure(name: &str, e: &FetchError) -> String {
     format!("Failed to fetch {name}: {e}")
 }
 
-/// A package tree in the cache, checked: its directory, the commit it is,
-/// and its sum.
 struct Tree {
     dir: PathBuf,
     commit: CommitId,
     sum: TreeSum,
 }
 
-/// The tree of `commit` of `src`, from the cache or fetched, with its sum
-/// checked NOW (D4): `want` is the lock's sum when there is one.
-///
-/// - A cache entry is re-hashed on every use. One that does not hash to its
-///   name (a file changed, added or removed, a link planted) is refused: in
-///   cache-only mode that is an error, otherwise the entry is removed and
-///   fetched again.
-/// - A fetched tree whose sum is not the lock's is refused outright: the
-///   remote served other content for the locked commit.
-/// - One fetch per `(source, commit)` at a time (#4529): callers racing on
-///   one commit wait for the first one's fetch under the commit's index
-///   lock and then find its tree.
 fn use_tree(name: &str, src: &GitSource, commit: &CommitId, want: Option<TreeSum>) -> Result<Tree, String> {
     if let Some(tree) = cached_tree(name, src, commit, want)? {
         return Ok(tree);
@@ -462,10 +365,6 @@ fn use_tree(name: &str, src: &GitSource, commit: &CommitId, want: Option<TreeSum
     Ok(Tree { dir, commit: commit.clone(), sum })
 }
 
-/// The cached tree of `commit` (by the lock's sum, else the index's), when
-/// it is there and hashes to its sum; `Ok(None)` when it is not cached. A
-/// changed entry is an error in cache-only mode, and otherwise removed (so
-/// the caller fetches it again) with a warning.
 fn cached_tree(name: &str, src: &GitSource, commit: &CommitId, want: Option<TreeSum>) -> Result<Option<Tree>, String> {
     let Some(sum) = want.or_else(|| read_index_sum(src, commit)) else { return Ok(None) };
     let dir = tree_dir(&sum);
@@ -500,28 +399,12 @@ pub fn fetch_dep_with_lock(dep: &Dependency, locked: Option<&CommitId>) -> Resul
     fetch_dep_in_chain(dep, pin, std::slice::from_ref(&dep.name)).map(|f| f.dir)
 }
 
-/// What [`fetch_dep_in_chain`] produced: the package directory, and the
-/// tree it came from when that may be written to `almide.lock`.
 struct Fetched {
     dir: PathBuf,
-    /// `None` for a path dependency, and when a floating ref could not be
-    /// resolved on its remote and the cached tree was used instead: the
-    /// lock must not turn that fallback into a pin (#4527), so the next
-    /// build that reaches the remote resolves the ref again.
     lockable: Option<(CommitId, TreeSum)>,
 }
 
-/// [`fetch_dep_with_lock`], told the chain of dependency names from the root
-/// that requires `dep` (for the error a missing ref gets, #4528).
-///
-/// With a lock pin, the pinned commit is used, and its sum when the lock
-/// has one. Without one, a tag is resolved by its name (once: a tag never
-/// moves, so its commit is remembered in the index). A FLOATING ref — a
-/// branch, or no ref at all (the remote's default branch) — is resolved on
-/// its remote every time (#4527). Cache-only mode ([`offline`]) reads what
-/// the index remembers and never asks the remote.
 fn fetch_dep_in_chain(dep: &Dependency, locked: Option<(CommitId, Option<TreeSum>)>, chain: &[String]) -> Result<Fetched, String> {
-    // Path dependency: use local directory directly, no fetch needed.
     if let Some(ref path) = dep.path {
         let p = PathBuf::from(path);
         if p.exists() {
@@ -563,8 +446,6 @@ fn fetch_dep_in_chain(dep: &Dependency, locked: Option<(CommitId, Option<TreeSum
             match remote_head_once(src, branch) {
                 Ok(Some(commit)) => {
                     let tree = use_tree(&dep.name, src, &commit, None)?;
-                    // Which commit the ref was last seen at, for the
-                    // unreachable-remote fallback below.
                     write_index(&index_ref_file(src, ref_name), &format!("{commit}\n"));
                     tree
                 }
@@ -583,10 +464,6 @@ fn fetch_dep_in_chain(dep: &Dependency, locked: Option<(CommitId, Option<TreeSum
     Ok(Fetched { dir: package_dir_in(dep, &tree.dir)?, lockable })
 }
 
-/// A floating ref whose remote could not be asked (#4527): the cached tree
-/// that ref was last resolved to, with a warning naming its commit — the
-/// same answer a cache-only resolve gives, said out loud — or, when nothing
-/// is cached, an error naming the dependency and the way out.
 fn stale_cache_fallback(dep: &Dependency, src: &GitSource, chain: &[String], why: &str) -> Result<Tree, String> {
     let ref_name = dep_ref_name(dep);
     let via = chain_text(chain);
@@ -615,8 +492,6 @@ fn stale_cache_fallback(dep: &Dependency, src: &GitSource, chain: &[String], why
     }
 }
 
-/// ` (required by root → a → b)` for a chain of more than the dependency
-/// itself, else nothing.
 fn chain_text(chain: &[String]) -> String {
     if chain.len() > 1 { format!(" (required by {})", chain.join(" → ")) } else { String::new() }
 }
@@ -651,10 +526,6 @@ impl RemoteRefs {
     }
 }
 
-/// The remote's refs, asked once per process per source. `almide test`
-/// resolves the dependencies on every worker thread; the memo keeps that to
-/// one listing per source and makes every thread build the same commit even
-/// if a branch moves mid-run (#4527).
 fn remote_refs_once(src: &GitSource) -> Result<fetch::Refs, FetchError> {
     type Memo = std::collections::HashMap<String, Result<fetch::Refs, String>>;
     static MEMO: std::sync::OnceLock<std::sync::Mutex<Memo>> = std::sync::OnceLock::new();
@@ -699,9 +570,6 @@ pub fn missing_ref_error(dep: &Dependency, ref_name: &str, chain: &[String], ref
     format!("{}error: dependency `{}`{} asks for {asked}, which {shown} does not have\n  {hint}", dep.location_prefix(), dep.name, chain_text(chain))
 }
 
-/// The current commit of a floating ref on its remote — `branch`, or the
-/// default branch (`HEAD`) — from the per-process listing. `Ok(None)`: the
-/// remote answered and has no such ref.
 fn remote_head_once(src: &GitSource, branch: Option<&str>) -> Result<Option<CommitId>, String> {
     let refs = remote_refs_once(src).map_err(|e| e.to_string())?;
     let found = match branch {
@@ -751,8 +619,6 @@ pub fn update_lock_file(project_root: &Path, deps: &[Dependency], resolved: &[Re
     Ok(())
 }
 
-/// The entries [`update_lock_file`] writes: one per direct git dependency,
-/// the `(git, ref, commit, sum)` MVS selected for it.
 fn resolved_lock_entries(deps: &[Dependency], resolved: &[Resolution], fetched: &[FetchedDep]) -> Vec<LockedDep> {
     let mut locked = Vec::new();
     for dep in deps {
@@ -762,17 +628,12 @@ fn resolved_lock_entries(deps: &[Dependency], resolved: &[Resolution], fetched: 
             .iter()
             .find(|r| r.lock.name == dep.name && r.lock.git == *src && r.lock.ref_name == ref_name && r.lock.subdir == dep.subdir)
         else {
-            // Nothing was resolved for it — a lock entry invented for it
-            // here would be a false record.
             continue;
         };
         let selected = fetched
             .iter()
             .find(|f| f.pkg_id == request.pkg_id)
             .and_then(|f| resolved.iter().find(|r| r.pkg_id == f.pkg_id && r.source_dir == f.source_dir));
-        // `None` means MVS selected a package with no git identity (a path
-        // dependency raised this one): what was built is not a commit, so
-        // there is nothing true to pin.
         if let Some(selected) = selected {
             locked.push(LockedDep { name: dep.name.clone(), ..selected.lock.clone() });
         }
@@ -831,9 +692,6 @@ pub fn fetch_all_deps(project: &Project) -> Result<Vec<FetchedDep>, String> {
 
 fn resolve_all_deps(project: &Project) -> Result<(Vec<FetchedDep>, Vec<Resolution>), String> {
     let lock_path = project.root.join("almide.lock");
-    // A corrupt lock is an ERROR, never an empty set: swallowing it here used
-    // to silently re-resolve every dependency from the network, defeating the
-    // reproducibility the lock exists for (#1465).
     let locked = if lock_path.exists() { parse_lock_file(&lock_path)? } else { Vec::new() };
 
     let locked_mode = locked_mode();
@@ -871,8 +729,6 @@ fn resolve_all_deps(project: &Project) -> Result<(Vec<FetchedDep>, Vec<Resolutio
                     .to_string());
             }
         } else if !offline() {
-            // Update lock file if it doesn't exist or deps changed. A
-            // cache-only resolve (`resolve_cached_deps`) never writes it (#4128).
             let _ = update_lock_file(&project.root, &project.dependencies, &resolved, &fetched);
             say_newly_unchecked(&locked, &resolved);
             say_newly_outside_ledger(&locked, &outside_ledger(&project.dependencies, &resolved, &fetched));
@@ -1015,9 +871,6 @@ pub fn locked_mode() -> bool {
     LOCKED_MODE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// `--locked`, before any network access: every direct git dependency has a
-/// lock entry for its name, source and ref, and every entry has a `sum`
-/// (ADR-0035 D4: a lock written before the tree hash pins a commit only).
 fn refuse_unlocked_direct_deps(project: &Project, locked: &[LockedDep]) -> Result<(), String> {
     let entry = |d: &Dependency| d.git.as_ref().and_then(|g| pin_of(locked, g, dep_ref_name(d), &d.subdir));
     let missing: Vec<String> = project
@@ -1037,21 +890,10 @@ fn refuse_unlocked_direct_deps(project: &Project, locked: &[LockedDep]) -> Resul
     Ok(())
 }
 
-/// A direct dependency whose lock entry names another source than the
-/// manifest does (#4093): the manifest's `git` changed under a lock. It used
-/// to be re-resolved silently from the new source; now the change has to be
-/// asked for with `almide update <name>`.
-///
-/// Judged after the walk, so a lock entry that names another source because
-/// MVS selected a same-named package raised by a transitive requirement
-/// (#2532) — a source the walk did fetch — is not mistaken for a change.
 fn refuse_changed_sources(project: &Project, locked: &[LockedDep], resolved: &[Resolution]) -> Result<(), String> {
     for dep in project.dependencies.iter() {
         let Some(src) = &dep.git else { continue };
         let Some(entry) = locked.iter().find(|l| l.name == dep.name) else { continue };
-        // #4852: the locked source still stands only when THIS dependency's
-        // own resolution came from it — not when some other package in the
-        // walk happened to fetch that URL.
         if entry.git == *src || resolved.iter().any(|r| r.lock.name == dep.name && r.lock.git == entry.git) {
             continue;
         }
@@ -1066,13 +908,6 @@ fn refuse_changed_sources(project: &Project, locked: &[LockedDep], resolved: &[R
     Ok(())
 }
 
-/// After fetching a dependency at `path`, read its own `almide.toml` (if
-/// any) for its declared package name, src dir, and transitive deps —
-/// falling back to the requesting `Dependency`'s own name when there's no
-/// manifest. A manifest that does not read is an error naming the
-/// dependency: skipping it would drop its requirements silently, and a
-/// requirement in a refused form (ADR-0035 D1) would vanish instead of
-/// being reported.
 fn resolve_fetched_dep_manifest(path: &Path, fallback_name: &str, chain: &[String], fetched_from: Option<&GitSource>) -> Result<(String, PathBuf, Vec<Dependency>), String> {
     let src_dir = if path.join("src").is_dir() { path.join("src") } else { path.to_path_buf() };
     let dep_toml = path.join("almide.toml");
@@ -1117,59 +952,32 @@ fn refuse_other_repository(name: &str, named: &str, src: &GitSource, chain: &[St
     ))
 }
 
-/// MVS ordering: parse as semver, treating an unparseable version as the
-/// minimum (branch deps already resolve to "0.0.0" upstream).
 fn semver_of(v: &str) -> semver::Version {
     semver::Version::parse(v).unwrap_or_else(|_| semver::Version::new(0, 0, 0))
 }
 
-/// The dependency walk's state: the lock, the root's `[trust] owners`, and
-/// what the walk has fetched so far.
-///
-/// Selection is Minimal Version Selection, the rule
-/// `docs/specs/package-system.md` documents: per `PkgId` (name + major) the
-/// MAXIMUM requested version wins, and the walk visits every distinct
-/// requested version's own requirement list (#1458).
 struct Walk<'a> {
-    /// The root package's name: the first link of the chain a fetch error
-    /// names (#4528).
     root: &'a str,
-    /// What the root itself requires: where it names a package, its ref is the
-    /// one fetched ([`Walk::as_the_root_asks`]).
     direct: &'a [Dependency],
     locked: &'a [LockedDep],
-    /// The ROOT manifest's `[trust] owners` (#4093). A dependency's own
-    /// `[trust]` is never consulted.
     trusted: &'a [String],
     fetched: Vec<FetchedDep>,
     visited: std::collections::HashSet<String>,
-    /// What each dependency RESOLVED to, recorded as the walk fetches it
-    /// (#2529).
     resolved: Vec<Resolution>,
     published: PublishedLocks,
     disputed: Vec<FetchKey>,
 }
 
 impl Walk<'_> {
-    /// The request the root makes for the package `dep` names, when it is at
-    /// another ref of the same version. Only one ref of a version is fetched,
-    /// the first the walk meets, and a branch has no version to compare: a
-    /// dependency walked before the root's own line would otherwise choose the
-    /// branch the root's code is built from.
     fn as_the_root_asks(&self, dep: &Dependency) -> Option<&Dependency> {
         let same = |own: &&Dependency| dep.git.is_some() && own.git == dep.git && own.subdir == dep.subdir && resolve_dep_version(own) == resolve_dep_version(dep);
         self.direct.iter().find(same).filter(|own| dep_ref_name(own) != dep_ref_name(dep))
     }
 
-    /// `deps`, required through `chain` (the dependency names from the root).
     fn deps(&mut self, deps: &[Dependency], chain: &[String], by: RequiredBy) -> Result<(), String> {
         for dep in deps {
             let mut chain = chain.to_vec();
             chain.push(dep.name.clone());
-            // #4093: the owner is checked before anything is fetched, for a
-            // direct, transitive or locked dependency alike (a lock is not a
-            // grant). The source was read once, into a typed value, by the
-            // manifest reader (ADR-0035 D1).
             if let Some(src) = &dep.git {
                 if !crate::trust::is_trusted(self.trusted, src) {
                     return Err(crate::trust::fetch_refusal(&chain, src));
@@ -1179,7 +987,6 @@ impl Walk<'_> {
             if let Some(own) = &own {
                 err(&format!("note: `{}` is taken at {}, as this project asks; {} asks for {}", own.name, dep_ref_name(own), chain.join(" → "), dep_ref_name(dep)));
             }
-            // The root's own request, so no other package's lock speaks for it.
             let (dep, by) = own.as_ref().map_or((dep, by), |own| (own, RequiredBy::Root));
             self.published.request(dep, by);
             fetch_one_dep_recursive(dep, self, &chain, by)?;
@@ -1219,8 +1026,6 @@ fn fetch_one_dep_recursive(dep: &Dependency, walk: &mut Walk, chain: &[String], 
     let version_str = resolve_dep_version(dep);
     let pkg_id = PkgId::from_version_str(&dep.name, &version_str);
 
-    // A package is a source AND a directory in it (#3381): two subdirs of
-    // one repository are two packages, each walked for its own requirements.
     let visit_key = match (&dep.path, &dep.git) {
         (Some(p), _) => format!("path:{}@{}", p, version_str),
         (None, Some(g)) => format!("{}#{}@{}", g, dep.subdir.as_deref().unwrap_or(""), version_str),
@@ -1230,8 +1035,6 @@ fn fetch_one_dep_recursive(dep: &Dependency, walk: &mut Walk, chain: &[String], 
         return Ok(());
     }
     visited.insert(visit_key);
-    // ADR-0030: the dependency graph a manifest can ask for is bounded
-    // (`dependency_count`, `dependency_depth`), before anything is fetched.
     {
         use almide_base::budget::{self, BudgetId};
         let (count, depth) = (visited.len() as u64, chain.len() as u64);
@@ -1258,7 +1061,6 @@ fn fetch_one_dep_recursive(dep: &Dependency, walk: &mut Walk, chain: &[String], 
         }
     }
 
-    // Detect different major versions of the same package (diamond with version split)
     if let Some(existing) = fetched.iter().find(|f| f.pkg_id.name == pkg_id.name && f.pkg_id.major != pkg_id.major) {
         err(&format!("warning: package '{}' required at two different major versions", pkg_id.name));
         err(&format!("  → {} (already loaded)", existing.pkg_id));
@@ -1266,12 +1068,6 @@ fn fetch_one_dep_recursive(dep: &Dependency, walk: &mut Walk, chain: &[String], 
         err(&format!("  Both versions will coexist. Types from v{} and v{} are incompatible.", existing.pkg_id.major, pkg_id.major));
     }
 
-    // Use the locked commit only when the lock entry describes the SAME
-    // source at the SAME ref the manifest asks for (#2522). An entry whose
-    // `ref` is absent is a mismatch too. The match is on the SOURCE (git,
-    // ref), not on the manifest key: the lock records what MVS selected
-    // (#2532), so an entry raised by a transitive requirement names the ref
-    // that requirement asked for.
     let want_ref = dep_ref_name(dep);
     let pin = dep.git.as_ref().and_then(|g| pin_of(locked, g, want_ref, &dep.subdir).map(|l| (l.commit.clone(), l.sum)));
     let shown: Vec<String> = std::iter::once(walk.root.to_string()).chain(chain.iter().cloned()).collect();
@@ -1295,8 +1091,6 @@ fn fetch_one_dep_recursive(dep: &Dependency, walk: &mut Walk, chain: &[String], 
     let (module_name, source_dir, transitive_deps) = resolve_fetched_dep_manifest(&path, &dep.name, &shown, dep.git.as_ref())?;
 
     let actual_pkg_id = PkgId::from_version_str(&module_name, &version_str);
-    // Record what THIS dependency resolved to, here, where the manifest entry
-    // and the tree it produced are both in hand (#2529).
     if let (Some(git), Some((commit, sum))) = (&dep.git, lockable) {
         resolved.push(Resolution {
             request: dep.clone(),
@@ -1316,10 +1110,6 @@ fn fetch_one_dep_recursive(dep: &Dependency, walk: &mut Walk, chain: &[String], 
             source_dir: source_dir.clone(),
         });
     }
-    // #4834: a package is its origin, not the name it declares for itself.
-    // Two origins that declare one name (at any major) would be one import
-    // name for two packages: MVS would put one in the other's place, and a
-    // grant by that name would follow the swap. Refused, naming both.
     let origin = crate::project::PackageOrigin::of(dep);
     let required_by = shown.join(" → ");
     if let Some(other) = fetched.iter().find(|f| f.pkg_id.name == actual_pkg_id.name && f.origin != origin) {
@@ -1336,9 +1126,6 @@ fn fetch_one_dep_recursive(dep: &Dependency, walk: &mut Walk, chain: &[String], 
     }
     match fetched.iter_mut().find(|f| f.pkg_id == actual_pkg_id) {
         Some(existing) => {
-            // MVS within one origin: a later, higher request replaces the
-            // selection in place — position (and therefore lock-file
-            // alignment) is preserved.
             if semver_of(&version_str) > semver_of(&existing.version) {
                 existing.version = version_str;
                 existing.source_dir = source_dir;
@@ -1367,11 +1154,6 @@ fn fetch_one_dep_recursive(dep: &Dependency, walk: &mut Walk, chain: &[String], 
     Ok(())
 }
 
-/// #4852: a FETCHED dependency's own `path =` dependency is local code no grant and
-/// no trust check covers, so it may name only what lies INSIDE the declaring
-/// package (a sub-package it ships). One that resolves anywhere else — an
-/// absolute path, a `..` out, a link out — is refused: the root names the
-/// local directories it trusts, a fetched package does not.
 fn refuse_escaping_path_deps(owner: &str, declaring_dir: &Path, deps: &[Dependency], chain: &[String]) -> Result<(), String> {
     let Ok(home) = declaring_dir.canonicalize() else {
         return Err(format!("dependency `{owner}`: its directory {} cannot be resolved", declaring_dir.display()));
@@ -1468,8 +1250,6 @@ pub fn validate_package_name(name: &str) -> Result<(), String> {
 }
 
 pub fn add_dep_to_toml(name: &str, git: &GitSource, tag: Option<&str>, subdir: Option<&str>) -> Result<(), String> {
-    // The package name IS the import name — no implicit conversion; it is
-    // written as a bare key only once it is an identifier (#4867).
     validate_package_name(name)?;
 
     let toml_path = Path::new("almide.toml");
@@ -1479,7 +1259,6 @@ pub fn add_dep_to_toml(name: &str, git: &GitSource, tag: Option<&str>, subdir: O
 
     let mut content = crate::project::read_project_file(toml_path)?;
 
-    // Every value goes through the TOML encoder, never spliced as text.
     let quoted = |v: &str| toml::Value::String(v.to_string()).to_string();
     let tag_part = tag.map(|t| format!(", tag = {}", quoted(t))).unwrap_or_default();
     let subdir_part = subdir.map(|s| format!(", subdir = {}", quoted(s))).unwrap_or_default();
@@ -1518,21 +1297,14 @@ pub fn update_locked_deps(project: &Project, only: Option<&str>) -> Result<Vec<(
     for dep in targets {
         let ref_name = dep_ref_name(dep);
         let Some(src) = &dep.git else { continue };
-        // #4093: `update` reaches the network too, so it checks the owner
-        // first, like every fetch.
         if !crate::trust::is_trusted(&project.trust_owners, src) {
             return Err(crate::trust::fetch_refusal(std::slice::from_ref(&dep.name), src));
         }
-        // The manifest's source changed under the lock: drop the old pin and
-        // re-lock from the new source below, tag or not.
         if let Some(pos) = locked.iter().position(|l| l.name == dep.name && l.git != *src) {
             let old = locked.remove(pos);
             relock.push((dep.name.clone(), old.commit.to_string()));
             continue;
         }
-        // A tag pins by definition — advancing it would silently change what
-        // the manifest asked for. Only floating refs (branches, the default
-        // `main`) move.
         if dep.tag.is_some() {
             err(&format!("{} is pinned to tag {} — not updated", dep.name, ref_name));
             continue;
@@ -1719,9 +1491,6 @@ mod tests {
         }
     }
 
-    /// ADR-0035 D4: the index of a source is keyed by a hash of its
-    /// canonical form, so the spellings of one source share it and no two
-    /// sources do; the tree directory is named by the sum alone.
     #[test]
     fn the_index_is_keyed_by_the_typed_source_and_the_tree_by_its_sum() {
         let idx = |s: &str| index_dir(&GitSource::parse(s).unwrap());
@@ -1761,8 +1530,6 @@ mod tests {
         assert_eq!(tag.as_deref(), Some("v0.2.0"));
     }
 
-    /// #3381: with `--subdir` the spec names the repository; the package is
-    /// named after the subdir's last component.
     #[test]
     fn add_subdir_names_the_package_after_the_subdir() {
         let (name, git, tag) =
@@ -1770,14 +1537,10 @@ mod tests {
         assert_eq!(name, "ceangal");
         assert_eq!(git, "https://github.com/almide-graphics/ceangal2");
         assert_eq!(tag.as_deref(), Some("v0.1.0"));
-        // `--git` keeps the first argument as the name.
         let (name, _, _) = resolve_add_target("cg".into(), Some("https://example.org/r/cg".into()), None, Some("ceangal"));
         assert_eq!(name, "cg");
     }
 
-    /// #4128: a cache-only resolve of a git dependency that is not cached
-    /// fails without cloning and without writing almide.lock; path
-    /// dependencies still resolve.
     #[test]
     fn resolve_cached_deps_never_fetches_or_writes_the_lock() {
         let root = std::env::temp_dir().join(format!("almide-offline-unit-{}", std::process::id()));
@@ -1788,7 +1551,6 @@ mod tests {
         std::fs::create_dir_all(local.join("src")).unwrap();
         std::fs::write(local.join("almide.toml"), "[package]\nname = \"local\"\nversion = \"0.1.0\"\n").unwrap();
         std::fs::write(local.join("src/mod.almd"), "fn f() -> Int = 1\n").unwrap();
-        // A git source no cache entry exists for.
         let git = format!("https://github.com/almide/no-such-repo-{}", std::process::id());
         std::fs::write(
             app.join("almide.toml"),
@@ -1800,10 +1562,8 @@ mod tests {
         let err = resolve_cached_deps(&project).unwrap_err();
         assert!(err.contains("not fetched yet"), "{err}");
         assert!(!app.join("almide.lock").exists(), "a cache-only resolve wrote almide.lock");
-        // The guard is restored: offline mode does not leak past the call.
         assert!(!offline());
 
-        // Path-only projects still resolve offline.
         std::fs::write(
             app.join("almide.toml"),
             format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nlocal = {{ path = \"{}\" }}\n", local.display()),
@@ -1816,9 +1576,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// #3381: the checks the fetch makes on a `subdir` — a package
-    /// directory whose manifest names this dependency, else a refusal that
-    /// lists the packages the repository does hold.
     #[test]
     fn package_dir_in_checks_the_subdir_against_the_checkout() {
         let root = std::env::temp_dir().join(format!("almide-subdir-unit-{}", std::process::id()));
@@ -1849,7 +1606,6 @@ mod tests {
         let mismatch = package_dir_in(&with("ceangal", Some("snaidhm")), &root).unwrap_err();
         assert!(mismatch.contains("whose package is `snaidhm`") && mismatch.contains("rename the key to `snaidhm`"), "{mismatch}");
 
-        // No subdir, and the root is no package: say which subdir to write.
         let root_only = package_dir_in(&with("ceangal", None), &root).unwrap_err();
         assert!(root_only.contains("needs a `subdir`") && root_only.contains("`subdir = \"ceangal\"`"), "{root_only}");
 
@@ -1885,7 +1641,6 @@ mod tests {
         for h in handles {
             h.join().unwrap().unwrap();
         }
-        // Exactly one complete copy is in place and no temp dirs are left behind.
         assert!(dir.join("marker").is_file());
         let leftovers: Vec<_> = std::fs::read_dir(dir.parent().unwrap()).unwrap()
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
@@ -1906,8 +1661,6 @@ mod tests {
         });
         assert_eq!(r, Err("boom".to_string()));
         assert!(!dir.exists());
-        // Only the entry's lock file is left (it is never deleted, see
-        // `CacheEntryLock`); no temp dir.
         let left: Vec<String> = std::fs::read_dir(dir.parent().unwrap()).unwrap()
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
@@ -1915,10 +1668,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// #4529: callers racing on one cache entry run ONE clone; the others
-    /// wait for it under the entry's lock and reuse its checkout. Without
-    /// the lock every caller cloned, which is what invited the remote to
-    /// turn some of them away.
     #[test]
     fn concurrent_callers_of_one_entry_clone_once() {
         let root = std::env::temp_dir().join(format!("almide-populate-once-{}", std::process::id()));
@@ -1944,17 +1693,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// #4529: a caller whose clone failed, but which finds the entry filled
-    /// by then (by a process that does not take the lock), succeeds instead
-    /// of failing the whole command.
     #[test]
     fn a_failed_clone_succeeds_when_the_entry_was_filled_meanwhile() {
         let root = std::env::temp_dir().join(format!("almide-populate-filled-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let dir = root.join("dep").join("feedface0000");
         let r = populate_cache_dir(&dir, |tmp| {
-            // A sibling (no lock: an older almide) renames its finished
-            // clone into place while ours is failing.
             std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
             std::fs::write(dir.join("marker"), "sibling").map_err(|e| e.to_string())?;
             std::fs::create_dir_all(tmp).map_err(|e| e.to_string())?;
@@ -1965,8 +1709,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// #4529: `update`'s removal of a ref-keyed checkout waits for the
-    /// entry's lock, so it cannot delete a checkout a fetch is populating.
     #[test]
     fn removing_an_entry_waits_for_its_lock() {
         let root = std::env::temp_dir().join(format!("almide-remove-lock-{}", std::process::id()));

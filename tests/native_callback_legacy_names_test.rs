@@ -1,17 +1,3 @@
-//! The item names a package's `native/*.rs` calls back into the package by.
-//!
-//! #3338 made `module_ident` injective and respelled every item a native
-//! module calls back into: `almide_rt_tf_v0_entry` → `almide_rt_tf_0v0_entry`,
-//! `almide_rt_tf_v0_calc_double` → `almide_rt_tf_0v0_1calc_double`. The old
-//! spellings stayed callable as deprecated aliases from dialect epoch 10
-//! (#3425, deprecation `legacy-native-callback-names`), and dialect epoch 14
-//! removed them as that deprecation promised: a native file calling an old
-//! spelling is now rustc's E0425 (an unresolved name), no alias is emitted
-//! into any crate, and nothing warns about a spelling that no longer exists.
-//!
-//! Each build gets its own `ALMIDE_RUN_PROJECT_DIR`, so it is a cold build
-//! whose generated crate root (`src/main.rs`) can be read back.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -40,12 +26,10 @@ fn scratch(tag: &str) -> PathBuf {
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).expect("mkdir");
     #[cfg(unix)]
-    std::fs::set_permissions(&root, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap(); // closed run dir override (#4842)
+    std::fs::set_permissions(&root, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
     root
 }
 
-/// The released spelling: the root fn twice (the warning is still once), a
-/// sub-module fn once.
 const OLD_HOST: &str = "\
 pub fn call_both(x: i64) -> i64 {
     crate::almide_rt_tf_v0_entry(x) * 100 + crate::almide_rt_tf_v0_calc_double(x) + 0 * crate::almide_rt_tf_v0_entry(0)
@@ -57,9 +41,6 @@ pub fn call_both(x: i64) -> i64 {
 }
 ";
 
-/// Package `tf`: a root module whose `via_native` goes through
-/// `native/host.rs`, which calls the root's `entry` and `calc.double` back.
-/// `via_native(3)` is `entry(3) * 100 + double(3)` = 706.
 fn tf_package(dir: &Path, host: &str) {
     write(dir.join("almide.toml"), "[package]\nname = \"tf\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\nnative = [\".\"]\n");
     write(
@@ -72,7 +53,6 @@ fn tf_package(dir: &Path, host: &str) {
     write(dir.join("native/host.rs"), host);
 }
 
-/// An app depending on `dep_dir`'s package `dep` by path, printing `expr`.
 fn app_package(dir: &Path, dep: &str, dep_dir: &Path, expr: &str) {
     write(
         dir.join("almide.toml"),
@@ -85,11 +65,9 @@ struct Run {
     ok: bool,
     stdout: String,
     stderr: String,
-    /// The generated crate root, when the build wrote one.
     crate_root: Option<String>,
 }
 
-/// `almide run src/main.almd` in `dir`, in a fresh build directory.
 fn run(dir: &Path, tag: &str) -> Run {
     let project = scratch(&format!("{tag}-build"));
     let out = Command::new(almide_bin())
@@ -108,9 +86,6 @@ fn run(dir: &Path, tag: &str) -> Run {
     }
 }
 
-/// The removal text of epoch 14's break: the old spelling is an unresolved
-/// name (rustc E0425) naming the old spelling, the build fails, no alias is
-/// in the crate, and no deprecation warning is printed.
 fn assert_old_names_are_unresolved(r: &Run, lane: &str) {
     assert!(!r.ok, "{lane}: a native file calling the pre-#3338 spelling still built:\n{}\n{}", r.stdout, r.stderr);
     assert!(r.stderr.contains("E0425"), "{lane}: the failure is not rustc's E0425:\n{}", r.stderr);
@@ -178,8 +153,6 @@ fn a_package_without_native_code_gets_no_alias() {
     if let Some(root) = &r.crate_root {
         assert!(!root.contains(" as almide_rt_"), "a crate without native code got aliases");
     }
-    // The emitted Rust is the generated crate before injection: no alias,
-    // and the same text a second time.
     let emit = |dir: &Path| {
         let out = Command::new(almide_bin()).current_dir(dir).args(["src/main.almd", "--target", "rust"]).output().expect("spawn");
         assert!(out.status.success(), "emit failed:\n{}", String::from_utf8_lossy(&out.stderr));
@@ -191,9 +164,6 @@ fn a_package_without_native_code_gets_no_alias() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
-/// #3338's own collision: modules `a.b` and `a_b` both define `c`, so the old
-/// spelling `almide_rt_cz_v0_a_b_c` named two items. Native code calling both
-/// by their new names builds, and the old spelling is in the crate nowhere.
 #[test]
 fn a_colliding_old_spelling_gets_no_alias() {
     if !available() {

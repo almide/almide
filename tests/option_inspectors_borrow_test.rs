@@ -1,9 +1,3 @@
-//! `option.is_some` / `option.is_none` only read their argument, so they
-//! take it by reference (`@borrow_ref(o)`, `&Option<T>` in the runtime).
-//! Taken by value, every read-only check copied a heap payload. In
-//! `list.any(xs, (o) => option.is_none(o))` (the shape option.collect's
-//! own all-some check has) each element was cloned to be inspected: a
-//! full copy of every String in the list.
 use std::process::Command;
 
 const SRC: &str = r#"fn any_missing(xs: List[Option[String]]) -> Bool = list.any(xs, (o) => option.is_none(o))

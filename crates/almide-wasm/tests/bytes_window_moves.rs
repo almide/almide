@@ -1,28 +1,3 @@
-//! #5014, #5022 — `bytes.copy_from` and `bytes.copy_within` at EVERY length
-//! from 0 to 40, and at the lengths on both sides of each longer tier, held
-//! to a byte-by-byte model written here.
-//!
-//! The wasm leg moves 16 bytes or fewer inline (bytes_copy.rs: two 8-byte
-//! moves, two 4-byte moves or three 1-byte moves, by length) and calls the
-//! module's one window move for a longer copy (17..=128 bytes in 16-byte
-//! vectors, `memory.copy` past that). The unit tests beside the emitter hold that
-//! shape to memmove on raw addresses; this file holds the two CALL SITES —
-//! the window tests and clamps in front of the shape, the block-relative
-//! addresses they hand it — by running a program over both functions and
-//! comparing its whole output with the model's:
-//!
-//! - two buffers at every alignment pair;
-//! - a length clamped by the destination's end, and by the source's;
-//! - source and destination the SAME block, the windows 0 to 17 bytes apart
-//!   in either direction (an overlapping move must read the bytes the source
-//!   held before the move);
-//! - `copy_within` over the same gaps.
-//!
-//! Every case folds the WHOLE buffer into its line, so a byte written outside
-//! the destination window changes the line as surely as a byte missing from
-//! it. The model never moves more than a byte at a time and copies through a
-//! temporary, so it shares no shape with the tiers it judges.
-
 mod harness;
 use harness::run_wasm;
 
@@ -136,7 +111,6 @@ fn fold(h: u64, b: &[u8]) -> u64 {
     b.iter().fold((h * 31 + b.len() as u64) % M, |acc, &x| (acc * 31 + u64::from(x)) % M)
 }
 
-/// `dst[d..d + n] = bytes[s..s + n]`, a byte at a time through a temporary.
 fn move_bytes(dst: &mut [u8], d: usize, bytes: &[u8], s: usize, n: usize) {
     let held: Vec<u8> = (0..n).map(|k| bytes[s + k]).collect();
     for (k, x) in held.into_iter().enumerate() {
@@ -144,8 +118,6 @@ fn move_bytes(dst: &mut [u8], d: usize, bytes: &[u8], s: usize, n: usize) {
     }
 }
 
-/// C-342: an offset outside its buffer copies nothing; the length clamps to
-/// what is left of either buffer.
 fn copy_from(dst: &mut [u8], src: &[u8], doff: usize, soff: usize, n: usize) {
     if doff >= dst.len() || soff >= src.len() {
         return;
@@ -154,14 +126,11 @@ fn copy_from(dst: &mut [u8], src: &[u8], doff: usize, soff: usize, n: usize) {
     move_bytes(dst, doff, src, soff, n);
 }
 
-/// `copy_from` with the buffer as its own source.
 fn copy_from_itself(b: &mut [u8], doff: usize, soff: usize, n: usize) {
     let before = b.to_vec();
     copy_from(b, &before, doff, soff, n);
 }
 
-/// C-213: the end clamps to the length; an empty range or a destination
-/// window that does not fit is a no-op.
 fn copy_within(b: &mut [u8], s: usize, e: usize, d: usize) {
     let e = e.min(b.len());
     if s >= e || d > b.len() - (e - s) {
@@ -205,8 +174,6 @@ fn expected() -> String {
         copy_within(&mut b, 2, 2 + n, 5);
         out += &format!("within 2..{} -> 5: {b:?}\n", 2 + n);
     }
-    // the lengths on both sides of each vector tier of the window move, and
-    // past the last one; the windows apart, a vector apart, and overlapping
     for n in [17usize, 31, 32, 33, 63, 64, 65, 127, 128, 129, 200] {
         let mut long = 7;
         for gap in [0usize, 1, 15, 16, 17, 64, 200] {
@@ -234,11 +201,6 @@ fn both_window_movers_match_the_byte_model_at_every_length_to_40() {
     assert_eq!(out.stdout, want);
 }
 
-/// The program above runs the inline tiers and the window move, not only
-/// `memory.copy`: its module carries the shape's 8-byte moves at every site
-/// (`i64.load` / `i64.store` with 1-byte alignment and the payload header as
-/// offset appear nowhere else in a module this small) and the window move's
-/// vectors ONCE, however many sites call it.
 #[test]
 fn the_program_ships_the_inline_tiers_and_one_window_move() {
     use wasmparser::Operator as Op;
@@ -260,8 +222,6 @@ fn the_program_ships_the_inline_tiers_and_one_window_move() {
             }
         }
     }
-    // Eleven call sites: seven `copy_from`, four `copy_within`.
     assert_eq!((head_loads, tail_stores), (11, 11), "one 8-byte tier per call site");
-    // Two, four and eight vectors for the three tiers of the one routine.
     assert_eq!((vector_loads, vector_stores), (14, 14), "one window move for the whole module");
 }

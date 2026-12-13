@@ -1,19 +1,3 @@
-//! Invalid UTF-8 on stdin reads the same on every target (#4142, C-227).
-//!
-//! Native `io.read_all` / `io.read_line` read into a `String` and swallowed the
-//! `InvalidData` error with `unwrap_or(0)`: a stream holding one invalid byte
-//! read as "" (read_all) and a line holding one read as an empty line, while the
-//! wasm emitter appended the raw bytes and handed back a String holding invalid
-//! UTF-8. One rule now holds on native, on the embedded host
-//! (`almide run --target wasm`) and on a stock runtime (`almide build --target
-//! wasm` + wasmtime): the bytes decode as `String::from_utf8_lossy` does, one
-//! U+FFFD per maximal invalid subpart. A read error (stdin is a directory) ends
-//! the input on every leg.
-//!
-//! Stdin-reading programs cannot live in the spec suites (the conformance
-//! harness pipes no per-fixture stdin), so this Command-with-stdin test is the
-//! executable evidence — the tests/io_read_line_opt_test.rs pattern.
-
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -29,9 +13,6 @@ fn wasmtime_available() -> bool {
         .is_ok_and(|o| o.status.success())
 }
 
-/// One cursor: the String line reader, the Option line reader, the String line
-/// reader again, then the rest; `string.len` shows the decoded char count, so a
-/// String holding raw invalid bytes cannot pass for a decoded one.
 const PROGRAM: &str = r#"import io
 
 effect fn main() -> Unit = {
@@ -73,7 +54,6 @@ fn run(cmd: &mut Command, input: &Input<'_>) -> (i32, String, String) {
     )
 }
 
-/// (leg, exit, stdout, stderr) for every leg this machine can run.
 fn legs(dir: &Path, input: &Input<'_>) -> Vec<(&'static str, i32, String, String)> {
     let file = dir.join("main.almd");
     let mut v = Vec::new();
@@ -118,21 +98,16 @@ fn legs(dir: &Path, input: &Input<'_>) -> Vec<(&'static str, i32, String, String
 }
 
 const CASES: &[(&[u8], &str)] = &[
-    // the issue's probe: one invalid byte inside a line and inside the rest
     (b"abc\xffdef", "[abc\u{FFFD}def] [NONE] [] [] 7 0\n"),
     (b"ab\xffc\nsecond", "[ab\u{FFFD}c] [second] [] [] 4 0\n"),
-    // a truncated 3-byte lead, a truncated 4-byte lead before CRLF, a surrogate
-    // (ED A0 80: three subparts), an overlong (C0 AF), a trailing truncated lead
     (
         b"ab\xe3\x81\ncd\xf0\x9f\x98\r\n\xed\xa0\x80x\xc0\xaf\n\xe3\x81",
         "[ab\u{FFFD}] [cd\u{FFFD}] [\u{FFFD}\u{FFFD}\u{FFFD}x\u{FFFD}\u{FFFD}] [\u{FFFD}] 3 1\n",
     ),
-    // stray continuations; CRs before the LF are cut, the invalid bytes are not
     (
         b"x\r\r\n\xff\n\n\x80\x80\xf4\x90\x80\x80",
         "[x] [\u{FFFD}] [] [\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}] 1 6\n",
     ),
-    // valid multibyte text is untouched
     (
         "é\n日本\n😀\nrest".as_bytes(),
         "[é] [日本] [😀] [rest] 1 4\n",
@@ -154,8 +129,6 @@ fn invalid_utf8_stdin_decodes_lossily_on_every_leg() {
     }
 }
 
-/// A read error (stdin is a directory: EISDIR) ends the input on every leg —
-/// the same answer as an empty stdin, never a crash and never a leg-specific one.
 #[test]
 fn a_read_error_ends_stdin_on_every_leg() {
     let dir = tempfile::Builder::new()

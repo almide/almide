@@ -1,5 +1,3 @@
-//! Publish mutable global and field receivers at the call boundary. A native
-//! field read can be an owned copy; the updated value must reach its place.
 use almide_ir::{CallTarget, IrExpr, IrExprKind, IrMutVisitor, IrProgram, IrStmt, IrStmtKind, Mutability, VarId, VarTable};
 use almide_lang::types::Ty;
 use std::collections::HashSet;
@@ -16,8 +14,6 @@ fn root(place: &IrExpr) -> Option<VarId> {
     match &place.kind {
         IrExprKind::Var { id } => Some(*id),
         IrExprKind::Member { object, .. } => root(object),
-        // Indexed places need a separately bound address; do not evaluate
-        // an index twice or guess when it should be bounds-checked.
         _ => None,
     }
 }
@@ -40,9 +36,6 @@ impl Places<'_> {
             if !matches!(a.kind, IrExprKind::Member { .. } | IrExprKind::IndexAccess { .. })
                 || !crate::lower::is_heap_ty(&a.ty)
                 || !read_root(a).is_some_and(|v| self.globals.contains(&v)) { continue; }
-            // Keep the projection in its operand scope. The shared wasm-era
-            // ANF hoist otherwise snapshots a later argument before a sibling
-            // mutation block runs (len(xs), pop(xs), len(xs)).
             let mut stmts = Vec::new();
             let result = self.bind(a.clone(), Mutability::Let, &mut stmts);
             a.kind = IrExprKind::Block { stmts, expr: Some(Box::new(result)) };
@@ -66,9 +59,6 @@ impl Places<'_> {
         let mut call = e.clone();
         let IrExprKind::Call { args: actual, .. } = &mut call.kind else { unreachable!() };
         let mut stmts = Vec::new();
-        // A static global/member place has no address-evaluation effects.
-        // The ordinary emitter evaluates other arguments before borrowing
-        // the global cell, so a sibling call can update the current receiver.
         for (k, a) in actual.iter_mut().enumerate() {
             if k != at { *a = self.bind(a.clone(), Mutability::Let, &mut stmts); }
         }

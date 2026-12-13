@@ -1,12 +1,3 @@
-//! The WallShape hint matrix gate (#931).
-//!
-//! Every KNOWN wall shape must carry BOTH texts — the plain-language headline
-//! and the documented rewrite hint — or the CLI's shape-aware rendering
-//! silently degrades to the reason-as-headline form for that shape. `Other`
-//! must carry NEITHER: it is the "no specific rewrite" bucket, and giving it
-//! texts would stamp a generic hint onto walls it does not fit. Point-wise
-//! drift (a new shape added without its texts) fails here, not in the field.
-
 use almide_mir::lower::WallShape;
 
 const KNOWN_SHAPES: &[WallShape] = &[
@@ -49,8 +40,6 @@ fn shape_survives_construction_and_nesting() {
         WallShape::WhileHeapAccumulator,
         "while body with a heap-accumulator reassignment",
     );
-    // The wrapper pattern pipeline_c uses: nesting adds context to the reason
-    // but preserves the inner wall's span AND shape.
     let wrapped = almide_mir::lower::LowerError::shaped(
         inner.span(),
         inner.shape(),
@@ -58,7 +47,6 @@ fn shape_survives_construction_and_nesting() {
     );
     assert_eq!(wrapped.span(), Some(span));
     assert_eq!(wrapped.shape(), WallShape::WhileHeapAccumulator);
-    // `at` (no known shape) and the spanless legacy form both read as Other.
     let at = almide_mir::lower::LowerError::at(Some(span), "reason");
     assert_eq!(at.shape(), WallShape::Other);
     assert_eq!(at.span(), Some(span));

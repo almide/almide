@@ -1,15 +1,9 @@
-//! C-292: deep (incl. mutual) tail recursion must run in CONSTANT stack —
-//! `return_call` on tail-position direct calls. The stage-8 CI caught the
-//! regression this guards: the fixture passed on a laptop's generous stack
-//! and overflowed on the runner. This referee pins a SMALL stack so depth
-//! bugs cannot hide behind the host environment.
-
 use std::sync::{Arc, Mutex};
 
 fn run_small_stack(bytes: &[u8]) -> anyhow::Result<String> {
     wasmparser::validate(bytes)?;
     let mut cfg = wasmtime::Config::new();
-    cfg.max_wasm_stack(64 * 1024); // deliberately tiny: depth must be O(1)
+    cfg.max_wasm_stack(64 * 1024);
     let engine = wasmtime::Engine::new(&cfg)?;
     let module = wasmtime::Module::new(&engine, bytes)?;
     let out = Arc::new(Mutex::new(String::new()));
@@ -37,7 +31,6 @@ fn run_small_stack(bytes: &[u8]) -> anyhow::Result<String> {
         Err(wasmtime::Error::msg(format!("almide.exit({code}) in a tail-call fixture")))
     }
     linker.func_wrap("almide", "exit", exit_host)?;
-    // fs is never reached by this fixture — inert stubs satisfy the imports.
     linker.func_wrap(
         "almide",
         "fs_call",
@@ -67,10 +60,6 @@ fn deep_tail_recursion_is_constant_stack() {
     assert_eq!(wasm_out, interp.stdout);
 }
 
-/// Build `src` through the product leg (the C-132 move-mode rewrite
-/// included), run it on the tiny stack, and compare with `want` — native's
-/// output (`almide run`). The interpreter is not a referee here: its own
-/// recursion runs out of host stack at this depth.
 fn assert_constant_stack(name: &str, src: &str, want: &str) {
     let ir = almide_spine::s5::lower_to_ir(name, src).expect("lowers");
     let bytes = almide_wasm::emit_program(&ir).expect("emits");
@@ -78,11 +67,6 @@ fn assert_constant_stack(name: &str, src: &str, want: &str) {
     assert_eq!(wasm_out, want, "{name}: wasm");
 }
 
-/// #3662: a self tail call that forwards a `mut` parameter of a
-/// value-returning fn. The move-mode rewrite makes the callee return
-/// `(value, buffer)` and the caller write the buffer back after the call, so
-/// the call was a plain `call` and 100k levels exhausted the stack; the
-/// write-back now folds into the tail call (C-178's unbounded depth).
 #[test]
 fn self_tail_call_forwarding_a_mut_param_is_constant_stack() {
     let src = r#"fn go(mut s: String, i: Int) -> String =
@@ -102,8 +86,6 @@ effect fn main() -> Unit = {
     assert_constant_stack("mut_tail_self.almd", src, "100010\n100010\n");
 }
 
-/// #3662, the mutual twin: two fns hand the same `mut` buffer back and forth
-/// in tail position.
 #[test]
 fn mutual_tail_calls_forwarding_a_mut_param_are_constant_stack() {
     let src = r#"fn ping(mut xs: List[Int], i: Int) -> Int =
@@ -127,9 +109,6 @@ effect fn main() -> Unit = {
     assert_constant_stack("mut_tail_mutual.almd", src, "50000\n50000\n");
 }
 
-/// #3664: an EFFECT fn's self tail call forwarding its `mut` param. A
-/// never-err value fn binds the call under `!` before the write-back; the
-/// fold keeps the `!` on the tail call.
 #[test]
 fn effect_self_tail_call_forwarding_a_mut_param_is_constant_stack() {
     let src = r#"effect fn go(mut s: String, i: Int) -> String = {
@@ -150,8 +129,6 @@ effect fn main() -> Unit = {
     assert_constant_stack("mut_tail_effect.almd", src, "100010\n100010\n");
 }
 
-/// #3664: the was-Unit effect twin, whose body is a braced block (phase 3
-/// folds only a bare terminal `if` / `match`).
 #[test]
 fn effect_unit_self_tail_call_forwarding_a_mut_param_is_constant_stack() {
     let src = r#"effect fn go(mut xs: List[Int], i: Int) -> Unit = {
@@ -171,9 +148,6 @@ effect fn main() -> Unit = {
     assert_constant_stack("mut_tail_effect_unit.almd", src, "100000\n");
 }
 
-/// #3664: a CAN-ERR effect fn carries its buffer on the err arm. The err
-/// raised 60000 levels down must reach the caller with every push made
-/// before it (native's `&mut`); then a full-depth ok run.
 #[test]
 fn can_err_effect_tail_call_forwarding_a_mut_param_keeps_the_err_path() {
     let src = r#"effect fn go(mut xs: List[Int], i: Int, stop: Int) -> Int = {
@@ -201,8 +175,6 @@ effect fn main() -> Unit = {
     assert_constant_stack("mut_tail_can_err.almd", src, "stopped at 40000\n60000\n100000\n100000\n");
 }
 
-/// #3664: a fn with SEVERAL `mut` params forwarding all of them, with a
-/// value return and a was-Unit return.
 #[test]
 fn tail_call_forwarding_several_mut_params_is_constant_stack() {
     let src = r#"fn go(mut a: List[Int], mut b: String, i: Int) -> Int =
@@ -238,10 +210,6 @@ effect fn main() -> Unit = {
     assert_constant_stack("mut_tail_multi.almd", src, "200000\n100000\n100000\n100000\n100000\n");
 }
 
-/// #3664: the buffer is READ after a non-tail call in another arm. The
-/// non-tail write-back stays where it is; the tail arms still loop, and each
-/// loop-back must release the param block that write-back made an owner
-/// (it leaked one copy per level: 100k levels ran out of memory).
 #[test]
 fn mut_param_read_after_a_non_tail_call_keeps_its_value() {
     let src = r#"fn go(mut s: String, i: Int) -> Int =

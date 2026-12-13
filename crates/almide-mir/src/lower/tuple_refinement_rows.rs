@@ -1,34 +1,4 @@
-// The ordered refinement chain over a tuple of BORROWED components, widened to the
-// rows the column compilers decline: arm-scope binds at nested paths, String-literal
-// and list-shape tests, and arm guards. include!-spliced from control_b.rs, sharing
-// the lower module's imports.
-
 impl LowerCtx {
-    /// EXECUTE `match (a, b, …) { rows }` as an ORDERED chain when the plain refinement
-    /// chain ([`Self::try_lower_tuple_refinement_match`]) declines — the per-constructor
-    /// tuple sub-match the variant regroup builds over a ctor's payload fields:
-    ///
-    /// ```text
-    /// EWith(s, arms) => match (s, arms) {
-    ///   (EApp(EVar(tag), [x]), arms) if starts_with(tag, "%in:") => A,
-    ///   (s, arms) => B,
-    /// }
-    /// ```
-    ///
-    /// Column specialization would clone `B` into every branch that can still reach it
-    /// (and decline, since `B` binds); here each arm body lowers EXACTLY ONCE, under
-    /// `if <row cond> then <binds; body> else <rest of the chain>`. A row's condition is
-    /// the short-circuit conjunction of its component tests — a variant tag (its nested
-    /// fields read only under that tag), an Int/Bool/String literal, a list length (its
-    /// elements read only under that length) — and, for a guarded row, the guard
-    /// evaluated under the row's binds. Every read is a BORROW of a block the subject
-    /// owns (`Load`/`LoadHandle`, the `bind_variant_arm` discipline), so the only
-    /// ownership events are the arm bodies' own, balanced across the merge exactly as
-    /// the plain chain balances them.
-    ///
-    /// Admitted: every component a plain `Var`, each heap one already BORROWED (a
-    /// regrouped payload field — an owned component aliased by a binder would be a
-    /// second owner); the last row irrefutable and unguarded. `None` rolls back.
     pub(crate) fn try_lower_tuple_refinement_rows(
         &mut self,
         elements: &[IrExpr],
@@ -72,7 +42,6 @@ impl LowerCtx {
         dst
     }
 
-    /// The declared case `name` of the (non-generic) custom variant `ty`.
     fn refine_case(&self, ty: &Ty, name: &str) -> Option<VariantCaseLayout> {
         let tyname = self.custom_variant_type_name(ty)?;
         let layout = self.variant_layouts.by_type.get(&tyname)?;
@@ -82,7 +51,6 @@ impl LowerCtx {
         layout.case_by_ctor(name).cloned()
     }
 
-    /// Is `p` (over a component of type `ty`) inside the row subset?
     fn refine_pat_ok(&self, p: &IrPattern, ty: &Ty) -> bool {
         match p {
             IrPattern::Wildcard | IrPattern::Bind { .. } => true,
@@ -103,7 +71,6 @@ impl LowerCtx {
         }
     }
 
-    /// The chain: `if cond1 then {binds1; body1} else if … else {binds_n; body_n}`.
     fn refine_rows_chain(
         &mut self,
         elems: &[(ValueId, Ty)],
@@ -126,7 +93,6 @@ impl LowerCtx {
         };
         let pat_cond = self.refine_row_cond(elems, &pats)?;
         let cond = match (pat_cond, &arm.guard) {
-            // An unguarded irrefutable row: it always runs, the rest is unreachable.
             (None, None) => {
                 self.refine_row_binds(elems, &pats)?;
                 return lower_arm(self, &arm.body);
@@ -150,9 +116,6 @@ impl LowerCtx {
         Some(dst)
     }
 
-    /// A guarded row's condition: the guard evaluated under the row's binds, only once
-    /// the pattern holds (`if pat then guard else 0` — the binds read nothing the
-    /// pattern did not establish).
     fn refine_guard_cond(
         &mut self,
         elems: &[(ValueId, Ty)],
@@ -175,7 +138,6 @@ impl LowerCtx {
         Some(dst)
     }
 
-    /// The conjunction of a row's component tests (`None`: the row is irrefutable).
     fn refine_row_cond(&mut self, elems: &[(ValueId, Ty)], pats: &[IrPattern]) -> Option<Option<ValueId>> {
         let mut conj: Option<ValueId> = None;
         for (p, (v, ty)) in pats.iter().zip(elems.iter()) {
@@ -197,7 +159,6 @@ impl LowerCtx {
         }
     }
 
-    /// The test of `p` over the component value `v` (`Some(None)`: always matches).
     fn refine_cond(&mut self, v: ValueId, p: &IrPattern, ty: &Ty) -> Option<Option<ValueId>> {
         match p {
             IrPattern::Wildcard | IrPattern::Bind { .. } => Some(None),
@@ -212,8 +173,6 @@ impl LowerCtx {
         let value = match &expr.kind {
             IrExprKind::LitInt { value } => *value,
             IrExprKind::LitBool { value } => *value as i64,
-            // A String literal: the ordinary `s == "lit"` (the `string.eq` byte compare
-            // over the borrowed handle), in its own arm frame for the literal's temp.
             IrExprKind::LitStr { .. } => {
                 let s = self.refine_synth_var(v);
                 let test = refine_expr(
@@ -235,15 +194,12 @@ impl LowerCtx {
         Some(c)
     }
 
-    /// A fresh synthetic var naming the (already lowered) value `v`.
     fn refine_synth_var(&mut self, v: ValueId) -> VarId {
         let s = self.fresh_synth_var();
         self.value_of.insert(s, v);
         s
     }
 
-    /// The tag test of a variant block, and — only under a matching tag (a flat-marker
-    /// `if`, so an out-of-case slot is never read) — its refutable fields' tests.
     fn refine_ctor_cond(&mut self, v: ValueId, name: &str, args: &[IrPattern], ty: &Ty) -> Option<ValueId> {
         use crate::PrimKind;
         let case = self.refine_case(ty, name)?;
@@ -270,8 +226,6 @@ impl LowerCtx {
         })
     }
 
-    /// The length test of a list, and — only under a matching length — its refutable
-    /// elements' tests.
     fn refine_list_cond(&mut self, v: ValueId, elements: &[IrPattern], ty: &Ty) -> Option<ValueId> {
         let et = refine_list_elem_ty(ty)?;
         let xs = self.refine_synth_var(v);
@@ -311,7 +265,6 @@ impl LowerCtx {
         })
     }
 
-    /// `if cond then <inner> else 0` on the flat markers.
     fn refine_under(
         &mut self,
         cond: ValueId,
@@ -327,9 +280,6 @@ impl LowerCtx {
         Some(dst)
     }
 
-    /// Slot `slot` of the variant block behind handle `h`: a BORROWED handle for a heap
-    /// field, the raw i64 for a scalar one (only ever a literal-test operand — a scalar
-    /// BINDER reads through `bind_variant_arm`).
     fn refine_field(&mut self, h: ValueId, slot: usize, fty: &Ty) -> ValueId {
         use crate::PrimKind;
         let off = layout::slot_offset(slot) as i64;
@@ -343,8 +293,6 @@ impl LowerCtx {
         }
     }
 
-    /// Element `i` of the heap-element list `v`, BORROWED at the bounds-checked
-    /// `$elem_addr` (the list owns it — `try_lower_heap_list_elem_borrow`'s read).
     fn refine_list_elem(&mut self, v: ValueId, i: usize, et: &Ty) -> Option<ValueId> {
         use crate::PrimKind;
         if !is_heap_ty(et) {
@@ -363,7 +311,6 @@ impl LowerCtx {
         Some(dst)
     }
 
-    /// Bind every binder of a row (run where the row's condition holds).
     fn refine_row_binds(&mut self, elems: &[(ValueId, Ty)], pats: &[IrPattern]) -> Option<()> {
         for (p, (v, ty)) in pats.iter().zip(elems.iter()) {
             self.refine_binds(*v, p, ty)?;
@@ -374,7 +321,6 @@ impl LowerCtx {
     fn refine_binds(&mut self, v: ValueId, p: &IrPattern, ty: &Ty) -> Option<()> {
         match p {
             IrPattern::Wildcard | IrPattern::Literal { .. } => Some(()),
-            // The component itself: a scalar value, or a handle already borrowed.
             IrPattern::Bind { var, .. } => {
                 self.value_of.insert(*var, v);
                 Some(())
@@ -398,9 +344,6 @@ impl LowerCtx {
         }
     }
 
-    /// A variant block's binders: its direct `Bind` fields through `bind_variant_arm`
-    /// (scalar by slot read, heap as a borrowed slot handle), its nested refutable fields
-    /// recursively.
     fn refine_ctor_binds(&mut self, v: ValueId, name: &str, args: &[IrPattern], ty: &Ty) -> Option<()> {
         if !args.iter().any(refine_has_bind) {
             return Some(());
@@ -427,7 +370,6 @@ impl LowerCtx {
     }
 }
 
-/// A pattern that matches every value of its type (no test needed).
 fn refine_irrefutable(p: &IrPattern) -> bool {
     match p {
         IrPattern::Wildcard | IrPattern::Bind { .. } => true,
@@ -436,7 +378,6 @@ fn refine_irrefutable(p: &IrPattern) -> bool {
     }
 }
 
-/// Does `p` bind any variable?
 fn refine_has_bind(p: &IrPattern) -> bool {
     match p {
         IrPattern::Bind { .. } => true,
@@ -446,7 +387,6 @@ fn refine_has_bind(p: &IrPattern) -> bool {
     }
 }
 
-/// The element type of a heap-element `List[T]`.
 fn refine_list_elem_ty(ty: &Ty) -> Option<Ty> {
     use almide_lang::types::constructor::TypeConstructorId;
     match ty {

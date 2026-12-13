@@ -1,23 +1,3 @@
-//! A module-level `var` written from inside a literal callback that a native
-//! arm inlines (`list.map`, `filter`, `fold`, `any`) keeps every field it
-//! did not write, on both legs (#3317, C-187).
-//!
-//! The structural wasm leg classifies C-319 cells (vars a lambda captures and
-//! the frame mutates) by scanning the body. An inlined callback is a lambda,
-//! and the scan also saw the GLOBAL it writes, so the global's id joined the
-//! frame's cell set. A field write then read the global "through its cell":
-//! the record's first slot was copied as if it were the record, and the
-//! global was rebound to that copy. The output was a silently wrong record
-//! (`6 0` for `6 7`) or allocator words, depending on the route. Only a
-//! frame's LOCALS are cells now.
-//!
-//! The family is every write route a callback can take on a global: a field,
-//! a nested field, a mut receiver on a field (`list.push(buf.xs, …)`), a whole
-//! record assign, an index assign on a global list. It also covers a field
-//! write that reads the global it writes (`buf.v = buf.v + k`). Each route is
-//! exercised in a single file and from a sibling module. The expected output
-//! is pinned exactly, and both legs must print it.
-
 use std::path::Path;
 use std::process::Command;
 
@@ -83,7 +63,6 @@ fn field_any(k: Int) -> Unit = {
 }
 "#;
 
-/// The calls, in order; `{p}` is the module prefix (`` or `m.`).
 const CALLS: &[(&str, &str)] = &[
     ("field_map(3)", "field"),
     ("nested_filter(5)", "nested"),
@@ -110,7 +89,6 @@ fn main_body(prefix: &str) -> String {
     s
 }
 
-/// The sibling module: every fn public (types are public already).
 fn module_source() -> String {
     DECLS
         .lines()

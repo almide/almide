@@ -42,20 +42,10 @@ pub fn native_calls_witness(functions: &[MirFunction]) -> String {
     native_calls_witness_with(functions, &BTreeMap::new())
 }
 
-/// [`native_calls_witness`] for a render that served some calls through the
-/// runtime body their stdlib declaration names (`crate::native_hof`):
-/// `runtime` maps each such site (function, op index) to that body. Each
-/// distinct (body, heap-arg count) gets a block of its own after the
-/// program's — every param borrowed, no line event: the runtime body is
-/// trusted code that keeps no reference it was lent — and its site a row
-/// against it with each heap argument lent, as the render lends it (a
-/// moved list is one the caller never reads again). The out-of-range index
-/// stays past every block.
 pub(crate) fn native_calls_witness_with(functions: &[MirFunction], runtime: &BTreeMap<(String, usize), String>) -> String {
     let program: BTreeMap<String, MirFunction> = functions.iter().map(|f| (f.name.clone(), f.clone())).collect();
     let names: Vec<&str> = functions.iter().map(|f| f.name.as_str()).collect();
     let index_of: BTreeMap<&str, usize> = names.iter().enumerate().map(|(i, n)| (*n, i)).collect();
-    // The runtime blocks: one per (body, heap-arg count), in that order.
     let mut runtime_blocks: Vec<(String, usize)> = Vec::new();
     for f in functions {
         for (at, op) in f.ops.iter().enumerate() {
@@ -69,9 +59,6 @@ pub(crate) fn native_calls_witness_with(functions: &[MirFunction], runtime: &BTr
     }
     runtime_blocks.sort();
     let unknown = names.len() + runtime_blocks.len();
-    // A callee outside the program has no row only when the render serves it
-    // and borrows its heap args by the renderer contract
-    // ([`render_served_callee`]); any other gets the rejected index.
     let known = render_served_callee;
     let (table_targets, table_unseeable) = call_modes_witness_func_table(&program, &names);
     let heap_modes = |f: &MirFunction| -> Vec<String> {
@@ -92,8 +79,6 @@ pub(crate) fn native_calls_witness_with(functions: &[MirFunction], runtime: &BTr
                         let key = (runtime[&(f.name.clone(), at)].clone(), borrow_modes(args).len());
                         let idx = names.len() + runtime_blocks.iter().position(|b| *b == key).unwrap_or(runtime_blocks.len());
                         sites.push(site_row(idx, &borrow_modes(args)));
-                        // A runtime body that is a host op's (any capability
-                        // module's, verify.native-calls-hosts) is a host call.
                         if let Some(row) = crate::host_ops::HOST_OPS.iter().find(|o| o.symbol == key.0) {
                             hosts.push(crate::host_ops::native_host_id_of_call(row, Some(&key.0)).to_string());
                         }
@@ -103,7 +88,6 @@ pub(crate) fn native_calls_witness_with(functions: &[MirFunction], runtime: &BTr
                             hosts.push(id.to_string());
                         }
                         let Some(idx) = direct_callee_index(callee, &index_of, unknown, &known) else { continue };
-                        // The arguments the caller handed over right after this call.
                         let handed: Vec<ValueId> = (at + 1..f.ops.len())
                             .take_while(|j| f.call_moves.contains(j))
                             .filter_map(|j| match f.ops[j] {
@@ -111,8 +95,6 @@ pub(crate) fn native_calls_witness_with(functions: &[MirFunction], runtime: &BTr
                                 _ => None,
                             })
                             .collect();
-                        // One mode per heap param of the callee: what the caller did
-                        // with that argument — handed it over (1) or kept it (0).
                         let modes: Vec<String> = match program.get(callee.as_str()) {
                             Some(c) => args
                                 .iter()
@@ -128,8 +110,6 @@ pub(crate) fn native_calls_witness_with(functions: &[MirFunction], runtime: &BTr
                         sites.push(site_row(idx, &modes));
                     }
                     Op::CallIndirect { args, .. } => {
-                        // What the caller did with each heap argument: handed it
-                        // over (a call-site move follows the call) or kept it.
                         let handed: Vec<ValueId> = (at + 1..f.ops.len())
                             .take_while(|j| f.call_moves.contains(j))
                             .filter_map(|j| match f.ops[j] {
@@ -146,9 +126,6 @@ pub(crate) fn native_calls_witness_with(functions: &[MirFunction], runtime: &BTr
                             .collect();
                         let possible =
                             indirect_callee_indices(&program, &index_of, args, (table_targets.as_slice(), table_unseeable));
-                        // #4934: with every table entry seen, a site no entry's
-                        // shape fits reaches no program function — it has no row,
-                        // like a callee-free site. An unseeable table still refuses.
                         if possible.is_empty() && table_unseeable {
                             sites.push(site_row(unknown, &actual));
                         } else {
@@ -181,19 +158,9 @@ pub(crate) fn native_calls_witness_with(functions: &[MirFunction], runtime: &BTr
     blocks.collect::<Vec<_>>().join("#")
 }
 
-/// The witness host id of a `CallFn` to `callee` when it is a native host
-/// call: ANY host op row's call (decision row verify.native-calls-hosts — no
-/// capability module is left without ids). A class module's call (`fs`,
-/// `unix`) is named by the runtime symbol the floor serves it with, any other
-/// module's by its row ([`crate::host_ops::native_host_id_of_call`]); a call
-/// the sets do not name gets their total length (out of range: refused).
 fn native_host_site(callee: &str) -> Option<usize> {
     let row = crate::host_ops::host_op_for_call_name(callee)?;
     let symbol = crate::native_floor::declared(callee).map(|d| d.symbol.clone());
-    // A class call the floor declares no body for under this name is served
-    // through the runtime body its declaration names (a callback walker's
-    // typed twin, `crate::native_hof`): that site is recorded by the
-    // runtime-served branch above, by the symbol it calls.
     if symbol.is_none() && crate::host_ops::native_host_class(row.module).is_some() {
         return None;
     }

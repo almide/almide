@@ -1,11 +1,3 @@
-//! #1315: a `--debug` build's DWARF line table maps a code offset of the
-//! SHIPPED (stock-WASI) module back to the `.almd` file:line it came from.
-//!
-//! The probe is independent of the table's own bookkeeping: the call site is
-//! found by scanning the shipped bytes for a `call` to an exported function,
-//! its address is computed from the Code section, and the row covering it is
-//! read back through gimli's reader — the same parse a debugger does.
-
 use std::collections::BTreeMap;
 
 use almide::wasm_route::{route_wasm, ModuleSource, RouteOptions};
@@ -29,12 +21,7 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// The call to `fib` in the loop of `sum_to`: (line, column). It sits behind
-/// a `panic` whose `unreachable` the stock-WASI transform puts a `proc_exit`
-/// call in front of, so its shipped offset is NOT its emitted one.
 const LOOP_CALL: (u64, u64) = (7, 17);
-/// `fib`'s own line: the accumulator rewrite (#2577) keeps one of its two
-/// recursive calls, carrying the span of the `if` it rebuilt.
 const FIB_LINE: u64 = 1;
 
 struct Built {
@@ -43,8 +30,6 @@ struct Built {
     table: LineTable,
 }
 
-/// Emit `path` twice — plain, and under the recording guard — and ship the
-/// recorded one in its stock-WASI form with the line table attached.
 fn build(path: &str) -> Built {
     let src = std::fs::read_to_string(path).expect("fixture reads");
     let route = |src: &str| {
@@ -85,8 +70,6 @@ fn custom_sections(bytes: &[u8]) -> BTreeMap<String, &[u8]> {
     out
 }
 
-/// The code-section offset of every `call` to the function exported as
-/// `callee`.
 fn call_sites(bytes: &[u8], callee: &str) -> Vec<u64> {
     use wasmparser::{Operator, Payload};
     let (mut imports, mut target, mut code_start, mut sites) = (0u32, None, 0u64, Vec::new());
@@ -120,7 +103,6 @@ fn call_sites(bytes: &[u8], callee: &str) -> Vec<u64> {
     sites
 }
 
-/// The (file, line, column) the line program assigns to `addr`.
 fn line_of(bytes: &[u8], addr: u64) -> Option<(String, u64, u64)> {
     let sections = custom_sections(bytes);
     let load = |id: gimli::SectionId| -> Result<EndianSlice<'_, LittleEndian>, gimli::Error> {
@@ -132,7 +114,7 @@ fn line_of(bytes: &[u8], addr: u64) -> Option<(String, u64, u64)> {
         let unit = dwarf.unit(header).expect("unit");
         let Some(program) = unit.line_program.clone() else { continue };
         let mut rows = program.rows();
-        let mut prev: Option<(u64, u64, u64, u64)> = None; // (address, file, line, column)
+        let mut prev: Option<(u64, u64, u64, u64)> = None;
         while let Some((header, row)) = rows.next_row().expect("row") {
             if let Some((a, file, line, col)) = prev
                 && a <= addr
@@ -166,7 +148,6 @@ fn a_call_offset_in_the_shipped_module_maps_to_its_almd_line() {
         assert!(sections.contains_key(name), "{name} ships: {:?}", sections.keys().collect::<Vec<_>>());
     }
     assert!(custom_sections(&built.plain).is_empty(), "the default build carries no debug sections");
-    // The sections are appended: every byte of the plain module is where it was.
     assert_eq!(&built.shipped[..built.plain.len()], &built.plain[..]);
 
     let sites = call_sites(&built.shipped, "fib");
@@ -182,7 +163,6 @@ fn a_call_offset_in_the_shipped_module_maps_to_its_almd_line() {
         assert!(named.contains(&f), "{f} recorded: {named:?}");
     }
 
-    // The interpreter skips the custom sections and runs the module as before.
     let run = |bytes: &[u8]| {
         let (mut input, mut out, mut err) = (&b""[..], Vec::new(), Vec::new());
         let exit = almide_wasm_vm::run_program(bytes, almide_wasm_vm::Limits::default(), &mut input, &mut out, &mut err)
@@ -195,11 +175,6 @@ fn a_call_offset_in_the_shipped_module_maps_to_its_almd_line() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The span resolution the line table can have: per recorded function, the
-/// share of its instructions with a known line, and of those, the share whose
-/// innermost IR node carried the span itself (not inherited). A report:
-/// `cargo test -p almide-wasm --test dwarf_lines -- --ignored --nocapture`,
-/// with `ALMIDE_DWARF_FIXTURES` naming the files (comma-separated).
 #[test]
 #[ignore = "a measurement, not a gate"]
 fn span_resolution_report() {

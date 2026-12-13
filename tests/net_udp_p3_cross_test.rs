@@ -1,25 +1,3 @@
-//! UDP and name lookup on the WASI 0.3 component (#4306): the p3 shim over
-//! wasi:sockets@0.3 `udp-socket` and `ip-name-lookup` answers what native
-//! answers. C-442 and C-443's fixtures (spec/embedded_cross, the judge's
-//! own) are run natively and as the component on a stock wasmtime with the
-//! network granted (`-S inherit-network=y -S allow-ip-name-lookup=y`); stdout
-//! and the exit code must be identical, and each program must reach its
-//! closing `done` line, so two legs that fail alike cannot pass.
-//!
-//! Also here:
-//! - a component that names no udp op imports no wasi:sockets (the world
-//!   lists them; wit-component keeps only what the module calls), so an
-//!   echo program still runs with no network grant;
-//! - with no grant, binding reads as the classified permission text — the
-//!   same `<fn>(<host>:<port>): <class>` shape as every other failure (the
-//!   net/tcp design's Q7);
-//! - the capability bound: the udp ops reach `cap::NET` and nothing else, a
-//!   udp program's inferred effects grant it, and — the control — the same
-//!   op set under the effects minus the Net leaves is refused.
-//!
-//! The runtime floor is the pin policy's (wasmtime 46); below it the
-//! component tests skip, and under ALMIDE_EXPECT_TOOLS (CI) that is a
-//! failure.
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -32,7 +10,6 @@ fn almide_bin() -> String {
     std::env::var("ALMIDE_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_almide").to_string())
 }
 
-/// The installed wasmtime runs p3 components (the pin policy's floor, 46).
 fn wasmtime_runs_p3() -> bool {
     let Ok(o) = Command::new("wasmtime").arg("--version").output() else {
         assert!(std::env::var_os("ALMIDE_EXPECT_TOOLS").is_none(), "ALMIDE_EXPECT_TOOLS: wasmtime is not on PATH");
@@ -48,8 +25,6 @@ fn wasmtime_runs_p3() -> bool {
     true
 }
 
-/// stdout and the exit code, under a 120 s cap (a datagram that never
-/// arrives becomes a named failure, not a cancelled job).
 fn observe(mut cmd: Command, what: &str) -> (String, Option<i32>, String) {
     cmd.stdin(Stdio::null());
     let out = capped_run::output_capped(cmd, Duration::from_secs(120)).unwrap_or_else(|e| panic!("{what}: {e}"));
@@ -64,7 +39,6 @@ fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("spec/embedded_cross").join(format!("{name}.almd"))
 }
 
-/// `src` as a WASI 0.3 component at `out`, or the build's stderr.
 fn build_p3(src: &Path, out: &Path) -> Result<(), String> {
     let built = Command::new(almide_bin())
         .args(["build", src.to_str().expect("utf8"), "--target", "wasm", "--component", "-o", out.to_str().expect("utf8")])
@@ -75,8 +49,6 @@ fn build_p3(src: &Path, out: &Path) -> Result<(), String> {
     if built.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&built.stderr).into_owned()) }
 }
 
-/// `src` by the default `almide build --target wasm` at `out` — a program
-/// with a socket op builds as the WASI 0.3 component without a flag.
 fn build_default(src: &Path, out: &Path) -> Result<(), String> {
     let built = Command::new(almide_bin())
         .args(["build", src.to_str().expect("utf8"), "--target", "wasm", "-o", out.to_str().expect("utf8")])
@@ -87,7 +59,6 @@ fn build_default(src: &Path, out: &Path) -> Result<(), String> {
     if built.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&built.stderr).into_owned()) }
 }
 
-/// `wasmtime run` with the network grant (`granted`) or without.
 fn run_p3(wasm: &Path, granted: bool) -> (String, Option<i32>, String) {
     let mut cmd = Command::new("wasmtime");
     cmd.arg("run");
@@ -130,8 +101,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// A program without a udp op carries no wasi:sockets import; one with
-/// them, run with no network grant, reads the classified permission text.
 #[test]
 fn sockets_ship_only_with_udp_ops_and_a_missing_grant_is_the_permission_text() {
     if !wasmtime_runs_p3() {
@@ -152,7 +121,6 @@ fn sockets_ship_only_with_udp_ops_and_a_missing_grant_is_the_permission_text() {
     }
 }
 
-/// The effect names the checker reports for any function of `src`.
 fn effects(src: &Path) -> BTreeSet<String> {
     let o = Command::new(almide_bin()).args(["check", "--effects", src.to_str().expect("utf8")]).stdin(Stdio::null()).output().expect("almide");
     let text = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
@@ -166,9 +134,6 @@ fn effects(src: &Path) -> BTreeSet<String> {
     out
 }
 
-/// The capabilities a set of effect names grants the udp family: the
-/// network, through any Net leaf (tests/wasm_imports_within_effects_test.rs's
-/// `CAPS_BY_EFFECT` rows for `Net.fetch` / `Net.listen`).
 fn net_grant(effects: &BTreeSet<String>) -> BTreeSet<u32> {
     effects.iter().filter(|e| e.starts_with("Net.")).map(|_| almide_wasm::cert_project::cap::NET).collect()
 }
@@ -192,18 +157,11 @@ fn the_udp_ops_reach_the_network_only_and_a_grant_without_net_refuses_them() {
         let reach: BTreeSet<u32> = udp.iter().flat_map(|op| op_caps(*op).iter().copied()).collect();
         let eff = effects(&src);
         assert!(reach.is_subset(&net_grant(&eff)), "{name}: the udp ops reach {reach:?}, the effects {eff:?} grant {:?}", net_grant(&eff));
-        // The control: the same op set under the effects without their Net
-        // leaves is outside the grant.
         let without: BTreeSet<String> = eff.iter().filter(|e| !e.starts_with("Net.")).cloned().collect();
         assert!(!reach.is_subset(&net_grant(&without)), "{name}: a grant without Net still admits {reach:?}");
     }
 }
 
-/// A program naming the full-response client (op 65, which only the p3 shim
-/// serves) runs on `almide run --target wasm` as its p3 component
-/// (ADR-0023 step 7). One that also binds a udp socket used to be E081 there
-/// (no single route served both); it now runs as the component, whose host
-/// grants the network as the core-module route does, and answers as native.
 const MIXED: &str = r#"import http
 import net
 

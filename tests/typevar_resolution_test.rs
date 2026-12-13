@@ -1,14 +1,9 @@
-//! Regression tests: verify that inference TypeVars (?N) are fully resolved
-//! before reaching codegen. These patterns previously caused WASM codegen
-//! to produce incorrect code due to unresolved TypeVars.
-
 use almide::lexer::Lexer;
 use almide::parser::Parser;
 use almide::canonicalize;
 use almide::check::Checker;
 use almide::types::Ty;
 
-/// Parse, check, and lower a program. Returns the IR VarTable for inspection.
 fn lower(input: &str) -> almide::ir::IrProgram {
     let tokens = Lexer::tokenize(input);
     let mut parser = Parser::new(tokens);

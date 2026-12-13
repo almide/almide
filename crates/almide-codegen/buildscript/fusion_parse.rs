@@ -1,18 +1,3 @@
-//! Shared parser for `@rewrite(from = "...", to = "...")` attributes in
-//! `stdlib/matrix.almd`. Two build.rs consumers depend on this:
-//!
-//! - `almide-codegen/build.rs` — emits a `FusionRule` registry used by
-//!   the imperative `MatrixFusionPass`.
-//! - `almide-egg-lab/build.rs` — emits `egg::rewrite!` invocations for
-//!   the saturation-based fusion path.
-//!
-//! Both emitters read the same attribute set, so the parser is one text:
-//! this file is canonical, and `crates/almide-egg-lab/buildscript/
-//! fusion_parse.rs` is a byte-identical copy (#3361 — a `#[path]` into a
-//! sibling crate does not exist once the crate is vendored on its own);
-//! `scripts/check-build-inputs-in-package.sh` refuses a copy that drifts.
-//! Emitters stay in their own crate.
-
 #[derive(Debug)]
 pub enum Pat {
     Call { func: String, children: Vec<Pat> },

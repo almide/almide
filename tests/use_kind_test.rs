@@ -1,12 +1,3 @@
-//! #2186 step 2: the ONE use-kind walk (`almide_codegen::use_kind`) and the
-//! borrow policy `BorrowInsertion` states over it. Hand-built IR pins (a)
-//! the position every node puts its children in, (b) the counts and write
-//! sets the clone and capture passes read, and (c) the fixed point: a param
-//! is borrowed when every occurrence keeps it, owned when one moves it,
-//! `&mut` when a callee slot is, and the iteration converges by monotone
-//! ascent — a mutual-recursion group and a cross-module mirror both settle
-//! on the borrowed answer without ever reading a pessimistic first round.
-
 use almide::codegen::pass::{BorrowInsertionPass, NanoPass, Target};
 use almide::codegen::use_kind::{written_vars, Chain, Ctor, ExplicitBorrows, Site, SlotMode, SlotOracle, UseSites};
 use almide::ir::*;
@@ -95,8 +86,6 @@ fn record_decl(name: &str) -> IrTypeDecl {
     }
 }
 
-/// A slot oracle that borrows the slots of one named callee and consumes
-/// everything else — enough to see the `Arg` modes flow through.
 struct Borrows(&'static str);
 
 impl SlotOracle for Borrows {
@@ -113,14 +102,11 @@ fn sites(uses: &UseSites, v: VarId) -> Vec<Site> {
     uses.of(v).map(|u| u.site).collect()
 }
 
-// ── (a) positions ──────────────────────────────────────────────────
-
 #[test]
 fn every_constructor_operand_and_the_tail_are_consuming_positions() {
     let mut vt = VarTable::new();
     let xs = vt.alloc(sym("xs"), list_ty(), Mutability::Let, None);
     let s = vt.alloc(sym("s"), Ty::String, Mutability::Let, None);
-    // { let t = [xs]; ok(s) }  with a `${s}` interpolation and a concat on the way
     let interp = e(IrExprKind::StringInterp { parts: vec![IrStringPart::Expr { expr: var(s, Ty::String) }] }, Ty::String);
     let concat = e(IrExprKind::BinOp { op: BinOp::ConcatStr, left: Box::new(var(s, Ty::String)), right: Box::new(interp) }, Ty::String);
     let t = vt.alloc(sym("t"), list_ty(), Mutability::Let, None);
@@ -131,7 +117,6 @@ fn every_constructor_operand_and_the_tail_are_consuming_positions() {
     let uses = UseSites::of_expr(&body, Site::Result, &ExplicitBorrows);
     assert_eq!(sites(&uses, xs), vec![Site::Construct(Ctor::List)]);
     assert_eq!(sites(&uses, s), vec![Site::Concat, Site::Construct(Ctor::Interp), Site::Construct(Ctor::Ok)]);
-    // A bare tail IS a result position.
     let tail = UseSites::of_expr(&var(s, Ty::String), Site::Result, &ExplicitBorrows);
     assert_eq!(sites(&tail, s), vec![Site::Result]);
 }
@@ -140,18 +125,15 @@ fn every_constructor_operand_and_the_tail_are_consuming_positions() {
 fn projections_root_a_chain_that_remembers_where_the_whole_chain_sits() {
     let mut vt = VarTable::new();
     let t = vt.alloc(sym("t"), record_ty(), Mutability::Let, None);
-    // Tok { text: t.text }  — one-level heap projection into a record literal
     let rec = e(IrExprKind::Record { name: Some(sym("Tok")), fields: vec![(sym("text"), member(var(t, record_ty()), "text", Ty::String))] }, record_ty());
     let uses = UseSites::of_expr(&rec, Site::Result, &ExplicitBorrows);
     let u = uses.of(t).next().expect("one occurrence");
     assert_eq!(u.site, Site::Member);
     assert_eq!(u.chain, Some(Chain { top: Site::Construct(Ctor::Record), len: 1, heap: true }));
-    // (t.n) + 1 — a scalar projection inside an operand: heap=false, the chain top is the operand
     let sum = e(IrExprKind::BinOp { op: BinOp::AddInt, left: Box::new(member(var(t, record_ty()), "n", Ty::Int)), right: Box::new(lit(1)) }, Ty::Int);
     let uses = UseSites::of_expr(&sum, Site::Result, &ExplicitBorrows);
     let u = uses.of(t).next().expect("one occurrence");
     assert_eq!(u.chain, Some(Chain { top: Site::Operand, len: 1, heap: false }));
-    // &mut (t.text) — the chain top is the mutable borrow, and `in_mut` holds
     let mb = borrow(member(var(t, record_ty()), "text", Ty::String), true);
     let uses = UseSites::of_expr(&mb, Site::Operand, &ExplicitBorrows);
     let u = uses.of(t).next().expect("one occurrence");
@@ -165,8 +147,6 @@ fn call_slots_come_from_the_oracle_and_closures_raise_the_depth() {
     let xs = vt.alloc(sym("xs"), list_ty(), Mutability::Let, None);
     let i = vt.alloc(sym("i"), Ty::Int, Mutability::Let, None);
     let lambda = || e(IrExprKind::Lambda { params: vec![(i, Ty::Int)], body: Box::new(call("g", vec![var(xs, list_ty())], Ty::Int)), lambda_id: None }, Ty::Int);
-    // `h(xs, (i) => g(xs))` with `h` consuming every slot: the lambda is a
-    // closure the callee may keep, so the occurrence inside it is a capture.
     let body = block(vec![], call("h", vec![var(xs, list_ty()), lambda()], Ty::Int));
     let uses = UseSites::of_expr(&body, Site::Result, &Borrows("f"));
     let all: Vec<_> = uses.of(xs).collect();
@@ -174,9 +154,6 @@ fn call_slots_come_from_the_oracle_and_closures_raise_the_depth() {
     assert_eq!(all[0].depth, 0);
     assert_eq!(all[1].site, Site::Arg(SlotMode::Consume));
     assert_eq!(all[1].depth, 1);
-    // `f(xs, (i) => g(xs))` with `f` borrowing every slot: the lambda sits at
-    // a NON-ESCAPING fn slot (#2288) and is a scope — depth stays 0 and the
-    // body is a loop body (`in_loop`), exactly like a fused chain step.
     let body = block(vec![], call("f", vec![var(xs, list_ty()), lambda()], Ty::Int));
     let uses = UseSites::of_expr(&body, Site::Result, &Borrows("f"));
     let all: Vec<_> = uses.of(xs).collect();
@@ -205,12 +182,8 @@ fn iterator_chains_flag_every_occurrence_under_them() {
     let src = uses.of(xs).next().expect("source");
     assert_eq!(src.site, Site::Iterable { consumed: false });
     assert!(src.in_chain);
-    // A chain lambda is a scope that runs per element, not a closure: its
-    // occurrences stay at depth 0 and are loop occurrences.
     assert!(uses.of(acc).all(|u| u.in_chain && u.depth == 0 && u.in_loop));
 }
-
-// ── (b) counts and writes ──────────────────────────────────────────
 
 #[test]
 fn counts_every_node_and_in_place_target_but_not_a_reassignment() {
@@ -229,8 +202,6 @@ fn counts_every_node_and_in_place_target_but_not_a_reassignment() {
     assert_eq!(written_vars(&body), [xs, ys].into_iter().collect());
     assert!(uses.occurs(xs) && !uses.occurs(ys));
 }
-
-// ── (c) the borrow policy at the fixed point ───────────────────────
 
 fn run(program: IrProgram) -> IrProgram {
     BorrowInsertionPass.run(program, Target::Rust).program
@@ -269,10 +240,6 @@ fn a_heap_field_moved_into_a_record_literal_owns_its_root() {
 
 #[test]
 fn ownership_flows_through_callees_and_a_mutual_recursion_settles_borrowed() {
-    // leaf(xs) reads; mid(xs) = leaf(xs); top(xs) = mid(xs) — all borrowed.
-    // ping(xs) = pong(xs); pong(xs) = if .. then 0 else ping(xs) — the
-    // #2040 group: the optimistic first round keeps both borrowed.
-    // sink(xs) = [xs]; via(xs) = sink(xs) — via must own what sink moves.
     let mut vt = VarTable::new();
     let mk = |vt: &mut VarTable, name: &str, body: &dyn Fn(VarId) -> IrExpr| {
         let p = param(vt, "xs", list_ty());
@@ -302,8 +269,6 @@ fn ownership_flows_through_callees_and_a_mutual_recursion_settles_borrowed() {
 
 #[test]
 fn a_param_handed_to_a_mutating_slot_is_a_mutable_borrow() {
-    // push(xs) = list.push(xs, 1) — the seeded `almide_rt_list_push` takes
-    // its list `&mut`, so the forwarding param does too.
     let mut vt = VarTable::new();
     let p = param(&mut vt, "xs", list_ty());
     let body = e(IrExprKind::RuntimeCall { symbol: sym("almide_rt_list_push"), args: vec![var(p.var, list_ty()), lit(1)] }, Ty::Unit);
@@ -314,11 +279,6 @@ fn a_param_handed_to_a_mutating_slot_is_a_mutable_borrow() {
 
 #[test]
 fn a_cross_module_mirror_is_read_optimistically_so_the_ascent_never_descends() {
-    // Root `use(t)` calls the bare convention key `Tok.show` of module `m`'s
-    // `Tok.show(t)`, which only reads its param. The root round runs before
-    // the module's mirrors exist; the key must count as pending (borrowed)
-    // there, not as unknown (owned) — a descent Own → Ref on the next round
-    // is the ICE the monotone check raises.
     let mut vt = VarTable::new();
     let t = param(&mut vt, "t", record_ty());
     let use_fn = func("use", vec![t.clone()], call("Tok.show", vec![var(t.var, record_ty())], Ty::Int));

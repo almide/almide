@@ -1,17 +1,3 @@
-//! What the extracted gate source is rewritten onto: loom's primitives, each
-//! wrapped with a `Live` witness (see lib.rs).
-//!
-//! SeqCst. Loom models a SeqCst access as AcqRel, which admits store-buffering
-//! outcomes C11 forbids — and the slot protocol is a store-buffering shape
-//! (withdraw: store the null, load `readers`; steal: add to `readers`, load
-//! the pointer). Taken as is, loom would report that outcome as a protocol
-//! bug that no C11 execution has. Loom does model `fence(SeqCst)`, so a SeqCst
-//! access here is a SeqCst fence, the access, and another SeqCst fence. That
-//! restores the C11 SC order among SeqCst accesses; it also orders the
-//! surrounding non-SeqCst accesses of the same thread more strictly than a
-//! bare SeqCst access would, which is the model's trust boundary (recorded in
-//! proofs/gate-verification.toml under this gate's `blind`).
-
 use std::sync::atomic::Ordering as O;
 
 pub struct Live(loom::cell::UnsafeCell<()>);

@@ -1,27 +1,3 @@
-//! TOML-driven template renderer (Layer 3).
-//!
-//! Templates define ONLY syntax — no semantic logic.
-//! Semantic decisions are made by Nanopass passes (Layer 2)
-//! and recorded as TargetAttrs on IR nodes.
-//!
-//! Template format:
-//! ```toml
-//! [if_expr]
-//! template = "if {cond} {{ {then} }} else {{ {else} }}"
-//!
-//! [some_expr]
-//! template = "Some({inner})"
-//!
-//! [[call_expr]]
-//! when_attr = "needs_try"
-//! template = "{callee}({args})?"
-//! ```
-//!
-//! Templates can have conditional variants selected by:
-//! - `when_type`: type of the expression (Int, Float, String, List, etc.)
-//! - `when_attr`: TargetAttrs flag (needs_try, needs_clone, etc.)
-//! - Default: the unguarded template
-
 use std::collections::HashMap;
 
 /// A single template rule with optional guard conditions.
@@ -46,13 +22,11 @@ impl TemplateEntry {
     /// Select the first matching rule given type and attrs.
     pub fn select(&self, ty: Option<&str>, attrs: &[&str]) -> Option<&TemplateRule> {
         for rule in &self.rules {
-            // Check when_type guard
             if let Some(ref guard_ty) = rule.when_type {
                 if ty != Some(guard_ty.as_str()) {
                     continue;
                 }
             }
-            // Check when_attr guard
             if let Some(ref guard_attr) = rule.when_attr {
                 if !attrs.contains(&guard_attr.as_str()) {
                     continue;
@@ -94,7 +68,6 @@ impl TemplateSet {
     ) -> Option<String> {
         let entry = self.get(construct)?;
         let rule = entry.select(ty, attrs)?;
-        // Convert HashMap to slice for fill_template
         let pairs: Vec<(&str, &str)> = bindings.iter().map(|(&k, v)| (k, v.as_str())).collect();
         Some(fill_template(&rule.template, &pairs))
     }
@@ -113,9 +86,6 @@ impl TemplateSet {
     }
 }
 
-/// Placeholder-name-collection sub-loop of `fill_template`, extracted
-/// verbatim (cog>30 decomposition) — consumes chars up to (and including)
-/// the closing `}`, standard tokenizer sub-extraction idiom.
 fn read_placeholder_name(chars: &mut std::iter::Peekable<std::str::Chars>) -> String {
     let mut name = String::new();
     for inner in chars.by_ref() {
@@ -127,21 +97,17 @@ fn read_placeholder_name(chars: &mut std::iter::Peekable<std::str::Chars>) -> St
     name
 }
 
-/// Fill `{placeholder}` holes in a template string.
-/// `{{` and `}}` are escape sequences for literal `{` and `}`.
 fn fill_template(template: &str, bindings: &[(&str, &str)]) -> String {
     let mut result = String::with_capacity(template.len() * 2);
     let mut chars = template.chars().peekable();
 
     while let Some(ch) = chars.next() {
         if ch == '{' {
-            // Check for `{{` escape → literal `{`
             if chars.peek() == Some(&'{') {
                 chars.next();
                 result.push('{');
             } else {
                 let name = read_placeholder_name(&mut chars);
-                // Look up binding; if not found, keep placeholder as-is
                 if let Some(value) = bindings.iter().find(|(k, _)| *k == name.as_str()).map(|(_, v)| *v) {
                     result.push_str(value);
                 } else {
@@ -151,7 +117,6 @@ fn fill_template(template: &str, bindings: &[(&str, &str)]) -> String {
                 }
             }
         } else if ch == '}' {
-            // Check for `}}` escape → literal `}`
             if chars.peek() == Some(&'}') {
                 chars.next();
             }
@@ -163,8 +128,6 @@ fn fill_template(template: &str, bindings: &[(&str, &str)]) -> String {
 
     result
 }
-
-// ── TOML Loading ──
 
 /// Load templates from a TOML string.
 /// Handles both single `[construct]` and array `[[construct]]` forms.
@@ -179,19 +142,15 @@ pub fn load_from_toml(target_name: &str, toml_str: &str) -> TemplateSet {
     ts
 }
 
-/// Per-`(key, value)` body of `load_from_toml`'s loop, extracted verbatim
-/// (cog>30 decomposition, pattern 1 — `ts` is a write-only accumulator).
 fn load_toml_entry(ts: &mut TemplateSet, key: &str, value: &toml::Value) {
     let mut rules = Vec::new();
 
     match value {
-        // Single rule: [construct_name]
         toml::Value::Table(t) => {
             if let Some(rule) = parse_rule(t) {
                 rules.push(rule);
             }
         }
-        // Array of rules: [[construct_name]]
         toml::Value::Array(arr) => {
             for item in arr {
                 if let toml::Value::Table(t) = item {
@@ -205,11 +164,9 @@ fn load_toml_entry(ts: &mut TemplateSet, key: &str, value: &toml::Value) {
     }
 
     if !rules.is_empty() {
-        // Merge with existing entry (allows [[construct]] to extend [construct])
         let entry = ts.entries.entry(key.to_string()).or_insert_with(|| TemplateEntry {
             rules: Vec::new(),
         });
-        // Guarded rules first, default rules last
         let mut guarded: Vec<TemplateRule> = Vec::new();
         let mut defaults: Vec<TemplateRule> = Vec::new();
         for r in rules {
@@ -219,7 +176,6 @@ fn load_toml_entry(ts: &mut TemplateSet, key: &str, value: &toml::Value) {
                 defaults.push(r);
             }
         }
-        // Prepend guarded rules (checked first), then append defaults
         let mut merged = guarded;
         merged.append(&mut defaults);
         merged.append(&mut entry.rules);
@@ -247,7 +203,6 @@ pub fn rust_templates() -> TemplateSet {
 pub fn rust_templates_inline() -> TemplateSet {
     let mut ts = TemplateSet::new("rust");
 
-    // if/else
     ts.entries.insert("if_expr".into(), TemplateEntry {
         rules: vec![TemplateRule {
             template: "if {cond} {{ {then} }} else {{ {else} }}".into(),
@@ -256,7 +211,6 @@ pub fn rust_templates_inline() -> TemplateSet {
         }],
     });
 
-    // let binding
     ts.entries.insert("let_binding".into(), TemplateEntry {
         rules: vec![TemplateRule {
             template: "let {name}: {type} = {value};".into(),
@@ -265,7 +219,6 @@ pub fn rust_templates_inline() -> TemplateSet {
         }],
     });
 
-    // var binding
     ts.entries.insert("var_binding".into(), TemplateEntry {
         rules: vec![TemplateRule {
             template: "let mut {name}: {type} = {value};".into(),
@@ -274,7 +227,6 @@ pub fn rust_templates_inline() -> TemplateSet {
         }],
     });
 
-    // some(x)
     ts.entries.insert("some_expr".into(), TemplateEntry {
         rules: vec![TemplateRule {
             template: "Some({inner})".into(),
@@ -283,16 +235,13 @@ pub fn rust_templates_inline() -> TemplateSet {
         }],
     });
 
-    // none
     ts.entries.insert("none_expr".into(), TemplateEntry {
         rules: vec![
-            // With type hint (when inference needs help)
             TemplateRule {
                 template: "None::<{type_hint}>".into(),
                 when_type: None,
                 when_attr: Some("none_type_hint".into()),
             },
-            // Default
             TemplateRule {
                 template: "None".into(),
                 when_type: None,
@@ -301,7 +250,6 @@ pub fn rust_templates_inline() -> TemplateSet {
         ],
     });
 
-    // ok(x)
     ts.entries.insert("ok_expr".into(), TemplateEntry {
         rules: vec![TemplateRule {
             template: "Ok({inner})".into(),
@@ -310,7 +258,6 @@ pub fn rust_templates_inline() -> TemplateSet {
         }],
     });
 
-    // err(x)
     ts.entries.insert("err_expr".into(), TemplateEntry {
         rules: vec![TemplateRule {
             template: "Err({inner}.to_string())".into(),
@@ -319,11 +266,6 @@ pub fn rust_templates_inline() -> TemplateSet {
         }],
     });
 
-    // binary op: concat. Both arms route through AlmideConcat, whose owned
-    // impls extend in place (`push_str` / `extend`) — same bytes as the old
-    // `format!("{}{}")` String arm, but an OWNED left operand (the TCO
-    // accumulator move) keeps its capacity, so a tail-recursive string
-    // builder is amortized O(n) instead of reallocating every iteration.
     ts.entries.insert("concat_expr".into(), TemplateEntry {
         rules: vec![
             TemplateRule {
@@ -339,7 +281,6 @@ pub fn rust_templates_inline() -> TemplateSet {
         ],
     });
 
-    // function call with try
     ts.entries.insert("call_expr".into(), TemplateEntry {
         rules: vec![
             TemplateRule {
@@ -378,9 +319,6 @@ mod tests {
     #[test]
     fn test_concat_type_dispatch() {
         let ts = rust_templates();
-        // Both arms route through AlmideConcat: the owned String impl
-        // extends in place (push_str), so a TCO-moved accumulator keeps its
-        // capacity — the old format!("{}{}") arm reallocated every step.
         let str_result = ts.render_with("concat_expr", Some("String"), &[], &[("left", "a"), ("right", "b")]);
         assert_eq!(str_result, Some("AlmideConcat::concat(a, b)".to_string()));
 
@@ -454,7 +392,6 @@ template = "{callee}({args})"
 
     #[test]
     fn test_rust_toml_loads() {
-        // Verify the actual rust.toml loads without panicking
         let ts = rust_templates();
         assert!(ts.get("if_expr").is_some());
         assert!(ts.get("some_expr").is_some());

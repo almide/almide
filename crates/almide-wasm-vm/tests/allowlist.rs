@@ -1,24 +1,13 @@
-//! REQ-VM-2: the VM's closed instruction set is EXACTLY the set the shipped
-//! artifact can contain — every instruction the structural emitter and the
-//! `to_wasi` shims can write, and nothing else. Both directions are checked
-//! against the emitter's source, so a new instruction in the emitter fails
-//! here until the VM implements it (or the emitter stops using it), and an
-//! instruction the emitter no longer writes cannot linger in the VM.
-
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use almide_wasm_vm::ir::{CONTROL_AND_VARIABLE, LOADS, STORES, VECTOR};
 use almide_wasm_vm::numeric::NUMERIC;
 
-/// Methods whose names match the instruction pattern but that build types,
-/// not code. Shrink-only: a new entry needs a reason.
 const NOT_INSTRUCTIONS: &[&str] = &[
-    "table_type", // wasm_encoder::reencode — a table's type, in the table section
+    "table_type",
 ];
 
-/// The instruction-sink method for a text-format name: `i32.add` →
-/// `i32_add`, and the four Rust keywords take a trailing underscore.
 fn sink_method(text: &str) -> String {
     match text {
         "loop" | "if" | "else" | "return" => format!("{text}_"),
@@ -48,7 +37,6 @@ fn looks_like_instruction(ident: &str) -> bool {
     PREFIXES.iter().any(|p| ident.starts_with(p)) || CONTROL.contains(&ident)
 }
 
-/// Every `.ident(` in a source text whose ident looks like an instruction.
 fn scan(text: &str, into: &mut BTreeSet<String>) {
     let b = text.as_bytes();
     let mut i = 0;
@@ -87,23 +75,17 @@ fn emitter_set() -> BTreeSet<String> {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("crates dir");
     let mut files = Vec::new();
     rust_files(&crates.join("almide-wasm/src"), &mut files);
-    // the to_wasi transform's shims: code appended to every shipped artifact
-    // (its own crate since #2554, re-exported as `almide_wasm_run::wasi`)
     files.push(crates.join("almide-wasi/src/lib.rs"));
     files.push(crates.join("almide-wasi/src/wasi_shims.rs"));
     let mut set = BTreeSet::new();
     for f in &files {
         scan(&std::fs::read_to_string(f).expect("readable source"), &mut set);
     }
-    // the p1 fs service (#2742): WAT text spliced into every artifact whose
-    // op set reaches an fs op, so its instructions are shipped ones too
     let wat = std::fs::read_to_string(crates.join("almide-wasi/src/fs_service.wat")).expect("readable source");
     scan_wat(&wat, &mut set);
     set
 }
 
-/// Every instruction a WAT text writes, as its sink-method name: the word
-/// after each `(`, minus the module-structure keywords and comments.
 fn scan_wat(text: &str, into: &mut BTreeSet<String>) {
     const STRUCTURE: &[&str] =
         &["module", "import", "func", "param", "result", "local", "global", "memory", "data", "export", "then", "mut", "type"];
@@ -114,7 +96,6 @@ fn scan_wat(text: &str, into: &mut BTreeSet<String>) {
                 piece.chars().take_while(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '_' || *c == '.').collect();
             if !word.is_empty() && !STRUCTURE.contains(&word.as_str()) {
                 let method = sink_method(&word);
-                // `(else ...)` is the folded form's arm, the sink's `else_`
                 into.insert(method);
             }
         }

@@ -1,17 +1,3 @@
-//! A dependency's own relative `path` dependency resolves against the
-//! directory of the `almide.toml` that declares it, not against the process
-//! working directory (#2844, the Cargo rule).
-//!
-//! Layout (the issue's repro, plus a diamond: b → d and c → d, both by `../d`):
-//!
-//!   deps/d/        [package] name = "d"
-//!   deps/b/        d = { path = "../d" }      ← relative to deps/b/
-//!   deps/c/        d = { path = "../d" }      ← relative to deps/c/
-//!   app/           b = { path = "../deps/b" }, c = { path = "../deps/c" }
-//!
-//! Before the fix `../d` was looked up from `app/` and the build stopped with
-//! "path dependency 'd' not found: ../d".
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -35,7 +21,6 @@ fn write(path: PathBuf, body: &str) {
     std::fs::write(path, body).expect("write");
 }
 
-/// Returns the `app/` directory of a fresh scratch tree.
 fn scratch(name: &str) -> PathBuf {
     let root = std::env::temp_dir().join(format!("almide-issue2844-{}-{}", name, std::process::id()));
     let _ = std::fs::remove_dir_all(&root);

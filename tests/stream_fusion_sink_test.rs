@@ -1,16 +1,3 @@
-//! #3584 / #3585, native leg: the two reasons spectralnorm's `enumerate`
-//! spelling (`v |> list.enumerate |> list.map(…) |> fsum`) ran 1.55x its
-//! imperative twin.
-//!
-//! - #3584: a chain ending in a call to a user fn whose whole body is one
-//!   list call over its only parameter (`fsum`, `total`) collected a `Vec`
-//!   and passed it, where the same fold written inline fused. The optimizer
-//!   now inlines such a sink into a chain argument (`sink_inline.rs`), and
-//!   `StreamFusion` fuses the result under its usual merge rule.
-//! - #3585: an `enumerate`-sourced chain rendered its list param owned, so
-//!   every caller cloned the list. A `Copy` element needs no ownership
-//!   whatever the adapters between it and a lambda.
-
 use std::process::Command;
 
 fn almide(dir: &std::path::Path, program: &str, args: &[&str]) -> String {
@@ -35,8 +22,6 @@ fn run(program: &str) -> String {
     almide(dir.path(), program, &["run"])
 }
 
-/// The emitted body of one function, from its signature to the closing brace
-/// in column 0.
 fn emitted_fn(rust: &str, name: &str) -> String {
     let head = format!("fn {name}(");
     let mut lines = rust.lines().skip_while(|l| !l.contains(&head));
@@ -72,7 +57,6 @@ fn a_chain_into_a_user_fn_sink_fuses_through_the_call() {
         assert!(!body.contains("total("), "{f} still calls the sink:\n{body}");
         assert!(body.contains(".fold(0f64"), "{f} lost the sink's fold:\n{body}");
     }
-    // The sink itself is still emitted for any other caller.
     assert!(emitted_fn(&rust, "total").contains(".fold("));
 }
 
@@ -88,12 +72,9 @@ fn an_enumerate_source_over_copy_elements_is_borrowed() {
 
 #[test]
 fn the_fused_sink_computes_what_the_call_did() {
-    // row_sink = 12; row_enum(v, i) = sum((j + i) * v[j]) = 8 + 6i.
     assert_eq!(run(SINK).trim(), "[20, 26, 32]");
 }
 
-/// Not a sink: the parameter is read twice, so substituting the argument
-/// chain for it would run the argument twice.
 const TWICE: &str = r#"
 fn mean(xs: List[Float]) -> Float = (xs |> list.fold(0.0, (a, x) => a + x)) / float.from(list.len(xs))
 
@@ -110,9 +91,6 @@ fn a_fn_that_reads_its_param_twice_is_not_a_sink() {
     assert_eq!(run(TWICE).trim(), "4");
 }
 
-/// A sink whose stage can abort, after an argument stage that can abort too:
-/// fusing would decide which abort fires first per element instead of per
-/// stage, so `merge` refuses: the sink is inlined, the stages stay staged.
 const TWO_ABORTS: &str = r#"
 fn inv_sum(xs: List[Int]) -> Int = xs |> list.fold(0, (a, x) => a + 100 / x)
 
@@ -129,8 +107,6 @@ fn a_sink_the_merge_rule_refuses_stays_staged() {
     assert_eq!(run(TWO_ABORTS).trim(), "9");
 }
 
-/// A heap element through `enumerate` still runs correctly (its ownership is
-/// decided by the receivers as before; only `Copy` elements short-cut).
 const HEAP_ENUM: &str = r#"
 fn joined(xs: List[String]) -> String = xs |> list.fold("", (a, s) => a + s)
 
@@ -144,9 +120,6 @@ fn a_heap_enumerate_chain_into_a_sink_runs() {
     assert_eq!(run(HEAP_ENUM).trim(), "0a1b");
 }
 
-/// #3648: a fused `count` / `len(filter)` collector rendered as an unparenthesized
-/// `chain.count() as i64`, so a template that borrows its argument
-/// (`set.contains`'s `&{x}`) produced `&chain.count() as i64` (E0308 / E0606).
 const BORROWED_COUNT: &str = r#"fn main() -> Unit = {
   let s: Set[Int] = set.from_list([2])
   let xs = [1, 2, 3]

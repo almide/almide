@@ -1,9 +1,3 @@
-//! #1456, ALS-E17: an identifier is stored in NFC, so the precomposed `é`
-//! (U+00E9) and `e` + U+0301 name ONE binding, on both targets — and `fmt`
-//! prints the NFC spelling. Kept out of `spec/lang`, whose files are held to
-//! `fmt --check`: an NFD spelling there would be rewritten by the formatter
-//! before it could ever be tested.
-
 use std::process::Command;
 
 fn almide() -> &'static str {

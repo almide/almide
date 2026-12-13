@@ -1,15 +1,3 @@
-//! SPIKE S2a harness — gates (d)(e)(f) of ARCHITECTURE.md §6.5.
-//!   cargo run --release -p almide-spine --bin s2_bench
-//!
-//! Ten victim files get a known pair appended BEFORE setup:
-//!     fn __s2_base() -> Int = 1
-//!     fn __s2_user() -> Int = __s2_base()
-//! so expected invalidation counts are derived from construction:
-//!   (d) body edit of __s2_base (digit toggle)     → exactly 1 re-check
-//!   (e) rename __s2_base ⇄ __s2_basex             → exactly 2 re-checks
-//!       (the renamed decl + its one dependent)
-//!   (f) blank line prepended to a file            → exactly 0 re-checks
-
 use almide_spine::s2::{check_decl, parse_decls, project_symbols, DeclKey, SProject, SymbolKey, CHECK_EXECUTIONS, SYMBOL_REGISTRY};
 use almide_spine::{SourceFile, PARSE_EXECUTIONS};
 use salsa::Setter;
@@ -45,7 +33,6 @@ fn main() {
     for (i, p) in files.iter().enumerate() {
         let rel = p.strip_prefix(&root).expect("probe-bin invariant").to_string_lossy().to_string();
         let mut text = std::fs::read_to_string(p).expect("probe-bin invariant");
-        // Ten victims, spread across the corpus, get the known pair.
         if i % (files.len() / 10) == 7 && victims.len() < 10 {
             text.push_str(&pair(victims.len()));
             victims.push(inputs.len());
@@ -54,7 +41,6 @@ fn main() {
     }
     let project = SProject::new(&db, inputs.clone());
 
-    // Setup: symbol registry + per-decl keys, frozen for the whole run.
     let symbols = project_symbols(&db, project);
     if SYMBOL_REGISTRY
         .set(symbols.keys().map(|n| (n.clone(), SymbolKey::new(&db, project, n.clone()))).collect())
@@ -70,7 +56,6 @@ fn main() {
         }
     }
 
-    // Cold: check everything once.
     PARSE_EXECUTIONS.store(0, Ordering::Relaxed);
     CHECK_EXECUTIONS.store(0, Ordering::Relaxed);
     let t = Instant::now();
@@ -84,7 +69,6 @@ fn main() {
         inputs.len(), keys.len(), symbols.len(), CHECK_EXECUTIONS.load(Ordering::Relaxed)
     );
 
-    // Report the natural dependency graph so the overapproximation is visible.
     let mut dep_edges = 0usize;
     let mut dependents: BTreeMap<String, usize> = BTreeMap::new();
     for f in &inputs {
@@ -106,7 +90,6 @@ fn main() {
         }
     };
 
-    // ── (f) span-only edits: prepend a blank line ───────────────────────────
     let mut f_checks = 0usize;
     let mut f_ms = Vec::new();
     for i in 0..20 {
@@ -121,7 +104,6 @@ fn main() {
     }
     let f_med = { let mut v = f_ms.clone(); v.sort_by(|a, b| a.partial_cmp(b).expect("probe-bin invariant")); v[v.len() / 2] };
 
-    // ── (d) body edits of __s2_base: digit toggle, iface unchanged ──────────
     let mut d_rounds = Vec::new();
     let mut d_ms = Vec::new();
     for i in 0..20 {
@@ -141,7 +123,6 @@ fn main() {
     let d_med = { let mut v = d_ms.clone(); v.sort_by(|a, b| a.partial_cmp(b).expect("probe-bin invariant")); v[v.len() / 2] };
     let d_max = *d_rounds.iter().max().expect("probe-bin invariant");
 
-    // ── (e) interface edits: rename __s2_base ⇄ __s2_basex ──────────────────
     let mut e_rounds = Vec::new();
     for i in 0..10 {
         let k = i % victims.len();

@@ -1,10 +1,3 @@
-//! #2244: `xs = list.set(xs, i, v)` — the copy assigned back to the list it
-//! came from — lowers to an in-place slot write, so a loop of them is linear.
-//! `list.set` into ANOTHER binding still copies. Asserted on the emitted Rust
-//! (which calls the copying runtime fn) and on the wall clock of the issue's
-//! own program at its largest row: 16,000 sets over 16,000 elements took
-//! 14 s quadratic; linear, it is milliseconds, so a generous deadline tells
-//! the two apart without measuring anything fine.
 use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -28,11 +21,7 @@ fn only_the_self_assigned_set_avoids_the_copying_runtime_call() {
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let rs = String::from_utf8_lossy(&out.stdout);
     let main = rs.split("fn __almide_main").nth(1).expect("main");
-    // `ys = list.set(xs, …)` and `zs = list.set(ys, …)` copy; the five self-assignments do not.
     assert_eq!(main.matches("almide_rt_list_set(").count(), 2, "{main}");
-    // Heap, nested and record elements, and an alias taken before the write,
-    // on both targets (the wasm TEST lane walls heap-element stores, so the
-    // spec test cannot carry these; the run path does).
     for target in ["rust", "wasm"] {
         let run = Command::new(almide()).arg("run").arg(&file).args(["--target", target]).output().unwrap();
         assert!(run.status.success(), "{target}: {}", String::from_utf8_lossy(&run.stderr));

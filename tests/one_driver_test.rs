@@ -1,48 +1,12 @@
-//! The one-driver gate (Unit 0.43, #925).
-//!
-//! B1's inventory found that the workspace did not merely have six hand-synced copies of
-//! the post-typecheck stage order — it had TWO DIFFERENT ORDERS shipping at once:
-//!
-//!   * `src/cli/build.rs`, `src/cli/commands.rs`      → lower → **ir_link** → optimize → mono
-//!   * `crates/almide-mir/src/pipeline.rs` (wasm),
-//!     `crates/almide-interp` (the third oracle)      → lower → optimize → mono → **ir_link**
-//!
-//! Native shipped one, wasm shipped the other, and the independent judge sat on wasm's
-//! side of the question by construction. `spec/wasm_cross` was green throughout, which is
-//! the point: the equivalence claim was being carried by an untested assumption, not by a
-//! shared driver.
-//!
-//! So the gate pins the ORDER, not the count of call sites. A gate that only forbade a
-//! second *spelling* would have been satisfied by the pre-0.43 tree the moment someone
-//! moved both spellings into one file, while the divergence survived.
-
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Files allowed to spell the stage order themselves.
-///
-/// `almide-driver` IS the driver. The two `almide-mir` examples are standalone
-/// demonstrations of the cut point whose whole purpose is to show the sequence explicitly;
-/// they are listed here rather than migrated so the exemption is visible and reviewable
-/// instead of implicit.
 const ALLOWED: &[&str] = &[
     "crates/almide-driver/src/lib.rs",
     "crates/almide-mir/examples/emit_cert_from_source.rs",
     "crates/almide-mir/examples/classify_corpus.rs",
 ];
 
-/// The sites still spelling the order themselves, as of Unit 0.43's B2. This is a
-/// RATCHET, not an exemption list: the gate asserts the set matches EXACTLY, so a new
-/// hand-written driver fails immediately, and removing one requires editing this list —
-/// which makes each migration visible in the diff instead of silently satisfying a
-/// count. B3 emptied the two CLI driver rows (build.rs, commands.rs) after verifying the
-/// order flip byte-identical on all 329 `spec/wasm_cross` fixtures; B4 empties the rest;
-/// B5 deletes the constant.
-///
-/// Note the count: #925 said "≥6 independent driver sequences" and the mechanical sweep
-/// found NINE. `classify_corpus_parts/classify_corpus_b.rs`,
-/// `render_wasm/tests_part1.rs`, and `wasm_runtime_test_parts/interp_leg.rs` were not in
-/// the issue's inventory — which is itself the argument for a gate over a hand count.
 const MIGRATION_BACKLOG: &[&str] = &[];
 
 fn repo_root() -> PathBuf {
@@ -65,15 +29,6 @@ fn rust_sources(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// A file "spells the order" when it calls `ir_link` and `monomorphize` CLOSE TOGETHER.
-///
-/// Proximity, not mere co-occurrence: a hand-written driver spells the stages adjacently,
-/// while a file can legitimately mention both far apart in unrelated functions —
-/// `src/cli/emit.rs` calls `ir_link` at line 108 inside `emit_codegen_output` and
-/// `monomorphize` at 164 inside something else, and flagging it as a seventh driver was a
-/// false positive that would have been "fixed" by an exemption entry hiding a real one
-/// later. Ten lines is comfortably wider than any real driver (the widest was six) and far
-/// narrower than the emit.rs gap.
 const ADJACENCY_LINES: usize = 10;
 
 fn spells_the_order(src: &str) -> bool {
@@ -137,9 +92,6 @@ fn only_the_driver_spells_the_stage_order() {
     );
 }
 
-/// The driver's own order must not be re-permuted. `ir_link` last is the shipped-wasm and
-/// v1-trust-spine order, chosen so the linker sees the MONOMORPHIZED call graph rather than
-/// resolving calls mono is about to specialize.
 #[test]
 fn the_driver_runs_ir_link_after_monomorphize() {
     let src = fs::read_to_string(repo_root().join("crates/almide-driver/src/lib.rs"))

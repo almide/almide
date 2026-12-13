@@ -1,26 +1,3 @@
-//! #1315: the `.almd` line each emitted instruction came from, and the DWARF
-//! line table a debug build ships for it (`dwarf.rs`).
-//!
-//! Off by default. The switch is a thread-local scoped by
-//! [`DebugLinesGuard`] (the `host_exports` discipline): without it nothing is
-//! recorded and the emitted bytes do not change — the size ratchet and every
-//! default artifact are untouched.
-//!
-//! Recording is a stack over the IR tree. `Emitter::lower` and
-//! `Emitter::lower_stmt` bracket the bytes a node emits: entering a node with
-//! a span makes its line current at the body's byte length so far, and
-//! leaving it makes the ENCLOSING node's line current again, so the `call`
-//! a parent emits after its arguments is the parent's line, not the last
-//! argument's. A synthesized node (`span: None`) inherits the nearest
-//! enclosing span; [`Loc::own`] says which of the two it was.
-//!
-//! The record outlives the post-passes by instruction ORDINAL, not byte
-//! offset: the self-tail-call loop conversion (`tco.rs`) reports where each
-//! of its instructions came from, the import declaration (`imports.rs`) and
-//! the stock-WASI transform re-encode operator for operator (the latter
-//! inserting a `proc_exit` call before each `unreachable`), and byte offsets
-//! are recomputed only against the bytes that ship ([`attach_dwarf`]).
-
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 
@@ -122,11 +99,9 @@ pub(crate) fn publish(fns: &[FnLines], ir: &almide_ir::IrProgram) {
     TABLE.with(|t| *t.borrow_mut() = Some(LineTable { units, fns: fns.to_vec(), files: BTreeMap::new() }));
 }
 
-/// The byte-offset record of one function body being lowered.
 #[derive(Default)]
 pub(crate) struct Frame {
     stack: Vec<Option<(u32, u32)>>,
-    /// (body byte length, the position current from there on)
     rows: Vec<(u32, Option<Loc>)>,
 }
 
@@ -137,7 +112,6 @@ impl Frame {
     }
 }
 
-/// Run one body's lowering with a frame open (nothing when off).
 pub(crate) fn framed<T>(lower: impl FnOnce() -> T) -> (T, Option<Frame>) {
     if !on() {
         return (lower(), None);
@@ -174,8 +148,6 @@ pub(crate) fn leave(off: usize) {
 }
 
 impl Emitter<'_> {
-    /// A statement's bytes are its own line (the `local.set` after a bind's
-    /// value included).
     pub(crate) fn lower_stmt(&mut self, s: &IrStmt) -> Result<(), EmitError> {
         enter(self.f.byte_len(), s.span);
         let r = self.lower_stmt_kind(s);
@@ -184,7 +156,6 @@ impl Emitter<'_> {
     }
 }
 
-/// Per-instruction positions of a finished body, from its frame's byte rows.
 fn per_op(f: &Function, frame: Frame) -> Option<Vec<Option<Loc>>> {
     let raw = f.clone().into_raw_body();
     let body = wasmparser::FunctionBody::new(wasmparser::BinaryReader::new(&raw, 0));
@@ -202,7 +173,6 @@ fn per_op(f: &Function, frame: Frame) -> Option<Vec<Option<Loc>>> {
     Some(out)
 }
 
-/// Which lowered body a record belongs to, before indices are known.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Body {
     Program(usize),
@@ -210,20 +180,15 @@ pub(crate) enum Body {
     Lambda(usize),
 }
 
-/// One emission pass's records (empty when off).
 #[derive(Default)]
 pub(crate) struct PassLines {
     bodies: HashMap<Body, (String, u32, Vec<Option<Loc>>)>,
 }
 
-/// Where each recorded body ships in the emitted module.
 pub(crate) struct Placement<'a> {
-    /// A program fn's pre-declaration index, `None` when it ships as a stub.
     pub(crate) program: &'a dyn Fn(usize) -> Option<u32>,
     pub(crate) main_index: u32,
-    /// (lifted lambda, its table-entry function index)
     pub(crate) lambdas: Vec<(usize, u32)>,
-    /// The module before `imports::declare`, and the stubs it declared.
     pub(crate) pre_declare: &'a [u8],
     pub(crate) stubs: Vec<u32>,
 }
@@ -235,8 +200,6 @@ impl PassLines {
         }
     }
 
-    /// The tail-call loop conversion rewrote program fn `i`: `origin[j]` is
-    /// the old ordinal new instruction `j` came from.
     pub(crate) fn remap(&mut self, b: Body, origin: &[u32]) {
         if let Some((_, _, ops)) = self.bodies.get_mut(&b) {
             *ops = origin.iter().map(|&o| ops.get(o as usize).copied().flatten()).collect();

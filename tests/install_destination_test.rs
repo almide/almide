@@ -1,12 +1,3 @@
-//! #4183: `almide tool install` puts the binary only at `<bin dir>/<plain name>`,
-//! never writes through a symlink there, and does not replace a file it did
-//! not install unless `--force` is given.
-//!
-//! Every case installs a local project with `--target wasm` (no cargo build)
-//! into a scratch bin dir. Each refusal has its control: a plain name into an
-//! empty bin dir installs, and reinstalling the same package replaces its own
-//! binary.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -61,7 +52,6 @@ fn a_name_that_is_a_path_is_refused_and_nothing_is_written() {
         assert!(text(&o).contains("is not a plain name"), "{name}: {}", text(&o));
     }
     assert!(!td.path().join("outside").exists(), "nothing may be created outside the bin dir");
-    // `--name` is held to the same rule.
     let p = project(td.path(), "tool");
     let o = install(td.path(), &p, &bin, &["--name", "../escaped"]);
     assert_eq!(o.status.code(), Some(1), "{}", text(&o));
@@ -76,7 +66,6 @@ fn a_plain_name_installs_and_reinstalls() {
     let o = install(td.path(), &p, &bin, &[]);
     assert!(o.status.success(), "{}", text(&o));
     assert!(is_wasm(&bin.join("tool")));
-    // Its own binary is replaced on reinstall, without --force.
     let o = install(td.path(), &p, &bin, &[]);
     assert!(o.status.success(), "reinstall: {}", text(&o));
     assert!(is_wasm(&bin.join("tool")));
@@ -91,7 +80,6 @@ fn a_file_almide_did_not_install_is_kept_without_force() {
     assert_eq!(o.status.code(), Some(1), "{}", text(&o));
     assert!(text(&o).contains("was not installed by almide"), "{}", text(&o));
     assert_eq!(std::fs::read_to_string(bin.join("almide")).unwrap(), "#!/bin/sh\necho the real one\n");
-    // --force replaces it, and says so.
     let o = install(td.path(), &p, &bin, &["--force"]);
     assert!(o.status.success(), "{}", text(&o));
     assert!(text(&o).contains("replacing"), "{}", text(&o));
@@ -110,7 +98,6 @@ fn a_symlink_at_the_destination_is_never_written_through() {
     assert_eq!(o.status.code(), Some(1), "{}", text(&o));
     assert!(text(&o).contains("is a symlink"), "{}", text(&o));
     assert_eq!(std::fs::read_to_string(&victim).unwrap(), "untouched");
-    // With --force the LINK is replaced by the binary; its target is untouched.
     let o = install(td.path(), &p, &bin, &["--force"]);
     assert!(o.status.success(), "{}", text(&o));
     assert_eq!(std::fs::read_to_string(&victim).unwrap(), "untouched", "the link's target must never be written");

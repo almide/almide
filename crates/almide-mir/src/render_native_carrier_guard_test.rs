@@ -140,7 +140,6 @@ fn hoisted_payload_requires_one_matching_tag_arm_and_an_unchanged_carrier() {
 fn option_payload_may_be_read_inside_its_some_guard_but_not_after_rebinding() {
     let mut f = guarded();
     if let Op::ConstInt { value, .. } = &mut f.ops[1] { *value = i64::from(BLOCK_LEN_OFFSET); }
-    // Read and use both occur in the Some arm, after its tag test.
     let read = f.ops.remove(6);
     f.ops.insert(7, read);
     let used = f.ops.remove(9);
@@ -207,7 +206,6 @@ fn combined_tag_guards_prove_only_their_logical_implications() {
     }
 }
 
-/// The tag read of Result `v0` into `v4`, as `guarded` builds it.
 fn tag_test() -> Vec<Op> {
     let v = ValueId;
     vec![
@@ -218,7 +216,6 @@ fn tag_test() -> Vec<Op> {
     ]
 }
 
-/// The payload read of Result `v0` into `v7`.
 fn payload_read() -> Vec<Op> {
     let v = ValueId;
     vec![
@@ -244,13 +241,10 @@ fn exits(between: Vec<Op>, arm: Vec<Op>, after: Vec<Op>) -> MirFunction {
 fn a_payload_read_below_an_exiting_tag_arm_is_on_the_surviving_side() {
     let v = ValueId;
     let ret = || vec![Op::Return { val: Some(v(0)) }];
-    // The Err arm leaves the function: the read below it is on the Ok side.
     assert_eq!(exit_proven_sides(&exits(vec![], ret(), vec![])).get(&v(7)), Some(&false));
-    // An arm that does not leave proves nothing, and neither does one with an else.
     assert!(exit_proven_sides(&exits(vec![], vec![], vec![])).is_empty());
     let with_else = exits(vec![], vec![Op::Return { val: Some(v(0)) }, Op::Else { val: None }], vec![]);
     assert!(!exit_proven_sides(&with_else).contains_key(&v(7)));
-    // A write through the carrier between the test and the read ends the fact.
     let written = exits(
         vec![Op::Prim { kind: PrimKind::Store { width: 8 }, dst: None, args: vec![v(1), v(9)] }],
         ret(),
@@ -285,7 +279,6 @@ fn an_exit_proven_side_ends_with_the_scope_that_held_the_test() {
     for (open, close) in [arm(), lp()] {
         assert!(!exit_proven_sides(&scoped(open, close, false)).contains_key(&v(7)));
     }
-    // An exit inside a loop nested in the arm is not the arm's own exit.
     let nested = exits(vec![], vec![Op::LoopStart, Op::Return { val: Some(v(0)) }, Op::LoopEnd], vec![]);
     assert!(!exit_proven_sides(&nested).contains_key(&v(7)));
 }

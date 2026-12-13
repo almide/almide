@@ -1,21 +1,5 @@
-//! Four shapes the certified native render refused (#4640), each against wasm
-//! under the ownership certificate with no fallback to the standard codegen.
-//!
-//! - `==` over a type that holds a Map (a record field, a tuple slot, an
-//!   Option or Result payload, a Map's own heap values): the slot equality
-//!   engine had no comparison for the Map, so the fn was refused. The
-//!   comparison is now a typed helper written as ordinary IR.
-//! - `==` over a variant whose payload is a list of anonymous records: the
-//!   list had no element comparison, and an element that reaches the list
-//!   again built its helper twice.
-//! - a list whose element is a pair holding a list of heap values
-//!   (`List[(String, List[Value])]`): no element class, so a fold that
-//!   appends to one was refused.
-//! - a module-level list literal that names other immutable globals.
 use std::process::Command;
 
-/// The program on the native leg under the ownership certificate with no
-/// fallback to the standard codegen, and on wasm: both print `expected`.
 fn renders_and_agrees(name: &str, source: &str, expected: &str) {
     let dir = tempfile::tempdir().expect("scratch");
     let file = dir.path().join(format!("{name}.almd"));
@@ -31,7 +15,6 @@ fn renders_and_agrees(name: &str, source: &str, expected: &str) {
     }
 }
 
-/// A record with two Map fields under Result and Option, a Map of lists, a tuple with a Map slot.
 const MAP_EQ: &str = r##"type Spec = { name: String, tags: Map[String, String], memo: Map[Int, List[Int]] }
 
 fn mk(n: String) -> Result[Spec, String] =
@@ -72,7 +55,6 @@ effect fn main() -> Unit = {
 
 const MAP_EQ_STDOUT: &str = "eq\nne\neq\nne\n3\nne\neq\nne\neq\n";
 
-/// A recursive variant whose payload is a list of anonymous records that hold the variant.
 const ANON_RECORD_LIST_EQ: &str = r##"type Nbt =
   | End
   | Byte(Int)
@@ -108,7 +90,6 @@ effect fn main() -> Unit = {
 
 const ANON_RECORD_LIST_EQ_STDOUT: &str = "eq\neq\neq\nne\neq\nne\n";
 
-/// A fold that appends to and rewrites a list of (String, List[Value]) pairs.
 const PAIR_LIST_FOLD: &str = r##"fn merge_turns(turns: List[(String, List[Value])]) -> List[(String, List[Value])] =
   list.fold(list.filter(turns, (t) => not list.is_empty(t.1)), [], (acc, t) => match list.last(acc) {
     some(last) => if last.0 == t.0 then list.update(acc, list.len(acc) - 1, (_) => (last.0, last.1 + t.1)) else acc + [t],
@@ -125,7 +106,6 @@ effect fn main() -> Unit = {
 
 const PAIR_LIST_FOLD_STDOUT: &str = "3\nuser 2\nassistant 1\nuser 1\n";
 
-/// Module-level lists whose elements are other immutable globals, one of them a list of lists.
 const GLOBAL_LIST: &str = r##"let ST_A = "measured"
 let ST_B = "not-run"
 let ST_C = ST_A + "+" + ST_B
@@ -170,9 +150,6 @@ fn a_module_level_list_literal_names_other_immutable_globals() {
     renders_and_agrees("global_list", GLOBAL_LIST, GLOBAL_LIST_STDOUT);
 }
 
-/// Float values in a Map: `-0.0` equals `0.0` and a NaN equals nothing, bare,
-/// in a list, in a tuple and under a record. The runtime map comparison the
-/// native render called before read the bits and answered the opposite.
 const FLOAT_MAP_EQ: &str = r##"type Weights = { w: Map[String, Float], n: String }
 
 effect fn main() -> Unit = {

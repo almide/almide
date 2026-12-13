@@ -1,20 +1,3 @@
-//! #4009 item 2 — the checked-allocator switch (checked_alloc.rs).
-//!
-//! - OFF: the module is byte-identical to a build that never heard of it.
-//! - ON, honest program: the same output, though freed blocks are reused —
-//!   the poison `$free` writes is intact when `$alloc` takes a block back.
-//! - ON, a write after free through a dangling address: the reuse
-//!   finds the poison broken, prints the heap-check message and exits 70.
-//!   The ordinary build runs the same program to exit 0 — the silent
-//!   corruption the switch exists to expose.
-//! - ON, a 16-byte write into a 4-byte buffer: the block's canary is broken
-//!   when `$free` files it; the overrun message, exit 70. Ordinarily: exit 0.
-//!
-//! Since ADR-0031 no user program can spell either defect (a Region holds
-//! its owner and every access is bounds-checked), so the two controls are
-//! written in the primitive floor (proofs/fixtures/heap-check/raw/) and
-//! checked with the stdlib authority their directory is granted.
-
 mod harness;
 use harness::run_wasm;
 
@@ -32,8 +15,6 @@ fn emit_at(path: &str, src: &str, checked: bool) -> Vec<u8> {
     almide_wasm::emit_program(&ir).expect("emit")
 }
 
-/// Small blocks: a fresh string per iteration, released at its end, so the
-/// size-class lists are filed and popped a thousand times.
 const SMALL_CHURN: &str = r#"fn main() -> Unit = {
   var acc = 0
   for i in 0..<1000 {
@@ -46,7 +27,6 @@ const SMALL_CHURN: &str = r#"fn main() -> Unit = {
 
 const RAW_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../proofs/fixtures/heap-check/raw");
 
-/// A control in the primitive floor, emitted with its directory's grant.
 fn emit_raw(name: &str, checked: bool) -> Vec<u8> {
     almide::check::grant_stdlib_authority(std::path::Path::new(RAW_DIR)).expect("the raw controls' directory");
     let path = format!("{RAW_DIR}/{name}");

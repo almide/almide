@@ -1,34 +1,3 @@
-//! The `@extern(c, "lib", "fn")` signature ABI (#3054): which Almide types
-//! cross a C boundary, and as what. ONE table, read by the checker (E090
-//! rejects every type it has no row for, so `check` refuses what the build
-//! cannot honor) and by the Rust renderer (`render_extern_c`, which spells the
-//! `extern "C"` block and the conversions from it).
-//!
-//! `Int` crosses as an `int64_t` (`i64`, its own width — dialect epoch 15,
-//! #4447: it used to be a C `int`, narrowed with `as`, which truncated every
-//! value outside 32 bits) and `Bool` as an `int` (0/1). The sized ints and
-//! floats cross at their own width. A `String` parameter crosses as a NUL-terminated copy
-//! (`*const u8`, valid for the call; the text up to its first NUL). A
-//! `Handle` crosses as the bare pointer it is. A `Region` parameter crosses
-//! as TWO C arguments, the pointer and its `size_t` length, so the callee gets
-//! the length the runtime holds, never one the caller typed (ADR-0031 D3); a
-//! `Region` return is a pointer whose length and release function the
-//! declaration states with `@region(len = …, release = "…")` — the checker
-//! refuses the return without it (ADR-0031 D2). Other heap values (lists,
-//! bytes, maps, records, …) have no C representation: bind them through an
-//! `@extern(rust)` shim in `native/*.rs` instead.
-//!
-//! `@export(c, "sym")` reads the same rows in the other direction
-//! ([`c_export_param_abi`], [`c_export_return_abi`], #4447, #4448): a C caller
-//! passes the parameters and receives the return. Two rows have no reverse:
-//! a `String` parameter's row is a copy the wrapper makes OF an Almide String
-//! for a C callee, and a C caller's `const char*` carries no length and no
-//! owner, so an exported fn cannot take one; and a `Region` return has no
-//! release function the caller could free it with (ADR-0031 amendment A2).
-//!
-//! Gated by `tests/extern_rust_abi_test.rs` (every `Ty` variant × target) and
-//! `tests/export_c_abi_test.rs` (every row × {fn, effect fn} for `@export(c)`).
-
 use super::Ty;
 
 /// How one Almide value crosses the C boundary.
@@ -67,7 +36,6 @@ const fn abi(c_ty: &'static str, conv: CConv) -> Option<CAbi> {
     Some(CAbi { c_ty, conv })
 }
 
-/// The scalar rows, shared by parameters and returns.
 fn scalar(ty: &Ty) -> Option<CAbi> {
     match ty {
         Ty::Int => abi("i64", CConv::Same),
@@ -161,11 +129,6 @@ pub fn native_extern_kind(target: &str) -> Option<NativeExtern> {
     }
 }
 
-/// The wasm import module the embedded host serves the COMPILER's own calls
-/// on (`almide.fs_call` carries every fs, net, process and kv operation,
-/// `almide.println` a line), and the namespace of the interfaces the hosts
-/// serve beside it (`almide:process/spawn`, the subprocess entry a stock
-/// artifact carries; `almide:fan`).
 const HOST_IMPORT_MODULE: &str = "almide";
 
 /// Whether `module` is one of the hosts' own: `almide` itself, or an interface

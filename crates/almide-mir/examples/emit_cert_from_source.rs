@@ -1,17 +1,3 @@
-//! Emit a flight-grade witness for a REAL `.almd` program — the G1 end-to-end
-//! PCC path (weekly indicator ①: a real source program taken to the proven
-//! checker, not a hand-built MIR). Unlike `emit_cert.rs` (which constructs MIR
-//! scenarios by hand), this drives the program through the EXISTING frontend
-//! pipeline to linked IR, then through `almide_mir::lower` to MIR, and projects
-//! the witness. `proofs/gate.sh` pipes the result into the KERNEL-PROVEN checker.
-//!
-//!   emit_cert_from_source <file.almd> [function=main] [ownership|names|caps]
-//!
-//! The lowering is the value-semantics subset (lower.rs); a program outside it
-//! exits with an explicit `Unsupported` reason (flight-grade totality — never a
-//! silent skip). That honest boundary is the point: the gate certifies exactly
-//! the programs that lower, and says so for the rest.
-
 use almide_frontend::canonicalize;
 use almide_frontend::check::Checker;
 use almide_frontend::ir_link;
@@ -30,23 +16,12 @@ fn die(msg: String) -> ! {
     std::process::exit(2);
 }
 
-/// Read `[permissions] allow = ["IO", …]` from an `almide.toml`-shaped manifest
-/// through the production manifest reader (`almide::project::parse_toml`, a
-/// dev-dependency here), so a multi-line `allow` array reads the same as it
-/// does for `cli::check_permissions` (#3253 — a mirrored line reader saw it as
-/// empty). The strings feed `apply_manifest_caps`: the effect fn's declared
-/// bound becomes the OPERATOR's written manifest instead of the all-caps
-/// default.
 fn read_manifest_allow(path: &str) -> Vec<String> {
     almide::project::parse_toml(std::path::Path::new(path))
         .unwrap_or_else(|e| die(format!("cannot read manifest {path}: {e}")))
         .permissions
 }
 
-/// Lower `.almd` source to a linked `IrProgram` at the pre-codegen cut point
-/// (`parse → check → lower → optimize → mono → ir_link`) — the SAME public
-/// frontend functions almide-interp uses, so the IR fed to MIR lowering is the
-/// real compiler's, not a bespoke one.
 fn source_to_ir(source: &str) -> almide_ir::IrProgram {
     let tokens = Lexer::tokenize(source);
     let mut parser = Parser::new(tokens);
@@ -75,23 +50,14 @@ fn source_to_ir(source: &str) -> almide_ir::IrProgram {
     ir
 }
 
-/// Extracted verbatim from `main` (codopsy round-3 sweep, #852): collect the
-/// program's top-level `let` globals — their declared types AND their
-/// initializers — as the two maps every lowering entry point below is threaded
-/// with.
 fn collect_top_level_globals(
     ir: &almide_ir::IrProgram,
 ) -> (
     std::collections::HashMap<almide_ir::VarId, almide_lang::types::Ty>,
     std::collections::HashMap<almide_ir::VarId, almide_ir::IrExpr>,
 ) {
-    // Top-level `let` globals (VarId -> declared Ty), union of program- and
-    // module-level top_lets — the declared set the lowering uses to admit a global
-    // reference instead of walling it.
     let mut globals: std::collections::HashMap<almide_ir::VarId, almide_lang::types::Ty> =
         std::collections::HashMap::new();
-    // The globals' INITIALIZERS too — so the emitted CERT covers the same heap-global
-    // materialization render_program executes (the global lowers to its real const value).
     let mut global_inits: std::collections::HashMap<almide_ir::VarId, almide_ir::IrExpr> =
         std::collections::HashMap::new();
     for tl in &ir.top_lets {
@@ -107,9 +73,6 @@ fn collect_top_level_globals(
     (globals, global_inits)
 }
 
-/// Extracted verbatim from `main` (codopsy round-3 sweep, #852): print, on
-/// stderr, every name-matching function's ownership cert and numbered MIR ops
-/// (or its wall) — the body of the `mir` debug property.
 fn dump_mir_ops(
     ir: &almide_ir::IrProgram,
     func_name: &str,
@@ -147,10 +110,6 @@ fn dump_mir_ops(
     }
 }
 
-/// Extracted verbatim from `main` (codopsy round-3 sweep, #852): lower every
-/// program function to MIR under its IR name, silently dropping the ones that
-/// fall outside the subset — the whole-program map the transitive capability
-/// witness folds a callee's reachable caps over.
 fn lower_program_functions(
     ir: &almide_ir::IrProgram,
     globals: &std::collections::HashMap<almide_ir::VarId, almide_lang::types::Ty>,
@@ -164,11 +123,6 @@ fn lower_program_functions(
     program
 }
 
-/// Extracted verbatim from `main` (codopsy round-3 sweep, #852): the same
-/// whole-program lowering, but keeping EVERY variant the all-variant entry
-/// produces — the lifted `__lambda_*` auxiliaries included, since those are the
-/// FuncRef table targets an indirect site's possible-callee set is computed
-/// from. Keyed by the MIR name (not the IR name) so the auxiliaries land too.
 fn lower_program_with_lifted_lambdas(
     ir: &almide_ir::IrProgram,
     globals: &std::collections::HashMap<almide_ir::VarId, almide_lang::types::Ty>,
@@ -212,31 +166,21 @@ fn main() {
         .functions
         .iter()
         .find(|f| f.name.as_str() == func_name)
-        // `mir` mode iterates by substring (mono renames generics, e.g. `unbox$String`), so it
-        // does not need an exact-name `func`; fall back to the first function to avoid the die.
         .or_else(|| ir.functions.first())
         .unwrap_or_else(|| die(format!("no function `{func_name}` in {path}")));
 
     if property == "ir" {
-        // Debug aid: dump the real linked-IR body the lowering sees.
         eprintln!("{:#?}", func.body);
         return;
     }
 
     if property == "mir" {
-        // Debug aid: dump the MIR ops the variant-aware lowering produces (for ALL functions
-        // whose name contains `func_name`, since mono specializes generics like `unbox$String`).
         dump_mir_ops(&ir, func_name.as_str(), &globals, &global_inits);
         return;
     }
 
-    // The single ownership+layout DECISION: real linked IR → MIR. Outside the
-    // value-semantics subset this is an explicit Unsupported (honest boundary).
     let mut mir = almide_mir::lower::lower_function(func, &globals)
         .unwrap_or_else(|e| die(format!("lowering `{func_name}` is out of subset: {e:?}")));
-    // A manifest refines the effect fn's declared capability bound to the
-    // operator's `[permissions].allow` (pure fns keep ∅) — the 2c ACCEPT case:
-    // the proven `used ⊆ declared` check runs against a NON-VACUOUS bound.
     if let Some(allow) = &manifest_allow {
         apply_manifest_caps(&mut mir, allow);
     }
@@ -245,28 +189,12 @@ fn main() {
         "ownership" => print!("{}", ownership_certificate(&mir)),
         "names" => print!("{}", name_witness_string(&mir)),
         "caps" => print!("{}", cap_witness_string(&mir)),
-        // Transitive capability witness: needs the WHOLE program, so a callee's
-        // reachable caps are accounted at the call site (per-call-site rule).
         "tcaps" => {
             let program = lower_program_functions(&ir, &globals);
             print!("{}", transitive_cap_witness_string(&mir, &program));
         }
-        // Call-mode signature witness (brick 2c): whole-program — every function's
-        // declared heap-param modes + every CallFn site's actual modes; the proven
-        // checker re-verifies per-site agreement (caller and callee assumed the
-        // same calling convention). Lambdas are LIFTED during MIR lowering (not at
-        // the IR level), so the all-variant lowering is used: its lifted
-        // `__lambda_*` auxiliaries are the FuncRef table targets the indirect
-        // (closure) sites' possible-callee sets are computed from (brick 5c) —
-        // without them every CallIndirect would be unknowable (sentinel REJECT).
         "modes" => {
             let program = lower_program_with_lifted_lambdas(&ir, &globals, &global_inits);
-            // An OUT-OF-PROGRAM callee has no row only by membership in what
-            // the render serves (`__str_concat` / `__list_concat`, the
-            // self-host registry, the floor, ...): the same predicate the
-            // verify --mir witness uses, never the spelling of the name
-            // (#4828). An in-program `__lambda_*` / `__drop_*` resolves by
-            // index FIRST, so the predicate only reaches out-of-program names.
             print!(
                 "{}",
                 call_modes_witness(&program, &render_served_callee)

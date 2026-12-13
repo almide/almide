@@ -1,43 +1,9 @@
-//! Phase 4 of `docs/roadmap/active/diagnostics-here-try-hint.md`:
-//! coverage report across the 3-layer diagnostic surface.
-//!
-//! For every `with_code("E###")` site under `crates/`, verify:
-//!
-//! 1. **Fixture**: `tests/diagnostics/<case>/meta.toml` declares
-//!    `expects_code = "E###"` somewhere.
-//! 2. **Doc**: `docs/diagnostics/E###.md` exists (Phase 5 registry).
-//!
-//! Missing coverage is surfaced via a printed report; the test
-//! **does not currently fail** on gaps (soft gate). The intent is to
-//! make the gap visible on every CI run so adding a new `with_code`
-//! call without its fixture + doc file becomes an obvious
-//! regression rather than silent drift.
-//!
-//! Promote to a hard gate by flipping the `SOFT_GATE` constant once
-//! backfill completes.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-/// When `true`, the test prints coverage gaps but passes. Flipped
-/// to `false` once fixture backfill reached the allowlist-only
-/// residual — the coverage gate now enforces at CI time.
 const SOFT_GATE: bool = false;
 
-/// Codes that intentionally skip the fixture requirement. Usually
-/// because the diagnostic needs a multi-file setup the single-file
-/// fixture harness can't express (E420 is cross-module visibility,
-/// which requires an `import` graph). Keep this list short — each
-/// entry is a gap the harness can't cover today.
-// E420 and E033 left this list in #1528's multi-file sweep: a fixture dir
-// may carry almide.toml + src/*.almd siblings, and the harness's
-// `almide check broken.almd` resolves `import self.x` against them.
 const FIXTURE_ALLOWLIST: &[&str] = &[
-    // E054 (fmt verification failed) fires on an INTERNAL formatter defect —
-    // no committed source file can (or should) trigger it deliberately, and
-    // the harness runs `almide check`, which never formats. The verifier
-    // logic is pinned by crates/almide-tools/tests/fmt_corpus_test.rs, which
-    // feeds corrupted outputs straight into verify_format (#1464).
     "E054",
 ];
 
@@ -46,11 +12,6 @@ fn repo_root() -> PathBuf {
 }
 
 fn scan_diagnostic_codes() -> BTreeSet<String> {
-    // Scan every `crates/**/*.rs` and `src/**/*.rs` for `with_code("E###")`;
-    // collect unique codes. The CLI crate raises some diagnostics itself
-    // (E109, `src/effect_value_gate.rs`), so `src/` is scanned too.
-    // Deliberately doesn't use a regex crate — the test crate stays
-    // dependency-light.
     let mut codes = BTreeSet::new();
     fn walk(dir: &Path, codes: &mut BTreeSet<String>) {
         let Ok(entries) = std::fs::read_dir(dir) else { return };
@@ -77,8 +38,6 @@ fn scan_diagnostic_codes() -> BTreeSet<String> {
     codes
 }
 
-/// Codes the CLI under `src/` spells as `error[E###]` itself — the build and
-/// check routes' target verdicts (E081, E082), not `with_code` diagnostics.
 fn scan_cli_codes() -> BTreeSet<String> {
     fn walk(dir: &Path, codes: &mut BTreeSet<String>) {
         let Ok(entries) = std::fs::read_dir(dir) else { return };
@@ -105,7 +64,6 @@ fn scan_cli_codes() -> BTreeSet<String> {
 }
 
 fn scan_fixture_codes() -> BTreeMap<String, Vec<String>> {
-    // Returns code → list of fixture names that declare it.
     let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let root = repo_root().join("tests/diagnostics");
     let Ok(entries) = std::fs::read_dir(&root) else { return out; };
@@ -190,13 +148,6 @@ fn diagnostic_fixture_and_doc_coverage_report() {
     }
 }
 
-/// #1528 tier-1 floor, PROMOTED from "backlog, not a failure" to ENFORCED:
-/// every fixture-covered code carries at least THREE families (distinct
-/// broken/fixed/meta triples), so a code cannot sit at a single token case —
-/// each hint variant needs its own family before the code counts as covered
-/// in depth. The last below-bar codes (E059 at 1, E060 at 2) were brought to
-/// the floor in the same change that added this gate; a new code lands with
-/// its three families or turns this red.
 #[test]
 fn every_covered_code_has_at_least_three_fixture_families() {
     let fixtures = scan_fixture_codes();
@@ -213,12 +164,6 @@ fn every_covered_code_has_at_least_three_fixture_families() {
     );
 }
 
-/// #1486: every diagnostic doc declares its FIX-IT VERDICT — `mechanical`
-/// (an unattended fixer may apply it), `conditional` (suggested, needs
-/// review), or `not-fixable`. The verdict is the third piece of the
-/// per-code checklist this gate already enforces (fixture + doc), so a new
-/// code cannot ship without stating where it sits on the applicability
-/// ladder.
 #[test]
 fn every_diagnostic_doc_declares_a_fix_it_verdict() {
     let (missing, _) = scan_fix_it_verdicts();
@@ -229,7 +174,6 @@ fn every_diagnostic_doc_declares_a_fix_it_verdict() {
     );
 }
 
-/// `(docs without a verdict section, codes whose verdict is **mechanical**)`.
 fn scan_fix_it_verdicts() -> (Vec<String>, BTreeSet<String>) {
     let root = repo_root().join("docs/diagnostics");
     let mut missing: Vec<String> = Vec::new();
@@ -250,23 +194,6 @@ fn scan_fix_it_verdicts() -> (Vec<String>, BTreeSet<String>) {
     (missing, mechanical)
 }
 
-/// #2149: a `**mechanical**` verdict is a promise that `almide fix` repairs
-/// the code unattended — so it is judged from the BINARY, not from a list.
-/// (The literal this replaced still named five codes after the engine
-/// learned all seven in c6f77330e, and only ever `eprintln!`ed the gap.)
-///
-/// For every mechanical code, over its own fixture families
-/// (`tests/diagnostics/<code>-*`):
-///
-/// 1. at least one family's diagnostic of that code carries a
-///    `repair.primary` tagged `machine-applicable` in `almide check --json`;
-/// 2. every such family ROUND-TRIPS: `almide fix` on a copy of `broken.almd`
-///    yields a program `almide check` accepts (judged by exit status —
-///    warnings print first and are not a verdict).
-///
-/// The reverse direction (no NON-mechanical code emits a machine-applicable
-/// repair) needs every fixture's JSON and lives beside the population floor
-/// in `diagnostic_harness_test.rs`.
 #[test]
 fn every_mechanical_verdict_emits_a_machine_applicable_repair_that_round_trips() {
     let (_, mechanical) = scan_fix_it_verdicts();
@@ -276,9 +203,6 @@ fn every_mechanical_verdict_emits_a_machine_applicable_repair_that_round_trips()
     let mut backlog: Vec<String> = Vec::new();
     let mut broken_round_trips: Vec<String> = Vec::new();
     let mut proven: Vec<String> = Vec::new();
-    // Every mechanical code on a full run; the CI slice (ALMIDE_CI_SLICE) of
-    // the codes, keyed by the code's doc, otherwise. A selected code is judged
-    // over ALL its families, so the backlog verdict stays per code.
     let mechanical = almide_corpus::select(mechanical.into_iter().collect::<Vec<_>>(), "diagnostic_coverage::mechanical_round_trip", |c| {
         format!("docs/diagnostics/{c}.md")
     });
@@ -298,7 +222,6 @@ fn every_mechanical_verdict_emits_a_machine_applicable_repair_that_round_trips()
                 .output()
                 .expect("almide check --json");
             let stdout = String::from_utf8_lossy(&out.stdout);
-            // #4590: one envelope line; the rows are its `diagnostics` array.
             let envelope = serde_json::from_str::<serde_json::Value>(stdout.trim()).unwrap_or_default();
             let carries = envelope["diagnostics"].as_array().into_iter().flatten()
                 .any(|d| {
@@ -307,8 +230,6 @@ fn every_mechanical_verdict_emits_a_machine_applicable_repair_that_round_trips()
                 });
             if !carries { continue; }
             machine_families += 1;
-            // Round-trip on a scratch copy of the whole family (a fixture may
-            // carry almide.toml + src/ siblings the check resolves against).
             let scratch = tempfile::tempdir().expect("tempdir");
             copy_dir(family, scratch.path());
             let fixed = std::process::Command::new(bin)
@@ -367,11 +288,6 @@ fn copy_dir(from: &Path, to: &Path) {
 
 #[test]
 fn every_fixture_meta_declares_known_code() {
-    // Reverse gate: every `meta.toml` with `expects_code` must name a
-    // code that actually exists in source. Catches typos like
-    // `E02` → fixture orphaned.
-    // A code the CLI reports itself (`error[E082]` on the wasm route, #3285)
-    // exists in source too, though no `with_code` names it.
     let mut source_codes = scan_diagnostic_codes();
     source_codes.extend(scan_cli_codes());
     let fixtures = scan_fixture_codes();
@@ -388,15 +304,6 @@ fn every_fixture_meta_declares_known_code() {
     }
 }
 
-
-/// Ratchet: the number of `super::err(` construction sites WITHOUT a
-/// `.with_code(...)` attached. Every user-facing error should carry a
-/// stable E-code (the `--explain` / dojo-feedback surface); this count
-/// may only go DOWN. When you add a code to an existing site, lower the
-/// constant. Adding a NEW uncoded error site fails this gate — attach a
-/// code (and its fixture + doc, enforced above) instead.
-/// Baseline measured 2026-08-06 (#1113); lowered to 39 when the eq
-/// "compares" site gained E037 (#1116).
 const UNCODED_ERR_BASELINE: usize = 39;
 
 #[test]
@@ -419,8 +326,6 @@ fn uncoded_error_sites_ratchet() {
         let mut i = 0usize;
         while let Some(j) = text[i..].find("super::err(") {
             let j = i + j;
-            // The 600-byte window must not split a multi-byte char (an
-            // em-dash in a diagnostic message sat exactly on the boundary).
             let mut end = (j + 600).min(text.len());
             while !text.is_char_boundary(end) { end -= 1; }
             let window = &text[j..end];

@@ -1,25 +1,3 @@
-//! Unify `IrModule.var_table` into `IrProgram.var_table`.
-//!
-//! `IrModule` historically owned a local `VarTable` so that per-module
-//! lowering could assign VarIds starting from 0 without seeing the
-//! main program's table. This made every downstream pass decide "which
-//! var_table does this VarId belong to?" and drove a
-//! `top_let_globals_by_name` name-keyed mirror in `emit_wasm` to
-//! resolve cross-module top-level globals when the VarId regions
-//! didn't match.
-//!
-//! Post-pass invariant: `program.var_table` is the single authoritative
-//! `VarTable`. Every `VarId` in any `IrFunction` / `IrTopLet` under
-//! `program.functions` or `program.modules[_].functions` /
-//! `program.modules[_].top_lets` / `program.modules[_].type_decls` field
-//! defaults indexes into `program.var_table`.
-//! `module.var_table` is cleared (entries empty) and becomes a dead
-//! field — callers that still reference it should migrate to
-//! `program.var_table`.
-//!
-//! Roadmap: `active/var-table-unification.md`
-//! (spun out of `codegen-ideal-form` #5).
-
 use almide_ir::*;
 use almide_ir::visit_mut::{IrMutVisitor, walk_expr_mut, walk_stmt_mut, walk_pattern_mut};
 use super::pass::{NanoPass, PassResult, Target};
@@ -88,10 +66,8 @@ impl IrMutVisitor for VarIdShifter {
 
 impl NanoPass for UnifyVarTablesPass {
     fn name(&self) -> &str { "UnifyVarTables" }
-    fn targets(&self) -> Option<Vec<Target>> { None } // all targets
+    fn targets(&self) -> Option<Vec<Target>> { None }
 
-    /// The per-module var tables → one program table: a representation
-    /// boundary every later pass assumes (see `NanoPass::barrier`).
     fn barrier(&self) -> bool { true }
 
     fn run(&self, mut program: IrProgram, _target: Target) -> PassResult {
@@ -111,9 +87,6 @@ impl NanoPass for UnifyVarTablesPass {
                 shifter.shift(&mut tl.var);
                 shifter.visit_expr_mut(&mut tl.value);
             }
-            // A field default is a module expression too: a literal in this
-            // module that omits the field splices it, so its VarIds must land
-            // in the same table as the module's code (#3165).
             for td in module.type_decls.iter_mut() {
                 for f in field_decls_mut(&mut td.kind) {
                     if let Some(d) = f.default.as_mut() {
@@ -122,10 +95,6 @@ impl NanoPass for UnifyVarTablesPass {
                 }
             }
 
-            // Move VarInfo entries into the program-level table, then
-            // leave the module's table empty so any lingering
-            // `module.var_table` read is an obvious zero-result rather
-            // than a stale hit from a half-migrated call site.
             let drained: Vec<VarInfo> = std::mem::take(&mut module.var_table.entries);
             program.var_table.entries.extend(drained);
             any_merged = true;
@@ -134,8 +103,6 @@ impl NanoPass for UnifyVarTablesPass {
     }
 }
 
-/// Every field declaration of a type: a record's, and each record-payload
-/// case's.
 fn field_decls_mut(kind: &mut IrTypeDeclKind) -> Vec<&mut IrFieldDecl> {
     match kind {
         IrTypeDeclKind::Record { fields } => fields.iter_mut().collect(),

@@ -1,15 +1,3 @@
-//! #2755 / #3137 — the I/O WALKERS in the structural witness. The fs line
-//! walkers inline a literal callback per line like `list.fold`, and each
-//! line is a block the walk allocates and releases around the activation
-//! (`i` … `d`); a heap accumulator is `list.fold`'s loop-carried owner, or —
-//! in a fallible fold, which keeps it across an err — a frame owner the ok
-//! rebinds. The prefetch fans run no body: each awaited read's Result carrier
-//! is born in the frame and moved out or released. Every such frame must
-//! certify, and the portable checker must accept it. A compound fallible
-//! body is a closure called per line (#2755): each line is born, shared into
-//! the callee and released after it (`{iamd|id}`, the second arm a line
-//! skipped after an err).
-
 const PROGRAM: &str = r#"import fs
 import fan
 
@@ -68,7 +56,6 @@ fn accepted(cert: &str) -> bool {
 
 #[test]
 fn io_walkers_witness_each_line_and_carrier() {
-    // ONE test: the witness sink is process-global.
     let w = witnesses();
     for name in [
         "total", "joined", "rows", "each", "checked", "kept", "noted", "chunked", "ranged", "texts", "first",
@@ -77,12 +64,8 @@ fn io_walkers_witness_each_line_and_carrier() {
         assert!(!got.starts_with('!'), "{name}: {got:?}");
         assert!(accepted(got), "{name}: the portable checker must accept {got:?}");
     }
-    // A compound fallible body is a closure called per line.
-    // B1 (#4278) logs the fallible fold's own scratch releases after the
-    // walk as two `id` events (6f905ed9d and one later B1 commit).
     assert_eq!(w["compound"], "ibd\nid\n\n\n{iamd|id}\n\n{x|}{idx|}im\nid\nid\n{id|im}\n{|im}\n");
     assert!(accepted(&w["compound"]));
-    // Drill: the line's share kept instead of handed to the callee.
     let leak = w["compound"].replacen("{iamd|id}", "{iad|id}", 1);
     assert!(!accepted(&leak), "a line share never handed over was accepted: {leak:?}");
 }

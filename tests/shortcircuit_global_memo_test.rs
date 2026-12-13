@@ -1,24 +1,5 @@
-//! A module-level `let` first read on the RIGHT of a short-circuit `and`/`or`
-//! must read its true value on the path where that right side never ran (#2521,
-//! C-191's short-circuit cell).
-//!
-//! `a and b` lowers to `if a then b else false` on the incumbent v1 leg, so a
-//! global materialized while lowering `b` has its defining op inside the THEN
-//! block. The per-function memo cached that ValueId anyway — none of the three
-//! "do not memoize here" depths is raised around a short-circuit operand — and a
-//! later reader on the `else` path got a local that never initialized, which
-//! wasm reads as 0. `f(0)` returned 0 where native returned 3000, with no trap
-//! and a `verified` build; the heap twin additionally trapped in `rc_dec` at
-//! teardown, dropping a handle from a block that never allocated.
-//!
-//! The defect was the retired incumbent leg's; the programs stay as a
-//! native-vs-wasm pin of the skipped-path read (the reported route was
-//! `@export(wasm)`, which the incumbent served until #2752).
 use std::process::Command;
 
-/// The issue's first repro, plus the `or` mirror, the heap twin and a chain.
-/// Every printed value is read on a path where the short-circuit's right side
-/// was SKIPPED, except the controls that check the other side still works.
 const SHORTCIRCUIT: &str = r#"let CAP = 3000
 
 let TAG = "alpha"
@@ -53,9 +34,6 @@ fn main() -> Unit = {
 }
 "#;
 
-/// The issue's second repro: the short-circuit lives in a `while` CONDITION and
-/// the tail reads the cap again after zero iterations, so both comparisons ran
-/// against 0 and `f(0)` answered `CAP` — itself 0.
 const WHILE_CONDITION: &str = r#"let CAP = 3000
 
 fn backoff(n: Int) -> Int = {
@@ -72,10 +50,6 @@ fn main() -> Unit = {
 }
 "#;
 
-/// The control: a global read in a region that ALREADY raises one of the three
-/// depths (a real `if` arm, a `match` arm, a loop body, a `??` right side) was
-/// never affected, and must stay right. A fix that widened the refusal instead
-/// of aiming it would still pass; a fix that narrowed it would not.
 const ALREADY_GUARDED: &str = r#"let CAP = 3000
 
 fn arm(n: Int) -> Int = {
@@ -120,9 +94,6 @@ fn almide() -> String {
         .unwrap_or_else(|_| format!("{}/target/release/almide", env!("CARGO_MANIFEST_DIR")))
 }
 
-/// Run one source natively and on wasm and return (native, wasm) stdout,
-/// each trimmed. A leg that fails to run returns its stderr instead, so the
-/// assertion names what happened rather than comparing two empty strings.
 fn both_legs(src: &str) -> (String, String) {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("main.almd");

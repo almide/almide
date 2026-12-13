@@ -1,25 +1,3 @@
-//! #3801 / #3815 — a call argument that rebinds a variable an EARLIER
-//! argument reads, on both legs.
-//!
-//! Arguments evaluate left to right, once, by value (ALS-E26, C-258), so
-//! `st |> set.fold({ st = …; 0 }, f)` folds the set `st` held before the
-//! init ran. The native leg passed the earlier argument as a borrow of the
-//! variable (`almide_rt_set_fold(&st, { st = …; 0 }, f)`), and the borrow was
-//! still live when the later argument assigned the variable: rustc E0506,
-//! and the program did not build. The fold family (`set.fold`, `map.fold`,
-//! `fs.fold_lines`) is the shape the issue names; any call whose earlier
-//! argument is taken by reference had the same failure, so the cells cover
-//! runtime calls over every container kind and a user fn whose param is
-//! inferred borrowed.
-//!
-//! #3815 — the wasm leg passed such an earlier argument as a view of the
-//! variable's block, and the later argument's assignment released it: the
-//! non-fold calls read freed memory (`list.contains` printed `false`,
-//! `map.get` `none`). Every cell now runs on BOTH legs and must print the
-//! same bytes. The fold cells are also in the cross-target fixture
-//! `spec/wasm_cross/fold_init_rebinds_source.almd`, the non-fold family in
-//! `spec/wasm_cross/arg_rebinds_earlier_arg.almd`.
-
 use std::process::Command;
 
 fn almide() -> &'static str {
@@ -44,7 +22,6 @@ fn run_leg(name: &str, src: &str, wasm: bool) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
 
-/// Run on both legs; they must print the same bytes, and that is the answer.
 fn run_both(name: &str, src: &str) -> String {
     let native = run_leg(name, src, false);
     let wasm = run_leg(name, src, true);
@@ -82,22 +59,16 @@ fn an_argument_that_rebinds_an_earlier_borrowed_argument_sees_the_old_value() {
     }
     let user = "fn cnt(xs: List[String], n: Int) -> Int = list.len(xs) + n\n\neffect fn main() -> Unit = {\n  var u = [\"a\", \"b\"]\n  let r = cnt(u, {\n    u = [\"z\"]\n    0\n  })\n  println(\"${r} ${list.len(u)}\")\n}\n";
     assert_eq!(run_both("user_fn", user), "2 1", "user fn");
-    // A scalar read is a value too: an inlined small fn read `k` after the
-    // block ran on wasm (`71`).
     let scalar = "fn add(a: Int, b: Int) -> Int = a * 10 + b\n\neffect fn main() -> Unit = {\n  var k = 2\n  let r = add(k, {\n    k = 7\n    1\n  })\n  println(\"${r} ${k}\")\n}\n";
     assert_eq!(run_both("user_fn_scalar", scalar), "21 7", "user fn scalar");
 }
 
-/// A read BETWEEN two rebinding arguments sees the first rebind and not the
-/// second: binding it ahead of the call must not move it ahead of the
-/// argument before it (native read the original value, `33`).
 #[test]
 fn a_read_between_two_rebinding_arguments_sees_the_first_rebind_only() {
     let src = "fn mid(n: Int, xs: List[String], m: Int) -> Int = list.len(xs) * 10 + n + m\n\neffect fn main() -> Unit = {\n  var w = [\"a\", \"b\", \"c\"]\n  let r = mid({\n    w = [\"y\", \"y\"]\n    1\n  }, w, {\n    w = [\"z\"]\n    2\n  })\n  println(\"${r} ${list.len(w)}\")\n}\n";
     assert_eq!(run_both("read_between", src), "23 1");
 }
 
-/// An index is an operand sequence too: the container, then the index.
 #[test]
 fn an_index_that_rebinds_its_container_indexes_the_old_value() {
     let cases = [
@@ -109,9 +80,6 @@ fn an_index_that_rebinds_its_container_indexes_the_old_value() {
     }
 }
 
-/// The shapes the corpus fixture leaves out because the native v1 lowering
-/// walls them (the map index above is one): a list `+`, a scalar bound of
-/// `list.slice`, a tuple.
 #[test]
 fn the_v1_walled_operand_shapes_see_the_old_value() {
     let cases = [

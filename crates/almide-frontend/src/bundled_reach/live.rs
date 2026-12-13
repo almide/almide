@@ -1,8 +1,3 @@
-//! Function-granularity reach (#4328): which functions of each bundled
-//! stdlib module a program reaches, so the resolver hands the front end only
-//! those. The module rules are the parent's ([`super::reached_auto_bundled`]);
-//! this file decides, inside a reached module, which functions stay.
-
 use std::collections::{HashMap, HashSet};
 
 use almide_lang::ast::{Decl, Program, TypeExpr};
@@ -55,9 +50,6 @@ pub const REWRITE_INSERTED: &[(&str, &str, &str)] = &[
     ("json", "__leaf_bool", "parse"),
     ("json", "__leaf_string", "parse"),
     ("json", "__array_text", "stringify"),
-    // Mono's protocol-order rewrite (#4788): a natural-order call over a type
-    // that orders through its protocol's `compare` takes the comparator form.
-    // Generic, so a program the rewrite never fires in prunes them after mono.
     ("list", "sort_with", "sort"),
     ("list", "min_with", "min"),
     ("list", "max_with", "max"),
@@ -67,8 +59,6 @@ pub const REWRITE_INSERTED: &[(&str, &str, &str)] = &[
     ("list", "unzip", "sort_by"),
 ];
 
-/// Is `d` of `module` a [`REWRITE_INSERTED`] function whose trigger is in
-/// `live` (the live functions of `module`)?
 fn rewrite_triggered(module: &str, d: &Decl, live: Option<&HashSet<String>>) -> bool {
     let (Some(name), Some(live)) = (decl_name(d), live) else { return false };
     REWRITE_INSERTED.iter().any(|(m, f, t)| *m == module && *f == name && live.contains(*t))
@@ -137,8 +127,6 @@ pub fn live_bundled<'a>(
         }
     }
     let rows = almide_lang::self_host_registry::self_host_runtime();
-    // The whitelist filter is a reach pruning too: with the pruning off every
-    // self-host body behind a reached surface is entered.
     let admit_all = |_: &str| true;
     let admit: &dyn Fn(&str) -> bool = if almide_base::env::keep_bundled_fns() { &admit_all } else { admit };
     let mut reach = Reach {
@@ -164,46 +152,28 @@ pub fn live_bundled<'a>(
     LiveBundled { auto_modules, live_fns: reach.live }
 }
 
-/// A bundled module the program may reach: an auto-imported one, or one an
-/// `import` already loaded (which wins over the auto entry of its name).
 struct Cand<'p> {
     name: &'p str,
-    /// `None` for an auto-imported module: parsed once it is entered (#4458).
     prog: Option<&'p Program>,
     surface: &'p Surface,
     auto: bool,
 }
 
-/// The fixpoint's state. Every step returns whether it grew anything; the
-/// loop runs until none does.
 struct Reach<'p> {
     cands: Vec<Cand<'p>>,
     reached: Vec<bool>,
     entered: Vec<bool>,
     spelled: Spelled,
     live: HashMap<String, HashSet<String>>,
-    /// Functions of entered modules nothing has reached yet.
     dormant: Vec<(usize, &'p Decl)>,
-    /// The self-hosted bodies (`self_host_registry`) the wasm leg links
-    /// behind a stdlib surface call into bundled modules too (`json.parse`'s
-    /// body calls `string.from_codepoint`). A source is parsed and entered
-    /// once one of its surfaces is reached; its bodies then start dormant like
-    /// a module's.
     rows: &'static [almide_lang::self_host_registry::SelfHostRow],
     host_entered: Vec<bool>,
     host_dormant: Vec<(usize, &'static Decl)>,
-    /// Which implementations the wasm leg can link (`live_bundled`'s doc).
     admit: &'p dyn Fn(&str) -> bool,
-    /// The program declares a `test`.
     has_tests: bool,
-    /// Per candidate, once entered: its `@caller_package` functions with the
-    /// sibling each names (`(declaring, sibling)`); empty for nearly every
-    /// module, and read once, so the fixpoint asks in constant time.
     lowered: Vec<Vec<(&'p str, &'p str)>>,
 }
 
-/// The `(declaring fn, sibling)` pairs of a module's `@caller_package("<sibling>")`
-/// declarations.
 fn caller_package_siblings(prog: &Program) -> Vec<(&str, &str)> {
     prog.decls
         .iter()
@@ -219,9 +189,6 @@ fn caller_package_siblings(prog: &Program) -> Vec<(&str, &str)> {
 }
 
 impl<'p> Reach<'p> {
-    /// Enter every module the spelled names now reach: spell its non-fn
-    /// declarations, make the functions the compiler calls on its own live,
-    /// and leave the rest dormant.
     fn enter_modules(&mut self) -> bool {
         let mut grew = false;
         for i in 0..self.cands.len() {
@@ -248,8 +215,6 @@ impl<'p> Reach<'p> {
             let mut required = requirement_fns(name, prog);
             required.extend(COMPILER_INSERTED.iter().filter(|(m, _)| *m == name).map(|(_, f)| f.to_string()));
             required.extend(crate::lower::place_guard::inserted_fns(name));
-            // A test build calls each loaded module's per-test entry, if it
-            // declares one (the runner synthesizes the call).
             if self.has_tests {
                 required.insert(almide_lang::stdlib_info::MODULE_TEST_ENTER_FN.to_string());
             }
@@ -264,7 +229,6 @@ impl<'p> Reach<'p> {
         grew
     }
 
-    /// Make every dormant function that something now names live.
     fn wake_dormant(&mut self) -> bool {
         let dormant = std::mem::take(&mut self.dormant);
         let (named, rest): (Vec<_>, Vec<_>) = dormant.into_iter().partition(|(i, d)| self.is_reached(*i, d));
@@ -276,10 +240,6 @@ impl<'p> Reach<'p> {
         grew
     }
 
-    /// Is dormant function `d` of candidate `i` reached: named by a loaded
-    /// source, or the fallible carrier of a HOF that is? The HOF itself may
-    /// have no declaration of its own (`list.each` lowers inline), so its
-    /// carrier is reached whenever the HOF is named.
     fn is_reached(&self, i: usize, d: &Decl) -> bool {
         let m = self.cands[i].name;
         fn_is_named(&self.spelled, m, d)
@@ -292,11 +252,6 @@ impl<'p> Reach<'p> {
             })
     }
 
-    /// Is `d` the sibling a live function of its module is lowered to
-    /// (`@caller_package("<d>")`, ADR-0040 D2)? No source spells that call:
-    /// the lowering writes it wherever the declaring function is called
-    /// (`lower/calls_caller_package.rs`). Read off the declaration, so a new
-    /// `@caller_package` function needs no row anywhere.
     fn lowered_from_live(&self, i: usize, d: &Decl) -> bool {
         let siblings = &self.lowered[i];
         if siblings.is_empty() {
@@ -314,7 +269,6 @@ impl<'p> Reach<'p> {
         spell_unit(c.prog.expect("an entered module is parsed"), std::iter::once(d), &mut self.spelled);
     }
 
-    /// Enter every self-hosted source one of whose surfaces is now reached.
     fn enter_self_hosted(&mut self) -> bool {
         let mut grew = false;
         for (si, (src, impls)) in self.rows.iter().enumerate() {
@@ -334,8 +288,6 @@ impl<'p> Reach<'p> {
         grew
     }
 
-    /// Spell every self-hosted body now reached: an impl whose surface is,
-    /// or a helper a live body names.
     fn wake_self_hosted(&mut self) -> bool {
         let dormant = std::mem::take(&mut self.host_dormant);
         let (named, rest): (Vec<_>, Vec<_>) = dormant.into_iter().partition(|(si, d)| {
@@ -403,10 +355,6 @@ fn decl_name(d: &Decl) -> Option<&str> {
     }
 }
 
-/// Is stdlib surface `m.f` reached? For a bundled module, exactly when its
-/// declaration `f` is live (the naming rules already ran on it); for a
-/// runtime-backed module (`fs`, `env`), when a loaded source names it
-/// qualified, or names `f` as a member while `m` itself is spelled.
 fn surface_is_named(spelled: &Spelled, live: &HashMap<String, HashSet<String>>, surface: &str) -> bool {
     let Some((m, f)) = surface.rsplit_once('.') else { return false };
     if almide_lang::stdlib_info::bundled_source(m).is_some() {
@@ -416,15 +364,12 @@ fn surface_is_named(spelled: &Spelled, live: &HashMap<String, HashSet<String>>, 
         || (spelled.members.contains(f) && spelled.module_calls.iter().any(|(a, _)| a == m))
 }
 
-/// Is HOF `h` of module `m` named by a loaded source — qualified, as a
-/// member, or bare?
 fn hof_is_named(spelled: &Spelled, m: &str, h: &str) -> bool {
     spelled.module_calls.contains(&(m.to_string(), h.to_string()))
         || spelled.members.contains(h)
         || spelled.idents.contains(h)
 }
 
-/// The surface (function, type and constructor names) `prog` declares.
 pub(super) fn surface_of(prog: &Program) -> Surface {
     let mut fns = HashSet::new();
     let mut types = HashSet::new();
@@ -445,13 +390,6 @@ pub(super) fn surface_of(prog: &Program) -> Surface {
     Surface { fns, types }
 }
 
-/// The functions of bundled module `module` the compiler calls for a type
-/// the module owns: a built-in protocol requirement of a built-in conformer
-/// whose stdlib module it is (`int` for `Int`), of a runtime-backed type it
-/// owns (`HttpRequest`) or of a type it declares conforming (`type BigInt:
-/// Numeric`), read off the protocol table; and a convention method of a
-/// type (`mod fn Secret.repr`), which every renderer and requirement
-/// dispatch reaches through the TYPE, never by a spelled call.
 fn requirement_fns(module: &str, prog: &Program) -> HashSet<String> {
     use crate::canonicalize::protocols::{builtin_protocol, is_operator_requirement, BUILTIN_PROTOCOLS};
     use almide_lang::stdlib_info::{requirement_fn_name, stdlib_owned_type_owner};
@@ -460,13 +398,6 @@ fn requirement_fns(module: &str, prog: &Program) -> HashSet<String> {
         let owned = p.conformers.iter().filter(|t| t.stdlib_module() == Some(module)).map(|t| t.display()).chain(
             p.named_conformers.iter().filter(|n| stdlib_owned_type_owner(n) == Some(module)).map(|n| n.to_string()),
         );
-        // #4311: a requirement only requirement dispatch calls (a cell of
-        // `builtin_conformance_requirements`: neither derivable nor an
-        // operator's) is not called by the compiler on its own. It wakes when
-        // its requirement is called ([`super::requirement_called`]), as the
-        // module rules defer it: String's `Body` body names `bytes`, and
-        // spelled at entry it loaded `bytes` into every program that used a
-        // string function.
         let dispatch_only = |m: &str| !p.derivable && !is_operator_requirement(m);
         for t in owned {
             out.extend(p.method_names().iter().filter(|m| !dispatch_only(m)).map(|m| requirement_fn_name(&t, m)));

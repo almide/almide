@@ -1,23 +1,3 @@
-//! The fields checker — the Rust mirror of `proofs/FieldCert.v`'s
-//! `check_fields_cert` (#4013, #4279).
-//!
-//! The witness is `;`-separated items:
-//!
-//! - `L R c C n N z S (o O w W)*` — the layout of kind (R, C): N cases, a
-//!   payload of S bytes, field i at offset O_i, W_i bytes wide;
-//! - `k R c C (s I)*` — a construction site of kind (R, C) storing fields I;
-//! - `a R c C f I` — a load or store of field I of kind (R, C);
-//! - `t R` — a read of the tag word of a block of representation R.
-//!
-//! Whitespace between tokens is ignored, but a tag touches its digits. A
-//! string that does not parse is rejected; the empty string is vacuous. It
-//! is accepted iff no two layouts name one kind, every layout's fields fit
-//! its payload (`0 < W` and `O + W <= S`) and its case is below N, every
-//! site's kind has a layout and the site stores each of its fields and none
-//! past them, every access names a declared field of a laid-out kind, and
-//! every tag read's representation has a layout, each of whose cases starts
-//! with the tag word `(0, 4)`.
-
 use crate::nat::Nat;
 
 struct Shape {
@@ -43,7 +23,6 @@ fn skip_blank(s: &[u8], mut i: usize) -> usize {
     i
 }
 
-/// `field tag`: after blanks, `tag` touching at least one digit.
 fn field(s: &[u8], i: usize, tag: u8) -> Option<(Nat, usize)> {
     let i = skip_blank(s, i);
     if s.get(i) != Some(&tag) || !s.get(i + 1).is_some_and(u8::is_ascii_digit) {
@@ -54,7 +33,6 @@ fn field(s: &[u8], i: usize, tag: u8) -> Option<(Nat, usize)> {
     Some((Nat::from_digits(&s[start..end]), end))
 }
 
-/// After blanks: the end, or a `;` (`at_end`); the position there.
 fn at_end(s: &[u8], i: usize) -> Option<usize> {
     let j = skip_blank(s, i);
     match s.get(j) {
@@ -63,7 +41,6 @@ fn at_end(s: &[u8], i: usize) -> Option<usize> {
     }
 }
 
-/// `tag N` tokens up to the end or a `;` (`stores_at` / `pairs_at`).
 fn repeated(s: &[u8], mut i: usize, tags: &[u8]) -> Option<(Vec<Vec<Nat>>, usize)> {
     let mut out = Vec::new();
     loop {
@@ -129,8 +106,6 @@ fn below(i: &Nat, len: usize) -> bool {
     i.as_index().is_some_and(|x| x < len)
 }
 
-/// `check_fields_cert`: the bytes parse, no kind is laid out twice, and
-/// every item is accepted against the layout table.
 pub(crate) fn check_fields_cert(witness: &[u8]) -> bool {
     let Some(items) = parse(witness) else { return false };
     let table: Vec<(&Nat, &Nat, &Shape)> = items
@@ -189,20 +164,14 @@ mod tests {
 
     #[test]
     fn edges() {
-        // A trailing `;`, leading zeros, any order of stores, a store twice.
         assert!(check_fields_cert(b"L4 c0 n1 z8 o0 w8 ; k4 c0 s0 ;"));
         assert!(check_fields_cert(b"L004 c0 n01 z0016 o0 w8 o08 w4 ; k4 c0 s1 s0 s1"));
-        // A zero-width field, a field ending exactly at the payload's end.
         assert!(!check_fields_cert(b"L4 c0 n1 z8 o0 w0"));
         assert!(check_fields_cert(b"L4 c0 n1 z8 o4 w4"));
-        // A site of a kind with no layout; an empty site of an empty layout.
         assert!(!check_fields_cert(b"k4 c0"));
         assert!(check_fields_cert(b"L4 c0 n1 z0 ; k4 c0"));
-        // A tag read with no layout of the representation.
         assert!(!check_fields_cert(b"L4 c0 n1 z8 o0 w4 ; t6"));
-        // Offsets past any machine word.
         assert!(!check_fields_cert(b"L4 c0 n1 z8 o99999999999999999999999 w8"));
-        // A tag apart from its digits.
         assert!(!check_fields_cert(b"L 4 c0 n1 z8"));
     }
 }

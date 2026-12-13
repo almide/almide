@@ -1,4 +1,3 @@
-//! A symbolic address formed before a copy still reads its original owner.
 use crate::{IntOp, MirFunction, Op, PrimKind, ValueId};
 use std::collections::BTreeSet;
 

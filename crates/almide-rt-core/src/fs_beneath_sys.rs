@@ -1,44 +1,9 @@
-// fs_beneath_sys (#4084, #4293): the descriptor syscalls the rooted fs family
-// and the `[permissions] fs` scope need and std has no form of. On unix:
-// openat (relative to a directory descriptor, with O_NOFOLLOW), readlinkat
-// (is this entry a symlink, without following it), unlinkat, mkdirat,
-// renameat, fdopendir / readdir (list the directory a descriptor holds), and
-// on Linux openat2 (RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS). On Windows the
-// same calls made with NtCreateFile relative to a directory handle
-// (`OBJECT_ATTRIBUTES.RootDirectory`) and FILE_OPEN_REPARSE_POINT, so a
-// reparse point (a symlink, a junction, any other) is opened itself and
-// refused, never traversed. The walk built on them (fs_beneath_core.rs, safe
-// code) is what keeps a rooted call inside its root when the tree is
-// rewritten between the check and the use.
-//
-// The second sanctioned `unsafe` module of almide-rt-core, beside
-// net_unix_sys.rs, for the same reason: native and the embedded wasm host run
-// this one module, so they refuse the same trees. Every handle passed in is
-// borrowed from a [`Handle`] the caller holds for the whole call; every handle
-// returned is owned (close-on-exec / not inheritable).
-//
-// Platforms: Linux (64- and 32-bit) and macOS, whose flag values and
-// `struct dirent` / `struct stat` layouts are spelled below, and Windows.
-// Elsewhere `FS_BENEATH_SUPPORTED` is false and every rooted or scoped call
-// is refused (fs_beneath_core.rs), and the toolchain refuses
-// `[permissions] fs` before a build: there is no path-based check left to
-// race.
-//
-// Both halves answer the same interface: `Handle`, `Open`, `open_at`,
-// `symlink_at`, `unlink_at`, `mkdir_at`, `rename_at`, `list_fd`, `meta_at`,
-// `open_dir_path`, `identity` and the error helpers, so the walk and the
-// scope above are one source on every platform.
-//
-// Splice discipline (lib.rs): no `crate::` paths, no `use` lines; each
-// inline `mod` carries the lint allowance.
-
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[allow(unsafe_code)]
 mod almide_fs_beneath_sys {
     /// The held directory (or entry) a call is made relative to.
     pub type Handle = std::os::fd::OwnedFd;
     type CInt = i32;
-    /// `mode_t`: u16 on macOS, u32 on Linux.
     #[cfg(target_os = "macos")]
     type ModeT = u16;
     #[cfg(target_os = "linux")]
@@ -218,8 +183,6 @@ mod almide_fs_beneath_sys {
         open_with(dir, name, open_flags(how), mode)
     }
 
-    /// The module's one openat. Private: what may be opened, and how, is what
-    /// [`Open`] and `meta_at` say.
     fn open_with(dir: &Handle, name: &str, how: CInt, mode: CInt) -> std::io::Result<std::os::fd::OwnedFd> {
         let c = cname(name)?;
         // SAFETY: `c` is a NUL-terminated string alive for the call and `dir`
@@ -290,8 +253,6 @@ mod almide_fs_beneath_sys {
             drop(owned(raw));
             return Err(e);
         }
-        // A duplicate of a held descriptor shares its offset: a listing made
-        // before left it at the end, so the stream starts over.
         // SAFETY: `dir` is the live stream opened above.
         unsafe { rewinddir(dir) };
         let mut names = std::vec::Vec::new();
@@ -338,7 +299,6 @@ mod almide_fs_beneath_sys {
     /// and its fstat. macOS: fstatat(AT_SYMLINK_NOFOLLOW) on `dir`.
     #[cfg(target_os = "linux")]
     pub fn meta_at(dir: &Handle, name: &str) -> std::io::Result<super::FsScopedMeta> {
-        // No O_CREAT, so no mode is read.
         let how = flags::O_PATH | flags::O_NOFOLLOW | flags::O_CLOEXEC | flags::O_LARGEFILE;
         std::fs::File::from(open_with(dir, name, how, 0)?).metadata().map(super::FsScopedMeta::from)
     }
@@ -363,7 +323,6 @@ mod almide_fs_beneath_sys {
         };
         let dev = i32::from_ne_bytes([buf[0], buf[1], buf[2], buf[3]]) as u64;
         let ino = at(flags::STAT_INO) as u64;
-        // st_ctimespec follows st_mtimespec (#5133).
         let changed_ns = at(flags::STAT_MTIME + 16).saturating_mul(1_000_000_000).saturating_add(at(flags::STAT_MTIME + 24));
         Ok(super::FsScopedMeta::from_mode(u32::from(mode), at(flags::STAT_SIZE_AT).max(0) as u64, modified, (dev, ino), changed_ns))
     }
@@ -397,7 +356,6 @@ mod almide_fs_beneath_sys {
         };
         if fd < 0 {
             let e = std::io::Error::last_os_error();
-            // ENOSYS 38, EPERM 1 (seccomp), E2BIG 7: no openat2 here.
             if matches!(e.raw_os_error(), Some(38 | 1 | 7)) {
                 return None;
             }
@@ -447,16 +405,6 @@ mod almide_fs_beneath_sys {
     }
 }
 
-/// Windows (#4293): every entry below a held directory handle is opened by
-/// NtCreateFile with that handle as `OBJECT_ATTRIBUTES.RootDirectory` and ONE
-/// name — no separator, no `..`, no drive, UNC or device prefix, no `:stream`
-/// (`nt_name`) — and with FILE_OPEN_REPARSE_POINT, so a reparse point there (a
-/// symlink, a junction, any other kind) is opened itself instead of followed.
-/// Every open that would go on from it — a directory to walk, a file to read
-/// or write — checks the opened entry's attributes and refuses a reparse
-/// point (ERROR_CANT_RESOLVE_FILENAME, which the walk names an escape): the
-/// check is on the handle already held, so a rename after it cannot swap the
-/// entry. Removal and rename act on the entry itself, never through it.
 #[cfg(windows)]
 #[allow(unsafe_code)]
 mod almide_fs_beneath_sys {
@@ -465,7 +413,6 @@ mod almide_fs_beneath_sys {
     type RawHandle = *mut std::ffi::c_void;
     type Void = std::ffi::c_void;
 
-    // Fields the system reads or writes, not Rust.
     #[allow(dead_code)]
     #[repr(C)]
     struct UnicodeString {
@@ -474,7 +421,6 @@ mod almide_fs_beneath_sys {
         buffer: *const u16,
     }
 
-    // Fields the system reads or writes, not Rust.
     #[allow(dead_code)]
     #[repr(C)]
     struct ObjectAttributes {
@@ -486,8 +432,6 @@ mod almide_fs_beneath_sys {
         security_quality_of_service: *const Void,
     }
 
-    /// IO_STATUS_BLOCK: a pointer-sized status union, then ULONG_PTR.
-    // Fields the system reads or writes, not Rust.
     #[allow(dead_code)]
     #[repr(C)]
     struct IoStatusBlock {
@@ -495,8 +439,6 @@ mod almide_fs_beneath_sys {
         information: usize,
     }
 
-    /// FILE_ATTRIBUTE_TAG_INFORMATION.
-    // Fields the system reads or writes, not Rust.
     #[allow(dead_code)]
     #[repr(C)]
     struct FileAttributeTag {
@@ -504,10 +446,6 @@ mod almide_fs_beneath_sys {
         reparse_tag: u32,
     }
 
-    /// FILE_RENAME_INFORMATION up to its name: the flags union (BOOLEAN
-    /// ReplaceIfExists / ULONG Flags), RootDirectory, FileNameLength; the
-    /// UTF-16 name follows FileNameLength directly.
-    // Fields the system reads or writes, not Rust.
     #[allow(dead_code)]
     #[repr(C)]
     struct RenameHead {
@@ -519,7 +457,6 @@ mod almide_fs_beneath_sys {
     const SYNCHRONIZE: u32 = 0x0010_0000;
     const DELETE: u32 = 0x0001_0000;
     const READ_CONTROL: u32 = 0x0002_0000;
-    /// FILE_LIST_DIRECTORY on a directory.
     const FILE_READ_DATA: u32 = 0x1;
     const FILE_WRITE_DATA: u32 = 0x2;
     const FILE_APPEND_DATA: u32 = 0x4;
@@ -530,7 +467,6 @@ mod almide_fs_beneath_sys {
     const FILE_WRITE_ATTRIBUTES: u32 = 0x100;
     const FILE_GENERIC_READ: u32 = READ_CONTROL | FILE_READ_DATA | FILE_READ_ATTRIBUTES | FILE_READ_EA | SYNCHRONIZE;
     const FILE_GENERIC_WRITE: u32 = READ_CONTROL | FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES | FILE_WRITE_EA | FILE_APPEND_DATA | SYNCHRONIZE;
-    /// FILE_SHARE_READ | WRITE | DELETE: what std opens with.
     const FILE_SHARE_ALL: u32 = 0x7;
     const FILE_OPEN: u32 = 1;
     const FILE_CREATE: u32 = 2;
@@ -539,42 +475,29 @@ mod almide_fs_beneath_sys {
     const FILE_SYNCHRONOUS_IO_NONALERT: u32 = 0x20;
     const FILE_NON_DIRECTORY_FILE: u32 = 0x40;
     const FILE_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-    /// Win32's own name matching (CreateFile without POSIX semantics).
     const OBJ_CASE_INSENSITIVE: u32 = 0x40;
     const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
     const FILE_ATTRIBUTE_NORMAL: u32 = 0x80;
     const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
     const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
-    // FILE_INFORMATION_CLASS (NtSetInformationFile / NtQueryInformationFile).
     const FILE_RENAME_INFORMATION: u32 = 10;
     const FILE_DISPOSITION_INFORMATION: u32 = 13;
     const FILE_ATTRIBUTE_TAG_INFORMATION: u32 = 35;
     const FILE_DISPOSITION_INFORMATION_EX: u32 = 64;
     const FILE_RENAME_INFORMATION_EX: u32 = 65;
-    /// FILE_DISPOSITION_DELETE | POSIX_SEMANTICS | IGNORE_READONLY_ATTRIBUTE:
-    /// the name goes at once, as unlink's does.
     const DISPOSITION_EX_FLAGS: u32 = 0x1 | 0x2 | 0x10;
-    /// FILE_RENAME_REPLACE_IF_EXISTS | POSIX_SEMANTICS |
-    /// IGNORE_READONLY_ATTRIBUTE: an existing target is replaced, as
-    /// rename's is.
     const RENAME_EX_FLAGS: u32 = 0x1 | 0x2 | 0x40;
-    // FILE_INFO_BY_HANDLE_CLASS (GetFileInformationByHandleEx).
     const FILE_FULL_DIRECTORY_INFO: i32 = 14;
     const FILE_FULL_DIRECTORY_RESTART_INFO: i32 = 15;
-    /// FILE_FULL_DIR_INFO: NextEntryOffset @0, FileAttributes @56,
-    /// FileNameLength (bytes) @60, FileName @68.
     const DIR_NEXT: usize = 0;
     const DIR_NAME_LEN: usize = 60;
     const DIR_NAME: usize = 68;
-    // Win32 errors.
     const ERROR_ACCESS_DENIED: i32 = 5;
     const ERROR_NO_MORE_FILES: i32 = 18;
     const ERROR_INVALID_NAME: i32 = 123;
     const ERROR_FILENAME_EXCED_RANGE: i32 = 206;
     const ERROR_ALREADY_EXISTS: i32 = 183;
-    /// STATUS_NOT_A_DIRECTORY's Win32 code.
     const ERROR_DIRECTORY: i32 = 267;
-    /// The answer for a reparse point met where the walk would go on.
     const ERROR_CANT_RESOLVE_FILENAME: i32 = 1921;
 
     // SAFETY: ntdll's documented native API (winternl.h, ntifs.h): HANDLE a
@@ -603,19 +526,10 @@ mod almide_fs_beneath_sys {
         std::io::Error::from_raw_os_error(unsafe { RtlNtStatusToDosError(status) } as i32)
     }
 
-    /// An information class this volume or system does not know: the
-    /// caller falls back to the older class.
     fn unsupported_class(status: i32) -> bool {
-        // STATUS_INVALID_PARAMETER, NOT_SUPPORTED, INVALID_INFO_CLASS,
-        // NOT_IMPLEMENTED.
         matches!(status as u32, 0xC000_000D | 0xC000_00BB | 0xC000_0003 | 0xC000_0002)
     }
 
-    /// `name` as ONE NT name, or ERROR_INVALID_NAME: empty, `.`, `..`, a
-    /// separator (`\` or `/`), a drive or stream colon, a control character
-    /// or a Win32 wildcard is refused, so a call never names a parent, an
-    /// absolute or prefixed path (drive, UNC, `\\?\`, device) or an
-    /// alternate data stream.
     fn nt_name(name: &str) -> std::io::Result<std::vec::Vec<u16>> {
         if name.is_empty() || name == "." || name == ".." || name.chars().any(|c| c < ' ' || "\\/:*?\"<>|".contains(c)) {
             return Err(std::io::Error::from_raw_os_error(ERROR_INVALID_NAME));
@@ -627,8 +541,6 @@ mod almide_fs_beneath_sys {
         Ok(w)
     }
 
-    /// NtCreateFile of `name` under `dir`, never following a reparse point
-    /// at it; synchronous, shared as std shares, not inheritable.
     fn nt_open(dir: &Handle, name: &str, access: u32, disposition: u32, options: u32) -> std::io::Result<Handle> {
         let w = nt_name(name)?;
         let bytes = (w.len() * 2) as u16;
@@ -793,7 +705,6 @@ mod almide_fs_beneath_sys {
         if !unsupported_class(status) {
             return Err(nt_err(status));
         }
-        // The older class: ReplaceIfExists TRUE in the union's BOOLEAN.
         let old = build(1);
         let status = set_info(&h, old.as_ptr().cast(), len, FILE_RENAME_INFORMATION);
         if status < 0 { Err(nt_err(status)) } else { Ok(()) }
@@ -871,8 +782,6 @@ mod almide_fs_beneath_sys {
 
     /// An open entry's identity: its volume serial number and file index.
     pub fn identity(f: &std::fs::File) -> std::io::Result<(u64, u64)> {
-        // BY_HANDLE_FILE_INFORMATION as 13 ULONGs: the volume serial at 7,
-        // the file index's high and low halves at 11 and 12.
         let mut info = [0u32; 13];
         // SAFETY: `info` is a live, writable BY_HANDLE_FILE_INFORMATION-sized
         // buffer (52 bytes, 4-aligned); `f` is an open file.

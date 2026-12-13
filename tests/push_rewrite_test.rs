@@ -1,13 +1,3 @@
-//! #2186 step 1, island (c): `RustLoweringPass` rewrites `xs = xs + [v]` to
-//! `xs.push(v)`. On a var whose lvalue is not a direct Rust place — a
-//! closure-captured cell or a mutable top-let — the push would land on a
-//! discarded clone and the write would vanish (#501); the rewrite is guarded
-//! only by the `collect_assign_exempt_vars` allowlist. This file pins, on
-//! hand-built IR, that after the pass the var that is pushed is the var that
-//! is subsequently read, that every exempt shape keeps its `Assign`, and
-//! that the pass's postcondition (`verify_push_targets_are_places`) refuses
-//! a push on an exempt var — then runs the shapes end to end.
-
 use std::process::Command;
 
 use almide::codegen::pass::{verify_postconditions, NanoPass, Target};
@@ -32,7 +22,6 @@ fn lit(v: i64) -> IrExpr {
     e(IrExprKind::LitInt { value: v }, Ty::Int)
 }
 
-/// `xs = xs + [v]` (the operand cloned, as CloneInsertion leaves it).
 fn append(xs: VarId, v: i64) -> IrStmt {
     let left = e(IrExprKind::Clone { expr: Box::new(var(xs)) }, list_ty());
     let right = e(IrExprKind::List { elements: vec![lit(v)] }, list_ty());
@@ -40,7 +29,6 @@ fn append(xs: VarId, v: i64) -> IrStmt {
     IrStmt { kind: IrStmtKind::Assign { var: xs, value }, span: None }
 }
 
-/// `len(&xs)` as a statement — the read that follows the write.
 fn read(xs: VarId) -> IrStmt {
     let arg = e(IrExprKind::Borrow { expr: Box::new(var(xs)), as_str: false, mutable: false }, Ty::Unit);
     let call = e(IrExprKind::Call { target: CallTarget::Named { name: sym("len") }, args: vec![arg], type_args: vec![] }, Ty::Int);
@@ -81,7 +69,6 @@ fn top_let(xs: VarId) -> IrTopLet {
     }
 }
 
-/// The fn's statements after the pass.
 fn stmts_of(program: &IrProgram, name: &str) -> Vec<IrStmt> {
     let f = program.functions.iter().chain(program.modules.iter().flat_map(|m| m.functions.iter()))
         .find(|f| f.name.as_str() == name).expect("fn present");
@@ -89,7 +76,6 @@ fn stmts_of(program: &IrProgram, name: &str) -> Vec<IrStmt> {
     stmts.clone()
 }
 
-/// The var a `xs.push(..)` statement targets, if the statement is one.
 fn push_target(stmt: &IrStmt) -> Option<VarId> {
     let IrStmtKind::Expr { expr } = &stmt.kind else { return None };
     let IrExprKind::Call { target: CallTarget::Method { object, method }, .. } = &expr.kind else { return None };
@@ -174,8 +160,6 @@ fn a_module_mutable_top_let_keeps_its_assign() {
 
 #[test]
 fn the_postcondition_refuses_a_push_on_an_exempt_var() {
-    // Forge the shape the allowlist exists to prevent: a push whose object
-    // is a shared cell. The witness must name the var.
     let mut vt = VarTable::new();
     let xs = vt.alloc(sym("xs"), list_ty(), Mutability::Var, None);
     let push = e(IrExprKind::Call { target: CallTarget::Method { object: Box::new(var(xs)), method: sym("push") }, args: vec![lit(1)], type_args: vec![] }, Ty::Unit);
@@ -186,8 +170,6 @@ fn the_postcondition_refuses_a_push_on_an_exempt_var() {
     assert_eq!(violations.len(), 1, "{violations:?}");
     assert!(violations[0].contains("`xs.push(..)`") && violations[0].contains("#501"), "{violations:?}");
 }
-
-// ── end to end: the write must be observable ─────────────────────────
 
 const CAPTURED_CELL: &str = r#"
 effect fn main() -> Unit = {

@@ -1,20 +1,3 @@
-//! CaptureClonePass: pre-clone variables captured by move closures.
-//!
-//! In Rust, `move |...| { ... }` takes ownership of all captured variables.
-//! When the same variable is captured by multiple closures, or used after a
-//! closure, the second use causes E0382 (use of moved value).
-//!
-//! This pass wraps each lambda in a block that clones captured variables:
-//!
-//!   Before:  (lambda using `tag`)
-//!     move |x| { f(x, tag) }
-//!
-//!   After:   (wrapped in block with pre-clone)
-//!     { let __cap_5 = tag; move |x| { f(x, __cap_5) } }
-//!
-//! CloneInsertionPass (which runs after) adds .clone() to the Var references.
-//! The net effect: each lambda captures its own clone, original stays alive.
-
 use std::collections::{HashMap, HashSet};
 use almide_ir::*;
 use almide_lang::types::Ty;
@@ -38,30 +21,14 @@ impl NanoPass for CaptureClonePass {
         Some(vec![Target::Rust])
     }
 
-    /// Reads the final param borrow modes; CloneInsertion clones the `__cap_*`
-    /// binds it adds.
     fn depends_on(&self) -> Vec<&'static str> { vec!["BorrowInsertion", "TailCallOpt"] }
     fn run_before(&self) -> Vec<&'static str> { vec!["CloneInsertion"] }
 
     fn run(&self, mut program: IrProgram, _target: Target) -> PassResult {
-        // A captured-and-written `mut` param takes a `var` local's storage
-        // first (#3154), so the shared-cell scan below classifies it as one.
-        // Before the snapshot: its local is no `__cap_*` clone binding.
         let mut_param_cells = mut_param::cell_mut_params(&mut program);
         let rebound = !mut_param_cells.is_empty();
         program.codegen_annotations.mut_param_cells.extend(mut_param_cells);
-        // Every VarId this pass allocates is a `__cap_*` clone binding (one
-        // alloc site); snapshot the table length and mark the new ids in
-        // `always_clone_vars` afterwards — id-keyed, rename-proof.
         let vt_start = program.var_table.len();
-        // Pre-analysis (Closure v2, P3): a Copy-type `var` local (Int/Float/Bool)
-        // captured by a closure must become a shared `Rc<Cell<T>>` — a `move`
-        // closure would capture a *copy* and silently drop the mutation. Compute
-        // the set once here (before the wrap decision below), and publish it via
-        // `codegen_annotations` so the Rust walker emits cell ops. As non-`Copy`
-        // values these captures now also need the clone-wrap that `needs_clone_type`
-        // skips for `Copy` — `shared_mut` forces it, and `wrap_lambda_with_clones`
-        // adds the `__cap` renames to the set so their reads/writes are cells too.
         let shared_mut = detect_shared_mut(&program);
         for v in &shared_mut { program.codegen_annotations.shared_mut_vars.insert(*v); }
         let box_binders = program.codegen_annotations.box_binders.clone();
@@ -79,8 +46,6 @@ impl NanoPass for CaptureClonePass {
                 changed = true;
             }
         }
-        // `wrap_lambda_with_clones` added the `__cap_*` renames of shared-mut
-        // captures to the set; persist them so their reads/writes are cells too.
         codegen_annotations.shared_mut_vars.extend(facts.shared_mut);
         for i in vt_start..program.var_table.len() {
             program.codegen_annotations.always_clone_vars.insert(VarId(i as u32));
@@ -89,87 +54,33 @@ impl NanoPass for CaptureClonePass {
     }
 }
 
-/// The per-run facts every wrap decision reads.
 struct Facts {
-    /// The current fn's params with their borrow modes: a captured
-    /// `&[T]` / `&str` / `&T` param materialises an owned copy in its bind.
     param_borrows: HashMap<VarId, ParamBorrow>,
-    /// Vars that must be lowered to a shared `Rc<Cell<T>>` on the Rust target
-    /// (Copy-type `var` locals captured by a closure, plus their `__cap`
-    /// renames). Seeded by `detect_shared_mut`, extended by `capture_bindings`.
-    /// (Closure v2, P3.)
     shared_mut: HashSet<VarId>,
-    /// Per var of the current fn: every occurrence with the lambda and the
-    /// statement it sits in, and whether the var is clean — what the
-    /// capture-move rule reads (`bindings::capture_moves`, #2231: the Perceus
-    /// rule, a lambda dups its free variables only while they stay live).
     capture_uses: bindings::CaptureUses,
-    /// Boxed-payload binders (`BoxDeref`): a capture of one binds the
-    /// unboxed value, so the closure reads a plain `T` (#3174).
     box_binders: HashSet<VarId>,
 }
 
-/// What the walk threads through every node: the table it allocates the
-/// `__cap_*` binds in, and the facts.
 struct Cx<'a> {
     vt: &'a mut VarTable,
     facts: &'a mut Facts,
 }
 
-/// Find every Copy-type (`Int`/`Float`/`Bool`) `Mutability::Var` local captured by
-/// a closure. As a moved copy its mutation would be invisible to the enclosing
-/// scope, so it must become a shared cell. (Closure v2, P3.)
 fn detect_shared_mut(program: &IrProgram) -> HashSet<VarId> {
-    // Module-level globals are NOT closure cells. They lower to `static` /
-    // `thread_local!` storage (a mutated one becomes `ModuleRc`/`ModuleCell`) and
-    // are already globally reachable, so a closure references them directly by their
-    // storage class — it does not capture a heap cell. Marking a global `shared_mut`
-    // double-classifies it (ModuleRc AND AlmideSharedMut) and the two emit conflicting
-    // references: the closure body uses `G.with(…)` while the enclosing read uses a
-    // lowercase `g.get()` that doesn't exist → `error[E0425]: cannot find value g`.
-    // So exclude globals here (#3307: and use-sites); the ModuleRc path owns them.
     let globals: HashSet<VarId> = program.top_lets.iter().map(|t| t.var)
         .chain(program.modules.iter().flat_map(|m| m.top_lets.iter().map(|t| t.var)))
         .collect();
-    // Function parameters. An Almide source param is always immutable, so a param
-    // marked `Mutability::Var` only ever got that way from the TCO pass rewriting a
-    // tail-recursive fn into a loop (its params become the loop's mutable state).
-    // That "mutation" is the per-iteration reassignment, NOT a mutation through a
-    // closure — and a closure created inside the loop body must capture the current
-    // iteration's value (a clone), not share one cell across iterations. So a
-    // captured param needs a shared cell only if the closure ITSELF mutates it;
-    // its bare `Var` flag (TCO artifact) must not trigger shared-mut. (Without this
-    // exclusion the param read emits `.get()` on a value that was never cell-wrapped
-    // — params have no `AlmideSharedMut::new` declaration site — yielding E0061/E0277.)
     let params: HashSet<VarId> = program.functions.iter().flat_map(|f| f.params.iter().map(|p| p.var))
         .chain(program.modules.iter().flat_map(|m| m.functions.iter().flat_map(|f| f.params.iter().map(|p| p.var))))
         .collect();
     struct LambdaWalker<'a> { vt: &'a VarTable, globals: &'a HashSet<VarId>, params: &'a HashSet<VarId>, out: HashSet<VarId> }
     impl LambdaWalker<'_> {
-        /// One lambda's captures. `chain_scope`: a fused chain's step /
-        /// collector lambda, which renders as a non-`move` scope the chain
-        /// borrows (#3891) — a `mut` param written there is a unique reborrow
-        /// of the caller's place, never a cell (the mut-param rebind already
-        /// gave every param that needs one a `var` local of its own).
         fn scan_lambda(&mut self, params: &[(VarId, Ty)], body: &IrExpr, chain_scope: bool) {
             let param_set: HashSet<VarId> = params.iter().map(|(v, _)| *v).collect();
-            // Vars this lambda mutates (assigned, or passed `&mut` to a method
-            // like `list.push`). A non-Copy `var` mutated ONLY through a method
-            // is recorded with `Mutability::Let` (it is never reassigned), so the
-            // mutability flag alone misses it — hence the explicit mutation scan.
             let mutated = written_vars(body);
             for v in almide_ir::free_vars::free_vars(body, &param_set) {
                 let info = self.vt.get(v);
-                // `module_origin`: another module's global at its use-site id (#3307).
                 if self.globals.contains(&v) || info.module_origin.is_some() { continue; }
-                // A captured var that is mutated through the closure must become a
-                // shared cell so the mutation is visible to the enclosing scope.
-                // Copy types lower to `Rc<Cell<T>>`, non-Copy to `AlmideSharedMut`
-                // (`Rc<RefCell<T>>`) — the walker picks by type. Without this a
-                // non-Copy capture went through `AlmideRcCow`, whose copy-on-write loses
-                // the mutation. (Closure v2: P3 = Copy, P6 = non-Copy.)
-                // For a function param, the `Var` flag is a TCO artifact, so only a
-                // genuine closure-body mutation counts (see `params` note above).
                 let needs_cell = if self.params.contains(&v) {
                     !chain_scope && mutated.contains(&v)
                 } else {
@@ -224,7 +135,6 @@ fn detect_shared_mut(program: &IrProgram) -> HashSet<VarId> {
     w.out
 }
 
-/// Collect all variables bound by a statement (Bind + BindDestructure).
 fn collect_stmt_bindings(stmt: &IrStmt, out: &mut HashSet<VarId>) {
     match &stmt.kind {
         IrStmtKind::Bind { var, .. } => { out.insert(*var); }
@@ -233,7 +143,6 @@ fn collect_stmt_bindings(stmt: &IrStmt, out: &mut HashSet<VarId>) {
     }
 }
 
-/// Collect variables bound by a pattern into a VarId set.
 fn collect_pattern_bindings_into(pattern: &IrPattern, out: &mut HashSet<VarId>) {
     match pattern {
         IrPattern::Bind { var, .. } => { out.insert(*var); }
@@ -255,24 +164,18 @@ fn collect_pattern_bindings_into(pattern: &IrPattern, out: &mut HashSet<VarId>) 
     }
 }
 
-/// Transform every child of a list of independent expressions (args, list
-/// elements, ...). Uses `|=` (non-short-circuiting) so every element is
-/// always visited regardless of earlier results.
 fn transform_expr_list(exprs: &mut [IrExpr], cx: &mut Cx, scope_vars: &HashSet<VarId>) -> bool {
     let mut changed = false;
     for e in exprs { changed |= transform_expr(e, cx, scope_vars); }
     changed
 }
 
-/// Transform the `IrExpr` half of a `(Sym, IrExpr)` pair list (Record
-/// fields, InlineRust args).
 fn transform_expr_pairs(pairs: &mut [(Sym, IrExpr)], cx: &mut Cx, scope_vars: &HashSet<VarId>) -> bool {
     let mut changed = false;
     for (_, e) in pairs { changed |= transform_expr(e, cx, scope_vars); }
     changed
 }
 
-/// Transform both sides of a `(IrExpr, IrExpr)` pair list (MapLiteral entries).
 fn transform_expr_kv_pairs(entries: &mut [(IrExpr, IrExpr)], cx: &mut Cx, scope_vars: &HashSet<VarId>) -> bool {
     let mut changed = false;
     for (k, v) in entries {
@@ -282,8 +185,6 @@ fn transform_expr_kv_pairs(entries: &mut [(IrExpr, IrExpr)], cx: &mut Cx, scope_
     changed
 }
 
-/// Shared by `Call` and `TailCall`: only `Method`/`Computed` targets carry a
-/// child `IrExpr` to descend into.
 fn transform_call_target(target: &mut CallTarget, cx: &mut Cx, scope_vars: &HashSet<VarId>) -> bool {
     match target {
         CallTarget::Method { object, .. } => transform_expr(object, cx, scope_vars),
@@ -294,7 +195,6 @@ fn transform_call_target(target: &mut CallTarget, cx: &mut Cx, scope_vars: &Hash
 
 fn transform_expr_block(expr: &mut IrExpr, cx: &mut Cx, scope_vars: &HashSet<VarId>) -> bool {
     let IrExprKind::Block { stmts, expr: tail } = &mut expr.kind else { unreachable!() };
-    // Collect vars defined in this block to extend scope
     let mut local_scope = scope_vars.clone();
     for stmt in stmts.iter() {
         collect_stmt_bindings(stmt, &mut local_scope);
@@ -313,11 +213,6 @@ fn transform_expr_match(expr: &mut IrExpr, cx: &mut Cx, scope_vars: &HashSet<Var
     let IrExprKind::Match { subject, arms } = &mut expr.kind else { unreachable!() };
     let mut changed = transform_expr(subject, cx, scope_vars);
     for arm in arms {
-        // The arm's pattern bindings are in scope for the guard and the
-        // body (#1925): a `some(key)` binding captured by a `move` closure
-        // and reused in the same arm needs the pre-clone wrap exactly as a
-        // `let` binding does — without it the closure moved `key` and the
-        // later use was rustc E0382 behind a green check.
         let mut arm_scope = scope_vars.clone();
         collect_pattern_bindings_into(&arm.pattern, &mut arm_scope);
         if let Some(g) = &mut arm.guard {
@@ -334,7 +229,6 @@ fn transform_expr_for_in(expr: &mut IrExpr, cx: &mut Cx, scope_vars: &HashSet<Va
     let mut loop_scope = scope_vars.clone();
     loop_scope.insert(*var);
     if let Some(vt_) = var_tuple { for v in vt_.iter() { loop_scope.insert(*v); } }
-    // Collect vars defined in loop body so lambdas can see sibling bindings
     for s in body.iter() { collect_stmt_bindings(s, &mut loop_scope); }
     for s in body.iter_mut() { changed |= transform_stmt(s, cx, &loop_scope); }
     changed
@@ -344,7 +238,6 @@ fn transform_expr_while(expr: &mut IrExpr, cx: &mut Cx, scope_vars: &HashSet<Var
     let IrExprKind::While { cond, body } = &mut expr.kind else { unreachable!() };
     let mut changed = transform_expr(cond, cx, scope_vars);
     let mut loop_scope = scope_vars.clone();
-    // Collect vars defined in loop body so lambdas can see sibling bindings
     for s in body.iter() { collect_stmt_bindings(s, &mut loop_scope); }
     for s in body.iter_mut() { changed |= transform_stmt(s, cx, &loop_scope); }
     changed
@@ -360,18 +253,6 @@ fn transform_string_parts(parts: &mut [IrStringPart], cx: &mut Cx, scope_vars: &
     changed
 }
 
-// A fused iterator chain (produced by stream fusion) hides its step and
-// collector lambdas from the generic recursion in `transform_expr`. Without
-// descending here, a `move` step closure that captures a non-Copy outer var
-// (e.g. a map used inside `keys |> map(k => …get(g,k)…)`) never gets the
-// pre-clone wrap, so the chain moves the var and a later use of it fails to
-// compile (E0382). Recurse into the source and every embedded lambda.
-// `replace_vars` already mirrors this shape, so a wrapped lambda's `__cap`
-// renames carry through correctly.
-/// A chain's step / collector lambdas are scopes, not closures (`Use::depth`):
-/// they render without `move` and borrow what they read for the chain's
-/// duration, so they get NO pre-clone wrap — only their bodies are walked,
-/// for the closures nested inside them.
 fn transform_expr_iter_chain(expr: &mut IrExpr, cx: &mut Cx, scope_vars: &HashSet<VarId>) -> bool {
     let IrExprKind::IterChain { source, steps, collector, .. } = &mut expr.kind else { unreachable!() };
     let mut changed = transform_expr(source, cx, scope_vars);
@@ -400,8 +281,6 @@ fn transform_expr_iter_chain(expr: &mut IrExpr, cx: &mut Cx, scope_vars: &HashSe
     changed
 }
 
-/// The body of a chain lambda, in the lambda's scope; a non-literal callback
-/// (a stored closure value) is an ordinary expression.
 fn transform_chain_lambda(lambda: &mut IrExpr, cx: &mut Cx, scope_vars: &HashSet<VarId>) -> bool {
     match &mut lambda.kind {
         IrExprKind::Lambda { .. } => transform_expr_scoped(lambda, cx, scope_vars),
@@ -409,9 +288,6 @@ fn transform_chain_lambda(lambda: &mut IrExpr, cx: &mut Cx, scope_vars: &HashSet
     }
 }
 
-/// The [`transform_expr`] arms whose children are not a plain list of
-/// sub-expressions: a lambda extends the scope, and the calls, keyed containers
-/// and statement-bearing nodes each have their own order.
 fn transform_expr_scoped(expr: &mut IrExpr, cx: &mut Cx, scope_vars: &HashSet<VarId>) -> bool {
     match &mut expr.kind {
         IrExprKind::Lambda { body, params, .. } => {
@@ -429,25 +305,12 @@ fn transform_expr_scoped(expr: &mut IrExpr, cx: &mut Cx, scope_vars: &HashSet<Va
         IrExprKind::ForIn { .. } => transform_expr_for_in(expr, cx, scope_vars),
         IrExprKind::While { .. } => transform_expr_while(expr, cx, scope_vars),
         IrExprKind::IterChain { .. } => transform_expr_iter_chain(expr, cx, scope_vars),
-        // Every other kind is handled by `transform_expr`'s shape arms.
         _ => false,
     }
 }
 
-/// Walk the IR tree. When we find a Lambda that captures clone-worthy outer
-/// variables, wrap it in a block with pre-clone bindings.
 fn transform_expr(expr: &mut IrExpr, cx: &mut Cx, scope_vars: &HashSet<VarId>) -> bool {
-    // First, recurse into children (bottom-up so inner lambdas are processed first).
-    // Every arm uses `|` (non-short-circuiting bool-or), never `||` — all
-    // children must always be visited so their captures get pre-cloned,
-    // regardless of what an earlier sibling returned.
-    // Arms are grouped by CHILD SHAPE (no children / one / two / three /
-    // sequence / name-tagged), with the shapes that need their own scope or
-    // order delegating to a named helper. Exhaustive with no wildcard, so a new
-    // child-bearing `IrExprKind` is a compile error here, not a silently
-    // dropped subtree (the native↔WASM capture-divergence class).
     let mut changed = match &mut expr.kind {
-        // ── No children ──
         IrExprKind::LitInt { .. } | IrExprKind::LitFloat { .. } | IrExprKind::LitStr { .. }
         | IrExprKind::LitBool { .. } | IrExprKind::Unit | IrExprKind::Var { .. }
         | IrExprKind::FnRef { .. } | IrExprKind::Break | IrExprKind::Continue
@@ -455,20 +318,6 @@ fn transform_expr(expr: &mut IrExpr, cx: &mut Cx, scope_vars: &HashSet<VarId>) -
         | IrExprKind::ClosureCreate { .. } | IrExprKind::EnvLoad { .. }
         | IrExprKind::Hole | IrExprKind::Todo { .. } => false,
 
-        // ── One child ──
-        //
-        // The single-expr wrappers introduced by earlier passes
-        // (BorrowInsertion, BoxDeref, ToVec materialisation, async) belong
-        // here: a lambda nested inside one — e.g. `list.join(&list.map(keys, k
-        // => …g…), …)` wraps the inner `map` in `Borrow` — was invisible to the
-        // capture-clone walk, so its captured non-Copy vars never got the
-        // pre-clone wrap and a later use of the var failed to compile (E0382).
-        // `replace_vars` already descends these, so the walk and the rename
-        // now agree.
-        // `&(lambda)`: a lambda literal at a callee's non-escaping fn slot
-        // (#2288) is a scope, not a closure — its body is walked in the
-        // lambda's scope and the lambda itself is never wrapped in a
-        // `__cap` block (exactly the chain-step rule, `transform_chain_lambda`).
         IrExprKind::Borrow { expr: e, mutable: false, .. } if matches!(e.kind, IrExprKind::Lambda { .. }) => {
             transform_expr_scoped(e, cx, scope_vars)
         }
@@ -484,7 +333,6 @@ fn transform_expr(expr: &mut IrExpr, cx: &mut Cx, scope_vars: &HashSet<VarId>) -
             transform_expr(e, cx, scope_vars)
         }
 
-        // ── Two children ──
         IrExprKind::BinOp { left: a, right: b, .. }
         | IrExprKind::UnwrapOr { expr: a, fallback: b }
         | IrExprKind::IndexAccess { object: a, index: b }
@@ -493,19 +341,16 @@ fn transform_expr(expr: &mut IrExpr, cx: &mut Cx, scope_vars: &HashSet<VarId>) -
             transform_expr(a, cx, scope_vars) | transform_expr(b, cx, scope_vars)
         }
 
-        // ── Three children ──
         IrExprKind::If { cond, then, else_ } => {
             transform_expr(cond, cx, scope_vars)
                 | transform_expr(then, cx, scope_vars)
                 | transform_expr(else_, cx, scope_vars)
         }
 
-        // ── A flat sequence of children ──
         IrExprKind::List { elements: xs } | IrExprKind::Tuple { elements: xs }
         | IrExprKind::Fan { exprs: xs } | IrExprKind::RuntimeCall { args: xs, .. }
         | IrExprKind::RustMacro { args: xs, .. } => transform_expr_list(xs, cx, scope_vars),
 
-        // ── Name-tagged children ──
         IrExprKind::Record { fields, .. } | IrExprKind::InlineRust { args: fields, .. } => {
             transform_expr_pairs(fields, cx, scope_vars)
         }
@@ -513,20 +358,12 @@ fn transform_expr(expr: &mut IrExpr, cx: &mut Cx, scope_vars: &HashSet<VarId>) -
             transform_expr(base, cx, scope_vars) | transform_expr_pairs(fields, cx, scope_vars)
         }
 
-        // ── Shapes with their own scope or traversal order ──
         _ => transform_expr_scoped(expr, cx, scope_vars),
     };
 
-    // Now check: is this expr itself a Lambda with captured vars that need cloning?
     if let IrExprKind::Lambda { params, body, .. } = &expr.kind {
         let param_set: HashSet<VarId> = params.iter().map(|(v, _)| *v).collect();
-        // Capture set via the single shared analysis (`almide_ir::free_vars`) — the
-        // same one WASM ClosureConversion uses. Returns a VarId-sorted Vec, so the
-        // resulting `__cap` bindings are emitted in deterministic order.
         let captures: Vec<VarId> = almide_ir::free_vars::free_vars(body, &param_set).into_iter()
-            // Clone-worthy captures from the outer scope — plus shared-mut (`Rc<Cell>`)
-            // captures, which are no longer `Copy` and so now need the clone-wrap that
-            // `needs_clone_type` skips for `Copy` types. (Closure v2, P3.)
             .filter(|v| {
                 if !scope_vars.contains(v) { return false; }
                 needs_clone_type(&cx.vt.get(*v).ty) || cx.facts.shared_mut.contains(v)
@@ -534,15 +371,10 @@ fn transform_expr(expr: &mut IrExpr, cx: &mut Cx, scope_vars: &HashSet<VarId>) -
             .collect();
 
         if !captures.is_empty() {
-            // Captures THIS lambda mutates (assigned, or passed `&mut` to a
-            // method like `list.push`) keep the BARE `Var` bind — the
-            // shared-cell wiring pattern-matches it; a Clone would sever the
-            // sharing. Read-only captures clone explicitly (#809).
             let lam_mutated = match &expr.kind {
                 IrExprKind::Lambda { body, .. } => written_vars(body),
                 _ => HashSet::new(),
             };
-            // Wrap this lambda in a block: { let __cap = var; lambda_with_cap }
             wrap_lambda_with_clones(expr, &captures, cx, &lam_mutated);
             changed = true;
         }
@@ -583,23 +415,12 @@ fn transform_stmt(stmt: &mut IrStmt, cx: &mut Cx, scope_vars: &HashSet<VarId>) -
     }
 }
 
-/// Wrap a Lambda expression in a block that pre-clones captured variables.
-///
-/// Transforms:
-///   move |params| { body using `x` }
-/// Into:
-///   { let __cap_N = x; move |params| { body using `__cap_N` } }
 fn wrap_lambda_with_clones(
     expr: &mut IrExpr,
     captures: &[VarId],
     cx: &mut Cx,
     lam_mutated: &HashSet<VarId>,
 ) {
-    // A capture whose LAST occurrence this lambda holds moves instead of
-    // cloning (`bindings::capture_moves`): the var is clean (no write, no
-    // loop, no `&mut` reach), nothing outside the lambda shares its
-    // statement, and it is not a shared cell nor a capture this lambda
-    // mutates (the cell wiring pattern-matches those binds).
     let lambda_id = match &expr.kind { IrExprKind::Lambda { lambda_id, .. } => *lambda_id, _ => None };
     let move_now: HashSet<VarId> = captures.iter().copied()
         .filter(|v| !lam_mutated.contains(v) && !cx.facts.shared_mut.contains(v))
@@ -607,13 +428,11 @@ fn wrap_lambda_with_clones(
         .collect();
     let (stmts, renames) = capture_bindings(captures, cx, lam_mutated, None, &move_now);
 
-    // Rename captured vars inside the lambda body
     if let IrExprKind::Lambda { body, .. } = &mut expr.kind {
         replace_vars(body, &renames);
         bindings::unbox_captures(body, &renames, &cx.facts.box_binders);
     }
 
-    // Wrap: { let __cap = var; ...; original_lambda }
     let lambda_expr = std::mem::replace(expr, IrExpr {
         kind: IrExprKind::Unit,
         ty: Ty::Unit,
@@ -631,8 +450,6 @@ fn wrap_lambda_with_clones(
     };
 }
 
-// ── Variable replacement ──
-
 type Renames = std::collections::HashMap<VarId, VarId>;
 
 fn replace_vars_list(exprs: &mut [IrExpr], renames: &Renames) {
@@ -647,8 +464,6 @@ fn replace_vars_kv_pairs(entries: &mut [(IrExpr, IrExpr)], renames: &Renames) {
     for (k, v) in entries { replace_vars(k, renames); replace_vars(v, renames); }
 }
 
-/// Shared by `Call` and `TailCall`: only `Method`/`Computed` targets carry a
-/// child `IrExpr` to descend into.
 fn replace_call_target(target: &mut CallTarget, renames: &Renames) {
     match target {
         CallTarget::Method { object, .. } => replace_vars(object, renames),
@@ -717,15 +532,12 @@ fn replace_vars_iter_chain(expr: &mut IrExpr, renames: &Renames) {
     }
 }
 
-/// Rename every `Var` read in the tree, grouped by child shape exactly like
-/// [`transform_expr`] — the two walks must agree on which nodes have children.
 fn replace_vars(expr: &mut IrExpr, renames: &Renames) {
     match &mut expr.kind {
         IrExprKind::Var { id } => {
             if let Some(&new_id) = renames.get(id) { *id = new_id; }
         }
 
-        // ── No children (`Var` is renamed above) ──
         IrExprKind::LitInt { .. } | IrExprKind::LitFloat { .. } | IrExprKind::LitStr { .. }
         | IrExprKind::LitBool { .. } | IrExprKind::Unit | IrExprKind::FnRef { .. }
         | IrExprKind::Break | IrExprKind::Continue
@@ -733,7 +545,6 @@ fn replace_vars(expr: &mut IrExpr, renames: &Renames) {
         | IrExprKind::ClosureCreate { .. } | IrExprKind::EnvLoad { .. }
         | IrExprKind::Hole | IrExprKind::Todo { .. } => {}
 
-        // ── One child ──
         IrExprKind::UnOp { operand: e, .. } | IrExprKind::Lambda { body: e, .. }
         | IrExprKind::Member { object: e, .. } | IrExprKind::TupleIndex { object: e, .. }
         | IrExprKind::OptionalChain { expr: e, .. }
@@ -746,7 +557,6 @@ fn replace_vars(expr: &mut IrExpr, renames: &Renames) {
             replace_vars(e, renames);
         }
 
-        // ── Two children ──
         IrExprKind::BinOp { left: a, right: b, .. }
         | IrExprKind::UnwrapOr { expr: a, fallback: b }
         | IrExprKind::IndexAccess { object: a, index: b }
@@ -756,19 +566,16 @@ fn replace_vars(expr: &mut IrExpr, renames: &Renames) {
             replace_vars(b, renames);
         }
 
-        // ── Three children ──
         IrExprKind::If { cond, then, else_ } => {
             replace_vars(cond, renames);
             replace_vars(then, renames);
             replace_vars(else_, renames);
         }
 
-        // ── A flat sequence of children ──
         IrExprKind::List { elements: xs } | IrExprKind::Tuple { elements: xs }
         | IrExprKind::Fan { exprs: xs } | IrExprKind::RuntimeCall { args: xs, .. }
         | IrExprKind::RustMacro { args: xs, .. } => replace_vars_list(xs, renames),
 
-        // ── Name-tagged children ──
         IrExprKind::Record { fields, .. } | IrExprKind::InlineRust { args: fields, .. } => {
             replace_vars_pairs(fields, renames)
         }
@@ -777,7 +584,6 @@ fn replace_vars(expr: &mut IrExpr, renames: &Renames) {
             replace_vars_pairs(fields, renames);
         }
 
-        // ── Shapes with their own traversal order ──
         IrExprKind::Call { target, args, .. } | IrExprKind::TailCall { target, args } => {
             replace_call_target(target, renames);
             replace_vars_list(args, renames);

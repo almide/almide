@@ -1,18 +1,3 @@
-//! #3661 — native: a param rebound into a `var` before a self tail call
-//! MOVES into it when that rebind is the param's last read.
-//!
-//! `fn go(s, x) = … else { var a = s; list.push(a, x); go(a, x + 1) }`
-//! rendered `let mut a = s.clone();` inside the TCO loop: the loop rewrite
-//! moved a param's final read only when it sat in the tail call's
-//! arguments, so the rebind in a statement before the call copied the
-//! accumulator on every iteration (O(n²)). The rebind is that param's only
-//! read in the block, and the call reassigns it, so it is the final read
-//! and moves (rustc re-proves every move: a wrong one is a loud E0382).
-//!
-//! The negative cells keep the copy where the param is read again after the
-//! rebind, and the differential runs the aliasing program on both legs and
-//! byte-compares their stdout with native's.
-
 use std::process::Command;
 
 fn almide() -> &'static str {
@@ -25,8 +10,6 @@ fn scratch(name: &str) -> std::path::PathBuf {
     dir
 }
 
-/// The v3 Rust the native build falls back to for these programs (the v1
-/// render walls on a heap self tail call, #3550).
 fn emit_rust(name: &str, src: &str) -> String {
     let file = scratch(name).join("prog.almd");
     std::fs::write(&file, src).unwrap();
@@ -38,7 +21,6 @@ fn emit_rust(name: &str, src: &str) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
-/// The body of `fn go` in the emitted Rust.
 fn go_body(rust: &str) -> &str {
     let start = rust.find("pub fn go(").expect("fn go is emitted");
     let rest = &rust[start..];
@@ -78,8 +60,6 @@ fn a_param_read_after_the_rebind_is_still_copied() {
     assert!(go.contains("s.clone()"), "the param is read after the rebind, so the rebind must copy it:\n{go}");
 }
 
-/// The aliasing program of crates/almide-wasm/tests/dying_rebind_in_place.rs:
-/// a source read after its rebind, in a fold, a tail call, a var and a fn.
 const ALIASING: &str = r#"fn go(s: List[Int], x: Int) -> List[Int] = if x == 3 then s else {
   var a = s
   list.push(a, x)

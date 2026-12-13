@@ -1,15 +1,3 @@
-// ── hofs.rs, part 5: the fallible-matrix carriers beyond the first seven ──
-//
-// include!-spliced into `hofs.rs` (the 800-line file discipline). #3163 widened
-// ADR-0006's fallible form from seven `list` cells to every callback-taking
-// fn of list / map / set / option (`almide_types::fallible_hofs`). Each body
-// here is its total sibling plus the FIRST-ERR SHORT-CIRCUIT `try_step` gives:
-// the first `err` the callback answers is the whole call's `err`, no element
-// after it reaches the callback, and a full pass is `ok`-wrapped. The bodies
-// in `stdlib/{list,map,set,option}.almd` are the specification.
-
-/// What a predicate carrier does with the answers it collected, and where it
-/// stops asking.
 #[derive(Clone, Copy, PartialEq)]
 enum TryPred {
     Any,
@@ -22,7 +10,6 @@ enum TryPred {
 }
 
 impl TryPred {
-    /// Does this answer end the traversal (the total form's own short-circuit)?
     fn stops_at(self, b: bool) -> bool {
         match self {
             TryPred::Any | TryPred::FindIndex => b,
@@ -37,7 +24,6 @@ fn ok_val(v: Value) -> Flow {
 }
 
 impl<'a> Interpreter<'a> {
-    /// Route a `module.__fallible_<hof>` that is not one of the first seven.
     fn eval_hof_fallible_matrix(&mut self, m: &str, f: &str, a: &[Value]) -> Flow {
         let Some(hof) = f.strip_prefix("__fallible_") else {
             return Flow::Unsupported(format!("HOF {m}.{f}"));
@@ -76,9 +62,6 @@ impl<'a> Interpreter<'a> {
         }
     }
 
-    /// Ask the predicate per element (`arg_rows[i]` is its argument list),
-    /// stopping where `p` stops or at the first err. `Ok(answers)` for the
-    /// visited prefix.
     fn try_ask(&mut self, clo: &Rc<crate::Closure>, arg_rows: Vec<Vec<Value>>, p: TryPred) -> Result<Vec<bool>, Flow> {
         let mut answers = Vec::new();
         for row in arg_rows {
@@ -91,7 +74,6 @@ impl<'a> Interpreter<'a> {
         Ok(answers)
     }
 
-    /// The predicate cells over a list / set receiver.
     fn try_pred_items(&mut self, a: &[Value], p: TryPred) -> Flow {
         let items = match Self::recv_items(a) {
             Ok(i) => i,
@@ -214,8 +196,6 @@ impl<'a> Interpreter<'a> {
         ok_val(Value::list(items))
     }
 
-    /// `__fallible_iterate(seed, f, n)` — `f` runs exactly `n` times, as in
-    /// `list.iterate`; the last result is computed and dropped.
     fn hof_try_iterate(&mut self, a: &[Value]) -> Flow {
         let Some(mut x) = a.first().cloned() else {
             return Flow::Abort("internal: __fallible_iterate missing seed".into());
@@ -238,9 +218,6 @@ impl<'a> Interpreter<'a> {
         ok_val(Value::list(out))
     }
 
-    /// `sort_by` / `group_by` / `unique_by`: every key first, once per element
-    /// in list order (the first err stops there), then the total form's own
-    /// arrangement over the computed keys.
     fn hof_try_keyed(&mut self, hof: &str, a: &[Value]) -> Flow {
         let items = match Self::recv_items(a) {
             Ok(i) => i,

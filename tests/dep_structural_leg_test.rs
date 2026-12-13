@@ -1,13 +1,3 @@
-//! The pkg_deps route flip: an external-dependency project lowers on the
-//! STRUCTURAL wasm leg (the `has_pkg_deps → incumbent` routing exception is
-//! retired — `wasm_leg::lower_to_ir_with_deps` resolves through the same
-//! dep table as the incumbent driver, and dependency modules lower under
-//! their versioned name). The gate asserts three things on a layered
-//! two-package project: the structural leg emits the module under FORCED
-//! structural routing (a wall would hard-error), the production routing
-//! picks the structural leg (named by ALMIDE_VERIFIED_DEBUG), and the wasm
-//! output is byte-identical to native.
-
 use std::path::Path;
 use std::process::Command;
 
@@ -31,9 +21,6 @@ fn write(path: &Path, content: &str) {
     std::fs::write(path, content).expect("write");
 }
 
-/// The dep_fn_collision_test layering: an app over two path deps, one with
-/// a submodule (`import self.path`) — the shape that exercises pkg_id
-/// self-module naming AND the versioned-name registration in one project.
 fn scratch() -> std::path::PathBuf {
     let root = std::env::temp_dir().join("almide-dep-structural");
     let _ = std::fs::remove_dir_all(&root);
@@ -43,9 +30,6 @@ fn scratch() -> std::path::PathBuf {
     );
     write(
         &root.join("shapes").join("src").join("path.almd"),
-        // `close` calls a sibling in its own submodule: the structural leg
-        // resolves that call against the module `shapes.path`, not the
-        // package's first segment (#2904 — every such call walled `call:`).
         "fn letter(n: Int) -> String = if n > 0 then \"Z\" else letter(n + 1)\n\nfn close() -> String = letter(0)\n",
     );
     write(
@@ -91,8 +75,6 @@ fn dep_project_runs_on_the_structural_leg() {
     let native_out = String::from_utf8_lossy(&native.stdout).to_string();
     assert_eq!(native_out, "<Z>\nZ\n[sq]\n", "native output: {native_out}");
 
-    // Forced-structural: a wall is a hard error here, so success proves the
-    // structural leg itself lowered the dep project (no silent reroute).
     let forced = Command::new(almide_bin())
         .args(["run", "src/main.almd", "--target", "wasm"])
         .env("ALMIDE_WASM_SKIP_STOCK_AUDIT", "1")
@@ -111,8 +93,6 @@ fn dep_project_runs_on_the_structural_leg() {
         "wasm/native divergence on the forced-structural leg"
     );
 
-    // Production routing: no exception may send the dep project to the
-    // incumbent — the debug env names the winning leg.
     let routed = Command::new(almide_bin())
         .args(["run", "src/main.almd", "--target", "wasm"])
         .env("ALMIDE_VERIFIED_DEBUG", "1")

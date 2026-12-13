@@ -1,16 +1,3 @@
-//! A program's per-thread globals share ONE `thread_local!` (#3347).
-//!
-//! Every top-level `var` (a `Cell` / `RefCell<Rc<_>>` slot) and every
-//! closure-holding top-level `let` (#2537) used to get its own
-//! `thread_local!`. On targets without native TLS each one is an OS TLS key
-//! (Android's bionic allows ~128 per process), so a large program aborted at
-//! start-up with "out of TLS keys". They are now fields of one struct in one
-//! `thread_local!`, whatever the program's size.
-//!
-//! The pin: a program with 300 top-level vars, a List var and a closure-holding let
-//! emits exactly one `thread_local!` in user code, compiles warning-free, and
-//! prints the same output natively and on wasm.
-
 use std::path::PathBuf;
 use std::process::Command;
 

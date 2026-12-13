@@ -1,61 +1,3 @@
-//! #5021 — THE EQUAL-RUN PREFIX. A loop that walks two byte windows while
-//! they agree,
-//!
-//! ```almide
-//! while m < cap and ip + m < n and src[mref + m] == src[ip + m] { m = m + 1 }
-//! ```
-//!
-//! compares one byte a step, and every step asks each limit and each
-//! index's room again. This pass leaves the loop as it is and puts a prefix
-//! in front of it that takes up to eight of its steps at once:
-//!
-//! ```almide
-//! var s = 8
-//! while s == 8 and <every limit holds for the next 8 steps> {
-//!   s = bytes.same8#(src, mref + m, src, ip + m)   // 0..=8
-//!   m = m + 8
-//! }
-//! m = m + s - 8
-//! <the loop, unchanged>
-//! ```
-//!
-//! `bytes.same8#(a, i, b, j)` ([`Emitter::lower_bytes_same8`]) answers how
-//! many leading bytes of the 8-byte window at `i` of `a` and the one at `j`
-//! of `b` agree, and 0 when either window is not wholly inside its buffer.
-//! It never aborts.
-//!
-//! WHY THE PROGRAM DOES THE SAME. Take a state where the prefix's condition
-//! holds and the op answers `s`. Every limit holds for the loop's next 8
-//! steps (below), and when `s > 0` both windows are in room. So in each of
-//! its next `s` steps the loop itself would find its limits true, both
-//! indices in room and the two bytes equal, and add 1: `m + s` is where it
-//! stands after them, and nothing else has changed, because the loop's body
-//! is that one assignment and its condition writes and calls nothing. The
-//! prefix adds 8 each time and goes on only while `s == 8`, so after it
-//! `m + s - 8` is that place: `s` is 8 when the prefix never ran or stopped
-//! at a limit (nothing to take back), and less when the last windows
-//! differed or were out of room (the last 8 minus what did not agree). The
-//! loop runs from there: it is the loop that finds the first difference,
-//! leaves at a limit, or aborts at an index out of range, exactly as it did.
-//!
-//! The counter advances by a constant inside the prefix, never by `s`: a
-//! step whose address waits for the previous step's compare runs one window
-//! at a time (measured on a compressor whose runs average 85 bytes: +10 %
-//! advancing by `s`, +70 % this way).
-//!
-//! A LIMIT `L < R` (or `<=`), `L` the counter plus things the loop does not
-//! change, holds for 8 steps when `L < R - 7 and R - 7 < R`. The second
-//! conjunct says `R - 7` did not wrap, so `L + j <= R - 1` for every `j` in
-//! 0..8, and no step of `L` wraps either. A literal `R` folds.
-//!
-//! WHAT IS ADMITTED, and nothing else: the body is exactly `m = m + 1` on an
-//! `Int` variable; the condition is an `and` chain whose last conjunct is
-//! `a[i] == b[j]` on two `Bytes` variables, `i` and `j` the counter plus
-//! scalar arithmetic the loop does not change (`+` / `-` of `Int` variables
-//! and literals); every other conjunct is such a limit with the counter on
-//! one side, or a comparison that reads no counter. Nothing in the condition
-//! calls anything.
-
 use almide_base::intern::sym;
 use almide_ir::visit::{walk_expr, IrVisitor};
 use almide_ir::visit_mut::{walk_expr_mut, IrMutVisitor};
@@ -67,15 +9,10 @@ use crate::bytes::{byte_k, BYTES};
 use crate::emitter::Emitter;
 use crate::*;
 
-/// `bytes.same8#(a, i, b, j)`: the count of leading bytes on which two
-/// 8-byte windows agree, an Int in 0..=8; 0 when either is out of room.
 pub(crate) const BYTES_SAME8: &str = "same8#";
 
-/// The steps the prefix takes at once: the width of the op's windows.
 pub(crate) const STEP: i64 = 8;
 
-/// Argument `k` of the op is a buffer it only reads: it takes no credit of
-/// it and keeps nothing (`bytes_rw::borrows_buffer`).
 pub(crate) fn lends(module: &str, func: &str, k: usize) -> bool {
     module == "bytes" && func == BYTES_SAME8 && matches!(k, 0 | 2)
 }
@@ -84,8 +21,6 @@ fn is_var(e: &IrExpr, v: VarId) -> bool {
     matches!(e.kind, IrExprKind::Var { id } if id == v)
 }
 
-/// Scalar arithmetic the loop does not change: `Int` variables other than
-/// the counter, `Int` literals, and `+` / `-` of them.
 fn fixed(e: &IrExpr, m: VarId) -> bool {
     match &e.kind {
         IrExprKind::Var { id } => *id != m && e.ty == Ty::Int,
@@ -95,8 +30,6 @@ fn fixed(e: &IrExpr, m: VarId) -> bool {
     }
 }
 
-/// The counter plus fixed arithmetic: a step of the loop adds exactly 1 to
-/// it (in the wrapping arithmetic every `Int` has).
 fn counts(e: &IrExpr, m: VarId) -> bool {
     match &e.kind {
         IrExprKind::Var { id } => *id == m,
@@ -108,12 +41,8 @@ fn counts(e: &IrExpr, m: VarId) -> bool {
     }
 }
 
-/// One conjunct of the condition before the byte compare.
 enum Conjunct<'a> {
-    /// `left < right` (`strict`) or `left <= right`: the counting side, the
-    /// fixed side.
     Limit { strict: bool, left: &'a IrExpr, right: &'a IrExpr },
-    /// A comparison that reads no counter: it holds at every step or none.
     Fixed(&'a IrExpr),
 }
 
@@ -125,7 +54,6 @@ fn conjunct(e: &IrExpr, m: VarId) -> Option<Conjunct<'_>> {
     }
     match op {
         BinOp::Lt | BinOp::Lte if counts(left, m) && fixed(right, m) => Some(Conjunct::Limit { strict: *op == BinOp::Lt, left, right }),
-        // `R > L` is `L < R`.
         BinOp::Gt | BinOp::Gte if fixed(left, m) && counts(right, m) => {
             Some(Conjunct::Limit { strict: *op == BinOp::Gt, left: right, right: left })
         }
@@ -143,15 +71,12 @@ pub(crate) fn flatten<'a>(e: &'a IrExpr, out: &mut Vec<&'a IrExpr>) {
     }
 }
 
-/// The loop read as an equal run: its counter, the conjuncts before the
-/// compare, and the compare's two `(buffer, index)` reads.
 struct Run<'a> {
     counter: VarId,
     before: Vec<Conjunct<'a>>,
     sides: [(&'a IrExpr, &'a IrExpr); 2],
 }
 
-/// `a[i]`, `a` a `Bytes` variable and `i` counting.
 fn byte_at(e: &IrExpr, m: VarId) -> Option<(&IrExpr, &IrExpr)> {
     let IrExprKind::IndexAccess { object, index } = &e.kind else { return None };
     let buffer = matches!(object.kind, IrExprKind::Var { .. }) && object.ty == Ty::Bytes;
@@ -172,7 +97,6 @@ fn run_of<'a>(cond: &'a IrExpr, body: &[IrStmt]) -> Option<Run<'a>> {
     let IrExprKind::BinOp { op: BinOp::Eq, left, right } = &last.kind else { return None };
     let sides = [byte_at(left, m)?, byte_at(right, m)?];
     let before = rest.iter().copied().map(|c| conjunct(c, m)).collect::<Option<Vec<_>>>()?;
-    // A literal bound must leave room to fold `R - 7`.
     let folds = before.iter().all(|c| match c {
         Conjunct::Limit { right, .. } => !matches!(right.kind, IrExprKind::LitInt { value } if value.checked_sub(STEP - 1).is_none()),
         Conjunct::Fixed(_) => true,
@@ -189,7 +113,6 @@ fn bin(op: BinOp, ty: Ty, left: IrExpr, right: IrExpr) -> IrExpr {
     IrExpr { kind: IrExprKind::BinOp { op, left: Box::new(left), right: Box::new(right) }, ty, span, def_id: None }
 }
 
-/// `left < right` holding for the next [`STEP`] steps of the counter.
 fn limit_for_a_step(strict: bool, left: &IrExpr, right: &IrExpr) -> IrExpr {
     let op = if strict { BinOp::Lt } else { BinOp::Lte };
     if let IrExprKind::LitInt { value } = right.kind {
@@ -201,7 +124,6 @@ fn limit_for_a_step(strict: bool, left: &IrExpr, right: &IrExpr) -> IrExpr {
     bin(BinOp::And, Ty::Bool, holds, bin(BinOp::Lt, Ty::Bool, back(), right.clone()))
 }
 
-/// The prefix's three statements for the loop `run` describes.
 fn prefix(run: &Run<'_>, at: &IrExpr, vars: &mut VarTable) -> [IrStmt; 3] {
     let s = vars.alloc_fresh("__run", Ty::Int, Mutability::Var, at.span);
     let read = |v: VarId| int(IrExprKind::Var { id: v }, at);
@@ -267,7 +189,6 @@ impl IrMutVisitor for Rewrite<'_> {
     }
 }
 
-/// `None` when there is none, so the common program is not cloned.
 pub(crate) fn prefix_equal_runs(ir: &IrProgram) -> Option<IrProgram> {
     let mut find = Find(false);
     for f in ir.functions.iter().chain(ir.modules.iter().flat_map(|m| m.functions.iter())) {
@@ -289,16 +210,6 @@ pub(crate) fn prefix_equal_runs(ir: &IrProgram) -> Option<IrProgram> {
 }
 
 impl Emitter<'_> {
-    /// `bytes.same8#(a, i, b, j)`: both windows' room tests (the one every
-    /// read and set asks, `bytes_room`), then the two 8-byte words' first
-    /// differing byte: 8 when `x = wa ^ wb` is zero, and otherwise the byte
-    /// the lowest set bit of `x` lies in (little-endian, so the lowest byte
-    /// is the first). Out of room answers 0. `a` and `b` are read by borrow.
-    ///
-    /// That byte is `ctz(x) / 8`. The zero case is a branch of its own on
-    /// purpose, though `ctz(0) / 8` is 8 as well: inside a long run it is the
-    /// arm taken every step, so the count stays off the loop's path and is
-    /// paid once, where the run ends.
     pub(crate) fn lower_bytes_same8(&mut self, a: &IrExpr, i: &IrExpr, b: &IrExpr, j: &IrExpr) -> ArmResult {
         let mut held = [0u32; 4];
         for (k, (arg, bytes)) in [(a, true), (i, false), (b, true), (j, false)].into_iter().enumerate() {
@@ -314,7 +225,6 @@ impl Emitter<'_> {
         ins.if_(BlockType::Result(ValType::I64));
         ins.local_get(ah).local_get(ih).i32_wrap_i64().i32_add().i64_load(byte_k(0));
         ins.local_get(bh).local_get(jh).i32_wrap_i64().i32_add().i64_load(byte_k(0));
-        // `i`'s hold is free once the address is pushed: it takes `x`.
         ins.i64_xor().local_tee(ih).i64_eqz().if_(BlockType::Result(ValType::I64));
         ins.i64_const(STEP);
         ins.else_().local_get(ih).i64_ctz().i64_const(3).i64_shr_u().end();

@@ -1,24 +1,3 @@
-//! The inspection of a function declared on fewer than every target: its
-//! `@targets(...)` in `stdlib/<module>.almd` names the targets it exists on
-//! (owner ruling 2026-12-09), and the criteria are measured on exactly those
-//! legs: `native` the native leg, `linux` the native leg on a Linux host, `embedded` the wasm leg on Almide's host,
-//! `wasm` the wasm leg as for every function.
-//!
-//! - parity: each generated program states its expected stdout in its own
-//!   source (`// @expect` lines), and every declared leg must print exactly
-//!   that, so the legs also agree with each other. The line names the seed
-//!   and the program count, as a campaign's does.
-//! - complexity: the counted judge (or the timed fallback, never stampable)
-//!   on each declared leg.
-//! - diamond: on each declared leg the three paths agree with each other and
-//!   print the expected lines.
-//! - alloc: the wasm allocator's live-block count, on Almide's host, when the
-//!   declaration has a wasm target; else `n/a: no wasm target declared`.
-//!
-//! Every evidence line names the declaration (`PASS (targets: native): ...`),
-//! and tests/stdlib_inspection_test.rs reads a stamp against the declaration
-//! the function has. The probes are `generator/declared_gen.rs`.
-
 use std::path::Path;
 use std::process::Command;
 
@@ -28,15 +7,10 @@ use super::{build, judge, legs, run_artifact, run_diamond, toml_str, Ctx, Leg};
 use crate::generator::declared_gen as gen;
 use crate::generator::identity::expected_from_source;
 
-/// The alloc verdict of a declaration with no wasm target: the criterion's
-/// meter is the wasm allocator's.
 pub(super) const ALLOC_NO_WASM: &str = "n/a: no wasm target declared";
 
-/// The parity programs built at once.
 const JOBS: usize = 2;
 
-/// The targets `name` is declared on in `repo`'s stdlib source
-/// (`stdlib/<module>.almd`), else every target.
 pub(super) fn declared_targets(repo: &Path, name: &str) -> Targets {
     let Some((module, func)) = name.split_once('.') else {
         return Targets::ALL;
@@ -53,7 +27,6 @@ fn tag(leg: Leg) -> &'static str {
     super::leg_tag(leg)
 }
 
-/// A verdict from a judge, marked with the declaration it was measured on.
 fn marked(t: Targets, v: Result<String, String>) -> String {
     if t.is_all() {
         return v.map_or_else(|s| format!("FAIL: {s}"), |s| format!("PASS: {s}"));
@@ -64,15 +37,11 @@ fn marked(t: Targets, v: Result<String, String>) -> String {
     }
 }
 
-/// One parity program, built and run on every declared leg: `None` when
-/// each printed exactly its expected stdout.
 fn one_parity(ctx: &Ctx, src: &str) -> Option<String> {
     let Some(want) = expected_from_source(src) else {
         return Some("the program states no expected stdout".into());
     };
     for &leg in legs(ctx) {
-        // A parity program runs once: its artifact goes when it has run, so
-        // a campaign's artifacts are not all kept until it ends.
         let ran = build(ctx, src, leg).and_then(|art| {
             let out = run_artifact(ctx, &art, leg);
             let _ = std::fs::remove_file(&art);
@@ -146,9 +115,6 @@ fn diamond(ctx: &Ctx, name: &str) -> String {
     marked(ctx.targets, diamond_verdict(&runs, &gen::diamond_expected(name)))
 }
 
-/// The diamond's runs, one per declared leg: each exits 0, its three paths
-/// are equal (the shared verdict, given the run as both of its legs), and
-/// its lines are the expected ones.
 fn diamond_verdict(runs: &[(Leg, std::process::Output)], want: &str) -> Result<String, String> {
     let mut rest = String::new();
     for (leg, out) in runs {
@@ -170,7 +136,6 @@ fn diamond_verdict(runs: &[(Leg, std::process::Output)], want: &str) -> Result<S
     Ok(format!("{rest} on {}, each the expected line", on.join(" and ")))
 }
 
-/// Live wasm blocks at exit of the call program, on Almide's host.
 fn alloc(ctx: &Ctx, name: &str, n: u64) -> String {
     let src = gen::call_program(name, n, 3, true);
     let file = ctx.dir.join(format!("a{:016x}.almd", super::hash(&src)));
@@ -275,8 +240,6 @@ mod tests {
         assert!(diamond_verdict(&[(Leg::Native, output(1, &want))], &want).is_err());
     }
 
-    /// The mode reads the declaration from the repo's stdlib source; with no
-    /// declaration a function is on every target, and so inspected as before.
     #[test]
     fn the_mode_follows_the_declaration_in_the_stdlib_source() {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");

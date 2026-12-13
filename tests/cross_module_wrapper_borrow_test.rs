@@ -1,14 +1,3 @@
-//! A one-line wrapper forwarding a list to a fn in ANOTHER module borrows it
-//! (#2164). The same wrapper forwarding to a fn in the same file already took
-//! `&[T]`; the cross-module hop fell to `Vec<T>` + a clone at every call,
-//! because the ownership walk only consulted the borrow snapshot for a
-//! `Named` callee and let a `Module` callee drop to the pessimistic
-//! fallback. A read-only accessor called once per element then cost O(n)
-//! per call — 3.6 s for a 10 000-token scan, 0.00 s through the same file.
-//!
-//! Emit-shape test in the mold of `mutual_recursion_borrow_test.rs`, over a
-//! two-module package. Skips cleanly when the `almide` binary is unavailable.
-
 use std::path::Path;
 use std::process::Command;
 
@@ -47,8 +36,6 @@ const MAIN: &str = "import self.other\n\
       println(via_far(ts, 0).kind + via_here(ts, 0).kind)\n\
     }\n";
 
-/// Each call gets its own package directory: two tests emit in parallel, and
-/// with one shared directory one test's cleanup removed the other's sources.
 fn emitted_package() -> String {
     let tmp = tempfile::Builder::new().prefix("almide-xmod-borrow-").tempdir().unwrap();
     let dir = tmp.path().to_path_buf();

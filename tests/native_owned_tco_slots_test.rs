@@ -1,13 +1,3 @@
-//! #4006 class A (#3550): on the certified native render a self tail call may
-//! carry ANY heap value, not only an append accumulator. The shared IR loop
-//! conversion (`try_tco_rewrite`) gives it an owned `var` slot that each self
-//! call rebinds, so the function becomes a `while` loop that the existing
-//! ownership rules certify. There is no new proof rule, and the wasm leg's
-//! lowering is unchanged (the mode is native-only).
-//!
-//! Unconverted heap self tail calls still wall. Converted calls snapshot
-//! every changed argument before any carried slot is replaced.
-
 fn render(src: &str) -> Result<String, String> {
     let src = src.to_string();
     std::thread::Builder::new()
@@ -18,8 +8,6 @@ fn render(src: &str) -> Result<String, String> {
         .unwrap()
 }
 
-/// A variant list carried by a self tail call (`yy`, a pattern-bound tail)
-/// with a String accumulator beside it: loop-converted and rendered.
 #[test]
 fn a_variant_carry_self_tail_call_renders_as_a_loop() {
     let src = r#"
@@ -35,7 +23,6 @@ effect fn main() -> Unit = {
 }
 "#;
     let out = render(src).unwrap_or_else(|e| panic!("the variant carry walls: {e}"));
-    // The rendered fn's header line names it (whatever its mangled spelling).
     let at = out
         .lines()
         .position(|l| l.trim_start().starts_with("fn ") && l.contains("join_acc"))
@@ -49,10 +36,6 @@ effect fn main() -> Unit = {
     assert!(!body.contains(&format!("{name}(")), "join_acc no longer calls itself:\n{header}\n{body}");
 }
 
-/// A heap self tail call behind a `!` early return: the `err` the desugar
-/// leaves in the tail is delivered through the loop's result accumulator with
-/// the function's own Result type (the cap-as-tag block, tag @16), so the
-/// rendered Rust compiles and both exits are right, a million deep.
 #[test]
 fn a_bang_early_return_self_tail_call_renders_and_runs_both_exits() {
     let src = r#"
@@ -75,12 +58,6 @@ effect fn main() -> Unit = {
     assert_eq!(run_native(src), "err bad 777777\nok 1000\n");
 }
 
-/// The scalar-result tuple-destructure gate (2026-07-03: `let (cp, l) =
-/// __trim_cp(addr)` then `__trim_start(addr + l, end)`, whose loop spun on
-/// the wasm leg) is lifted on the native render only. The same shape — the
-/// destructured step feeding the self call — and a destructured heap tuple
-/// carry (`fib_help`) loop and terminate with the right answers, a million
-/// deep.
 #[test]
 fn a_destructuring_scalar_tail_call_loops_and_terminates_on_native() {
     let src = r#"
@@ -109,8 +86,6 @@ effect fn main() -> Unit = {
     assert_eq!(run_native(src), "2 333334 12586269025\n");
 }
 
-/// Two heap carries read each other. Both arguments must observe the old
-/// values before either slot is replaced.
 #[test]
 fn cyclic_heap_carries_snapshot_both_old_values() {
     let src = r#"

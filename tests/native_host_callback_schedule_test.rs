@@ -1,4 +1,3 @@
-//! Host callbacks must retain their existing observable scheduling behavior.
 use std::process::Command;
 
 #[test]

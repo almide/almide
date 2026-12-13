@@ -1,4 +1,3 @@
-// Two ABIs, same kernel. nested Vec<Vec<f64>> vs flat Vec<f64>. 512x512.
 use almide_kernel::bridge::{almide_matrix_transpose, AlmideMatrix};
 use almide_kernel::transpose_f64::transpose_matrix_f64;
 use std::hint::black_box;
@@ -17,7 +16,6 @@ fn main() {
     let (rows, cols) = (512usize, 512usize);
     println!("[{arch}] transpose {rows}x{cols}, f64");
 
-    // ---- nested ABI (Vec<Vec<f64>>) ----
     let mut mn: AlmideMatrix = (0..rows).map(|i| (0..cols).map(|j| (i*cols+j) as f64 * 0.3).collect()).collect();
     let reps = 3000u64;
     let t = Instant::now();
@@ -28,7 +26,6 @@ fn main() {
     let n_kernel = t.elapsed();
     println!("  nested ABI: Almide {n_almide:?}  kernel {n_kernel:?}  → {:.2}x", n_almide.as_secs_f64()/n_kernel.as_secs_f64());
 
-    // ---- flat ABI (Vec<f64>) ----
     let mut mf: Vec<f64> = (0..rows*cols).map(|k| k as f64 * 0.3).collect();
     let mut out = vec![0.0f64; rows*cols];
     let t = Instant::now();

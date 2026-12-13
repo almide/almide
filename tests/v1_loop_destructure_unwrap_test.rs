@@ -1,13 +1,5 @@
-//! `let (s, q) = f(x)!` inside a `while` body of a Result fn. The loop's
-//! propagation rewrite read a plain `let v = e!` and a bare `e!` statement, and
-//! passed a destructuring bind by; its `!` then reached the lowering where no
-//! early return exists and the function was refused ("unwrap `!` in a
-//! call-argument position"). The destructure is now the payload bound whole and
-//! destructured as the next statement, which the rewrite already carries.
 use std::process::Command;
 
-/// A destructuring unwrap first in a loop body, with a second propagation in a
-/// branch after it, on the ok path and on both err paths, and in a hot loop.
 const SHAPE: &str = r##"fn is_sym(ts: List[String], p: Int, s: String) -> Bool = (list.get(ts, p) ?? "") == s
 
 fn expect(ts: List[String], p: Int, s: String) -> Result[Int, String] =
@@ -61,8 +53,6 @@ fn main() -> Unit = {
 
 const SHAPE_STDOUT: &str = "a+b 4\nexpected )\nexpected )\neof\n500000\n";
 
-/// What the rewrite already carried: a plain propagating bind in the loop
-/// body, and a destructuring unwrap outside any loop.
 const CONTROL: &str = r##"fn is_sym(ts: List[String], p: Int, s: String) -> Bool = (list.get(ts, p) ?? "") == s
 
 fn expect(ts: List[String], p: Int, s: String) -> Result[Int, String] =

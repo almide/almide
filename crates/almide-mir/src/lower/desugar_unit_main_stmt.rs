@@ -1,21 +1,3 @@
-// ─────────── effect-`!` under a branch STATEMENT of a void-`main` loop body ───────────
-//
-// `desugar_unit_main_loop` gives a loop body's `!` the die continuation, but
-// `desugar_effect_unwrap_inner` only reaches a block's own statements, its
-// nested loops and its TAIL. A `!` in an arm of an `if`/`match` STATEMENT that
-// more statements follow —
-//
-//   while … { if first then { let m = e!; xs = m } else (); i = i + 1 }
-//
-// — was left in place and walled the loop. The die arm never returns, so the
-// arm's own block is the whole continuation of its `!`: rewrite it where it
-// stands (`{ match e { err($e) => <die>, ok(m) => { xs = m } } }`), nothing
-// lifted and nothing duplicated; the statements after the branch run exactly
-// when the arm completes.
-
-/// Rewrite every `!` of a void-`main` loop body `e` that sits under a Unit
-/// branch statement, innermost first, then the block's own `!` statements.
-/// `None` = nothing was rewritten.
 fn unit_main_branch_stmt_bangs(e: &IrExpr, next_var: &mut u32, ret_is_result: bool) -> Option<IrExpr> {
     if !unit_main_has_bang(e) {
         return None;
@@ -77,8 +59,6 @@ fn unit_main_branch_stmt_bangs(e: &IrExpr, next_var: &mut u32, ret_is_result: bo
     }
 }
 
-/// One statement of such a block: a Unit `if`/`match`/block statement holding a
-/// `!` is rewritten through its arms; any other statement is left alone.
 fn unit_main_branch_stmt(s: &IrStmt, next_var: &mut u32, ret_is_result: bool) -> Option<IrStmt> {
     let IrStmtKind::Expr { expr } = &s.kind else { return None };
     let branch = matches!(&expr.kind, IrExprKind::If { .. } | IrExprKind::Match { .. } | IrExprKind::Block { .. });

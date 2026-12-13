@@ -1,14 +1,3 @@
-//! #4202: native JSON object keys are interned in ONE process-wide table of
-//! bounded size. The table was per thread, with a leaked allocation per new
-//! key, so every `fan` arm (a fresh thread per call) leaked its own table's
-//! worth of keys of any length, and RSS grew with every call: 175 MB at 50
-//! iterations and 566 MB at 200 in the issue's measurement, while the
-//! sequential run stayed near 21 MB. Here six times the calls must not cost
-//! anything like six times the memory.
-//!
-//! Peak RSS comes from `/usr/bin/time` (`-l` on macOS, `-v` with GNU time);
-//! where neither is available the test says so and passes vacuously.
-
 use std::process::Command;
 
 const PROGRAM: &str = r#"import json
@@ -32,7 +21,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// Peak RSS in bytes of `bin iters`, or None when no `time` can report it.
 fn peak_rss(bin: &std::path::Path, iters: u32) -> Option<u64> {
     let (flag, key, scale) = if cfg!(target_os = "macos") {
         ("-l", "maximum resident set size", 1)

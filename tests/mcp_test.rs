@@ -1,16 +1,3 @@
-//! `almide mcp` end-to-end: drive the REAL binary over stdio and assert the
-//! shapes an agent depends on.
-//!
-//! Everything here spawns `CARGO_BIN_EXE_almide`, so a protocol regression, a
-//! stray `println!` on the protocol stream, or a tool that stops returning
-//! structured data fails the suite rather than silently degrading an agent's
-//! feedback into text it has to guess at.
-//!
-//! `almide_test` is deliberately NOT exercised here: it compiles and executes
-//! the tests through cargo, which belongs in `almide test`, not in a unit-suite
-//! gate. Its wiring (argv, parsing, counting) is covered by the unit tests in
-//! `src/cli/mcp_tools.rs`.
-
 #[path = "support/git_host.rs"]
 mod git_host;
 
@@ -22,16 +9,10 @@ fn almide() -> &'static str {
     env!("CARGO_BIN_EXE_almide")
 }
 
-/// Send every request as one line, close stdin, collect the response lines.
-///
-/// EOF is the server's exit condition, so this cannot hang on a missing
-/// response the way a framed, long-lived client can.
 fn mcp_session(requests: &[Value]) -> Vec<Value> {
     mcp_session_with(None, None, requests)
 }
 
-/// [`mcp_session`] with the server started in `dir`: the directory it serves,
-/// which every path argument must stay under (#4178).
 fn mcp_session_in(dir: &std::path::Path, requests: &[Value]) -> Vec<Value> {
     mcp_session_with(Some(dir), None, requests)
 }
@@ -82,9 +63,6 @@ fn call(id: i64, name: &str, arguments: Value) -> Value {
            "params":{"name":name,"arguments":arguments}})
 }
 
-/// The tool's payload: `content[0].text` is a JSON document by construction —
-/// that IS the structured result, and parsing it here is the same step a client
-/// takes.
 fn payload(response: &Value) -> Value {
     assert_eq!(response["result"]["isError"], false, "tool reported an error: {}", response);
     let text = response["result"]["content"][0]["text"].as_str().expect("text content");
@@ -124,8 +102,6 @@ fn tools_list_is_the_six_named_tools_and_only_the_test_runners_declare_a_side_ef
     }
 }
 
-/// `almide_survive` (#2147): the edit reaches the CLI over stdin, the report
-/// comes back verbatim, and the file on disk is untouched.
 #[test]
 fn survive_reports_the_delta_of_an_edit_without_writing_it() {
     let dir = tempfile::tempdir().unwrap();
@@ -161,8 +137,6 @@ fn check_returns_structured_diagnostics_with_a_fix_snippet() {
     assert_eq!(out["ok"], false);
     assert!(out["errors"].as_u64().unwrap() >= 1, "{}", out);
     let d = &out["diagnostics"][0];
-    // `print` is not a function in Almide; the diagnostic must arrive as
-    // fields — code, position, and an applicable suggestion — not as prose.
     assert_eq!(d["code"], "E002");
     assert_eq!(d["level"], "error");
     assert_eq!(d["line"], 4);
@@ -181,20 +155,15 @@ fn check_on_a_clean_file_is_ok_with_no_diagnostics() {
     assert_eq!(out["diagnostics"].as_array().unwrap().len(), 0);
 }
 
-/// A file where no top-level declaration parses used to leave `check --json`
-/// with nothing on stdout and a human-formatted error on stderr — the most
-/// common LLM mistake was the one class the structured flag did not cover.
 #[test]
 fn json_check_reports_a_total_parse_failure_as_json() {
     let dir = tempfile::tempdir().unwrap();
-    // Missing `=` before the body: the whole file fails to parse.
     let file = write_temp(dir.path(), "syntax.almd", "fn greet(n: String) -> String {\n  n\n}\n");
     let out = Command::new(almide())
         .args(["check", &file, "--json"])
         .output()
         .expect("almide check --json");
     let stdout = String::from_utf8_lossy(&out.stdout);
-    // #4590: one envelope line; the rows are its `diagnostics` array.
     let envelope: Value = serde_json::from_str(stdout.trim())
         .unwrap_or_else(|e| panic!("no JSON envelope emitted ({e}); stderr: {}", String::from_utf8_lossy(&out.stderr)));
     assert_eq!(envelope["ok"], false, "{envelope}");
@@ -203,11 +172,8 @@ fn json_check_reports_a_total_parse_failure_as_json() {
     assert_eq!(d["level"], "error");
     assert_eq!(d["line"], 1);
     assert!(d["message"].as_str().unwrap().contains("Missing '='"), "{}", d);
-    // Unchanged gate: a file that did not parse still exits 1, so a harness
-    // that reads the exit code does not silently flip to success.
     assert_eq!(out.status.code(), Some(1));
 
-    // Same file through MCP: structured, and honestly marked not-ok.
     let responses = mcp_session_in(dir.path(), &[init(), call(2, "almide_check", json!({"file": file}))]);
     let payload = payload(&responses[1]);
     assert_eq!(payload["ok"], false);
@@ -261,7 +227,6 @@ fn fmt_check_json_reports_drift_and_keeps_the_gate_exit_code() {
     assert_eq!(report["checked"], 1);
     assert_eq!(report["unformatted"].as_array().unwrap().len(), 1);
     assert_eq!(out.status.code(), Some(1), "--json keeps --check's gate semantics");
-    // The gate must not have rewritten the file it was only asked to inspect.
     assert_eq!(std::fs::read_to_string(&messy).unwrap(), "fn f(a: Int) -> Int =     a  +  1\n");
 
     let out = Command::new(almide()).args(["fmt", "--check", "--json", &tidy]).output().unwrap();
@@ -269,7 +234,6 @@ fn fmt_check_json_reports_drift_and_keeps_the_gate_exit_code() {
     assert_eq!(report["ok"], true);
     assert_eq!(out.status.code(), Some(0));
 
-    // Same answer through MCP.
     let responses = mcp_session_in(dir.path(), &[init(), call(2, "almide_fmt_check", json!({"paths": [messy]}))]);
     let out = payload(&responses[1]);
     assert_eq!(out["report"]["ok"], false);
@@ -285,24 +249,17 @@ fn protocol_errors_are_distinguished_from_tool_errors() {
         call(3, "almide_deploy", json!({})),
         json!({"jsonrpc":"2.0","id":4,"method":"ping"}),
     ]);
-    // The notification produced no response, so ids run 1, 2, 3, 4 over four
-    // response lines.
     assert_eq!(responses.len(), 4, "{:?}", responses);
     assert_eq!(responses[1]["error"]["code"], -32601, "unadvertised method");
     assert_eq!(responses[2]["result"]["isError"], true, "unknown tool is a tool error");
     assert_eq!(responses[3]["result"], json!({}), "ping");
 }
 
-/// The error text of a tool call that must fail.
 fn tool_error(response: &Value) -> String {
     assert_eq!(response["result"]["isError"], true, "expected a tool error: {}", response);
     response["result"]["content"][0]["text"].as_str().expect("text content").to_string()
 }
 
-/// #4178: `"path": "--update-snapshots"` reached `almide test` as the flag
-/// and rewrote the failing test's expected snapshot. A tool argument is a
-/// path, never a flag: the call is refused and the file stays byte-identical.
-/// Control: the same tool with a real path runs and reports the mismatch.
 #[test]
 fn a_flag_shaped_test_path_is_refused_and_the_snapshot_is_untouched() {
     let dir = tempfile::tempdir().unwrap();
@@ -319,7 +276,6 @@ fn a_flag_shaped_test_path_is_refused_and_the_snapshot_is_untouched() {
         assert!(tool_error(r).contains("never a flag"), "{}", r);
     }
     assert_eq!(std::fs::read_to_string(&file).unwrap(), source, "a tool argument rewrote the snapshot");
-    // A flag-shaped `run` filter is the filter's VALUE: no test matches it.
     let filtered = payload(&responses[3]);
     assert_eq!(std::fs::read_to_string(&file).unwrap(), source, "a `run` filter rewrote the snapshot: {}", filtered);
     let ran = payload(&responses[4]);
@@ -328,10 +284,6 @@ fn a_flag_shaped_test_path_is_refused_and_the_snapshot_is_untouched() {
     assert_eq!(std::fs::read_to_string(&file).unwrap(), source);
 }
 
-/// #4178: paths are confined to the project the server serves. `..`, an
-/// absolute path elsewhere, a symlink out of the root and a `cwd` outside it
-/// are all refused before the child runs, so neither a file's first token
-/// nor its existence leaks. Control: a path inside the root is checked.
 #[test]
 fn paths_outside_the_project_root_are_refused() {
     let outer = tempfile::tempdir().unwrap();
@@ -363,11 +315,6 @@ fn paths_outside_the_project_root_are_refused() {
     assert_eq!(ok["ok"], true, "{}", ok);
 }
 
-/// #4179: `almide_check` is annotated read-only and offline, so its child
-/// resolves dependencies from the cache only: a git dependency that is not
-/// cached is an error, nothing is cloned under `$HOME/.almide/cache`, and
-/// `almide.lock` is not written. Control: a plain `almide check` in the same
-/// project fetches the dependency and writes the lock.
 #[test]
 fn check_never_fetches_or_writes_the_lock() {
     let root = tempfile::tempdir().unwrap();

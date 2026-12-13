@@ -1,11 +1,3 @@
-//! `if` / `while` conditions must be `Bool` — Almide has no truthiness (#896).
-//!
-//! Before this, the checker inferred the condition and discarded the type, so
-//! `if 1 then …` ran with C-style truthiness (and `while i { … }` terminated on
-//! zero), while `if "s" then …` passed `almide check` clean and then died in
-//! codegen as "produced invalid Rust — this is an Almide bug". Both are now the
-//! ordinary E001 the language reference always claimed they were.
-
 use almide::lexer::Lexer;
 use almide::parser::Parser;
 use almide::canonicalize;
@@ -45,7 +37,6 @@ fn if_rejects_an_int_condition() {
 
 #[test]
 fn if_rejects_a_string_condition() {
-    // This one used to reach codegen and ICE rather than diagnose.
     assert_rejected(
         "fn main() -> Unit = { if \"hello\" then println(\"y\") }",
         "if condition: expected Bool but got String",
@@ -74,8 +65,6 @@ fn bool_conditions_still_check() {
         "fn main() -> Unit = { if true then println(\"y\") }",
         "fn pick(n: Int) -> String = if n > 0 then \"a\" else \"b\"",
         "fn main() -> Unit = { var i = 2\n  while i > 0 { i = i - 1 } }",
-        // A comparison behind a call, so the condition's type arrives from
-        // inference rather than syntactically.
         "fn pos(n: Int) -> Bool = n > 0\nfn main() -> Unit = { if pos(1) then println(\"y\") }",
     ] {
         assert!(errors(src).is_empty(), "unexpected errors for {src}: {:?}", errors(src));

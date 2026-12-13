@@ -1,31 +1,8 @@
-//! #3492: the name of a monomorphized instance, built so that no two
-//! different instances share a name and no user fn can spell one.
-//!
-//! The old spelling `<fn>__<A>_<B>` was not injective on either side. A user
-//! type `List_Int` and the applied `List[Int]` both mangled to `List_Int`, so
-//! `tag[List[Int]]` and `tag[List_Int]` shared one fn. A user fn named
-//! `wrap__Int` had the name of the instance `wrap[Int]`.
-//!
-//! An instance is now named in the compiler's `__` fn-name space, which #3483
-//! keeps free of user entry fns:
-//!
-//! ```text
-//! __almd_mono<len>_<base>__<types>
-//! ```
-//!
-//! `<len>` is the byte length of `<base>`, so the base is recovered exactly
-//! ([`mono_instance_base`]) whatever it contains. `<types>` is a prefix-free
-//! code over [`Ty`] ([`mangle_ty`]): a `_` that comes from a user name is
-//! written `_u` and a `.` is written `_d`, and every structural mark is `_`
-//! followed by a different letter. A user name therefore cannot produce a
-//! structural mark, and the code decodes to exactly one type list.
-
 use almide_lang::types::{Ty, TypeConstructorId};
 
 /// The prefix every monomorphized instance's name starts with.
 pub const MONO_INSTANCE_PREFIX: &str = "__almd_mono";
 
-/// Separates the types of a binding list (and of a type's arguments).
 const COMMA: &str = "_c";
 
 /// The name of the instance of the generic fn `base` at the mangled
@@ -83,8 +60,6 @@ fn push_ty(out: &mut String, ty: &Ty) {
             push_user_name(out, name);
             push_args(out, args);
         }
-        // A builtin constructor's word, always followed by its argument list:
-        // `Matrix_l_r` is not the scalar `Matrix`.
         Ty::Applied(id, args) => {
             out.push_str(&id.to_string());
             push_args(out, args);
@@ -106,9 +81,6 @@ fn push_ty(out: &mut String, ty: &Ty) {
             push_ty(out, ret);
             out.push_str("_r");
         }
-        // Anything else (a variant type, a const value, a leftover type
-        // variable) is spelled by its full debug form, escaped: distinct
-        // types print distinct forms, so the code stays injective.
         other => {
             out.push_str("_z");
             push_user_name(out, &format!("{other:?}"));
@@ -116,8 +88,6 @@ fn push_ty(out: &mut String, ty: &Ty) {
     }
 }
 
-/// The fixed word of a scalar type. No word contains `_`, and none is
-/// followed by `_l`, so a word never runs into the code after it.
 fn scalar_word(ty: &Ty) -> Option<&'static str> {
     Some(match ty {
         Ty::Int => "Int",
@@ -142,7 +112,6 @@ fn scalar_word(ty: &Ty) -> Option<&'static str> {
     })
 }
 
-/// `_l` + the types separated by `_c` + `_r`.
 fn push_args(out: &mut String, tys: &[Ty]) {
     out.push_str("_l");
     push_list(out, tys);
@@ -158,8 +127,6 @@ fn push_list(out: &mut String, tys: &[Ty]) {
     }
 }
 
-/// A structural record is its field names and types, sorted by name:
-/// `Rec_l` + `<field>_k<type>` separated by `_c` + `_r`.
 fn push_record(out: &mut String, word: &str, fields: &[(almide_base::intern::Sym, Ty)]) {
     let mut sorted: Vec<&(almide_base::intern::Sym, Ty)> = fields.iter().collect();
     sorted.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
@@ -176,9 +143,6 @@ fn push_record(out: &mut String, word: &str, fields: &[(almide_base::intern::Sym
     out.push_str("_r");
 }
 
-/// A name the user spelled: ASCII alphanumerics stay, `_` is `_u`, `.` is
-/// `_d`, and any other char is `_x<hex>_`. No escape is `_c`, `_k`, `_l`,
-/// `_r`, `_a`, so the name ends where the code says it does.
 fn push_user_name(out: &mut String, name: &str) {
     for ch in name.chars() {
         match ch {
@@ -205,7 +169,6 @@ mod tests {
         Ty::Record { fields: fields.iter().map(|(n, t)| (sym(n), t.clone())).collect() }
     }
 
-    /// The pairs #3492 found sharing one name, and their neighbours.
     #[test]
     fn user_spellings_never_meet_a_structural_type() {
         let groups: Vec<Vec<Vec<Ty>>> = vec![
@@ -225,7 +188,6 @@ mod tests {
         }
     }
 
-    /// A user fn whose name holds `__` or a type word is a different base.
     #[test]
     fn the_base_is_recovered_exactly() {
         for base in ["wrap", "wrap__Int", "__fallible_map", "a_b", "almide_fn___g", ""] {

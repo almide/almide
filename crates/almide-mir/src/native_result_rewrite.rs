@@ -1,47 +1,6 @@
-//! NATIVE-ONLY Result carrier rewrite (T1-3).
-//!
-//! PRODUCERS are semantic since the result-family-from-type "desugar once"
-//! slice: the materializers emit `Alloc { init: ResOkScalar }` /
-//! `Alloc { init: ResErrStr }` (one op each), and this pass maps them 1:1 onto
-//! `PrimKind::ResMakeOk` / `ResMakeErrStr` — a TOTAL single-op match. The
-//! producer-window recognizer this replaced (a 5–6-op speculative pattern
-//! match over ConstInt/Alloc/Handle/Store sequences, with #1100 buffering and
-//! rollback) is GONE: it broke whenever a materializer's op sequence changed
-//! shape (the 2026-08-14 fuel-lane wall was exactly that), which was the
-//! definition of the disease. A materializer that has not been converted to a
-//! semantic init keeps emitting raw block ops; they pass through untouched and
-//! WALL at the native render exactly as an abandoned window always did —
-//! unrecognized never means wrong.
-//!
-//! CONSUMERS are still recognized syntactically (small, stable shapes the
-//! match lowering emits over an already-tracked res value):
-//!
-//!   consumer tag:         Handle H(r) → Load4(H+4)
-//!   consumer ok payload:  Load8(H+12)
-//!   consumer err payload: LoadHandle(H+12)
-//!
-//! rewritten to `ResTag` / `ResOkScalar` / `ResErrStr`, which the native
-//! renderer maps onto a Rust `Result<i64, String>` local (`NTy::Res`).
-//!
-//! This pass runs ONLY on the native leg, after lowering and before
-//! verification/render. Ownership accounting is preserved: the Err STRING's
-//! `Alloc`/`Consume` pair stays (the carrier clones; `Init::ResErrStr`'s move
-//! contract keeps the same `i…m` shape on both legs); the semantic Alloc
-//! itself becomes the prim, which the verifier and the certificate count as
-//! alloc-class (`i`), and the carrier KEEPS its releases (`Drop`/`DropListStr`/
-//! `Consume`) — a minted carrier's post-rewrite accounting is the pre-rewrite
-//! accounting the wasm leg proves (#4349: dropping it left the carrier with no
-//! object, so every borrowing use of it read as a use-after-free); a `CallFn`
-//! heap result keeps its `Some(Ptr)` birth and its `DropListStr` release.
-//!
-//! The wasm leg never sees any of this — zero risk to the proven leg.
-
 use crate::{Init, MirFunction, Op, PrimKind, ValueId};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Read a host result's layout from its typed implementation or its checked
-/// intrinsic declaration. Private OS primitives need not have a self-hosted
-/// registry body; their scalar Results still use the length-word tag.
 pub(crate) fn host_uses_cap_tag(name: &str) -> bool {
     if !crate::host_ops::host_op_for_call_name(name).is_some_and(|o| o.returns_result) {
         return false;
@@ -69,8 +28,6 @@ pub fn rewrite_result_ops(
     rewrite_result_ops_with_host_values(f, result_fns, res_params, carriers, &BTreeSet::new());
 }
 
-/// Values recorded at source host call sites before self-host linking renames
-/// their callees. Only tracked scalar Result consumers consult this layout.
 pub(crate) fn rewrite_result_ops_with_host_values(
     f: &mut MirFunction, result_fns: &BTreeSet<String>, res_params: &[ValueId],
     carriers: &BTreeSet<ValueId>, host_values: &BTreeSet<ValueId>,
@@ -87,13 +44,9 @@ pub(crate) fn rewrite_result_ops_with_host_values(
     let mut out: Vec<Op> = Vec::with_capacity(ops.len());
     let mut t = ResultWindowTracker::default();
     t.cap_tag.extend(host_values.iter().copied());
-    // Unit Results use the shared heap-family tag offset even though native
-    // represents their Ok payload as the scalar zero. This also covers a
-    // branch join, which is not a host-call result.
     let unit_result = almide_lang::types::Ty::result(almide_lang::types::Ty::Unit, almide_lang::types::Ty::String);
     let unit_key = crate::render_native_rec::block_key(&unit_result);
     t.unit_results.extend(f.aggregate_blocks.iter().filter_map(|(v, key)| (key == &unit_key).then_some(*v)));
-    // A param declared as a carrier Result (#4006 family C) is one.
     t.res_vals.extend(res_params.iter().copied());
 
     for op in ops {
@@ -102,13 +55,6 @@ pub(crate) fn rewrite_result_ops_with_host_values(
                 t.const_vals.insert(*dst, *value);
                 out.push(op);
             }
-            // The SEMANTIC Result inits (result-family-from-type, "desugar once"):
-            // a total single-op match — no window, no speculation, nothing to
-            // abandon. `Alloc{ResOkScalar}` IS `ResMakeOk`, `Alloc{ResErrStr}` IS
-            // `ResMakeErrStr` (whose native semantics were always borrow-contract:
-            // the piece's own accounting untouched — the carrier clones). This is
-            // what retires the producer-window recognition below for every
-            // materializer that emits the semantic form.
             Op::Alloc { dst, init: Init::ResOkScalar { payload }, .. } if !carriers.contains(dst) => {
                 let (dst, payload) = (*dst, *payload);
                 out.push(Op::Prim {
@@ -135,9 +81,6 @@ pub(crate) fn rewrite_result_ops_with_host_values(
                 dst: Some(d),
                 args,
             } if args.len() == 1 => {
-                // A Result stored inside another typed value still needs
-                // its symbolic handle; only the Result's own access windows
-                // disappear in this rewrite.
                 if stored.contains(d) && t.res_vals.contains(&args[0]) { out.push(op.clone()); }
                 t.track_handle(op, &mut out);
             }
@@ -152,9 +95,6 @@ pub(crate) fn rewrite_result_ops_with_host_values(
             } if args.len() == 1 && t.res_addrs.contains_key(&args[0]) => {
                 t.track_res_load(op, &mut out);
             }
-            // A call-result carrier stored into another object transfers its
-            // owned credit at this Consume. Other call-result consumes remain
-            // covered by the existing rewritten consumer/branch accounting.
             Op::Consume { v } if t.res_vals.contains(v) && !t.minted.contains(v) && !transferred.contains(v) => {}
             Op::CallFn {
                 dst: Some(d), name, ..
@@ -165,7 +105,6 @@ pub(crate) fn rewrite_result_ops_with_host_values(
                 t.res_vals.insert(*d);
                 out.push(op);
             }
-            // Res-ness propagates through if-value joins.
             Op::IfThen { dst, .. } => {
                 t.if_dsts.push(*dst);
                 out.push(op);
@@ -179,33 +118,19 @@ pub(crate) fn rewrite_result_ops_with_host_values(
     f.ops = out;
 }
 
-/// Running knowledge of the window recognizer, all keyed by ValueId.
 #[derive(Default)]
 struct ResultWindowTracker {
     const_vals: BTreeMap<ValueId, i64>,
     res_vals: BTreeSet<ValueId>,
-    /// Handle over a res value → the res value.
     res_handles: BTreeMap<ValueId, ValueId>,
-    /// Address value → (res value, byte offset).
     res_addrs: BTreeMap<ValueId, (ValueId, i64)>,
-    /// if-value stack: dst of each open IfThen (for res propagation to joins).
     if_dsts: Vec<Option<ValueId>>,
-    /// Carriers this rewrite MINTED (`ResMakeOk` / `ResMakeErrStr`, and their
-    /// copies): no object to the verifier, unlike a `CallFn` Result.
     minted: BTreeSet<ValueId>,
-    /// Results of a host op (`host_ops::HostOp::returns_result`): the host's
-    /// cap-as-tag block, whose tag the match lowering reads at +16.
     cap_tag: BTreeSet<ValueId>,
-    /// Unit constructors use scalar tags; typed joins may use HeapOk tags.
-    /// Both consumers denote the discriminant after conversion to a Rust Result.
     unit_results: BTreeSet<ValueId>,
 }
 
 impl ResultWindowTracker {
-    /// The `Handle` arm: classify what the handle points at. Pending/res
-    /// handles are NOT emitted (pure address material). A str handle IS
-    /// emitted — if it feeds a recognized store it dies with the window;
-    /// otherwise the sweep keeps it and the render walls honestly as before.
     fn track_handle(&mut self, op: Op, out: &mut Vec<Op>) {
         let Op::Prim {
             kind: PrimKind::Handle,
@@ -223,8 +148,6 @@ impl ResultWindowTracker {
         }
     }
 
-    /// The `Add` arm: an offset add over a window/res handle becomes address
-    /// knowledge (not emitted); anything else passes through.
     fn track_addr_add(&mut self, op: Op, out: &mut Vec<Op>) {
         let Op::IntBinOp {
             dst,
@@ -244,10 +167,6 @@ impl ResultWindowTracker {
         }
     }
 
-    /// A load through a rewritten-result address: the tag (Load4 @+4, a host
-    /// op's @+16), the ok
-    /// payload (Load8 @+12), or the err payload (LoadHandle @+12). Any other
-    /// width/offset combination passes through untouched.
     fn track_res_load(&mut self, op: Op, out: &mut Vec<Op>) {
         let Op::Prim {
             kind,
@@ -258,8 +177,6 @@ impl ResultWindowTracker {
             unreachable!("caller matched the load prims")
         };
         let (r, off) = self.res_addrs[&args[0]];
-        // A host op's Result is the cap-as-tag block (tag @+16, err @+12);
-        // every other one the scalar carrier (tag @+4).
         let tag_at = if self.cap_tag.contains(&r) { 16 } else { 4 };
         let res_kind = match (kind, off) {
             (PrimKind::Load { width: 4 }, o)
@@ -279,11 +196,6 @@ impl ResultWindowTracker {
         }
     }
 
-    /// A `Dup` of a MINTED carrier (#3669). The shared lowering dups a Result
-    /// that outlives a statement (a metered region's value across its
-    /// `budget_exit`) and releases the original. The native carrier is a Rust
-    /// value, so the dup becomes a carrier copy — a fresh alloc-class object to
-    /// the verifier — and each release stays on its own carrier (#4349).
     fn track_minted_copy(&mut self, op: Op, out: &mut Vec<Op>) {
         if let Op::Dup { dst, src } = op {
             out.push(Op::Prim { kind: PrimKind::ResCopy, dst: Some(dst), args: vec![src] });
@@ -292,8 +204,6 @@ impl ResultWindowTracker {
         }
     }
 
-    /// The `Else`/`EndIf` arm: propagate res-ness from an arm value to the
-    /// join dst, and close the if-value scope on `EndIf`.
     fn track_if_join(&mut self, op: Op, out: &mut Vec<Op>) {
         let (Op::Else { val } | Op::EndIf { val }) = &op else {
             unreachable!("caller matched the join ops")
@@ -311,11 +221,6 @@ impl ResultWindowTracker {
 
 }
 
-/// Dead-op sweep: the recognized windows orphaned their ConstInt feeders
-/// (and any Handle whose only use was a rewritten window). Iterate to a
-/// fixpoint so chains (ConstInt → Add → Handle) fully disappear — a live
-/// program value is never touched (only PURE ops are candidates, and the
-/// read set of [`collect_reads`] is COMPLETE over the Op grammar).
 fn sweep_dead_window_material(out: &mut Vec<Op>, ret: Option<ValueId>) {
     loop {
         let mut used: BTreeSet<ValueId> = BTreeSet::new();
@@ -346,8 +251,6 @@ fn sweep_dead_window_material(out: &mut Vec<Op>, ret: Option<ValueId>) {
     }
 }
 
-/// The Alloc-init reads, exhaustive over Init for the same no-wildcard
-/// reason — split from `collect_reads` for the complexity budget.
 fn alloc_reads(init: &Init, used: &mut BTreeSet<ValueId>) {
     match init {
         Init::DynStr { len } | Init::DynList { len } | Init::DynListStr { len } => {
@@ -368,8 +271,6 @@ fn alloc_reads(init: &Init, used: &mut BTreeSet<ValueId>) {
     }
 }
 
-/// EVERY ValueId an op reads — exhaustive over the Op grammar (a miss here
-/// could sweep a live ConstInt, so no wildcard arm for value-carrying ops).
 fn collect_reads(op: &Op, used: &mut BTreeSet<ValueId>) {
     use crate::CallArg;
     fn call_args(args: &[CallArg], used: &mut BTreeSet<ValueId>) {

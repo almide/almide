@@ -1,15 +1,3 @@
-//! #4269: `almide build` printed `Built` and exited 0 while another almide
-//! process was building, and the binary it installed was not the program it
-//! was asked to build (a 420 KB binary that printed nothing for any input).
-//!
-//! The promise under test: a build that reports success installed THIS
-//! program. Distinct programs are built at once — package builds (the cargo
-//! route, which shares one scratch crate) and single-file builds (the rlib
-//! fast route, which shares one generated source) — beside `almide test
-//! --target native` runs, round after round, and every installed binary must
-//! print its own program's line. A build may fail under contention (it must
-//! then say so); it may never succeed with someone else's artifact.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -24,7 +12,6 @@ fn fresh_root(tag: &str) -> PathBuf {
     root
 }
 
-/// A program whose output names it, distinct in its code as well as its text.
 fn program(n: usize) -> String {
     format!(
         "fn weight(x: Int) -> Int = x * {m} + {n}\n\neffect fn main() -> Unit = {{\n  println(\"program {n} ${{weight(3)}}\")\n}}\n",
@@ -36,7 +23,6 @@ fn expected(n: usize) -> String {
     format!("program {n} {}\n", 3 * (n as i64 + 2) + n as i64)
 }
 
-/// A package with `src/main.almd` = program `n` (the cargo route).
 fn package(root: &Path, n: usize) -> PathBuf {
     let dir = root.join(format!("pkg{n}"));
     std::fs::create_dir_all(dir.join("src")).expect("pkg dir");
@@ -45,7 +31,6 @@ fn package(root: &Path, n: usize) -> PathBuf {
     dir.join("src").join("main.almd")
 }
 
-/// A lone file = program `n` (the rlib fast route).
 fn single(root: &Path, n: usize) -> PathBuf {
     let dir = root.join(format!("one{n}"));
     std::fs::create_dir_all(&dir).expect("single dir");
@@ -54,7 +39,6 @@ fn single(root: &Path, n: usize) -> PathBuf {
     f
 }
 
-/// A directory of native test files for the concurrent `almide test` runs.
 fn test_dir(root: &Path, k: usize) -> PathBuf {
     let dir = root.join(format!("tests{k}"));
     std::fs::create_dir_all(&dir).expect("tests dir");
@@ -105,7 +89,6 @@ fn a_build_that_reports_success_installed_its_own_program_under_concurrent_build
         for h in handles {
             let (id, ok, stderr, out) = h.join().expect("build thread");
             if !ok {
-                // A refused build is honest; only a success is checked.
                 continue;
             }
             built += 1;

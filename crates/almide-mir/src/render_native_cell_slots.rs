@@ -1,6 +1,3 @@
-//! Shared captured variables retain one storage identity through closure clones.
-//! Existing MIR ownership events still own/release the cell; only the native
-//! spelling changes from a linear-memory slot to a typed Rc<RefCell<Option<T>>>.
 use super::*;
 use crate::render_native_rec as rec;
 
@@ -42,8 +39,6 @@ fn inner(op: &Op, st: &mut AddrState, tys: &mut BTreeMap<ValueId, NTy>, out: &mu
         }
         if rec_slot(&ad) != Some(0) { return Err(wall("native: shared cell access outside its sole fixed slot")); }
         let slot = bounds_slot(st, &ad);
-        // Both the declaration and allocation fix the extent to one. This
-        // check remains explicit in the witness even for a statically safe slot.
         crate::render_native_bounds::check(slot);
         let base = var(ad.base);
         match op {
@@ -90,15 +85,9 @@ fn inner(op: &Op, st: &mut AddrState, tys: &mut BTreeMap<ValueId, NTy>, out: &mu
     })())
 }
 
-/// The read `d` of the heap payload (kind `payload`) of the cell `cell`.
 fn heap_read(st: &AddrState, tys: &mut BTreeMap<ValueId, NTy>, out: &mut String, d: ValueId, (cell, payload): (ValueId, NTy)) {
     let base = var(cell);
-    // A read the cell's own take follows with nothing between that can look
-    // at the cell (native_cell_window): the payload itself, not a copy of it.
     let takes = rec::has_default(payload) && crate::render_native_keyed::cell_read_takes(d, (cell, payload), tys);
-    // A read whose every use only borrows, with nothing up to its last use
-    // that can look at the cell: a reference into the cell, its guard
-    // released after that use.
     if let (false, true, Some((t, spelled, whole))) = (takes, st.borrow_reads.contains(&d), borrowed_kind(payload)) {
         let g = format!("{}_g", var(d));
         if crate::render_native_keyed::cell_read_borrows(d, (cell, payload), tys, g.clone()) {
@@ -113,9 +102,6 @@ fn heap_read(st: &AddrState, tys: &mut BTreeMap<ValueId, NTy>, out: &mut String,
     writeln!(out, "let mut {}: {} = {base}.{read}.expect(\"initialized shared cell\"){copy};", var(d), rec::owned_ty(payload)).expect("writing to a String cannot fail");
 }
 
-/// The `__mg_take` result `d` of the cell spelled `base`. After a read that
-/// took the payload nothing is left, and the result is only released
-/// (native_cell_window::take_window): it stays unbound.
 fn take(out: &mut String, d: ValueId, base: &str, payload: NTy) {
     if crate::render_native_keyed::cell_emptied(d) {
         writeln!(out, "// {}: the payload the read before took", var(d)).expect("writing to a String cannot fail");

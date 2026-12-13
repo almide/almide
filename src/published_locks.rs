@@ -97,11 +97,6 @@ impl PublishedLocks {
         })
     }
 
-    /// Whether the published commit of a branch may not be its start: the
-    /// packages that require the branch publish different ones, or one of them
-    /// publishes none, or the root requires it too. A record speaks for the
-    /// package that wrote it, so it never takes another requirer, who asked for
-    /// the branch, back to an older commit of it.
     pub(crate) fn disagrees_on_branch(&self, key: &FetchKey) -> bool {
         let recorded: Vec<Option<&str>> = self.publishers_requiring(key).map(|p| p.record_of(key).map(|e| e.commit.as_str())).collect();
         let Some(first) = recorded.iter().flatten().next() else { return false };

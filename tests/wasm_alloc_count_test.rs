@@ -1,10 +1,3 @@
-//! `ALMIDE_WASM_ALLOC_COUNT` (#2407) at the CLI: `almide run --target wasm`
-//! prints `__ALMD_WASM_ALLOC allocs=N reused=N bytes=N frees=N heap_end=N`
-//! on stderr when the switch is set — the wasm twin of the native
-//! `__ALMD_ALLOC` line (#2228) — and nothing at all when it is not. The
-//! in-crate test (crates/almide-wasm/tests/alloc_count.rs) holds the
-//! counts themselves; this one holds the delivery.
-
 use std::process::Command;
 
 const ONE: &str = r#"fn main() -> Unit = {

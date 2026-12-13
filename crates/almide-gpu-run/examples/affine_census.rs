@@ -1,16 +1,3 @@
-//! The affine-shape census (#4236, stage 1): what fraction of real functions
-//! lower to a body with no `Dup`.
-//!
-//!   affine_census <file.almd | dir> ...
-//!
-//! Each file is lowered alone (`program_affine_shapes(src, &[])`), so a file
-//! that imports a user module is a whole-program wall and is counted as such.
-//! Walled functions are reported, never classified. Output on stdout:
-//!   - one `HEAPFREE|AFFINE|PARAM|LOCAL|BOTH <file> <fn> param=<n> local=<n>` row per
-//!     lowered function (`--rows`),
-//!   - the totals, and each share among the functions that touch the heap
-//!     (a heap-free body is affine trivially, so it is counted apart).
-
 use std::path::{Path, PathBuf};
 
 fn collect(path: &Path, out: &mut Vec<PathBuf>) {

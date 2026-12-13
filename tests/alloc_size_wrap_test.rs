@@ -1,22 +1,3 @@
-//! #4396 (C-197): the structural leg sizes blocks in i32, and three size
-//! computations WRAPPED into a small request where the program asked for one
-//! wasm32 cannot hold. The block came back small, the caller copied the full
-//! length into it, and the run ended in a raw `out of bounds memory access`
-//! trap (or wrote over live blocks when the small block sat low in memory):
-//!
-//! - `$alloc`'s own `len + PAYLOAD + 3` for a len within 15 of 2^32;
-//! - the sum of two lengths of ONE block (`s + s`) past 2^32, in `$concat`
-//!   and in `$str_append`'s in-place window;
-//! - the doubled capacity of a growing block at 2^31 (`$list_push`,
-//!   `$bytes_push`, `$map_reserve`, `$str_append`).
-//!
-//! Each now saturates, and `$alloc` refuses the saturated request in C-197's
-//! defined form: `Error: out of memory`, exit 1, the output before it kept.
-//! Native satisfies these programs from host memory (it prints the length):
-//! that is C-197's contracted divergence, the threshold being structural per
-//! leg, so this pins the wasm leg's FORM alone, as alloc_bump_wrap_test does.
-//! Each probe holds 2-4 GiB of linear memory, so the cases run one at a time.
-
 use std::process::Command;
 use std::sync::Mutex;
 
@@ -55,8 +36,6 @@ fn assert_defined_oom(name: &str, program: &str) {
     );
 }
 
-/// `$alloc(len)` for `len` within 15 of 2^32: two 2^31 - 3 byte halves sum to
-/// 0xFFFF_FFFA, and `len + 15` wrapped to a 12-byte class-0 block.
 #[test]
 fn alloc_length_wrap_is_the_defined_oom_abort() {
     assert_defined_oom(
@@ -71,8 +50,6 @@ fn alloc_length_wrap_is_the_defined_oom_abort() {
     );
 }
 
-/// `$concat`: `s + s` of a 2^31-byte string sums to exactly 2^32, which
-/// wrapped to a 0-byte request.
 #[test]
 fn concat_length_sum_wrap_is_the_defined_oom_abort() {
     assert_defined_oom(
@@ -87,7 +64,6 @@ fn concat_length_sum_wrap_is_the_defined_oom_abort() {
     );
 }
 
-/// `$str_append`: the accumulator form of the same sum (`s = s + s`).
 #[test]
 fn str_append_length_sum_wrap_is_the_defined_oom_abort() {
     assert_defined_oom(
@@ -102,8 +78,6 @@ fn str_append_length_sum_wrap_is_the_defined_oom_abort() {
     );
 }
 
-/// `$list_push`: a full 2^28-Int list has cap 2^31 bytes, whose doubling
-/// wrapped to 0 (then the 4-slot minimum).
 #[test]
 fn list_push_capacity_doubling_wrap_is_the_defined_oom_abort() {
     assert_defined_oom(
@@ -118,7 +92,6 @@ fn list_push_capacity_doubling_wrap_is_the_defined_oom_abort() {
     );
 }
 
-/// `$bytes_push`: a full 2^31-byte buffer, the same doubling.
 #[test]
 fn bytes_push_capacity_doubling_wrap_is_the_defined_oom_abort() {
     assert_defined_oom(

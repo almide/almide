@@ -1,41 +1,3 @@
-//! Declared target availability (owner ruling 2026-12-09).
-//!
-//! A stdlib function states the targets it exists on with an attribute on its
-//! declaration in `stdlib/<module>.almd`:
-//!
-//! ```text
-//! @targets(native, embedded)
-//! effect fn output_bytes(c: ProcessCommand, stdin: Bytes, max: Int) -> Result[ProcessBytes, String] = {
-//! ```
-//!
-//! The words, one per target:
-//!
-//! - `native`   the native build (`almide build`, `almide run`, `--target rust`),
-//!   for every operating system
-//! - `linux`    the native build for Linux, and no other native build
-//!   (ADR-0044): a function over something only the Linux kernel has. `native`
-//!   includes it
-//! - `embedded` Almide's own wasm host: `almide run --target wasm`,
-//!   `almide test --target wasm` (the matrix's `embedded` leg)
-//! - `wasm`     every wasm target: Almide's host and every stock artifact
-//!   (`almide build --target wasm` run by a stock runtime, the p3 component,
-//!   `--target wasi`), so it includes `embedded`
-//!
-//! A function with no `@targets` exists on every target (`native, wasm`). A
-//! call reached from a program built for a target outside the declared set is
-//! refused before the program runs (E081, src/cli/wasm_compile.rs and
-//! src/cli/native_extern_gate.rs), with [`Targets::reason`] as its reason.
-//!
-//! The same declaration sets what the stdlib inspection ledger and the test
-//! coverage ledger require: evidence and tests on every declared target and
-//! on none outside it (tests/stdlib_inspection_test.rs,
-//! tests/stdlib_test_coverage_test.rs).
-//!
-//! `proofs/target-availability.toml` stays the record of what each leg
-//! measures. A leg outside a declared set is refused, so the matrix has a row
-//! for it on that leg, of the class `native-only-forever` or
-//! `host-capability` (tests/declared_targets_test.rs checks the agreement).
-
 /// The wasm targets a declaration includes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Wasm {
@@ -77,7 +39,6 @@ pub struct Targets {
     pub wasm: Wasm,
 }
 
-/// The words `@targets(...)` takes.
 const WORDS: &str = "native, linux, embedded, wasm";
 
 impl Targets {
@@ -179,8 +140,6 @@ impl Targets {
     }
 }
 
-/// One stdlib function's declaration: its module, its name, and the
-/// declaration as parsed (or why it does not parse).
 pub(crate) type DeclaredTargets = (&'static str, String, Result<Targets, String>);
 
 /// Every bundled stdlib function that declares `@targets(...)`, as
@@ -215,7 +174,6 @@ pub fn declarations_in(src: &str) -> Vec<(String, Result<Targets, String>)> {
                 None => Err("`@targets` needs its targets in parentheses: `@targets(native)`".into()),
             });
         } else if line.starts_with('@') || line.starts_with("//") || line.is_empty() {
-            // another attribute, a doc or comment line between the mark and its fn
         } else if let Some(decl) = pending.take() {
             let rest = ["pub ", "local ", "mod "].iter().find_map(|v| line.strip_prefix(v)).unwrap_or(line);
             let rest = rest.strip_prefix("effect ").unwrap_or(rest);
@@ -301,7 +259,6 @@ mod tests {
         assert!(got[2].1.is_err());
     }
 
-    /// Every declaration the stdlib ships parses, and names a fn.
     #[test]
     fn every_shipped_declaration_parses() {
         for (m, f, t) in declared_stdlib_targets() {

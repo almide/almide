@@ -1,9 +1,3 @@
-//! An early exit (`Op::Return` inside an arm) carries the whole function-exit
-//! obligation at the op: everything the path owns is released exactly once
-//! before it, the returned value moves out, and nothing moved earlier is
-//! touched again. The ownership verifier accepts the exits the `!` rule emits
-//! and refuses each way of getting one wrong.
-
 use almide_mir::{verify_ownership, Init, MirFunction, Op, Repr, ValueId, ViolationKind, PLACEHOLDER_LAYOUT};
 
 fn heap() -> Repr {
@@ -29,8 +23,6 @@ fn kinds(f: &MirFunction) -> Vec<ViolationKind> {
 
 #[test]
 fn an_exit_that_releases_every_live_value_once_is_accepted() {
-    // Two live values; the exit arm releases both and returns a scalar; the
-    // surviving path releases them at the end.
     let f = func(
         vec![
             alloc(X),
@@ -51,9 +43,6 @@ fn an_exit_that_releases_every_live_value_once_is_accepted() {
 
 #[test]
 fn an_exit_that_returns_a_fresh_err_built_from_a_copied_piece_is_accepted() {
-    // The rebox exit: copy the err piece out of the carrier, release the
-    // carrier and the other live value, build the fresh block around the
-    // copy, return it.
     let fresh = ValueId(4);
     let f = func(
         vec![
@@ -119,7 +108,6 @@ fn an_exit_that_releases_a_value_twice_is_refused() {
 
 #[test]
 fn an_exit_that_releases_a_value_moved_earlier_is_refused() {
-    // `x` moved out before the branch; the exit arm releases it again.
     let f = func(
         vec![
             alloc(X),

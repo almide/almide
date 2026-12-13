@@ -1,17 +1,3 @@
-//! #4006: a map's positional reads through v0's runtime `AlmideMap`.
-//!
-//! A map value is the generated `AlmideMap<K, V>` alias (its ops are declared
-//! floor calls). What the lowering still emits as block reads is the
-//! `for (k, v) in m` walk, which reads the map's window by position:
-//!
-//!   the length word            `Load4(H + 4)`                → `m.len()`
-//!   entry `i`'s key            `H + 12 + i * 8`              → `m.entry_at(i).0`
-//!   entry `i`'s value          `H + 12 + (len + i) * 8`      → `m.entry_at(i).1`
-//!
-//! where `len` is that map's own length read and `i` a plain counter (no
-//! arithmetic of its own). Any other window over a map walls, so a layout
-//! this does not name (an interleaved one's `2 * i`) never renders as one.
-
 use super::{AddrState, Idx};
 use crate::lower::layout::{BLOCK_HEADER, BLOCK_LEN_OFFSET, SLOT_SIZE};
 use crate::lower::LowerError;
@@ -35,8 +21,6 @@ fn emit(out: &mut String, indent: usize, s: &str) {
     writeln!(out, "{s}").expect("writing to a String cannot fail");
 }
 
-/// An index `Add`: recorded as plain arithmetic, and as `len + i` when one
-/// side is a map's own length read.
 fn note_add(st: &mut AddrState, dst: ValueId, a: ValueId, b: ValueId) {
     st.arith.insert(dst);
     if let Some(m) = st.map_lens.get(&a).or_else(|| st.map_lens.get(&b)).copied() {
@@ -45,7 +29,6 @@ fn note_add(st: &mut AddrState, dst: ValueId, a: ValueId, b: ValueId) {
     }
 }
 
-/// Any other index arithmetic: recorded, and a `* SLOT_SIZE` scaling noted.
 fn note_arith(st: &mut AddrState, dst: ValueId, op: IntOp, a: ValueId, b: ValueId) {
     st.arith.insert(dst);
     if op == IntOp::Mul {
@@ -58,7 +41,6 @@ fn note_arith(st: &mut AddrState, dst: ValueId, op: IntOp, a: ValueId, b: ValueI
     }
 }
 
-/// Render `op` if it reads a map's window. `None` = not a map op.
 pub(super) fn render_map_op(
     op: &Op,
     st: &mut AddrState,
@@ -67,7 +49,6 @@ pub(super) fn render_map_op(
     indent: usize,
 ) -> Option<Result<bool, LowerError>> {
     match op {
-        // Index arithmetic: recorded, rendered as the plain i64 it is.
         Op::IntBinOp { dst, op: IntOp::Add, a, b } if !st.addrs.contains_key(a) && !st.addrs.contains_key(b) => {
             note_add(st, *dst, *a, *b);
             None

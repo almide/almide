@@ -1,8 +1,3 @@
-//! Native value cells publish a borrowed COW receiver after its plain mutator.
-//! The linear-memory form publishes its pointer before mutating the pointee.
-//! Moving only that store across pure argument preparation and the declared
-//! runtime mutation preserves values: intervening reads see the same value,
-//! and no callback, control edge or other write can observe an early update.
 use crate::{CallArg, MirFunction, Op, PrimKind, ValueId};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -63,8 +58,6 @@ fn consumer(ops: &[Op], at: usize, v: ValueId) -> Option<usize> {
                 let k = args.iter().position(|a| matches!(a, CallArg::Handle(x) if *x == v))?;
                 if args.iter().filter(|a| matches!(a, CallArg::Handle(x) if *x == v)).count() != 1 { return None; }
                 if !crate::native_hof::plain_mutator(name, k) { return None; }
-                // A later use of this borrow would require a persistent place
-                // representation. This small window only publishes its final use.
                 if ops[end + 1..].iter().any(|o| uses(o, v)) { return None; }
                 return Some(end);
             }

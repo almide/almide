@@ -1,8 +1,3 @@
-//! A bounds-checked cursor over the module bytes. Every read either returns a
-//! value or a `LoadError` naming the offset; nothing indexes out of range, and
-//! LEB128 decoding rejects over-long and out-of-range encodings as the binary
-//! format requires.
-
 use crate::error::LoadError;
 
 pub struct Reader<'a> {
@@ -60,7 +55,6 @@ impl<'a> Reader<'a> {
         Ok(Reader { bytes, pos: 0, base })
     }
 
-    /// Unsigned LEB128 of at most `bits` bits.
     fn uleb(&mut self, bits: u32) -> R<u64> {
         let max_bytes = bits.div_ceil(7);
         let mut result: u64 = 0;
@@ -69,7 +63,6 @@ impl<'a> Reader<'a> {
             let shift = 7 * i;
             let payload = u64::from(b & 0x7f);
             if i == max_bytes - 1 {
-                // the last byte may only carry the bits that fit
                 let used = bits - shift;
                 if used < 7 && payload >> used != 0 {
                     return self.fail("an integer encoding overflows its width");
@@ -83,7 +76,6 @@ impl<'a> Reader<'a> {
         self.fail("an integer encoding is longer than its width allows")
     }
 
-    /// Signed LEB128 of at most `bits` bits, sign-extended to i64.
     fn sleb(&mut self, bits: u32) -> R<i64> {
         let max_bytes = bits.div_ceil(7);
         let mut result: i64 = 0;
@@ -94,7 +86,6 @@ impl<'a> Reader<'a> {
             if b & 0x80 == 0 {
                 let total = shift + 7;
                 if i == max_bytes - 1 && total > bits {
-                    // the unused high bits of the last byte must equal the sign
                     let unused = total - bits;
                     let sign_and_unused = (b as i8) << 1 >> (7 - unused);
                     if sign_and_unused != 0 && sign_and_unused != -1 {

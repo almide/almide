@@ -1,8 +1,3 @@
-//! A fn tail `ok(<heap expr>)` / `err(<heap expr>)` whose payload is neither a
-//! tuple nor a record (a `??` fallback, a call) lowers on v1 by binding the
-//! payload first, as the same body written with a `let` already did.
-//! `spec/wasm_cross/fan_ordered_arms.almd :: reader` walled on this shape.
-
 fn lowered(src: &str) -> Vec<almide_mir::MirFunction> {
     almide_mir::pipeline::lowered_functions(src).expect("reaches the MIR lowering")
 }

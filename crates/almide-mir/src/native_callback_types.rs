@@ -1,28 +1,3 @@
-//! The records and variants a linked callback's signature names (#4640).
-//!
-//! Native code is written against the struct or enum the standard codegen
-//! declares for a module type: it builds one, reads its fields, matches its
-//! cases. So the DEFINITION is not re-derived here either. Each named type a
-//! callback signature reaches is carried from the standard codegen's output
-//! for the same program, derives included, and placed at the crate root
-//! beside the adapters.
-//!
-//! This render holds the same value in its own generated type (`AlmdRecN`, or
-//! the slot list of an all-scalar record), so the adapter copies it across,
-//! field by field and case by case, in a function of its own per type and
-//! direction: a recursive variant converts through a call, not an expression
-//! that never ends. A carried definition is admitted only where every field
-//! agrees with the declared one — same constructor, same label, and the host
-//! spelling of the declared type, boxed or not as the definition says. One
-//! that disagrees is not carried, and its callbacks are refused by name.
-//!
-//! A generic type has one definition (`pub struct Pair<A>`), admitted with
-//! each parameter spelled as itself, and one conversion per instance the
-//! signatures name (`Pair<i64>`), over the fields that instance has.
-//!
-//! Every conversion reads its source through a shared borrow and builds a
-//! fresh value: nothing the certified side owns is aliased, and a value the
-//! native code lent is never consumed.
 use almide_ir::record_shape::RecordShapeIndex;
 use almide_ir::{IrFieldDecl, IrProgram, IrTypeDecl, IrTypeDeclKind, IrVariantKind};
 use almide_lang::types::Ty;
@@ -35,16 +10,13 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-/// One field, in declared order; a tuple case's fields have no label.
 #[derive(Clone)]
 struct Slot {
     label: String,
     ty: Ty,
-    /// The host definition holds it behind an `AlmideBox`.
     boxed: bool,
 }
 
-/// One constructor. A record is the single, unnamed case of its type.
 #[derive(Clone)]
 struct Case {
     ctor: String,
@@ -54,10 +26,8 @@ struct Case {
 #[derive(Clone)]
 struct Shape {
     host: String,
-    /// The generic parameters, in declared order.
     params: Vec<String>,
     record: bool,
-    /// A structural record's definition: its fields are sorted by label.
     structural: bool,
     cases: Vec<Case>,
 }
@@ -65,12 +35,8 @@ struct Shape {
 #[derive(Default)]
 struct Table {
     shapes: BTreeMap<String, Shape>,
-    /// The standard codegen's definitions, as it emitted them.
     defs: String,
-    /// The parameters of the generic definition being admitted: each is its
-    /// own host spelling there.
     scope: Vec<String>,
-    /// The conversions the adapters call: type, this render's kind, direction.
     wanted: Vec<(Ty, NTy, bool)>,
 }
 
@@ -79,15 +45,11 @@ thread_local! {
     static RECORDS: RefCell<RecordShapeIndex> = RefCell::new(RecordShapeIndex::default());
 }
 
-/// A constructor and its fields (label, type): as declared, and as the host
-/// source spells them.
 type DeclaredCase = (String, Vec<(String, Ty)>);
 type SpelledCase = (String, Vec<(String, String)>);
 type Declared = Vec<DeclaredCase>;
 type Spelled = Vec<SpelledCase>;
 
-/// The table of the render made while this guard lives, and the declared
-/// record types of its program.
 pub(crate) struct Guard(Table, RecordShapeIndex);
 impl Drop for Guard {
     fn drop(&mut self) {
@@ -96,8 +58,6 @@ impl Drop for Guard {
     }
 }
 
-/// Carries the definitions of the named types `signature` reaches from the
-/// host source, which is rendered only when there is one to carry.
 pub(crate) fn install<'a>(
     ir: &IrProgram, signature: impl Iterator<Item = &'a Ty>, host: impl FnOnce() -> Option<std::rc::Rc<str>>,
 ) -> Guard {
@@ -116,8 +76,6 @@ pub(crate) fn install<'a>(
     guard
 }
 
-/// One type a signature reaches: the name the host declares it under, its
-/// generic parameters, and its cases (`None` where it has no definition).
 struct Reached {
     name: String,
     host: String,
@@ -126,7 +84,6 @@ struct Reached {
     shape: Option<(bool, Declared)>,
 }
 
-/// The types `ty` names, and the ones their fields name.
 fn reach(ty: &Ty, decls: &[IrTypeDecl], out: &mut Vec<Reached>) {
     match ty {
         Ty::Named(name, args) => {
@@ -151,8 +108,6 @@ fn reach(ty: &Ty, decls: &[IrTypeDecl], out: &mut Vec<Reached>) {
     }
 }
 
-/// The labels of a structural record in the order the standard codegen
-/// declares them — sorted — each with its type.
 fn sorted(fields: &[(almide_lang::intern::Sym, Ty)]) -> Vec<(String, &Ty)> {
     let mut fields: Vec<(String, &Ty)> = fields.iter().map(|(label, ty)| (label.to_string(), ty)).collect();
     fields.sort_by(|a, b| a.0.cmp(&b.0));
@@ -163,8 +118,6 @@ fn parameter(name: &str) -> Ty {
     Ty::Named(almide_base::intern::sym(name), Vec::new().into())
 }
 
-/// The declared record type a structural record with `fields` is (#3189),
-/// at the arguments its fields bind: `Some(None)` where one is left unbound.
 fn declared_as(fields: &[(almide_lang::intern::Sym, Ty)]) -> Option<Option<Ty>> {
     RECORDS.with(|r| r.borrow().lookup(fields).map(|(shape, bound)| {
         let args = bound.into_iter().collect::<Option<Vec<Ty>>>()?;
@@ -172,10 +125,6 @@ fn declared_as(fields: &[(almide_lang::intern::Sym, Ty)]) -> Option<Option<Ty>> 
     }))
 }
 
-/// A structural record as the standard codegen types it: the declared record
-/// type with those field names and types where there is one, and otherwise
-/// an instance of the one definition it declares for those labels
-/// (`AlmdRec_x_y<T0, T1>`), generic in every field.
 pub(crate) fn nominal(ty: &Ty) -> Option<Ty> {
     let Ty::Record { fields } = ty else { return None };
     if let Some(declared) = declared_as(fields) { return declared; }
@@ -185,29 +134,22 @@ pub(crate) fn nominal(ty: &Ty) -> Option<Ty> {
     (!fields.is_empty()).then(|| Ty::Named(almide_base::intern::sym(&name), fields.iter().map(|(_, t)| (*t).clone()).collect::<Vec<_>>().into()))
 }
 
-/// The definition `nominal` names an instance of.
 fn structural(name: &str, fields: &[(almide_lang::intern::Sym, Ty)]) -> Reached {
     let params: Vec<String> = (0..fields.len()).map(|j| format!("T{j}")).collect();
     let fields = sorted(fields).into_iter().zip(&params).map(|((label, _), p)| (label, parameter(p))).collect();
     Reached { name: name.to_string(), host: name.to_string(), params, structural: true, shape: Some((true, vec![(String::new(), fields)])) }
 }
 
-/// The generic parameters of `decl`, in declared order.
 fn params(decl: &IrTypeDecl) -> Vec<String> {
     decl.generics.iter().flatten().map(|g| g.name.to_string()).collect()
 }
 
-/// `ty`, a field type of a definition with `params`, at the instance `args`.
-/// An instance of another arity binds nothing, and is refused where it is
-/// spelled (`host_named`).
 fn bound(ty: &Ty, params: &[String], args: &[Ty]) -> Ty {
     if params.is_empty() || params.len() != args.len() { return ty.clone(); }
     let subst = params.iter().map(|p| almide_base::intern::sym(p)).zip(args.iter().cloned()).collect();
     crate::lower::substitute_display_type(ty, &subst)
 }
 
-/// Whether `decl` is a record, and its cases, a generic parameter left as the
-/// declaration names it. An alias has no definition to carry.
 fn declared(decl: &IrTypeDecl) -> Option<(bool, Declared)> {
     let labelled = |fields: &[IrFieldDecl]| fields.iter().map(|f| (f.name.to_string(), f.ty.clone())).collect();
     match &decl.kind {
@@ -221,13 +163,10 @@ fn declared(decl: &IrTypeDecl) -> Option<(bool, Declared)> {
     }
 }
 
-/// The name the standard codegen declares a type under: a module's type is
-/// mangled, the entry's own keeps its name.
 fn host_name(name: &str) -> String {
     if name.contains('.') { format!("almide_rt_{}", almide_base::names::qualified_ident(name)) } else { name.to_string() }
 }
 
-/// `text` at its top-level commas.
 fn pieces(text: &str) -> Vec<&str> {
     let (mut depth, mut from, mut prev) = (0usize, 0usize, ' ');
     let mut out = Vec::new();
@@ -248,7 +187,6 @@ fn pieces(text: &str) -> Vec<&str> {
     out.into_iter().map(str::trim).filter(|p| !p.is_empty()).collect()
 }
 
-/// `label: type` fields, a `pub` in front or not.
 fn labelled(body: &str) -> Option<Vec<(String, String)>> {
     pieces(body).into_iter().map(|p| {
         let (label, ty) = p.strip_prefix("pub ").unwrap_or(p).split_once(':')?;
@@ -256,7 +194,6 @@ fn labelled(body: &str) -> Option<Vec<(String, String)>> {
     }).collect()
 }
 
-/// One enum case: `Name`, `Name(T, U)` or `Name { a: T }`.
 fn case(piece: &str) -> Option<SpelledCase> {
     let Some(at) = piece.find(['(', '{']) else { return Some((piece.to_string(), Vec::new())) };
     let inner = piece[at + 1..].strip_suffix([')', '}'])?;
@@ -266,7 +203,6 @@ fn case(piece: &str) -> Option<SpelledCase> {
     Some((piece[..at].trim().to_string(), fields))
 }
 
-/// Where the brace `text` opens with closes.
 fn closing(text: &str) -> Option<usize> {
     let mut depth = 0usize;
     for (i, c) in text.char_indices() {
@@ -280,11 +216,8 @@ fn closing(text: &str) -> Option<usize> {
     None
 }
 
-/// The item `text` declares `host` with — its derive line included — and
-/// the cases it spells.
 fn definition<'a>(text: &'a str, host: &str, record: bool) -> Option<(&'a str, Spelled)> {
     let head = format!("\npub {} {host} {{", if record { "struct" } else { "enum" });
-    // The body opens at the head's last byte, the brace.
     let at = text.find(&head)?;
     let open = at + head.len() - 1;
     let close = open + closing(&text[open..])?;
@@ -296,8 +229,6 @@ fn definition<'a>(text: &'a str, host: &str, record: bool) -> Option<(&'a str, S
     Some((&text[start..=close], cases))
 }
 
-/// Every reached type's host name and definition, with the cases each side
-/// spells; `None` when one of them has no definition in `text`.
 fn read(reached: Vec<Reached>, text: &str) -> Option<Vec<(String, Declared, Spelled)>> {
     let mut table = Table::default();
     let mut both = Vec::new();
@@ -313,11 +244,9 @@ fn read(reached: Vec<Reached>, text: &str) -> Option<Vec<(String, Declared, Spel
     Some(both)
 }
 
-/// Holds each carried definition to the declared type, field by field.
 fn admit(both: Vec<(String, Declared, Spelled)>) -> Option<()> {
     for (name, ours, theirs) in both {
         if ours.len() != theirs.len() { return None; }
-        // A generic definition spells its parameters as themselves.
         let scope = TABLE.with(|t| t.borrow().shapes.get(&name).map(|s| s.params.clone()))?;
         TABLE.with(|t| t.borrow_mut().scope.clone_from(&scope));
         let cases = ours.iter().zip(&theirs).map(|both| agreed(both, &scope)).collect::<Option<Vec<_>>>();
@@ -339,8 +268,6 @@ fn agreed(((ctor, fields), (their_ctor, their_fields)): (&DeclaredCase, &Spelled
     Some(Case { ctor: ctor.clone(), fields })
 }
 
-/// The host spelling of the named type `name` at `args`, where its
-/// definition is carried.
 pub(crate) fn host_named(name: &str, args: &[Ty]) -> Result<String, LowerError> {
     let found = TABLE.with(|t| {
         let t = t.borrow();
@@ -352,19 +279,10 @@ pub(crate) fn host_named(name: &str, args: &[Ty]) -> Result<String, LowerError> 
     Ok(format!("{host}<{}>", in_nominal(|| args.iter().map(host_type).collect::<Result<Vec<_>, _>>())?.join(", ")))
 }
 
-/// The carried definitions as the runtime index reads them: the runtime types
-/// they name travel with them. The box of a recursive field does not — the
-/// standard codegen's `AlmideBox` owns its cell through a raw pointer and
-/// thread-local work queues, which this crate does not hold. `BOX` stands in
-/// for it under the same name.
 pub(crate) fn named_runtime() -> String {
     TABLE.with(|t| t.borrow().defs.replace("AlmideBox<", "Box<"))
 }
 
-/// The box a carried recursive definition names, for the native code that
-/// builds and reads one: the constructor, the move out, the dereferences and
-/// the derives of the standard codegen's `AlmideBox`, over a plain `Box` and
-/// with no `unsafe`. It drops, clones and compares by recursion.
 const BOX: &str = "#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct AlmideBox<T>(Box<T>);
 impl<T> AlmideBox<T> {
@@ -383,7 +301,6 @@ impl<T: std::fmt::Debug> std::fmt::Debug for AlmideBox<T> {
 }
 ";
 
-/// `e`, a borrow of a named value on one side, as an owned value of the other.
 pub(crate) fn convert(e: &str, ty: &Ty, kind: NTy, to_host: bool) -> Result<String, LowerError> {
     let ty = nominal(ty).unwrap_or_else(|| ty.clone());
     let Ty::Named(name, args) = &ty else { return Err(wall("native: callback conversion of a type with no name")) };
@@ -403,8 +320,6 @@ fn function(id: usize) -> String {
     format!("__almide_callback_value_{id}")
 }
 
-/// The carried definitions and every conversion the adapters call; a
-/// conversion's own fields may call for more.
 pub(crate) fn render() -> Result<String, LowerError> {
     let mut out = TABLE.with(|t| t.borrow().defs.clone());
     if out.contains("AlmideBox<") {
@@ -423,7 +338,6 @@ fn conversion(id: usize, ty: &Ty, kind: NTy, to_host: bool) -> Result<String, Lo
         Ty::Named(name, args) => TABLE.with(|t| t.borrow().shapes.get(name.as_str()).cloned()).map(|s| (s, args)),
         _ => None,
     }.ok_or_else(|| wall("native: callback conversion of a type with no carried definition"))?;
-    // The fields of this instance: each parameter is the argument it names.
     for slot in shape.cases.iter_mut().flat_map(|c| c.fields.iter_mut()) {
         slot.ty = bound(&slot.ty, &shape.params, args);
     }
@@ -434,8 +348,6 @@ fn conversion(id: usize, ty: &Ty, kind: NTy, to_host: bool) -> Result<String, Lo
     Ok(format!("fn {}(v: &{from}) -> {to} {{\n    {body}\n}}\n", function(id)))
 }
 
-/// The kind this render holds each of a case's `n` fields in, and whether it
-/// boxes it. A record is the case with no tag.
 fn own_fields(kind: NTy, tag: Option<u32>, n: usize) -> Result<Vec<(NTy, bool)>, LowerError> {
     let kinds = match (kind, tag) {
         (NTy::Vec, None) => Some(vec![NTy::I64; n]),
@@ -446,7 +358,6 @@ fn own_fields(kind: NTy, tag: Option<u32>, n: usize) -> Result<Vec<(NTy, bool)>,
     Ok(kinds.into_iter().map(|k| (k, matches!(kind, NTy::Rec(i) if rec::enum_field_boxed(i, k)))).collect())
 }
 
-/// One field copied across. `place` borrows it on the side it comes from.
 fn crossed(place: &str, slot: &Slot, (kind, own_boxed): (NTy, bool), to_host: bool) -> Result<String, LowerError> {
     let (from_boxed, wrap) = if to_host { (own_boxed, slot.boxed.then_some("AlmideBox")) } else { (slot.boxed, own_boxed.then_some("Box")) };
     let source = if from_boxed { format!("&**{place}") } else { place.to_string() };
@@ -457,10 +368,6 @@ fn crossed(place: &str, slot: &Slot, (kind, own_boxed): (NTy, bool), to_host: bo
     })
 }
 
-/// Where this render holds each of a record's host fields: under the same
-/// label where it keeps the labels, at the same position in a slot block,
-/// which is in declared order. A structural record's host fields are sorted,
-/// so it crosses by label only.
 fn positions(shape: &Shape, kind: NTy) -> Result<Vec<usize>, LowerError> {
     let fields = &shape.cases[0].fields;
     let labels = match kind {

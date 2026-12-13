@@ -1,37 +1,6 @@
-//! NATIVE-ONLY String-Ok Result carrier rewrite (#4006, family C).
-//!
-//! `Result[String, String]` is a one-slot list block: the materializer
-//! allocates `DynListStr { len: 1 }`, stores the payload String's handle at
-//! +12 and the tag word at +16 (0 = ok, 1 = err); a consumer reads the tag
-//! (`Load4(H+16)`) and the payload (`LoadHandle(H+12)`) — the same slot on
-//! both sides. This pass maps those windows onto a Rust
-//! `Result<AlmideString, AlmideString>` local (`NTy::ResStr`):
-//!
-//!   producer: `Store8(H+12, handle(piece))` → `ResStrMake [piece]`
-//!             (`Ok(piece.clone())`), then `Store4(H+16, tag)` →
-//!             `ResStrSetTag [r, tag]` (moves the payload to Err when tag ≠ 0);
-//!   consumer: the tag read → `ResTag`, the payload read → `ResErrStr` (the
-//!             borrow the verifier already aliases to the Result's object; the
-//!             render reads either side's String for a `ResStr` operand).
-//!
-//! Which blocks are such Results comes from TYPES: a call to a fn declared
-//! `-> Result[String, String]`, a param declared so, and a block whose window
-//! stores a String payload — the render types the piece, and a non-String
-//! piece walls there. Any other access to a tracked block is left unrewritten
-//! and walls at the render. Ownership follows the Result carrier's: the
-//! piece's own Alloc/Consume stays (the carrier clones it); a minted carrier
-//! has its own alloc-class credit, keeps its transfer/release, and its `Dup`
-//! becomes `ResCopy`. A call result keeps its heap birth and release too.
-//!
-//! The wasm leg never sees any of this.
-
 use crate::{Init, MirFunction, Op, PrimKind, ValueId};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The one-slot blocks of `ops` whose window is a String-Ok Result's — a
-/// `Store8` of a handle at +12 and a `Store4` at +16 (a one-element list has
-/// no word at +16: its element fills +12..+20) — and the piece handles those
-/// stores take.
 fn recognize(ops: &[Op], skip: &BTreeSet<ValueId>) -> (BTreeSet<ValueId>, BTreeSet<ValueId>) {
     let mut consts: BTreeMap<ValueId, i64> = BTreeMap::new();
     let mut blocks: BTreeSet<ValueId> = BTreeSet::new();
@@ -114,9 +83,6 @@ pub fn rewrite_result_str_ops(
 }
 
 impl Tracker {
-    /// The block-window arms: a const, a recognized block's Alloc, the
-    /// swallowed `Handle`/address, the payload and tag stores, and the tag and
-    /// payload reads. Hands `op` back when none of them applies.
     fn window_op(
         &mut self,
         op: Op,
@@ -129,7 +95,6 @@ impl Tracker {
                 self.consts.insert(*dst, *value);
                 out.push(op);
             }
-            // A recognized block becomes its carrier at its payload store.
             Op::Alloc { dst, .. } if recognized.contains(dst) => {}
             Op::Prim { kind: PrimKind::Handle, dst: Some(d), args } if args.len() == 1 => {
                 let da = (*d, args[0]);
@@ -166,9 +131,6 @@ impl Tracker {
         None
     }
 
-    /// A one-arg `Handle` op `d = handle(a)`: swallowed over a tracked or
-    /// recognized block, swallowed as a recognized store's piece handle, or
-    /// kept.
     fn handle_op(
         &mut self,
         op: Op,
@@ -186,8 +148,6 @@ impl Tracker {
         }
     }
 
-    /// The ownership arms over a minted or tracked carrier. Hands `op` back
-    /// when none of them applies.
     fn ownership_op(&mut self, op: Op, out: &mut Vec<Op>, transferred: &BTreeSet<ValueId>) -> Option<Op> {
         match &op {
             Op::Dup { dst, src } if self.minted.contains(src) => {
@@ -201,7 +161,6 @@ impl Tracker {
         None
     }
 
-    /// The call, if-join and pass-through arms.
     fn flow_op(&mut self, op: Op, out: &mut Vec<Op>, res_str_fns: &BTreeSet<String>) {
         match &op {
             Op::CallFn { dst, name, args, result } => {
@@ -210,8 +169,6 @@ impl Tracker {
                         self.vals.insert(*d);
                     }
                 }
-                // Native String-Result construction retains its owned credit;
-                // a call borrows the carrier exactly like any other Result.
                 let args = args.clone();
                 out.push(Op::CallFn { dst: *dst, name: name.clone(), args, result: *result });
             }
@@ -235,9 +192,6 @@ impl Tracker {
     }
 }
 
-/// The Result read a swallowed load at offset `off` of block `r` is, when
-/// `r` is a tracked Result (`tracked`): the tag word or the payload String;
-/// `None` for any other window.
 fn load_window(kind: &PrimKind, off: i64, d: ValueId, r: ValueId, tracked: bool) -> Option<Op> {
     match (kind, off) {
         (PrimKind::Load { width: 4 }, 16) if tracked => Some(Op::Prim { kind: PrimKind::ResTag, dst: Some(d), args: vec![r] }),
@@ -249,15 +203,10 @@ fn load_window(kind: &PrimKind, off: i64, d: ValueId, r: ValueId, tracked: bool)
 #[derive(Default)]
 struct Tracker {
     consts: BTreeMap<ValueId, i64>,
-    /// Values known to be String-Ok Results.
     vals: BTreeSet<ValueId>,
-    /// Carriers this pass minted, each owning its own alloc-class credit.
     minted: BTreeSet<ValueId>,
-    /// A swallowed `Handle` over a tracked or recognized block → the block.
     handles: BTreeMap<ValueId, ValueId>,
-    /// A swallowed `Handle + const` → (the block, the offset).
     addrs: BTreeMap<ValueId, (ValueId, i64)>,
-    /// A recognized store's piece `Handle` → the piece.
     piece_handles: BTreeMap<ValueId, ValueId>,
     if_dsts: Vec<Option<ValueId>>,
 }

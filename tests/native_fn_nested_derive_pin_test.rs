@@ -1,19 +1,3 @@
-//! NATIVE-leg regression pins for #1674: derive suppression for closure-
-//! carrying types is TRANSITIVE.
-//!
-//! A type whose payload is a function value already dropped
-//! `Debug`/`PartialEq`/`AlmideRepr` — but the analysis was one level deep, so
-//! any type CONTAINING that type (variant payload, `List[...]`, record field,
-//! or a two-hop chain) still derived them and the generated Rust failed rustc
-//! (E0277 `Check: Debug`, E0369 `==` on `&Check`, E0599 `almide_repr`). This
-//! is the representation every schema/validation library reaches for: nodes
-//! carrying user predicates, trees built from those nodes.
-//!
-//! Native pins per the tests/native_mut_param_pins_test.rs doctrine (the wasm
-//! leg does not share this derive machinery; `almide run` here is the NATIVE
-//! target). A/B-verified: each shape fails the generated-Rust build on the
-//! pre-fix compiler.
-
 use std::io::Write;
 use std::path::Path;
 use std::process::Command;
@@ -29,8 +13,6 @@ fn almide_bin() -> String {
     "almide".to_string()
 }
 
-/// Write `src` as a single-file program, `almide run` (NATIVE) it, assert it
-/// prints `expected`.
 fn run_prints(name: &str, src: &str, expected: &str) {
     let dir = std::env::temp_dir().join(format!("almd_fn_derive_pin_{name}_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

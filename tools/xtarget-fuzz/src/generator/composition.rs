@@ -1,39 +1,3 @@
-//! The **composition family**: operator interleavings whose answer is known
-//! BY CONSTRUCTION.
-//!
-//! ## Why this exists
-//!
-//! The bug class this family hunts is one cell at a time in the hand-written
-//! spec: `??` over a tuple payload (#1904, #1942), `guard … else err(…)!`
-//! in an effect fn (#1926), a tuple-pattern lambda as a pipe stage (#1873),
-//! a match-bound String captured by a closure (#1925, #1948). Each is an
-//! OPERATOR × PAYLOAD CLASS × POSITION cell, and a hand-maintained matrix
-//! fills only the cells someone has already stepped on. This family draws
-//! the product.
-//!
-//! ## The oracle
-//!
-//! Every probe starts from a payload that carries the literal `K` (an Int,
-//! a String of length K, a tuple or record holding K) and wraps it in a
-//! chain of operator round trips that each hand the SAME payload back:
-//! `some(x) ?? d`, `ok(x) ?? d`, `ok(x)!`, `ok(x)? ?? d`, `x |> id`,
-//! `match some(x) { some(v) => v, none => d }`, `(x, 7).0`. The fallback
-//! `d` always carries `K + 1`, so a wrong branch, a wrong field, or a wrong
-//! layout changes the printed number. The program prints `K` once per probe
-//! — a literal visible in its own source — so one leg is judged alone
-//! (`SelfCheckFailure`), and a program `almide check` refuses is a
-//! generator defect (`GeneratorReject`), never a finding. The three rungs
-//! "check green ⇒ native compiles ⇒ legs agree" are the existing ladder.
-//!
-//! Stage 1: operators `??` (Option and Result), `!`, `?`, `|>`, `match`,
-//! tuple wrap/extract; payloads Int / String / tuple-with-heap / record;
-//! positions tail, `let`-bound, call argument. Stage 2: `guard … else
-//! err(…)!` held across, the payload as a match SUBJECT taken apart and
-//! rebuilt, string interpolation (String payload), a closure capturing the
-//! payload and handing it back, and the nested `Option[Result[Int, …]]`
-//! payload. An operator is drawn only for the payload classes it is
-//! defined on (`Op::applies`).
-
 use crate::rng::SplitMix64;
 
 pub use super::identity::EXPECT_MARKER;
@@ -81,13 +45,10 @@ impl Payload {
             Payload::Str => "String",
             Payload::Tuple => "(Int, String)",
             Payload::Record => "P",
-            // Named (`type Q = Result[Int, String]?`) so the some-helper's
-            // return spells `Q?` — `Result[Int, String]??` does not parse.
             Payload::OptRes => "Q",
         }
     }
 
-    /// The literal carrying `n`.
     fn literal(self, n: i64) -> String {
         match self {
             Payload::Int => n.to_string(),
@@ -98,7 +59,6 @@ impl Payload {
         }
     }
 
-    /// Read the Int back out of an expression of this payload type.
     fn extract(self, e: &str) -> String {
         match self {
             Payload::Int => e.to_string(),
@@ -109,8 +69,6 @@ impl Payload {
         }
     }
 
-    /// The pattern that takes the payload apart and the expression that
-    /// rebuilds it, for the match-subject round trip.
     fn rebuild_arm(self) -> (&'static str, &'static str) {
         match self {
             Payload::Int => ("n", "n"),
@@ -169,7 +127,6 @@ const OPS: [Op; 11] = [
 ];
 
 impl Op {
-    /// Whether the round trip is defined for the payload class.
     fn applies(self, p: Payload) -> bool {
         match self {
             Op::Interp => p == Payload::Str,
@@ -177,7 +134,6 @@ impl Op {
         }
     }
 
-    /// Whether the rendering opens a block that indents what it wraps.
     fn is_block(self) -> bool {
         matches!(self, Op::GuardPass | Op::ClosureCapture)
     }
@@ -246,9 +202,6 @@ pub fn plan(rng: &mut SplitMix64) -> Plan {
     Plan { k, probes }
 }
 
-/// `indent` is the column of the line the expression starts on: `almide fmt`
-/// lays a `match` out over several lines with its arms two columns in from
-/// that line, and a committed sample must pass the fmt gate untouched.
 fn wrap(op: Op, e: &str, p: Payload, k: i64, indent: usize) -> String {
     let s = p.suffix();
     let d = p.literal(k + 1);
@@ -270,7 +223,6 @@ fn wrap(op: Op, e: &str, p: Payload, k: i64, indent: usize) -> String {
         ),
         Op::MatchSubject => {
             let (pat, rebuilt) = p.rebuild_arm();
-            // A single arm carries no trailing comma under `almide fmt`.
             format!("(match {e} {{\n{pad}  {pat} => {rebuilt}\n{pad}}})")
         }
         Op::Interp => format!("\"${{{e}}}\""),
@@ -292,9 +244,6 @@ pub fn render(plan: &Plan) -> (String, String) {
             Position::Let => 2,
             Position::Tail | Position::CallArg => 0,
         };
-        // Operators apply inner-first, but a block-opening operator indents
-        // everything it wraps by two columns: walk the chain outer-first to
-        // find the column each operator's own text starts on.
         let mut columns = Vec::with_capacity(pr.ops.len());
         let mut cur = indent;
         for op in pr.ops.iter().rev() {
@@ -354,8 +303,6 @@ pub fn render(plan: &Plan) -> (String, String) {
             "fn un_opr(x: Q) -> Int = match x {\n  some(r) => r ?? 0,\n  none => 0,\n}\n\n",
         );
     }
-    // Spelled the way `almide fmt` spells it (`T?`, one blank line between
-    // top-level items), so a committed sample passes the fmt gate untouched.
     for p in used {
         let (s, t) = (p.suffix(), p.ty());
         src.push_str(&format!("fn id_{s}(x: {t}) -> {t} = x\n\n"));
@@ -378,7 +325,6 @@ pub fn render(plan: &Plan) -> (String, String) {
 /// with its own expected output.
 pub fn shrink(plan: &Plan) -> Vec<Plan> {
     let mut out = Vec::new();
-    // 1. Drop one probe.
     if plan.probes.len() > 1 {
         for i in 0..plan.probes.len() {
             let mut p = plan.clone();
@@ -386,7 +332,6 @@ pub fn shrink(plan: &Plan) -> Vec<Plan> {
             out.push(p);
         }
     }
-    // 2. Peel the outermost operator of one probe.
     for i in 0..plan.probes.len() {
         if plan.probes[i].ops.is_empty() {
             continue;
@@ -396,7 +341,6 @@ pub fn shrink(plan: &Plan) -> Vec<Plan> {
         p.probes[i].effect = p.probes[i].effect && plan.probes[i].effect;
         out.push(p);
     }
-    // 3. Move a probe to tail position.
     for i in 0..plan.probes.len() {
         if plan.probes[i].position == Position::Tail {
             continue;
@@ -437,10 +381,6 @@ mod tests {
         }
     }
 
-    /// The family promises well-typed-by-construction programs: a `check`
-    /// refusal is a generator defect (`GeneratorReject`), never a finding.
-    /// Runs against the workspace `almide` binary when one is built, and
-    /// is a no-op otherwise (the parse gate above always runs).
     #[test]
     fn composition_programs_pass_almide_check() {
         let bin =

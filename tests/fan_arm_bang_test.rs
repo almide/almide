@@ -1,19 +1,3 @@
-//! A `!` inside a `fan { … }` arm ends that ARM with its Err (#3462).
-//!
-//! The reading (C-199, C-005, ADR-0024 D1): a fan block is the sequential,
-//! run-every-element evaluation of its arms. An arm's `!` is the arm's own
-//! propagation, the same channel a `fan.map` callback's `!` rides, so every
-//! arm still runs, output appears in arm order, the lowest-index Err is the
-//! block's, and in `main` it surfaces as `Error: <msg>` + exit 1.
-//!
-//! Before: native stripped the inner `!` (FanLowering), so the generated Rust
-//! failed rustc E0308; the wasm leg read it as an exit from the enclosing fn,
-//! so an arm-0 failure never ran arm 1.
-//!
-//! The pin, per cell of the matrix: stdout, stderr and the exit code, equal
-//! to the expected values on both legs; and for the threaded form, the
-//! emitted Rust compiles warning-free and still spawns its arms.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -35,7 +19,6 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-/// (stdout, stderr, exit code) of `almide run` on one target.
 fn run(almd: &Path, target: &str) -> (String, String, i32) {
     let out = Command::new(almide_bin())
         .arg("run")
@@ -57,7 +40,6 @@ effect fn boom(n: Int) -> Int = {
 }
 ";
 
-/// Runs `main` on both legs and asserts the expected observation on each.
 fn check(name: &str, main: &str, stdout: &str, stderr: &str, code: i32) {
     if !tool_available("rustc") || !tool_available("wasmtime") {
         return;
@@ -217,8 +199,6 @@ effect fn main() -> Unit = {
 ", "el 3\nel 1\nerr boom 3\nok 10\n", "", 0);
 }
 
-/// The threaded form survives: the arms still spawn, the emitted Rust
-/// compiles warning-free, and the arm's `!` is the closure's own `?`.
 #[test]
 fn the_threaded_form_keeps_its_threads_and_compiles_warning_free() {
     if !tool_available("rustc") {

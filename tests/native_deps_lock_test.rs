@@ -1,14 +1,3 @@
-//! `almide-native.lock` (ADR-0046 D3, D4): the crates a build's
-//! `[native-deps]` resolve to are locked at the package root, as
-//! `almide.lock` locks its git dependencies. The first build writes the lock;
-//! a target table is locked on every host; under `--locked` a missing lock
-//! and a lock that `[native-deps]` no longer resolve to are refused, and
-//! nothing is written.
-//!
-//! The crates are local path crates, so no test touches the network: Cargo
-//! locks a path crate by name and version, and a crate added to
-//! `[native-deps]` is a new lock entry like a registry crate.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -22,22 +11,16 @@ fn cargo_available() -> bool {
     Command::new("cargo").arg("--version").output().is_ok()
 }
 
-/// A cfg the host does not satisfy: the crate under it is never compiled here.
 const NON_HOST_CFG: &str = r#"cfg(any(target_os = "android", target_os = "ios"))"#;
 
-/// Each probe crate's build script: it leaves `built-<version>` in the
-/// crate's directory, so a test can see whether a version's build-time code ran.
 const PROBE_BUILD_RS: &str = "fn main() {\n    let dir = std::env::var(\"CARGO_MANIFEST_DIR\").unwrap();\n    \
                               let version = std::env::var(\"CARGO_PKG_VERSION\").unwrap();\n    \
                               std::fs::write(format!(\"{dir}/built-{version}\"), \"\").unwrap();\n}\n";
 
-/// Whether the build script of probe crate `name` at `version` has run.
 fn probe_built(app: &Path, name: &str, version: &str) -> bool {
     app.parent().expect("root").join(format!("probe_{name}")).join(format!("built-{version}")).exists()
 }
 
-/// A scratch root holding the probe crates `a`, `b` and `t`, and an `app`
-/// package whose `almide.toml` tail is `native`.
 fn package(tag: &str, native: &str) -> PathBuf {
     let root = std::env::temp_dir().join(format!("almide-native-lock-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
@@ -59,7 +42,6 @@ fn package(tag: &str, native: &str) -> PathBuf {
     app
 }
 
-/// `{ path = "<root>/probe_<name>" }` for the probe crate `name`.
 fn probe(app: &Path, name: &str) -> String {
     let dir = app.parent().expect("root").join(format!("probe_{name}"));
     format!("{{ path = \"{}\" }}", dir.to_str().expect("utf-8 path").replace('\\', "/"))
@@ -93,8 +75,6 @@ fn cleanup(app: &Path) {
     let _ = std::fs::remove_dir_all(app.parent().expect("root"));
 }
 
-/// The first build writes the lock, in Cargo's format, holding the declared
-/// crate; a second build leaves it byte for byte; `--locked` then builds.
 #[test]
 fn a_first_build_writes_the_lock() {
     if !cargo_available() {
@@ -116,8 +96,6 @@ fn a_first_build_writes_the_lock() {
     cleanup(&app);
 }
 
-/// A crate under a target table is locked on a host the table does not
-/// match, where it is never compiled: the lock is the same on every host.
 #[test]
 fn a_target_table_is_locked() {
     if !cargo_available() {
@@ -133,9 +111,6 @@ fn a_target_table_is_locked() {
     cleanup(&app);
 }
 
-/// `[native-deps]` changed after the lock was written: `--locked` refuses,
-/// names the crate that would come, and leaves the lock as it was. Without
-/// `--locked` the lock is updated.
 #[test]
 fn a_drifted_lock_is_refused_under_locked() {
     if !cargo_available() {
@@ -162,7 +137,6 @@ fn a_drifted_lock_is_refused_under_locked() {
     cleanup(&app);
 }
 
-/// `--locked` with no lock is refused before anything is resolved, and writes none.
 #[test]
 fn a_missing_lock_is_refused_under_locked() {
     if !cargo_available() {
@@ -177,7 +151,6 @@ fn a_missing_lock_is_refused_under_locked() {
     cleanup(&app);
 }
 
-/// Give the probe crate `name` another version, behind the lock's back.
 fn set_probe_version(app: &Path, name: &str, version: &str) {
     std::fs::write(
         app.parent().expect("root").join(format!("probe_{name}")).join("Cargo.toml"),
@@ -186,18 +159,10 @@ fn set_probe_version(app: &Path, name: &str, version: &str) {
     .expect("write probe manifest");
 }
 
-/// A new program text, so the build is not a hit in the native build cache
-/// (a path crate's own files are not part of its key).
 fn set_main(app: &Path, text: &str) {
     std::fs::write(app.join("src/main.almd"), format!("effect fn main() -> Unit = println(\"{text}\")\n")).expect("write main");
 }
 
-/// The lock is seeded into the generated crate, and cargo has to change it:
-/// the locked path crate's version moved, and `[native-deps]` did not, so
-/// the lock's settled resolution is not re-run. The build fails naming the
-/// crate before anything is compiled — the moved crate's build script never
-/// runs — with and without `--locked`, and writes nothing; the next build
-/// re-resolves (refused as drift under `--locked`, written without it).
 #[test]
 fn a_seeded_lock_cargo_had_to_change_fails_the_build() {
     if !cargo_available() {

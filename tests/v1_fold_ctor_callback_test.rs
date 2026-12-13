@@ -1,13 +1,5 @@
-//! `list.fold(xs, f, (acc, a) => App(acc, a))`: a fold whose callback body is
-//! one constructor of the accumulator's own variant type. A constructor is
-//! spelled as a named call, and the fold's direct-call route emitted a call
-//! to a function of that name, which does not exist ("call to `App` — not a
-//! lowered user fn"). The route declines a constructor and the general fold
-//! body builds it.
 use std::process::Command;
 
-/// A positional constructor over the accumulator and the element, and over
-/// the accumulator and a string, folded from a seed, over an empty list, and in a loop.
 const SHAPE: &str = r##"type Raw = | RVar(String) | RApp(Raw, Raw) | RField(Raw, String)
 
 fn apply(f: Raw, args: List[Raw]) -> Raw = list.fold(args, f, (acc, a) => RApp(acc, a))
@@ -34,8 +26,6 @@ fn main() -> Unit = {
 
 const SHAPE_STDOUT: &str = "f(a)(b)\nf\nf.x.y\n208890\n";
 
-/// Callbacks that never took the route's constructor arm: a call to a user
-/// function, and a block that binds the constructed value first.
 const CONTROL: &str = r##"type Raw = | RVar(String) | RApp(Raw, Raw)
 
 fn app(x: Raw, y: Raw) -> Raw = RApp(x, y)

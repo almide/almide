@@ -1,10 +1,3 @@
-// ── a straight-line reassignment remembers where its `var` was declared ──
-// `var a = 0.0 … a = f(k)` outside a loop or arm binds `a` to a NEW value
-// (a rebind, not a `SetLocal`). The value is the same source variable, so the
-// native render declares its local where the `var` was declared: mutable
-// locals then stand in source order, the order a backend sees them in when it
-// lays out a loop's carried values. Render-only: no op is added or changed.
-
 impl LowerCtx {
     pub(crate) fn lower_straight_rebind(&mut self, var: VarId, value: &IrExpr) -> Result<(), LowerError> {
         let before = self.value_of.get(&var).copied();

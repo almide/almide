@@ -1,14 +1,8 @@
-//! Constant-stack tail calls when the frame owns no heap values.
-//! The original MIR/call witnesses remain unchanged. Native rendering replaces
-//! a true tail call with simultaneous rebinding of borrowed parameters. There
-//! is no allocation, release, or writable borrow to move across the jump.
 use std::collections::{BTreeMap, BTreeSet};
 use crate::{CallArg, MirFunction, Op, PrimKind, Repr, ValueId};
 use crate::lower::LowerError;
 use crate::render_native::{NTy, call_arg, var};
 
-/// A value must flow through every enclosing join to the actual return.
-/// Merely being the last expression of an inner arm is not tail position.
 pub(crate) fn sites(f: &MirFunction) -> BTreeSet<usize> {
     if !f.owned_params.is_empty() || !f.inout_params.is_empty() || !f.call_moves.is_empty() || f.ret.is_none()
         || f.ops.iter().any(|op| !matches!(op,
@@ -23,10 +17,6 @@ pub(crate) fn sites(f: &MirFunction) -> BTreeSet<usize> {
     tail_calls(f)
 }
 
-/// Self calls whose result reaches the function return through all joins.
-/// This identifies tail position independently of whether the frame permits
-/// borrowed-parameter loop conversion. Releases remain a conversion barrier,
-/// but do not make an otherwise terminal call into non-tail computation.
 pub(crate) fn tail_calls(f: &MirFunction) -> BTreeSet<usize> {
     let mut joins = BTreeMap::new();
     let mut stack = Vec::new();
@@ -50,8 +40,6 @@ pub(crate) fn tail_calls(f: &MirFunction) -> BTreeSet<usize> {
     if !stack.is_empty() { return BTreeSet::new(); }
     f.ops.iter().enumerate().filter_map(|(i, op)| {
         let Op::CallFn { name, dst: Some(value), args, .. } = op else { return None; };
-        // An in-out param passed on at its own position is the caller's place,
-        // lent again: nothing of it is released after the call.
         let released = |k: usize, a: &CallArg| matches!(a, CallArg::Handle(v)
             if !(f.inout_params.contains(v) && f.params.get(k).is_some_and(|p| p.value == *v)));
         if name != &f.name || args.len() != f.params.len()
@@ -100,8 +88,6 @@ pub(crate) fn render(f: &MirFunction, op: &Op, tys: &mut BTreeMap<ValueId, NTy>,
         staged.push(code);
     }
     let pad = "    ".repeat(indent);
-    // `continue` has the uninhabited type: no fabricated return value enters a
-    // join. Keep a typed binding so ordinary join rendering remains unchanged.
     out.push_str(&format!("{pad}let mut {}: i64 = {{\n", var(*dst)));
     for (i, code) in staged.iter().enumerate() {
         out.push_str(&format!("{pad}    let __tail_arg_{i} = {code};\n"));
@@ -223,9 +209,6 @@ mod tests {
     }
 }
 
-/// Tag facts for readonly frames. A payload borrow in a proven variant arm
-/// refers to the original input, never to the fallback Default temporary.
-/// Equality between two tag reads carries the selected tag to both inputs.
 pub(crate) fn guarded_reads(f: &MirFunction, records: &BTreeMap<ValueId, u16>) -> BTreeMap<ValueId, u32> {
     if sites(f).is_empty() {
         let slots = crate::native_borrowed_slots::of(f);
@@ -242,19 +225,12 @@ pub(crate) fn guarded_reads(f: &MirFunction, records: &BTreeMap<ValueId, u16>) -
     facts.reads
 }
 
-/// Tag facts for a frame whose borrowed slots are re-pointed at their own
-/// payloads (`native_borrowed_slots`). Only reads through those slots, and
-/// through payloads read off them, count: those blocks are the caller's and
-/// nothing in the frame writes them. A rebind ends what was known of the
-/// slot's tag for the rest of its arm, and past the join of any structure
-/// one of whose arms rebinds it; a sibling arm starts from the state before.
 pub(crate) fn slot_guarded_reads(f: &MirFunction, slots: &BTreeSet<ValueId>, records: &BTreeMap<ValueId, u16>) -> BTreeMap<ValueId, u32> {
     let mut facts = TagFacts {
         addresses: f.params.iter().map(|p| (p.value, (p.value, 0i64))).collect(),
         ..TagFacts::default()
     };
     let mut fixed = slots.clone();
-    // Per open `if` or loop: the slots' tag reads at entry, and the slots rebound inside.
     let mut scopes: Vec<(BTreeMap<ValueId, ValueId>, BTreeSet<ValueId>)> = Vec::new();
     let entry = |tags: &BTreeMap<ValueId, ValueId>| -> BTreeMap<ValueId, ValueId> {
         tags.iter().filter(|(b, _)| slots.contains(b)).map(|(b, t)| (*b, *t)).collect()
@@ -300,25 +276,17 @@ pub(crate) fn slot_guarded_reads(f: &MirFunction, slots: &BTreeSet<ValueId>, rec
     reads
 }
 
-/// An equality test's two operands.
 type TagTest = (ValueId, ValueId);
 
-/// What one forward walk of a frame knows at the current op.
 #[derive(Default)]
 struct TagFacts {
-    /// A value as (base block, byte offset).
     addresses: BTreeMap<ValueId, (ValueId, i64)>,
     constants: BTreeMap<ValueId, i64>,
-    /// A block's tag read.
     tags: BTreeMap<ValueId, ValueId>,
-    /// An equality test's two operands, by its result.
     comparisons: BTreeMap<ValueId, TagTest>,
-    /// The tests that hold, and those that failed, in the open scopes.
     equalities: Vec<TagTest>,
     inequalities: Vec<TagTest>,
-    /// Per open `if`: both lists' lengths at entry, and its own test.
     scopes: Vec<(usize, usize, Option<TagTest>)>,
-    /// A payload borrow and the one tag its block holds there.
     reads: BTreeMap<ValueId, u32>,
 }
 
@@ -385,14 +353,10 @@ impl TagFacts {
         }
     }
 
-    /// The one tag the block read through `address` holds here, when proven.
     fn proven_tag(&self, address: ValueId, records: &BTreeMap<ValueId, u16>) -> Option<u32> {
         let (base, _) = self.addresses.get(&address)?;
         let connected = self.connected(*self.tags.get(base)?);
         let mut values: BTreeSet<i64> = connected.iter().filter_map(|v| self.constants.get(v)).copied().collect();
-        // A final default arm has no equality test. Its tag
-        // follows only when the declared enum's entire set,
-        // minus the preceding failed tests, leaves one case.
         if values.is_empty() {
             values = self.remaining_cases(*base, &connected, records);
         }
@@ -403,7 +367,6 @@ impl TagFacts {
         }
     }
 
-    /// Every value the holding tests equate with `tag`.
     fn connected(&self, tag: ValueId) -> BTreeSet<ValueId> {
         let mut connected = BTreeSet::from([tag]);
         loop {
@@ -415,7 +378,6 @@ impl TagFacts {
         }
     }
 
-    /// The declared enum's tags minus the ones a failed test ruled out.
     fn remaining_cases(&self, base: ValueId, connected: &BTreeSet<ValueId>, records: &BTreeMap<ValueId, u16>) -> BTreeSet<i64> {
         let Some(cases) = records.get(&base).and_then(|i| crate::render_native_rec::enum_cases(*i)) else {
             return BTreeSet::new();

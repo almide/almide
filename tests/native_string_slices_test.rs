@@ -1,17 +1,3 @@
-//! Native string hot paths copy only what they keep.
-//!
-//! A line-parsing loop (`station;-12.3` → `split_once` → `strip_prefix` →
-//! `split_once` → `map.upsert`) made six to seven heap allocations per line
-//! on the native leg where the handwritten Rust makes one: every
-//! `split_once` / `strip_prefix` half was an owned `String`, the upsert
-//! closure was boxed into a fresh `Rc` per call, and the key was copied on
-//! every call though it is inserted once. These emit-shape tests pin the
-//! three rewrites (SliceBinders, the `_fn` twin routing in RustLowering,
-//! StrMapKey) and the place each one must decline; `the_parse_loop_prints_
-//! the_same_on_both_legs` runs the shape on native and wasm.
-//!
-//! Skips cleanly when the `almide` binary is unavailable.
-
 use std::path::Path;
 use std::process::Command;
 
@@ -51,7 +37,6 @@ fn emitted(source: &str, tag: &str) -> String {
     })
 }
 
-/// The body of `pub fn <name>` in the emitted Rust, up to the next blank line.
 fn fn_body(rust: &str, name: &str) -> String {
     let head = format!("pub fn {name}(");
     let start = rust.find(&head).unwrap_or_else(|| panic!("no `{head}` in the emitted Rust"));
@@ -146,8 +131,6 @@ fn a_binder_used_any_other_way_keeps_the_owned_twin() {
     if !tool_available() { eprintln!("skipping: almide binary not available"); return; }
     let rust = emitted(PARSE, "declines");
     let tagged = fn_body(&rust, "tagged");
-    // `k == "x"` compares the binder: the `&str` spelling is not proved for
-    // a comparison, so the match keeps the owned twin.
     assert!(tagged.contains("almide_rt_string_split_once("), "a compared binder keeps the owned twin:\n{tagged}");
     assert!(!tagged.contains("split_once_ref"), "a compared binder keeps the owned twin:\n{tagged}");
 }
@@ -210,9 +193,6 @@ fn a_let_of_an_arithmetic_index_only_printed_borrows_into_the_list() {
     });
 }
 
-/// Run on wasm, or natively through the codegen these rewrites live in: the
-/// default native `run` renders the v1 MIR first where it lowers, so the
-/// codegen leg is pinned with the retired-flag override.
 fn run(src: &Path, wasm: bool) -> String {
     let mut cmd = Command::new(almide_bin());
     cmd.arg("run").arg(src);

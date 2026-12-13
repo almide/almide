@@ -1,63 +1,19 @@
-//! Counted loops of the certified native render, spelled as Rust iterators
-//! (#4006, the no-perf-loss rule).
-//!
-//! The MIR lowers a list HOF (and a `for` over a list) to a counted loop:
-//!
-//! ```text
-//! let mut vI: i64 = 0i64;            // the counter, read nowhere else
-//! loop {
-//!     let vC: bool = vI < vLEN;
-//!     if !vC { break; }
-//!     … body …
-//!     let mut vN: i64 = vI.wrapping_add(vONE);   // vONE is 1
-//!     vI = vN;
-//! }
-//! ```
-//!
-//! Rendered as written, a map's `Vec::push` per element and the bounds check
-//! of each `xs[i]` cost 2-5x the standard codegen's `iter().map().collect()`
-//! at opt-level 1. This pass rewrites such a loop, after the function is
-//! rendered, as
-//!
-//! - `for vI in 0..vLEN { … }` (any counted loop whose counter the body
-//!   does not write),
-//! - `vS.iter().enumerate()` in place of `0..vLEN` when `vLEN` is `vS.len()`
-//!   and the body reads `vS` only as `vS[vI]`, which becomes the iterator's
-//!   element (no bounds check, and no index past the list either way),
-//! - `vR.extend(… .map(|vI| { … EXPR }));` when the loop fills `vR`,
-//!   pushed exactly once per pass at the end of the body, into a list
-//!   reserved for `vLEN` (`reserved_vec`) and read nowhere else. The
-//!   reservation stays the runtime's aborting one; `extend` over an exact-size
-//!   iterator then writes without a capacity check per element.
-//!   The closure form also needs a body that leaves the loop by no
-//!   `break`/`continue`/`return`/`?` and writes no variable declared outside it.
-//!
-//! The rewrite changes the spelling, not the program: the same body runs
-//! for `vI = 0, 1, …, vLEN - 1` in order, and the pushed values are the
-//! collected ones. The MIR, and every witness taken from it, is unchanged.
-//! A loop that does not match is left as rendered.
-
-/// Rewrite every matching counted loop of one rendered function body.
 pub(crate) fn iterator_loops(out: String) -> String {
     let mut lines: Vec<String> = out.lines().map(str::to_string).collect();
-    // Innermost first: a later `loop {` opens inside an earlier one or after it.
     let starts: Vec<usize> = (0..lines.len()).filter(|&i| lines[i].trim() == "loop {").collect();
     for &s in starts.iter().rev() {
         if let Some(new) = rewrite_at(&lines, s) {
             lines = new;
         }
     }
-    // A list built only to be walked here is walked as its producer's stream.
     let lines = crate::render_native_streams::streamed_sources(lines);
     let mut s = lines.join("\n");
     if out.ends_with('\n') {
         s.push('\n');
     }
-    // A reduction over a range that stayed a `loop` folds the range instead.
     crate::render_native_fold_loops::fold_loops(s)
 }
 
-/// A `// …` line of the render.
 pub(crate) fn is_note(l: &str) -> bool {
     l.trim_start().starts_with("//")
 }
@@ -66,12 +22,10 @@ pub(crate) fn indent_of(l: &str) -> usize {
     l.len() - l.trim_start().len()
 }
 
-/// `vNNN` (the render's value names) and nothing else.
 pub(crate) fn is_var(s: &str) -> bool {
     s.len() > 1 && s.starts_with('v') && s[1..].bytes().all(|b| b.is_ascii_digit())
 }
 
-/// Does `text` mention variable `v` as a whole word?
 pub(crate) fn mentions(text: &str, v: &str) -> bool {
     let b = text.as_bytes();
     let mut from = 0;
@@ -88,7 +42,6 @@ pub(crate) fn mentions(text: &str, v: &str) -> bool {
     false
 }
 
-/// `let mut v: T = rhs;` / `let v: T = rhs;` → (v, T, rhs).
 pub(crate) fn let_parts(l: &str) -> Option<(&str, &str, &str)> {
     let t = l.trim();
     let t = t.strip_prefix("let mut ").or_else(|| t.strip_prefix("let "))?;
@@ -98,17 +51,12 @@ pub(crate) fn let_parts(l: &str) -> Option<(&str, &str, &str)> {
     is_var(v).then_some((v, ty, rhs))
 }
 
-/// `v = rhs;` (a plain assignment) → v.
 pub(crate) fn assigned_var(l: &str) -> Option<&str> {
     let t = l.trim();
     let (v, _) = t.split_once(" = ")?;
     is_var(v).then_some(v)
 }
 
-/// [`rewrite_at`]'s checks outside the loop at `s..=e`: before it,
-/// `let mut vI: i64 = 0i64;` (at the loop's indentation `ind`) and
-/// `let mut vONE: i64 = 1i64;`, with nothing writing either in between;
-/// after it, no read of `vI`. The counter's declaration line.
 fn counter_outside(lines: &[String], (s, e): (usize, usize), ind: usize, i: &str, one: &str) -> Option<usize> {
     let init = (0..s).rev().find(|&k| let_parts(&lines[k]).is_some_and(|(v, _, _)| v == i))?;
     if let_parts(&lines[init]) != Some((i, "i64", "0i64")) || indent_of(&lines[init]) != ind {
@@ -133,7 +81,6 @@ fn rewrite_at(lines: &[String], s: usize) -> Option<Vec<String>> {
     let ind = indent_of(&lines[s]);
     let pad = " ".repeat(ind);
     let inner = " ".repeat(ind + 4);
-    // The header: `let vC: bool = vI < vLEN;` then `if !vC { break; }`.
     let (c, ty, rhs) = let_parts(lines.get(s + 1)?)?;
     if ty != "bool" || indent_of(&lines[s + 1]) != ind + 4 {
         return None;
@@ -142,22 +89,16 @@ fn rewrite_at(lines: &[String], s: usize) -> Option<Vec<String>> {
     if !is_var(i) || !is_var(len) || lines.get(s + 2)?.trim() != format!("if !{c} {{ break; }}") {
         return None;
     }
-    // The closing brace: the first line back at the loop's own indentation
-    // (or less) must be the `}` at exactly that indentation.
     let e = (s + 1..lines.len())
         .find(|&k| !lines[k].trim().is_empty() && indent_of(&lines[k]) <= ind)
         .filter(|&k| indent_of(&lines[k]) == ind && lines[k].trim() == "}")?;
-    // The step: `let mut vN: i64 = vI.wrapping_add(vONE);` then `vI = vN;`.
     let (n, nty, step) = let_parts(lines.get(e - 2)?)?;
     let one = step.strip_prefix(&format!("{i}.wrapping_add("))?.strip_suffix(')')?;
     if nty != "i64" || lines[e - 1].trim() != format!("{i} = {n};") || !is_var(one) {
         return None;
     }
-    // The render's `// vN: …` notes name values without reading them: the
-    // body is judged, and rewritten, without them.
     let body: Vec<&String> = lines[s + 3..e - 2].iter().filter(|l| !is_note(l)).collect();
     let body_text: String = body.iter().map(|l| l.as_str()).collect::<Vec<_>>().join("\n");
-    // The counter and the bound are read, never written, in the body.
     if body.iter().any(|l| matches!(assigned_var(l), Some(v) if v == i || v == len))
         || body_text.contains(&format!("&mut {i}"))
         || body_text.contains("continue")
@@ -165,15 +106,9 @@ fn rewrite_at(lines: &[String], s: usize) -> Option<Vec<String>> {
         return None;
     }
     let init = counter_outside(lines, (s, e), ind, i, one)?;
-    // The iterator source: `let mut vLEN: i64 = vS.len() as i64;` and the body
-    // reading `vS` only as `vS[vI]`.
     let source = iter_source(lines, s, len, i, &body);
-    // The collected result: the last body line pushes into a list declared
-    // `Vec::with_capacity(vLEN…)` before the loop.
     let collected = collected_result(lines, s, len, &body, &body_text);
 
-    // The lines before the loop, without the counter's declaration (and the
-    // collected list's, below): both are bound by the iterator instead.
     let drop_lines = vec![init];
     let elem = format!("__e_{i}");
     let rewrite_body = |ls: &[&String]| -> Vec<String> {
@@ -185,7 +120,6 @@ fn rewrite_at(lines: &[String], s: usize) -> Option<Vec<String>> {
             .collect()
     };
     let counter = format!("{inner}let {i}: i64 = {i} as i64;");
-    // The push itself is the closure's value, so only the lines before it are judged.
     let collected = collected.filter(|_| {
         let before = &body[..body.len() - 1];
         closure_safe(before, &before.iter().map(|l| l.as_str()).collect::<Vec<_>>().join("\n"))
@@ -225,8 +159,6 @@ fn rewrite_at(lines: &[String], s: usize) -> Option<Vec<String>> {
     Some(out)
 }
 
-/// The iterator over the loop's source: by `iter_mut` where the body moves
-/// out of a dying source ([`moves_out_of_dying_source`]), else by `iter`.
 fn source_iter(lines: &[String], at: (usize, usize), source: Option<&(String, String)>, elem: &str, body: &mut [String]) -> &'static str {
     match source {
         Some((src, _)) if moves_out_of_dying_source(lines, at, src, elem, body) => "iter_mut",
@@ -234,12 +166,6 @@ fn source_iter(lines: &[String], at: (usize, usize), source: Option<&(String, St
     }
 }
 
-/// A loop over an owned list `src` that is dropped right after it, whose body
-/// copies the element once (`(*elem).clone()`) and reads neither the element
-/// nor a reference taken in the body after that copy: the element is taken
-/// out instead (a filter keeping a dying list's values moves them). The copy
-/// must sit in the iteration itself, under `if`s only, so it runs at most
-/// once per element. Rewrites `body` and answers whether it did.
 fn moves_out_of_dying_source(lines: &[String], (s, e): (usize, usize), src: &str, elem: &str, body: &mut [String]) -> bool {
     let owned = (0..s).rev().find_map(|k| let_parts(&lines[k]).filter(|(v, _, _)| *v == src))
         .is_some_and(|(_, ty, _)| ty == "AlmideList<AlmideString>" || ty.starts_with("AlmideList<AlmideList<"));
@@ -250,7 +176,6 @@ fn moves_out_of_dying_source(lines: &[String], (s, e): (usize, usize), src: &str
     if !owned || !dies || body[c].matches(&copy).count() != 1 {
         return false;
     }
-    // Every block around the copy is an `if` arm: no inner loop or closure repeats it.
     let level = body.iter().filter(|l| !l.trim().is_empty()).map(|l| indent_of(l)).min().unwrap_or(0);
     let mut ind = indent_of(&body[c]);
     for l in body[..c].iter().rev() {
@@ -265,8 +190,6 @@ fn moves_out_of_dying_source(lines: &[String], (s, e): (usize, usize), src: &str
             ind = indent_of(l);
         }
     }
-    // References taken in the body (`let mut vN: &…`) and the element itself
-    // are not read once the element is gone.
     let refs: Vec<&str> = body[..c].iter().filter_map(|l| let_parts(l).filter(|(_, ty, _)| ty.starts_with('&')).map(|(v, _, _)| v)).collect();
     if body[c + 1..].iter().any(|l| mentions(l, elem) || refs.iter().any(|r| mentions(l, r))) {
         return false;
@@ -275,16 +198,10 @@ fn moves_out_of_dying_source(lines: &[String], (s, e): (usize, usize), src: &str
     true
 }
 
-/// `vS` and the index text `vS[IDX]` to replace, when `vLEN` is `vS.len()`, the
-/// body's first offset is `vI * 8`, and the body reads `vS` only through it.
 fn iter_source(lines: &[String], s: usize, len: &str, i: &str, body: &[&String]) -> Option<(String, String)> {
     let def = (0..s).rev().find(|&k| let_parts(&lines[k]).is_some_and(|(v, _, _)| v == len))?;
     let (_, _, rhs) = let_parts(&lines[def])?;
     let src = rhs.strip_suffix(".len() as i64").filter(|v| is_var(v))?;
-    // `let mut vO: i64 = vI.wrapping_mul(vK);`. The render indexes a slot by
-    // `vO >> 3` only for an offset it knows is a product by SLOT_SIZE
-    // (render_native_addr::slot_index), and the counter is 0 where the loop
-    // starts, so an index text over `vO` below already says `vK` is 8.
     let o = body.iter().find_map(|l| {
         let (o, _, rhs) = let_parts(l)?;
         rhs.strip_prefix(&format!("{i}.wrapping_mul("))?.strip_suffix(')')?;
@@ -295,7 +212,6 @@ fn iter_source(lines: &[String], s: usize, len: &str, i: &str, body: &[&String])
     (reads_only_ix && body.iter().any(|l| l.contains(&ix))).then(|| (src.to_string(), ix))
 }
 
-/// (result, its type, its declaration line, the pushed expression).
 fn collected_result(lines: &[String], s: usize, len: &str, body: &[&String], body_text: &str) -> Option<(String, String, usize, String)> {
     let last = body.last()?.trim();
     let (r, rest) = last.split_once(".push(").filter(|(r, _)| is_var(r))?;
@@ -305,16 +221,12 @@ fn collected_result(lines: &[String], s: usize, len: &str, body: &[&String], bod
     if rhs != crate::render_native_addr::reserved_vec(len) {
         return None;
     }
-    // Read nowhere else in the body (the push is its only use) nor between
-    // its declaration and the loop.
     let without_push = &body_text[..body_text.len() - body.last()?.len()];
     let read_elsewhere = mentions(without_push, r) || mentions(expr, r) || lines[decl + 1..s].iter().any(|l| !is_note(l) && mentions(l, r));
     (!read_elsewhere).then_some(())?;
     Some((r.to_string(), rty.to_string(), decl, expr.to_string()))
 }
 
-/// A body that can run as a `map` closure: it leaves only by finishing, and it
-/// writes nothing declared outside it.
 fn closure_safe(body: &[&String], body_text: &str) -> bool {
     if ["break", "continue", "return", "?;", "?)", "std::process::exit"].iter().any(|k| body_text.contains(k)) {
         return false;
@@ -401,7 +313,6 @@ mod tests {
         assert!(got.contains("for (v11, __e_v11) in v4.iter().enumerate() {") && got.contains("v9.push(v21);"), "{got}");
     }
 
-    /// A filter over a list of strings dropped right after the loop.
     const FILTER: &str = r#"    let mut v4: AlmideList<AlmideString> = almd_build(v3);
     let mut v8: i64 = v4.len() as i64;
     let mut v9: AlmideList<AlmideString> = (0..v8.max(0)).map(|_| AlmideString::new()).collect();

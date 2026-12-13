@@ -1,13 +1,8 @@
-//! The rc-glue helpers' ABI and bodies (#2010): the signature assembly promises
-//! for each `Helper`, its result type, and which emitter builds its body. Split
-//! from runtime_alloc.rs, which keeps the emitters themselves.
-
 use wasm_encoder::{Function, ValType};
 
 use super::*;
 use crate::work::FnWork;
 
-/// The signatures assembly promises for the rc-glue helpers (#2010).
 pub(crate) fn helper_params(h: &Helper) -> Option<Vec<ValType>> {
     match h {
         Helper::IncEntries { .. } | Helper::DeepDropPush { .. } => return Some(vec![ValType::I32, ValType::I32]),
@@ -33,9 +28,6 @@ pub(crate) fn helper_params(h: &Helper) -> Option<Vec<ValType>> {
     .then(|| vec![ValType::I32])
 }
 
-/// The result type of a helper: the drops and the credit walk return
-/// nothing; the copy variants hand the block back; everything else i32
-/// unless assembly says f64.
 pub(crate) fn helper_result(h: &Helper) -> Option<ValType> {
     match h {
         Helper::DropList { .. }
@@ -55,9 +47,6 @@ pub(crate) fn helper_result(h: &Helper) -> Option<ValType> {
     }
 }
 
-/// What `emit_drop_shape(slots, tagged)` hands on at the last reference: the
-/// plain slots in order, then each tag's slots under its test. Offsets are
-/// from the block's address, as the body loads them.
 pub(crate) fn drop_shape_items(
     slots: &[(u32, u32)],
     tagged: Option<&(u32, Vec<(u32, Vec<(u32, u32)>)>)>,
@@ -73,11 +62,6 @@ pub(crate) fn drop_shape_items(
     items
 }
 
-/// What a release helper built from its own fields hands on at its last
-/// reference (the anchor file's `droplayouts` line). A `DropShape`'s is
-/// recorded where its slots are computed (rc_shape.rs `shape_helper`); a
-/// helper with another body (`DropFn`, `DropHttpCall`, the deep walk) has
-/// none.
 pub(crate) fn drop_layout_of(h: &Helper) -> Option<Vec<crate::witness::rc::DropItem>> {
     use crate::witness::rc::DropItem;
     Some(match h {
@@ -97,8 +81,6 @@ pub(crate) fn drop_layout_of(h: &Helper) -> Option<Vec<crate::witness::rc::DropI
     })
 }
 
-/// The rc-glue helper bodies; a `DropShape` body was built at registration
-/// (`work.drop_bodies`) — a missing one is a loud stub.
 pub(crate) fn helper_body(h: &Helper, work: &FnWork) -> Option<Function> {
     Some(match h {
         Helper::DropList { elem_dec } => emit_drop_list(*elem_dec),

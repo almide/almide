@@ -1,12 +1,3 @@
-//! `almide build` holds the shared build dir's lock from its cache check
-//! through the copy to `-o` (#4269): writing the source, cargo and the copy
-//! are one critical section, so a concurrent build, run or cache sweep of
-//! the same dir waits for it instead of changing the binary under the copy.
-//!
-//! The negative control: a process holding the dir's lock. Before, a cache
-//! hit took no lock at all and copied out while the holder could still be
-//! rebuilding or evicting that binary. Now the build waits until the lock
-//! is released, then installs the right program.
 #![cfg(unix)]
 
 use fs2::FileExt;
@@ -18,14 +9,12 @@ fn scratch() -> PathBuf {
     let root = std::env::temp_dir().join(format!("almide-issue4269-lock-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).expect("mkdir");
-    // The run dir override must be closed to other writers (#4842).
     std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700).create(root.join("run")).expect("mkdir run");
     std::fs::write(root.join("app.almd"), "fn main() -> Unit = println(\"built by the lock holder's peer\")\n").expect("write");
     root
 }
 
 fn build(root: &Path, out: &str) -> Command {
-    // `ALMIDE_BIN` runs the same check against another compiler binary.
     let bin = std::env::var("ALMIDE_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_almide").to_string());
     let mut cmd = Command::new(bin);
     cmd.current_dir(root)
@@ -45,7 +34,6 @@ fn runs_right(bin: &Path) {
 #[test]
 fn a_build_waits_for_the_dir_lock_then_installs_its_own_program() {
     let root = scratch();
-    // Warm the cache: the second build would be a lock-free hit before.
     let first = build(&root, "first").output().expect("spawn almide");
     assert!(first.status.success(), "{}", String::from_utf8_lossy(&first.stderr));
     runs_right(&root.join("first"));

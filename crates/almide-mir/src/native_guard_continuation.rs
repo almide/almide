@@ -1,7 +1,3 @@
-//! Keep function exits out of a value bind introduced by move-mode lowering.
-//! A guard inside `let r = <old body>; ok((r, buffer))` still exits the function.
-//! Distribute that continuation through the checked control tree, leaving the
-//! guard's exit value alone. No return instruction or new proof rule is needed.
 use almide_ir::*;
 use almide_lang::types::Ty;
 
@@ -15,7 +11,6 @@ fn has_guard(e: &IrExpr) -> bool {
     struct Scan(bool);
     impl IrVisitor for Scan {
         fn visit_expr(&mut self, e: &IrExpr) {
-            // These scopes need their own continuation/loop-exit treatment.
             if matches!(e.kind, IrExprKind::Lambda { .. } | IrExprKind::While { .. } | IrExprKind::ForIn { .. }) { return; }
             almide_ir::walk_expr(self, e);
         }
@@ -92,8 +87,6 @@ fn continue_value(value: &IrExpr, stmt: &IrStmt, rest: &IrExpr, ret: &Ty) -> Opt
 
 fn tail(e: &mut IrExpr, ret: &Ty) {
     if e.ty != *ret { return; }
-    // Only the function-tail chain: moving a function exit into a loop-body
-    // value expression would require a separate loop-exit transformation.
     match &mut e.kind {
         IrExprKind::Block { stmts, expr } => {
             for (i, s) in stmts.iter().enumerate() {

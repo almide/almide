@@ -1,14 +1,3 @@
-//! Test files for the `testing.assert_aborts` inspection (`xtarget-fuzz
-//! inspect testing.assert_aborts`, judged by `inspect/aborts.rs`).
-//!
-//! `assert_aborts` is callable only directly in a test block (E099), so every
-//! probe is a TEST FILE that `almide test` runs, marked `// @xf-test` on its
-//! first line. Each call's closure must capture nothing (E098), so a
-//! generated closure body starts from an empty scope: its terms are literals
-//! and catalogue calls, bound by `let`s inside the closure, and it ends in
-//! one of the defined aborts (ADR-0029 D4) — or, on the failing paths, in no
-//! abort or under an expected text the abort does not carry.
-
 use super::catalogue::Signature;
 use super::term::{gen_expr, Builder, START_FUEL};
 use super::types::GenType;
@@ -164,7 +153,6 @@ pub fn synthesize_site(
             b.stmts
                 .push(fill.panic_valued("\"xf-abort \" + msg", "msg"));
         }
-        // An element read is valued by the list's element type.
         Ending::IndexOob => {
             let elem = if fill == Fill::String {
                 GenType::String
@@ -408,8 +396,6 @@ mod tests {
                 t.contains("test \"generated\" {\n  testing.assert_aborts(\""),
                 "{t}"
             );
-            // Nothing in a closure names a test local: the test body holds
-            // only the calls themselves.
             assert!(!t.contains("\n  let "), "a binding outside a closure:\n{t}");
         }
         for e in [
@@ -445,8 +431,6 @@ mod tests {
         }
     }
 
-    /// The closure's tail (its value, T) for each fill: a String fill ends in
-    /// a String-valued expression, an Int fill in an Int-valued one.
     #[test]
     fn a_fill_sets_the_closures_value_type() {
         let cat = cat();
@@ -488,7 +472,6 @@ mod tests {
                 .any(|l| l.starts_with("let xs: List[String] = ")),
             "{oob:?}"
         );
-        // The campaign draws all three.
         let many: Vec<String> = (0..300)
             .map(|i| synthesize_test(&mut SplitMix64::for_program(11, i), &cat))
             .collect();

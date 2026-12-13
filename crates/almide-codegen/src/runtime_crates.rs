@@ -1,5 +1,3 @@
-//! The crates.io crates the inlined runtime modules are written against (#3346).
-
 /// Every runtime module whose source uses a crates.io crate, with those crates
 /// as (name, Cargo spec): the `// @crate` lines of `stdlib/<module>.almd`
 /// (#5148), THE one declaration both facts derive from (#3346):

@@ -1,16 +1,3 @@
-
-/// Recurse the heap-branch desugar INTO an `if`/`match` arm and a block TAIL. After a let-bound
-/// duplication the body becomes `Block{prefix; if c then {<nested branch>} else {…}}`, whose arm
-/// blocks may still hide a call-arg `if` (`(value.string(if…), end)`) or another let-bound branch (the
-/// block_scalar two-`if` shape). Normalizing those HERE — inside the SHARED `desugar_heap_branches`
-/// both `lower_body_into` and the `count_ir_calls` caps gate call — keeps the duplicated calls 1:1
-/// (mir == ir); doing it lowering-side only (in `lower_heap_result_arm`) would double-count.
-/// Outer name router — each arm's body moved to a named helper (codopsy cc), same
-/// "outer router unchanged, arm body to helper" split used throughout this crate.
-/// Arm SELECTION (pattern + guard, in the same order) is untouched; each helper
-/// re-matches `&body.kind` itself and falls back to `None` (never panics) if that
-/// invariant is ever violated by a future edit — a defensive, not a load-bearing,
-/// fallback.
 fn desugar_nested_branch_arms(
     body: &IrExpr,
     next_var: &mut u32,
@@ -22,25 +9,6 @@ fn desugar_nested_branch_arms(
         IrExprKind::Block { .. } => {
             desugar_nested_branch_block_arm(body, next_var, layouts)
         }
-        // A `list.map`/`flat_map`/… CALL carrying an INLINE-LAMBDA arg whose body hides a LET-BOUND
-        // heap `if`/`match` (the bindgen `gen_pack_variant` outer flat_map's `let cond = if idx==0
-        // then "if" else "elseif"`). Apply ONLY the let-bound-branch tail-duplication INSIDE the
-        // lambda body (`desugar_lambda_let_branches`) — NOT the full `desugar_heap_branches_inner`
-        // fixpoint, whose other passes (match-subject-hoist, call-arg `if`/unwrap lifts) are tuned for
-        // the FUNCTION-body lowering path and would mangle an already-lowerable defunc-lambda shape (a
-        // `match {…} + [""]` body regressed when run through the full fixpoint). This stays a STRICT
-        // no-op for a lambda WITHOUT a let-bound heap-branch (julia `gen_variant_types` is untouched).
-        // Applied BEFORE both the defunc lowering and the `count_ir_calls` gate (desugar-before-both:
-        // both see the IDENTICAL duplicated lambda body, mir==ir 1:1 by construction). Params/lambda_id
-        // are preserved so the defunc inliner binds the same params.
-        // SKIP a `list.fold` lambda: the tuple-accumulator fold (`try_lower_defunc_tuple_acc_fold`)
-        // lowers its OWN multi-statement body — a `let store = if/match` INTERIOR stmt is materialized
-        // by `lower_bind` (the heap-result-`if` merged-owned-value path) reading the slots directly.
-        // Tail-DUPLICATING that `let store = if` here would turn the body `{ let store=if; (acc+[store],
-        // n+1) }` into `if c then {(acc+[A],n+1)} else {…}` — an if-of-TUPLES the tuple-fold gate (which
-        // requires a `(c0, c1)` tuple tail) cannot match → it declines to the self-host `fold_hacc`.
-        // (map/flat_map's str-acc DOES handle the if-of-tuples-equivalent via its unit-append `if`, so
-        // those keep the desugar.)
         IrExprKind::Call { target, .. }
             if !matches!(target,
                 CallTarget::Module { module, func, .. }
@@ -48,11 +16,6 @@ fn desugar_nested_branch_arms(
         {
             desugar_nested_branch_call_arm(body)
         }
-        // A `(<flat_map call>) + [tail]` ConcatList/ConcatStr — the bindgen `gen_pack_variant` /
-        // `gen_variant_struct` outer shape `(cases |> list.flat_map(…)) + ["${indent}}"]`. The HOF
-        // call whose lambda hides a let-bound heap-branch sits in a BinOp OPERAND, unreachable by the
-        // `Call`/`Block`/arm cases above. Recurse into BOTH operands so the flat_map's lambda-let-if is
-        // tail-duplicated (otherwise the outer flat_map declines → the concat walls `heap-result BinOp`).
         IrExprKind::BinOp { .. } => desugar_nested_branch_binop_arm(body, next_var, layouts),
         _ => None,
     }
@@ -87,9 +50,6 @@ fn desugar_nested_branch_match_arm(
     layouts: &crate::lower::VariantLayouts,
 ) -> Option<IrExpr> {
     let IrExprKind::Match { subject, arms } = &body.kind else { return None };
-    // Propagation may wrap a value-producing match in an outer Result match.
-    // Its subject still owns conditional arms, including operand unwraps;
-    // normalize those in place, without hoisting an untaken arm's effects.
     let new_subject = if expr_has_unwrap(subject)
         && matches!(subject.kind, IrExprKind::If { .. } | IrExprKind::Match { .. } | IrExprKind::Block { .. }) {
         desugar_heap_branches_inner(subject, next_var, layouts)
@@ -187,22 +147,7 @@ fn desugar_nested_branch_binop_arm(
     })
 }
 
-/// FOCUSED let-bound-heap-branch desugar for a DEFUNC-LAMBDA BODY (`(entry) => { … let cond = if …;
-/// … }`). Applies ONLY the let-bound-branch tail-duplication (`desugar_let_bound_heap_branch`),
-/// recursing through the body's nested structure (Block stmts + tail, if/match arms, and INNER HOF
-/// lambdas) — NOT the full `desugar_heap_branches_inner` fixpoint, whose match-subject-hoist /
-/// call-arg lift passes are tuned for the function-body lowering and REGRESS an already-lowerable
-/// defunc-lambda shape (a `match {…} + [""]` body). A STRICT no-op when the lambda body has no
-/// let-bound heap-branch. Returns `Some(rewritten)` when a duplication fired, `None` otherwise.
-///
-/// SOUNDNESS: identical to `desugar_let_bound_heap_branch` — a PURE IR→IR tail-duplication (each arm
-/// binds its value + runs the continuation, per-arm `i…d` balance, only one arm runs = v0-identical,
-/// NO cert/Coq change). Applied desugar-before-both (the shared desugar runs over the lambda body for
-/// BOTH the defunc lowering and the caps `count_ir_calls` gate), so mir==ir 1:1 holds by construction.
 fn desugar_lambda_let_branches(body: &IrExpr) -> Option<IrExpr> {
-    // Fixpoint: apply the let-bound-branch duplication at THIS position until it stops firing (the
-    // continuation may expose a second let-bound branch — the bounded gate caps the depth), then
-    // recurse structurally so a duplication INSIDE an arm / inner lambda is reached too.
     let mut cur: Option<IrExpr> = None;
     loop {
         let src = cur.as_ref().unwrap_or(body);
@@ -210,10 +155,6 @@ fn desugar_lambda_let_branches(body: &IrExpr) -> Option<IrExpr> {
             cur = Some(r);
             continue;
         }
-        // Inline a SINGLE-USE let-bound match subject INSIDE the lambda body too (`(case) => { let p =
-        // json.get(case,"payload"); match p { … } }`) — turning the let-bound-Var variant-match subject
-        // into the inline-subject form the str-acc handler C1-lowers (vs the funcref-dropping C2-lift).
-        // Value-preserving (single use ⇒ one eval); STRICT-gated so it is a no-op otherwise.
         if let Some(r) = desugar_inline_single_use_match_subject(src) {
             cur = Some(r);
             continue;
@@ -222,17 +163,10 @@ fn desugar_lambda_let_branches(body: &IrExpr) -> Option<IrExpr> {
     }
     let src_owned = cur;
     let src = src_owned.as_ref().unwrap_or(body);
-    // Recurse structurally (let-branch desugar only) into the parts that may host a defunc lambda or a
-    // nested let-bound branch. A change anywhere — here or the top-level duplication above — yields Some.
     let recursed = match &src.kind {
         IrExprKind::Block { expr: Some(_), .. } => recurse_lambda_branches_block(src),
         IrExprKind::If { .. } => recurse_lambda_branches_if(src),
         IrExprKind::Match { .. } => recurse_lambda_branches_match(src),
-        // An inner HOF call (`get_arr(pl,"fields") |> list.flat_map((pe) => { … })`): recurse into its
-        // lambda args so a let-bound branch in a NESTED loop body is reached too. SKIP a `list.fold`
-        // lambda — the tuple-accumulator fold lowers its OWN multi-statement body (a `let store =
-        // if/match` interior stmt materialized by `lower_bind`); tail-duplicating it here would turn the
-        // `(acc+[store], n+step)` tuple body into an if-of-tuples the tuple-fold gate cannot match.
         IrExprKind::Call { target, .. }
             if !matches!(target,
                 CallTarget::Module { module, func, .. }
@@ -242,7 +176,6 @@ fn desugar_lambda_let_branches(body: &IrExpr) -> Option<IrExpr> {
         }
         _ => None,
     };
-    // Some if EITHER the top-level duplication fired OR a structural recursion changed something.
     match (src_owned, recursed) {
         (_, Some(r)) => Some(r),
         (Some(s), None) => Some(s),
@@ -250,8 +183,6 @@ fn desugar_lambda_let_branches(body: &IrExpr) -> Option<IrExpr> {
     }
 }
 
-/// The BLOCK arm of [`desugar_lambda_let_branches`]'s structural recursion — recurse into each
-/// let-bound value and the block tail. Verbatim.
 fn recurse_lambda_branches_block(src: &IrExpr) -> Option<IrExpr> {
     let IrExprKind::Block { stmts, expr: Some(tail) } = &src.kind else {
         unreachable!("caller matched a tailed block")
@@ -299,8 +230,6 @@ fn recurse_lambda_branches_block(src: &IrExpr) -> Option<IrExpr> {
     }
 }
 
-/// The IF arm of [`desugar_lambda_let_branches`]'s structural recursion — recurse into both
-/// arms (never the cond — no lambda hosts there). Verbatim.
 fn recurse_lambda_branches_if(src: &IrExpr) -> Option<IrExpr> {
     let IrExprKind::If { cond, then, else_ } = &src.kind else {
         unreachable!("caller matched an if")
@@ -323,8 +252,6 @@ fn recurse_lambda_branches_if(src: &IrExpr) -> Option<IrExpr> {
     }
 }
 
-/// The MATCH arm of [`desugar_lambda_let_branches`]'s structural recursion — recurse into each
-/// arm body. Verbatim.
 fn recurse_lambda_branches_match(src: &IrExpr) -> Option<IrExpr> {
     let IrExprKind::Match { subject, arms } = &src.kind else {
         unreachable!("caller matched a match")
@@ -356,8 +283,6 @@ fn recurse_lambda_branches_match(src: &IrExpr) -> Option<IrExpr> {
     }
 }
 
-/// The HOF-CALL arm of [`desugar_lambda_let_branches`]'s structural recursion — recurse into each
-/// lambda argument (the `list.fold` skip lives in the caller's guard). Verbatim.
 fn recurse_lambda_branches_hof_args(src: &IrExpr) -> Option<IrExpr> {
     let IrExprKind::Call { target, args, type_args } = &src.kind else {
         unreachable!("caller matched a call")
@@ -407,12 +332,6 @@ pub fn desugar_let_bound_heap_branch(body: &IrExpr) -> Option<IrExpr> {
     let IrExprKind::Block { stmts, expr: tail } = &body.kind else {
         return None;
     };
-    // Find the first heap let-bound `if`/`match` bind — OR a SCALAR-typed one whose
-    // arms carry an error operator (`let v = if c then boom(x)! else boom(y)!` — the
-    // effect-fn auto-`?` puts a `Try` INSIDE each arm; the scalar path silently
-    // stripped it and bound the raw Result handle, the via_if class the proven
-    // checker's leak line exposed). Tail-duplicating pushes the continuation into
-    // each arm, where the ordinary monadic `!` desugar handles the Try faithfully.
     fn arm_has_error_op(e: &IrExpr) -> bool {
         fn direct(e: &IrExpr) -> bool {
             match &e.kind {
@@ -427,39 +346,17 @@ pub fn desugar_let_bound_heap_branch(body: &IrExpr) -> Option<IrExpr> {
             _ => false,
         }
     }
-    // A first-Ok-chain bind (fan.any's J3 shape, `is_first_ok_chain`) is EXCLUDED:
-    // it is variant-typed, so the bind-position join lowers it linearly — see the
-    // predicate's comment in desugar_fan.rs. `find_map` keeps scanning, so a later
-    // ordinary branch bind in the same block still tail-duplicates as before.
     let (i, bind_var, bind_ty, branch) = stmts.iter().enumerate().find_map(|(i, s)| match &s.kind {
         IrStmtKind::Bind { var, ty, value, .. }
             if (is_heap_ty(ty) || arm_has_error_op(value))
                 && matches!(&value.kind, IrExprKind::If { .. } | IrExprKind::Match { .. })
                 && !is_first_ok_chain(value)
-                // Keep the continuation once for native heap-carrier rewraps.
-                // General scalar/conditional Result joins still need the
-                // per-arm drop discipline of continuation distribution.
                 && !(crate::lower::owned_tco_slots() && crate::native_propagation::joins_owned_carrier(value)) =>
         {
             Some((i, *var, ty.clone(), value))
         }
         _ => None,
     })?;
-    // BOUNDED-DUPLICATION gate: refuse when the continuation itself carries another unresolved
-    // heap let-bound `if`/`match`.
-    // BOUNDED-DUPLICATION: the continuation is copied into BOTH arms, so each remaining heap let-bound
-    // `if`/`match` in `rest` doubles the leaf-arm count as the fixpoint resolves them one at a time. A
-    // FEW are fine (block_scalar = 2: `let joined = if…; let tmp = if…(value.string arg, ANF-lifted)`), so
-    // allow up to 3 (≤ 2^4 = 16 leaves) and refuse beyond that to keep the duplication bounded. The
-    // wasm-bindgen `generate_esm` shape stacks 4 top-level optional-list `if`s (matrix/bytes/import_shim/
-    // shim_noop, each `if cond then [LITERALS] else []`); the FIRST sees rest = 3, so the old `> 2` gate
-    // bailed → the merged let-bound `if` walled. Raising to `> 3` lets the proven per-arm-balanced
-    // tail-duplication resolve all 4 (each leaf independently binds + drops its own list — corpus-wall
-    // re-verifies every arm). The leaves are mostly literal-list concats (cheap), so 16× is tolerable for
-    // a build-time codegen tool; deeper stacks still WALL rather than blow up.
-    // Chain binds are excluded here too — they never duplicate (declined above),
-    // so counting them would inflate toward the `> 3` refusal and spuriously wall
-    // a block mixing ordinary branch binds with fan.any chains.
     let rest_branch_binds = stmts[i + 1..]
         .iter()
         .filter(|s| {
@@ -478,12 +375,6 @@ pub fn desugar_let_bound_heap_branch(body: &IrExpr) -> Option<IrExpr> {
     let result_ty = &body.ty;
     let rest_stmts: Vec<IrStmt> = stmts[i + 1..].to_vec();
     let rest_tail: Option<Box<IrExpr>> = tail.clone();
-    // Push the continuation `{ rest }` behind the per-arm bind of `bind_var`. A literal-pattern
-    // `match` (or `if`) reduces to a nested `if` chain via `desugar_match_to_if` and uses
-    // `wrap_branch_arms`; a CUSTOM-VARIANT / non-literal `match` (`match s.shape { Circle(_) =>
-    // "circle", … }`) — which `desugar_match_to_if` declines — keeps its `Match` and pushes the
-    // continuation into each arm via `wrap_match_arms` (the proven tail custom-variant match then
-    // runs each arm). Both are call-count-invariant, so `mir == ir` holds.
     let rewritten_branch = match &branch.kind {
         IrExprKind::If { .. } => LowerCtx::wrap_branch_arms(
             branch, bind_var, &bind_ty, &rest_stmts, &rest_tail, result_ty,
@@ -502,7 +393,6 @@ pub fn desugar_let_bound_heap_branch(body: &IrExpr) -> Option<IrExpr> {
         }
         _ => return None,
     };
-    // The prefix statements `stmts[0..i]` stay; the rewritten branch is the new block TAIL.
     let prefix: Vec<IrStmt> = stmts[..i].to_vec();
     Some(IrExpr {
         kind: IrExprKind::Block { stmts: prefix, expr: Some(Box::new(rewritten_branch)) },
@@ -588,19 +478,12 @@ pub fn desugar_unit_if_heap_reassign(body: &IrExpr, next_var: &mut u32) -> Optio
         }
         S(out).visit_expr(e);
     }
-    // Split an arm: `Some(Some((prefix_stmts, assigned_value)))` when its LAST stmt is the
-    // arm's single deep assign to `r`; `Some(None)` when the arm never assigns `r` (kept
-    // whole); `None` declines the whole rewrite.
     fn is_unit_tail(t: &Option<Box<IrExpr>>) -> bool {
         match t.as_deref() {
             None => true,
             Some(e) => matches!(&e.kind, IrExprKind::Unit),
         }
     }
-    // The "last stmt must be the ONLY assign to r in the arm (deep)" check, named
-    // (codopsy cc) — a sibling nested fn to `arm_split`, in the same block, so it
-    // shares that block's other nested-fn items (`assigns_to`) exactly as the inline
-    // loop did.
     fn any_pre_stmt_assigns(pre: &[IrStmt], r: VarId) -> bool {
         pre.iter().any(|s| {
             let probe = IrExpr {
@@ -635,11 +518,6 @@ pub fn desugar_unit_if_heap_reassign(body: &IrExpr, next_var: &mut u32) -> Optio
         }
         Some(Some((pre.to_vec(), value.clone())))
     }
-    // The per-candidate-`if` guard cascade, named (codopsy cc) — a sibling nested fn,
-    // in the same block as `arm_split`/`assigns_to`/`heap_assigned_vars` so it shares
-    // them. Returns the single heap var the arms conditionally reassign + its type,
-    // or `None` if `stmts[i]` doesn't qualify (any guard below declines) — the SAME
-    // sequence of checks, in the SAME order, as the original inline `continue` chain.
     fn qualifying_reassign_target(
         stmts: &[IrStmt],
         tail: &Option<Box<IrExpr>>,
@@ -655,7 +533,6 @@ pub fn desugar_unit_if_heap_reassign(body: &IrExpr, next_var: &mut u32) -> Optio
             return None;
         }
         let r = *assigned.iter().next().expect("assigned.len() == 1, checked immediately above");
-        // `r` must be bound earlier in THIS block.
         let rty = stmts[..i].iter().find_map(|b| match &b.kind {
             IrStmtKind::Bind { var, ty, .. } if *var == r => Some(ty.clone()),
             _ => Option::None,
@@ -666,11 +543,9 @@ pub fn desugar_unit_if_heap_reassign(body: &IrExpr, next_var: &mut u32) -> Optio
         if captured_by_closure(stmts, tail, r) {
             return None;
         }
-        // The condition is evaluated before the arms — it must not assign r.
         if assigns_to(cond, r) {
             return None;
         }
-        // No LATER assign to r after this if.
         let later = IrExpr {
             kind: IrExprKind::Block { stmts: stmts[i + 1..].to_vec(), expr: tail.clone() },
             ty: Ty::Unit,
@@ -713,7 +588,6 @@ pub fn desugar_unit_if_heap_reassign(body: &IrExpr, next_var: &mut u32) -> Optio
                     def_id: Option::None,
                 },
                 Option::None => {
-                    // Keep the arm's own statements (its effects run), yield the old r.
                     let kept = match &orig.kind {
                         IrExprKind::Block { stmts, .. } => stmts.clone(),
                         IrExprKind::Unit => vec![],

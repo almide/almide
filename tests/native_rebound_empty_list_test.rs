@@ -1,25 +1,3 @@
-//! #4764: a list built by `list.flat_map` and carried in `ok(..)` / `some(..)`
-//! came back out empty on the native render.
-//!
-//! The v1 lowering builds a flat_map's result as a loop accumulator: a block
-//! allocated empty (`DynList { len: 0 }`), then rebound each round
-//! (`SetLocal acc <- concat(acc, part)`). The native render's set of empty
-//! list blocks named every block allocated empty, rebound or not, and the
-//! payload of the carrier read it from there: `ok(acc)` rendered as
-//! `Ok(Vec::new())`. So `list.flat_map(result.unwrap_or_else(ok(<flat_map>),
-//! ..), ..)` printed `[]` where wasm and v0.69.1 printed the elements. A block
-//! allocated empty is that empty list where it is read only while nothing
-//! rebinds it (`AddrState::still_empty_list`), the rule `known_none` keeps
-//! for a mutable None.
-//!
-//! What this test holds:
-//! - the issue's program prints the elements on native and on wasm;
-//! - every carrier (Result and Option; `unwrap_or_else`, `??`, `match`) and
-//!   every outer combinator over a flat_map-built payload prints them too,
-//!   beside the issue's controls (a `map`-built list, a literal, no carrier);
-//! - both programs stay on the certified v1 render, so the native leg runs
-//!   the render that carried the bug, never the v0 fallback.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -33,7 +11,6 @@ fn scratch(tag: &str) -> PathBuf {
     dir
 }
 
-/// (stdout, stderr) of `almide run <src>` on `target`.
 fn run(src: &Path, target: Option<&str>) -> (String, String) {
     let mut cmd = Command::new(almide());
     cmd.arg("run").arg(src).env("ALMIDE_VERIFIED_DEBUG", "1");
@@ -44,7 +21,6 @@ fn run(src: &Path, target: Option<&str>) -> (String, String) {
     (String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
 }
 
-/// The program of #4764, verbatim.
 const ISSUE: &str = r#"fn main() -> Unit = {
   let s1: Result[List[String], String] = ok(list.flat_map([1, 2, 3], (x) => ["a"]))
   let r4: List[Int] = list.flat_map(result.unwrap_or_else(s1, (y) => [y]), (t) => [7])
@@ -52,8 +28,6 @@ const ISSUE: &str = r#"fn main() -> Unit = {
 }
 "#;
 
-/// The flat_map-built payload through each carrier and outer combinator, and
-/// the issue's controls.
 const MATRIX: &str = r#"fn res_uoe() -> List[Int] = {
   let s1: Result[List[String], String] = ok(list.flat_map([1, 2, 3], (x) => ["a"]))
   list.flat_map(result.unwrap_or_else(s1, (y) => [y]), (t) => [7])

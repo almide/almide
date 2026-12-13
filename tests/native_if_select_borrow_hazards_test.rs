@@ -1,19 +1,5 @@
-//! The shapes where a read-only selection's borrow (#3532) meets something
-//! else that touches the chosen value: each program builds and answers alike
-//! on the v1 native render, the walker (`--no-verified`) and wasm.
-//!
-//! - A String join read by `s = s + w`, where `w` may be `s` itself: the v1
-//!   self-append window renders that rebind as `s.push_str(w)`, which writes
-//!   `s` while a borrow of it is live (E0502), so such a join keeps its copy.
-//! - A selection over a binder another selection bound by reference: the
-//!   walker spells that binder's arm as the reference it already is, never
-//!   `&y`, so both arms have one type whichever order the passes ran in.
-//! - Selections of a record (read by a consumed field), an Option, a Map and
-//!   a tuple — heap shapes other than List and String.
-
 use std::process::Command;
 
-/// `s = s + w` over a join that may choose `s`.
 const SELF_APPEND: &str = r#"effect fn main() -> Unit = {
   var s = int.to_string(12)
   let t = int.to_string(345)
@@ -27,7 +13,6 @@ const SELF_APPEND: &str = r#"effect fn main() -> Unit = {
 }
 "#;
 
-/// `y` is bound by reference; `z` and a call argument select over it.
 const SELECT_OF_SELECTED: &str = r#"fn walk(n: Int) -> Int = {
   let x = list.range(0, 3)
   let x2 = list.range(0, 2)
@@ -48,7 +33,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// Record, Option, Map and tuple selections (the record's field is moved out).
 const OTHER_HEAP_SHAPES: &str = r#"type P = { name: String, n: Int }
 
 fn rec_pick(k: Int) -> String = {
@@ -112,7 +96,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// An all-scalar record selection, which the v1 render holds as a list block.
 const SCALAR_RECORD: &str = r#"type Q = { a: Int, b: Int }
 
 effect fn main() -> Unit = {
@@ -136,10 +119,6 @@ fn write(program: &str) -> (tempfile::TempDir, std::path::PathBuf) {
     (dir, source)
 }
 
-/// `almide run` on the v1 native route, the walker leg and wasm: every leg
-/// builds and prints `expected`. `on_v1` says whether the native route must
-/// stay on the v1 render (a program outside its subset falls back).
-/// A leg's name, its extra CLI flags and its environment.
 type Leg<'a> = (&'a str, &'a [&'a str], &'a [(&'a str, &'a str)]);
 
 fn every_leg(program: &str, expected: &str, on_v1: bool) {
@@ -165,7 +144,6 @@ fn every_leg(program: &str, expected: &str, on_v1: bool) {
     }
 }
 
-/// The walker's render of `program` (`--target rust`).
 fn walker_render(program: &str) -> String {
     let (_dir, source) = write(program);
     let out = Command::new(env!("CARGO_BIN_EXE_almide"))
@@ -184,9 +162,6 @@ fn a_string_join_read_by_a_self_append_of_its_source_builds() {
 #[test]
 fn a_selection_over_a_binder_bound_by_reference_builds() {
     every_leg(SELECT_OF_SELECTED, "25\n7\n", true);
-    // A binder another selection names in an arm is decided before either is
-    // rewritten: it stays a value (its arm reads it bare), so no arm is ever
-    // `&y` over a `y` that is itself a reference.
     let rust = walker_render(SELECT_OF_SELECTED);
     assert!(
         !(rust.contains("let y: _ = ") && rust.contains("&y }")),

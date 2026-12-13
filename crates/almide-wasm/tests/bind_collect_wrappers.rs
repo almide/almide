@@ -1,9 +1,3 @@
-//! The local-bind collector must walk EVERY expression wrapper: a `match`
-//! with a pattern bind beneath `r?` (ToOption) or `o?.field`
-//! (OptionalChain) surfaced as `bind:unmapped` on the structural leg — and,
-//! the incumbent walling the same draws for its own reasons, on BOTH legs
-//! (composition fuzz family, seed 7 draws 11 / 21 / 30 / 57 / 88 / 98 / 103).
-
 mod harness;
 use harness::run_wasm;
 

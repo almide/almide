@@ -1,6 +1,3 @@
-//! List-op lowering (module surface + inlined HOF machinery) — split
-//! from calls.rs for the complexity budget.
-
 use almide_ir::{IrExpr, IrExprKind};
 use wasm_encoder::{BlockType, ValType};
 
@@ -8,7 +5,6 @@ use crate::emitter::Emitter;
 use crate::*;
 
 impl Emitter<'_> {
-    /// `list.*` special forms over the runtime helpers.
     pub(crate) fn lower_list_call(
         &mut self,
         func: &str,
@@ -23,9 +19,6 @@ impl Emitter<'_> {
             return Ok(out);
         }
         match (func, args) {
-            // Shape-grouped dispatch: or-patterns keep this match at
-            // pattern-count complexity; the name split happens in the
-            // per-shape sub-dispatchers below.
             ("len" | "length" | "first" | "last" | "__sum_int" | "dedup" | "__product_int"
             | "flatten" | "unique" | "enumerate", [xs]) => {
                 self.lower_list_unary_named(func, xs)
@@ -40,20 +33,6 @@ impl Emitter<'_> {
             | "fold", [a, b, c]) => {
                 self.lower_list_triple_named(func, a, b, c)
             }
-            // first = get(xs, 0) — the same Option-returning helper.
-            // sort_by: the key fn runs ONCE PER ELEMENT (native
-            // sort_by_cached_key, #560 — per-comparison was an observable
-            // divergence for side-effectful keys), then the same stable
-            // merge sort as list.sort moves keys and values in lockstep.
-            // contains = index_of with a Bool verdict.
-            // length is len with the long spelling
-            // List-returning map: each callback list concatenates onto
-            // the accumulator (native flat_map order).
-            // Option-returning map: none (null handle) skips, some's
-            // payload collects in order — fan.map's collect idiom minus
-            // the short-circuit.
-            // Not a native arm: the linked/whitelisted self-host path
-            // (list.range and kin) before the honest wall.
             _ => self.lower_linked_call("list", func, args, false),
         }
     }
@@ -83,8 +62,6 @@ impl Emitter<'_> {
             _ => F_LIST_GET_4,
         };
         self.f.instructions().call(helper);
-        // `$list_get` allocates the Option block: owned; its handle
-        // payload takes +1 (leak-not-dangle until stage 2c).
         self.share_option_payload_top(self.types.el(h));
         Ok(Some(Lowered::owned(SliceTy::Option(h))))
     }
@@ -138,7 +115,6 @@ impl Emitter<'_> {
             .local_set(ch)
             .i32_const(0)
             .local_set(ih);
-        // result list of pair addresses
         self.f
             .instructions()
             .local_get(ch)
@@ -148,7 +124,6 @@ impl Emitter<'_> {
             .local_set(rh);
         self.f.instructions().block(BlockType::Empty).loop_(BlockType::Empty);
         self.f.instructions().local_get(ih).local_get(ch).i32_ge_u().br_if(1);
-        // pair block
         self.f.instructions().i32_const(psize as i32).call(F_ALLOC).local_set(ph);
         self.f
             .instructions()
@@ -165,11 +140,8 @@ impl Emitter<'_> {
             .i32_mul()
             .i32_add();
         self.load_ty_slot(elem, 0);
-        // A handle stored into the pair block takes +1: the pair has no
-        // typed drop yet (stage 2c), so this is leak-not-dangle.
         self.arm_share_handle_top(elem);
         self.store_ty_slot(elem, eoff);
-        // store pair addr into result
         self.f
             .instructions()
             .local_get(rh)
@@ -209,11 +181,9 @@ impl Emitter<'_> {
         self.f.instructions().local_set(bh);
         self.lower_arg(a, Some(INT), ArgMode::Borrow)?;
         let ah = self.hold_i64()?;
-        // #4147: both bounds clamp into [0, count] — a negative bound is 0.
         self.f.instructions().local_set(ah).local_get(ah).i64_const(0).local_get(ah).i64_const(0).i64_gt_s().select().local_set(ah);
         self.lower_arg(b, Some(INT), ArgMode::Borrow)?;
         let eh = self.hold_i64()?;
-        // e = min(b, count); s = a; s >= e → []
         let mut ins = self.f.instructions();
         ins.local_set(eh);
         ins.local_get(eh).i64_const(0).local_get(eh).i64_const(0).i64_gt_s().select().local_tee(eh);
@@ -228,19 +198,14 @@ impl Emitter<'_> {
             .i64_extend_i32_u()
             .i64_const(stride)
             .i64_div_s();
-        // keep b only when 0 <= b < count — `end as usize` is
-        // UNSIGNED, so a negative end is huge and saturates to
-        // count (C-054; slice 0..-1 is the WHOLE list)
         ins.i64_lt_s();
         ins.local_get(eh).i64_const(0).i64_ge_s().i32_and();
         ins.select().local_set(eh);
-        // empty when a < 0 (usize-wrap semantics) or a >= e
         ins.local_get(ah).i64_const(0).i64_lt_s();
         ins.local_get(ah).local_get(eh).i64_ge_s();
         ins.i32_or().if_(BlockType::Result(ValType::I32));
         ins.i32_const(0).call(F_ALLOC);
         ins.else_();
-        // alloc (e-a)*stride; copy from base + a*stride
         ins.local_get(eh)
             .local_get(ah)
             .i64_sub()
@@ -288,7 +253,6 @@ impl Emitter<'_> {
         self.lower(body, Some(BOOL))?;
         self.witness_find_hit(params[0], elem);
         self.f.instructions().if_(BlockType::Empty);
-        // some(x): the first match wins, then break the scan
         self.f
             .instructions()
             .i32_const(elem.slot_size() as i32)
@@ -319,12 +283,8 @@ impl Emitter<'_> {
         self.f.instructions().i32_const(0).local_set(rh);
         self.f.instructions().block(BlockType::Empty).loop_(BlockType::Empty);
         self.hof_elem_into(elem, bh, ch, ih, params[0]);
-        // The callback is a predicate activation like `list.any`'s; the hit
-        // stores a scalar index into the arm's own fresh cell, sharing
-        // nothing of the element.
         self.lower_inlined_predicate(cb, body)?;
         self.f.instructions().if_(BlockType::Empty);
-        // some(i): the first match's INDEX, then break the scan.
         self.f
             .instructions()
             .i32_const(8)
@@ -347,9 +307,6 @@ impl Emitter<'_> {
     fn lower_list_contains(&mut self, xs: &IrExpr, x: &IrExpr) -> ArmResult {
         let got = self.lower_list_index_of(xs, x)?;
         let _ = got;
-        // The verdict is whether index_of answered `some`; that Option
-        // block is this arm's own and goes right after (#2977 — every
-        // hit kept it; `none` is NULL_ADDR, which the release no-ops).
         let h = self.hold_i32()?;
         self.f.instructions().local_tee(h).i32_const(0).i32_ne().local_get(h).call(F_DEC_FLAT);
         self.arm_temp_released();
@@ -385,7 +342,6 @@ impl Emitter<'_> {
         self.lower_list_fold(xs, init, cb)
     }
 
-    /// One-list-arg names (the unary shape).
     fn lower_list_unary_named(
         &mut self,
         func: &str,
@@ -405,7 +361,6 @@ impl Emitter<'_> {
         }
     }
 
-    /// List-plus-one-arg names (index, needle, separator, or callback).
     fn lower_list_pair_named(
         &mut self,
         func: &str,
@@ -416,8 +371,6 @@ impl Emitter<'_> {
             "get" => self.lower_list_get_arm(a, b),
             "__join_string" => self.lower_list_join_arm(a, b),
             "find" => self.lower_list_find(a, b),
-            // #1423 stage 4: the index sibling — the same first-match
-            // scan, the some payload is the INDEX (an Int slot).
             "find_index" => self.lower_list_find_index(a, b),
             "contains" => self.lower_list_contains(a, b),
             "index_of" => self.lower_list_index_of(a, b),
@@ -432,7 +385,6 @@ impl Emitter<'_> {
         }
     }
 
-    /// List-plus-two-args names.
     fn lower_list_triple_named(
         &mut self,
         func: &str,
@@ -451,10 +403,6 @@ impl Emitter<'_> {
         }
     }
 
-    /// A literal-lambda HOF callback: (param locals, body). Fn-typed
-    /// VALUES are a later mechanism — the direct-lambda form is the
-    /// dominant idiom (153:31 in the corpus) and inlines with zero
-    /// closure machinery: captures are just enclosing locals in scope.
     pub(crate) fn hof_lambda<'e>(
         &mut self,
         cb: &'e IrExpr,
@@ -476,7 +424,6 @@ impl Emitter<'_> {
         Ok((idxs, body))
     }
 
-    /// Shared loop header: xs → holds (base, count, idx); returns them.
     pub(crate) fn hof_loop_open(
         &mut self,
         xs: &IrExpr,
@@ -485,10 +432,8 @@ impl Emitter<'_> {
         self.hof_loop_header(got)
     }
 
-    /// [`Self::hof_loop_open`] over a block already on the stack.
     pub(crate) fn hof_loop_header(&mut self, got: SliceTy) -> Result<(SliceTy, u32, u32, u32), EmitError> {
         let elem = match got {
-            // Set is layout-identical; order-preserving HOFs apply as-is.
             SliceTy::List(h) | SliceTy::Set(h) => self.types.el(h),
             other => return unsup(&format!("list-hof-of:{other:?}")),
         };
@@ -507,7 +452,6 @@ impl Emitter<'_> {
         Ok((elem, bh, ch, ih))
     }
 
-    /// Loop-body prologue: guard + load current element into `param`.
     pub(crate) fn hof_elem_into(&mut self, elem: SliceTy, bh: u32, ch: u32, ih: u32, param: u32) {
         self.f.instructions().local_get(ih).local_get(ch).i32_ge_u().br_if(1);
         self.f
@@ -531,15 +475,6 @@ impl Emitter<'_> {
         xs: &IrExpr,
         cb: &IrExpr,
     ) -> ArmResult {
-        // A FN-VALUE callback (a HOF param forwarded to list.map, #653)
-        // has no body to inline — it call_indirects per element. A lambda
-        // whose body still PROPAGATES takes the same route (#1406): its
-        // `!`s belong to the closure's own Result channel (`fan.settle`'s
-        // canonical `(p) => f(p)!` arrives here as `ok(unwrap(f(p)))`, and
-        // a compound body keeps its markers outright), and inlining it
-        // routed them into the ENCLOSING frame — the err escaped `main`
-        // where native captured it into the element's Result (the #1806
-        // class, on the mapper heads).
         if !matches!(&cb.kind, IrExprKind::Lambda { .. }) || crate::fs_meta::body_propagates(cb) {
             return self.lower_list_map_fnvalue(xs, cb);
         }
@@ -548,7 +483,6 @@ impl Emitter<'_> {
             return unsup(&format!("list-map-ret:{}", ty_name(&body.ty)));
         };
         let (elem, bh, ch, ih) = self.hof_loop_open(xs)?;
-        // result = alloc(count * stride_u), same element count as source
         let rh = self.hold_i32()?;
         self.f
             .instructions()
@@ -560,7 +494,6 @@ impl Emitter<'_> {
         self.f.instructions().block(BlockType::Empty).loop_(BlockType::Empty);
         self.hof_elem_into(elem, bh, ch, ih, params[0]);
         self.witness_callback_open(cb, None);
-        // dest addr, then value, then store
         self.f
             .instructions()
             .local_get(rh)
@@ -569,9 +502,6 @@ impl Emitter<'_> {
             .i32_mul()
             .i32_add();
         self.lower(body, Some(u))?;
-        // A pass-through body (`(x) => x`, a field of x) hands back a
-        // VIEW of the source's element: the result spine is a holder and
-        // takes the share here (#2010 stage 2b).
         self.rc_share_guard(body, u);
         self.witness_store(body, u);
         self.store_ty_slot(u, 0);
@@ -593,9 +523,6 @@ impl Emitter<'_> {
         let (params, body) = self.hof_lambda(cb, 1)?;
         let (elem, bh, ch, ih) = self.hof_loop_open(xs)?;
         let stride = elem.slot_size() as i32;
-        // ONE upper-bound allocation, then a kept-counter and a final len
-        // rewrite — the push-per-kept form re-copied the block per element
-        // (quadratic bytes; the perf probe caught it at 3.8x).
         let rh = self.hold_i32()?;
         let hw = self.hold_i32()?;
         self.f
@@ -624,18 +551,10 @@ impl Emitter<'_> {
         self.f.instructions().local_get(hw).i32_const(1).i32_add().local_set(hw);
         self.f.instructions().end();
         self.hof_step(ih);
-        // len = cap = kept*stride
         {
             let mut i = self.f.instructions();
-            // LEN = kept; CAP stays what $alloc wrote — $free files a block
-            // by its CAP, and a cap shrunk to the kept count filed the
-            // result in a smaller class than the one the next filter
-            // draws from (64 B per call in the ownership matrix, #2005).
             i.local_get(rh).local_get(hw).i32_const(stride).i32_mul().i32_store(len_memarg());
         }
-        // The kept elements are COPIES of the source's handles: the
-        // result spine takes its own credits (#2010 stage 2b) — after
-        // LEN is final, the walk reads it.
         self.emit_inc_elems(rh, elem);
         self.f.instructions().local_get(rh);
         self.release_i32();
@@ -657,9 +576,6 @@ impl Emitter<'_> {
         let Some(b) = slice_ty_of(&init.ty, self.types) else {
             return unsup(&format!("list-fold-acc:{}", ty_name(&init.ty)));
         };
-        // The source is evaluated before the init, in argument order, as
-        // native does (#2045: `list.range(lo(), hi())` printed after the
-        // init's line here); a `list.range` head is counted, not built.
         let src = self.loop_src_open(xs, init)?;
         self.lower_arg(init, Some(b), ArgMode::Retain)?;
         self.f.instructions().local_set(acc_p);
@@ -668,8 +584,6 @@ impl Emitter<'_> {
         self.loop_src_load(src);
         self.f.instructions().local_set(x_p);
         self.witness_callback_open(cb, Some(acc_p));
-        // #4208: a body ending in `map.remove(acc, k)` holes the
-        // accumulator's block; the fold's result settles it below.
         let acc_var = match &cb.kind {
             IrExprKind::Lambda { params, .. } => params.first().map(|(v, _)| *v),
             _ => None,
@@ -678,10 +592,6 @@ impl Emitter<'_> {
             Some(acc) => self.with_tomb_tail(acc, body, |em| em.lower_fold_body(cb, body, b))?,
             None => self.lower_fold_body(cb, body, b)?,
         }
-        // The accumulator OWNS one credit on every step: a borrowed body
-        // result (a captured var, the accumulator itself) takes its share,
-        // and the previous accumulator is released before the rebind
-        // (fuzz 20260910: `fold(xs, y, (a, x) => y)` released y twice).
         self.rc_share_guard(body, b);
         if let Some(dec) = self.elem_is_handle(b).then(|| self.dec_fn_of(b)) {
             self.f.instructions().local_get(acc_p).call(dec);
@@ -701,8 +611,6 @@ impl Emitter<'_> {
 }
 
 impl Emitter<'_> {
-    /// The second half of the two-arg list-call router — split from
-    /// `lower_list_pair_named` for the complexity budget.
     fn lower_list_pair_named_b(
         &mut self,
         func: &str,

@@ -1,24 +1,3 @@
-//! #2167: a record or variant that DERIVES `Ord` orders on both targets, and
-//! the derive itself is still what decides.
-//!
-//! C-053 has claimed "every totally-ordered element type … and variants (tag
-//! order)" since 0.24.0 and nothing executed the claim. A `type T: Ord` record
-//! or variant sorted on native — lexicographically in FIELD DECLARATION order,
-//! or by CASE order then payload, native's derive — and BOTH wasm legs refused
-//! to build it: `list-sort-elem:Named(0)` on the structural leg,
-//! `list.sort_x` on the incumbent. Native answered; wasm would not build.
-//!
-//! The cause was #2154's, one function over: the `sort` arm and
-//! `lower_list_min_max` each kept a copy of the orderable-element list, drifted
-//! from what `emit_val_cmp` could order. Both copies are gone.
-//!
-//! The negative cells matter as much as the positive ones. Ordering a record
-//! WITHOUT `: Ord` must stay E030 on both targets (#1521 — native's monomorph
-//! needs the derive, and structural orderability of the fields is deliberately
-//! not enough). The recursive cell walled when this landed and is closed by
-//! #2172, which moved every `Named` comparator out of line — its evidence
-//! lives in tests/ord_recursive_test.rs.
-
 use std::process::Command;
 
 const RECORD_ELEM: &str = r#"
@@ -41,8 +20,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// The extremum walks the same comparator through a different arm — the one
-/// whose copy of the element list was the second of the two deleted.
 const VARIANT_MIN_MAX: &str = r#"
 type Level: Ord = | Low | Mid | High
 effect fn main() -> Unit = {
@@ -51,7 +28,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// A record in the KEY position — #2154's route carrying #2167's shape.
 const RECORD_KEY: &str = r#"
 type K: Ord = { n: Int, s: String }
 effect fn main() -> Unit = {
@@ -61,7 +37,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// No `: Ord` — the checker must still refuse, on BOTH targets (#1521).
 const RECORD_WITHOUT_THE_DERIVE: &str = r#"
 type NoDerive = { a: Int }
 effect fn main() -> Unit = {
@@ -95,9 +70,6 @@ fn build(dir: &std::path::Path, source: &std::path::Path, target: &str) -> std::
         .expect("build")
 }
 
-/// Build and run on both legs, asserting the observable agrees and that the
-/// wasm build came from the STRUCTURAL leg — an answer that agrees only
-/// because the build fell back would not be this fix.
 fn agree_on_the_structural_leg(program: &str, label: &str) -> String {
     let dir = tempfile::tempdir().expect("tempdir");
     let source = dir.path().join("main.almd");
@@ -188,8 +160,6 @@ fn a_record_key_orders_the_same_on_both_legs() {
     assert_eq!(out, "x 2\nz 2\ny 1\n", "count DESC then word ASC, through a record key");
 }
 
-/// The derive is the gate, and it must be the gate on BOTH targets — a record
-/// that merely looks orderable is refused at check time, identically.
 #[test]
 fn a_record_without_the_derive_is_refused_identically_on_both_targets() {
     let dir = tempfile::tempdir().expect("tempdir");

@@ -1,12 +1,3 @@
-//! Value semantics of a BYTE BUFFER under the per-loop-entry copy-on-write
-//! judge (#3345 on `Bytes`, src/cow_hoist.rs). A loop that reaches a buffer
-//! only through its in-place scalar stores (`b[i] = v`, the typed `put_*`
-//! writers) and the reads that borrow it judges it once per loop entry — by
-//! a flag, or before the loop when its first iteration certainly stores.
-//! Each case below is a way that could let a store land in a block someone
-//! else still holds. Every case runs on the wasm leg and on the interpreter
-//! and pins the expected text as well, as tests/cow_hoist.rs does for lists.
-
 mod harness;
 use harness::run_wasm;
 
@@ -22,9 +13,6 @@ fn check(name: &str, src: &str, expected: &str) {
     assert_eq!(run.stdout, expected, "{name}: both legs agree on the wrong text");
 }
 
-/// A buffer shared BEFORE the loop, written by a typed writer that is the
-/// loop's first statement (the pre-judge): the judge before the loop copies,
-/// the alias keeps the old bytes, every store goes to the copy.
 #[test]
 fn an_alias_taken_before_a_writer_loop_keeps_its_bytes() {
     check(
@@ -45,9 +33,6 @@ fn an_alias_taken_before_a_writer_loop_keeps_its_bytes() {
     );
 }
 
-/// The same with the store behind a condition, so it is the FLAG that
-/// judges, at the first store that runs — and with an index store and a
-/// typed writer sharing that flag.
 #[test]
 fn a_conditional_store_judges_at_its_first_run() {
     check(
@@ -70,8 +55,6 @@ fn a_conditional_store_judges_at_its_first_run() {
     );
 }
 
-/// An alias taken INSIDE the loop, between stores: the scan must refuse the
-/// buffer (it is read as a value there), so every store judges again.
 #[test]
 fn an_alias_taken_inside_the_loop_is_not_written_through() {
     check(
@@ -92,9 +75,6 @@ fn an_alias_taken_inside_the_loop_is_not_written_through() {
     );
 }
 
-/// The inner loop re-enters after the outer loop shared the buffer again:
-/// its judge must run on EVERY entry, or the second entry's first store
-/// would write through the snapshot.
 #[test]
 fn a_nested_loop_re_judges_on_every_entry() {
     check(
@@ -119,9 +99,6 @@ fn a_nested_loop_re_judges_on_every_entry() {
     );
 }
 
-/// The buffer handed to a fn control does not come back from, on a path the
-/// run does not take: the loop stays hoisted (nothing stores after that
-/// call), and the alias taken before it still keeps its bytes.
 #[test]
 fn a_never_returning_call_on_a_cold_path_keeps_the_hoist_sound() {
     check(
@@ -142,9 +119,6 @@ fn main() -> Unit = {
     );
 }
 
-/// Reads through the borrowing accessors between the stores (a length, a
-/// checked read with a fallback, an index read) do not un-hoist the loop
-/// and see the stores made so far.
 #[test]
 fn borrowing_reads_between_stores_see_the_stores() {
     check(
@@ -161,14 +135,10 @@ fn borrowing_reads_between_stores_see_the_stores() {
   println("${bytes.to_list(b)}")
 }
 "#,
-        // (1000 + i) + its low byte (232 + i) + the length 8, for i in 0..4
         "4972\n[0, 0, 0, 0, 0, 0, 0, 0]\n",
     );
 }
 
-/// The WINDOW stores (#5013: `copy_from` into its destination,
-/// `copy_within`, `fill`) are stores of the loop too: an alias taken before
-/// a loop of them keeps its bytes, and each lands in the loop's own copy.
 #[test]
 fn window_stores_in_a_loop_leave_an_alias_its_bytes() {
     check(
@@ -194,9 +164,6 @@ fn window_stores_in_a_loop_leave_an_alias_its_bytes() {
     );
 }
 
-/// A window copy whose SOURCE is the destination itself: the source is only
-/// borrowed, so the loop stays hoisted, and each copy reads the bytes the
-/// one before it wrote.
 #[test]
 fn a_window_copy_from_the_buffer_itself_in_a_loop() {
     check(
@@ -214,9 +181,6 @@ fn a_window_copy_from_the_buffer_itself_in_a_loop() {
     );
 }
 
-/// A buffer a loop only copies FROM is never judged: shared or not, the loop
-/// allocates nothing for it. Measured as the loop that never stores is,
-/// below.
 #[test]
 fn a_buffer_a_loop_only_copies_from_is_not_copied() {
     let src = |alias: &str, other: &str| {
@@ -247,11 +211,6 @@ fn a_buffer_a_loop_only_copies_from_is_not_copied() {
     );
 }
 
-/// A loop that never stores does not copy a shared buffer: the flag form
-/// judges at a store, and this loop's store is behind a condition that
-/// never holds. The same program without the alias is the measure: one
-/// 600 KB buffer is above the free-list ceiling, so a copy shows in the
-/// watermark and is never reused.
 #[test]
 fn a_loop_that_never_stores_does_not_copy() {
     let src = |alias: &str, other: &str| {

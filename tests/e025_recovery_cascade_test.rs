@@ -1,18 +1,3 @@
-//! E025 must not be reported on top of the recovery its own predecessor created (#2096).
-//!
-//! An undefined function is E002; the call's type recovers as `Ty::Unknown`.
-//! `validate_unresolved_binding_types` already skips a wholly-`Unknown` site —
-//! "a prior error was already reported" — but `!` on an `Unknown` operand minted
-//! a FRESH inference var, and an unbound `?N` is indistinguishable from a
-//! genuinely undecidable slot. So the reader got two errors for one defect, and
-//! the second one's hint said to annotate a binding that exists only because
-//! recovery put it there: a plausible instruction that does not fix the program.
-//!
-//! The guard has to cut exactly there. E025 is load-bearing on its own — an
-//! unconstrained slot is never silently defaulted, and the hint cites Rust E0282
-//! deliberately — so the genuine case is asserted in the same file as the
-//! suppression. A fix that silenced both would pass a one-sided test.
-
 use std::process::Command;
 
 fn almide() -> String {
@@ -38,7 +23,6 @@ fn count(haystack: &str, needle: &str) -> usize {
     haystack.matches(needle).count()
 }
 
-/// The issue's repro: one defect, and it must read as one.
 #[test]
 fn an_undefined_call_under_a_bang_reports_once() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -60,8 +44,6 @@ fn an_undefined_call_under_a_bang_reports_once() {
     assert!(out.contains("1 error(s) found"), "{out}");
 }
 
-/// The same shape without the `!`, so the suppression is not accidentally
-/// specific to the unwrap spelling that exposed it.
 #[test]
 fn an_undefined_call_without_a_bang_also_reports_once() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -77,9 +59,6 @@ fn an_undefined_call_without_a_bang_also_reports_once() {
     assert_eq!(count(&out, "error[E025]"), 0, "{out}");
 }
 
-/// The other direction. An unconstrained slot with NO preceding error is still
-/// undecidable and still refused, hint intact — this is the behaviour the
-/// suppression must not reach.
 #[test]
 fn a_genuine_unconstrained_slot_still_reports_e025() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -99,12 +78,6 @@ fn a_genuine_unconstrained_slot_still_reports_e025() {
     );
 }
 
-/// #3505: the #2096 family on a SLOT. A `fan.map` callback that returns a bare
-/// value is E001 at the callback, and the `ok` slot it should have bound stays
-/// open; `fan.map`'s `Result[List[?N], String]` then reached the post-solve
-/// validator as an undecidable expression and drew an E025 whose hint says to
-/// annotate a binding, which is not the fix. The slot's only source is the
-/// expression that already errored.
 #[test]
 fn a_slot_left_open_by_a_rejected_fan_map_callback_reports_no_e025() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -126,9 +99,6 @@ fn a_slot_left_open_by_a_rejected_fan_map_callback_reports_no_e025() {
     );
 }
 
-/// The other direction for #3505: a genuinely unconstrained slot in a program
-/// that ALSO has an unrelated failed constraint still reports E025 — the
-/// suppression keys on the slot, not on "some error happened".
 #[test]
 fn a_genuine_slot_beside_an_unrelated_error_still_reports_e025() {
     let dir = tempfile::tempdir().expect("tempdir");

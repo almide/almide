@@ -1,61 +1,4 @@
-// fs_scoped_core (#4084): every fs call under `[permissions] fs` (C-393) made
-// beneath a held descriptor of the granted directory it falls under, so a
-// tree rewritten between the scope's decision and the call (a directory
-// swapped for a symlink) cannot steer the call out of the grant. ONE source
-// for two consumers, through fs_beneath_core.rs, which includes it:
-//
-// - the native runtime (runtime/rs/src/fs.rs includes fs_beneath_core.rs):
-//   a scoped build calls a twin of the runtime's fs functions whose `std::fs`
-//   calls are spelled `almide_sfs::` (src/cli/fs_scope_twin.rs), so the
-//   runtime source itself is the same with and without a scope;
-// - the embedded wasm host (almide-wasm-run host_fs.rs), whose fs ops call
-//   `almide_sfs::` directly.
-//
-// How a call runs: fs_scope.rs DECIDES where the path lands (its longest
-// existing prefix canonicalized, the rest applied lexically) and under which
-// granted root; the call then walks from that root's descriptor — opened
-// once, on first use, by its own canonical path — segment by segment without
-// following a symlink (openat2 RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS on
-// Linux with the per-segment walk as its ENOSYS / EPERM / E2BIG fallback, the
-// O_NOFOLLOW openat walk on macOS: fs_beneath_core's `parent_from`), and
-// opens, creates, lists, removes or renames the last segment from its
-// parent's descriptor with O_NOFOLLOW. The decided segments hold no symlink
-// (the decision resolved them all), so a symlink the walk meets was put
-// there after the decision: the call answers the scope's refusal. Errors
-// other than that are the plain call's own io errors on the same path.
-//
-// No-follow calls (`remove*`, `rename`, `is_symlink`) decide the parent and
-// keep the last name as written, so they act on a link, never through it.
-//
-// No path is used once a call is decided. The metadata of an entry the
-// process may not open is taken by descriptor too (`meta_at`: O_PATH on
-// Linux, fstatat on macOS, an attributes-only NtCreateFile on Windows). An
-// operation on a granted root ITSELF (the empty
-// segment list) runs on the root's held descriptor — its metadata, listing,
-// opens — or, for the ops that act on the root's NAME (remove, rename), from
-// the root's parent directory's descriptor after the entry there is checked
-// to be the held root (same device and inode; on Windows volume serial and
-// file index), so a root swapped after the
-// scope opened it is refused rather than acted on. The root's own path is
-// the trust anchor, as a preopened directory's is: it is opened by its
-// canonical path when first needed, and again after the root itself was
-// removed or replaced by a rename. On Windows the walk is NtCreateFile
-// relative to the held directory handle, a reparse point (symlink, junction)
-// refused as a symlink is, and a decided segment that is no single NT name
-// (a `:stream`) is the scope's refusal (#4293). On a platform without the
-// descriptor calls (other than Linux, macOS and Windows) every scoped call
-// is refused
-// (`fs_beneath_unsupported`), and the toolchain refuses `[permissions] fs`
-// there before it builds (`fs_scope_platform_check`): no check-then-call
-// path remains for a rewrite to race.
-//
-// Splice discipline (lib.rs): no `crate::` paths, no `use` lines; the inline
-// `mod almide_sfs` is the facade both consumers name.
-
 include!("fs_scope.rs");
-// The bounded, regular-file-only whole-file read (#4201) `almide_sfs::read_bounded`
-// makes, shared with almide-base (whose fs_errno spells its texts for the wasm
-// renderers); the committed snapshot in src/generated/ (build.rs, #3361).
 include!("generated/fs_read_bounded.rs");
 
 /// The marker a scoped call's refusal carries in its io error text. Each
@@ -101,15 +44,8 @@ struct FsScopedExcept {
 struct FsScopedRoot {
     read: bool,
     write: bool,
-    /// The root as the manifest anchored it.
     raw: String,
-    /// The root as [`fs_scope_root`] spells it, kept once it exists (its
-    /// canonical form); a root that does not exist yet is re-anchored at
-    /// every decision, as the scope's own check does.
     path: std::sync::OnceLock<std::path::PathBuf>,
-    /// The root's descriptor, opened on its first use and held until the
-    /// root itself is removed or renamed; a root that does not exist yet is
-    /// retried at the next call.
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     held: std::sync::Mutex<Option<almide_fs_beneath_sys::Handle>>,
 }
@@ -153,8 +89,6 @@ pub fn fs_scoped_admits(path: &str) -> bool {
 }
 
 thread_local! {
-    /// The resolution [`fs_scoped_admits`] made, taken by the next decision
-    /// on this thread (whatever its path: it never outlives one call).
     static FS_SCOPED_LAST: std::cell::RefCell<Option<(String, std::path::PathBuf, Option<std::io::Error>)>> = const { std::cell::RefCell::new(None) };
     static FS_SCOPED_WRITING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -171,9 +105,6 @@ impl Drop for FsScopedWriting {
     }
 }
 
-/// Where a path lands: its root, the segments under it, and the error the
-/// plain call meets first when a `..` steps back over a component that does
-/// not resolve (fs_scope_resolve_parts).
 struct FsScopedPlace {
     root: usize,
     segs: std::vec::Vec<String>,
@@ -181,8 +112,6 @@ struct FsScopedPlace {
 }
 
 impl FsScopedPlace {
-    /// The segments, or the plain call's error when the path holds a `..`
-    /// the OS would not get past.
     fn segs(self) -> std::io::Result<(usize, std::vec::Vec<String>)> {
         match self.dotdot {
             Some(e) => Err(e),
@@ -245,7 +174,6 @@ impl FsScoped {
         Some(self.joined(place.root, &place.segs))
     }
 
-    /// Root `i` as the decisions compare it.
     fn root_path(&self, i: usize) -> std::path::PathBuf {
         let r = &self.roots[i];
         if let Some(p) = r.path.get() {
@@ -258,9 +186,6 @@ impl FsScoped {
         p
     }
 
-    /// Where `path` lands under the roots; `follow` false keeps its last
-    /// name unresolved (the no-follow calls). The refusal when it lands
-    /// under none.
     fn place(&self, path: &str, follow: bool, write: Option<bool>) -> std::io::Result<FsScopedPlace> {
         let p = std::path::Path::new(path);
         let last_is_name = matches!(p.components().next_back(), Some(std::path::Component::Normal(_)));
@@ -280,8 +205,6 @@ impl FsScoped {
             return Err(fs_scoped_refused_as(FS_SCOPE_WHY_EXCEPTED));
         }
         let (root, segs) = self.root_of(&resolved, write).ok_or_else(|| self.refused_at(&resolved, write))?;
-        // A segment that is no single name on this OS (on Windows an
-        // alternate data stream, `a.txt:s`) is refused as an escape is.
         if !segs.iter().all(|seg| fs_beneath_segment_is_one_name(seg)) {
             return Err(fs_scoped_refused());
         }
@@ -316,7 +239,6 @@ impl FsScoped {
         Ok(())
     }
 
-    /// The root a resolved path lies under, and its segments below it.
     fn root_of(&self, resolved: &std::path::Path, write: Option<bool>) -> Option<(usize, std::vec::Vec<String>)> {
         let held = |i: &usize| match write {
             Some(true) => self.roots[*i].write,
@@ -329,26 +251,19 @@ impl FsScoped {
         })
     }
 
-    /// The decided path `<root>/<segs>` (errors, the residual windows and
-    /// the path-based fallback name it).
     fn joined(&self, root: usize, segs: &[String]) -> std::path::PathBuf {
         let mut p = self.root_path(root);
         p.extend(segs);
         p
     }
 
-    /// Whether `path` lands under a root at all (the predicates' answer to a
-    /// refusal is false).
     fn admits(&self, path: &str, follow: bool) -> bool {
         self.place(path, follow, None).is_ok()
     }
 }
 
-/// The descriptor half: Linux, macOS and Windows.
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 impl FsScoped {
-    /// The held descriptor of root `i` (a duplicate), opened by its
-    /// canonical path on the first call that needs it.
     fn held(&self, i: usize) -> std::io::Result<almide_fs_beneath_sys::Handle> {
         let mut slot = self.roots[i].held.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(fd) = slot.as_ref() {
@@ -360,16 +275,10 @@ impl FsScoped {
         out
     }
 
-    /// Forget root `i`'s descriptor: the root itself was removed or renamed.
     fn release(&self, i: usize) {
         *self.roots[i].held.lock().unwrap_or_else(|p| p.into_inner()) = None;
     }
 
-    /// The root `i` as a NAME in its parent: the parent's descriptor and the
-    /// root's last name, for the ops that act on the name (remove, rename).
-    /// When the scope holds the root, the entry under that name must be the
-    /// held directory (same device and inode): a root replaced since is the
-    /// refusal, never acted on.
     fn root_entry(&self, i: usize) -> std::io::Result<(almide_fs_beneath_sys::Handle, String)> {
         let p = self.root_path(i);
         let (Some(parent), Some(name)) = (p.parent(), p.file_name()) else {
@@ -388,8 +297,6 @@ impl FsScoped {
         Ok((pfd, name))
     }
 
-    /// The directory `<root i>/<segs...>`, walked from the held root
-    /// without following a symlink; a symlink met is the refusal.
     fn dir(&self, i: usize, segs: &[String]) -> std::io::Result<almide_fs_beneath_sys::Handle> {
         let root = self.held(i)?;
         if segs.is_empty() {
@@ -400,15 +307,12 @@ impl FsScoped {
         r.map_err(fs_scoped_from_beneath)
     }
 
-    /// `last` under `dir`, opened as `how` says, never through a symlink.
     fn open_last(dir: &almide_fs_beneath_sys::Handle, last: &str, how: almide_fs_beneath_sys::Open) -> std::io::Result<std::fs::File> {
         almide_fs_beneath_sys::open_at(dir, last, how)
             .map(std::fs::File::from)
             .map_err(|e| fs_scoped_from_beneath(fs_beneath_imp::classify(dir, last, e)))
     }
 
-    /// `path` opened as `how` says (symlinks resolved by the decision, none
-    /// followed by the call).
     fn open(&self, path: &str, how: almide_fs_beneath_sys::Open) -> std::io::Result<std::fs::File> {
         let reads = matches!(how, almide_fs_beneath_sys::Open::Dir | almide_fs_beneath_sys::Open::Read | almide_fs_beneath_sys::Open::Meta);
         let (i, segs) = self.place(path, true, Some(!reads))?.segs()?;
@@ -418,10 +322,6 @@ impl FsScoped {
         }
     }
 
-    /// Root `i` itself opened as `how` says: its held descriptor when the
-    /// open only reads, the same entry re-opened (without following a
-    /// symlink, and checked to be the held one) when it writes, and its path
-    /// only while it does not exist yet — creating it is how it is anchored.
     fn open_root(&self, i: usize, how: almide_fs_beneath_sys::Open) -> std::io::Result<std::fs::File> {
         let held = match self.held(i) {
             Ok(fd) => fd,
@@ -461,8 +361,6 @@ impl FsScoped {
         let dir = self.dir(i, parents)?;
         match Self::open_last(&dir, last, almide_fs_beneath_sys::Open::Meta) {
             Ok(f) => f.metadata().map(FsScopedMeta::from),
-            // An entry the process may not open: described by descriptor,
-            // its last name not followed (a symlink there is the refusal).
             Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && !fs_scoped_refused_in(&e.to_string()) => {
                 match almide_fs_beneath_sys::meta_at(&dir, last) {
                     Ok(m) if m.is_symlink() => Err(fs_scoped_refused()),
@@ -491,14 +389,9 @@ impl FsScoped {
     /// `std::fs::create_dir_all`, one segment at a time from the root: a
     /// missing segment is created, an existing one opened without following.
     pub fn create_dir_all(&self, path: &str) -> std::io::Result<()> {
-        // A `..` over a missing directory is fine here: the plain call
-        // creates it on its way, as the lexical rest does.
         let place = self.place(path, true, Some(true))?;
         let (i, segs) = (place.root, place.segs);
         if segs.is_empty() {
-            // The root itself: held (it exists) — a directory is done, any
-            // other entry is the plain call's EEXIST; missing, it is created
-            // by its path, which is how a root is anchored.
             return match self.held(i) {
                 Ok(fd) => {
                     if std::fs::File::from(fd).metadata()?.is_dir() { Ok(()) } else { Err(almide_fs_beneath_sys::err_exists()) }
@@ -524,8 +417,6 @@ impl FsScoped {
                     if let Ok(true) = almide_fs_beneath_sys::symlink_at(&cur, seg) {
                         return Err(fs_scoped_refused());
                     }
-                    // Not a directory: the plain call's mkdir answers EEXIST
-                    // at the last segment and ENOTDIR on the way.
                     return Err(if almide_fs_beneath_sys::is_not_dir(&e) {
                         if k + 1 == segs.len() { almide_fs_beneath_sys::err_exists() } else { almide_fs_beneath_sys::err_not_dir() }
                     } else {
@@ -571,8 +462,6 @@ impl FsScoped {
         let (j, b) = self.place(to, false, Some(true))?.segs()?;
         self.movable(i, &a)?;
         self.movable(j, &b)?;
-        // Each side as a NAME in a held directory: its parent below the root,
-        // or, for a root itself, the root's parent (checked to hold it).
         let side = |k: usize, segs: &[String]| -> std::io::Result<(almide_fs_beneath_sys::Handle, String)> {
             match segs.split_last() {
                 Some((last, parents)) => Ok((self.dir(k, parents)?, last.clone())),
@@ -626,7 +515,6 @@ impl FsScoped {
     pub fn is_symlink(&self, path: &str) -> bool {
         let Ok((i, segs)) = self.place(path, false, None).and_then(FsScopedPlace::segs) else { return false };
         let Some((last, parents)) = segs.split_last() else {
-            // The root as a name in its parent (unchecked: a predicate).
             let p = self.root_path(i);
             let (Some(parent), Some(name)) = (p.parent(), p.file_name()) else { return false };
             let Ok(pfd) = almide_fs_beneath_sys::open_dir_path(parent) else { return false };
@@ -636,7 +524,6 @@ impl FsScoped {
     }
 }
 
-/// A root itself (the empty segment list), opened by its canonical path.
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn fs_scoped_open_path(p: &std::path::Path, how: almide_fs_beneath_sys::Open) -> std::io::Result<std::fs::File> {
     let mut o = std::fs::OpenOptions::new();
@@ -651,8 +538,6 @@ fn fs_scoped_open_path(p: &std::path::Path, how: almide_fs_beneath_sys::Open) ->
     o.open(p)
 }
 
-/// Remove `name` under `dir`: a symlink or file unlinked, a directory
-/// emptied by descriptor first.
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn fs_scoped_remove_entry(dir: &almide_fs_beneath_sys::Handle, name: &str) -> std::io::Result<()> {
     let d = dir;
@@ -669,14 +554,11 @@ fn fs_scoped_remove_entry(dir: &almide_fs_beneath_sys::Handle, name: &str) -> st
             }
             almide_fs_beneath_sys::unlink_at(d, name, true)
         }
-        // A file (or an entry swapped for a symlink since the check): the
-        // entry itself goes, never what it points at.
         Err(e) if almide_fs_beneath_sys::is_not_a_level(&e) => almide_fs_beneath_sys::unlink_at(d, name, false),
         Err(e) => Err(e),
     }
 }
 
-/// A walk's `Escape` is the scope's refusal; any other error is the call's.
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn fs_scoped_from_beneath(e: FsBeneathError) -> std::io::Error {
     match e {
@@ -685,11 +567,6 @@ fn fs_scoped_from_beneath(e: FsBeneathError) -> std::io::Error {
     }
 }
 
-/// Elsewhere: no descriptor calls, so every scoped call is refused, inside
-/// the scope or not (the toolchain refuses the scope before a build there
-/// too). The path-based
-/// check this replaced decided and then made the plain call, which a
-/// concurrent rewrite could race.
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 impl FsScoped {
     pub fn open_with(&self, _path: &str, _o: &std::fs::OpenOptions) -> std::io::Result<std::fs::File> {
@@ -941,8 +818,6 @@ pub mod almide_sfs {
         read_bounded(p).and_then(super::fs_read_bounded_text)
     }
 
-    /// The scoped read-only open the bounded reader makes: `Meta` is the
-    /// O_NONBLOCK read-only open of the last segment, never through a link.
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     fn open_bounded(sc: &Scoped, p: &std::path::Path) -> std::io::Result<std::fs::File> {
         sc.open(&s(p), super::almide_fs_beneath_sys::Open::Meta)
@@ -1146,7 +1021,6 @@ pub mod almide_sfs {
     pub fn create_dir_with_mode<P: AsRef<std::path::Path>>(p: P, mode: u16) -> std::io::Result<()> {
         match scope() {
             None => {
-                // Only unix sets a mode on the builder.
                 #[cfg_attr(not(unix), allow(unused_mut))]
                 let mut b = std::fs::DirBuilder::new();
                 #[cfg(unix)]
@@ -1279,10 +1153,7 @@ fn fs_walk_imp(dir: &str, depth: Option<usize>, out: &mut std::vec::Vec<String>)
             }
             match almide_fs_beneath_sys::open_at(fd, &name, almide_fs_beneath_sys::Open::Dir) {
                 Ok(child) => level(&child, &r, depth.map(|d| d - 1), out, excepted)?,
-                // Not a directory, a symlink (never followed), or gone since
-                // the listing: an entry, not a level.
                 Err(e) if almide_fs_beneath_sys::is_gone(&e) || almide_fs_beneath_sys::is_not_a_level(&e) => {}
-                // A directory the walk may not open: the plain walk's err.
                 Err(e) => return Err((r, e)),
             }
         }

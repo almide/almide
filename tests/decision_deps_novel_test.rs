@@ -1,16 +1,3 @@
-//! ADR-0035 (a dependency is a typed identity): one novel-item test per
-//! decision-site row whose decision moved from source TEXT to a typed value
-//! (proofs/decision-sites.toml: trust.source-owner, trust.add-trust-flag,
-//! trust.install-owner, deps.lock-parse, deps.ref-into-cache-path,
-//! deps.git-invocation, deps.mvs-identity, deps.symlink-walk).
-//!
-//! Each test builds an owner, host, scheme, ref, lock commit, package name or
-//! link name no list in the compiler can hold (tests/support/novel.rs) and
-//! sees it refused. None of them reaches the network: every host is under
-//! `.invalid`, the proxy variables point at a closed port, and every refusal
-//! asserted here is made before anything is fetched — so a control that
-//! removes a check turns the test red with a fetch failure, never a fetch.
-
 #[path = "support/novel.rs"]
 mod novel;
 
@@ -26,8 +13,6 @@ fn text(o: &Output) -> String {
     format!("exit {:?}\n{}{}", o.status.code(), String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
 }
 
-/// `almide <args>` in `dir`, with the dependency cache under `home` and no
-/// way out to the network.
 fn almide(dir: &Path, home: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_almide"))
         .args(args)
@@ -43,13 +28,10 @@ fn almide(dir: &Path, home: &Path, args: &[&str]) -> Output {
         .expect("spawn almide")
 }
 
-/// A fresh DNS host no grant can name: `<label>.invalid`.
 fn fresh_host() -> String {
     format!("{}.invalid", novel::ident("host").replace('_', "-"))
 }
 
-/// A project in `dir` depending on `deps` (TOML lines), with `extra` keys
-/// in its `[permissions]`, whose main imports `import` (when not empty).
 fn app(dir: &Path, deps: &str, extra: &str, import: &str) -> PathBuf {
     write(dir.join("almide.toml"), &format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n{deps}\n\n[permissions]\nallow = [\"IO.stdout\"]\n{extra}"));
     let main = match import {
@@ -66,16 +48,10 @@ fn home(td: &tempfile::TempDir) -> PathBuf {
     h
 }
 
-/// Nothing was fetched: no package tree was written to the cache.
 fn fetched_nothing(home: &Path) -> bool {
     !home.join(".almide/cache/trees").exists()
 }
 
-/// trust.source-owner: trust is decided on the typed source (host and a
-/// whole-segment path prefix), so an owner no grant names — on a host no
-/// list holds — is refused before any fetch, a grant covers whole segments
-/// only, and a string that is not a source (the old "local" class, #4810)
-/// is no source at all.
 #[test]
 fn novel_trust_a_fresh_owner_on_a_fresh_host_is_refused_before_any_fetch() {
     let td = tempfile::TempDir::new().unwrap();
@@ -83,7 +59,6 @@ fn novel_trust_a_fresh_owner_on_a_fresh_host_is_refused_before_any_fetch() {
     let host = fresh_host();
     let (owner, repo, dep) = (novel::ident("owner"), novel::ident("repo"), novel::ident("dep"));
 
-    // A fresh owner on a fresh host, no grant.
     let proj = app(&td.path().join("plain"), &format!("{dep} = {{ git = \"https://{host}/{owner}/{repo}\", tag = \"v0.1.0\" }}\n"), "", &dep);
     for args in [&["check", "src/main.almd"][..], &["run", "src/main.almd"]] {
         let o = almide(&proj, &home, args);
@@ -96,8 +71,6 @@ fn novel_trust_a_fresh_owner_on_a_fresh_host_is_refused_before_any_fetch() {
         );
     }
 
-    // A grant for `<host>/<owner>` does not cover `<host>/<owner>x`: the
-    // prefix is whole segments, not text.
     let proj = app(
         &td.path().join("prefix"),
         &format!("{dep} = {{ git = \"https://{host}/{owner}x/{repo}\", tag = \"v0.1.0\" }}\n"),
@@ -108,7 +81,6 @@ fn novel_trust_a_fresh_owner_on_a_fresh_host_is_refused_before_any_fetch() {
     let t = text(&o);
     assert!(!o.status.success() && t.contains(&format!("owner: {host}/{owner}x")) && t.contains("does not trust"), "a text prefix was read as a grant:\n{t}");
 
-    // Not a URL: the pre-ADR reader classed it local and skipped trust.
     let proj = app(&td.path().join("local"), &format!("{dep} = {{ git = \"{owner}/{repo}\", tag = \"v0.1.0\" }}\n"), "", &dep);
     let o = almide(&proj, &home, &["check", "src/main.almd"]);
     let t = text(&o);
@@ -117,8 +89,6 @@ fn novel_trust_a_fresh_owner_on_a_fresh_host_is_refused_before_any_fetch() {
     assert!(fetched_nothing(&home), "a refused source was fetched");
 }
 
-/// trust.add-trust-flag: `almide add` refuses a fresh owner unless `--trust`
-/// names exactly that owner, before anything is fetched or written.
 #[test]
 fn novel_add_a_fresh_owner_is_refused_and_a_trust_flag_must_name_it() {
     let td = tempfile::TempDir::new().unwrap();
@@ -144,9 +114,6 @@ fn novel_add_a_fresh_owner_is_refused_and_a_trust_flag_must_name_it() {
     assert!(fetched_nothing(&home), "a refused source was fetched");
 }
 
-/// trust.install-owner: `almide tool install` of a fresh remote owner —
-/// as a URL or as a `host/owner/repo` spec, both read into one typed source
-/// — is refused before any fetch, and `--trust` must name that owner.
 #[test]
 fn novel_install_a_fresh_owner_is_refused_before_any_fetch() {
     let td = tempfile::TempDir::new().unwrap();
@@ -170,9 +137,6 @@ fn novel_install_a_fresh_owner_is_refused_before_any_fetch() {
     assert!(!td.path().join("bin").join(&repo).exists(), "something was installed");
 }
 
-/// deps.lock-parse: a lock entry's commit is a typed 40/64 hex id and its
-/// source a typed source, so a fresh commit string (a name, an option, a
-/// path) or a fresh scheme in the lock is refused when the lock is read.
 #[test]
 fn novel_lock_a_fresh_commit_or_source_is_refused_at_read_time() {
     let td = tempfile::TempDir::new().unwrap();
@@ -204,9 +168,6 @@ fn novel_lock_a_fresh_commit_or_source_is_refused_at_read_time() {
     assert!(fetched_nothing(&home), "a refused lock entry was fetched");
 }
 
-/// deps.ref-into-cache-path: a `tag` / `branch` is a typed ref name, so a
-/// fresh path-shaped or option-shaped value is refused on its manifest line
-/// (it used to be joined into the cache path, #4838).
 #[test]
 fn novel_ref_a_fresh_path_shaped_tag_or_branch_is_refused_on_its_line() {
     let td = tempfile::TempDir::new().unwrap();
@@ -235,9 +196,6 @@ fn novel_ref_a_fresh_path_shaped_tag_or_branch_is_refused_on_its_line() {
     assert!(fetched_nothing(&home), "a refused ref was fetched");
 }
 
-/// deps.git-invocation: the fetch contacts only a typed https / ssh source,
-/// so a fresh scheme, a fresh transport helper and option-shaped hosts,
-/// users and path segments with fresh names never reach a fetch.
 #[test]
 fn novel_source_a_fresh_scheme_helper_or_option_shape_never_reaches_a_fetch() {
     let td = tempfile::TempDir::new().unwrap();
@@ -268,9 +226,6 @@ fn novel_source_a_fresh_scheme_helper_or_option_shape_never_reaches_a_fetch() {
     assert!(fetched_nothing(&home), "a refused source was fetched");
 }
 
-/// deps.mvs-identity: a package is its origin (#4834). Two origins that
-/// declare one fresh package name are refused, naming both; neither is
-/// selected over the other.
 #[test]
 fn novel_two_origins_declaring_one_fresh_name_are_refused() {
     let td = tempfile::TempDir::new().unwrap();
@@ -310,9 +265,6 @@ fn novel_two_origins_declaring_one_fresh_name_are_refused() {
     }
 }
 
-/// deps.symlink-walk: a link with a fresh name under a dependency's `src/`
-/// is never followed — neither by the sub-namespace walk (the broken module
-/// behind it is never parsed) nor by an import naming it.
 #[cfg(unix)]
 #[test]
 fn novel_a_fresh_link_under_a_dependency_src_is_never_followed() {
@@ -339,11 +291,6 @@ fn novel_a_fresh_link_under_a_dependency_src_is_never_followed() {
     assert!(!o.status.success() && t.contains(&format!("sub-module '{dep}.{link}.{module}' not found")), "an import through the link was followed:\n{t}");
 }
 
-/// trust.add-trust-flag (#4867): the dependency name is written into
-/// almide.toml, so it must be an identifier. A fresh name carrying TOML — a
-/// path dependency and a `[trust] owners` line for a fresh owner — is refused
-/// before anything is probed, fetched or written, even with a `--trust` that
-/// covers the source.
 #[test]
 fn novel_add_a_fresh_name_carrying_toml_is_refused_before_anything_is_written() {
     let td = tempfile::TempDir::new().unwrap();
@@ -369,10 +316,6 @@ fn novel_add_a_fresh_name_carrying_toml_is_refused_before_anything_is_written() 
     assert!(fetched_nothing(&home), "a refused name was fetched");
 }
 
-/// trust.install-owner (#4864): a spec spelled as a source is a source,
-/// whatever exists on disk under that name. A fresh `host/owner/repo`
-/// directory planted in the working directory is refused by the trust check
-/// and never built; the same directory spelled as a path (`./…`) installs.
 #[test]
 fn novel_install_a_planted_directory_named_like_a_fresh_source_is_not_installed() {
     let td = tempfile::TempDir::new().unwrap();
@@ -389,18 +332,10 @@ fn novel_install_a_planted_directory_named_like_a_fresh_source_is_not_installed(
     assert_eq!(o.status.code(), Some(1), "the planted `{spec}` was installed:\n{t}");
     assert!(t.contains("its owner is not trusted") && t.contains(&format!("owner: {host}/{owner}")), "the planted directory was read as the source:\n{t}");
     assert!(std::fs::read_dir(bin).map_or(true, |mut d| d.next().is_none()), "something was installed");
-    // Control: the same directory spelled as a path installs.
     let o = almide(td.path(), &home, &["tool", "install", &format!("./{spec}"), "--bin-dir", bin, "--target", "wasm"]);
     assert!(o.status.success(), "control: the planted directory spelled as a path did not install:\n{}", text(&o));
 }
 
-/// manifest.temp-entry-walkup (#4835): a file the compiler writes itself —
-/// `almide deps`'s import list, `almide compile <stdlib module>`'s staged
-/// source — is governed by the manifest the command declares for it, never by
-/// an `almide.toml` found above its location. Both sit under TMPDIR; a
-/// manifest planted above TMPDIR names a fresh dependency (the same fresh name
-/// the project depends on) that reads a file, and is unparseable for the
-/// second writer. Neither decides anything.
 #[test]
 fn novel_a_manifest_planted_above_the_temp_dir_governs_no_generated_entry() {
     let td = tempfile::TempDir::new().unwrap();
@@ -426,25 +361,16 @@ fn novel_a_manifest_planted_above_the_temp_dir_governs_no_generated_entry() {
     assert!(o.status.success(), "{t}");
     assert!(t.contains("capabilities: none"), "`almide deps` did not measure the project's own pure `{dep}`:\n{t}");
     assert!(!t.contains("FS.read"), "`almide deps` measured the `{dep}` the planted manifest names:\n{t}");
-    // The second writer: a planted manifest that does not parse would refuse
-    // the staged stdlib source if it governed it.
     write(root.join("almide.toml"), &format!("[package\nname = \"{}\"\n", novel::ident("broken")));
     let o = run(&proj, &["compile", "list"]);
     let t = text(&o);
     assert!(o.status.success() && t.contains("compiled") && !t.contains("almide.toml"), "`almide compile list` read the manifest planted above TMPDIR:\n{t}");
 }
 
-/// A source file the native-code scan cannot read to its end: a fresh
-/// `@extern(rust, …)` fn followed by a fn that does not parse (the parser
-/// recovers past it, so a scan that took the recovered program would see
-/// only what survived).
 fn unscannable_module(f: &str, m: &str) -> String {
     format!("@extern(rust, \"crate::{m}\", \"{f}\")\nfn {f}() -> Int = _\n\nfn {}( -> = \n", novel::ident("broken"))
 }
 
-/// native.grant-survey / native.install-allow-native: a dependency (or an
-/// installed package) holding a source file the scan cannot parse is refused
-/// as native code, naming the file; it is never read as bringing nothing.
 #[test]
 fn novel_a_dependency_file_the_native_scan_cannot_parse_is_refused_as_native_code() {
     let td = tempfile::TempDir::new().unwrap();
@@ -459,7 +385,6 @@ fn novel_a_dependency_file_the_native_scan_cannot_parse_is_refused_as_native_cod
     let t = text(&o);
     assert_eq!(o.status.code(), Some(1), "{t}");
     assert!(t.contains(&format!("dependency `{dep}`")) && t.contains("brings native code") && t.contains("not scannable") && t.contains(&format!("{file}.almd")), "the unparseable file was read as bringing nothing:\n{t}");
-    // Control: the same dependency without the unparseable file emits.
     std::fs::remove_file(d.join(format!("src/{file}.almd"))).unwrap();
     let o = almide(&a, &home, &["emit", "src/main.almd", "--target", "rust"]);
     assert!(o.status.success(), "control: the scannable dependency did not emit:\n{}", text(&o));
@@ -480,16 +405,11 @@ fn novel_an_installed_package_file_the_native_scan_cannot_parse_needs_allow_nati
     let t = text(&o);
     assert_eq!(o.status.code(), Some(1), "{t}");
     assert!(t.contains("compiles native code") && t.contains("not scannable") && t.contains(&format!("{file}.almd")), "the unparseable file was read as bringing nothing:\n{t}");
-    // Control: without the file the package installs with no flag.
     std::fs::remove_file(p.join(format!("src/{file}.almd"))).unwrap();
     let o = almide(td.path(), &home, &["tool", "install", &format!("./{tool}"), "--bin-dir", bin, "--target", "wasm"]);
     assert!(o.status.success(), "control: the scannable package did not install:\n{}", text(&o));
 }
 
-/// deps.mvs-identity (#4865, E121): a fresh name that is both a module of the
-/// project and a `[dependencies]` key is refused, for `import name` (a local
-/// file) and for `import name.sub` (a local directory), instead of either one
-/// silently answering the import.
 #[test]
 fn novel_a_fresh_name_meaning_a_local_module_and_a_dependency_is_refused() {
     let td = tempfile::TempDir::new().unwrap();
@@ -511,8 +431,6 @@ fn novel_a_fresh_name_meaning_a_local_module_and_a_dependency_is_refused() {
             let t = text(&o);
             assert!(!o.status.success() && t.contains("E121") && t.contains(&format!("the dependency `{name}`")), "`import {import}` with a local {local} was answered by one of the two:\n{t}");
         }
-        // Control: with the local module (file or directory) gone the
-        // dependency answers.
         let top = a.join(format!("src/{name}"));
         if top.is_dir() { std::fs::remove_dir_all(&top).unwrap() } else { std::fs::remove_file(a.join(&local)).unwrap() }
         let o = almide(&a, &home, &["check", "src/main.almd"]);
@@ -520,13 +438,6 @@ fn novel_a_fresh_name_meaning_a_local_module_and_a_dependency_is_refused() {
     }
 }
 
-/// native.grant-survey c1 (#4834; owner ruling 2026-11-24): a
-/// `[permissions].native` grant names a dependency by its typed origin. A
-/// package reached through another dependency is never granted by the name
-/// it declares: the root's bare-name grant of a fresh name covers only the
-/// root's own dependency entry of that name, and a transitive package that
-/// declares the name is refused, with the origin entry that would grant it.
-/// The entry naming its directory grants it.
 #[test]
 fn novel_a_transitive_package_declaring_a_granted_fresh_name_is_not_granted() {
     let td = tempfile::TempDir::new().unwrap();
@@ -546,7 +457,6 @@ fn novel_a_transitive_package_declaring_a_granted_fresh_name_is_not_granted() {
     assert_eq!(o.status.code(), Some(1), "a transitive package rode the root's bare-name grant:\n{t}");
     assert!(t.contains(&format!("dependency `{nat}` (required by another dependency)")), "{t}");
     assert!(t.contains("names only this manifest's own dependency of that name") && t.contains(&format!("\"../{nat}\"")), "no origin entry in the refusal:\n{t}");
-    // Control: the entry naming the package's directory grants it.
     let a = app(&dir, &format!("{mid} = {{ path = \"../{mid}\" }}"), &format!("native = [\"../{nat}\"]\n"), &mid);
     let o = almide(&a, &home, &["emit", "src/main.almd", "--target", "rust"]);
     assert!(o.status.success(), "control: the origin grant did not grant it:\n{}", text(&o));

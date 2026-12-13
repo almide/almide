@@ -1,8 +1,4 @@
-// Included by calls.rs. A Bytes cell is owned storage, not a borrowed local.
 impl LowerCtx {
-    /// Snapshot the receiver into a normal owned binding, perform the existing
-    /// checked mutator call, then publish through the existing cell assignment.
-    /// The cell is not borrowed across argument evaluation or the call.
     fn try_cell_bytes_mutation(
         &mut self, module: &str, func: &str, args: &[IrExpr], result_ty: &Ty,
     ) -> Result<bool, LowerError> {

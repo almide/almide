@@ -1,14 +1,3 @@
-//! #3552: `set.insert` / `set.remove` are declared `@reuse(s)`, so a source at
-//! its last use — the rhs of `s = set.insert(s, …)`, a fold's accumulator, a
-//! self tail call's argument — is edited in place natively through the owned
-//! twins instead of cloned whole per step (the stdlib inspection measured the
-//! native rebind shapes at n bytes moved per call; wasm already edited in
-//! place).
-//!
-//! VALUES: the shapes that must still copy — a source shared with another
-//! binding, captured by a closure, held in a container, read again by another
-//! argument — print what they printed before the change (the outputs below are
-//! the pre-change compiler's, both legs).
 use std::process::Command;
 
 const SOURCE: &str = r#"fn tail_ins(s: Set[Int], n: Int) -> Set[Int] =

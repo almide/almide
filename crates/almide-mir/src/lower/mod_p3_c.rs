@@ -7,30 +7,6 @@ impl LowerCtx {
             .ok_or_else(|| LowerError::Unsupported(format!("use of unbound var {var:?}")))
     }
 
-    /// Resolve a value-position variable reference, admitting a reference to a
-    /// module-level `let` GLOBAL. A function-local var is in `value_of`. A miss is a
-    /// global IFF it is in the DECLARED global set (`self.globals`) — the frontend
-    /// guarantees every non-global reference is bound by a preceding local form, so a
-    /// miss that is NOT a declared global is a genuine lowering gap and stays WALLED.
-    ///
-    /// A confirmed global is bound ONCE (cached in `value_of`, so repeated references
-    /// reuse the one handle) as a fresh EXTERNAL value: a scalar global is a Copy
-    /// `Const`; a heap global is a fresh owned `Alloc{Opaque}` dropped at scope end —
-    /// we model an owned COPY rather than an alias of the module's object, which is
-    /// memory-safe by construction (alloc once / drop once, the real global untouched)
-    /// and its content deferred like every `Opaque`. Referencing a global does NOT
-    /// re-run its initializer, so this adds no call/cap obligation.
-    /// ASSIGN through a mutable module-level `var`'s storage slot. A scalar stores the
-    /// value directly; a heap global builds the NEW value FIRST (so a self-referencing
-    /// RHS — `items = items + [n]`, the #501 alias pin — reads the old block via its own
-    /// owned `$__mg_get` Dup while the slot still holds it), then `$__mg_take`s the OLD
-    /// block (the slot's owned reference transfers to us — a fresh-owned CallFn result,
-    /// exactly the certificate's model), drops it by its type route, and stores+Consumes
-    /// the new block (the record-slot move-in pattern). Inside the synthesized
-    /// `__mg_init` the slot is still zero, so take+drop are SKIPPED (dropping handle 0
-    /// would trap). A MODELED frame (the model-one-iteration `while` fallback / a
-    /// non-executable branch arm) must WALL: both eliding and emitting a modeled global
-    /// write diverge from v0 (the write is an EFFECT).
     fn lower_mutable_global_assign(
         &mut self,
         var: VarId,
@@ -65,7 +41,6 @@ impl LowerCtx {
             });
             return Ok(());
         }
-        // Heap global: NEW value first (RHS may read the global), as a fresh OWNED handle.
         let new = if owned_tco_slots() { self.lower_owned_binding(value) } else { self.lower_owned_heap_field(value) }.ok_or_else(|| {
             LowerError::Unsupported(format!(
                 "heap value assigned to mutable module-level var {var:?} outside the \
@@ -83,9 +58,6 @@ impl LowerCtx {
                 args: vec![crate::CallArg::Scalar(addr)],
                 result: Some(repr),
             });
-            // Route the old block's drop by the global's TYPE (the same classification a
-            // call-arg temp gets), then release it — its holders elsewhere (an in-flight
-            // RHS `__mg_get` Dup) keep their own references, so this frees at last-ref only.
             self.materialized_call_arg(old, repr, gty);
             let drop_old = self.drop_op_for(old);
             self.ops.push(drop_old);
@@ -103,34 +75,6 @@ impl LowerCtx {
         Ok(())
     }
 
-    /// Memoize a materialized GLOBAL in `value_of` — but only in straight-line
-    /// context. Inside a REAL branch arm, a loop body, or any frame, the memo is
-    /// unsound: the defining op lands in that region's block, and a later reader
-    /// in a SIBLING arm (or after a zero-iteration loop) would reference a value
-    /// whose definition never executed on its path — on wasm that local is 0, and
-    /// `let CAP = 2097152` compared in both arms of an `if` made the else-arm
-    /// compare against 0 and take the wrong side (#945: aivarium's glTF loader
-    /// rejected every primitive; a 52849-vertex model loaded as zero geometry
-    /// with no error). The memo WAS sound when both arms linearized — every op
-    /// executed regardless of the branch — and became unsound exactly as real
-    /// branching spread; nothing in the types said the cache was
-    /// linearization-shaped, so nothing objected. One chokepoint, so the next
-    /// materialization site cannot re-decide this per shape.
-    ///
-    /// The three flags are the three DISCIPLINES a region opts into by hand, and
-    /// twice now a lowering that opens a real region forgot to raise any of them:
-    /// `lower_heap_result_arm` (#945's heap twin) and the short-circuit `and`/`or`
-    /// RHS (#2521 — `n > 0 and n < CAP` put `CAP`'s `ConstInt` in the THEN block
-    /// and the later `else CAP` read it from a path where it never ran, so the
-    /// exported `f(0)` returned 0 where native returned 3000). A fourth flag would
-    /// be a fourth thing to remember. Instead ask the OP STREAM, which already
-    /// records the region structure the flags are trying to describe: a
-    /// definition emitted while an `IfThen` or a `LoopStart` is still open is not
-    /// dominated by the function entry, whatever the flags say, so it may not be
-    /// cached for a later reader. That predicate cannot be forgotten by a new
-    /// lowering, because a region it emits without the markers is not a region.
-    /// The flags stay as an AND: they also refuse in modeled/linearized frames,
-    /// which carry no markers, so dropping them would WIDEN what is memoized.
     fn memo_global(&mut self, var: VarId, dst: ValueId) {
         if self.in_frame == 0
             && self.unit_arm_depth == 0
@@ -141,13 +85,6 @@ impl LowerCtx {
         }
     }
 
-    /// How many `IfThen` / `LoopStart` regions are still OPEN at the op stream's
-    /// tail — i.e. whether ops pushed now run on every path that reaches the ops
-    /// pushed later. `Else` is a separator inside one region, not a new one; the
-    /// stream is per-function (`LowerCtx::ops`), append-mostly, and the handful of
-    /// `ops.insert`/`ops.remove` sites move DROPS, never markers, so reading it
-    /// fresh is exact — no cached counter to desync. A full scan, deliberately:
-    /// this runs once per materialized global, not per op.
     fn open_region_depth(&self) -> u32 {
         let mut depth: u32 = 0;
         for op in &self.ops {
@@ -161,31 +98,13 @@ impl LowerCtx {
     }
 
     pub(crate) fn value_or_global(&mut self, var: VarId) -> Result<ValueId, LowerError> {
-        // A SHARED-CELL var (cells.rs) reads its cell slot FRESH on every reference —
-        // checked BEFORE `value_of` (a cell var must never be cached: an intervening
-        // closure call may have written the cell, exactly like a mutable global).
         if let Some(&cell) = self.cell_of.get(&var) {
             return self.lower_cell_read(var, cell);
         }
         if let Some(&v) = self.value_of.get(&var) {
             return Ok(v);
         }
-        // A MUTABLE module-level `var`: read its STORAGE SLOT fresh on every reference
-        // (never cached in `value_of` — an intervening write, ours or a callee's, must be
-        // seen; materializing the const INITIALIZER instead was a probe-confirmed silent
-        // miscompile: `5 3 0` vs native `5 8 8`). A scalar is a plain slot `Load`; a heap
-        // global goes through `$__mg_get` (slot load + `rc_inc` — the returned handle is a
-        // REAL owned reference, matching the certificate's fresh-owned CallFn result), is
-        // routed for its type-correct scope-end drop, and its block is materialized-real
-        // by construction (only real constructions are ever stored through `__mg_take`/
-        // `Store`), so member reads and spreads work on it.
         if let Some((index, ty)) = crate::lower::mutable_global_info(var) {
-            // The in-place mutator's receiver (#946): the COW that just ran staged
-            // its post-MakeUnique handle — hand it over as a BORROW (the slot owns
-            // the block and nothing between the COW and the call can release it)
-            // instead of re-loading and `Dup`ing. Consumed once; a SECOND read of
-            // the same var in the same statement (`bytes.copy_from(dst, dst, …)`'s
-            // source position) takes the normal owned-Dup path below.
             if let Some((pv, pval)) = self.pending_inplace_receiver {
                 if pv == var {
                     self.pending_inplace_receiver = None;
@@ -202,14 +121,6 @@ impl LowerCtx {
         if is_heap_ty(&ty) {
             return self.materialize_heap_global(var, &ty);
         }
-        // A SCALAR module-level global: materialize its CONST (call-free)
-        // initializer's REAL value — a literal, const arithmetic, or a
-        // reference to another const global (`let SOLAR_MASS = 4.0 * PI * PI`,
-        // which recurses back through value_or_global). This used to fall to
-        // the deferred `Const` = 0 — every USE of a scalar top-level `let` read
-        // zero (top_let_test printed `PI = 0`, a silent miscompile). A
-        // call-bearing init would inject CallFn ops the gate's IR-side count
-        // never sees, so it WALLS instead (honest, never wrong).
         if let Some(init) = self.global_inits.get(&var).cloned() {
             return self.materialize_scalar_global(var, &init);
         }
@@ -222,20 +133,11 @@ impl LowerCtx {
         Ok(dst)
     }
 
-    /// Extracted from `value_or_global` (codopsy8 complexity sweep, arm 1 of 3): the
-    /// MUTABLE module-level `var` arm verbatim — the fresh STORAGE-SLOT read whose "never
-    /// cached in `value_of`" rationale the caller documents at the dispatch site. A scalar
-    /// is a plain slot `Load`; a heap global borrows the slot's handle and `Dup`s it. Pure
-    /// text move.
     fn read_mutable_global_slot(&mut self, index: u32, ty: &Ty) -> Result<ValueId, LowerError> {
         let addr = self.fresh_value();
         self.ops.push(Op::ConstInt { dst: addr, value: crate::mg_slot_addr(index) as i64 });
         if is_heap_ty(ty) {
             let repr = repr_of(ty)?;
-            // BORROW the slot's handle then `Dup` it — the same borrow-then-Dup the
-            // spread-record copy uses (cert `a`; the render's Dup IS the `rc_inc`),
-            // so the function owns a real reference the slot's later reassignment
-            // cannot invalidate. No call op is injected (the caps count stays exact).
             let borrowed = self.fresh_value();
             self.ops.push(Op::Prim {
                 kind: crate::PrimKind::LoadHandle,
@@ -248,8 +150,6 @@ impl LowerCtx {
             if crate::lower::owned_tco_slots() { self.seed_variant_read_shape(dst, ty); }
             self.materialized_aggregates.insert(dst);
             self.materialized_lists.insert(dst);
-            // A slot holding a closure (`var handler = mk()`) is a real closure
-            // block: dispatchable, and dropped via the recursive `$__drop_closure`.
             if matches!(ty, Ty::Fn { .. }) {
                 self.closure_values.insert(dst);
             }
@@ -264,20 +164,7 @@ impl LowerCtx {
         Ok(dst)
     }
 
-    /// Extracted from `value_or_global` (codopsy8 complexity sweep, arm 2 of 3): the
-    /// `is_heap_ty` arm verbatim — a fresh owned copy of the global's CONST initializer,
-    /// or the wall when no admissible const form exists. The per-initializer-SHAPE arms
-    /// moved on to `materialize_heap_global_from_init`; nothing else changed.
     fn materialize_heap_global(&mut self, var: VarId, ty: &Ty) -> Result<ValueId, LowerError> {
-        // A HEAP module-level global (the base64 alphabet, the aes S-box): MATERIALIZE a FRESH
-        // OWNED copy of its CONST initializer as a DIRECT `Alloc` — a string literal (`Init::Str`),
-        // an int-list literal (`Init::IntList`), or `bytes.from_list([int literals])` (`Init::Bytes`).
-        // CRITICAL: only a CONST-foldable init (NO runtime call) is admitted, so the materialization
-        // injects ZERO `CallFn` ops — the gate's IR-side `count_ir_calls` stays exact (`mir == ir`).
-        // A COMPUTED init (`string.from_codepoint(10)`, a user call) would inject a call the IR-body
-        // count never sees (mir>ir = a false caps de-taint), so it keeps WALLING (no regression).
-        // The fresh owned copy is dropped at scope end like any literal (cert: one `i` + one `d`);
-        // `value_of[var]` caches it so repeated references in the SAME function reuse the one copy.
         if let Some(init) = self.global_inits.get(&var).cloned() {
             if let Some(v) = self.materialize_heap_global_from_init(var, ty, &init)? {
                 return Ok(v);
@@ -293,9 +180,6 @@ impl LowerCtx {
                 None => format!("[global-init] {var:?} has NO global_inits entry"),
             }
         });
-        // Name what the initializer IS (#2274): the wall is reported on the fn
-        // that reads the global, so the shape is the reader's pointer back to
-        // the `let` to rewrite.
         let shape = match self.global_inits.get(&var) {
             Some(i) if crate::lower::expr_contains_call(i) => "a computed initializer that calls a function",
             Some(i) => match &i.kind {
@@ -313,11 +197,6 @@ impl LowerCtx {
         )))
     }
 
-    /// Extracted from `value_or_global` (codopsy8 complexity sweep, arm 2 of 3): the
-    /// initializer-SHAPE router for a heap module-level global. Each shape is tried in the
-    /// ORIGINAL order (alias-let → flat const data → pure literal list → record literal →
-    /// Option ctor → list-of-records) and every arm body is a verbatim move; `Ok(None)`
-    /// means no shape matched and the caller walls exactly as the fallthrough did.
     fn materialize_heap_global_from_init(
         &mut self,
         var: VarId,
@@ -333,10 +212,6 @@ impl LowerCtx {
         if let Some(v) = self.materialize_literal_list_global(var, init) {
             return Ok(Some(v));
         }
-        // A COMPUTED but call-free init over literal lists and other such
-        // globals (`let DERIVED = BASE + ["c"]`, #2274) folds to one literal
-        // list at lowering time — pure substitution and concatenation, zero
-        // calls injected — and materializes like the literal it folds to.
         if let Some(folded) = self.fold_pure_literal_init(init) {
             if matches!(folded.kind, IrExprKind::LitStr { .. }) {
                 return self.materialize_const_data_global(var, ty, &folded);
@@ -354,28 +229,15 @@ impl LowerCtx {
         Ok(self.materialize_record_list_global(var, init))
     }
 
-    /// Extracted from `value_or_global` (codopsy8 complexity sweep, arm 2 of 3): the
-    /// alias-let shape, verbatim. `Ok(None)` = the init is not a bare `Var`, or its source
-    /// is not a declared global (the caller tries the next shape); `Err` = the MUTABLE
-    /// source wall.
     fn materialize_global_alias_let(
         &mut self,
         var: VarId,
         init: &IrExpr,
     ) -> Result<Option<ValueId>, LowerError> {
-        // A global whose init is ANOTHER global (`let DIRECT = letlib.GREETING` —
-        // the #632 alias-let): recurse through value_or_global on the SOURCE id (a
-        // fresh owned copy of ITS const init, cached + dropped at scope end); this
-        // reference aliases the same local copy (reads only — no second owner).
-        // Zero calls injected (the source resolves through the same const-only
-        // machinery), so the count gate stays exact.
         let IrExprKind::Var { id: src } = &init.kind else {
             return Ok(None);
         };
         let src = *src;
-        // `let snapshot = counter` over a MUTABLE source: v0 evaluates the
-        // alias ONCE at startup; recursing here would read the slot's CURRENT
-        // value at each use — a divergence, so WALL the alias instead.
         if crate::lower::is_mutable_global(src) {
             return Err(LowerError::Unsupported(format!(
                 "global alias-let of a MUTABLE module-level var {src:?} (a \
@@ -390,9 +252,6 @@ impl LowerCtx {
         Ok(None)
     }
 
-    /// Extracted from `value_or_global` (codopsy8 complexity sweep, arm 2 of 3): the flat
-    /// CONST-data shape, verbatim — a `const_global_init`-foldable initializer (string
-    /// literal, int-list literal, `bytes.from_list`) becomes a direct owned `Alloc`.
     fn materialize_const_data_global(
         &mut self,
         var: VarId,
@@ -403,8 +262,6 @@ impl LowerCtx {
             return Ok(None);
         };
         let repr = repr_of(ty)?;
-        // Register real scalar lists for indexed reads (#1150). Strings and
-        // bytes have a different layout and must not enter this set.
         let is_int_list = matches!(const_init, crate::Init::IntList(_));
         let dst = self.fresh_value();
         self.ops.push(Op::Alloc { dst, repr, init: const_init });
@@ -416,16 +273,6 @@ impl LowerCtx {
         Ok(Some(dst))
     }
 
-    /// Extracted from `value_or_global` (codopsy8 complexity sweep, arm 2 of 3): the
-    /// Fold literal list/String concatenation through immutable globals, with
-    /// no injected calls. Calls, mutable globals, a global cycle and a folded
-    /// value past the size budget decline. The folded expression retains the
-    /// checked type and source span.
-    ///
-    /// The fold is bounded by what it PRODUCES, not by how many globals it passes
-    /// through (#4749): a fixed depth bound refused `let D6 = D5 + D5` six steps down
-    /// a chain whose value is 320 bytes. Each global folds once per materialization
-    /// (memoized), so a doubling chain costs its output size, not 2^n walks.
     fn fold_pure_literal_init(&self, init: &IrExpr) -> Option<IrExpr> {
         self.fold_pure_literal_expr(init, &mut PureLiteralFold::default())
     }
@@ -434,8 +281,6 @@ impl LowerCtx {
         match &init.kind {
             IrExprKind::LitStr { .. } => Some(init.clone()),
             IrExprKind::List { .. } if crate::lower::is_pure_literal_list(init) => Some(init.clone()),
-            // Native owned slots: a list literal naming immutable globals is the
-            // literal list of what each one folds to.
             IrExprKind::List { elements } if crate::lower::owned_tco_slots() => {
                 let elements = elements.iter().map(|e| match &e.kind {
                     IrExprKind::Var { .. } => self.fold_pure_literal_expr(e, fold),
@@ -474,9 +319,6 @@ impl LowerCtx {
         }
     }
 
-    /// One immutable global's folded initializer, memoized for the rest of this
-    /// fold. A global met again while its own init is still folding is a cycle and
-    /// declines.
     fn fold_pure_literal_global(&self, id: VarId, fold: &mut PureLiteralFold) -> Option<IrExpr> {
         if crate::lower::is_mutable_global(id) {
             return None;
@@ -499,22 +341,9 @@ impl LowerCtx {
         var: VarId,
         init: &IrExpr,
     ) -> Option<ValueId> {
-        // A NESTED-OWNERSHIP heap global with no flat CONST-data form but a PURE
-        // (call-free) LITERAL initializer — the `let DIFFICULTIES = ["basic", …]`
-        // shape: materialize a FRESH OWNED copy via the SAME `DynListStr` builder a
-        // local `let xs = [..]` uses (`try_lower_str_list_literal`). GATED to a
-        // call-free literal list (`is_pure_literal_list`) so the materialization
-        // injects ZERO `CallFn` — the IR reference is a single `Var` (0 calls), so the
-        // gate's `mir == ir` count stays exact. A COMPUTED element (`[f(x)]`,
-        // `string.repeat(..)`) is NOT pure → keeps walling (no mir>ir de-taint). The
-        // builder registers the right recursive drop set (`heap_elem_lists` →
-        // `DropListStr`); we add it to `live_heap_handles` so the fresh owned copy is
-        // freed at scope end (cert one `i` + one `d`), the real module global untouched.
         if !is_pure_literal_list(init) {
             return None;
         }
-        // Native owned slots: a literal list of Float or Bool elements builds as
-        // the same literal bound to a local does (one `ListLit`, no call).
         let dst = self.try_lower_str_list_literal(init).or_else(|| {
             crate::lower::owned_tco_slots().then(|| self.try_lower_scalar_list_construct(init)).flatten()
         })?;
@@ -523,41 +352,25 @@ impl LowerCtx {
         Some(dst)
     }
 
-    /// Extracted from `value_or_global` (codopsy8 complexity sweep, arm 2 of 3): the
-    /// record-literal shape, verbatim. The two-part admission gate keeps its original
-    /// evaluation order (`Record` shape first, `expr_contains_call` only after it matches).
     fn materialize_record_literal_global(
         &mut self,
         var: VarId,
         ty: &Ty,
         init: &IrExpr,
     ) -> Option<ValueId> {
-        // A RECORD-literal heap global (`let CFG = Cfg { name: "c" }` — the #502
-        // spread/member base): call-free fields construct through the SAME builder
-        // a local record `let` uses (`try_lower_record_construct` — allocs + stores
-        // ONLY, zero `CallFn`, so the gate's `mir == ir` count stays exact), which
-        // registers the record's own drop route. The fresh owned copy frees at
-        // scope end; the real module global is untouched.
         if !matches!(init.kind, IrExprKind::Record { .. }) {
             return None;
         }
         if crate::lower::expr_contains_call(init) {
             return None;
         }
-        // A SCALAR-ONLY record global (`let _transparent = { r: 0.0, a: 0.0 }`)
-        // constructs through the scalar builder (the mixed builder defers it).
         let dst = self
             .try_lower_record_construct(init)
             .or_else(|| self.try_lower_scalar_record_construct(init))?;
         if !self.live_heap_handles.contains(&dst) {
             self.live_heap_handles.push(dst);
         }
-        // The copy's slots are REAL — register it so member reads and
-        // `{ ...global, override }` spreads take the materialized path.
         self.materialized_aggregates.insert(dst);
-        // A heap-nested record copy (`_default`'s `bg: Color` slot) frees
-        // via its recursive `$__drop_<R>` at scope end — the flat mask
-        // alone would leak a heap-IN-nested field on deeper shapes.
         if let Some(name) = self.record_or_anon_drop_type_name(ty) {
             self.record_masks.remove(&dst);
             self.value_drops.entry(dst).or_default().named_route = Some(name);
@@ -566,22 +379,12 @@ impl LowerCtx {
         Some(dst)
     }
 
-    /// Extracted from `value_or_global` (codopsy8 complexity sweep, arm 2 of 3): the
-    /// Option-ctor shape, verbatim. The two-part admission gate keeps its original
-    /// evaluation order (ctor shape first, `expr_contains_call` only after it matches).
     fn materialize_option_ctor_global(
         &mut self,
         var: VarId,
         ty: &Ty,
         init: &IrExpr,
     ) -> Option<ValueId> {
-        // An OPTION-ctor heap global (`let MAYBE = some(Cfg { name: "opt" })` —
-        // the crossmod option_record_toplet): a call-free `some(...)`/`none`
-        // initializer builds through the SAME ctor builder a local `let o =
-        // some(..)` uses (allocs + stores only, zero `CallFn` — the count gate
-        // stays exact), which registers the Option's own drop route. Tracked in
-        // `materialized_options` so a `match m.MAYBE { some(c) => … }` over the
-        // fresh copy EXECUTES (reads the real len-as-tag).
         if !matches!(init.kind, IrExprKind::OptionSome { .. } | IrExprKind::OptionNone) {
             return None;
         }
@@ -597,19 +400,7 @@ impl LowerCtx {
         Some(dst)
     }
 
-    /// Extracted from `value_or_global` (codopsy8 complexity sweep, arm 2 of 3): the
-    /// list-of-records shape, verbatim. The two-part admission gate keeps its original
-    /// evaluation order (`List` shape first, `expr_contains_call` only after it matches).
     fn materialize_record_list_global(&mut self, var: VarId, init: &IrExpr) -> Option<ValueId> {
-        // A LIST-OF-RECORDS heap global (`let CFGS = [Cfg { name: "a" }, Cfg { name:
-        // "b" }]` — cross_module_toplet_byvalue's #486 list-of-records shape): a
-        // call-free `List` initializer whose elements are all record ctors builds
-        // through the SAME builder a local `let xs = [Cfg{..}, ..]` uses
-        // (`try_lower_record_list_literal` — per-element `try_lower_record_construct`
-        // MOVED into owned i64 slots, zero `CallFn`, so the gate's `mir == ir` count
-        // stays exact), which registers the list's own recursive `$__drop_list_<R>`
-        // drop route (each element freed via `$__drop_<R>`). The fresh owned copy
-        // frees at scope end; the real module global is untouched.
         if !matches!(init.kind, IrExprKind::List { .. }) {
             return None;
         }
@@ -624,10 +415,6 @@ impl LowerCtx {
         Some(dst)
     }
 
-    /// Extracted from `value_or_global` (codopsy8 complexity sweep, arm 3 of 3): the
-    /// SCALAR module-level global arm verbatim — const-fold the initializer's REAL value
-    /// (rolling `self.ops` back to the mark when the fold fails), else wall. The caller now
-    /// clones the init before dispatching, which the const-fold path did for itself.
     fn materialize_scalar_global(
         &mut self,
         var: VarId,
@@ -666,15 +453,6 @@ impl LowerCtx {
         )))
     }
 
-    /// The correct release op for a heap value at scope/frame end, by its tracking set (the SINGLE
-    /// source of truth for drop-op selection — used by `emit_scope_end_drops`, `drop_arm_locals`, and
-    /// the variant-match subject drop). Order matters: the recursive value-drops are checked BEFORE
-    /// the flat `DropListStr`, since a `value.as_array` Result / a `List[Value]` is ALSO a
-    /// `heap_elem_list`, but a flat per-slot `rc_dec` there would leak the nested element Values.
-    /// The NAMED record type of `ty` iff it needs the recursive `$__drop_<R>` (some field is a
-    /// `Map`/`Value`/record/`List[heap]` — [`record_field_needs_recursive_drop`]). A record VALUE of
-    /// such a type is registered in `variant_drop_handles` so `drop_op_for` routes it to the recursive
-    /// `Op::DropVariant` instead of the flat `DropListStr` (which would leak its nested heap fields).
     pub(crate) fn record_drop_type_name(&self, ty: &Ty) -> Option<String> {
         use almide_lang::types::constructor::TypeConstructorId;
         let name = match ty {
@@ -682,16 +460,9 @@ impl LowerCtx {
             Ty::Applied(TypeConstructorId::UserDefined(n), _) => n.clone(),
             _ => return None,
         };
-        // Return the CANONICAL registry key (a bare cross-module spelling resolves to the
-        // qualified decl name) — this string is the drop-routing identity, and the
-        // generators name `$__drop_<R>` from the QUALIFIED decl.
         let canonical =
             crate::lower::canonical_record_key(&self.record_layouts, &name)?.to_string();
         let (names, tys) = self.aggregate_field_tys(ty)?;
-        // A GENERIC decl has no shared `$__drop_<R>` (the heap mask differs per
-        // instantiation — `Pair[Int, String]` vs `Pair[String, Int]`): route to the
-        // per-shape `__drop_anonrec_<hash>` over the SUBSTITUTED fields, the same
-        // identity `collect_recursive_anon_records` registers for generation.
         if self.record_layouts.get(canonical.as_str()).is_some_and(|(gs, _)| !gs.is_empty()) {
             let pairs: Vec<(almide_lang::intern::Sym, Ty)> =
                 names.into_iter().zip(tys.iter().cloned()).collect();
@@ -705,15 +476,6 @@ impl LowerCtx {
             .then_some(canonical)
     }
 
-    /// The recursive-drop handle name for a record VALUE of type `ty` — a NAMED recursive record's
-    /// `<name>` (→ `$__drop_<name>`, generated from its `type` decl) OR a synthesized
-    /// `anonrec_<hash>` for an ANONYMOUS record that owns any heap field whose nested heap a flat
-    /// one-level mask would LEAK (`{ data: Bytes, state: Cfb8State }` — aes cfb8;
-    /// `__drop_anonrec_<hash>` is emitted by `generate_record_drop_sources` from
-    /// `collect_recursive_anon_records`). `None` for a non-record / scalar-only record (the flat
-    /// masked `DropListStr` is sound). The synthesis predicate is structural
-    /// (`record_field_needs_recursive_drop`), so this lowering-side decision matches the
-    /// generation-side one exactly.
     pub(crate) fn record_or_anon_drop_type_name(&self, ty: &Ty) -> Option<String> {
         if let Some(name) = self.record_drop_type_name(ty) {
             return Some(name);
@@ -727,8 +489,6 @@ impl LowerCtx {
     }
 }
 
-/// The state of one [`LowerCtx::fold_pure_literal_init`] walk: each global's
-/// folded value (or its decline), and the globals whose init is mid-fold.
 #[derive(Default)]
 struct PureLiteralFold {
     memo: std::collections::HashMap<VarId, Option<IrExpr>>,
@@ -736,9 +496,7 @@ struct PureLiteralFold {
 }
 
 impl PureLiteralFold {
-    /// The largest String a fold produces; past it the global walls as before.
     const MAX_STR_BYTES: usize = 1 << 20;
-    /// The largest list a fold produces.
     const MAX_LIST_ELEMS: usize = 1 << 16;
 }
 

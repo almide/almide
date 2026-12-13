@@ -1,9 +1,3 @@
-/// The accumulator variables an `(scalar, Option[scalar])` fold threads through
-/// its body.
-///
-/// All four are `VarId` and were adjacent positional parameters — any
-/// transposition type-checks and then reads or writes the wrong slot, which
-/// produces a wrong VALUE rather than a compile error.
 #[derive(Copy, Clone)]
 pub(crate) struct OptFoldAcc {
     /// The accumulator tuple.
@@ -16,18 +10,12 @@ pub(crate) struct OptFoldAcc {
     pub found_val: VarId,
 }
 
-/// [`OptFoldAcc`] plus the lambda's element parameter.
-///
-/// Projection needs the element parameter (it appears in the body being
-/// projected); emitting the body does not, which is why the two are separate
-/// types rather than one with a field nobody reads.
 #[derive(Copy, Clone)]
 pub(crate) struct OptFoldVars {
     pub param: VarId,
     pub acc: OptFoldAcc,
 }
 
-/// Where the fold's state lives while its body is emitted.
 #[derive(Copy, Clone)]
 pub(crate) struct OptFoldSlots {
     /// The accumulator's scalar half.
@@ -38,10 +26,6 @@ pub(crate) struct OptFoldSlots {
     pub val: ValueId,
 }
 
-/// The GATE of [`LowerCtx::try_lower_defunc_opt_tuple_fold`] — a
-/// `(scalar, Option[scalar])` accumulator seeded `(e0, none)`, the body a
-/// single acc-pair destructure over a tail tree. Returns the destructured
-/// component vars `(p_var, found_var)`.
 fn plan_opt_tuple_fold(
     params: &[(VarId, Ty)],
     body: &IrExpr,
@@ -59,7 +43,6 @@ fn plan_opt_tuple_fold(
                         if a.len() == 1 && !is_heap_ty(&a[0])) => {}
         _ => return None,
     }
-    // Seed: (e0, none).
     let IrExprKind::Tuple { elements: init_elems } = &init.kind else { return None };
     if init_elems.len() != 2 || !matches!(init_elems[1].kind, IrExprKind::OptionNone) {
         return None;
@@ -83,22 +66,6 @@ fn plan_opt_tuple_fold(
 }
 
 impl LowerCtx {
-
-    /// C1 defunc for a `(scalar, Option[scalar])` accumulator fold — the wav
-    /// find_chunk_at scanner: `fold(range, (pos, none), (state, _) => { let (p, found)
-    /// = state; match found { some(_) => state, none => <if-tree over (p', none|some)> } })`.
-    /// The Option component runs as TWO scalar locals (tag: 0=none/1=some, payload);
-    /// every tail leaf is projected per SUB-component (the match-over-found becomes an
-    /// `if tag != 0`). After the loop the Option materializes ONCE — a cap-1 block whose
-    /// len field is OVERWRITTEN with the tag (len-as-tag, no branch) and which this
-    /// SCOPE owns; the result tuple holds it as a BORROWED slot (view semantics — the
-    /// downstream `.1` projection Dup-acquires). Fully rolled back outside the shape.
-    ///
-    /// The body lowers ONCE per iteration as a UNIT control tree (Block stmts and `if`
-    /// conds emitted a single time); each tuple LEAF computes all three component values
-    /// and SetLocals them together. (The earlier per-sub-component PROJECTION re-lowered
-    /// shared preambles up to 3× — value-identical because scalar-only, but it emitted
-    /// 3× the CallFn ops and permanently tripped the corpus `mir <= ir` caps gate.)
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn try_lower_defunc_opt_tuple_fold(
         &mut self,
@@ -116,7 +83,6 @@ impl LowerCtx {
         let acc_var = params[0].0;
         let IrExprKind::Tuple { elements: init_elems } = &init.kind else { return None };
         let IrExprKind::Block { expr: Some(tail), .. } = &body.kind else { return None };
-        // Synthetic vars standing for the tag/payload locals inside projected trees.
         let base = crate::lower::desugar_var_seed();
         let ft = VarId(base);
         let fv = VarId(base + 1);
@@ -206,7 +172,6 @@ impl LowerCtx {
                         def_id: e.def_id,
                     })
                 }
-                // `match found { some(b) => X, none => Y }` → `if ft != 0 then X[b:=fv] else Y`.
                 IrExprKind::Match { subject, arms }
                     if matches!(&subject.kind, IrExprKind::Var { id } if *id == found_var)
                         && arms.len() == 2
@@ -217,8 +182,6 @@ impl LowerCtx {
                 _ => None,
             }
         }
-        /// The `match found { some(b) => X, none => Y }` arm of `project` —
-        /// `if ft != 0 then X[b:=fv] else Y`. Verbatim.
         fn project_found_match(
             e: &IrExpr,
             arms: &[almide_ir::IrMatchArm],
@@ -262,8 +225,6 @@ impl LowerCtx {
                         def_id: e.def_id,
                     })
         }
-        // The tail must be a projectable component tree (the gate) — checked up front so
-        // the single-pass emitter below never leaves partial control flow on a decline.
         let acc = OptFoldAcc { acc: acc_var, found: found_var, found_tag: ft, found_val: fv };
         let vars = OptFoldVars { param: p_var, acc };
         if project(tail, Comp::C0, vars).is_none()
@@ -284,7 +245,6 @@ impl LowerCtx {
                 return None;
             }};
         }
-        // Locals: s0 = seed.0; tag = 0; val = 0.
         let s0 = match self.lower_scalar_value(&init_elems[0]) {
             Some(v) => v,
             None => bail!(),
@@ -297,7 +257,6 @@ impl LowerCtx {
         self.value_of.insert(ft, tloc);
         self.value_of.insert(fv, vloc);
 
-        // Source loop (same skeleton as the scalar-tuple fold).
         let list_v = match self
             .lower_call_args(std::slice::from_ref(xs))
             .ok()
@@ -343,15 +302,11 @@ impl LowerCtx {
             bail!();
         }
         self.drop_arm_locals(body_mark);
-        // The step into a fresh value, then the counter's own slot: a value
-        // defined twice renders as a second (shadowing) local on native.
         let next_v = self.fresh_value();
         self.ops.push(Op::IntBinOp { dst: next_v, op: IntOp::Add, a: i_v, b: one_v });
         self.ops.push(Op::SetLocal { local: i_v, src: next_v });
         self.ops.push(Op::LoopEnd);
 
-        // Materialize the Option ONCE: a cap-1 len-as-tag block — store the payload,
-        // then OVERWRITE len(@4) with the tag (0 → none, 1 → some; cap stays 1).
         let one2 = self.fresh_value();
         self.ops.push(Op::ConstInt { dst: one2, value: 1 });
         let opt = self.fresh_value();
@@ -360,8 +315,6 @@ impl LowerCtx {
             repr: crate::Repr::Ptr { layout: crate::PLACEHOLDER_LAYOUT },
             init: crate::Init::DynList { len: one2 },
         });
-        // A scalar payload (`vloc` is a scalar local): the native leg reads
-        // the block as an `Option<i64>` built from the carried tag.
         crate::option_blocks::record(&self.fn_name, opt);
         let oh = self.fresh_value();
         self.ops.push(Op::Prim { kind: PrimKind::Handle, dst: Some(oh), args: vec![opt] });
@@ -369,10 +322,8 @@ impl LowerCtx {
         self.ops.push(Op::Prim { kind: PrimKind::Store { width: 8 }, dst: None, args: vec![pslot, vloc] });
         let lslot = self.load_addr(oh, 4);
         self.ops.push(Op::Prim { kind: PrimKind::Store { width: 4 }, dst: None, args: vec![lslot, tloc] });
-        // The SCOPE owns the Option block; the tuple below only borrows it.
         self.live_heap_handles.push(opt);
 
-        // The (scalar, Option) result tuple — slot1 is the BORROWED Option handle.
         let two = self.fresh_value();
         self.ops.push(Op::ConstInt { dst: two, value: 2 });
         let tup = self.fresh_value();
@@ -392,9 +343,6 @@ impl LowerCtx {
         Some(tup)
     }
 
-    /// The tuple-LEAF arm of [`Self::emit_opt_tuple_fold_body`] — split for the
-    /// complexity budget. Computes all three component values (they read the
-    /// OLD locals), then SetLocals the three loop-carried locals together.
     fn emit_opt_tuple_fold_leaf(
         &mut self,
         elements: &[IrExpr],
@@ -426,12 +374,6 @@ impl LowerCtx {
         Some(())
     }
 
-    /// SINGLE-PASS body emitter for the (scalar, Option[scalar]) fold: walk the tail as
-    /// a UNIT control tree — Block statements and `if` conditions lower exactly ONCE —
-    /// and at each tuple LEAF compute all three component values (scalar, tag, payload)
-    /// before SetLocal-ing the three loop-carried locals together. A `state` leaf (the
-    /// unchanged accumulator) emits nothing. The shape was pre-validated by `project`
-    /// (the gate), so a `None` here only rolls back through the caller's marks.
     #[allow(clippy::too_many_arguments)]
     fn emit_opt_tuple_fold_body(
         &mut self,
@@ -443,16 +385,10 @@ impl LowerCtx {
         let OptFoldSlots { tag: tloc, .. } = slots;
         use almide_ir::IrPattern;
         match &e.kind {
-            // The unchanged-accumulator leaf (`some(_) => state`): all three locals keep
-            // their values — no ops.
             IrExprKind::Var { id } if *id == acc_var => Some(()),
-            // A tuple LEAF `(e0, none | some(x) | found)` — compute all three component
-            // values FIRST (they read the OLD locals), then SetLocal together.
             IrExprKind::Tuple { elements } if elements.len() == 2 => {
                 self.emit_opt_tuple_fold_leaf(elements, found_var, slots)
             }
-            // A shared preamble Block: statements lower ONCE; per-iteration heap locals
-            // (a `let id = bytes_to_string(…)` String) are freed within the frame.
             IrExprKind::Block { stmts, expr: Some(tail) } => {
                 let mark = self.live_heap_handles.len();
                 self.in_frame += 1;
@@ -472,8 +408,6 @@ impl LowerCtx {
                 self.in_frame -= 1;
                 r
             }
-            // `if cond then A else B` — the cond lowers ONCE (its transient temps freed
-            // in the cond frame); each arm recurses as a unit arm (no merged value).
             IrExprKind::If { cond, then, else_ } => {
                 let c = self.lower_heap_result_cond(cond)?;
                 self.ops.push(Op::IfThen { cond: c, dst: None });
@@ -485,8 +419,6 @@ impl LowerCtx {
                 self.ops.push(Op::EndIf { val: None });
                 el
             }
-            // `match found { some(b) => X, none => Y }` — the tag local IS the cond
-            // (0 = none / 1 = some); the some-arm binder rebinds to the payload var.
             IrExprKind::Match { subject, arms }
                 if matches!(&subject.kind, IrExprKind::Var { id } if *id == found_var)
                     && arms.len() == 2

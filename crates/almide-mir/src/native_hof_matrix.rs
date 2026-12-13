@@ -1,6 +1,3 @@
-// The native renderer owns Matrix values directly; the ordinary runtime
-// also accepts Rc<Matrix> through a declared Deref bound. Borrow each real
-// Matrix for that signature, without copying its data or changing its shape.
 fn matrix_ref_list(d: &DTy, rust: &str, symbol: &str, items: &[&str]) -> Option<bool> {
     if !matches!(d, DTy::List(e) if **e == DTy::Matrix) { return Some(false); }
     if matches!(rust, "&[AlmideMatrix]" | "&AlmideList<AlmideMatrix>" | "AlmideList<AlmideMatrix>") {

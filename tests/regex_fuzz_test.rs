@@ -1,58 +1,17 @@
-//! Differential fuzz lock for the regex engine (the verification-class artifact
-//! backing the rt-oracle-registry flip of the 9 `rt_regex.rs` routines).
-//!
-//! ## What it proves
-//!
-//! The WASM regex engine (`crates/almide-codegen/src/emit_wasm/rt_regex.rs`) is a
-//! hand-written reimplementation of the NATIVE oracle
-//! (`runtime/rs/src/regex.rs`). This test generates a deterministic battery of
-//! `(pattern, haystack)` cases from a grammar covering the supported feature set
-//! (alternation, classes incl. internal escapes, escape atoms incl. negated +
-//! escaped literals and `\b`/`\B`, quantifiers (incl. {n}/{n,}/{n,m} and their
-//! lazy `?` forms), anchors incl. the `(?m)` flag, capturing and `(?:`
-//! non-capturing groups, multibyte + emoji haystacks), batches them into ONE `.almd` program per public op, and asserts
-//! the native-target (= oracle, runs `almide_rt`) and WASM-target outputs are
-//! byte-identical. Batching amortizes the per-program wasm build cost over
-//! hundreds of cases.
-//!
-//! `replace` / `replace_first` ARE fuzzed: the historical native-oracle bug
-//! (index-out-of-bounds panic whenever the pattern can match empty at
-//! end-of-string, e.g. `a*`, ``, `x?`) is fixed in `runtime/rs/src/regex.rs`
-//! (the zero-width advance now guards `chars[end]` at end-of-string), so both ops
-//! are safe to drive against arbitrary empty-matching patterns.
-//!
-//! The grammar also emits EMPTY alternation arms (leading `|a`, trailing `a|`,
-//! middle `a||b`) and the fully-empty pattern, exercising the empty-Seq matcher
-//! path that previously diverged native↔wasm (wasm dropped trailing empty arms).
-//!
-//! Determinism: a fixed-seed SplitMix64 PRNG (`SEED` below). The generated
-//! battery is also materialized to `spec/wasm_cross/regex_fuzz_batch.almd` (a
-//! committed sample) so the `wasm_cross_target_spec` gate runs it too.
-//!
-//! Requires the `almide` release binary (ALMIDE_BIN / target/release/almide) and
-//! wasmtime or Node WASI. Skips cleanly when neither is present.
-
 use std::path::Path;
 use std::process::Command;
 
-/// Documented PRNG seed — change only with intent (regenerates the whole battery).
 const SEED: u64 = 0x5EED_1234_ABCD_F00D;
-/// Cases per op batch in the live differential (committed CI size).
 const CASES_PER_OP: usize = 220;
 
-/// Cases-per-op actually used: `REGEX_FUZZ_CASES` env override (for a one-time
-/// larger sweep) else the committed `CASES_PER_OP`.
 fn cases_per_op() -> usize {
     std::env::var("REGEX_FUZZ_CASES")
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(CASES_PER_OP)
 }
-/// Cases per op written to the committed `spec/wasm_cross` sample (smaller, so the
-/// gate stays fast).
 const SAMPLE_CASES_PER_OP: usize = 30;
 
-// ── PRNG (SplitMix64) ──
 struct Rng(u64);
 impl Rng {
     fn next_u64(&mut self) -> u64 {
@@ -71,9 +30,6 @@ impl Rng {
     }
 }
 
-// ── Grammar ──
-// Atoms both engines support, kept ASCII for class/escape semantics (native
-// \d\w\s are ASCII-only; multibyte appears in haystacks and as literal atoms).
 const LITERALS: &[&str] = &["a", "b", "c", "z", "本", "é", "🦀"];
 const ESCAPES: &[&str] = &["\\d", "\\D", "\\w", "\\W", "\\s", "\\S", "\\.", "\\+", "\\\\", "\\b", "\\B"];
 const CLASSES: &[&str] = &[
@@ -96,22 +52,15 @@ fn gen_piece(rng: &mut Rng) -> String {
     format!("{}{}", gen_atom(rng), rng.pick(QUANTS))
 }
 
-/// A single alternative: a short sequence of pieces (occasionally EMPTY, to
-/// exercise empty-arm matching), optionally one capture group.
 fn gen_seq(rng: &mut Rng, allow_group: bool) -> String {
-    // 1-in-5 alternatives are empty (n == 0) → an empty Seq.
     let n = if rng.below(5) == 0 { 0 } else { 1 + rng.below(3) };
     let mut s = String::new();
-    // `rng.below(n)` requires n > 0; an empty Seq (n == 0) never hosts a group.
     let group_at = if allow_group && n > 0 && rng.below(3) == 0 { rng.below(n) as i64 } else { -1 };
     for i in 0..n {
         if i as i64 == group_at {
-            // a small inner alternation inside a capture group; one arm is
-            // occasionally empty (`(a|)`, `(|a)`) to exercise empty group arms.
             let lhs = if rng.below(4) == 0 { String::new() } else { gen_piece(rng) };
             let rhs = if rng.below(4) == 0 { String::new() } else { gen_piece(rng) };
             let inner = format!("{lhs}|{rhs}");
-            // 1-in-3 groups are non-capturing `(?:` — same backtracking, no slot.
             s.push_str(if rng.below(3) == 0 { "(?:" } else { "(" });
             s.push_str(&inner);
             s.push(')');
@@ -123,7 +72,6 @@ fn gen_seq(rng: &mut Rng, allow_group: bool) -> String {
     s
 }
 
-/// A full pattern: 1-3 top-level alternatives, optional anchors.
 fn gen_pattern(rng: &mut Rng, allow_group: bool) -> String {
     let nalts = 1 + rng.below(3);
     let mut alts = Vec::new();
@@ -134,7 +82,6 @@ fn gen_pattern(rng: &mut Rng, allow_group: bool) -> String {
     if rng.below(4) == 0 {
         p = format!("^{}", p);
     }
-    // 1-in-6 patterns carry the (?m) flag so ^/$ also see line breaks.
     if rng.below(6) == 0 {
         p = format!("(?m){}", p);
     }
@@ -152,7 +99,6 @@ const HAYSTACKS: &[&str] = &[
 
 fn gen_haystack(rng: &mut Rng) -> String {
     if rng.below(3) == 0 {
-        // assemble a small random string from the alphabet so matches are frequent
         let alpha = ["a", "b", "c", "1", "2", " ", "_", "本", "@", "."];
         let n = rng.below(12);
         (0..n).map(|_| rng.pick(&alpha)).collect()
@@ -161,7 +107,6 @@ fn gen_haystack(rng: &mut Rng) -> String {
     }
 }
 
-/// Escape a Rust/Almide string literal for embedding in source.
 fn almd_lit(s: &str) -> String {
     let mut out = String::from("\"");
     for c in s.chars() {
@@ -178,17 +123,11 @@ fn almd_lit(s: &str) -> String {
     out
 }
 
-/// The public ops driven differentially. `replace`/`replace_first` are now safe
-/// to fuzz against empty-matching patterns (the native end-of-string index guard
-/// is fixed). Each maps a `(pat, hay)` to a `println(...)` line of a stable
-/// rendering. The replacement is a fixed sentinel (`<R>`) inserted verbatim —
-/// the engine's behavior under fuzzing is the match/advance logic, not the rep.
 const OPS: &[&str] = &[
     "is_match", "find", "find_all", "full_match", "captures", "split",
     "replace", "replace_first",
 ];
 
-/// Replacement sentinel for the two replace ops (verbatim insertion).
 const REP: &str = "<R>";
 
 fn render_call(op: &str, pat: &str, hay: &str) -> String {
@@ -231,7 +170,6 @@ fn build_program(rng: &mut Rng, op: &str, cases: usize) -> String {
     src
 }
 
-// ── binary / runners ──
 fn almide_bin() -> String {
     if let Ok(bin) = std::env::var("ALMIDE_BIN") {
         return bin;
@@ -275,7 +213,6 @@ fn run_wasm(src_path: &Path, wasm_path: &Path) -> Option<String> {
             String::from_utf8_lossy(&build.stderr)
         );
     }
-    // wasmtime preferred; fall back to Node WASI.
     if let Ok(out) = Command::new("wasmtime")
         .arg(wasm_path.to_str().unwrap())
         .output()
@@ -314,7 +251,6 @@ fn tools_available() -> bool {
     wasmtime || node
 }
 
-/// Core: generate `cases` per op, run native (oracle) vs wasm, assert identical.
 #[test]
 fn regex_differential_fuzz() {
     if !tools_available() {
@@ -334,7 +270,6 @@ fn regex_differential_fuzz() {
         let wasm = run_wasm(&src_path, &wasm_path).expect("wasm");
 
         if native != wasm {
-            // find first differing line for a small repro
             let nl: Vec<&str> = native.lines().collect();
             let wl: Vec<&str> = wasm.lines().collect();
             let mut first = String::from("(lengths differ)");
@@ -352,10 +287,6 @@ fn regex_differential_fuzz() {
     }
 }
 
-/// Materialize a small deterministic sample into the committed wasm_cross corpus
-/// so the spec gate exercises the fuzz grammar too. Run with
-/// `ALMIDE_WRITE_FUZZ_CORPUS=1` to (re)generate the file; otherwise this test is
-/// a no-op assertion that the committed file exists.
 #[test]
 fn regex_fuzz_corpus_present() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))

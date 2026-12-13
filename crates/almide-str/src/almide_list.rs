@@ -1,29 +1,6 @@
-// AlmideList: ADR-0037's shared list block (stage 1: the type, its tests and Miri).
-//
-// One heap block `[rc, len, cap | elements]` with a 32-byte, 16-aligned header:
-// - `Clone` adds one to `rc`; it never copies the elements.
-// - `Drop` takes one away; the last owner drops the elements and frees the block.
-// - `rc == 0` marks the immortal static empty block. It is shared by every element
-//   type aligned to at most 16, is never counted, written or freed, and is never
-//   reported as unique, so the first write to an empty list allocates.
-// Writes go through `make_mut()`, which copies a shared block first (`Rc::make_mut`
-// semantics): the `&mut [T]` it lends borrows the handle, so the block cannot be
-// cloned while it is lent (ADR-0037 Q1).
-//
-// Counts are atomic: a list may cross a `fan` thread, and the owner ruled atomic
-// counts the default until a measured non-atomic fast path exists (ADR-0037 Q1).
-// Inside a marking window (`almide_str_mark_reachable`) a clone also clones every
-// element once, so the strings a list holds are marked as a clone of a `Vec` marked
-// them.
-//
-// Splice discipline (as almide_str.rs, which this file is spliced after): no
-// `crate::` paths, and `use` lines at the top level only. `ALMIDE_STR_MARKING` is
-// almide_str.rs's marking window.
-
 use std::marker::PhantomData;
 use std::sync::atomic::AtomicUsize as AlmideListCount;
 
-/// The block header. The elements follow it at [`almide_list_offset`].
 #[repr(C, align(16))]
 pub(crate) struct AlmideListHeader {
     rc: AlmideListCount,
@@ -31,38 +8,30 @@ pub(crate) struct AlmideListHeader {
     cap: usize,
 }
 
-/// The header's size: 32 bytes on a 64-bit target, a multiple of its 16-byte alignment.
 const ALMIDE_LIST_HDR: usize = std::mem::size_of::<AlmideListHeader>();
 
-/// The largest element alignment the static empty block serves. A more aligned
-/// element type allocates its empty list (ADR-0037 Q2).
 const ALMIDE_LIST_STATIC_ALIGN: usize = std::mem::align_of::<AlmideListHeader>();
 
-/// The one static empty block (ADR-0037 Q2): `rc == 0`, no elements, no capacity.
 static ALMIDE_LIST_EMPTY: AlmideListHeader = AlmideListHeader { rc: AlmideListCount::new(0), len: 0, cap: 0 };
 
-/// Where the elements of a `T` list start: the header rounded up to `T`'s alignment.
 #[inline]
 const fn almide_list_offset<T>() -> usize {
     let a = std::mem::align_of::<T>();
     ALMIDE_LIST_HDR.div_ceil(a) * a
 }
 
-/// The block's alignment for `T`: the header's, or `T`'s when that is larger.
 #[inline]
 const fn almide_list_align<T>() -> usize {
     let a = std::mem::align_of::<T>();
     if a > ALMIDE_LIST_STATIC_ALIGN { a } else { ALMIDE_LIST_STATIC_ALIGN }
 }
 
-/// The block's layout for `cap` elements, or `None` when it would overflow.
 fn almide_list_try_layout<T>(cap: usize) -> Option<Layout> {
     let elems = std::mem::size_of::<T>().checked_mul(cap)?;
     let size = almide_list_offset::<T>().checked_add(elems)?;
     Layout::from_size_align(size, almide_list_align::<T>()).ok()
 }
 
-/// A `TryReserveError` to return: std builds one only inside its own reserve, so ask it for a capacity that cannot fit.
 #[cold]
 fn almide_list_reserve_error() -> std::collections::TryReserveError {
     Vec::<u8>::new().try_reserve_exact(usize::MAX).expect_err("usize::MAX bytes never fit")
@@ -74,7 +43,6 @@ fn almide_list_layout<T>(cap: usize) -> Layout {
     Layout::from_size_align(size, almide_list_align::<T>()).expect("AlmideList capacity overflow")
 }
 
-/// A fresh heap block with `rc = 1`, `len = 0` and room for `cap` elements.
 fn almide_list_alloc<T>(cap: usize) -> NonNull<AlmideListHeader> {
     let layout = almide_list_layout::<T>(cap);
     // SAFETY: the layout's size is at least the header's, so it is non-zero.
@@ -139,7 +107,6 @@ impl<T> AlmideList<T> {
     /// Never true for the static empty block.
     #[inline]
     pub fn is_unique(&self) -> bool {
-        // `Acquire` pairs with the `Release` of another owner's drop, so its reads of the elements come before our writes.
         self.header().rc.load(AtomicOrdering::Acquire) == 1
     }
 
@@ -162,7 +129,6 @@ impl<T> AlmideList<T> {
         unsafe { std::slice::from_raw_parts(self.data(), self.len()) }
     }
 
-    /// A unique block with room for `extra` more elements: the block itself when it is unique and has the room, else a copy.
     fn reserve_unique(&mut self, extra: usize) where T: Clone {
         let len = self.len();
         let need = len.checked_add(extra).expect("AlmideList capacity overflow");
@@ -178,8 +144,6 @@ impl<T> AlmideList<T> {
         *self = fresh;
     }
 
-    /// Fills this fresh, unique, empty block (capacity at least `src.len()`) with clones of `src`. A panicking `clone`
-    /// leaves the block holding exactly the elements written so far, so dropping it drops those.
     fn fill_fresh(&self, src: &[T]) where T: Clone {
         debug_assert!(self.is_unique() && self.is_empty() && self.capacity() >= src.len());
         let mut set = AlmideListSetLen { block: self.ptr, len: 0 };
@@ -189,7 +153,6 @@ impl<T> AlmideList<T> {
         almide_list_clone_into(dst, src, &mut set.len);
     }
 
-    /// Grows a unique heap block so `need` elements fit. The capacity at least doubles.
     #[cold]
     fn grow(&mut self, need: usize) {
         debug_assert!(self.is_unique());
@@ -212,7 +175,6 @@ impl<T> AlmideList<T> {
         if len == 0 {
             return &mut [];
         }
-        // The copy of a shared block stays out of line: an element write in a loop inlines only the count check.
         if !self.is_unique() {
             self.unshare();
         }
@@ -220,7 +182,6 @@ impl<T> AlmideList<T> {
         unsafe { std::slice::from_raw_parts_mut(self.data(), len) }
     }
 
-    /// Replaces a shared block with a unique copy of its elements.
     #[cold]
     #[inline(never)]
     fn unshare(&mut self) where T: Clone {
@@ -251,7 +212,6 @@ impl<T> AlmideList<T> {
         AlmideListPusher { data: self.data(), len: 0, cap: 0, list: self }
     }
 
-    /// `push` when the block is shared, static or full.
     #[cold]
     #[inline(never)]
     fn push_slow(&mut self, x: T) where T: Clone {
@@ -381,10 +341,6 @@ impl<T> AlmideList<T> {
         }
     }
 
-    /// Keeps the elements `keep` accepts, in order. `keep` sees the last element kept so far (`None` before the
-    /// first) and the candidate. A unique block is compacted in place (no allocation, as `Vec::retain`); a shared
-    /// one is left to its other owners and only the kept elements are cloned. A panic in `keep` or in a dropped
-    /// element's `drop` leaves the list holding the elements kept so far and then the ones not yet looked at.
     fn compact(&mut self, mut keep: impl FnMut(Option<&T>, &T) -> bool) where T: Clone {
         let len = self.len();
         if len == 0 {
@@ -433,7 +389,6 @@ impl<T> AlmideList<T> {
                     c.kept += 1;
                     c.read += 1;
                 } else {
-                    // Counted as gone before its drop runs, so a panicking drop is never repeated.
                     c.read += 1;
                     std::ptr::drop_in_place(cur);
                 }
@@ -567,7 +522,6 @@ impl<T> AlmideList<T> {
         self.pop().expect("a non-empty list")
     }
 
-    /// The last owner: drops the elements and frees the block.
     fn free_block(&mut self) {
         debug_assert!(!std::ptr::eq(self.ptr.as_ptr().cast_const(), &ALMIDE_LIST_EMPTY), "the static empty block is never freed");
         let (len, cap) = (self.len(), self.capacity());
@@ -581,8 +535,6 @@ impl<T> AlmideList<T> {
 }
 
 impl<T> Drop for AlmideList<T> {
-    /// The static empty block (what `new`, `Default` and `std::mem::take` leave) inlines to one load and compare;
-    /// releasing a heap block stays out of line.
     #[inline]
     fn drop(&mut self) {
         if !self.is_static() {
@@ -592,13 +544,11 @@ impl<T> Drop for AlmideList<T> {
 }
 
 impl<T> AlmideList<T> {
-    /// Gives up this handle's count on a heap block, freeing the block (and dropping its elements) at the last one.
     #[inline(never)]
     fn release(&mut self) {
         if self.header().rc.fetch_sub(1, AtomicOrdering::Release) != 1 {
             return;
         }
-        // Every other owner's use of the block happens before the free.
         fence(AtomicOrdering::Acquire);
         self.free_block();
     }
@@ -606,14 +556,12 @@ impl<T> AlmideList<T> {
 
 impl<T: Clone> Clone for AlmideList<T> {
     fn clone(&self) -> Self {
-        // Inside a marking window, every element is cloned once so the blocks it reaches are marked too.
         if ALMIDE_STR_MARKING.load(AtomicOrdering::Relaxed) != 0 {
             for x in self.as_slice() {
                 drop(x.clone());
             }
         }
         if !self.is_static() && self.header().rc.fetch_add(1, AtomicOrdering::Relaxed) > isize::MAX as usize {
-            // An overflowing count would free a live block; abort as `Arc` does.
             std::process::abort();
         }
         AlmideList { ptr: self.ptr, _elems: PhantomData }
@@ -634,8 +582,6 @@ impl<T> Deref for AlmideList<T> {
     }
 }
 
-/// Writing through the slice copies a shared block first (ADR-0037 D2), so `xs[i] = v`, `xs.sort()` and every
-/// other `&mut [T]` edit is copy-on-write.
 impl<T: Clone> std::ops::DerefMut for AlmideList<T> {
     #[inline]
     fn deref_mut(&mut self) -> &mut [T] {
@@ -643,11 +589,9 @@ impl<T: Clone> std::ops::DerefMut for AlmideList<T> {
     }
 }
 
-/// The elements by value: moved out when this handle is the only owner, cloned otherwise.
 impl<T: Clone> IntoIterator for AlmideList<T> {
     type Item = T;
     type IntoIter = AlmideListIntoIter<T>;
-    /// No allocation: a unique block hands its elements out by move, a shared one by clone.
     fn into_iter(self) -> Self::IntoIter {
         let end = self.len();
         let unique = end > 0 && self.is_unique();
@@ -675,7 +619,6 @@ impl<T: Clone> AlmideList<T> {
         // SAFETY: the block is unique with room for `n` more, so slots `base..base + n` are uninitialised.
         let to = unsafe { self.data().add(base) };
         let mut set = AlmideListSetLen { block: self.ptr, len: base };
-        // `src` as its by-value iterator: on a panic in `f` it drops (or releases) what was not taken.
         let mut src = src.into_iter();
         let from = src.list.data();
         let mut i = 0;
@@ -707,13 +650,10 @@ impl<T: Clone> AlmideList<T> {
             && std::mem::align_of::<T>() == std::mem::align_of::<U>()
             && std::mem::size_of::<T>() > 0;
         if len == 0 || !fits || !self.is_unique() {
-            // One block at its final capacity, filled by the source's count.
             let mut out = AlmideList::<U>::with_capacity(len);
             out.extend_indexed(self, |_, x| f(x));
             return out;
         }
-        /// Unwinding out of `f` at element `done`: the `done` elements already written are `U`s, the one `f` was
-        /// handed is gone, the rest are `T`s. Drop each as what it is, then free the block.
         struct Unwind<T, U> {
             ptr: NonNull<AlmideListHeader>,
             done: usize,
@@ -789,7 +729,6 @@ impl<T: Clone> Iterator for AlmideListIntoIter<T> {
         let n = self.end - self.next;
         (n, Some(n))
     }
-    /// The whole rest in one loop per mode, so the move-or-clone choice is made once, not per element.
     #[inline]
     fn fold<B, F: FnMut(B, T) -> B>(mut self, init: B, mut f: F) -> B {
         let data = self.list.data();
@@ -797,7 +736,6 @@ impl<T: Clone> Iterator for AlmideListIntoIter<T> {
         if self.unique {
             while self.next < self.end {
                 let i = self.next;
-                // `next` moves first: a panic in `f` leaves the rest for the iterator's drop.
                 self.next += 1;
                 // SAFETY: as `element`: `i` is in `next..end`, taken once, and the block no longer drops it.
                 acc = f(acc, unsafe { std::ptr::read(data.add(i)) });
@@ -825,7 +763,6 @@ impl<T: Clone> DoubleEndedIterator for AlmideListIntoIter<T> {
 }
 
 impl<T: Clone> Clone for AlmideListIntoIter<T> {
-    /// The elements not yet yielded, cloned into a block of their own (as `vec::IntoIter` clones its rest).
     fn clone(&self) -> Self {
         // SAFETY: `next..end` holds initialised elements in either mode: none of them has been moved out.
         let rest: &[T] = unsafe { std::slice::from_raw_parts(self.list.data().add(self.next), self.end - self.next) };
@@ -836,8 +773,6 @@ impl<T: Clone> Clone for AlmideListIntoIter<T> {
 impl<T: Clone> ExactSizeIterator for AlmideListIntoIter<T> {}
 impl<T: Clone> std::iter::FusedIterator for AlmideListIntoIter<T> {}
 
-/// The iterator of [`AlmideList::drain`]: yields `start..end` by value out of a unique block. On drop it drops the
-/// elements not taken and moves the tail `tail..tail + tail_len` down to `start`.
 pub(crate) struct AlmideListDrain<'a, T> {
     block: NonNull<AlmideListHeader>,
     data: *mut T,
@@ -883,10 +818,8 @@ impl<T> std::iter::FusedIterator for AlmideListDrain<'_, T> {}
 impl<T> Drop for AlmideListDrain<'_, T> {
     fn drop(&mut self) {
         if self.start == self.tail {
-            // Nothing was drained: the list (possibly the static block) was not touched.
             return;
         }
-        /// Moves the tail down even when an element's drop below panics.
         struct MoveTail<T> {
             block: NonNull<AlmideListHeader>,
             data: *mut T,
@@ -923,10 +856,6 @@ impl<T: Clone> Drop for AlmideListIntoIter<T> {
     }
 }
 
-/// Writes clones of `src` into the uninitialised `dst` (the same length), counting each one into `len` as it lands so a
-/// panicking `clone` leaves `len` covering the elements written so far. The two slices arrive as distinct borrows, so
-/// the backend knows they do not overlap: for an element whose clone is a plain copy the loop becomes one `memcpy`
-/// (the shape of `MaybeUninit::write_clone_of_slice`, which is newer than the workspace's minimum Rust).
 #[inline]
 fn almide_list_clone_into<T: Clone>(dst: &mut [std::mem::MaybeUninit<T>], src: &[T], len: &mut usize) {
     let n = dst.len();
@@ -959,7 +888,6 @@ impl<'a, T: Clone> AlmideListPusher<'a, T> {
         self.len += 1;
     }
 
-    /// Writes the length back, makes the block unique with room for one more, and reloads the locals.
     #[cold]
     #[inline(never)]
     fn refill(&mut self) {
@@ -986,8 +914,6 @@ impl<'a, T: Clone> Drop for AlmideListPusher<'a, T> {
     }
 }
 
-// `push_lane` appends an `Int` lane as one element, converted by Rust's `as` cast as the native render converts
-// that lane to the element type: `Bytes` keeps the low 8 bits, a `List[Int]` takes the lane as it is.
 impl AlmideListPusher<'_, u8> {
     #[inline]
     pub fn push_lane(&mut self, x: i64) {
@@ -1002,16 +928,12 @@ impl AlmideListPusher<'_, i64> {
     }
 }
 
-/// The length of a unique heap block being filled, counted in a local and written back when dropped (also when a
-/// `clone` or an iterator panics, for the elements written so far).
 struct AlmideListSetLen {
     block: NonNull<AlmideListHeader>,
     len: usize,
 }
 
 impl Drop for AlmideListSetLen {
-    // Inline: an out-of-line drop takes the guard's address, and then every element store through the block's raw
-    // pointer may alias `len`, so a fill loop stores and reloads it per element.
     #[inline]
     fn drop(&mut self) {
         // SAFETY: the block is the unique heap block being filled; `len` counts its initialised elements.
@@ -1019,8 +941,6 @@ impl Drop for AlmideListSetLen {
     }
 }
 
-/// [`Extend::extend`] past its reserved room: writes `len` back, makes room for one more in the (still unique) block
-/// and returns its new header, data pointer and capacity.
 #[cold]
 #[inline(never)]
 fn almide_list_extend_grow<T: Clone>(list: &mut AlmideList<T>, len: usize) -> (NonNull<AlmideListHeader>, *mut T, usize) {
@@ -1040,18 +960,11 @@ impl<T: Clone> Extend<T> for AlmideList<T> {
             }
             return;
         }
-        // The reserved room fills with the length, data pointer and capacity in locals, driven by the iterator's own
-        // `fold` (an iterator that yields more than its hint grows the block in `almide_list_extend_grow`, out of line,
-        // which takes none of the locals' addresses).
         self.reserve_unique(hint);
         let mut data = self.data();
         let mut cap = self.capacity();
         let mut set = AlmideListSetLen { block: self.ptr, len: self.len() };
         let list = &mut *self;
-        // `move`: the closure owns the locals and the guard, which writes the length back when the closure is
-        // dropped (also on a panic), so they stay in registers across the loop. The guard is named whole: a move
-        // closure naming only its `Copy` fields would capture copies of them, and the guard would write back the
-        // length it started with.
         it.for_each(move |x| {
             let set = &mut set;
             if set.len == cap {
@@ -1107,8 +1020,6 @@ impl<T> From<Vec<T>> for AlmideList<T> {
 }
 
 impl<T, const N: usize> From<[T; N]> for AlmideList<T> {
-    /// A literal's elements moved into one block of exactly `N` (`almide_list![a, b, ..]`): one allocation, where
-    /// going through `vec!` allocated the `Vec` buffer and then the block.
     fn from(a: [T; N]) -> Self {
         let out = AlmideList::<T>::with_capacity(N);
         if N > 0 {
@@ -1125,7 +1036,6 @@ impl<T, const N: usize> From<[T; N]> for AlmideList<T> {
 }
 
 impl<T: Clone> From<&AlmideList<T>> for AlmideList<T> {
-    /// Another owner of the block, O(1) (ADR-0037 D4): `Vec::from(&v)` is a copy in std's spelling.
     fn from(xs: &AlmideList<T>) -> Self {
         xs.clone()
     }
@@ -1139,7 +1049,6 @@ impl<T: Clone> From<&[T]> for AlmideList<T> {
     }
 }
 
-// The full path: `FromIterator` is only in the 2021 prelude (see almide_str.rs).
 impl<T: Clone> std::iter::FromIterator<T> for AlmideList<T> {
     fn from_iter<I: IntoIterator<Item = T>>(it: I) -> Self {
         let it = it.into_iter();
@@ -1163,9 +1072,6 @@ impl<T: PartialEq> PartialEq for AlmideList<T> {
     }
 }
 
-// A borrowed list (`*xs` of a `&[T]` param) compared with a list value, the
-// way `[T] == Vec<T>` holds for std vectors. Only this direction: a second
-// `PartialEq` on `AlmideList` would make `list == iter.collect()` ambiguous.
 impl<T: PartialEq> PartialEq<AlmideList<T>> for [T] {
     fn eq(&self, o: &AlmideList<T>) -> bool {
         self == o.as_slice()
@@ -1275,8 +1181,6 @@ impl<T: Clone> AlmideList<T> {
     }
 }
 
-/// A fresh heap block of `n > 0` elements whose bytes are all zero (`alloc_zeroed`, so the
-/// allocator may hand back untouched pages): only the header is written.
 fn almide_list_alloc_zeroed<T>(n: usize) -> NonNull<AlmideListHeader> {
     let layout = almide_list_layout::<T>(n);
     // SAFETY: the layout's size is at least the header's, so it is non-zero.
@@ -1289,8 +1193,6 @@ fn almide_list_alloc_zeroed<T>(n: usize) -> NonNull<AlmideListHeader> {
 }
 
 impl<T> AlmideList<T> {
-    /// `n` clones of `x` (`vec![x; n]`): one block at its final capacity, filled in place;
-    /// the last element is `x` itself.
     pub(crate) fn from_elem(x: T, n: usize) -> Self where T: Clone {
         if n == 0 {
             return Self::new();
@@ -1373,7 +1275,6 @@ impl<T: AlmideZeroValid> AlmideListFillZeroed<T> for &&AlmideListElem<T> {
         if n == 0 || bytes.iter().any(|&b| b != 0) {
             return AlmideList::from_elem(x, n);
         }
-        // The zeroed block holds `n` copies of `x`: its bytes are `x`'s, and a copy of `x` is its bytes.
         AlmideList { ptr: almide_list_alloc_zeroed::<T>(n), _elems: PhantomData }
     }
 }

@@ -1,14 +1,3 @@
-//! The three legs `almide apply` runs on each side of an edit (#2147): the
-//! reach scan that decides WHAT to run, and the check / test / contract runs.
-//!
-//! Every run is a child `almide` process (`current_exe`, the flags a human
-//! would type), exactly as the MCP tools run it: the check leg reads the very
-//! JSON `almide check --json` prints, so a field that output grows reaches the
-//! caller untouched. The after-side child gets the source overlay
-//! (`almide::source_overlay`) through its two switches; the before-side child
-//! gets neither. A child is killed with its whole process group when it
-//! outlives the timeout, so a hanging test binary cannot outlive the verdict.
-
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -45,11 +34,8 @@ pub fn run_self(args: &[&str], overlay: Option<&OverlayEnv>, timeout: Duration) 
     use std::io::Read;
     let exe = std::env::current_exe().map_err(|e| format!("cannot locate the almide binary: {}", e))?;
     let mut cmd = std::process::Command::new(exe);
-    // The legs read each command's own rows (`check --json`'s one diagnostic
-    // per line), not the shared envelope (#4590).
     cmd.arg("--raw-json");
     if let Some(ov) = overlay {
-        // Before the subcommand: the overlay is a top-level argument (#4129).
         cmd.arg("--survive-overlay").arg(&ov.target).arg("--survive-overlay-text").arg(&ov.text_file);
     }
     cmd.args(args)
@@ -105,8 +91,6 @@ fn tail(s: &str, limit: usize) -> String {
     s[cut..].to_string()
 }
 
-// ── reach ───────────────────────────────────────────────────────────────────
-
 /// Does `text` carry a `test` block (the predicate `almide test` discovers by)?
 pub fn has_tests(text: &str) -> bool {
     text.starts_with("test ") || text.contains("\ntest ")
@@ -145,14 +129,11 @@ fn walk_almd(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// `./a/b.almd` → `a/b.almd`: the spelling a caller typed, not the walker's.
 fn display_path(p: &Path) -> String {
     let s = p.to_string_lossy().to_string();
     s.strip_prefix("./").map(str::to_string).unwrap_or(s)
 }
 
-/// Does `file`'s import closure load `edited`? Parse errors and resolution
-/// failures are a no: that file cannot reach anything on this side.
 fn reaches(file: &Path, edited: &Path, deps: &[(almide::project::PkgId, PathBuf)]) -> bool {
     let Ok(src) = almide::source_overlay::read_to_string(file) else { return false };
     let tokens = almide::lexer::Lexer::tokenize(&src);
@@ -191,8 +172,6 @@ pub fn reach_set(root: &Path, edited_display: &str, edited: &Path, after_text: &
     }
     out
 }
-
-// ── check leg ───────────────────────────────────────────────────────────────
 
 /// `almide check <entry> --json` for every entry, into [`Diag`]s. A run that
 /// printed no JSON and still failed (a total failure before the JSON path,
@@ -235,8 +214,6 @@ pub fn check_leg(
     Ok(diags)
 }
 
-// ── test leg ────────────────────────────────────────────────────────────────
-
 /// One test's outcome on one side, and its failure record when it failed.
 pub struct TestOutcome {
     pub status: &'static str,
@@ -247,10 +224,6 @@ pub fn test_good(s: &str) -> bool {
     s == "pass" || s == "ignored"
 }
 
-/// The libtest verdict lines of a captured, single-threaded run:
-/// `test <path> ... ok|FAILED|ignored`. A header with no verdict is the test
-/// that took the process down (an assert abort exits the process under
-/// capture), reported as `fail`.
 fn verdicts(output: &str, exit_code: i32) -> Vec<(String, &'static str)> {
     let mut out: Vec<(String, &'static str)> = Vec::new();
     let mut pending: Option<String> = None;
@@ -329,8 +302,6 @@ pub fn cmd_survive_test_leg(file: &str) {
     };
     crate::out(&line.to_string());
 }
-
-// ── contract leg ────────────────────────────────────────────────────────────
 
 /// One contract fixture on one side: native `almide run` against
 /// `almide run --target wasm`, stdout and exit code byte-for-byte — the

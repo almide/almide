@@ -1,14 +1,5 @@
-//! A heap module-level `let` compared in an `if` condition and read again
-//! after it (`if list.take(t, 2) == ALERT and room >= span(w, ALERT) then
-//! ALERT + ..`). The comparison built the global's block as a temporary of
-//! the condition and freed it there, while the name stayed cached as that
-//! block, so the later readers were handed the freed value and the ownership
-//! certifier refused the function (use after free). The cache entry now ends
-//! with the block: each later reader builds its own.
 use std::process::Command;
 
-/// A list global and a string global, each compared in a condition and read
-/// again in the rest of the condition and in the taken arm, in a loop.
 const SHAPE: &str = r##"let ALERT: List[Int] = [0x2022, 0x20]
 let TAG: String = "alert"
 
@@ -42,8 +33,6 @@ fn main() -> Unit = {
 
 const SHAPE_STDOUT: &str = "8226,32,99,100,101\n32,97\n99,100,101\nalert!: disk alert: disk:alert note:alert\n26999\n";
 
-/// Readers the cache serves as before: straight-line reuse, a global read in
-/// both arms, and a comparison with no later reader.
 const CONTROL: &str = r##"let ALERT: List[Int] = [0x2022, 0x20]
 let CAP: Int = 3
 

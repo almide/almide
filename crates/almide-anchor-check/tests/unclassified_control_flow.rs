@@ -1,11 +1,3 @@
-//! #4854: the checker's control-flow domain is declared, not defaulted. A
-//! module using an operator from a proposal whose branches the checker does
-//! not classify (legacy exception handling's `try` / `delegate`) is REFUSED at
-//! decode, where it used to be read as if the operator did not branch; and the
-//! depth of every instruction is the validator's own control stack, so a
-//! block-opening operator the old list did not name cannot mis-depth the rest.
-//! Row `anchor.branch-target-depth`.
-
 #[path = "../../../tests/support/novel.rs"]
 mod novel;
 
@@ -30,23 +22,13 @@ fn novel_depth_is_the_validators_control_stack() {
     let f = novel::ident("g");
     let m = wat::parse_str(format!("(module (func ${f} (block (loop (block (nop))))))")).expect("the probe module parses");
     let bodies = decode(&m).expect("the probe module decodes");
-    // block, loop, block, nop, end, end, end, end(fn)
     assert_eq!(bodies[0].depth, vec![0, 1, 2, 3, 3, 2, 1, 0]);
 }
 
-/// Task-6 (3): every control operator the checker's domain admits, classified
-/// by `branch_target` — a branch names the frame it leaves to, an exit of the
-/// function answers `Some(0)`, everything else does not branch — and every
-/// operator outside the domain (GC, legacy and current exception handling,
-/// stack switching, the function-references branches and calls) or no operator at all (an unassigned opcode byte) is
-/// refused at decode. Each module is a fresh function, so no table of names
-/// stands in for the operators.
 #[test]
 fn novel_every_control_operator_is_classified_or_refused() {
     use almide_anchor_check::branch_target;
     let f = novel::ident("f");
-    // (operator's text name as it opens the instruction, its function body, the
-    // expected answer of branch_target at that instruction)
     let admitted: &[(&str, String, Option<u32>)] = &[
         ("Unreachable", "unreachable".into(), None),
         ("Nop", "nop".into(), None),
@@ -94,14 +76,12 @@ fn novel_every_control_operator_is_classified_or_refused() {
         let bytes = wat::parse_str(format!("(module {items})")).unwrap_or_else(|e| panic!("{name} does not assemble: {e}"));
         assert!(decode(&bytes).is_err(), "{name} was decoded as if the checker classified it");
     }
-    // An unassigned opcode byte: a one-function module whose body is that
-    // byte then `end` — no operator, so decode refuses it.
     for byte in [0x27u8, 0xc5] {
         let bytes = [
-            0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, // magic, version
-            0x01, 0x04, 0x01, 0x60, 0x00, 0x00, // type: () -> ()
-            0x03, 0x02, 0x01, 0x00, // func 0: type 0
-            0x0a, 0x05, 0x01, 0x03, 0x00, byte, 0x0b, // code: no locals, byte, end
+            0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+            0x01, 0x04, 0x01, 0x60, 0x00, 0x00,
+            0x03, 0x02, 0x01, 0x00,
+            0x0a, 0x05, 0x01, 0x03, 0x00, byte, 0x0b,
         ];
         assert!(decode(&bytes).is_err(), "unassigned opcode {byte:#04x} was decoded");
     }

@@ -1,11 +1,3 @@
-//! LICM (Loop-Invariant Code Motion) pass.
-//!
-//! Identifies expressions inside loops that depend only on variables defined
-//! outside the loop and contain no side effects. Hoists them to `let` bindings
-//! before the loop to avoid redundant re-evaluation.
-//!
-//! Target: all targets (target-independent optimization).
-
 use std::collections::{HashMap, HashSet};
 use almide_base::intern::Sym;
 use almide_ir::*;
@@ -13,8 +5,6 @@ use almide_ir::mut_args::{place_root, CallWrites, MutParamTable};
 use almide_ir::visit::{walk_expr, IrVisitor};
 use super::pass::{NanoPass, PassResult, Target};
 
-/// What every call writes through `mut` parameters, and the module whose fns
-/// are being scanned so a bare call resolves where it was written (#3452).
 struct MutationMap {
     table: MutParamTable,
     scope: Option<Sym>,
@@ -27,29 +17,16 @@ impl NanoPass for LICMPass {
     fn name(&self) -> &str { "LICM" }
     fn targets(&self) -> Option<Vec<Target>> { None }
 
-    /// Judges purity on the resolved call targets (a `value.int` still spelled
-    /// as a Module call hoisted where its resolved form does not), and the
-    /// hoisted `__licm_*` binds are counted and borrowed like any other local
-    /// by the ownership passes that follow.
     fn depends_on(&self) -> Vec<&'static str> { vec!["ResolveCalls", "RegionWindow", "BoxDeref"] }
     fn run_before(&self) -> Vec<&'static str> { vec!["EggSaturation", "BorrowInsertion", "CloneInsertion"] }
 
     fn run(&self, mut program: IrProgram, _target: Target) -> PassResult {
-        // #3673: a metered program keeps every evaluation where it was — a
-        // hoisted call to a metered fn would charge once, not once per
-        // iteration, and move a region's spend.
         if program.codegen_annotations.meter_in_codegen {
             return PassResult { program, changed: false };
         }
-        // Every VarId this pass allocates is a `__licm_*` hoist binding (one
-        // alloc site); snapshot + mark, replacing the name-prefix test in
-        // CloneInsertion.
         let vt_start = program.var_table.len();
-        // Build mutation map from IR (no source re-parsing)
         let mut mutation_map = MutationMap { table: MutParamTable::of(&program), scope: None };
-        // Analyze purity: user functions (fixpoint) + stdlib modules (IR attrs)
         let mut pure_fns = analyze_pure_functions(&program);
-        // Add pure stdlib module functions as "module.func" keys
         collect_pure_stdlib_module_fns(&program, &mut pure_fns);
         let mut changed = false;
         let IrProgram { functions, modules, var_table, .. } = &mut program;
@@ -73,22 +50,9 @@ impl NanoPass for LICMPass {
     }
 }
 
-/// Stdlib-module purity scan phase of `LICMPass::run`, extracted verbatim
-/// (cog>30 decomposition, pattern 1 — `pure_fns` is a write-only
-/// accumulator, same safety class as `check_needs_ownership`'s `needs`).
 fn collect_pure_stdlib_module_fns(program: &IrProgram, pure_fns: &mut HashSet<Sym>) {
     for module in &program.modules {
         for func in &module.functions {
-            // The attribute criteria alone are NOT sufficient: a non-effect
-            // module fn with no mut params can still mutate module globals
-            // (`var` state). `analyze_pure_functions` already ran the body
-            // fixpoint over every module fn under its bare name, so require
-            // that verdict too — otherwise a stateful cross-module call in a
-            // loop gets hoisted and N calls collapse into one (ceangal's
-            // scroll physics; almide#846). The verdict is keyed by bare name, so
-            // an `@extern` module fn sharing its name with a pure fn elsewhere
-            // would pass it — externs are excluded here too, not only from the
-            // fixpoint (see `analyze_pure_functions`).
             if !func.is_effect
                 && func.extern_attrs.is_empty()
                 && func.mutated_params.is_empty()
@@ -103,11 +67,6 @@ fn collect_pure_stdlib_module_fns(program: &IrProgram, pure_fns: &mut HashSet<Sy
     }
 }
 
-/// Recursively walk the expression tree looking for loops, hoisting invariants.
-/// Returns true if any hoisting was performed.
-/// `IrExprKind::Block` case of `hoist_loops`, extracted verbatim (cog>30
-/// decomposition, pattern 2: uniform match arms, mirrors the
-/// `lower_expr`/`infer_expr_inner` extraction shape).
 fn hoist_loops_block(expr: &mut IrExpr, vt: &mut VarTable, pure_fns: &HashSet<Sym>, mm: &MutationMap) -> bool {
     let IrExprKind::Block { stmts, expr: tail } = &mut expr.kind else { unreachable!() };
     let mut changed = false;
@@ -159,9 +118,6 @@ fn hoist_loops(expr: &mut IrExpr, vt: &mut VarTable, pure_fns: &HashSet<Sym>, mm
             for s in body { changed |= hoist_loops_stmt(s, vt, pure_fns, mm); }
             changed
         }
-        // Explicit-preserve: hoisting is selective — these node kinds are
-        // not descended for loop discovery here. Listing every remaining
-        // variant makes a new IrExprKind a compile error, not a silent drop.
         IrExprKind::LitInt { .. } | IrExprKind::LitFloat { .. }
         | IrExprKind::LitStr { .. } | IrExprKind::LitBool { .. }
         | IrExprKind::Unit | IrExprKind::Var { .. } | IrExprKind::FnRef { .. }
@@ -219,7 +175,6 @@ fn hoist_loops_stmt(stmt: &mut IrStmt, vt: &mut VarTable, pure_fns: &HashSet<Sym
     }
 }
 
-/// `ForIn { var, var_tuple, body, .. }` arm of [`try_hoist_from_loop`].
 fn try_hoist_from_for_in(var: VarId, var_tuple: &mut Option<Vec<VarId>>, body: &mut [IrStmt], vt: &mut VarTable, pure_fns: &HashSet<Sym>, mm: &MutationMap) -> Vec<IrStmt> {
     let mut hoisted = Vec::new();
     let mut loop_defined = HashSet::new();
@@ -234,7 +189,6 @@ fn try_hoist_from_for_in(var: VarId, var_tuple: &mut Option<Vec<VarId>>, body: &
     hoisted
 }
 
-/// `While { body, .. }` arm of [`try_hoist_from_loop`].
 fn try_hoist_from_while(cond: &IrExpr, body: &mut [IrStmt], vt: &mut VarTable, pure_fns: &HashSet<Sym>, mm: &MutationMap) -> Vec<IrStmt> {
     let mut hoisted = Vec::new();
     let mut loop_defined = HashSet::new();
@@ -250,9 +204,6 @@ fn try_hoist_from_loop(expr: &mut IrExpr, vt: &mut VarTable, pure_fns: &HashSet<
     match &mut expr.kind {
         IrExprKind::ForIn { var, var_tuple, body, .. } => try_hoist_from_for_in(*var, var_tuple, body, vt, pure_fns, mm),
         IrExprKind::While { cond, body } => try_hoist_from_while(cond, body, vt, pure_fns, mm),
-        // Explicit-preserve: only loop heads (ForIn/While) drive hoisting
-        // here; every other node kind yields no hoisted bindings. Listing
-        // each variant turns a new IrExprKind into a compile error.
         IrExprKind::LitInt { .. } | IrExprKind::LitFloat { .. }
         | IrExprKind::LitStr { .. } | IrExprKind::LitBool { .. }
         | IrExprKind::Unit | IrExprKind::Var { .. } | IrExprKind::FnRef { .. }
@@ -283,10 +234,6 @@ fn try_hoist_from_loop(expr: &mut IrExpr, vt: &mut VarTable, pure_fns: &HashSet<
     }
 }
 
-/// Collect all VarIds that are bound OR assigned within a list of statements.
-/// This includes `let` bindings AND `var` reassignments — any variable modified
-/// inside the loop is NOT loop-invariant — and every variable a call anywhere
-/// in the statements writes through a `mut` parameter.
 fn collect_defined_vars_stmts(stmts: &[IrStmt], defined: &mut HashSet<VarId>, mm: &MutationMap) {
     collect_scope_defined_vars(stmts, defined);
     let mut calls = CallWrittenVars { defined, mm };
@@ -295,28 +242,10 @@ fn collect_defined_vars_stmts(stmts: &[IrStmt], defined: &mut HashSet<VarId>, mm
     }
 }
 
-/// The variables the calls in `expr` write (a `while` condition is
-/// re-evaluated every iteration, so its calls are part of the loop).
 fn collect_call_written_vars(expr: &IrExpr, defined: &mut HashSet<VarId>, mm: &MutationMap) {
     CallWrittenVars { defined, mm }.visit_expr(expr);
 }
 
-/// Every variable a call writes in place, at ANY depth — a call bound by a
-/// `let`, nested in another call's argument, or in a closure body counts
-/// as much as a call statement. A written arg's heap backing changes; if an
-/// expression on it (or on a place rooted at it) is hoisted out of the loop,
-/// the loop reads the value from before the write. Three sources:
-/// - the callee's `mut` parameters, whatever the call's shape. A bare call
-///   to a same-module fn (`bump(s)`) was the hole: only module-qualified
-///   calls consulted the table, so `s.count` was hoisted past `bump(s)` and
-///   native read a stale value where wasm did not (#3452);
-/// - stdlib in-place mutators by runtime symbol (`list.push`, the bytes
-///   writers, whose `mut` annotations are incomplete — see
-///   `is_inplace_mutator`); without it `list.push(b.xs, …)` had `b.xs`
-///   hoisted to a clone that never grew (#712). The wasm pipeline lowers
-///   them to `RuntimeCall` before LICM;
-/// - a callee nobody can identify (an unresolved method, a call through a fn
-///   value, a bare name no table holds): every argument that names a place.
 struct CallWrittenVars<'a> {
     defined: &'a mut HashSet<VarId>,
     mm: &'a MutationMap,
@@ -353,8 +282,6 @@ impl CallWrittenVars<'_> {
                     self.mark(args.get(i));
                 }
             }
-            // A runtime symbol called bare is answered above, by the
-            // runtime's own `&mut` surface.
             CallWrites::Unknown if runtime_sym.starts_with("almide_rt_") => {}
             CallWrites::Unknown => {
                 if let CallTarget::Method { object, .. } = target {
@@ -367,8 +294,6 @@ impl CallWrittenVars<'_> {
         }
     }
 
-    /// Mark the ROOT var of a written place (bare `out`, or `b` in `b.xs` /
-    /// `b[i]`) loop-variant so LICM never hoists an expression on it.
     fn mark(&mut self, arg: Option<&IrExpr>) {
         if let Some(id) = arg.and_then(place_root) {
             self.defined.insert(id);
@@ -376,7 +301,6 @@ impl CallWrittenVars<'_> {
     }
 }
 
-/// The variables the statements bind or assign, scopes and loops included.
 fn collect_scope_defined_vars(stmts: &[IrStmt], defined: &mut HashSet<VarId>) {
     for stmt in stmts {
         match &stmt.kind {
@@ -385,11 +309,9 @@ fn collect_scope_defined_vars(stmts: &[IrStmt], defined: &mut HashSet<VarId>) {
                 collect_pattern_defined_vars(pattern, defined);
             }
             IrStmtKind::Assign { var, .. } => {
-                // `var x` assigned inside the loop — x is loop-modified
                 defined.insert(*var);
             }
             IrStmtKind::IndexAssign { target, index, value } => {
-                // `xs[i] = v` — the list/array variable is mutated
                 defined.insert(*target);
                 collect_defined_vars_expr(index, defined);
                 collect_defined_vars_expr(value, defined);
@@ -427,7 +349,6 @@ fn collect_scope_defined_vars(stmts: &[IrStmt], defined: &mut HashSet<VarId>) {
     }
 }
 
-/// Collect VarIds bound by an IrPattern (tuple destructuring, constructor patterns, etc.).
 fn collect_pattern_defined_vars(pat: &IrPattern, defined: &mut HashSet<VarId>) {
     match pat {
         IrPattern::Bind { var, .. } => { defined.insert(*var); }
@@ -449,27 +370,17 @@ fn collect_pattern_defined_vars(pat: &IrPattern, defined: &mut HashSet<VarId>) {
                 if let Some(p) = &f.pattern { collect_pattern_defined_vars(p, defined); }
             }
         }
-        // Explicit-preserve (zero behavior change): these patterns bind no
-        // vars that the current analysis tracks. NOTE: `List` does bind vars
-        // inside `elements` and was already dropped by the prior `_ => {}` —
-        // preserving that exact behavior here, but now a NEW IrPattern variant
-        // is a compile error instead of a silent miss. See residual risk.
         IrPattern::Wildcard | IrPattern::Literal { .. }
         | IrPattern::None | IrPattern::List { .. } => {}
     }
 }
 
-/// `IrExprKind::Block` case of `collect_defined_vars_expr`, extracted
-/// verbatim (cog>30 decomposition, pattern 1 — `defined` is a write-only
-/// accumulator).
 fn collect_defined_vars_block(expr: &IrExpr, defined: &mut HashSet<VarId>) {
     let IrExprKind::Block { stmts, expr: tail } = &expr.kind else { unreachable!() };
     collect_scope_defined_vars(stmts, defined);
     if let Some(e) = tail { collect_defined_vars_expr(e, defined); }
 }
 
-/// `IrExprKind::ForIn` case of `collect_defined_vars_expr`, extracted
-/// verbatim (cog>30 decomposition).
 fn collect_defined_vars_for_in(expr: &IrExpr, defined: &mut HashSet<VarId>) {
     let IrExprKind::ForIn { var, var_tuple, body, iterable } = &expr.kind else { unreachable!() };
     defined.insert(*var);
@@ -480,8 +391,6 @@ fn collect_defined_vars_for_in(expr: &IrExpr, defined: &mut HashSet<VarId>) {
     collect_scope_defined_vars(body, defined);
 }
 
-/// `IrExprKind::Match` case of `collect_defined_vars_expr`, extracted
-/// verbatim (cog>30 decomposition).
 fn collect_defined_vars_match(expr: &IrExpr, defined: &mut HashSet<VarId>) {
     let IrExprKind::Match { subject, arms } = &expr.kind else { unreachable!() };
     collect_defined_vars_expr(subject, defined);
@@ -508,10 +417,6 @@ fn collect_defined_vars_expr(expr: &IrExpr, defined: &mut HashSet<VarId>) {
             for (v, _) in params { defined.insert(*v); }
             collect_defined_vars_expr(body, defined);
         }
-        // Explicit-preserve: only the scopes/loops above define variables
-        // here. What a call writes is collected at every depth by
-        // `CallWrittenVars`, not by this walk. Listing each variant turns a
-        // new IrExprKind into a compile error instead of a silent miss.
         IrExprKind::Call { .. } | IrExprKind::TailCall { .. } | IrExprKind::RuntimeCall { .. }
         | IrExprKind::LitInt { .. } | IrExprKind::LitFloat { .. }
         | IrExprKind::LitStr { .. } | IrExprKind::LitBool { .. }
@@ -542,32 +447,12 @@ fn collect_defined_vars_expr(expr: &IrExpr, defined: &mut HashSet<VarId>) {
 include!("pass_licm_hoist.rs");
 include!("pass_licm_purity.rs");
 
-/// The in-place `&mut` stdlib mutator surface, by RUNTIME SYMBOL — LICM's
-/// purity question ("does discarding this call's result still mutate a
-/// captured var?"). Moved here from the retired wasm-only closure-conversion
-/// pass (#930): this file is its only live consumer. Distinct on purpose from
-/// `almide-mir`'s `is_inplace_mutator` (module.fn names, the receiver-COW
-/// question) — different vocabularies for different layers.
 pub(crate) fn is_inplace_mutator(symbol: &str) -> bool {
-    // ONLY the runtime fns that take `&mut` on `args[0]` (verified against
-    // runtime/rs/src/*.rs). The `list.set/insert/sort/reverse`, `map.set/remove`,
-    // and all `set.*` ops return a NEW value (pure) — calling them in a closure and
-    // discarding the result is a no-op, not a captured mutation.
     matches!(symbol,
         "almide_rt_list_push" | "almide_rt_list_pop" | "almide_rt_list_clear"
         | "almide_rt_map_clear"
         | "almide_rt_string_push" | "almide_rt_string_push_char" | "almide_rt_string_clear"
     )
-    // Bytes builders mutate their buffer in place (the runtime takes `&mut`): push,
-    // clear, fill, copy_within, copy_from, plus every
-    // append_*/set_* and write_bool (append_bool's runtime). Matched by shape — the read side is
-    // read_*/get/slice/len/… (disjoint). This is the complete &mut set in
-    // runtime/rs/src/bytes.rs (mirrors almide-mir's lower/calls.rs list); note
-    // bytes' stdlib `mut` annotations are incomplete,
-    // so we cannot key off the `mut` keyword here and instead encode the runtime's
-    // actual mutation surface. `copy_from` was missing until #955: its global dst
-    // rendered as `&mut G.with(|c| (**c.borrow()).clone())` — a mutation of a
-    // discarded clone, silently wrong on native while wasm wrote through.
     || symbol.strip_prefix("almide_rt_bytes_").is_some_and(|m| {
         matches!(m, "push" | "clear" | "fill" | "copy_within" | "copy_from")
             || m.starts_with("append_") || m.starts_with("set_") || m == "write_bool"

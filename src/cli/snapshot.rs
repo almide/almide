@@ -1,26 +1,3 @@
-//! `almide test --update-snapshots` — the accept step of
-//! `testing.assert_snapshot` (#1314).
-//!
-//! The expectation lives IN the source, as the second argument of the call
-//! (the expect-test shape: no sidecar files, the test stays self-contained
-//! for the writer). A mismatch aborts the run with the T18 block the frontend
-//! desugar prints on every lane:
-//!
-//! ```text
-//! Error: snapshot mismatch
-//!   at: line <N>
-//!   expected: <literal's value>
-//!   found: <actual>
-//! ```
-//!
-//! This module turns that block back into a source edit: parse the file, find
-//! the `testing.assert_snapshot` call on line N, and splice a new literal over
-//! the OLD one's verbatim spelling (`raw`) — nothing else in the file moves.
-//! The new literal is re-lexed before it is written, so a value the chosen
-//! spelling cannot carry (a heredoc whose lines share leading whitespace, a
-//! value containing `"""`) falls back to the escaped one-line form rather than
-//! landing as a literal that reads back differently.
-
 use crate::{ast, lexer};
 
 /// The snapshot record of an aborted run, byte-exact.
@@ -51,10 +28,6 @@ pub fn parse_snapshot_mismatch(output: &str) -> Option<SnapshotMismatch> {
     Some(SnapshotMismatch { line, expected: expected.to_string(), found: found.to_string() })
 }
 
-/// Re-split `expected`/`found` against the literal the SOURCE holds: the
-/// output-side split takes the first `\n  found: `, which is wrong exactly
-/// when the expected value itself contains that text. Returns the found
-/// value when the block is consistent with `expected_src`, else `None`.
 fn refine_found(m: &SnapshotMismatch, expected_src: &str) -> Option<String> {
     if m.expected == expected_src {
         return Some(m.found.clone());
@@ -106,8 +79,6 @@ pub fn rewrite_source(source: &str, m: &SnapshotMismatch) -> Result<(String, Rew
     Ok((out, Rewrite { line: m.line, was_new: lit.value.is_empty() }))
 }
 
-/// The second argument of the `testing.assert_snapshot` call on `line`, as
-/// the parser saw it.
 struct Literal {
     line: usize,
     col: usize,
@@ -150,7 +121,6 @@ fn literal_of(arg: &ast::Expr) -> Result<Literal, String> {
     }
 }
 
-/// Char offset of a 1-based `(line, col)` — the lexer counts columns in chars.
 fn char_offset(source: &str, line: usize, col: usize) -> Option<usize> {
     let mut cur_line = 1;
     let mut cur_col = 1;
@@ -168,7 +138,6 @@ fn char_offset(source: &str, line: usize, col: usize) -> Option<usize> {
     (cur_line == line && cur_col == col).then_some(source.len())
 }
 
-/// Leading whitespace of the 1-based `line`.
 fn line_indent(source: &str, line: usize) -> String {
     source
         .lines()
@@ -208,8 +177,6 @@ fn render_heredoc(value: &str, indent: &str) -> String {
     out
 }
 
-/// A heredoc keeps `\n`/`\t`/`\r` raw; only the escape introducer and the
-/// interpolation sigil need escaping.
 fn escape_heredoc(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
@@ -240,7 +207,6 @@ fn render_quoted(value: &str) -> String {
     out
 }
 
-/// Does `literal` lex as ONE plain string token whose value is `value`?
 fn lexes_to(literal: &str, value: &str) -> bool {
     let tokens = lexer::Lexer::tokenize(literal);
     let strings: Vec<&lexer::Token> =
@@ -294,9 +260,7 @@ mod tests {
 
     #[test]
     fn a_heredoc_that_cannot_carry_the_value_falls_back_to_escapes() {
-        // Every line shares leading whitespace — the heredoc would strip it.
         assert_eq!(render_literal("  a\n  b", ""), "\"  a\\n  b\"");
-        // The closing delimiter inside the value.
         assert_eq!(render_literal("x\n\"\"\"\ny", ""), "\"x\\n\\\"\\\"\\\"\\ny\"");
     }
 

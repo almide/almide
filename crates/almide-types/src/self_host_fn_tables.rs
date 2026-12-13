@@ -1,7 +1,3 @@
-// The biggest per-source fn tables of the self-host registry, moved out of
-// self_host_registry.rs (max-lines, #852): same entries, same order — the registry entry
-// references the const instead of carrying the slice inline.
-
 pub(crate) const BYTES_CORE_FNS: &[(&str, &str)] = &[("bytes_to_string", "bytes.to_string"), ("bytes_map_each", "bytes.map"),
                 ("bytes_from_string", "bytes.from_string"),
                 ("bytes_len", "bytes.len"),

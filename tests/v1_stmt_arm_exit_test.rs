@@ -1,27 +1,5 @@
-//! An early exit from the arm of a branch STATEMENT, and out of a loop, on the
-//! certified native render (#4640).
-//!
-//! The MIR has no mid-function return, so a `guard c else E` whose block is
-//! not the fn's tail was refused: in an arm of an `if` / `match` statement
-//! with code after the branch, and — for an else that yields a value — in a
-//! loop body under a branch or inside an arm. The render now makes the branch
-//! the block's tail with the rest of the block in each arm that carries on
-//! (`lower/arm_exit.rs`), carries a raising exit out of a loop as a
-//! propagation, and a value exit through the loop early-return form.
-//!
-//! One shape rendered WRONGLY before: a bare `err(e)` arm beside an arm that
-//! propagates. The continuation lift appended the rest of the block to the
-//! `err(e)` arm as well, so the error was dropped and the fn returned its tail
-//! (`err_arm(none)` below printed `after err arm` / `ok 0`).
-//!
-//! Each program runs on the native leg under the ownership certificate, with
-//! no fallback to the standard codegen, and on wasm; both print the expected
-//! text.
 use std::process::Command;
 
-/// Guards a user wrote in statement arms: a scalar, a String and a Result
-/// else, two guards in one arm, a `guard let` two branches deep, two exiting
-/// branches in a row, and a bare `err(e)` arm beside a propagating arm.
 const IN_ARMS: &str = r##"fn mk(n: Int) -> Result[Int, String] =
   if n > 0 then ok(n) else err("no " + int.to_string(n))
 
@@ -135,10 +113,6 @@ fn main() -> Unit = {
 
 const IN_ARMS_STDOUT: &str = "after value\n30\ntoo big 5 for x\nok -3\nok s 2 mid end\n8\nafter err arm\nok 2\n-1\nt:x.\nafter result\nok 1\nerr inner: no 0\n-1\nerr no 0\nafter value\n10\nt:.\nerr neg -2\nafter result\nok 100\nok s mid end\nok s end\n-7\n0\nerr early\n";
 
-/// Exits out of a loop: a scalar from a branch in a `for`, `none` from an
-/// Option fn, an `ok(..)` out of a `while`, a raise out of a branch in a
-/// `for`, a loop inside an arm with code after the branch, and a String out
-/// of a `for`.
 const OUT_OF_LOOPS: &str = r##"fn mk(n: Int) -> Result[Int, String] =
   if n > 0 then ok(n) else err("no " + int.to_string(n))
 
@@ -238,8 +212,6 @@ fn main() -> Unit = {
 
 const OUT_OF_LOOPS_STDOUT: &str = "scanned\n-2\n30\npicked 1 2\nnothing\nsummed all\nok 6\nok -3\nraised none\nok 3\nerr item: no 0\nsummed\nafter arm\nok 3\nok -1\nafter arm\nok 0\ns12.\nstopped at s1\n";
 
-/// Run on the native leg under the ownership certificate — the certified
-/// render, no fallback — and on the wasm leg; both print `stdout`.
 fn renders(name: &str, src: &str, stdout: &str) {
     let dir = tempfile::tempdir().expect("scratch");
     let file = dir.path().join(format!("{name}.almd"));

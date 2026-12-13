@@ -1,10 +1,3 @@
-// AlmideValue — universal data model for Codec protocol
-// All public functions use `almide_rt_` prefix for consistent codegen dispatch.
-
-// The nesting bound (#4020 / #4209): JSON_MAX_DEPTH and json_depth_error(),
-// declared once for every leg. Spliced HERE, not in json.rs: value.set_path
-// holds it too and links without json.rs, while json.rs always pulls this
-// module in (it names AlmideValue), so both read the one copy.
 include!("../../../crates/almide-base/src/json_limits.rs");
 
 /// An object key (#1679). The keys of every document a program parses come
@@ -27,7 +20,6 @@ pub enum AlmideValue {
     Object(AlmideObject),
 }
 
-/// From this many entries on, an Object carries a key index (#4297).
 const ALMIDE_OBJECT_INDEX_MIN: usize = 16;
 
 /// An Object's entries: the pairs in insertion order (C-401) — every reader
@@ -54,7 +46,6 @@ impl AlmideObject {
     /// The pairs as given, in order; the index is built when first needed.
     pub fn from_pairs(pairs: AlmideList<(AlmideKey, AlmideValue)>) -> Self { AlmideObject { pairs, index: None } }
     pub fn into_pairs(self) -> AlmideList<(AlmideKey, AlmideValue)> { self.pairs }
-    /// Build the index if the Object is big enough to want one and has none.
     fn ensure_index(&mut self) {
         if self.index.is_none() && self.pairs.len() >= ALMIDE_OBJECT_INDEX_MIN {
             let mut ix: std::collections::HashMap<AlmideKey, usize> = std::collections::HashMap::with_capacity(self.pairs.len() * 2);
@@ -145,17 +136,7 @@ impl<'a> IntoIterator for &'a AlmideObject {
 }
 
 const ALMIDE_KEY_SLOTS: usize = 1024;
-/// A key longer than this is never interned: field names are short, and the
-/// bound keeps the table's whole footprint at most 1024 × 128 bytes.
 const ALMIDE_KEY_INTERN_MAX_LEN: usize = 128;
-/// Direct-mapped key table, ONE for the process (#4202): one probe, one byte
-/// compare, no hashing machinery. A slot is filled once and never evicted —
-/// a collision leaves the newcomer owned. It was per thread, with a leaked
-/// allocation per new key, so every `fan` arm and `fs.fold_lines_chunked`
-/// worker (a fresh thread each call) leaked up to its own table's worth of
-/// keys of any length: RSS grew with every call. Now the whole process holds
-/// at most `ALMIDE_KEY_SLOTS` keys of at most `ALMIDE_KEY_INTERN_MAX_LEN`
-/// bytes, and nothing is leaked.
 static ALMIDE_KEY_TABLE: [std::sync::OnceLock<Box<str>>; ALMIDE_KEY_SLOTS] =
     [const { std::sync::OnceLock::new() }; ALMIDE_KEY_SLOTS];
 
@@ -166,8 +147,6 @@ fn almide_rt_key_slot(k: &str) -> usize {
     (h >> 32) as usize % ALMIDE_KEY_SLOTS
 }
 
-/// Intern `k` as an object key: a pointer copy when its slot holds it (the
-/// first key to reach an empty slot fills it), an owned `String` otherwise.
 pub(crate) fn almide_rt_intern_key(k: &str) -> AlmideKey {
     if k.len() > ALMIDE_KEY_INTERN_MAX_LEN {
         return AlmideKey::Owned(k.to_string());
@@ -176,21 +155,12 @@ pub(crate) fn almide_rt_intern_key(k: &str) -> AlmideKey {
     if held == k { AlmideKey::Borrowed(held) } else { AlmideKey::Owned(k.to_string()) }
 }
 
-// ── Construction ──
-
 pub fn almide_rt_value_str(s: &str) -> AlmideValue { AlmideValue::Str(AlmideString::from(s)) }
 pub fn almide_rt_value_int(n: i64) -> AlmideValue { AlmideValue::Int(n) }
 pub fn almide_rt_value_float(f: f64) -> AlmideValue { AlmideValue::Float(f) }
 pub fn almide_rt_value_bool(b: bool) -> AlmideValue { AlmideValue::Bool(b) }
 pub fn almide_rt_value_array(items: &[AlmideValue]) -> AlmideValue { AlmideValue::Array(AlmideList::from(items)) }
 pub fn almide_rt_value_object(pairs: &[(AlmideString, AlmideValue)]) -> AlmideValue { AlmideValue::Object(almide_rt_object_upsert(pairs.iter().map(|(k, v)| (almide_rt_intern_key(k), v.clone())).collect())) }
-/// No Object holds a key twice (C-401, #4112): a pair list that repeats a key
-/// is folded as one upsert per pair — the key keeps the POSITION of its first
-/// occurrence and takes the VALUE of its last, the C-380 rule
-/// (ALS-C1). So every reader of the Object (`field`, `keys`, `stringify`,
-/// `to_map`) sees one entry, and `json.stringify` never writes a key twice.
-/// Small lists compare pairwise; from 16 pairs the Object's own key index
-/// answers (#4297), and the Object keeps it.
 pub(crate) fn almide_rt_object_upsert(pairs: AlmideList<(AlmideKey, AlmideValue)>) -> AlmideObject {
     if pairs.len() < ALMIDE_OBJECT_INDEX_MIN
         && !(1..pairs.len()).any(|i| pairs[..i].iter().any(|(k, _)| *k == pairs[i].0))
@@ -203,27 +173,14 @@ pub(crate) fn almide_rt_object_upsert(pairs: AlmideList<(AlmideKey, AlmideValue)
     }
     out
 }
-// The `@reuse` twins (#2157): a source at its last use — the list literal or
-// `list.map` result a document is built from, almost always — is taken by
-// value and its elements MOVED into the Value. The borrowing forms above
-// cloned every element, so building a document copied each subtree once per
-// nesting level, and freed the copies' originals right after.
 pub fn almide_rt_value_array_owned(items: AlmideList<AlmideValue>) -> AlmideValue { AlmideValue::Array(items) }
 pub fn almide_rt_value_object_owned(pairs: AlmideList<(AlmideString, AlmideValue)>) -> AlmideValue { AlmideValue::Object(almide_rt_object_upsert(pairs.into_iter().map(|(k, v)| (almide_rt_intern_key(&k), v)).collect())) }
 pub fn almide_rt_value_null() -> AlmideValue { AlmideValue::Null }
-// Structural equality (`value.eq`). The wasm leg had this in its self-host
-// registry all along; native only ever reached AlmideValue equality through user
-// positions the walker lowers itself, so the first runtime-emitted call site
-// (the #1522 record-default decode arm) came up E0425.
 pub fn almide_rt_value_eq(a: AlmideValue, b: AlmideValue) -> bool { a == b }
 /// `almide_rt_value_eq` over borrowed Values: the same comparison, no copy of
 /// either side (the certified native render lends the caller's Values).
 pub fn almide_rt_value_eq_ref(a: &AlmideValue, b: &AlmideValue) -> bool { a == b }
 
-// ── Access ──
-
-/// #1675: the wire-kind name for decode diagnostics — matches the wasm
-/// self-host's `__vkind` byte-for-byte (parity is contract surface).
 fn almide_rt_value_kind(v: &AlmideValue) -> &'static str {
     match v {
         AlmideValue::Null => "Null",
@@ -278,10 +235,6 @@ pub fn almide_rt_value_as_string(v: &AlmideValue) -> Result<AlmideString, Almide
 pub fn almide_rt_value_as_int(v: &AlmideValue) -> Result<i64, AlmideString> { let __almide_r: Result<i64, String> = (|| { match v { AlmideValue::Int(n) => Ok(*n), _ => Err(format!("expected Int, received {}", almide_rt_value_kind(v))) } })(); __almide_r.map_err(Into::into) }
 pub fn almide_rt_value_as_float(v: &AlmideValue) -> Result<f64, AlmideString> {
     let __almide_r: Result<f64, String> = (|| {
-        // A JSON number has no int/float distinction, so an integer literal is a
-        // valid Float — widen it (mirrors json.as_float/get_float, value.rs siblings,
-        // and serde's f64 deserializer). Keeps Codec roundtrips total for Float
-        // fields whose value happens to be integral (#658).
         match v { AlmideValue::Float(f) => Ok(*f), AlmideValue::Int(n) => Ok(*n as f64), _ => Err(format!("expected Float, received {}", almide_rt_value_kind(v))) }
     })();
     __almide_r.map_err(Into::into)
@@ -305,8 +258,6 @@ pub fn almide_rt_value_as_array_owned(v: AlmideValue) -> Result<AlmideList<Almid
         other => Err(AlmideString::from(format!("expected Array, received {}", almide_rt_value_kind(&other)))),
     }
 }
-
-// ── List encode/decode ──
 
 pub fn almide_rt_value_encode_list<T: Clone, F: Fn(T) -> AlmideValue>(items: AlmideList<T>, f: F) -> AlmideValue {
     AlmideValue::Array(items.into_iter().map(f).collect())
@@ -337,8 +288,6 @@ pub fn almide_rt_value_decode_list_ref<T: Clone, F: Fn(&AlmideValue) -> Result<T
     })();
     __almide_r.map_err(Into::into)
 }
-
-// ── Option encode/decode ──
 
 pub fn almide_rt_value_option_encode<T, F: Fn(T) -> AlmideValue>(opt: Option<T>, f: F) -> AlmideValue {
     match opt { Some(v) => f(v), None => AlmideValue::Null }
@@ -425,32 +374,19 @@ pub fn almide_rt_value_decode_with_default<T: Clone, F: Fn(AlmideValue) -> Resul
     __almide_r.map_err(Into::into)
 }
 
-// ── Concrete list helpers ──
-
 pub fn almide_rt___encode_list_string(items: AlmideList<AlmideString>) -> AlmideValue { almide_rt_value_encode_list(items, |s| almide_rt_value_str(&s)) }
 pub fn almide_rt___encode_list_int(items: AlmideList<i64>) -> AlmideValue { almide_rt_value_encode_list(items, almide_rt_value_int) }
 pub fn almide_rt___encode_list_float(items: AlmideList<f64>) -> AlmideValue { almide_rt_value_encode_list(items, almide_rt_value_float) }
 pub fn almide_rt___encode_list_bool(items: AlmideList<bool>) -> AlmideValue { almide_rt_value_encode_list(items, almide_rt_value_bool) }
-// The primitive list decoders borrow their input (#1679): the derive's
-// `__decode_list_<prim>(field)` call is borrow-wrapped by BorrowInsertion from
-// this signature, and the walker folds that into a `value_field_ref` lookup.
 pub fn almide_rt___decode_list_string(v: &AlmideValue) -> Result<AlmideList<AlmideString>, AlmideString> { let __almide_v: Result<AlmideList<AlmideString>, AlmideString> = { almide_rt_value_decode_list_ref(v, almide_rt_value_as_string) }; __almide_v.into_almide() }
 pub fn almide_rt___decode_list_int(v: &AlmideValue) -> Result<AlmideList<i64>, AlmideString> { almide_rt_value_decode_list_ref(v, almide_rt_value_as_int) }
 pub fn almide_rt___decode_list_float(v: &AlmideValue) -> Result<AlmideList<f64>, AlmideString> { almide_rt_value_decode_list_ref(v, almide_rt_value_as_float) }
 pub fn almide_rt___decode_list_bool(v: &AlmideValue) -> Result<AlmideList<bool>, AlmideString> { almide_rt_value_decode_list_ref(v, almide_rt_value_as_bool) }
 
-// ── Concrete option helpers ──
-
 pub fn almide_rt___encode_option_string(v: Option<AlmideString>) -> AlmideValue { almide_rt_value_option_encode(v, |s| almide_rt_value_str(&s)) }
 pub fn almide_rt___encode_option_int(v: Option<i64>) -> AlmideValue { almide_rt_value_option_encode(v, almide_rt_value_int) }
 pub fn almide_rt___encode_option_float(v: Option<f64>) -> AlmideValue { almide_rt_value_option_encode(v, almide_rt_value_float) }
 pub fn almide_rt___encode_option_bool(v: Option<bool>) -> AlmideValue { almide_rt_value_option_encode(v, almide_rt_value_bool) }
-// The primitive option and default decoders borrow the document too (#2052):
-// they were the last decode helpers taking it BY VALUE, so a derived decode
-// that used one had to own its input — moving or cloning the whole document
-// per field — and an outer decode that borrowed (`alt: Addr?`) handed a
-// `&Value` to the by-value option driver (rustc E0308). BorrowInsertion seeds
-// these signatures (`seed_codec_helper_sigs`) so every derived decode borrows.
 pub fn almide_rt___decode_option_string(v: &AlmideValue, key: AlmideString) -> Result<Option<AlmideString>, AlmideString> { let __almide_v: Result<Option<AlmideString>, AlmideString> = { almide_rt_value_decode_option(v, &key, |x| almide_rt_value_as_string(&x)) }; __almide_v.into_almide() }
 pub fn almide_rt___decode_option_int(v: &AlmideValue, key: AlmideString) -> Result<Option<i64>, AlmideString> { almide_rt_value_decode_option(v, &key, |x| almide_rt_value_as_int(&x)) }
 pub fn almide_rt___decode_option_float(v: &AlmideValue, key: AlmideString) -> Result<Option<f64>, AlmideString> { almide_rt_value_decode_option(v, &key, |x| almide_rt_value_as_float(&x)) }
@@ -459,16 +395,10 @@ pub fn almide_rt___decode_default_string(v: &AlmideValue, key: AlmideString, def
 pub fn almide_rt___decode_default_int(v: &AlmideValue, key: AlmideString, default: i64) -> Result<i64, AlmideString> { almide_rt_value_decode_with_default(v, &key, default, |x| almide_rt_value_as_int(&x)) }
 pub fn almide_rt___decode_default_float(v: &AlmideValue, key: AlmideString, default: f64) -> Result<f64, AlmideString> { almide_rt_value_decode_with_default(v, &key, default, |x| almide_rt_value_as_float(&x)) }
 pub fn almide_rt___decode_default_bool(v: &AlmideValue, key: AlmideString, default: bool) -> Result<bool, AlmideString> { almide_rt_value_decode_with_default(v, &key, default, |x| almide_rt_value_as_bool(&x)) }
-// List[scalar] defaults (#1520): a missing/null key yields the default list;
-// a present key decodes through the same per-element path the required-field
-// form uses. Without these the derive emitted `__decode_default_value`, a
-// name no runtime provides — check green, rustc E0425.
 pub fn almide_rt___decode_default_list_string(v: &AlmideValue, key: AlmideString, default: AlmideList<AlmideString>) -> Result<AlmideList<AlmideString>, AlmideString> { let __almide_v: Result<AlmideList<AlmideString>, AlmideString> = { almide_rt_value_decode_with_default(v, &key, default, |x| almide_rt_value_decode_list(x, |e| almide_rt_value_as_string(&e))) }; __almide_v.into_almide() }
 pub fn almide_rt___decode_default_list_int(v: &AlmideValue, key: AlmideString, default: AlmideList<i64>) -> Result<AlmideList<i64>, AlmideString> { almide_rt_value_decode_with_default(v, &key, default, |x| almide_rt_value_decode_list(x, |e| almide_rt_value_as_int(&e))) }
 pub fn almide_rt___decode_default_list_float(v: &AlmideValue, key: AlmideString, default: AlmideList<f64>) -> Result<AlmideList<f64>, AlmideString> { almide_rt_value_decode_with_default(v, &key, default, |x| almide_rt_value_decode_list(x, |e| almide_rt_value_as_float(&e))) }
 pub fn almide_rt___decode_default_list_bool(v: &AlmideValue, key: AlmideString, default: AlmideList<bool>) -> Result<AlmideList<bool>, AlmideString> { almide_rt_value_decode_with_default(v, &key, default, |x| almide_rt_value_decode_list(x, |e| almide_rt_value_as_bool(&e))) }
-
-// ── AlmideValue utilities ──
 
 /// Object keys in insertion order. Lives in the `value` runtime (not reusing
 /// `almide_json_keys`) so a program that uses `value.__keys` but never `json` still
@@ -491,8 +421,6 @@ pub fn almide_rt_value_keys(v: &AlmideValue) -> AlmideList<AlmideString> {
 pub fn almide_rt_value_pick(v: &AlmideValue, keys: &[AlmideString]) -> AlmideValue {
     match v {
         AlmideValue::Object(pairs) => {
-            // One hash set of the key list (#4207): O(n + k), not a scan of
-            // `keys` per field.
             let want: std::collections::HashSet<&str> = keys.iter().map(|x| x.as_str()).collect();
             AlmideValue::Object(pairs.iter().filter(|(k, _)| want.contains(k.as_ref())).cloned().collect())
         }
@@ -504,12 +432,6 @@ pub fn almide_rt_value_pick(v: &AlmideValue, keys: &[AlmideString]) -> AlmideVal
 pub fn almide_rt_value_merge(a: &AlmideValue, b: &AlmideValue) -> AlmideValue {
     match (a, b) {
         (AlmideValue::Object(pa), AlmideValue::Object(pb)) => {
-            // The result's key index answers each key of b (#4207, #4297):
-            // O(|a| + |b|) where a scan of the growing result per key of b was
-            // O(|a|·|b|). The fold is unchanged — a key of b overrides the
-            // first of a's repeats in place, a new key is appended at its first
-            // position and later repeats in b override that slot, so b's last
-            // value wins.
             let mut out = pa.clone();
             for (k, v) in pb.iter() {
                 out.upsert(k.clone(), v.clone());
@@ -545,9 +467,6 @@ pub fn almide_rt_value_set_path_steps(v: AlmideValue, steps: &[(bool, AlmideStri
                 *cur = AlmideValue::Object(AlmideObject::new());
             }
             let AlmideValue::Object(entries) = cur else { unreachable!() };
-            // No Object holds a key twice (C-401), so the first match is the
-            // one; the Object's key index finds it (#4297), so a fold of n
-            // inserts is linear, not n²/2 key compares.
             cur = entries.slot_or_insert_with(name.as_str(), || AlmideValue::Object(AlmideObject::new()));
         } else {
             match cur {
@@ -562,8 +481,6 @@ pub fn almide_rt_value_set_path_steps(v: AlmideValue, steps: &[(bool, AlmideStri
     Ok(root)
 }
 
-/// `v` holds containers nested more than `budget` deep. Recurses at most
-/// `budget + 1` frames whatever `v` holds.
 fn almide_rt_value_nests_past(v: &AlmideValue, budget: usize) -> bool {
     match v {
         AlmideValue::Array(items) => budget == 0 || items.iter().any(|x| almide_rt_value_nests_past(x, budget - 1)),
@@ -577,10 +494,6 @@ pub fn almide_rt_value_omit(v: &AlmideValue, keys: &[AlmideString]) -> AlmideVal
     match v {
         AlmideValue::Object(pairs) => {
             let drop: std::collections::HashSet<&str> = keys.iter().map(|x| x.as_str()).collect();
-            // Sized once for every kept pair: a filtered collect grew the
-            // pairs by doubling, a reallocation copy at a few sizes, which
-            // left the cost's growth uneven across sizes (the re-inspection's
-            // 3% fit refused it, rms 6.3%).
             let mut kept = AlmideList::with_capacity(pairs.len());
             kept.extend(pairs.iter().filter(|(k, _)| !drop.contains(k.as_ref())).cloned());
             AlmideValue::Object(AlmideObject::from_pairs(kept))
@@ -589,9 +502,6 @@ pub fn almide_rt_value_omit(v: &AlmideValue, keys: &[AlmideString]) -> AlmideVal
     }
 }
 
-
-
-// ── Variant decode helper ──
 
 /// Extract the tag and payload from a tagged variant object {"Tag": payload}
 pub fn almide_rt_value_tagged_variant(v: AlmideValue) -> Result<(AlmideString, AlmideValue), AlmideString> {
@@ -612,8 +522,6 @@ pub fn almide_rt_value_tagged_variant(v: AlmideValue) -> Result<(AlmideString, A
     };
     __almide_v.into_almide()
 }
-
-// ── Stringify ──
 
 /// A Float leaf of a Value in its JSON text: Rust's `{}` Display for a finite
 /// value (`3`, `-0`, `1e300`), and `null` for NaN and ±infinity (#2499, C-356):
@@ -722,8 +630,6 @@ fn almide_value_push_quoted(out: &mut String, s: &str) {
     out.push('"');
 }
 
-/// Decimal digits of `n`, as `n.to_string()` writes them, without the
-/// formatter and the intermediate `String`.
 fn almide_value_push_int(out: &mut String, n: i64) {
     let mut buf = [0u8; 20];
     let mut i = buf.len();
@@ -738,16 +644,6 @@ fn almide_value_push_int(out: &mut String, n: i64) {
     out.push_str(std::str::from_utf8(&buf[i..]).unwrap_or_default());
 }
 
-// `AlmideValue` participates in derived `Repr` and string interpolation like any
-// other type. A record/variant with a `AlmideValue` field generates both
-// `self.<field>.almide_repr()` (the `AlmideRepr` path) and `{}` (the `Display`
-// path used by the `<Type>_repr` free fn and `"${t}"` interpolation), so `AlmideValue`
-// must impl both — without either, such a type fails to compile (E0599 / E0277).
-// Both render the AlmideValue as its JSON text, identically, so the field reprs
-// consistently across every path — and byte-identically to wasm, which reprs a
-// `AlmideValue` through the same JSON serializer (see `emit_repr_value`).
-// ADR-0013: `AlmideValue` already holds `AlmideString` (step 6), so it
-// crosses the runtime boundary unchanged.
 almide_into_str_leaf!(AlmideValue);
 
 impl AlmideRepr for AlmideValue {
@@ -759,5 +655,3 @@ impl std::fmt::Display for AlmideValue {
         f.write_str(&almide_rt_value_stringify(self))
     }
 }
-
-// json_parse and json_stringify moved to json.rs

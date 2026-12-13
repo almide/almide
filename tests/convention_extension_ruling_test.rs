@@ -1,17 +1,3 @@
-//! The #1591 ruling, pinned: convention-method extension at a distance is
-//! RATIFIED (a caller module may define a method on a foreign type), and the
-//! DUPLICATE case — the same `Type.method` defined in more than one module —
-//! is a check-time E012 naming both sites.
-//!
-//! The duplicate rule exists because the duplicate had no defined winner:
-//! measured on 2026-08-31, native answered the defining module's body and
-//! wasm the caller's (#1726, I-divergence). Refusing at check removes the
-//! divergence without either backend mirroring a precedence.
-//!
-//! Same-named types in DIFFERENT modules (`moda.Box` vs `modb.Box`) are
-//! distinct identities: each may carry its own `tag` — pinned here so the
-//! conflict detector can never regress into flagging them.
-
 use std::path::Path;
 use std::process::Command;
 
@@ -26,7 +12,6 @@ fn almide_bin() -> String {
     "almide".to_string()
 }
 
-/// Write `files` under a temp package dir and run `almide check` on the first.
 fn check_project(name: &str, files: &[(&str, &str)]) -> (bool, String) {
     let dir = std::env::temp_dir().join(format!("almd_conv_ruling_{name}_{}", std::process::id()));
     std::fs::create_dir_all(dir.join("src")).unwrap();
@@ -91,7 +76,6 @@ fn duplicate_across_modules_is_e012_with_both_sites() {
         text.contains("Box.tag") && text.contains("boxlib.Box.tag"),
         "must name both sites:\n{text}"
     );
-    // Exactly ONE conflict error — not one per validation pass.
     let count = text.matches("more than one module").count();
     assert_eq!(count, 1, "the conflict must be reported once, got {count}:\n{text}");
 }
@@ -113,18 +97,12 @@ fn same_bare_name_in_two_modules_stays_two_method_sets() {
         !text.contains("more than one module"),
         "distinct same-named types must not be flagged as duplicates:\n{text}"
     );
-    // #1728: the E005 receiver-typing wart on this shape is fixed — the
-    // method's registered self type is the canonical `moda.Box`, so the
-    // twins CHECK clean outright.
     assert!(
         !text.contains("E005"),
         "twin methods must type against their own module's receiver:\n{text}"
     );
 }
 
-/// #1728 end-to-end: each twin dispatches to ITS OWN module's method — the
-/// qualified emit key + the origin-qualified symbol map keep `moda.Box.tag`
-/// and `modb.Box.tag` distinct all the way to the generated symbols.
 #[test]
 fn twins_dispatch_to_their_own_module() {
     let dir = std::env::temp_dir().join(format!("almd_conv_ruling_twinrun_{}", std::process::id()));

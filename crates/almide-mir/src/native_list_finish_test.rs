@@ -105,12 +105,10 @@ fn exclusive_filter_arms_commit_once_but_successive_arms_cannot() {
         Op::IntBinOp { dst: ValueId(11), op: IntOp::Add, a: ValueId(2), b: ValueId(4) },
         Op::SetLocal { local: ValueId(2), src: ValueId(11) },
     ];
-    // Both alternatives increment, but no execution takes both alternatives.
     f.ops.splice(15..15, increment.clone());
     assert_eq!(finalizers(&f), BTreeMap::from([(ValueId(7), ValueId(1))]));
 
     let mut f = builder();
-    // A second independent condition can execute after the first increment.
     f.ops.splice(16..16, [
         Op::IfThen { cond: ValueId(8), dst: None },
         increment[0].clone(), increment[1].clone(),
@@ -122,8 +120,6 @@ fn exclusive_filter_arms_commit_once_but_successive_arms_cannot() {
 #[test]
 fn a_nested_loop_may_run_in_the_filter_body_but_may_not_advance_a_counter() {
     let v = ValueId;
-    // The filter predicate runs a search loop of its own (`list.find` inside the
-    // callback): its breaks leave only that loop, and it touches no counter.
     let search = [
         Op::LoopStart,
         Op::LoopBreakUnless { cond: v(4) },
@@ -133,7 +129,6 @@ fn a_nested_loop_may_run_in_the_filter_body_but_may_not_advance_a_counter() {
     f.ops.splice(11..11, search.clone());
     assert_eq!(finalizers(&f), BTreeMap::from([(ValueId(7), ValueId(1))]));
 
-    // The same loop advancing the write cursor (once per INNER iteration) refuses.
     let mut f = builder();
     f.ops.splice(11..11, [
         search[0].clone(),
@@ -144,7 +139,6 @@ fn a_nested_loop_may_run_in_the_filter_body_but_may_not_advance_a_counter() {
     ]);
     assert!(finalizers(&f).is_empty(), "inner cursor advance");
 
-    // A filter loop with no exit of its own (only the nested loop's) refuses.
     let mut f = builder();
     let outer_exit = f.ops.remove(10);
     f.ops.splice(10..10, [search[0].clone(), outer_exit, search[2].clone()]);

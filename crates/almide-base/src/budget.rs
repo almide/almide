@@ -1,27 +1,3 @@
-//! Compile-cost budgets (ADR-0030, #4136): the one table of every counted
-//! limit the compiler holds its input to.
-//!
-//! The compiler runs on untrusted source — CI on a pull request, the LSP the
-//! moment a file opens, graders, the playground — so each phase whose work
-//! grows with its input has a named budget here, and exceeding it is a
-//! defined diagnostic, never a crash, an out-of-memory kill or a hang.
-//!
-//! - **Counted, not timed (D2).** A budget counts nodes, instances, bytes or
-//!   levels, never seconds or free memory: the same input gets the same
-//!   verdict on every machine, natively and wasm-hosted, in the CLI and LSP.
-//! - **The source cannot raise one (D3).** No attribute, manifest key, lock
-//!   entry or environment variable reads into this table. The person running
-//!   the compiler can, with `--budget NAME=N` on the command line (the only
-//!   caller of [`set_override`]); `--profile critical` refuses that flag.
-//! - **Set from measurement (D6).** Each default is about ten times the
-//!   largest figure observed over `spec/`, `stdlib/` and the exercises corpus
-//!   (`scripts/measure-compile-budgets.sh`, `proofs/compile-budgets.toml`).
-//!
-//! The figures each phase observed are kept as maxima ([`observe`]) and the
-//! counted work as a running sum ([`add_work`]); `--budget-report` prints both,
-//! which is what the measurement script and the blowup-shape gate
-//! (`tests/compile_budget_test.rs`) read.
-
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// One budget row.
@@ -107,16 +83,10 @@ pub const BUDGETS: &[Budget] = &[
 
 const N: usize = 7;
 
-/// `0` = no override.
 static OVERRIDES: [AtomicU64; N] = [const { AtomicU64::new(0) }; N];
-/// The largest figure each budget has observed in this process.
 static OBSERVED: [AtomicU64; N] = [const { AtomicU64::new(0) }; N];
-/// Counted work per budget: the nodes / instances / bytes the phase built.
 static WORK: [AtomicU64; N] = [const { AtomicU64::new(0) }; N];
 
-/// A phase with no diagnostics channel of its own (monomorphization) records
-/// here that it stopped at its budget, with the figure it reached; the route
-/// that ran it reports the diagnostic ([`take_exceeded`]). `0` = not hit.
 static EXCEEDED: [AtomicU64; N] = [const { AtomicU64::new(0) }; N];
 
 /// Record that a phase stopped at `id`'s budget, having counted `figure`.
@@ -193,9 +163,6 @@ pub fn add_work(id: BudgetId, n: u64) {
     WORK[id as usize].fetch_add(n, Ordering::Relaxed);
 }
 
-/// Type element lists allocated in this process ([`note_type_list_built`]):
-/// the memory measure of type sharing (ADR-0030 D5). With sharing, a chain
-/// of n doubling lines allocates O(n) lists; without it, O(2^n).
 static TYPE_LISTS_BUILT: AtomicU64 = AtomicU64::new(0);
 
 /// Count one type element list allocated (`almide_types::TyVec`).

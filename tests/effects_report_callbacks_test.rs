@@ -1,18 +1,6 @@
-//! `almide check --effects` says when a function runs closures it is handed (#3268).
-//!
-//! A plain fn that calls a fn-typed parameter or a record-field closure runs
-//! whatever that closure does. The report printed such a function as `→ {}`
-//! and counted it pure. A fn-typed parameter is now named with its position
-//! (`f (arg 1)`) and the function counts as callback-dependent; it never
-//! invents a callee (ADR-0026 D4). Since ADR-0026 D1 the closure's categories
-//! ride the value and are charged where it runs: a record field carries the
-//! set of the closures stored in it, and the call site that hands a closure
-//! to a parameter is charged with it (`tests/effect_category_flow_test.rs`).
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// An effect fn returns a file-reading closure; a plain fn calls it.
 const RETURNED_CLOSURE: &str = r#"import fs
 
 effect fn make() -> (String) -> String = (p) => fs.read_text(p) ?? ""
@@ -27,9 +15,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// A fn calls whatever closure a record field holds. It is an `effect fn`:
-/// a plain one running a file-reading closure is E109 (#4151), refused
-/// before `[permissions]` is consulted.
 const RECORD_FIELD: &str = r#"import fs
 
 type Box = { run: (String) -> String }
@@ -42,9 +27,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// A plain fn hands its callback to a stdlib HOF, and another one calls a
-/// lambda it writes itself: the first runs `f`, the second runs only its own
-/// code.
 const HANDED_ON_AND_OWN: &str = r#"fn each(xs: List[String], f: (String) -> String) -> List[String] = xs |> list.map(f)
 
 fn own(xs: List[String]) -> List[String] = {
@@ -58,10 +40,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// A named effect fn taken as a value is a closure its taker creates: the
-/// taker is charged, as it is for a lambda it writes. Before #3268 a `FnRef`
-/// was no edge of the call graph, so `main` here read `{}` and a grant
-/// without IO admitted it.
 const NAMED_FN_VALUE: &str = r#"import fs
 
 effect fn rd(p: String) -> String = fs.read_text(p)!
@@ -108,9 +86,7 @@ fn effects_report(tag: &str, permissions: &str, main: &str) -> String {
 fn a_called_fn_parameter_is_named_with_its_position() {
     let report = effects_report("param", PRINTS_AND_READS, RETURNED_CLOSURE);
     assert!(report.contains("  use_it  → {} + whatever f (arg 1) does\n"), "{report}");
-    // The builder performs nothing; the closure it returns carries FS.read (D1).
     assert!(report.contains("  make  → {} (effect fn); returns a closure doing {FS.read}\n"), "{report}");
-    // A fn with no indirect call stays `{}` and is counted pure.
     assert!(report.contains("  shout  → {}\n"), "{report}");
     assert!(report.contains("4 functions: 2 pure, 1 callback-dependent, 1 with effects"), "{report}");
 }
@@ -140,8 +116,6 @@ fn a_named_fn_taken_as_a_value_charges_its_taker() {
     assert!(!ok && stderr.contains("capability violation") && stderr.contains("path: main → "), "{stderr}");
 }
 
-/// A grant without FS still refuses both programs, and names the function
-/// that runs the closure (ADR-0026 D1), not the one that builds it.
 #[test]
 fn permissions_refuse_the_runner() {
     for (tag, main, runner) in [("perm-param", RETURNED_CLOSURE, "main"), ("perm-record", RECORD_FIELD, "call_box")] {

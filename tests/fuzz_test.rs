@@ -4,14 +4,10 @@ use almide::parser::Parser;
 use almide::canonicalize;
 use almide::check::Checker;
 
-// ── Generators ──────────────────────────────────────────────────
-
-/// Random bytes interpreted as UTF-8 (catches encoding edge cases)
 fn arbitrary_source() -> impl Strategy<Value = String> {
     prop::string::string_regex(".{0,500}").unwrap()
 }
 
-/// Structured source that resembles valid Almide code
 fn almide_like_source() -> impl Strategy<Value = String> {
     let keywords = prop::sample::select(vec![
         "let", "var", "fn", "if", "then", "else", "match", "for", "in",
@@ -62,7 +58,6 @@ fn almide_like_source() -> impl Strategy<Value = String> {
         })
 }
 
-/// Syntactically plausible Almide snippets (higher chance of reaching checker)
 fn structured_source() -> impl Strategy<Value = String> {
     let simple_expr = prop::sample::select(vec![
         "42", "3.14", "\"hello\"", "true", "false", "x", "foo", "none",
@@ -78,12 +73,9 @@ fn structured_source() -> impl Strategy<Value = String> {
     prop_oneof![let_stmt, fn_decl, type_decl, match_expr, for_loop, test_block]
 }
 
-// ── Fuzz targets ────────────────────────────────────────────────
-
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(10000))]
 
-    // Lexer must never panic on any input
     #[test]
     fn fuzz_lexer_arbitrary(src in arbitrary_source()) {
         let _ = Lexer::tokenize(&src);
@@ -94,7 +86,6 @@ proptest! {
         let _ = Lexer::tokenize(&src);
     }
 
-    // Parser must never panic on any token stream
     #[test]
     fn fuzz_parser_arbitrary(src in arbitrary_source()) {
         let tokens = Lexer::tokenize(&src);
@@ -109,7 +100,6 @@ proptest! {
         let _ = parser.parse();
     }
 
-    // Checker must never panic on any parseable program
     #[test]
     fn fuzz_checker_structured(src in almide_like_source()) {
         let tokens = Lexer::tokenize(&src);

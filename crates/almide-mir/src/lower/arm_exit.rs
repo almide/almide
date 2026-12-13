@@ -1,52 +1,7 @@
-//! An early exit from a branch arm of a STATEMENT, on the certified native
-//! render (#4640).
-//!
-//! The MIR has no mid-function return. A `guard c else E` at the fn-body tail
-//! chain is expressible without one (`desugar_fn_body_guards`): the code after
-//! the guard is exactly the fn's tail, so `if c then { rest } else E` is the
-//! same control flow. A guard in an arm of an `if` / `match` STATEMENT is not:
-//! the arm's value is dropped and the statements after the branch run, so the
-//! guard stayed a `Guard` and the fn was refused. The front end's `guard let`
-//! arrives the same way — a statement `match` whose failing arm is a bare
-//! `err(e)` or `{ guard false else E; () }`.
-//!
-//! [`lift_stmt_arm_exits`] makes the branch the tail: the rest of the block
-//! moves into every arm that carries on, and an arm that leaves keeps only its
-//! exit.
-//!
-//! ```text
-//! { pre; if c then { guard g else E; a } else (); rest; tail }
-//!   ≡  { pre; if c then { guard g else E; a; rest; tail } else { rest; tail } }
-//! ```
-//!
-//! The guard now stands where the block's value is the fn's value, the position
-//! the guard restructure already rewrites. Only the fn's own tail chain is
-//! walked — a block's tail, the arms of a tail branch — so the lifted branch is
-//! always the fn's value: never a loop body, a lambda body or a bound value,
-//! where an arm's value is not what the fn returns.
-//!
-//! A BOUND branch on that chain (`let r = match s { … }`) whose arm holds a
-//! `guard c else E` is lifted too, the bind moving into every arm. A failing
-//! guard there returns `E` from the fn; left in place, the restructure made
-//! `E` the bound value (the fn carried on with `r = E`), where the other legs
-//! return it.
-//!
-//! A loop body is not on that chain, and an exit in one leaves through the
-//! loop forms instead: one that can only raise is spelled as the propagation
-//! the loop error flag carries (`LoopRaises`), and one that yields a value
-//! stays a `Guard` for the loop early-return form
-//! (`desugar_loop_early_returns`), which reads a loop of the tail chain — so a
-//! branch statement whose arm holds such a loop is lifted as well.
-//!
-//! The rest of the block is duplicated once per continuing arm. A body that
-//! would grow past [`MAX_LIFTED_NODES`] is left as it was and refused as before.
-
 use almide_ir::visit_mut::{walk_expr_mut, IrMutVisitor};
 use almide_ir::{IrExpr, IrExprKind, IrMatchArm, IrStmt, IrStmtKind};
 use almide_lang::types::Ty;
 
-/// Node ceiling of a lifted body: each lift copies the rest of the block into
-/// every continuing arm, so a chain of N exiting branches is 2^N copies.
 const MAX_LIFTED_NODES: usize = 200_000;
 
 /// Run the lift over every fn of the program (the certified native render;
@@ -65,14 +20,6 @@ pub fn lift_stmt_arm_exits(program: &mut almide_ir::IrProgram) {
     }
 }
 
-/// In a loop body an exit that can only raise takes the propagation spelling:
-/// `guard c else err(e)` becomes `if c then () else { err(e)! }`, and a bare
-/// `err(e)` arm of a branch statement — what the front end leaves of `guard
-/// let … else err(e)` in an arm there — becomes `{ err(e)! }`. The meaning is
-/// the same (the fn returns that err), and a `!` in a loop is the form the
-/// loop error flag (`desugar_loop_unwrap`) already carries out of the loop and
-/// past the statements after it. An else that can also yield a value keeps its
-/// `Guard`. Lambda bodies are not entered: their exits leave the lambda.
 struct LoopRaises;
 
 impl IrMutVisitor for LoopRaises {
@@ -86,8 +33,6 @@ impl IrMutVisitor for LoopRaises {
     }
 }
 
-/// `E` as a Unit block that raises on every path, or `None` when a path of it
-/// yields anything but a bare `err(e)`.
 fn as_raise(e: &IrExpr) -> Option<IrExpr> {
     use almide_lang::types::constructor::TypeConstructorId;
     match &e.kind {
@@ -124,10 +69,6 @@ fn loop_stmts_raise(stmts: &mut [IrStmt]) {
                 loop_spine_raise(expr, false);
                 None
             }
-            // A BOUND branch (`let found = match a { …, _ => { guard g else
-            // err(e); v } }`): its arms' guards leave the fn as well, so they take
-            // the same spelling. The arms keep their values; only the guard
-            // statements on their spine change.
             IrStmtKind::Bind { value, .. } | IrStmtKind::BindDestructure { value, .. } => {
                 bound_spine_raise(value);
                 None
@@ -140,8 +81,6 @@ fn loop_stmts_raise(stmts: &mut [IrStmt]) {
     }
 }
 
-/// The guard statements on a bound value's arm spine (through blocks and the
-/// arms of `if` / `match`, never into a lambda) take the raise spelling.
 fn bound_spine_raise(e: &mut IrExpr) {
     match &mut e.kind {
         IrExprKind::Block { stmts, expr } => {
@@ -196,15 +135,10 @@ fn node_count(e: &IrExpr) -> usize {
     c.0
 }
 
-/// Is `e` a branch whose value a statement drops?
 fn is_unit_branch(e: &IrExpr) -> bool {
     e.ty == Ty::Unit && matches!(e.kind, IrExprKind::If { .. } | IrExprKind::Match { .. } | IrExprKind::Block { .. })
 }
 
-/// Does an exit from the fn stand on `e`'s statement spine: a `Guard`
-/// statement, an arm that is a bare `err(e)`, or a loop that exits by value?
-/// Through arm blocks and the branch statements nested in them; never into a
-/// lambda body or a bound value.
 fn spine_leaves_fn(e: &IrExpr, is_arm: bool) -> bool {
     match &e.kind {
         IrExprKind::ResultErr { .. } => is_arm,
@@ -217,15 +151,11 @@ fn spine_leaves_fn(e: &IrExpr, is_arm: bool) -> bool {
         }
         IrExprKind::If { then, else_, .. } => spine_leaves_fn(then, true) || spine_leaves_fn(else_, true),
         IrExprKind::Match { arms, .. } => arms.iter().any(|a| spine_leaves_fn(&a.body, true)),
-        // A loop whose body exits by value: once the loop is a statement of the
-        // fn's tail chain, the loop early-return form carries the value out.
         IrExprKind::ForIn { body, .. } | IrExprKind::While { body, .. } => body.iter().any(loop_stmt_exits),
         _ => false,
     }
 }
 
-/// Does a `Guard` stand on this loop-body statement's spine (the nested loops
-/// included)?
 fn loop_stmt_exits(s: &IrStmt) -> bool {
     fn spine(e: &IrExpr) -> bool {
         match &e.kind {
@@ -243,8 +173,6 @@ fn loop_stmt_exits(s: &IrStmt) -> bool {
     }
 }
 
-/// Does `e`'s value come only from spelled `ok(..)` constructors — the else
-/// the front end keeps as a bare arm at a Unit tail?
 fn yields_only_ok(e: &IrExpr) -> bool {
     match &e.kind {
         IrExprKind::ResultOk { .. } => true,
@@ -255,11 +183,6 @@ fn yields_only_ok(e: &IrExpr) -> bool {
     }
 }
 
-/// `E` with each spelled `ok(x)` it yields replaced by `x`, where the body's
-/// type is `x`'s and not the Result: an effect fn that declares the bare
-/// payload returns `x` as its ok, so `ok(x)` and `x` are the same early result
-/// — and `x` is the leaf the arms beside it already yield. `None` when nothing
-/// changed.
 fn raw_ok_value(e: &IrExpr, ty: &Ty) -> Option<IrExpr> {
     let rebuilt = |kind: IrExprKind| IrExpr { kind, ty: ty.clone(), span: e.span, def_id: e.def_id };
     match &e.kind {
@@ -287,14 +210,6 @@ fn block(stmts: Vec<IrStmt>, expr: Option<IrExpr>, ty: &Ty, like: &IrExpr) -> Ir
     IrExpr { kind: IrExprKind::Block { stmts, expr: expr.map(Box::new) }, ty: ty.clone(), span: like.span, def_id: None }
 }
 
-/// The arm once an unconditional exit `guard false else E` ends it: `pre` are
-/// the arm's statements before the exit, everything after it never runs.
-///
-/// The shape is the one the front end gives the same else at the fn's tail,
-/// which every later rewrite already reads. In a Unit body an else that is not
-/// itself Unit, a bare `err(e)` or a spelled `ok(..)` stays the `Guard` (the
-/// Unit-tail ok-wrap would drop its value as a statement); every other else is
-/// the arm's value, its own statements joining `pre`.
 fn exit_arm(pre: Vec<IrStmt>, guard: &IrStmt, else_: &IrExpr, ty: &Ty, like: &IrExpr) -> IrExpr {
     let as_value = *ty != Ty::Unit
         || else_.ty == Ty::Unit
@@ -320,9 +235,6 @@ fn exit_arm(pre: Vec<IrStmt>, guard: &IrStmt, else_: &IrExpr, ty: &Ty, like: &Ir
     }
 }
 
-/// One arm of the lifted branch: the arm's own statements, then the rest of
-/// the enclosing block. A bare `err(e)` arm IS the exit and stays as it is; an
-/// arm that reaches `guard false else E` ends there.
 fn arm_with_rest(arm: &IrExpr, rest: &[IrStmt], tail: Option<&IrExpr>, ty: &Ty) -> IrExpr {
     if matches!(arm.kind, IrExprKind::ResultErr { .. }) {
         return arm.clone();
@@ -349,8 +261,6 @@ fn arm_with_rest(arm: &IrExpr, rest: &[IrStmt], tail: Option<&IrExpr>, ty: &Ty) 
     block(stmts, tail.cloned(), ty, arm)
 }
 
-/// The branch statement `s` as the block's tail, the rest of the block in
-/// every arm.
 fn branch_with_rest(s: &IrExpr, rest: &[IrStmt], tail: Option<&IrExpr>, ty: &Ty) -> IrExpr {
     let kind = match &s.kind {
         IrExprKind::If { cond, then, else_ } => IrExprKind::If {
@@ -369,19 +279,11 @@ fn branch_with_rest(s: &IrExpr, rest: &[IrStmt], tail: Option<&IrExpr>, ty: &Ty)
                 })
                 .collect(),
         },
-        // A bare block statement is the one-armed branch.
         _ => return arm_with_rest(s, rest, tail, ty),
     };
     IrExpr { kind, ty: ty.clone(), span: s.span, def_id: s.def_id }
 }
 
-/// Is `value` a bound `if` / `match` (`let r = match s { … }`) with a
-/// `guard c else E` on the value spine of one of its arms? A failing guard
-/// there returns `E` from the fn, as the other legs run it: it is not the
-/// bound value (#4678 — the `guard false` the front end gives a `guard let`
-/// whose block a bound branch's arm, or a hoisted operand, holds, included).
-/// Every arm must yield a value (a block with a tail, or a bare expression)
-/// for the bind to move into it.
 pub(super) fn bound_branch_exits(value: &IrExpr) -> bool {
     let exits = almide_ir::exit_anf::spine_exits;
     let yields = |a: &IrExpr| !matches!(&a.kind, IrExprKind::Block { expr: None, .. });
@@ -394,9 +296,6 @@ pub(super) fn bound_branch_exits(value: &IrExpr) -> bool {
     }
 }
 
-/// One arm of a lifted bound branch: the arm's own statements, the bind of
-/// the value the arm yields, then the rest of the enclosing block. An arm
-/// that reaches `guard false else E` ends there with `E`.
 fn bound_arm_with_rest(arm: &IrExpr, bind: &IrStmt, rest: &[IrStmt], tail: Option<&IrExpr>, ty: &Ty) -> Option<IrExpr> {
     let IrStmtKind::Bind { var, mutability, ty: bound_ty, .. } = &bind.kind else { return None };
     if let IrExprKind::Block { stmts: own, .. } = &arm.kind {
@@ -418,13 +317,6 @@ fn bound_arm_with_rest(arm: &IrExpr, bind: &IrStmt, rest: &[IrStmt], tail: Optio
     Some(block(stmts, tail.cloned(), ty, arm))
 }
 
-/// The bound branch `value` of the statement `bind` as the block's tail: each
-/// arm binds its own value, then runs the rest of the block.
-///
-/// ```text
-/// { pre; let r = match s { A => a, B => { guard g else E; b } }; rest; tail }
-///   ≡  { pre; match s { A => { let r = a; rest; tail }, B => { guard g else E; let r = b; rest; tail } } }
-/// ```
 pub(super) fn bound_branch_with_rest(value: &IrExpr, bind: &IrStmt, rest: &[IrStmt], tail: Option<&IrExpr>, ty: &Ty) -> Option<IrExpr> {
     let kind = match &value.kind {
         IrExprKind::If { cond, then, else_ } => IrExprKind::If {
@@ -447,10 +339,6 @@ pub(super) fn bound_branch_with_rest(value: &IrExpr, bind: &IrStmt, rest: &[IrSt
     Some(IrExpr { kind, ty: ty.clone(), span: value.span, def_id: value.def_id })
 }
 
-/// Lift every exiting branch statement on `e`'s tail chain; `e` stands where
-/// its value is the fn's value. `None` when nothing on the chain exits.
-/// An exit nested in an operand is hoisted into a bind first
-/// ([`super::nested_exit`]).
 fn lift_tail(e: &IrExpr, vt: &mut almide_ir::VarTable) -> Option<IrExpr> {
     let rebuilt = |kind: IrExprKind| IrExpr { kind, ty: e.ty.clone(), span: e.span, def_id: e.def_id };
     match &e.kind {

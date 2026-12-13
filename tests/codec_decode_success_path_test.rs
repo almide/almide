@@ -1,20 +1,3 @@
-//! A derived `T.decode` pays its #1675 error frame only when a field fails
-//! (#2050).
-//!
-//! Every field of a derived decode carries a path frame: an `Err` gets the
-//! field's key spliced in (`expected Int, received Str, at x`). The frame was
-//! a per-type worker `T___erratw_<mangle>(r, "key")` that matched a CLONE of
-//! the field's `Result` and took the key as an owned `String` — a payload
-//! clone and a key allocation on the SUCCESS path of every field, 2x the
-//! hand-written reference on the 8-field `decode` perf row. On the native
-//! leg the frame is now `.map_err(|_we| almide_rt___err_at(_we,
-//! AlmideString::from("key")))` on the field's own result: the success path is the plain
-//! `?`, the key stays a `&'static str` literal until an error needs it, and
-//! the workers no call site names are dropped from the program.
-//!
-//! Emit-shape tests, in the mold of `codec_decode_borrows_input_test.rs`.
-//! Skips cleanly when the `almide` binary is unavailable.
-
 use std::path::Path;
 use std::process::Command;
 
@@ -48,7 +31,6 @@ fn emitted(source: &str, tag: &str) -> String {
     rust
 }
 
-/// The lines of `rust` from `pub fn <name>(` to the fn's closing brace.
 fn body_of(rust: &str, name: &str) -> String {
     let head = format!("pub fn {name}(");
     rust.lines().skip_while(|l| !l.starts_with(&head)).take_while(|l| !l.starts_with('}')).collect::<Vec<_>>().join("\n")
@@ -88,7 +70,6 @@ fn the_success_path_clones_no_payload_and_allocates_no_key() {
     for name in ["User_decode", "Address_decode"] {
         let decode = body_of(&rust, name);
         assert!(!decode.contains(".clone()"), "{name} must not clone anything on the way to its record:\n{decode}");
-        // The only owned copy of a key is the one inside a `map_err` closure — the error path.
         for line in decode.lines().filter(|l| l.contains("AlmideString::from(")) {
             assert!(line.contains(".map_err(|_we|"), "{name} allocates a key outside the error closure:\n{line}");
         }
@@ -103,9 +84,6 @@ fn the_frame_workers_are_not_emitted() {
     assert!(workers.is_empty(), "no call site names a frame worker any more, so none may be emitted:\n{}", workers.join("\n"));
 }
 
-/// The frame's bytes are #1675's: a failing field reports `, at <key>`, a
-/// nested failure prepends the parent's key, and the error the wasm leg
-/// (whose worker is unchanged) prints is the one native prints.
 #[test]
 fn the_error_text_is_unchanged() {
     if !tool_available() { eprintln!("skipping: almide binary not available"); return; }

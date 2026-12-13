@@ -1,8 +1,3 @@
-//! Variable substitution for IR expressions and statements.
-//!
-//! Replaces all occurrences of a `VarId` with a given expression,
-//! respecting variable shadowing in lambda parameters and loop bindings.
-
 use super::*;
 
 /// Substitute all occurrences of `var` with `replacement` in an expression.
@@ -14,7 +9,6 @@ pub fn substitute_var_in_expr(expr: &IrExpr, var: VarId, replacement: &IrExpr) -
     match &expr.kind {
         IrExprKind::Var { id } if *id == var => replacement.clone(),
 
-        // ── Structural recursion ──
         IrExprKind::Call { target, args, type_args } => IrExpr {
             kind: IrExprKind::Call {
                 target: substitute_var_in_target(target, var, replacement),
@@ -78,7 +72,7 @@ pub fn substitute_var_in_expr(expr: &IrExpr, var: VarId, replacement: &IrExpr) -
 
         IrExprKind::Lambda { params, body, lambda_id } => {
             if params.iter().any(|(p, _)| *p == var) {
-                expr.clone() // shadowed
+                expr.clone()
             } else {
                 IrExpr {
                     kind: IrExprKind::Lambda {
@@ -109,7 +103,6 @@ pub fn substitute_var_in_expr(expr: &IrExpr, var: VarId, replacement: &IrExpr) -
             ty: expr.ty.clone(), span: expr.span, def_id: expr.def_id,
         },
 
-        // ── Single-child wrappers ──
         IrExprKind::Member { object, field } => IrExpr {
             kind: IrExprKind::Member { object: Box::new(sub(object)), field: field.clone() },
             ty: expr.ty.clone(), span: expr.span, def_id: expr.def_id,
@@ -189,7 +182,6 @@ pub fn substitute_var_in_expr(expr: &IrExpr, var: VarId, replacement: &IrExpr) -
             ty: expr.ty.clone(), span: expr.span, def_id: expr.def_id,
         },
 
-        // ── Collection literals ──
         IrExprKind::List { elements } => IrExpr {
             kind: IrExprKind::List { elements: elements.iter().map(sub).collect() },
             ty: expr.ty.clone(), span: expr.span, def_id: expr.def_id,
@@ -284,7 +276,6 @@ pub fn substitute_var_in_expr(expr: &IrExpr, var: VarId, replacement: &IrExpr) -
             ty: expr.ty.clone(), span: expr.span, def_id: expr.def_id,
         },
 
-        // ── True leaf nodes ──
         IrExprKind::Var { .. }
         | IrExprKind::FnRef { .. }
         | IrExprKind::LitInt { .. } | IrExprKind::LitFloat { .. }
@@ -297,7 +288,6 @@ pub fn substitute_var_in_expr(expr: &IrExpr, var: VarId, replacement: &IrExpr) -
     }
 }
 
-/// Substitute a variable inside a call target (Method objects, Computed callees).
 fn substitute_var_in_target(target: &CallTarget, var: VarId, replacement: &IrExpr) -> CallTarget {
     match target {
         CallTarget::Method { object, method } => CallTarget::Method {

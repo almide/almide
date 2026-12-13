@@ -1,17 +1,5 @@
-//! Declared variants on the certified native render (#4640): equality over
-//! a payload slot that constructors use for different heap kinds, and a
-//! `match` over a declared variant as a call argument or a destructured bind.
-//!
-//! The equality engine read both operands' payloads with no declared type, so
-//! a slot holding a String in one constructor and a list in another had no
-//! single typed read and the fn was refused; each read now carries the
-//! compared constructor's field type. A `match` operand ran the value routers
-//! only for an Option/Result subject; a declared variant subject now takes
-//! the same router the let-bound match does.
 use std::process::Command;
 
-/// The program on the native leg under the ownership certificate with no
-/// fallback to the standard codegen, and on wasm: both print `expected`.
 fn renders_and_agrees(name: &str, source: &str, expected: &str) {
     let dir = tempfile::tempdir().expect("scratch");
     let file = dir.path().join(format!("{name}.almd"));
@@ -27,7 +15,6 @@ fn renders_and_agrees(name: &str, source: &str, expected: &str) {
     }
 }
 
-/// One payload slot: a String, a list, an Int, nothing.
 const MIXED_SLOT_EQ: &str = r##"type Op2 = | Name(String) | Nums(List[Int]) | Lit(Int) | Nil
 
 effect fn main() -> Unit = {
@@ -44,7 +31,6 @@ effect fn main() -> Unit = {
 
 const MIXED_SLOT_EQ_STDOUT: &str = "ne\neq\neq\nne\neq\nne\n";
 
-/// A destructured match over a variant with heap tuples in every arm, then loops and index reads.
 const EMIT: &str = r##"type Rule = | Eps | Tok(String) | Seq(List[Rule]) | Rep(Rule) | Left(String, Rule, Rule) | Prec(String, Rule, List[Rule])
 type Op = { kind: Int, a: Int, b: Int }
 

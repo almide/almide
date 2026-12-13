@@ -1,19 +1,3 @@
-// ── The metered-region splice (#3669) ──
-//
-// `fan.bounded` / `fan.race` / `fan.timeout` meter their regions on the
-// deterministic clock, and the meter is MIR: `charge_probe` places the charges
-// on the lowered fns, so a region's spend is a function of the MIR. The whole-
-// program native render is all-or-nothing, and it walls on constructs that have
-// nothing to do with a region (an empty list literal in `main`, a
-// `string.split` anywhere). The standard codegen then builds the program, and
-// it hands every region to the module rendered here: the region fns and the
-// metered clones of their callees, lowered, charged and rendered by the same
-// steps `try_render_rust_source` runs. A region therefore reports the spend the
-// whole-program render and the wasm leg report, and only the regions — not the
-// whole program — have to be inside the native render's subset.
-
-/// The region fns of `ir`, refused when one cannot cross the boundary to the
-/// standard codegen ([`almide_ir::runtime_use::metered_region_crosses`]).
 fn metered_region_roots(ir: &almide_ir::IrProgram) -> Result<Vec<String>, LowerError> {
     let in_modules = ir.modules.iter().flat_map(|m| &m.functions);
     if let Some(f) = in_modules.into_iter().find(|f| almide_ir::runtime_use::is_metered_region(f.name.as_str())) {
@@ -37,9 +21,6 @@ fn metered_region_roots(ir: &almide_ir::IrProgram) -> Result<Vec<String>, LowerE
     Ok(roots)
 }
 
-/// Lower the regions and every fn they reach through a call (lifted lambdas
-/// come with the fn that lifts them). A callee outside `ir.functions` is left
-/// to the render, which links it as a runtime shim or walls on it.
 fn lower_region_closure(
     ir: &almide_ir::IrProgram,
     roots: &[String],
@@ -69,12 +50,6 @@ fn lower_region_closure(
     Ok(functions)
 }
 
-/// The meter prims the standard codegen's call sites name, exported from the
-/// shims that implement them: a shim `fn __almd_<rest>(params) -> i64` whose
-/// `<rest>` continues a [`almide_ir::runtime_use::METERED_PRIM_PREFIXES`] entry
-/// is the prim `almide_rt_prim_<rest>`. The prim names come from that one
-/// declaration and the shims the render emitted, never from a list here.
-/// Returns `(prim, "(params) -> i64 { shim(args) }")`.
 fn meter_prim_exports(body: &str) -> Vec<(String, String)> {
     let families: Vec<&str> = almide_ir::runtime_use::METERED_PRIM_PREFIXES
         .iter()
@@ -94,13 +69,6 @@ fn meter_prim_exports(body: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-/// The module's own `std`: the real one, except that `std::process::exit`
-/// flushes the host's buffered stdout first. The region render exits through
-/// `std::process::exit` (a division by zero, an index out of bounds) and
-/// prints unbuffered; the standard codegen buffers stdout, and an exit that
-/// skipped the flush would lose the lines the program printed before the
-/// region. Shadowing the path, not rewriting the text, leaves a string
-/// literal that spells it untouched.
 const SPLICE_STD: &str = "mod std {
     pub use ::std::*;
     pub mod process {
@@ -110,23 +78,14 @@ const SPLICE_STD: &str = "mod std {
 }
 ";
 
-/// Wrap the rendered region items in their module. The region fns are
-/// exported under their own names and the meter prims under the runtime
-/// names the standard codegen calls.
 fn wrap_metered_splice(items: &str, roots: &[String]) -> String {
     let module = almide_ir::runtime_use::METERED_SPLICE_MODULE;
-    // ADR-0013: the regions share the host program's Almide String. A second
-    // copy of the block inside the module would be a distinct `AlmideStr`
-    // type, and every String crossing the splice would fail to type-check.
-    // ADR-0037: the same holds for the list block.
     let mut body = items.replacen(
         &crate::render_native_str::almide_string_alias(),
         &format!("use super::{{AlmideStr, AlmideString, AlmideList, AlmideToList}};\n{}", crate::render_native_str::almide_list_macro()),
         1,
     );
     for r in roots {
-        // A rendered fn starts its own line; a string literal cannot (the
-        // render escapes every newline it emits).
         let m = crate::render_native::mangle(r);
         body = body.replace(&format!("\nfn {m}("), &format!("\npub(super) fn {m}("));
     }
@@ -147,11 +106,6 @@ fn wrap_metered_splice(items: &str, roots: &[String]) -> String {
     out
 }
 
-/// The charge-site entry points of the standard codegen's own meter (#3673,
-/// `MeterChargePass`) and the `for`-head adapter: a charge, then the cut test
-/// the v1 render's charge sites run (fuel below zero, else the deadline). The
-/// unwind flag carries a cut in an inline stdlib callback out to the fn that
-/// made the call, which is where the wasm leg's cut returns from.
 const METER_ENTRY_POINTS: &str = "pub(super) fn __almd_meter_tick(cost: i64) -> bool {
     __almd_charge(0, cost, false);
     __almd_fuel_lt0() || __almd_wall_hit()
@@ -228,8 +182,6 @@ pub fn native_meter_runtime() -> String {
 pub fn try_render_metered_splice(source: &str) -> Result<String, LowerError> {
     crate::charge_probe::reset_budget_used();
     let _strict = crate::lower::StrictValuesGuard::set(true);
-    // The native render loop-converts a self tail call over any heap carry
-    // (#4006 class A, #3550): `lower::owned_tco_slots`.
     let _owned_tco = crate::lower::OwnedTcoSlotsGuard::set(true);
     let ir = source_to_ir_with(source, &[])?;
     crate::charge_probe::note_program_regions(almide_ir::meter_plan::program_has_regions(&ir));
@@ -261,7 +213,6 @@ pub fn try_render_metered_splice(source: &str) -> Result<String, LowerError> {
     }
     crate::alias_safety::elide_unaliased_make_unique(&mut functions);
     let program = MirProgram { functions, exports: Vec::new(), mutable_global_count: 0 };
-    // No linked bodies here: no declaration left from an earlier render applies.
     crate::native_closure_decl::set(std::iter::empty(), Default::default());
     let items = crate::render_native::render_native_items(&program, &sigs)?;
     Ok(wrap_metered_splice(&items, &roots))

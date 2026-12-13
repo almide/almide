@@ -1,20 +1,3 @@
-//! `almide fix` applies a dialect-epoch rename unattended only when the new
-//! fn has the old fn's type (#4525).
-//!
-//! A ledger rename (`` `string.to_bytes(s)` → rewrite as `bytes.from_string(s)` ``)
-//! keeps the call's argument text; whether it keeps the TYPE is read from the
-//! stdlib signature index, recorded for the removed fns in
-//! `crates/almide-frontend/src/generated/removed-signatures.tsv` by
-//! `tools/gen-removed-signatures.py`. This file holds:
-//!
-//! - the record whole and current: one row per ledger rename, no stale row,
-//!   and every row's new line equal to the index line the stdlib has now;
-//! - the verdicts: the type-changing epoch-15 renames are suggestion-only,
-//!   the type-preserving ones stay machine-applicable;
-//! - `almide fix` end to end on the tests/diagnostics/e002-epoch15-* fixtures:
-//!   a type-changing call is left as written and reported as manual work,
-//!   a type-preserving one is rewritten to fixed.almd.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -25,7 +8,6 @@ fn repo() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
-/// The signature index lines of docs/stdlib/*.md now, by `module.fn`.
 fn current_index() -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     let mut files: Vec<PathBuf> = std::fs::read_dir(repo().join("docs/stdlib"))
@@ -86,8 +68,6 @@ fn the_record_has_one_current_row_per_ledger_rename() {
     );
 }
 
-/// The renames the issue audited: each keeps the argument text and changes
-/// the type, so each is a suggestion whose hint names the change.
 const TYPE_CHANGING: &[(&str, &str)] = &[
     ("string.to_bytes", "returns Bytes, not List[Int]"),
     ("value.field", "returns Option[Value], not Result[Value, String]"),
@@ -107,7 +87,6 @@ fn a_rename_that_changes_the_type_is_suggestion_only() {
         let said = r.type_change.unwrap();
         assert!(said.contains(change), "{name}: the hint says {said:?}, not {change:?}");
     }
-    // Every verdict, for the record.
     let suggested: Vec<String> = removed_spellings::renames()
         .iter()
         .filter_map(|(o, _)| removed_spellings::same_shape_rename(o))
@@ -119,9 +98,6 @@ fn a_rename_that_changes_the_type_is_suggestion_only() {
 
 #[test]
 fn a_rename_that_keeps_the_type_stays_machine_applicable() {
-    // Plain equality, a bounded generic standing for the old primitive
-    // (`int8.from_wrapping[S: Integer](x: S)` at `S = Int`), and one standing
-    // for a stdlib type that declares the bound (`SafeHtml: Body`).
     for (name, to) in [("bytes.cmp", "bytes.compare"), ("int.to_int8", "int8.from_wrapping"), ("float.to_int", "int.from_saturating"), ("http.html", "http.response")] {
         let r = removed_spellings::same_shape_rename(name).unwrap_or_else(|| panic!("{name}: no ledger rename"));
         assert_eq!(r.to, to);
@@ -138,7 +114,6 @@ fn fixture(name: &str) -> PathBuf {
     repo().join("tests/diagnostics").join(name)
 }
 
-/// `almide fix broken.almd` on a scratch copy: (exit ok, stderr, the file after).
 fn fix(case: &Path) -> (bool, String, String) {
     let dir = tempfile::tempdir().expect("tempdir");
     let file = dir.path().join("broken.almd");

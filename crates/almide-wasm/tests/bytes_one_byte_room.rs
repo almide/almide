@@ -1,14 +1,3 @@
-//! #5021 — the one-byte room test is ONE unsigned compare, `pos <u len`
-//! (src/bytes_rw.rs, `bytes_room`), where it was `0 <= pos` and
-//! `pos <= len - 1`.
-//!
-//! The two are the same question only if every position outside the buffer
-//! still reads as outside: a negative one (unsigned, 2^63 or more), the
-//! length itself, a position whose low 32 bits are a valid offset (2^32, the
-//! address wrap), both ends of i64, and any position at all in an empty
-//! buffer. Each is asked through every one-byte op, on the wasm leg and the
-//! interpreter, with the text pinned.
-
 mod harness;
 use harness::run_wasm;
 
@@ -20,8 +9,6 @@ fn run(name: &str, src: &str) -> (i32, String, i32, String) {
     (wasm.exit, wasm.stdout, interp.exit, interp.stdout)
 }
 
-/// The total ops: a read out of room answers `none`, a set out of room
-/// leaves the buffer as it was.
 #[test]
 fn every_position_outside_the_buffer_reads_as_outside() {
     let (exit, out, oracle_exit, oracle_out) = run(
@@ -57,9 +44,6 @@ fn every_position_outside_the_buffer_reads_as_outside() {
     );
 }
 
-/// The aborting ops: an index read, an index store and the checked writer
-/// each abort at a position outside the buffer — and at 2^32 above a valid
-/// one, where a compare on the wrapped address would let them through.
 #[test]
 fn the_aborting_ops_abort_at_every_position_outside() {
     let program = |op: &str, p: &str| {
@@ -86,11 +70,6 @@ fn the_aborting_ops_abort_at_every_position_outside() {
     }
 }
 
-/// The length read ONCE before a loop (len_hoist.rs) speaks for the buffer
-/// only while the loop cannot resize it. A loop that also pushes keeps
-/// loading the length (the scan refuses a buffer handed to a call), so the
-/// byte it just pushed is in room; a loop that only indexes still aborts at
-/// the first index past the end.
 #[test]
 fn a_hoisted_length_never_goes_stale() {
     let (exit, out, oracle_exit, oracle_out) = run(

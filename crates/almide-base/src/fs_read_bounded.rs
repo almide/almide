@@ -1,32 +1,3 @@
-// fs_read_bounded (#4201): the whole-file reader every leg's `fs.read_*`
-// shares — regular files only, at most FS_READ_MAX_BYTES of them.
-//
-// `std::fs::read` of `/dev/zero`, of a FIFO or of a huge file allocates until
-// the process is killed; a `file_size` pre-check cannot defend it (a race,
-// and `/dev/zero` reports 0). So the reader:
-//
-// - opens with O_NONBLOCK (unix), so opening a FIFO with no writer returns
-//   at once instead of blocking;
-// - fstats the OPENED descriptor, never the path, so a file swapped in after
-//   the open is not the one judged; anything that is neither a regular file
-//   nor a directory errs `Not a regular file`. A directory keeps the read's
-//   own EISDIR (`Is a directory (os error 21)`, C-215), unchanged;
-// - reads through `take(cap + 1)` and errs past `cap`, so a file that grows
-//   during the read (or a size the stat got wrong: procfs reports 0) is
-//   bounded by the bytes actually read, not by the stat.
-//
-// Both refusals are library errors (no raw errno), so `fs_io_error_text`
-// answers their text verbatim: `fs.read_text("/dev/zero"): Not a regular file`
-// and `fs.read_bytes("big"): File too large (the read limit is 1073741824
-// bytes)` on every leg.
-//
-// ONE source, three consumers: `almide_base::fs_errno` `include!`s it (the
-// texts the wasm renderers spell), and almide-rt-core's fs_scoped_core.rs
-// does, whose `almide_sfs::read_bounded` both the native runtime
-// (runtime/rs/src/fs.rs, through fs_beneath_core.rs) and the embedded wasm
-// host (almide-wasm-run host_fs.rs) call. Splice discipline: no `crate::`
-// paths, no `mod`, no `use` lines, every name prefixed `fs_` / `Fs` / `FS_`.
-
 /// The most bytes one whole-file read returns: 1 GiB. Past it the read errs
 /// [`FS_READ_TOO_LARGE_TEXT`]; the streaming readers (`fs.fold_lines`,
 /// `fs.for_each_line`) are the way to walk a larger file.
@@ -73,9 +44,6 @@ pub fn fs_read_bounded_too_large() -> std::io::Error {
 pub fn fs_read_bounded_file(f: &mut std::fs::File, cap: u64) -> std::io::Result<Vec<u8>> {
     let m = f.metadata()?;
     fs_read_bounded_kind(m.is_file(), m.is_dir())?;
-    // A stat already past the cap errs before a byte is read (no 1 GiB
-    // allocation to learn it); the `take` below stays the authority, since a
-    // stat can under-report (procfs, a file growing during the read).
     if m.is_file() && m.len() > cap {
         return Err(fs_read_bounded_too_large());
     }

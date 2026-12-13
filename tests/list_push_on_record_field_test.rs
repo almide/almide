@@ -1,20 +1,3 @@
-//! #2411: `list.push` / `list.clear` on a record var's FIELD build and run on
-//! the wasm leg and agree with native.
-//!
-//! The structural leg's `push` arm accepted only a plain var receiver, so the
-//! builder idiom — a `mut` record parameter whose list fields are pushed in a
-//! loop, #2316's shape — walled on both wasm legs (`list-push-nonvar`; the
-//! incumbent brick refused the loop for its own reason). It now routes through
-//! the copy-on-write field write (`lower_field_assign`) as `h.f = h.f + [v]`.
-//!
-//! The matrix lives in `spec/wasm_cross/list_push_on_record_field.almd`
-//! (C-226 / C-033). This file carries the negative control that a plain-var
-//! push still takes the original arm (its module bytes are unchanged by this
-//! PR, which the size ratchet pins too). A nested path (`h.i.xs`) was this
-//! file's DECLARED OMISSION, pinned as a wall until #2933 lowered it through
-//! the same copy-on-write write at every level; it is now pinned as agreeing
-//! with native (the full matrix: `spec/wasm_cross/nested_field_path_mut.almd`).
-
 use std::process::Command;
 
 const NESTED_PATH: &str = r#"
@@ -52,11 +35,6 @@ fn main() -> Unit = {
 }
 "#;
 
-/// #2316's builder verbatim — a `mut` record parameter, a `for` loop over a
-/// list, an `if` branch, two pushes per iteration (one scalar field, one
-/// record field). The fixture DECLARES this row as an omission: the incumbent
-/// brick refuses a scalar `for`-in loop variable in an exported fn, so a loop
-/// row there would cost three shrink-only ratchets; both legs run here instead.
 const BUILDER_VERBATIM: &str = r#"
 type Box = { size: Int, kids: List[Int] }
 type Holder = { sizes: List[Int], kids: List[Box] }
@@ -78,11 +56,6 @@ fn main() -> Unit = {
 }
 "#;
 
-/// A 1000-push `for` loop through the field path: the copy-on-write write
-/// rebinds the var each iteration, so a credit leak or a freed-under-read
-/// shows here as a wrong length, a wrong sum, or a trap — not in a 2-push row.
-/// `list.clear(h.f)` through the same field-write path, then a push after it.
-/// The fixture cannot carry it: the incumbent brick has no `list.clear` at all.
 const CLEAR_THEN_PUSH: &str = r#"
 type Ints = { xs: List[Int] }
 fn main() -> Unit = {
@@ -124,7 +97,6 @@ fn build(program: &str, target: &str, dir: &std::path::Path) -> std::process::Ou
         .expect("build")
 }
 
-/// Build on both legs, run under stock `wasmtime`, assert agreement.
 fn agree(program: &str, label: &str) -> String {
     let dir = tempfile::tempdir().expect("tempdir");
     let mut first: Option<String> = None;

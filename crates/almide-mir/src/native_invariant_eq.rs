@@ -1,37 +1,8 @@
-//! An equality whose operands a loop cannot change, compared once on the
-//! native render (#4661). `if a == b then …` inside a loop walks both values
-//! every round although neither moved: sixty rounds over two trees of a
-//! hundred thousand nodes compared them sixty times. The standard render
-//! lifts such a comparison ahead of the loop (`pass_licm.rs`).
-//!
-//! Here the comparison stays where it is written and remembers its answer:
-//! ahead of the loop go `var done = false` and `var same = false`, and the
-//! site becomes
-//!
-//! ```text
-//! if not done then { same = a == b; done = true } else ()
-//! if same then …
-//! ```
-//!
-//! Equivalence. The first time control reaches the site the comparison runs
-//! there, exactly as written — so a loop that never reaches it never
-//! compares, and whatever ran before it (a print, an abort) still runs before
-//! it. Every later time the site reads the answer the first run gave, which is
-//! the answer a second run would give: both operands are places of `let`
-//! bindings made outside the loop, which nothing can write, and an equality
-//! reads its operands and nothing else.
-//!
-//! What is rewritten: `==` / `!=` over heap operands (a scalar comparison is
-//! one instruction already) where it is the whole condition of an `if` or the
-//! whole value of a `let`, in a statement list of the loop — not inside a
-//! callback, whose captures would then be written.
 use almide_ir::{free_vars::bound_vars, visit_mut::{walk_expr_mut, IrMutVisitor}, *};
 use almide_lang::types::Ty;
 use std::collections::HashSet;
 
 pub(crate) fn expand(ir: &mut IrProgram) {
-    // A metered region charges each evaluation its plan names: such a
-    // program keeps every comparison.
     if almide_ir::meter_plan::program_has_regions(ir) { return; }
     let mut pass = Loops { vars: &mut ir.var_table };
     for f in &mut ir.functions { pass.visit_expr_mut(&mut f.body); }
@@ -40,8 +11,6 @@ pub(crate) fn expand(ir: &mut IrProgram) {
 struct Loops<'a> { vars: &'a mut VarTable }
 
 impl Loops<'_> {
-    /// Remember the invariant equalities of every loop standing in `stmts`
-    /// (or as `tail`), the memo variables bound ahead of each.
     fn remember_all(&mut self, stmts: &mut Vec<IrStmt>, tail: Option<&mut IrExpr>) {
         let mut out = Vec::with_capacity(stmts.len());
         for mut s in std::mem::take(stmts) {
@@ -52,7 +21,6 @@ impl Loops<'_> {
         *stmts = out;
     }
 
-    /// The memo binds of the loop `e`, its sites rewritten to read them.
     fn remember(&mut self, e: &mut IrExpr) -> Vec<IrStmt> {
         if !matches!(e.kind, IrExprKind::ForIn { .. } | IrExprKind::While { .. }) { return Vec::new(); }
         let mut inside = Written(bound_vars(e));
@@ -67,8 +35,6 @@ impl Loops<'_> {
 
 impl IrMutVisitor for Loops<'_> {
     fn visit_expr_mut(&mut self, e: &mut IrExpr) {
-        // Outermost loop first: a comparison is remembered across the widest
-        // loop that leaves its operands alone.
         match &mut e.kind {
             IrExprKind::Block { stmts, expr } => self.remember_all(stmts, expr.as_deref_mut()),
             IrExprKind::ForIn { body, .. } | IrExprKind::While { body, .. } => self.remember_all(body, None),
@@ -78,9 +44,6 @@ impl IrMutVisitor for Loops<'_> {
     }
 }
 
-/// Every variable a statement of the walked loop writes, added to the ones
-/// it binds: a `let` is written by nothing, and a variable some rewrite made
-/// a slot of is not taken for one.
 struct Written(HashSet<VarId>);
 
 impl IrMutVisitor for Written {
@@ -102,16 +65,13 @@ impl IrMutVisitor for Written {
     }
 }
 
-/// A place read through fields only: the variable and the path from it.
 type Place = (VarId, Vec<String>);
 
 struct Memo { negated: bool, left: Place, right: Place, done: VarId, answer: VarId }
 
-/// The sites of one loop. `inside`: every variable the loop binds or writes.
 struct Sites<'a> { vars: &'a mut VarTable, inside: HashSet<VarId>, memos: Vec<Memo> }
 
 impl Sites<'_> {
-    /// `e` as a place no round of the loop can change.
     fn fixed_place(&self, e: &IrExpr) -> Option<Place> {
         match &e.kind {
             IrExprKind::Var { id } => {
@@ -132,10 +92,6 @@ impl Sites<'_> {
         }
     }
 
-    /// Where `e` is an equality of fixed heap places: the statement that
-    /// fills its memo on the first run, `e` left reading the answer. `filled`
-    /// holds the memos a statement earlier in the same list has filled:
-    /// control that reaches `e` passed that fill, so `e` needs none.
     fn site(&mut self, e: &mut IrExpr, filled: &mut Vec<usize>) -> Option<IrStmt> {
         let IrExprKind::BinOp { op: op @ (BinOp::Eq | BinOp::Neq), left, right } = &e.kind else { return None; };
         if e.ty != Ty::Bool || matches!(left.ty, Ty::Int | Ty::Float | Ty::Bool | Ty::Unit) { return None; }
@@ -160,7 +116,6 @@ impl Sites<'_> {
         Some(IrStmt { kind: IrStmtKind::Expr { expr: once }, span: None })
     }
 
-    /// The sites among `stmts` (and `tail`), each behind its fill.
     fn sites(&mut self, stmts: &mut Vec<IrStmt>, tail: Option<&mut IrExpr>) {
         let (mut out, mut filled) = (Vec::with_capacity(stmts.len()), Vec::new());
         for mut s in std::mem::take(stmts) {

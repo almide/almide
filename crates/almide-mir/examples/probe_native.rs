@@ -1,4 +1,3 @@
-//! Probe: render a source natively OR dump the MIR ops (--mir).
 fn main() {
     let path = std::env::args()
         .nth(1)

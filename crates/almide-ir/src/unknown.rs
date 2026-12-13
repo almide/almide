@@ -1,5 +1,3 @@
-// ── Unknown type detection (post-pass) ──────────────────────────
-
 use super::*;
 use super::visit::{IrVisitor, walk_expr, walk_stmt};
 
@@ -26,7 +24,6 @@ impl IrVisitor for UnknownChecker {
                 ty: expr.ty.clone(),
                 context: "expression",
             });
-            // Don't recurse into children — one warning per subtree is enough
             return;
         }
         walk_expr(self, expr);

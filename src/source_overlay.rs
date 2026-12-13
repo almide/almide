@@ -1,32 +1,6 @@
-//! The one read path for `.almd` sources, and the overlay `almide survive`
-//! (#2147) uses to judge an edit WITHOUT writing it.
-//!
-//! `almide survive FILE --with EDIT` must answer "what would check / test /
-//! the contract fixtures say if FILE held this text?" while the file on disk
-//! stays byte-for-byte what it was. It does so by running the ordinary
-//! commands with the overlay armed: every compiler read of FILE's source
-//! returns the proposed text instead of the disk bytes; every other file is
-//! read from disk. The overlay is armed either in-process ([`set`]) or, for a
-//! child `almide` process, through two hidden arguments ([`arm_from_args`]) —
-//! `--survive-overlay` (the path whose reads are replaced) and
-//! `--survive-overlay-text` (a file outside the tree holding the text). It was
-//! two environment variables until #4129: an environment the developer does
-//! not control could then make any build compile other text than the file.
-//!
-//! **Every source read goes through [`read_to_string`].** A read that bypassed
-//! it would judge the before-text on the after-leg and report a stale verdict
-//! as a survival — the one wrong answer this command cannot afford. The sites
-//! are the entry parse (`compile_driver::parse_file`, `check --json`'s own
-//! parse), module resolution (`resolve::parse_module_source`), test discovery
-//! and the test report's name recovery.
-//!
-//! Paths are compared by their canonical form, so `./a.almd`, `a.almd` and
-//! the absolute spelling are one file.
-
 use std::path::{Path, PathBuf};
 use std::sync::{OnceLock, RwLock};
 
-/// The file whose reads are replaced, and the text they return.
 #[derive(Clone, Debug)]
 struct Overlay {
     target: PathBuf,
@@ -113,13 +87,11 @@ mod tests {
         std::fs::write(&a, "disk a").unwrap();
         std::fs::write(&b, "disk b").unwrap();
         set(&a, "proposed a".to_string());
-        // A second spelling of the same file is the same file.
         let dotted = dir.join(".").join("a.almd");
         assert_eq!(read_to_string(&dotted).unwrap(), "proposed a");
         assert_eq!(read_to_string(&b).unwrap(), "disk b");
         clear();
         assert_eq!(read_to_string(&a).unwrap(), "disk a");
-        // The disk file was never touched.
         assert_eq!(std::fs::read_to_string(&a).unwrap(), "disk a");
         let _ = std::fs::remove_dir_all(&dir);
     }

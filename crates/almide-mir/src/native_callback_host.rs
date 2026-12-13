@@ -1,28 +1,3 @@
-//! The crate-root adapter of a linked callback whose signature is not
-//! all-scalar (#4640).
-//!
-//! A package's `native/*.rs` is written against the Rust signature the
-//! standard codegen emits for a module function: which parameters it borrows
-//! (`&str`, `&[i64]`) and which it takes, and the shape an effect fn answers
-//! in. That signature is not re-derived here. It is READ from the standard
-//! codegen's own output for the same program (`host`), and the adapter is
-//! declared with exactly that text. The rendered function's signature is read
-//! from this render's output (`rendered`) the same way.
-//!
-//! Where the two spell a type identically the value passes through untouched
-//! — a borrow is re-lent, an owned value is moved. Where they differ, the
-//! value is copied across by the foreign value adapter
-//! (`native_foreign::convert_value`), which only ever reads through a shared
-//! borrow: a parameter the host lent is never consumed, and a result the
-//! rendered function returned is owned by the adapter until it drops it. The
-//! adapter holds no `unsafe` and sits outside the certified functions, as the
-//! scalar adapters do.
-//!
-//! A record or a variant crosses under the definition the standard codegen
-//! declares for it, carried beside the adapter (`native_callback_types`). A
-//! `mut` parameter is copied in and written back after the call
-//! (`native_callback_mut`). A host type outside the spellings `host_type`
-//! gives (a function value) is refused by name.
 use almide_ir::{IrFunction, IrParam};
 use almide_lang::types::Ty;
 use crate::lower::LowerError;
@@ -31,22 +6,17 @@ use crate::render_native::{wall, NTy, NativeSigKind};
 use crate::render_native_closure::owned_nty;
 use std::fmt::Write as _;
 
-/// The parameters (`name`, `type`) and return type (empty for none) of a
-/// rendered `fn` item.
 struct Sig {
     params: Vec<(String, String)>,
     ret: String,
 }
 
-/// One `name: type` parameter; a `mut` binding mode is not part of the name.
 fn param(text: &str) -> Option<(String, String)> {
     let (name, ty) = text.split_once(':')?;
     let name = name.trim();
     Some((name.strip_prefix("mut ").unwrap_or(name).trim().to_string(), ty.trim().to_string()))
 }
 
-/// Where the parameter list opened just before `rest` closes, and the
-/// top-level commas inside it.
 fn list_end(rest: &str) -> Option<(usize, Vec<usize>)> {
     let mut depth = 0usize;
     let mut commas = Vec::new();
@@ -65,7 +35,6 @@ fn list_end(rest: &str) -> Option<(usize, Vec<usize>)> {
     None
 }
 
-/// The signature of the non-generic item `fn <name>(…)` in `text`.
 fn sig_of(text: &str, name: &str) -> Option<Sig> {
     let head = format!("fn {name}(");
     let at = text.match_indices(&head)
@@ -84,14 +53,10 @@ fn sig_of(text: &str, name: &str) -> Option<Sig> {
     (ret.is_empty() || tail.starts_with("->")).then(|| Sig { params, ret: ret.to_string() })
 }
 
-/// A type spelling with its layout dropped: `(i64, AlmideString,)` and
-/// `(i64, AlmideString)` are one type.
 pub(crate) fn canon(ty: &str) -> String {
     ty.replace(' ', "").replace(",)", ")")
 }
 
-/// Whether `theirs` is a borrow of the owned host type `owned`: `&T`, or the
-/// slice forms `&str` and `&[E]`.
 fn lends(theirs: &str, owned: &str) -> bool {
     let (theirs, owned) = (canon(theirs), canon(owned));
     let Some(lent) = theirs.strip_prefix('&') else { return false };
@@ -101,7 +66,6 @@ fn lends(theirs: &str, owned: &str) -> bool {
         || elem.is_some_and(|e| lent.strip_prefix('[').and_then(|l| l.strip_suffix(']')) == Some(e))
 }
 
-/// One parameter crossing from the host signature to the rendered one.
 struct Crossing<'a> {
     name: &'a str,
     theirs: &'a str,
@@ -109,17 +73,12 @@ struct Crossing<'a> {
 }
 
 impl Crossing<'_> {
-    /// The argument the rendered function takes for this parameter; a copy
-    /// across representations is bound in `lets` first.
     fn argument(&self, p: &IrParam, kind: NativeSigKind, lets: &mut String) -> Result<String, LowerError> {
         let Crossing { name, theirs, own } = *self;
         if theirs == own && !p.is_mut { return Ok(name.to_string()); }
         let owned = host_type(&p.ty).map_err(|_| wall(format!(
             "native: callback parameter `{name}: {theirs}` ({}) has no host adapter", p.ty.display()
         )))?;
-        // A `mut` parameter is lent for writing, as the whole owned value: it
-        // is read here through a shared reborrow, and written after the call
-        // (`native_callback_mut`).
         let written = p.is_mut && theirs.strip_prefix("&mut ").is_some_and(|lent| canon(lent) == canon(&owned));
         let source = if p.is_mut && !written {
                 return Err(wall(format!("native: callback parameter `{name}: {theirs}` is `mut`, and is not lent for writing as {}", p.ty.display())));
@@ -141,11 +100,8 @@ pub(crate) fn is_carrier(k: NTy) -> bool {
         || matches!(k, NTy::Rec(i) if crate::render_native_rec::result_payloads(i).is_some())
 }
 
-/// The adapter's tail: `call`'s result as the host return type `theirs`.
 fn returned(f: &IrFunction, result: Option<NativeSigKind>, theirs: &str, own: &str, call: &str) -> Result<String, LowerError> {
     if theirs == own { return Ok(call.to_string()); }
-    // An effect fn answers `Result<T, String>` on the host; the rendered one
-    // carries a Result only when it can fail.
     let lifted = f.is_effect && f.ret_ty.result_ok_ty().is_none();
     let host_ty = if lifted { Ty::result(f.ret_ty.clone(), Ty::String) } else { f.ret_ty.clone() };
     let host = host_type(&host_ty).map_err(|_| wall(format!(
@@ -160,7 +116,6 @@ fn returned(f: &IrFunction, result: Option<NativeSigKind>, theirs: &str, own: &s
     };
     let k = owned_nty(kind);
     let value = if lifted && !is_carrier(k) {
-        // The same owned type on both sides moves into the `Ok`.
         if host_type(&f.ret_ty)? == own { return Ok(format!("Ok({call})")); }
         format!("Ok({})", convert_value("&__almide_ret", &f.ret_ty, k, true, 0, true)?)
     } else {
@@ -169,8 +124,6 @@ fn returned(f: &IrFunction, result: Option<NativeSigKind>, theirs: &str, own: &s
     Ok(format!("let __almide_ret = {call};\n    {value}"))
 }
 
-/// The crate-root item the native code links for `f`, declared with the
-/// signature `host` holds for that name, over the function `rendered` holds.
 pub(crate) fn adapter(
     f: &IrFunction, (kinds, result): (&[NativeSigKind], Option<NativeSigKind>), rendered: &str, host: &str,
 ) -> Result<String, LowerError> {

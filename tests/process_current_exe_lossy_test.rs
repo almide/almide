@@ -1,9 +1,3 @@
-//! process.current_exe answers valid UTF-8 even when the executable's path
-//! is not (#5127): the path is read with `to_string_lossy`, so an invalid
-//! byte becomes U+FFFD. The program is copied into a directory whose name
-//! holds the byte 0xff and run from there. Linux only: macOS's file systems
-//! refuse a name that is not UTF-8.
-
 #[cfg(target_os = "linux")]
 #[test]
 fn current_exe_repairs_a_path_that_is_not_utf8() {

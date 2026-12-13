@@ -1,18 +1,3 @@
-//! A trailing Unit expression in an `effect fn` that calls through a generic
-//! protocol bound must still be lifted to `Ok(())` (#1546).
-//!
-//! mono's `fix_body_match_ty` overwrote `body.ty` with the declared `ret_ty`.
-//! An effect fn's body is not Ok-lifted at that point — ResultPropagation runs
-//! downstream of mono — so the body then CLAIMED to be a Result without wrapping
-//! one, and ResultPropagation's "already Result, nothing to repair" gate skipped
-//! the lift. rustc rejected the generated code with E0308 "expected
-//! `Result<(), String>`, found `()`". Only programs containing a generic bound
-//! were affected: without one, mono leaves the body ty alone and the gate fires.
-//!
-//! Lives at the compiler level (not spec/) because the lift is a RUST-target
-//! property — `wrap_non_result` is `matches!(target, Target::Rust)` — so a corpus
-//! file would run on the wasm leg and assert nothing.
-
 use std::io::Write;
 use std::path::Path;
 use std::process::Command;
@@ -28,7 +13,6 @@ fn almide_bin() -> String {
     "almide".to_string()
 }
 
-/// Compile + run `src` on the Rust target; assert it prints `expected`.
 fn run_prints(name: &str, src: &str, expected: &str) {
     let dir = std::env::temp_dir().join(format!("almd_1546_{name}_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -77,8 +61,6 @@ effect fn main() -> Result[Unit, String] = {{
 
 #[test]
 fn trailing_tail_lifts_when_the_bounded_call_is_let_bound() {
-    // The trigger is the monomorphized call being present in the body at all —
-    // not the tail expression referencing it.
     run_prints(
         "let_bound",
         &format!(

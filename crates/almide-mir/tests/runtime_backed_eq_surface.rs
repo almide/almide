@@ -1,17 +1,7 @@
-//! The runtime-backed equality family (#4749): every `RUNTIME_BACKED_TYPES`
-//! row has a declared equality, `<module>.__<type>_eq`, beside its declared
-//! repr, and the certified native render's `==` over such a value calls it.
-//!
-//! The family's completeness rule: each row declares BOTH surfaces in its owner
-//! module, as a native `@intrinsic`. No row is exempt — a runtime-backed type
-//! the source can name can be compared, so a missing equality is a wall the
-//! user meets at `==`.
-
 use almide_lang::stdlib_info::{
     bundled_source, runtime_backed_eq_surface, runtime_backed_repr_surface, RUNTIME_BACKED_TYPES,
 };
 
-/// The `@intrinsic(...)` line directly above `fn <func>(` in `src`, if any.
 fn declared_intrinsic(src: &str, func: &str) -> Option<String> {
     let lines: Vec<&str> = src.lines().collect();
     let at = lines.iter().position(|l| l.starts_with(&format!("fn {func}(")))?;

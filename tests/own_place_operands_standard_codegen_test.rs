@@ -1,10 +1,3 @@
-//! #5024: an operand of `r.f = v`, `xs[i] = v` or `m[k] = v` that can write
-//! the statement's own target is bound first on the standard native codegen
-//! too, as on wasm and the verified native render (#5018). Before, `m[k] =
-//! grow(m, ..)` rendered as `m.insert(k, grow(&mut m, ..))` and rustc refused
-//! it (E0499). `almide emit` is the standard codegen, which `almide run`
-//! ships only when the verified render walls, so its Rust is built here
-//! directly and compared with `--target wasm`.
 use std::path::Path;
 use std::process::Command;
 
@@ -12,7 +5,6 @@ fn almide_bin() -> String {
     std::env::var("ALMIDE_BIN").unwrap_or_else(|_| format!("{}/target/release/almide", env!("CARGO_MANIFEST_DIR")))
 }
 
-/// The standard codegen's stdout for `source`, and wasm's.
 fn standard_and_wasm(source: &Path) -> (String, String) {
     let emitted = Command::new(almide_bin()).arg("emit").arg(source).output().unwrap();
     assert!(emitted.status.success(), "{}", String::from_utf8_lossy(&emitted.stderr));
@@ -65,7 +57,6 @@ fn main() -> Unit = {
     assert_eq!(native, wasm);
 }
 
-/// The corpus fixture of the rule, every place shape it pins.
 #[test]
 fn own_target_fixture_builds_on_the_standard_codegen() {
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("spec/wasm_cross/assign_operand_writes_own_target.almd");

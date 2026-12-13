@@ -1,20 +1,3 @@
-//! Stage 1 charge-trace preservation gate (ALMIDE_FUEL_PROBE).
-//!
-//! Three layers, per research/spike/charge-probe/REPORT.md:
-//!   1. DYNAMIC: run each fixture natively with the probe env (the probe is
-//!      native-only since #2752 — its wasm twin was the retired incumbent
-//!      renderer's instrumentation, and a probed wasm run is refused by name)
-//!      and compare stdout with the plain wasm run.
-//!   2. STATIC: retired with the incumbent wasm renderer (#2761) — it compared
-//!      the incumbent WAT's first-occurrence charge sites with native's.
-//!   3. WALL HONESTY: a fixture whose native leg walls must FAIL LOUDLY under
-//!      the probe (the silent v0-fallback miss the spike discovered), never
-//!      silently report nothing.
-//!
-//! The probe env is passed to SUBPROCESSES only (layer 1/3) or set in this
-//! test binary's own process (layer 2) — integration tests are separate
-//! processes, so no other test binary observes it.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -33,9 +16,6 @@ fn fixtures_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("research/spike/charge-probe/fixtures")
 }
 
-/// Resolve a fixture by its gate-internal name. The contract-formalized
-/// fixtures (T4-3) moved to `spec/wasm_cross/` under their C-NNN names; the
-/// probe-only ones stay in the spike directory.
 fn fixture_path(name: &str) -> PathBuf {
     let relocated = match name {
         "boundary" => Some("fuel_bounded_boundary"),
@@ -66,7 +46,6 @@ fn wasmtime_available() -> bool {
     Command::new("wasmtime").arg("--version").output().is_ok_and(|o| o.status.success())
 }
 
-/// (stdout, probe line) from one probed run; None probe if absent.
 fn probed_run(fixture: &Path, wasm: bool) -> (bool, String, Option<String>) {
     let mut cmd = Command::new(almide_bin());
     cmd.arg("run").arg(fixture);
@@ -88,17 +67,10 @@ fn probed_run(fixture: &Path, wasm: bool) -> (bool, String, Option<String>) {
     )
 }
 
-/// The fixtures whose native leg renders on the v1 trust spine (comparable),
-/// asserted MATCH in the spike. `bce` joined them when the floor's scalar
-/// Option (`list.get(xs, j) ?? 0`) took the native carrier (#4006); `list`
-/// still walls natively — layer 3 covers it.
 const COMPARABLE: &[&str] =
     &["loop", "recursion", "branch", "strings", "mutual", "switch", "fusion", "nested", "bce"];
 const NATIVE_WALLED: &[&str] = &["list"];
 
-/// ONE combined test: the in-process renders need the probe env var, and
-/// `set_var` is unsafe under concurrent threads (edition 2024) — a single
-/// test fn keeps this binary effectively single-threaded while it is set.
 #[test]
 fn charge_probe_gate() {
     // SAFETY: this is the only test in this binary, so no other thread is
@@ -118,10 +90,6 @@ fn charge_probe_gate() {
     timeout_deterministic_ends_and_replay();
 }
 
-/// T5-1/T5-2: the wall-deadline's two deterministic ends agree everywhere,
-/// and a RECORDED omega replays byte-identically — including RECORD ON
-/// NATIVE, REPLAY ON WASM (the ADR-0001 S8 / claim-4 shape). The borderline
-/// live verdict itself is omega-relative and deliberately NOT asserted.
 fn timeout_deterministic_ends_and_replay() {
     if !wasmtime_available() {
         eprintln!("skip: wasmtime not on PATH");
@@ -146,7 +114,6 @@ fn timeout_deterministic_ends_and_replay() {
             String::from_utf8_lossy(&out.stderr).to_string(),
         )
     };
-    // Deterministic ends, both targets.
     for wasm in [false, true] {
         let leg = if wasm { "wasm" } else { "native" };
         let (code, stdout, _) = run_env("timeout_ends", wasm, &[]);
@@ -156,7 +123,6 @@ fn timeout_deterministic_ends_and_replay() {
             "timeout_ends {leg}: deterministic ends drifted"
         );
     }
-    // Record on native: the borderline fixture prints its omega ordinals.
     let (code, _, stderr) = run_env("omega_replay", false, &[("ALMIDE_OMEGA_RECORD", "1")]);
     assert_eq!(code, Some(0), "omega record run failed");
     let omega = stderr
@@ -164,7 +130,6 @@ fn timeout_deterministic_ends_and_replay() {
         .find_map(|l| l.strip_prefix("__ALMD_OMEGA "))
         .and_then(|n| n.trim().parse::<i64>().ok())
         .expect("no __ALMD_OMEGA line recorded");
-    // Replay the recorded omega on BOTH targets + a repeat: byte-identical.
     let omega_s = omega.to_string();
     let envs: &[(&str, &str)] = &[("ALMIDE_OMEGA", omega_s.as_str())];
     let (c1, n1, _) = run_env("omega_replay", false, envs);
@@ -175,12 +140,7 @@ fn timeout_deterministic_ends_and_replay() {
     assert_eq!((c1, &n1), (c3, &w1), "cross-target replay diverged (claim 4)");
 }
 
-/// T1-2: in BUDGET-ONLY mode (no probe), every charge in the native artifact sits
-/// inside a region fn (`__almd_bounded_*`) or a `__fuel__` clone — the
-/// non-region paths of a budget-using program pay ZERO metering.
 fn metered_clones_keep_nonregion_paths_charge_free() {
-    // Budget-only mode: the probe env must be OFF for these in-process
-    // renders (this test binary is single-threaded by design — see the
     // combined-test SAFETY note).
     unsafe { std::env::remove_var("ALMIDE_FUEL_PROBE") };
     let source = std::fs::read_to_string(fixture_path("bounded")).unwrap();
@@ -204,11 +164,6 @@ fn metered_clones_keep_nonregion_paths_charge_free() {
     unsafe { std::env::set_var("ALMIDE_FUEL_PROBE", "1") };
 }
 
-/// T3-4: the interp's deterministic meter (budget prims + W1 charge mirror)
-/// gives a REAL third vote on the metered fixtures — including the
-/// unit-exact boundary sweeps, where any drift in the interp's charge
-/// placement flips a verdict. Compared against the native leg (which the
-/// dynamic layer already pins against wasm).
 fn interp_third_vote_on_metered_fixtures() {
     for name in ["bounded", "boundary", "race", "race_boundary", "saturate", "time_ops", "block_body", "bare_result", "race_err_skip", "divergence_cut", "trap_cut", "dyn_charge", "cut_arm"] {
         let source = std::fs::read_to_string(fixture_path(name)).unwrap();
@@ -233,8 +188,6 @@ fn interp_third_vote_on_metered_fixtures() {
     }
 }
 
-/// The 3-way harness's IR recipe (tests/wasm_runtime_test_parts/interp_leg.rs):
-/// parse → check → lower → link, at the pre-codegen cut point.
 fn lower_for_interp(source: &str) -> almide_ir::IrProgram {
     let tokens = almide::lexer::Lexer::tokenize(source);
     let mut parser = almide::parser::Parser::new(tokens);
@@ -254,10 +207,6 @@ fn lower_for_interp(source: &str) -> almide_ir::IrProgram {
     ir
 }
 
-/// T3-9: `--time-report` prints the ADR-0001 D5 dual-time line (deterministic
-/// + wall) and swallows the raw probe line natively. On wasm it is refused by
-/// name (#2752): the deterministic meter has no wasm twin since the incumbent
-/// renderer was retired, and a report missing half its line is not printed.
 fn time_report_prints_dual_time() {
     let fixture = fixtures_dir().join("loop.almd");
     let run = |wasm: bool| {
@@ -288,10 +237,6 @@ fn time_report_prints_dual_time() {
     assert!(out.stdout.is_empty(), "a refused run prints nothing");
 }
 
-/// ADR-0001 S3 (T3-1): the time-constructor guard — a negative argument is a
-/// deterministic §13 abort (stderr message + exit 1), an overflowing
-/// construction saturates to i64::MAX — with IDENTICAL observations on both
-/// targets (S6-2 / S6-5).
 fn time_ctor_guard_cross_target() {
     if !wasmtime_available() {
         eprintln!("skip: wasmtime not on PATH");
@@ -323,59 +268,45 @@ fn time_ctor_guard_cross_target() {
         let (code, stdout, _) = run("saturate", wasm);
         assert_eq!(code, Some(0), "saturate {leg}: must succeed");
         assert_eq!(stdout, "42\n42", "saturate {leg}: saturated budgets must admit the work");
-        // T2-1: full block bodies/arms — free-var outlining, bind statements
-        // are charge-free (exact boundary preserved), zero-budget constant.
         let (code, stdout, _) = run("block_body", wasm);
         assert_eq!(code, Some(0), "block_body {leg}: must succeed");
         assert_eq!(
             stdout, "11\n496551\n42\n873250",
             "block_body {leg}: block-body semantics drifted"
         );
-        // T1-3: the BARE forms produce a real Result on both targets; the
-        // exact boundary shows the wrap costs the region nothing.
         let (code, stdout, _) = run("bare_result", wasm);
         assert_eq!(code, Some(0), "bare_result {leg}: must succeed");
         assert_eq!(
             stdout, "496551\nfan.bounded: budget exhausted\n873250",
             "bare_result {leg}: bare-form semantics drifted"
         );
-        // T2-4: settle block → tuple of per-arm Results (heterogeneous arms,
-        // effect-arm Err captured, tuple-pattern match).
         let (code, stdout, _) = run("settle_tuple", wasm);
         assert_eq!(code, Some(0), "settle_tuple {leg}: must succeed");
         assert_eq!(
             stdout, "5\ndisk-7\ncfg failed\nnet degraded: net down",
             "settle_tuple {leg}: tuple-settle semantics drifted"
         );
-        // T1-1 strict cut: a diverging body is CUT (Err + the program lives).
         let (code, stdout, _) = run("divergence_cut", wasm);
         assert_eq!(code, Some(0), "divergence_cut {leg}: must terminate and succeed");
         assert_eq!(stdout, "-1\n42", "divergence_cut {leg}: cut semantics drifted");
-        // T1-1 trap window, OUTSIDE: the loser's trap is cut before it fires.
         let (code, stdout, _) = run("trap_cut", wasm);
         assert_eq!(code, Some(0), "trap_cut {leg}: must succeed");
         assert_eq!(stdout, "873250", "trap_cut {leg}: window semantics drifted");
-        // T1-1 trap window, INSIDE: the inlined trap fires identically.
         let (code, _, stderr) = run("trap_window", wasm);
         assert_eq!(code, Some(1), "trap_window {leg}: must abort");
         assert!(
             stderr.contains("Error: division by zero"),
             "trap_window {leg}: §13 trap message missing, got: {stderr}"
         );
-        // T3-5: the dynamic concat charge — exhaust through 750ns (250
-        // units), admitted from 760ns (253 >= the exact 252-unit spend).
         let (code, stdout, _) = run("dyn_charge", wasm);
         assert_eq!(code, Some(0), "dyn_charge {leg}: must succeed");
         assert_eq!(stdout, "741\n751\n760\n770", "dyn_charge {leg}: dyn cost drifted");
-        // T2-2: race arms may return Result — Err self-disqualifies.
         let (code, stdout, _) = run("race_err_skip", wasm);
         assert_eq!(code, Some(0), "race_err_skip {leg}: must succeed");
         assert_eq!(
             stdout, "873250\n-1\n873250",
             "race_err_skip {leg}: Err-skip semantics drifted"
         );
-        // S3 (T2-5): the operator algebra at UNIT precision — every digit is
-        // an exact-boundary verdict (see the fixture header for the map).
         let (code, stdout, _) = run("time_ops", wasm);
         assert_eq!(code, Some(0), "time_ops {leg}: must succeed");
         assert_eq!(
@@ -392,11 +323,6 @@ fn time_ctor_guard_cross_target() {
     }
 }
 
-/// CM-1 consistency (T3-6): the native artifact divides the budget by the ONE
-/// exported constant (`charge_probe::CM1_NS_PER_CHARGE`, injected into the shim
-/// template), so a drift can only mean someone reintroduced a literal — this
-/// asserts the artifact, not the source. (The wasm leg's meter mirrors the
-/// interp's, crates/almide-wasm/src/fuel.rs.)
 fn cm1_divisor_single_sourced_in_both_artifacts() {
     let cm1 = almide_mir::charge_probe::CM1_NS_PER_CHARGE;
     let source = std::fs::read_to_string(fixtures_dir().join("bounded.almd")).unwrap();
@@ -408,13 +334,6 @@ fn cm1_divisor_single_sourced_in_both_artifacts() {
     );
 }
 
-/// D5 calibration gate (T3-7): declared deterministic time (consumed units ×
-/// CM1_NS_PER_CHARGE) must stay within the ADR-0001 D5 declared 5x band of the
-/// measured wall clock on the reference workload — the standing falsifier that
-/// caught the v0 draft constant (1000ns/unit, 21x out). Native release build
-/// with the probe baked in; min-of-3 wall time (noise only ADDS time), consumed
-/// units read from the binary's own probe line, so the unit count is the
-/// artifact's, never hand-derived.
 fn cm1_calibration_within_declared_band() {
     let fixture = fixtures_dir().join("calibrate.almd");
     let bin = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/tmp/calibrate_gate_bin");
@@ -448,7 +367,7 @@ fn cm1_calibration_within_declared_band() {
             .expect("calibrate: probe line missing from built binary");
         (wall_ns, consumed)
     };
-    run_once(); // warmup (page cache, first-touch)
+    run_once();
     let (mut wall_ns, mut consumed) = run_once();
     for _ in 0..2 {
         let (w, c) = run_once();
@@ -466,11 +385,6 @@ fn cm1_calibration_within_declared_band() {
     );
 }
 
-/// Stage 3: `fan.min` — winner selection ((spend, index) lex-min), tie →
-/// source order, budget filtering, and the winner-appearance boundary:
-/// heavy(500) costs exactly 502 units = 1506ns at CM-1 v0.3 (3ns/unit), so the
-/// sweep flips from all-exhausted to arm-1-wins at `compute.ns(1506)` — the
-/// exact same nanosecond on BOTH targets.
 fn race_deterministic_across_targets() {
     if !wasmtime_available() {
         eprintln!("skip: wasmtime not on PATH");
@@ -492,8 +406,6 @@ fn race_deterministic_across_targets() {
         let n = plain(false);
         let w = plain(true);
         assert_eq!(n, w, "{name}: race outputs diverged across targets");
-        // The charge probe is native-only since #2752 (the wasm meter was
-        // the retired incumbent's Σ-probe instrumentation).
         let (n_ok, _, n_probe) = probed_run(&fixture, false);
         assert!(n_ok && n_probe.is_some(), "{name}: probed native run failed");
     }
@@ -508,12 +420,6 @@ fn race_deterministic_across_targets() {
     assert!(!out.contains("15061"), "ns=1506 must not be winnerless");
 }
 
-/// Stage 2: `fan.bounded` — result equality WITHOUT the probe (the shipped
-/// semantics), probe-triple equality WITH it, and the deterministic budget
-/// boundary: heavy(1000) costs exactly 1002 charge units (entry + 1001 loop
-/// heads) = 3006ns at CM-1 v0.3 (3ns/unit), so `compute.ns(3005)` exhausts and
-/// `compute.ns(3006)` succeeds — a 1ns budget difference flips the verdict at
-/// the SAME nanosecond on both targets. That flip is the Stage 2 claim.
 fn bounded_deterministic_across_targets() {
     if !wasmtime_available() {
         eprintln!("skip: wasmtime not on PATH");
@@ -521,7 +427,6 @@ fn bounded_deterministic_across_targets() {
     }
     for name in ["bounded", "boundary"] {
         let fixture = fixture_path(name);
-        // Plain runs (no probe env): the user-facing semantics.
         let plain = |wasm: bool| {
             let mut cmd = Command::new(almide_bin());
             cmd.arg("run").arg(&fixture);
@@ -536,11 +441,9 @@ fn bounded_deterministic_across_targets() {
         let n = plain(false);
         let w = plain(true);
         assert_eq!(n, w, "{name}: bounded outputs diverged across targets");
-        // The probed run (native-only since #2752) still measures.
         let (n_ok, _, n_probe) = probed_run(&fixture, false);
         assert!(n_ok && n_probe.is_some(), "{name}: probed native run failed");
     }
-    // The flip point itself: EXHAUST through ns=3005, OK from ns=3006.
     let out = {
         let mut cmd = Command::new(almide_bin());
         cmd.arg("run").arg(fixture_path("boundary"));
@@ -552,11 +455,6 @@ fn bounded_deterministic_across_targets() {
     assert!(!out.contains("30061"), "ns=3006 must not exhaust");
 }
 
-/// C-320 (ALS-DT2): a budget cut performs the same meter bookkeeping as a
-/// normal region exit. The 0.58/0.59 violation was IDENTICAL on both targets
-/// (a direct-in-arm cut skipped BudgetExit: stale ok(0) verdict + leaked
-/// negative fuel poisoning every later region), so cross-target agreement
-/// cannot see it — this reference-leg pin asserts the normative VALUES.
 fn cut_bookkeeping_pins_normative_values() {
     const NORMATIVE: &str = "6\n6\n-1\n-1\n6\n6\n-1\n6\n-1";
     let fixture = fixture_path("cut_arm");
@@ -583,9 +481,6 @@ fn cut_bookkeeping_pins_normative_values() {
     }
 }
 
-/// The probe is native-only since #2752: each comparable fixture prints its
-/// probe line natively and the same stdout on wasm, and a probed wasm run is
-/// refused by name rather than run without its meter.
 fn dynamic_three_point_comparison() {
     for name in COMPARABLE {
         let fixture = fixture_path(name);

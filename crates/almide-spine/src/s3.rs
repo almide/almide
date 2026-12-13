@@ -1,26 +1,3 @@
-//! Unit 4 stage 1: the REAL checker behind a per-file salsa query.
-//!
-//! `check_file_json` reproduces the incumbent's `cmd_check_json`
-//! (almide@a877d2138, src/cli/check.rs: parse_for_json → 
-//! resolve_and_typecheck_for_check → JSON lines → IR lowering for
-//! unused-variable warnings) faithfully. `diags` is exactly the oracle's
-//! stdout line sequence: parse errors, checker diagnostics, then — when
-//! there are no parse errors and no type errors — the unused-var warnings
-//! from `lower_program` + `collect_unused_var_warnings`. Adaptations,
-//! recorded: process::exit sites become returned output (`fatal` marks the
-//! resolve/module exits whose stdout the oracle never reaches).
-//!
-//! PURITY CONTRACT: callers may only pass files whose imports are all
-//! stdlib modules — local-module imports would make `resolve` read the file
-//! system inside a query. The bench/parity harnesses prefilter on the parsed
-//! import list (`stdlib::is_stdlib_module`); everything else is excluded
-//! with a reason, never checked silently.
-//!
-//! `infer_module_capturing` below is a verbatim copy of
-//! src/compile_driver.rs's helper (it cannot be imported: compile_driver
-//! lives in the incumbent's CLI crate alongside codegen, which is not
-//! ported yet). Diff-checked against the SHA at port time.
-
 use crate::SourceFile;
 use almide::diagnostic::Diagnostic;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -40,8 +17,6 @@ pub struct CheckOutput {
     pub module_diags: Vec<String>,
 }
 
-/// Verbatim copy of src/compile_driver.rs::infer_module_capturing
-/// (almide@a877d2138) — see module doc for why it is copied, not imported.
 pub(crate) fn infer_module_capturing(
     checker: &mut almide::check::Checker,
     name: &str,
@@ -49,7 +24,6 @@ pub(crate) fn infer_module_capturing(
     sources: &std::collections::HashMap<String, (String, String)>,
     out: &mut Vec<(String, String, Vec<Diagnostic>)>,
 ) {
-    // Commissioned: the single copy lives in almide::wasm_leg (see s5).
     almide::wasm_leg::infer_module_capturing(checker, name, mod_prog, sources, out)
 }
 
@@ -65,8 +39,6 @@ pub fn check_file_json(db: &dyn salsa::Database, file: SourceFile) -> CheckOutpu
     let parsed = parser.parse().ok();
     let parse_errors = std::mem::take(&mut parser.errors);
     let Some(mut program) = parsed else {
-        // cmd_check_json's fatal-parse path: the accumulated parser errors
-        // ARE the stdout (the Err value itself is discarded), exit 1.
         let diags = parse_errors.iter().map(almide::diagnostic_render::to_json).collect();
         return CheckOutput { fatal: None, diags, module_diags: Vec::new() };
     };
@@ -88,8 +60,6 @@ pub fn check_file_json(db: &dyn salsa::Database, file: SourceFile) -> CheckOutpu
     almide::resolve::refresh_module_toplets(&mut checker, &resolved.modules);
     let diagnostics = checker.infer_program(&mut program);
 
-    // #862 loop, faithful incl. the stdlib-vs-bundled skip and self-module
-    // name switching for dependency packages.
     let sources = std::mem::take(&mut resolved.sources);
     let mut module_diags = Vec::new();
     for (name, mod_prog, pkg_id, _) in &mut resolved.modules {
@@ -199,16 +169,6 @@ pub fn check_file_json_v2(db: &dyn salsa::Database, file: SourceFile) -> CheckOu
     CheckOutput { fatal: None, diags, module_diags: Vec::new() }
 }
 
-/// Stage 2, step 2: per-import-set env template. The module half of
-/// canonicalization plus `Checker::from_env` + `refresh_module_toplets`
-/// depends only on the resolved modules (constant bundled sources, each kept
-/// to the functions the file reaches), so it is computed once per distinct
-/// module list and function set and CLONED per file check —
-/// removing the second tax layer (canon 25.5% of per-file cost, s4_probe).
-/// Cache legitimacy: a pure function of embedded constants + the module
-/// list; the salsa dependency edges still flow through the file's text via
-/// resolve. Byte-equivalence adjudicated by the oracle parity gate.
-/// One cached env template: the module-half checker plus its diagnostics.
 type EnvTemplate = std::sync::Arc<(almide::check::Checker, Vec<Diagnostic>)>;
 type TemplateMap = std::collections::HashMap<String, EnvTemplate>;
 static TEMPLATE_CACHE: std::sync::Mutex<Option<TemplateMap>> = std::sync::Mutex::new(None);
@@ -235,9 +195,6 @@ pub fn check_file_json_v3(db: &dyn salsa::Database, file: SourceFile) -> CheckOu
         }
     };
 
-    // A bundled module keeps only the functions the program reaches (#4328),
-    // so the same module list can hold different functions: the key names
-    // each module's declarations, not only the module.
     let key: String = resolved
         .modules
         .iter()

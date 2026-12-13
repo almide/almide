@@ -1,16 +1,3 @@
-//! #2944 / #2933 — a write through a record field, at any depth, balances:
-//! every block the module allocates is freed (`allocs == frees`).
-//!
-//! Before #2944 the copy-on-write field write rebound the var to the fresh
-//! copy without releasing the record it replaced: `h.n = i` in a loop leaked
-//! one record per write (the spread rebind `h = { ...h, n: i }` balanced).
-//! The field forms of `list.push` and `string.push` also leaked their
-//! one-element list / fresh argument, which a synthesized concat left
-//! unowned. #2933 takes the same write through deeper paths (`h.a.b`), so
-//! each level's copy must settle the same way.
-//!
-//! Each probe's stdout is the native leg's, recorded from `almide run`.
-
 mod harness;
 use harness::run_wasm;
 
@@ -25,7 +12,6 @@ fn counts(src: &str) -> (String, u64, u64) {
     (r.stdout, c.allocs, c.frees)
 }
 
-/// The #2944 repro: a scalar field write in a loop.
 const FIELD_WRITE: &str = r#"type H = { xs: List[Int], n: Int }
 
 effect fn main() -> Unit = {
@@ -37,8 +23,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// One-level mut forms with fresh arguments: the push's one-element list
-/// and string.push's argument are temporaries of the write.
 const ONE_LEVEL_MUT: &str = r#"type H = { xs: List[Int], s: String, n: Int }
 
 effect fn main() -> Unit = {
@@ -67,8 +51,6 @@ fn one_level_mut_forms_release_their_temporaries() {
     assert_eq!(allocs, frees, "the one-level mut forms leaked {} block(s)", allocs - frees);
 }
 
-/// The cross-target fixture: every mut form through a two- and three-level
-/// path, on a var and a `mut` parameter, with copies bound before the ops.
 #[test]
 fn nested_field_path_mut_forms_balance() {
     let src = include_str!("../../../spec/wasm_cross/nested_field_path_mut.almd");

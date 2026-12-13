@@ -1,8 +1,3 @@
-//! f64 transpose — Almide's matrices are f64, and transpose is data movement, so
-//! an f64 kernel keeps the values exact (no f32 rounding). AVX uses f64x4
-//! (256-bit), so 8x8 decomposes into four 4x4 blocks (same shape as the wasm
-//! f32 path). Bitwise-exact.
-
 /// Algorithm: `out[j*8+i] = in[i*8+j]` in f64.
 pub fn transpose_8x8_f64_naive(input: &[f64; 64]) -> [f64; 64] {
     let mut out = [0.0f64; 64];
@@ -27,10 +22,6 @@ pub fn transpose_8x8_f64(input: &[f64; 64]) -> [f64; 64] {
     transpose_8x8_f64_naive(input)
 }
 
-/// Register-only: no memory is touched, so it is a safe `#[target_feature]`
-/// fn (the shuffle intrinsics are safe under AVX since Rust 1.87). Only
-/// `transpose_8x8_f64_avx`, which enables the same feature, calls it, so the
-/// call needs no `unsafe` and LLVM inlines it there.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx")]
 #[inline]
@@ -62,7 +53,6 @@ unsafe fn transpose_8x8_f64_avx(input: &[f64; 64]) -> [f64; 64] {
     use std::arch::x86_64::*;
     let p = input.as_ptr();
     let ld = |off: usize| _mm256_loadu_pd(p.add(off));
-    // each row = left (cols 0-3) + right (cols 4-7)
     let (l0, r0) = (ld(0), ld(4));
     let (l1, r1) = (ld(8), ld(12));
     let (l2, r2) = (ld(16), ld(20));
@@ -71,10 +61,10 @@ unsafe fn transpose_8x8_f64_avx(input: &[f64; 64]) -> [f64; 64] {
     let (l5, r5) = (ld(40), ld(44));
     let (l6, r6) = (ld(48), ld(52));
     let (l7, r7) = (ld(56), ld(60));
-    let a = transpose_4x4_f64(l0, l1, l2, l3); // top-left  → rows 0-3, left
-    let b = transpose_4x4_f64(l4, l5, l6, l7); // bot-left  → rows 0-3, right
-    let c = transpose_4x4_f64(r0, r1, r2, r3); // top-right → rows 4-7, left
-    let d = transpose_4x4_f64(r4, r5, r6, r7); // bot-right → rows 4-7, right
+    let a = transpose_4x4_f64(l0, l1, l2, l3);
+    let b = transpose_4x4_f64(l4, l5, l6, l7);
+    let c = transpose_4x4_f64(r0, r1, r2, r3);
+    let d = transpose_4x4_f64(r4, r5, r6, r7);
     let mut out = [0.0f64; 64];
     let q = out.as_mut_ptr();
     for j in 0..4 {
@@ -90,7 +80,7 @@ unsafe fn transpose_8x8_f64_avx(input: &[f64; 64]) -> [f64; 64] {
 pub fn transpose_matrix_f64(input: &[f64], rows: usize, cols: usize, out: &mut [f64]) {
     assert_eq!(input.len(), rows * cols);
     assert_eq!(out.len(), rows * cols);
-    let rt = rows / 8 * 8; // tiled extent (multiple of 8)
+    let rt = rows / 8 * 8;
     let ct = cols / 8 * 8;
     for ti in (0..rt).step_by(8) {
         for tj in (0..ct).step_by(8) {
@@ -100,8 +90,6 @@ pub fn transpose_matrix_f64(input: &[f64], rows: usize, cols: usize, out: &mut [
     transpose_edges_f64(input, rows, cols, out, rt, ct);
 }
 
-/// Gather the 8x8 tile whose top-left corner is `(ti, tj)`, run it through the
-/// SIMD kernel, and scatter the result into its transposed position.
 fn transpose_tile_f64(input: &[f64], rows: usize, cols: usize, out: &mut [f64], ti: usize, tj: usize) {
     let mut tile = [0.0f64; 64];
     for r in 0..8 {
@@ -115,8 +103,6 @@ fn transpose_tile_f64(input: &[f64], rows: usize, cols: usize, out: &mut [f64], 
     }
 }
 
-/// The (i, j) cells no full 8x8 tile covered: the bottom `rows % 8` rows in
-/// full, plus the right `cols % 8` columns of every tiled row.
 fn transpose_edges_f64(input: &[f64], rows: usize, cols: usize, out: &mut [f64], rt: usize, ct: usize) {
     for i in 0..rows {
         let first_col = if i < rt { ct } else { 0 };
@@ -140,8 +126,6 @@ mod tests {
         }
     }
 
-    /// Static equivalence (all inputs) for the f64 permutation kernel: the
-    /// index array extracts the whole permutation in one run.
     #[test]
     fn f64_schedule_is_transpose_permutation_all_inputs() {
         let index: [f64; 64] = std::array::from_fn(|k| k as f64);
@@ -153,10 +137,6 @@ mod tests {
         }
     }
 
-    /// The 4x4 register shuffle (a safe `#[target_feature]` fn) through the
-    /// dispatch, bit for bit on values a lossy shuffle would change: -0.0, NaN
-    /// payloads, infinities and subnormals. The x86_64 test hosts have AVX, so
-    /// this runs the AVX kernel; the assert keeps that from passing vacuously.
     #[cfg(target_arch = "x86_64")]
     #[test]
     fn f64_avx_kernel_bitwise_special_values() {

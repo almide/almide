@@ -1,17 +1,3 @@
-//! The compact power-of-ten table of `float.to_string` (stdlib/float_to_string.almd,
-//! `__sf_gtab`, #2099) reproduces Schubfach's EXACT 126-bit g(j) for every j the printer
-//! can ask for — C-023.
-//!
-//! The printer reads g(j) = floor(10^j * 2^-r) + 1 (r = floor(log2 10^j) - 125) off a
-//! 24-entry table: a 127-bit C(b) every 27 powers, times the exact 5^(j - b), shifted,
-//! plus a stored correction bit. This test decodes the table from the stdlib source and
-//! replays the printer's own 64-bit word arithmetic (wrapping mul, the unsigned high
-//! product, the carry, the shifts) for every j, then checks the result against the
-//! definition with big-integer arithmetic: T = g - 1 must satisfy T * 2^r <= 10^j <
-//! (T + 1) * 2^r. The random and exponent sweeps of float_to_string_cross_target_test
-//! reach a wrong low-order table bit only when a rounding decision happens to depend on
-//! it; this test reaches every bit of every entry.
-
 const SRC: &str = include_str!("../stdlib/float_to_string.almd");
 const M63: u64 = (1 << 63) - 1;
 
@@ -25,7 +11,6 @@ fn flog2pow10(e: i64) -> i64 {
     (e * 913124641741) >> 38
 }
 
-/// The bytes of the `__sf_gtab` string literal (`\xNN` escapes and plain ASCII).
 fn table() -> Vec<u8> {
     let start = SRC.find("fn __sf_gtab() -> Int = prim.handle(\"").expect("__sf_gtab present")
         + "fn __sf_gtab() -> Int = prim.handle(\"".len();
@@ -51,12 +36,10 @@ fn mulhi(a: u64, b: u64) -> u64 {
     ((a as u128 * b as u128) >> 64) as u64
 }
 
-/// n table bytes from p, 7 bits each, little-endian, top byte first — `__sf_rd`.
 fn rd(t: &[u8], p: usize, n: usize) -> u64 {
     (0..n).rev().fold(0u64, |acc, i| (acc.wrapping_shl(7)) | t[p + i] as u64)
 }
 
-/// g(j) as (g1, g0), replaying `__sf_core`'s table read word for word.
 fn g_from_table(t: &[u8], j: i64) -> (u64, u64) {
     let e = (j + 297) / 27;
     let f = j + 297 - e * 27;
@@ -81,7 +64,6 @@ fn g_from_table(t: &[u8], j: i64) -> (u64, u64) {
     (g1, g0x & M63)
 }
 
-/// Little-endian u32 limbs.
 #[derive(Clone)]
 struct Big(Vec<u32>);
 
@@ -144,11 +126,9 @@ impl Big {
     }
 }
 
-/// T * 2^r <= 10^j < (T + 1) * 2^r, both sides scaled to integers.
 fn is_exact(t: u128, j: i64) -> bool {
     let r = flog2pow10(j) - 125;
     let scale = |x: u128| -> Big {
-        // x * 2^r * 10^-j, times 2^max(-r, 0) * 10^max(-j, 0) on both sides
         let mut b = Big::from_u128(x);
         if j < 0 {
             for _ in 0..(-j) {

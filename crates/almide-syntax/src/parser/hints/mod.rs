@@ -49,7 +49,6 @@ pub struct HintResult {
 /// Check all hint modules for a matching hint.
 /// Returns the first match found, or None.
 pub fn check_hint(ctx: &HintContext) -> Option<HintResult> {
-    // Order matters: more specific checks first
     if let Some(r) = missing_comma::check(ctx) { return Some(r); }
     if let Some(r) = operator::check(ctx) { return Some(r); }
     if let Some(r) = keyword_typo::check(ctx) { return Some(r); }

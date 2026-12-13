@@ -1,17 +1,3 @@
-//! The clone half of `RegionWindowPass` (#1991): twin enums and `__rgn_`
-//! fn clones for a window site's callee closure.
-//!
-//! A twin enum `__rgn_Tree` mirrors `Tree` case for case (`__rgn_Leaf`,
-//! `__rgn_Node`) with every payload type substituted, and the walker
-//! renders its recursive fields as `AlmideRgn<__rgn_Tree>` (a `Copy` handle
-//! into the prelude arena) instead of `Box<Tree>`, plus `impl Copy`. A twin
-//! fn `__rgn_check` is `check` with `Tree → __rgn_Tree` substituted in its
-//! params, return type and every expression / binding / pattern type, its
-//! ctor calls and ctor patterns renamed, its callees remapped inside the
-//! closure, and fresh `VarId`s for every binder (the two bodies must not
-//! share var-table rows — later passes decide clone / borrow / storage per
-//! `VarId`).
-
 use std::collections::{HashMap, HashSet};
 
 use almide_base::intern::{sym, Sym};
@@ -29,9 +15,6 @@ fn variant_decl(decls: &[IrTypeDecl], name: Sym) -> Option<&IrTypeDecl> {
     decls.iter().find(|td| td.name == name && matches!(td.kind, IrTypeDeclKind::Variant { .. }))
 }
 
-/// The enums a `Copy` twin of `root` needs: `root` and every enum its
-/// payloads reach. `None` when any of them is not admissible — generic, a
-/// record-style case, or a payload that is neither scalar nor such an enum.
 pub(crate) fn admissible_enums(root: Sym, decls: &[IrTypeDecl]) -> Option<HashSet<Sym>> {
     let mut set: HashSet<Sym> = HashSet::new();
     let mut todo = vec![root];
@@ -63,7 +46,6 @@ pub(crate) fn admissible_enums(root: Sym, decls: &[IrTypeDecl]) -> Option<HashSe
     Some(set)
 }
 
-/// Every `Named` / `Variant` type name inside `t`, nested ones included.
 fn collect_named(t: &Ty, out: &mut Vec<Sym>) {
     if let Ty::Named(n, _) | Ty::Variant { name: n, .. } = t {
         out.push(*n);
@@ -73,8 +55,6 @@ fn collect_named(t: &Ty, out: &mut Vec<Sym>) {
     }
 }
 
-/// Every `Named` type name mentioned anywhere in a fn: signature, expression
-/// types, binding and pattern types.
 pub(crate) fn named_types_in(f: &IrFunction) -> HashSet<Sym> {
     struct Names(HashSet<Sym>);
     impl Names {
@@ -116,9 +96,6 @@ pub(crate) fn named_types_in(f: &IrFunction) -> HashSet<Sym> {
     names.0
 }
 
-/// Does the decl named `n` reach any member of `enums` through its field
-/// types? (A record holding a `Tree` cannot be typed once `Tree` is twinned
-/// inside the clone, so such a closure is refused.)
 fn decl_reaches(n: Sym, enums: &HashSet<Sym>, decls: &[IrTypeDecl], seen: &mut HashSet<Sym>) -> bool {
     if !seen.insert(n) {
         return false;
@@ -145,8 +122,6 @@ fn decl_reaches(n: Sym, enums: &HashSet<Sym>, decls: &[IrTypeDecl], seen: &mut H
     mentioned.into_iter().any(|m| enums.contains(&m) || decl_reaches(m, enums, decls, seen))
 }
 
-/// Can every fn in the closure be cloned with `enums` twinned? Every named
-/// type it mentions is either twinned or unable to reach a twinned enum.
 pub(crate) fn closure_typable(program: &IrProgram, cx: &Cx, fns: &HashSet<Sym>, enums: &HashSet<Sym>) -> bool {
     fns.iter().all(|n| {
         let f = &program.functions[cx.fns[n]];
@@ -156,7 +131,6 @@ pub(crate) fn closure_typable(program: &IrProgram, cx: &Cx, fns: &HashSet<Sym>, 
     })
 }
 
-/// `Tree → __rgn_Tree` everywhere inside a type.
 fn subst_ty(t: &Ty, twins: &HashMap<Sym, Sym>) -> Ty {
     match t {
         Ty::Named(n, args) if twins.contains_key(n) => {
@@ -167,13 +141,6 @@ fn subst_ty(t: &Ty, twins: &HashMap<Sym, Sym>) -> Ty {
     }
 }
 
-/// Append the twin enums and twin fns of `plan` to the root program and
-/// record the twin enum names for the walker. Twins are emitted in the
-/// DECLARATION order of their originals, not in the plan's set order: the
-/// sets hash by `Sym`, and iterating them put `__rgn_make` before or after
-/// its siblings from one run to the next — an emitted-source hash that
-/// varied per process defeated the rlib cache and any byte-diff of the
-/// emitted Rust.
 pub(crate) fn synthesize_twins(program: &mut IrProgram, plan: &TwinPlan) {
     let twins: HashMap<Sym, Sym> = plan.enums.iter().map(|e| (*e, twin_name(*e))).collect();
     let mut ctors: HashMap<String, String> = HashMap::new();
@@ -216,9 +183,6 @@ fn twin_decl(td: &IrTypeDecl, twins: &HashMap<Sym, Sym>, ctors: &mut HashMap<Str
             boxed_args: HashSet::new(),
             boxed_record_fields: HashSet::new(),
         },
-        // The twin derives what the original derives (an `Ord` tree compared
-        // inside the closure needs `PartialOrd` on the twin too); the
-        // prelude's `AlmideRgn` forwards every such impl to the pointee.
         deriving: td.deriving.clone(),
         generics: None,
         visibility: IrVisibility::Public,
@@ -227,7 +191,6 @@ fn twin_decl(td: &IrTypeDecl, twins: &HashMap<Sym, Sym>, ctors: &mut HashMap<Str
     }
 }
 
-/// Every binder a fn body introduces (params are handled by the caller).
 fn binders_in(body: &IrExpr) -> Vec<VarId> {
     struct B(Vec<VarId>);
     impl IrVisitor for B {
@@ -303,16 +266,11 @@ fn twin_fn(
         doc: None,
         blank_lines_before: 1,
         def_id: None,
-        // A clone propagates its original's flags (fn_clone_discipline): the
-        // pure seed admits no `mut` param, so this is empty in practice, but
-        // the twin must never DROP a writeback flag its original carried.
         mutated_params: f.mutated_params.clone(),
         module_origin: None,
     }
 }
 
-/// The body rewrite: fresh vars, substituted types, renamed ctors and
-/// callees, no `def_id` (a stale one would render the ORIGINAL fn).
 struct CloneRewriter<'a> {
     vars: &'a HashMap<VarId, VarId>,
     twins: &'a HashMap<Sym, Sym>,

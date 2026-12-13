@@ -1,15 +1,6 @@
-/// VarId collection and remapping for `specialize_function`'s alpha-renaming.
-///
-/// Split out of `specialization.rs` (which owns cloning + type substitution)
-/// purely to keep file size in check — no behavior change.
 use std::collections::HashMap;
 use almide_ir::*;
 
-// ── VarId collection ────────────────────────────────────────────
-
-/// Duplicates are fine here: the only consumer (`specialize_function`
-/// Phase 2) already skips repeats via `remap.contains_key`, and the old
-/// `out.contains` linear scan made collection O(n²) per specialized fn.
 pub(super) fn collect_var_id(id: VarId, out: &mut Vec<VarId>) {
     out.push(id);
 }
@@ -39,11 +30,10 @@ pub(super) fn collect_varids_in_expr(expr: &IrExpr, out: &mut Vec<VarId>) {
         | IrExprKind::BoxNew { .. } | IrExprKind::RcWrap { .. }
         | IrExprKind::ToVec { .. } | IrExprKind::Unwrap { .. }
         | IrExprKind::ToOption { .. } | IrExprKind::UnwrapOr { .. } => collect_varids_in_wrap(expr, out),
-        _ => {} // literals, unit, break, continue, etc.
+        _ => {}
     }
 }
 
-/// BinOp/UnOp/If/While: collect from operands, condition, and bodies.
 fn collect_varids_in_control(expr: &IrExpr, out: &mut Vec<VarId>) {
     match &expr.kind {
         IrExprKind::BinOp { left, right, .. } => { collect_varids_in_expr(left, out); collect_varids_in_expr(right, out); }
@@ -61,14 +51,12 @@ fn collect_varids_in_control(expr: &IrExpr, out: &mut Vec<VarId>) {
     }
 }
 
-/// Block: collect from statements and tail.
 fn collect_varids_in_block(expr: &IrExpr, out: &mut Vec<VarId>) {
     let IrExprKind::Block { stmts, expr } = &expr.kind else { unreachable!() };
     for s in stmts { collect_varids_in_stmt(s, out); }
     if let Some(e) = expr { collect_varids_in_expr(e, out); }
 }
 
-/// Lambda/ClosureCreate/EnvLoad: collect params/captures/env var and the lambda body.
 fn collect_varids_in_closure(expr: &IrExpr, out: &mut Vec<VarId>) {
     match &expr.kind {
         IrExprKind::Lambda { params, body, .. } => {
@@ -83,7 +71,6 @@ fn collect_varids_in_closure(expr: &IrExpr, out: &mut Vec<VarId>) {
     }
 }
 
-/// Call: collect from the receiver (if any) and arguments.
 fn collect_varids_in_call(expr: &IrExpr, out: &mut Vec<VarId>) {
     let IrExprKind::Call { target, args, .. } = &expr.kind else { unreachable!() };
     match target {
@@ -93,7 +80,6 @@ fn collect_varids_in_call(expr: &IrExpr, out: &mut Vec<VarId>) {
     for a in args { collect_varids_in_expr(a, out); }
 }
 
-/// ForIn: collect the loop var(s), the iterable, and the body.
 fn collect_varids_in_for_in(expr: &IrExpr, out: &mut Vec<VarId>) {
     let IrExprKind::ForIn { var, var_tuple, iterable, body } = &expr.kind else { unreachable!() };
     collect_var_id(*var, out);
@@ -102,8 +88,6 @@ fn collect_varids_in_for_in(expr: &IrExpr, out: &mut Vec<VarId>) {
     for s in body { collect_varids_in_stmt(s, out); }
 }
 
-/// List/Tuple/Fan/Record/SpreadRecord/MapLiteral/Range/Member/TupleIndex/OptionalChain/
-/// IndexAccess/MapAccess/StringInterp/RustMacro: collect from each child expression.
 fn collect_varids_in_containers(expr: &IrExpr, out: &mut Vec<VarId>) {
     match &expr.kind {
         IrExprKind::List { .. } | IrExprKind::Tuple { .. } | IrExprKind::Fan { .. }
@@ -119,7 +103,6 @@ fn collect_varids_in_containers(expr: &IrExpr, out: &mut Vec<VarId>) {
     }
 }
 
-/// List/Tuple/Fan/Record/SpreadRecord/MapLiteral: collect from each element/entry.
 fn collect_varids_in_containers_literals(expr: &IrExpr, out: &mut Vec<VarId>) {
     match &expr.kind {
         IrExprKind::List { elements } | IrExprKind::Tuple { elements } | IrExprKind::Fan { exprs: elements } => {
@@ -135,8 +118,6 @@ fn collect_varids_in_containers_literals(expr: &IrExpr, out: &mut Vec<VarId>) {
     }
 }
 
-/// Range/Member/TupleIndex/OptionalChain/IndexAccess/MapAccess/StringInterp/RustMacro:
-/// collect from each accessed sub-expression.
 fn collect_varids_in_containers_access(expr: &IrExpr, out: &mut Vec<VarId>) {
     match &expr.kind {
         IrExprKind::Range { start, end, .. } => { collect_varids_in_expr(start, out); collect_varids_in_expr(end, out); }
@@ -152,8 +133,6 @@ fn collect_varids_in_containers_access(expr: &IrExpr, out: &mut Vec<VarId>) {
     }
 }
 
-/// ResultOk/ResultErr/OptionSome/Try/Await/Clone/Deref/Borrow/BoxNew/RcWrap/ToVec/Unwrap/ToOption/UnwrapOr:
-/// collect from the wrapped expression(s).
 fn collect_varids_in_wrap(expr: &IrExpr, out: &mut Vec<VarId>) {
     match &expr.kind {
         IrExprKind::ResultOk { expr } | IrExprKind::ResultErr { expr }
@@ -235,11 +214,9 @@ fn collect_varids_in_pattern(pattern: &IrPattern, out: &mut Vec<VarId>) {
         IrPattern::Some { inner } | IrPattern::Ok { inner } | IrPattern::Err { inner } => collect_varids_in_pattern(inner, out),
         IrPattern::RecordPattern { fields, .. } => { for f in fields { if let Some(p) = &f.pattern { collect_varids_in_pattern(p, out); } } }
         IrPattern::Literal { expr } => collect_varids_in_expr(expr, out),
-        _ => {} // Wildcard, None
+        _ => {}
     }
 }
-
-// ── VarId remapping ─────────────────────────────────────────────
 
 fn remap_id(id: VarId, remap: &HashMap<VarId, VarId>) -> VarId {
     remap.get(&id).copied().unwrap_or(id)
@@ -274,11 +251,10 @@ pub(super) fn remap_expr_varids(expr: &mut IrExpr, remap: &HashMap<VarId, VarId>
         | IrExprKind::BoxNew { .. } | IrExprKind::RcWrap { .. }
         | IrExprKind::ToVec { .. } | IrExprKind::Unwrap { .. }
         | IrExprKind::ToOption { .. } | IrExprKind::UnwrapOr { .. } => remap_wrap_varids(expr, remap),
-        _ => {} // literals, unit, break, continue, etc.
+        _ => {}
     }
 }
 
-/// BinOp/UnOp/If/While: remap operands, condition, and bodies.
 fn remap_control_varids(expr: &mut IrExpr, remap: &HashMap<VarId, VarId>) {
     match &mut expr.kind {
         IrExprKind::BinOp { left, right, .. } => { remap_expr_varids(left, remap); remap_expr_varids(right, remap); }
@@ -296,14 +272,12 @@ fn remap_control_varids(expr: &mut IrExpr, remap: &HashMap<VarId, VarId>) {
     }
 }
 
-/// Block: remap statements and tail.
 fn remap_block_varids(expr: &mut IrExpr, remap: &HashMap<VarId, VarId>) {
     let IrExprKind::Block { stmts, expr } = &mut expr.kind else { unreachable!() };
     for s in stmts { remap_stmt_varids(s, remap); }
     if let Some(e) = expr { remap_expr_varids(e, remap); }
 }
 
-/// Lambda/ClosureCreate/EnvLoad: remap params/captures/env var and the lambda body.
 fn remap_closure_varids(expr: &mut IrExpr, remap: &HashMap<VarId, VarId>) {
     match &mut expr.kind {
         IrExprKind::Lambda { params, body, .. } => {
@@ -318,7 +292,6 @@ fn remap_closure_varids(expr: &mut IrExpr, remap: &HashMap<VarId, VarId>) {
     }
 }
 
-/// Call: remap the receiver (if any) and arguments.
 fn remap_call_varids(expr: &mut IrExpr, remap: &HashMap<VarId, VarId>) {
     let IrExprKind::Call { target, args, .. } = &mut expr.kind else { unreachable!() };
     match target {
@@ -328,7 +301,6 @@ fn remap_call_varids(expr: &mut IrExpr, remap: &HashMap<VarId, VarId>) {
     for a in args { remap_expr_varids(a, remap); }
 }
 
-/// ForIn: remap the loop var(s), the iterable, and the body.
 fn remap_for_in_varids(expr: &mut IrExpr, remap: &HashMap<VarId, VarId>) {
     let IrExprKind::ForIn { var, var_tuple, iterable, body } = &mut expr.kind else { unreachable!() };
     *var = remap_id(*var, remap);
@@ -337,7 +309,6 @@ fn remap_for_in_varids(expr: &mut IrExpr, remap: &HashMap<VarId, VarId>) {
     for s in body { remap_stmt_varids(s, remap); }
 }
 
-/// List/Tuple/Fan/Record/SpreadRecord/MapLiteral: remap each element/entry.
 fn remap_container_literal_varids(expr: &mut IrExpr, remap: &HashMap<VarId, VarId>) {
     match &mut expr.kind {
         IrExprKind::List { elements } | IrExprKind::Tuple { elements } | IrExprKind::Fan { exprs: elements } => {
@@ -353,8 +324,6 @@ fn remap_container_literal_varids(expr: &mut IrExpr, remap: &HashMap<VarId, VarI
     }
 }
 
-/// Range/Member/TupleIndex/OptionalChain/IndexAccess/MapAccess/StringInterp/RustMacro:
-/// remap each accessed sub-expression.
 fn remap_container_access_varids(expr: &mut IrExpr, remap: &HashMap<VarId, VarId>) {
     match &mut expr.kind {
         IrExprKind::Range { start, end, .. } => { remap_expr_varids(start, remap); remap_expr_varids(end, remap); }
@@ -370,8 +339,6 @@ fn remap_container_access_varids(expr: &mut IrExpr, remap: &HashMap<VarId, VarId
     }
 }
 
-/// ResultOk/ResultErr/OptionSome/Try/Await/Clone/Deref/Borrow/BoxNew/RcWrap/ToVec/Unwrap/ToOption/UnwrapOr:
-/// remap the wrapped expression(s).
 fn remap_wrap_varids(expr: &mut IrExpr, remap: &HashMap<VarId, VarId>) {
     match &mut expr.kind {
         IrExprKind::ResultOk { expr } | IrExprKind::ResultErr { expr }
@@ -452,6 +419,6 @@ fn remap_pattern_varids(pattern: &mut IrPattern, remap: &HashMap<VarId, VarId>) 
         }
         IrPattern::Some { inner } | IrPattern::Ok { inner } | IrPattern::Err { inner } => remap_pattern_varids(inner, remap),
         IrPattern::RecordPattern { fields, .. } => { for f in fields { if let Some(p) = &mut f.pattern { remap_pattern_varids(p, remap); } } }
-        _ => {} // Wildcard, None, Literal (literals don't bind VarIds)
+        _ => {}
     }
 }

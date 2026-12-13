@@ -1,21 +1,7 @@
-//! #2843 gate: a package module named after a stdlib module (`url`) that
-//! declares a type the stdlib module also declares (`Url`) is the package's
-//! own module and its own type — in-package exactly as it is as a dependency
-//! (`dep.url`). The in-package module used to share the stdlib module's key,
-//! so its `type Url` collided with the stdlib's pre-registered `url.Url`
-//! (E020) and was treated as the stdlib's own declaration.
-//!
-//! The cells are enumerated from the registry — every bundled module, every
-//! `type` its bundled source declares — never from a hand list, and each
-//! runs in both shapes. A cell passes when the check reports no error; the
-//! in-package cell and the dependency cell must agree.
-
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::process::Command;
 
-/// `ALMIDE_BIN` runs the cells against another build; the default is this
-/// workspace's binary.
 fn almide() -> String {
     std::env::var("ALMIDE_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_almide").to_string())
 }
@@ -30,7 +16,6 @@ fn check(dir: &Path) -> (bool, String) {
     (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
 }
 
-/// `(module, type)` for every `type` a bundled module's source declares.
 fn bundled_module_types() -> BTreeSet<(String, String)> {
     let mut cells = BTreeSet::new();
     for module in almide_lang::stdlib_info::BUNDLED_MODULES {
@@ -90,8 +75,6 @@ fn a_package_module_named_after_a_stdlib_module_owns_its_types_in_both_shapes() 
     assert!(bad.is_empty(), "{} cell(s) rejected:\n{}", bad.len(), bad.join("\n"));
 }
 
-/// The reported cell end to end: it builds and runs in-package as it does as
-/// a dependency.
 #[test]
 fn a_package_module_url_declaring_url_runs_in_package() {
     let root = tempfile::tempdir().expect("tempdir");

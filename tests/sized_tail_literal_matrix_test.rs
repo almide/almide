@@ -1,41 +1,25 @@
-//! #3060 matrix gate: a literal in a tail-like position of a fn with a SIZED
-//! return takes the declared width, on every leg. The evidence is one fixture,
-//! `spec/wasm_cross/sized_tail_literal_matrix.almd`, with one fn per cell named
-//! `<position>_<width>`; the cross-target corpus gates run it on native, wasm
-//! and the interpreter. This gate keeps the matrix whole:
-//!
-//! - the WIDTH axis is derived from the resolver's builtin type table
-//!   (`BUILTIN_TYPE_HEADS`), so a new sized width without its cells fails here.
-//!   `Int64` / `Float64` are excluded on purpose: they are the default `Int` /
-//!   `Float` width, so a literal needs no narrowing to fit them.
-//! - the POSITION axis is the list below; a position added to it without its
-//!   cells fails, and so does a cell deleted from the fixture.
-
 use almide::canonicalize::resolve::{BuiltinArity, BuiltinTypeHead, BUILTIN_TYPE_HEADS};
 use almide::types::Ty;
 
-/// Every tail-like position a declared return reaches, as its fn-name prefix.
 const POSITIONS: &[&str] = &[
-    "whole",        // the whole body is the literal
-    "if_arm",       // `if` arms in tail position
-    "match_arm",    // `match` arms in tail position
-    "block_tail",   // a block's tail expression
-    "let_annot",    // a `let` with a sized annotation
-    "some_payload", // `some(..)` into `-> Option[T]` (and `none` beside it)
-    "ok_payload",   // `ok(..)` into `-> Result[T, E]`
-    "err_payload",  // `err(..)` into `-> Result[E, T]`
-    "effect_tail",  // an effect fn's raw tail
-    "effect_ok",    // an effect fn's lifted `ok(..)` tail
-    "lambda_let",   // a lambda body under a sized fn-type annotation
-    "lambda_arg",   // a lambda body passed to a sized fn-type parameter
+    "whole",
+    "if_arm",
+    "match_arm",
+    "block_tail",
+    "let_annot",
+    "some_payload",
+    "ok_payload",
+    "err_payload",
+    "effect_tail",
+    "effect_ok",
+    "lambda_let",
+    "lambda_arg",
 ];
 
-/// The bare builtin heads (an applied head's builder needs its arguments).
 fn bare_heads() -> impl Iterator<Item = &'static BuiltinTypeHead> {
     BUILTIN_TYPE_HEADS.iter().filter(|h| matches!(h.arity, BuiltinArity::Bare))
 }
 
-/// The sized widths: builtin numeric heads other than the default widths.
 fn sized_widths() -> Vec<&'static str> {
     bare_heads()
         .filter(|h| {
@@ -48,8 +32,6 @@ fn sized_widths() -> Vec<&'static str> {
         .collect()
 }
 
-/// Every numeric builtin head is classified: sized (in the matrix) or a
-/// default-width alias. A new numeric `Ty` has to pick a side here.
 #[test]
 fn every_numeric_builtin_is_classified() {
     for h in bare_heads() {
@@ -79,7 +61,6 @@ fn every_width_has_every_tail_position_cell() {
             if !src.contains(&cell) {
                 missing.push(cell);
             }
-            // The cell is only evidence when main prints it.
             let used = format!("{p}_{w}(n)");
             let used_whole = format!("{p}_{w}()");
             if !src.contains(&used) && !src.contains(&used_whole) {
@@ -94,13 +75,11 @@ fn every_width_has_every_tail_position_cell() {
     assert!(missing.is_empty(), "sized tail-literal matrix has holes:\n  {}", missing.join("\n  "));
 }
 
-/// #3161: every place a declaration gives a literal its width, as the cell
-/// prefix in `spec/wasm_cross/sized_field_default_matrix.almd`.
 const DECL_POSITIONS: &[&str] = &[
-    "rec", // a record field default, filled when a literal omits the field
-    "low", // the same at the low end (negative, or zero for an unsigned width)
-    "var", // a record-variant payload field default
-    "top", // a top-level `let` constant
+    "rec",
+    "low",
+    "var",
+    "top",
 ];
 
 #[test]
@@ -117,7 +96,6 @@ fn every_width_has_every_declared_default_cell() {
             if !src.contains(&format!("{cell}: {w} = ")) {
                 missing.push(format!("{cell}: {w} = .."));
             }
-            // The cell is only evidence when main prints it.
             if !src.contains(&format!("{cell}}}")) {
                 missing.push(format!("{cell} is never printed"));
             }

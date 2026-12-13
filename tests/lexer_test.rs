@@ -16,15 +16,11 @@ fn token_types(input: &str) -> Vec<TokenType> {
         .collect()
 }
 
-// ---- Integer literals ----
-
 #[test]
 fn lex_integer() {
     let toks = tokens("42");
     assert_eq!(toks, vec![(TokenType::Int, "42".into())]);
 }
-
-// ---- Float literals ----
 
 #[test]
 fn lex_float() {
@@ -49,8 +45,6 @@ fn lex_scientific_positive_sign() {
     let toks = tokens("3E+8");
     assert_eq!(toks, vec![(TokenType::Float, "3E+8".into())]);
 }
-
-// ---- String literals ----
 
 #[test]
 fn lex_simple_string() {
@@ -77,8 +71,6 @@ fn lex_escaped_dollar_in_string() {
     let toks = tokens("\"price is \\$5\"");
     assert_eq!(toks, vec![(TokenType::String, "price is $5".into())]);
 }
-
-// ---- Keywords ----
 
 #[test]
 fn lex_all_keywords() {
@@ -122,8 +114,6 @@ fn lex_all_keywords() {
     }
 }
 
-// ---- Identifiers ----
-
 #[test]
 fn lex_identifier() {
     let toks = tokens("my_var");
@@ -142,10 +132,6 @@ fn lex_question_as_separate_token() {
     assert_eq!(toks, vec![(TokenType::Ident, "empty".into()), (TokenType::Question, "?".into())]);
 }
 
-/// `strict` was a keyword introducing the `strict <mode>` declaration, which
-/// parsed, checked, and was consumed by nothing (#1321). The declaration was
-/// removed from the language, and with it the keyword: `strict` is an ordinary
-/// identifier again.
 #[test]
 fn lex_strict_is_an_ordinary_identifier() {
     let toks = tokens("strict");
@@ -157,8 +143,6 @@ fn lex_underscore_prefixed_ident() {
     let toks = tokens("_unused");
     assert_eq!(toks, vec![(TokenType::Ident, "_unused".into())]);
 }
-
-// ---- Symbols ----
 
 #[test]
 fn lex_two_char_symbols() {
@@ -205,8 +189,6 @@ fn lex_range_operators() {
     assert_eq!(token_types("..."), vec![TokenType::DotDotDot]);
 }
 
-// ---- Comments ----
-
 #[test]
 fn lex_line_comment() {
     let all = Lexer::tokenize("// this is a comment\nfn");
@@ -222,16 +204,12 @@ fn lex_comment_preserves_line_info() {
     assert_eq!(fn_tok.line, 2);
 }
 
-// ---- Newline handling ----
-
 #[test]
 fn lex_newline_between_statements() {
     let toks = Lexer::tokenize("a\nb");
     let newline_count = toks.iter().filter(|t| t.token_type == TokenType::Newline).count();
     assert_eq!(newline_count, 1);
 }
-
-// ---- Line/column tracking ----
 
 #[test]
 fn lex_tracks_line_numbers() {
@@ -252,19 +230,17 @@ fn lex_tracks_columns() {
     assert_eq!(add_tok.col, 4);
 }
 
-// ---- Empty and edge cases ----
-
 #[test]
 fn lex_empty_input() {
     let toks = Lexer::tokenize("");
-    assert_eq!(toks.len(), 1); // just EOF
+    assert_eq!(toks.len(), 1);
     assert_eq!(toks[0].token_type, TokenType::EOF);
 }
 
 #[test]
 fn lex_whitespace_only() {
     let toks = Lexer::tokenize("   \t  ");
-    assert_eq!(toks.len(), 1); // just EOF
+    assert_eq!(toks.len(), 1);
 }
 
 #[test]
@@ -281,13 +257,11 @@ fn lex_complex_expression() {
 fn lex_function_declaration() {
     let types = token_types("fn add(a: Int, b: Int) -> Int = a + b");
     assert_eq!(types[0], TokenType::Fn);
-    assert_eq!(types[1], TokenType::Ident); // add
+    assert_eq!(types[1], TokenType::Ident);
     assert_eq!(types[2], TokenType::LParen);
     assert!(types.contains(&TokenType::Arrow));
     assert!(types.contains(&TokenType::Eq));
 }
-
-// ---- Nested interpolation ----
 
 #[test]
 fn lex_nested_interpolation() {
@@ -295,8 +269,6 @@ fn lex_nested_interpolation() {
     assert_eq!(toks.len(), 1);
     assert_eq!(toks[0].0, TokenType::InterpolatedString);
 }
-
-// ---- Multiple tokens in expression ----
 
 #[test]
 fn lex_pipe_operator() {
@@ -316,24 +288,17 @@ fn lex_arrow() {
     assert!(types.contains(&TokenType::Arrow));
 }
 
-// ---- Negative numbers ----
-
 #[test]
 fn lex_negative_start() {
-    // Lexer tokenizes `-` and `42` separately
     let types = token_types("-42");
     assert_eq!(types, vec![TokenType::Minus, TokenType::Int]);
 }
-
-// ---- Float edge cases ----
 
 #[test]
 fn lex_zero_float() {
     let toks = tokens("0.0");
     assert_eq!(toks, vec![(TokenType::Float, "0.0".into())]);
 }
-
-// ---- String edge cases ----
 
 #[test]
 fn lex_empty_string() {
@@ -353,8 +318,6 @@ fn lex_escaped_quote() {
     assert_eq!(toks, vec![(TokenType::String, "he said \"hi\"".into())]);
 }
 
-// ---- Carriage return handling ----
-
 #[test]
 fn lex_strips_carriage_returns() {
     let toks = tokens("fn\r\nadd");
@@ -363,12 +326,8 @@ fn lex_strips_carriage_returns() {
     assert_eq!(toks[1].0, TokenType::Ident);
 }
 
-// ---- #1073: string literals inside ${...} ----
-
 #[test]
 fn interpolation_habit_escaped_quotes_normalize_to_bare() {
-    // The outer-string escape habit: \"...\" inside ${...} is captured as a
-    // plain nested literal — the sub-parser sees well-formed quotes.
     let toks = tokens(r#""parent=${parent ?? \"<none>\"}""#);
     assert_eq!(toks, vec![(
         TokenType::InterpolatedString,
@@ -378,7 +337,6 @@ fn interpolation_habit_escaped_quotes_normalize_to_bare() {
 
 #[test]
 fn interpolation_nested_string_brace_is_literal_text() {
-    // A closing brace inside a nested string must not end the hole.
     let toks = tokens(r#""v=${x ?? "}"} end""#);
     assert_eq!(toks, vec![(
         TokenType::InterpolatedString,
@@ -388,15 +346,12 @@ fn interpolation_nested_string_brace_is_literal_text() {
 
 #[test]
 fn interpolation_nested_string_keeps_inner_escapes() {
-    // Inside a bare nested string, \" stays an escape pair for the sub-lexer.
     let toks = tokens(r#""n=${f("a\"b")}""#);
     assert_eq!(toks, vec![(
         TokenType::InterpolatedString,
         r#"n=${f("a\"b")}"#.into()
     )]);
 }
-
-// ---- #1076: \\ and \$ survive to the splitter in interpolated values ----
 
 #[test]
 fn interpolated_value_keeps_escaped_dollar_pair() {

@@ -1,10 +1,5 @@
-// Core-IR → MIR lowering tests — part 2 of 2. Included by lower/tests.rs (one module).
     #[test]
     fn heap_frame_break_is_walled() {
-        // var xs = []; for s in xs { if c then { break } else { } }  — the loop variable
-        // `s` is a String (heap element → Op::Dup, a per-iteration FRAME handle). A real
-        // break skips its Drop, and the v0 wasm backend frees AFTER the break target = a
-        // LEAK. This shape (control_flow_test.almd:329) must KEEP WALLING.
         let brk = unit_block(vec![stmt(IrStmtKind::Expr { expr: ir_expr(IrExprKind::Break, Ty::Unit) })]);
         let body_if = stmt(IrStmtKind::Expr { expr: iff(brk, unit_block(vec![]), Ty::Unit) });
         let forin = ir_expr(
@@ -16,7 +11,6 @@
             },
             Ty::Unit,
         );
-        // Bind VarId(1) to String somewhere so find_var_ty sees a heap element.
         let use_s = stmt(IrStmtKind::Expr {
             expr: ir_expr(
                 IrExprKind::Call {
@@ -46,11 +40,6 @@
 
     #[test]
     fn scalar_loop_with_break_walls() {
-        // var acc = []; for i in 0..n { if c then { break } else { } ; acc = acc + [i] }
-        // The model-one-iteration fallback runs the body straight-line ONCE with no
-        // early-exit branch, so the `break` is silently dropped — the loop would run to the
-        // end instead of stopping. WALL it (the discipline fix: never silently miscompile an
-        // early exit; faithful break needs the real-loop markers, which don't yet cover it).
         let brk = unit_block(vec![stmt(IrStmtKind::Expr { expr: ir_expr(IrExprKind::Break, Ty::Unit) })]);
         let body_if = stmt(IrStmtKind::Expr { expr: iff(brk, unit_block(vec![]), Ty::Unit) });
         let acc_plus = stmt(IrStmtKind::Assign {
@@ -92,12 +81,6 @@
 
     #[test]
     fn while_body_heap_accumulator_walls() {
-        // var acc = []; while c { acc = [] }  — a HEAP reassign of a pre-loop var is the
-        // loop ACCUMULATOR. The model-one-iteration `while` fallback DEFERS it (no rebind),
-        // which is memory-safe BUT drops the accumulation: the loop would print the initial
-        // `acc`, not the accumulated one (`var acc="S"; while … { acc=acc+"x" }` → v0 `Sxxx`,
-        // the fallback `S`). WALL it (the discipline fix) — a faithful heap accumulator needs
-        // a real loop with cross-back-edge heap merge, not yet in this brick.
         let reassign = stmt(IrStmtKind::Assign {
             var: VarId(0),
             value: ir_expr(IrExprKind::List { elements: vec![] }, list_int()),
@@ -121,12 +104,6 @@
     #[test]
     fn accumulator_read_after_the_loop_is_memory_safe() {
         use almide_lang::intern::sym;
-        // The ADVERSARIAL case the deferral exists for:
-        //   var acc = []; for x in xs { acc = acc + [x] }; use(acc)
-        // A naive rebind would point `value_of[acc]` at a handle the per-iteration frame
-        // DROPS, then `use(acc)` after the loop dereferences it → UAF. The deferral pins
-        // `acc` to its pre-loop handle (still live at the post-loop read), so this is
-        // memory-safe by construction. `acc` must still be a tracked var the call borrows.
         let plus = ir_expr(
             IrExprKind::BinOp {
                 op: almide_ir::BinOp::ConcatList,
@@ -168,12 +145,6 @@
     #[test]
     fn unit_if_with_effect_arms_walls_instead_of_linearizing() {
         use almide_lang::intern::sym;
-        // if c then println("a") else println("b") — when the real-branch paths decline
-        // the condition, the linearized render RUNS BOTH arms (the rc4 double-print:
-        // `println(if e == err("a") then "eq" else "ne")` printed eq AND ne,
-        // 2026-07-12). A call-bearing arm therefore WALLS instead of linearizing —
-        // a clean Unsupported, never wrong output. (The former contract asserted the
-        // both-arms caps-union lowering; rc4 proved that observably wrong.)
         let prn = |s: &str| {
             ir_expr(
                 IrExprKind::Call {
@@ -195,8 +166,6 @@
 
     #[test]
     fn if_arm_local_alloc_is_dropped_within_the_arm() {
-        // if c then { var w = [1,2,3] } else { }  — w is an arm-local heap value,
-        // dropped by the per-arm frame (vacuous on the else path). Cert balanced.
         let then = unit_block(vec![bind(
             0,
             list_int(),
@@ -213,7 +182,6 @@
 
     #[test]
     fn scalar_if_tail_linearizes_arms_and_const_merges() {
-        // fn f() = if c then 1 else 2  — arms lowered (for caps), result is ONE Const.
         let b = ir_expr(
             IrExprKind::Block {
                 stmts: vec![],
@@ -233,11 +201,6 @@
     #[test]
     fn heap_result_if_outside_executable_subset_is_walled_not_an_empty_opaque() {
         use almide_lang::intern::sym;
-        // fn f() = if c then make() else []  — a HEAP-result branch OUTSIDE the executable
-        // `try_lower_heap_result_if` subset (an empty-list arm has no faithful encoding).
-        // The OLD path linearized the arms and MOVED OUT one fresh `Alloc{Opaque}` — an
-        // EMPTY merged result the caller observes = a silent miscompile. It now REJECTS
-        // explicitly so the function walls cleanly.
         let then = ir_expr(
             IrExprKind::Call {
                 target: CallTarget::Named { name: sym("make") },
@@ -259,18 +222,6 @@
 
     #[test]
     fn heap_result_if_bound_to_a_var_is_memory_safe_after_desugar() {
-        // var x = if c then [] else []  (Unit body, x UNUSED) — a let-bound heap-result `if`.
-        // The tail-duplication desugar restructures this to `if c then { let x = [] } else
-        // { let x = [] }` as the Unit tail. The cond is an unbound `Var(5)` here, so the
-        // executable Unit-`if` machinery cannot build an `IfThen` and falls back to the SOUND
-        // both-arms LINEARIZATION (each arm allocs its own empty list, binds the unused x,
-        // drops it at the arm frame end). The result is OWNERSHIP-BALANCED — one Alloc + one
-        // Drop per arm, no silent-empty merged-dst, no double-free, no leak. This pins the
-        // discipline: even outside the executable subset the desugared form is memory-safe
-        // (NEVER wrong bytes), and `x` being unused means the empty Opaque arms are
-        // observationally identical to v0. (The FAITHFUL, USED case — a resolvable cond +
-        // string arms read by the continuation — LOWERS+executes via real `IfThen` markers;
-        // see `let_bound_heap_result_if_executes_via_tail_duplication`.)
         let then = ir_expr(IrExprKind::List { elements: vec![] }, list_int());
         let els = ir_expr(IrExprKind::List { elements: vec![] }, list_int());
         let b = body(vec![bind(0, list_int(), iff(then, els, list_int()))]);
@@ -281,8 +232,6 @@
         assert_eq!(verify_ownership(&mir), Ok(()), "no double-free, no leak");
     }
 
-    // A faithful Bool cond (lowers to a scalar 0/1 via `lower_scalar_value`), so the
-    // tail-duplication desugar can fire.
     fn faithful_cond() -> IrExpr {
         ir_expr(IrExprKind::LitBool { value: true }, Ty::Bool)
     }
@@ -308,11 +257,6 @@
 
     #[test]
     fn let_bound_heap_result_if_lowers_via_tail_duplication_and_is_balanced() {
-        // let s = if c then "A" else "B"; println(s)  — the canonical shape. The desugar
-        // pushes `println(s)` into each arm: `if c then { let s = "A"; println(s) } else
-        // { let s = "B"; println(s) }`. Each arm allocs its own String, uses it, drops it at
-        // the arm frame end — the per-arm `i…d` balance the checker already accepts. The body
-        // now LOWERS (not walled) and is ownership-BALANCED, with executable `IfThen` markers.
         let then = lit_str("A");
         let els = lit_str("B");
         let prn = stmt(IrStmtKind::Expr {
@@ -332,7 +276,6 @@
             "executes via an IfThen marker (only the taken arm runs): {:?}",
             mir.ops
         );
-        // Two Allocs (one per arm — each arm's "A"/"B"), each dropped within its arm.
         assert_eq!(
             mir.ops.iter().filter(|o| matches!(o, Op::Alloc { .. })).count(),
             2,
@@ -348,9 +291,6 @@
 
     #[test]
     fn let_bound_heap_result_if_with_a_continuation_use_lowers() {
-        // let s = if c then "A" else "B"; let t = s + "!"; println(t)  — the continuation
-        // ITSELF builds a heap value from s. Both `let t = …` and `println(t)` are pushed into
-        // each arm, so each arm's `s`, `t` are alloc'd + dropped within the arm. Balanced.
         let then = lit_str("A");
         let els = lit_str("B");
         let concat = ir_expr(
@@ -387,10 +327,6 @@
 
     #[test]
     fn let_bound_heap_result_if_scalar_continuation_returns_value() {
-        // fn f() -> Int = { let s = if c then "A" else "BB"; string.len(s) }  — a SCALAR-
-        // returning body whose continuation reads `s`. The desugar pushes `string.len(s)` into
-        // each arm; the scalar `if` machinery moves out the per-arm scalar result. The Strings
-        // alloc + drop within each arm; the returned Int is a value (no ownership). Balanced.
         let then = lit_str("A");
         let els = lit_str("BB");
         let len_call = ir_expr(
@@ -419,9 +355,6 @@
 
     #[test]
     fn let_bound_heap_result_match_lowers_via_tail_duplication() {
-        // let s = match n { 0 => "zero", _ => "other" }; println(s)  — the match analog. The
-        // match desugars to a nested literal-pattern `if` chain, and the continuation is pushed
-        // into each leaf arm. Lowers + balanced.
         let arm0 = almide_ir::IrMatchArm {
             pattern: IrPattern::Literal { expr: ir_expr(IrExprKind::LitInt { value: 0 }, Ty::Int) },
             guard: None,
@@ -455,11 +388,6 @@
 
     #[test]
     fn nested_let_bound_branch_continuation_bounded_duplication() {
-        // let s = if c then "A" else "B"; let t = if c then "C" else "D"; println(s)
-        // — the continuation has a SECOND heap let-bound if. With the BOUNDED-duplication relaxation
-        // (≤ 2 remaining branch binds → ≤ 2^3 leaf arms), the fixpoint now resolves BOTH ifs into flat
-        // leaves `let s=…; let t=…; println(s)`, each with its own balanced s+t drops — so it LOWERS
-        // soundly. (block_scalar's `let joined = if…; (value.string(if…), end)` is this 2-if shape.)
         let println_s = |v: u32| {
             stmt(IrStmtKind::Expr {
                 expr: ir_expr(
@@ -482,14 +410,6 @@
             mir.ops
         );
 
-        // FOUR ifs (3 in the continuation after the first) EXCEED the bound → still WALLS: the
-        // exponential-blow-up guard, GENERALIZED: the per-count bound (≤ 2) was retired
-        // when the desugar generalized — a 4-chain lowers 16 balanced copies (real
-        // chains are 2–4 deep). What remains is the NODE-COUNT cap: a 20-chain
-        // (≈2^20 copies) is discarded — and the bind then takes the executing
-        // heap-result-`if` JOIN (walls lane 3, #2739): each `if` merges once, in
-        // order, so the 20-chain lowers LINEARLY (one IfThen per bind, no copies)
-        // and every merge drops exactly once — not a wall, not a hang.
         let b4 = body(vec![
             bind(0, Ty::String, mk()),
             bind(1, Ty::String, mk()),
@@ -513,15 +433,6 @@
 
     #[test]
     fn branch_arm_heap_reassign_ssa_merges_by_value() {
-        // var z = []; if c then { z = [9] } else { }  — the arm reassigns pre-branch z.
-        // HISTORY: this used to assert the reassign was DEFERRED (elided) — which pinned
-        // `z`'s pre-branch handle (no UAF) but silently DROPPED the new value: a LIVE
-        // wrong-value class (the lp5 probe: v0 `ok:42`, v1 `err:normal`, no wall —
-        // B127/B128). `desugar_unit_if_heap_reassign` now SSA-ifies the shape into a
-        // let-bound value-`if` (`let z' = if c then [9] else z`), so the conditional
-        // value merges BY VALUE through the proven heap-result-`if` machinery: BOTH
-        // allocs are real (the pre-branch `[]` and the arm's `[9]`), every object is
-        // dropped exactly once on each path, and the ownership certificate verifies.
         let then = unit_block(vec![stmt(IrStmtKind::Assign {
             var: VarId(0),
             value: ir_expr(IrExprKind::List { elements: vec![] }, list_int()),
@@ -540,22 +451,8 @@
         assert_eq!(verify_ownership(&mir), Ok(()), "every path drop-balanced — no UAF, no leak");
     }
 
-    // ── the in-place accumulator fold's LAST-READER gate (arc v1-join-completeness) ──
-    //
-    // `try_lower_line_cond_acc` rebinds the else-arm variable's SLOT, which is sound
-    // only when the bind doing so is that variable's last reader — the source-level
-    // shadow rebind. Nothing checked it; the precondition held only because
-    // `desugar_let_bound_heap_branch` intercepts such binds first, and the J1
-    // join-admission work re-routes them past that interception. These pin the
-    // decision the gate makes, at the level the gate makes it (the lowering is
-    // statement-at-a-time and cannot see later reads, so the count comes from a
-    // whole-body pre-pass).
-
     #[test]
     fn read_counts_see_a_shadow_rebind_as_its_own_last_reader() {
-        // `{ let a0 = ""; let a1 = if c then a0 + "x" else a0; a1 }`
-        // a0 is read exactly twice, and BOTH reads are inside a1's bind value —
-        // so that bind is a0's last reader and the in-place fold is sound.
         let a0 = VarId(0);
         let a1 = VarId(1);
         let a0_ref = || ir_expr(IrExprKind::Var { id: a0 }, Ty::String);
@@ -588,9 +485,6 @@
 
     #[test]
     fn read_counts_expose_a_non_shadow_binder_that_is_read_later() {
-        // `{ let b = ""; let j = if c then "A" else b; b }` — the clobber shape.
-        // b is read TWICE in the body but only ONCE inside j's bind value, so that
-        // bind is NOT b's last reader: folding would rebind a slot still read after.
         let b = VarId(0);
         let j = VarId(1);
         let b_ref = || ir_expr(IrExprKind::Var { id: b }, Ty::String);
@@ -617,9 +511,6 @@
 
     #[test]
     fn read_counts_see_a_read_in_a_loop_of_an_outer_var_as_repeated() {
-        // `{ let s = ""; let t = ""; while c { let w = if c then s else t } }` —
-        // t is named once, inside w's bind value, but the loop reads it again on
-        // the next iteration: that bind is NOT t's last reader (#3532).
         let (s, t, w) = (VarId(0), VarId(1), VarId(2));
         let var = |id| ir_expr(IrExprKind::Var { id }, Ty::String);
         let value = iff_faithful(var(s), var(t), Ty::String);

@@ -1,23 +1,3 @@
-//! #568: static-memory discipline for the Critical profile, evidenced on
-//! the flight reference app (spec/wasm_cross/flight_pid_control.almd,
-//! C-230). Three claims, each mechanical:
-//!
-//! 1. the app is CRITICAL-CLEAN — `almide check --profile critical`
-//!    accepts it (bounded rules on every fn, capabilities deny-all; its
-//!    only effect is the blessed print family);
-//! 2. the KERNEL fns' emitted Rust is allocation-free (the WCET-shape
-//!    token gate, as tests/wcet_kernel_test.rs pins for the Float
-//!    kernel) — steady-state control arithmetic touches no heap;
-//! 3. the wasm artifact runs to completion under a FIXED heap budget
-//!    (`--heap-cap`), and the budget is REAL: an unbounded-allocation
-//!    program under the same cap meets the defined OOM abort ("Error:
-//!    out of memory", exit 1) instead of growing without bound. The
-//!    partition-friendly shape (single memory, non-shared, no thread
-//!    imports) is asserted on the artifact bytes.
-//!
-//! The requirements a partitioned host must provide are documented in
-//! docs/project/PARTITIONED-RUNTIME.md.
-
 use std::path::Path;
 use std::process::Command;
 
@@ -38,8 +18,6 @@ fn wasmtime_available() -> bool {
     Command::new("wasmtime").arg("--version").output().is_ok_and(|o| o.status.success())
 }
 
-/// The emitted text between `pub fn <name>` and its closing brace at
-/// column 0 — crude but stable for the kernel's flat fns.
 fn fn_body<'a>(code: &'a str, name: &str) -> &'a str {
     let start = code
         .find(&format!("pub fn {name}"))
@@ -98,8 +76,6 @@ fn fixed_heap_budget_suffices_and_is_enforced() {
     let dir = std::env::temp_dir().join("almide-static-memory");
     std::fs::create_dir_all(&dir).expect("mkdir");
 
-    // The reference app completes its full trace under a fixed 1 MiB
-    // heap budget baked into the artifact.
     let app_wasm = dir.join("pid-cap.wasm");
     let out = Command::new(almide_bin())
         .args([
@@ -123,12 +99,6 @@ fn fixed_heap_budget_suffices_and_is_enforced() {
     let stdout = String::from_utf8_lossy(&run.stdout);
     assert_eq!(stdout.lines().count(), 16, "the 16-step trace lost lines:\n{stdout}");
 
-    // The same budget is ENFORCED: growth past the budget meets the
-    // defined OOM abort at a deterministic point, not silent expansion.
-    // 1M ints ≈ 8 MiB of live payload — over the 1 MiB cap by any
-    // allocator. (100k ints ≈ 800 KiB FITS the cap now that the append
-    // window reuses the outgrown generations, #1729 — the old count only
-    // tripped the cap through the quadratic leak this arc removed.)
     let glutton = dir.join("glutton.almd");
     std::fs::write(
         &glutton,
@@ -173,13 +143,6 @@ fn flat_map_chunks_recycle_under_fixed_budget() {
     let dir = std::env::temp_dir().join("almide-static-memory");
     std::fs::create_dir_all(&dir).expect("mkdir");
 
-    // The flat_map merge window (#1729, increment 2): 50k fresh scalar
-    // chunks push into the accumulator and each chunk is freed per
-    // iteration, and 50k pushes of an ALIASED chunk (the callback
-    // returning its captured list) take inc-before-dec, so the shared
-    // list survives its own consumption. Live payload ≈ 2 MiB; the old
-    // per-element $concat retained the outgrown accumulator every
-    // iteration (O(n²) bytes), which no fixed budget survives.
     let fm = dir.join("flatmap-recycle.almd");
     std::fs::write(
         &fm,
@@ -224,12 +187,6 @@ fn index_writes_stay_in_place_under_fixed_budget() {
     let dir = std::env::temp_dir().join("almide-static-memory");
     std::fs::create_dir_all(&dir).expect("mkdir");
 
-    // The index-write COW judge (#1729): 100k writes into a preallocated
-    // 100k-element list run IN PLACE when the list is uniquely held —
-    // the old $block_copy-per-write materialized a fresh generation on
-    // every write (O(n²) retained), which no fixed budget survives. The
-    // snapshot taken before the loop pins the value-semantics half: the
-    // shared holder forces ONE copy and keeps its zeros.
     let iw = dir.join("index-writes.almd");
     std::fs::write(
         &iw,
@@ -274,12 +231,6 @@ fn join_allocates_one_result_under_fixed_budget() {
     let dir = std::env::temp_dir().join("almide-static-memory");
     std::fs::create_dir_all(&dir).expect("mkdir");
 
-    // The two-pass $list_join (#1729's strchurn shape): joining 50k
-    // rendered ints allocates ONE result block. The old repeated-$concat
-    // body re-copied the growing accumulator per piece and never freed
-    // the outgrown generation — O(n²) retained bytes past the 512 KiB
-    // freelist ceiling, which no fixed budget survives. The split-back
-    // round trip pins the byte contract on the same run.
     let jn = dir.join("join-budget.almd");
     std::fs::write(
         &jn,
@@ -337,8 +288,6 @@ fn artifact_is_partition_shaped() {
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let bytes = std::fs::read(&app_wasm).expect("read wasm");
 
-    // Single non-shared memory, no thread-flavoured imports: the space
-    // half of the partition claim, read off the artifact itself.
     let mut memories = 0;
     for payload in wasmparser::Parser::new(0).parse_all(&bytes) {
         match payload.expect("parse wasm") {

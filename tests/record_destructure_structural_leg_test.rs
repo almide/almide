@@ -1,16 +1,3 @@
-//! An anonymous record destructure (`let { a, b } = r`) binds each name at the
-//! type of the field it reads, on the structural wasm leg, whatever the
-//! binder's IR type says.
-//!
-//! The destructure names no type, so its binders reach the IR typed from the
-//! pattern's empty name, and a later pass can guess them by name. When the
-//! entry program's record `Stop` shares its spelling with a module's variant
-//! case `| Stop` (legal since #2636), the guess took the case: the binders
-//! were `Unit` and the structural leg walled with
-//! `ty-mismatch:Unit-vs-Scalar(Str)` while native ran the program. The leg now
-//! sizes each binder's local from the subject's layout, the same layout its
-//! load reads.
-
 use std::process::Command;
 
 fn almide() -> &'static str {

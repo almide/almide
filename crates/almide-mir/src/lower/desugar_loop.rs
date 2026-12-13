@@ -1,5 +1,3 @@
-/// The `Var` a `list.first(Var(cs))` match subject reads, plus that subject's
-/// `Option[T]` type.
 fn list_first_subject_var(subject: &IrExpr) -> Option<(VarId, Ty)> {
     let IrExprKind::Call { target: CallTarget::Module { module, func, .. }, args, .. } =
         &subject.kind
@@ -13,10 +11,6 @@ fn list_first_subject_var(subject: &IrExpr) -> Option<(VarId, Ty)> {
     Some((*id, subject.ty.clone()))
 }
 
-/// Does EVERY self-call anywhere in `body` (not just tail position) pass
-/// `list.drop(cs, 1)` in slot `ci`, and is there at least one? That makes `cs` a
-/// pure forward iterator with no other use — the precondition for replacing the
-/// recursion with an index walk.
 fn every_self_call_advances_by_one(fn_name: &str, body: &IrExpr, ci: usize, cs_var: VarId) -> bool {
     use almide_ir::visit::IrVisitor;
     struct W<'a> {
@@ -52,10 +46,6 @@ fn every_self_call_advances_by_one(fn_name: &str, body: &IrExpr, ci: usize, cs_v
     w.ok && w.any
 }
 
-/// Split the two arms into the `None` arm (the BASE) and the `Some(ch | _)` arm
-/// (the BODY, with its optional scalar element bind — `ch` is bound to `cs[idx]`,
-/// a borrow, in the rewrite). `None` for a guarded arm, a duplicate arm or any
-/// other pattern shape.
 #[allow(clippy::type_complexity)]
 fn split_option_match_arms(
     arms: &[almide_ir::IrMatchArm],
@@ -85,8 +75,6 @@ fn split_option_match_arms(
     Some((none_body?, some_body?))
 }
 
-/// `list.len(cs)`: clone the `list.first` subject node and retarget it to `len`,
-/// typed `Int`.
 fn retarget_module_call_to_len(subject: &IrExpr) -> Option<IrExpr> {
     let IrExprKind::Call { target: CallTarget::Module { module, def_id, .. }, args, type_args } =
         &subject.kind
@@ -107,26 +95,17 @@ fn retarget_module_call_to_len(subject: &IrExpr) -> Option<IrExpr> {
     ))
 }
 
-/// Detect + rewrite the LIST-ITERATOR heap-loop-carried pattern (oct_rec/bin_rec): a heap carried
-/// param `cs` consumed in EVERY self-call ONLY as `list.drop(Var(cs), 1)`, with the body an outer
-/// `match list.first(Var(cs)) { none => BASE, some(ch) => BODY }`. Returns the rewritten body (the
-/// match → `if idx < list.len(cs) then { let ch = cs[idx]; BODY } else BASE`) + the fresh `idx`
-/// VarId, and FLIPS `carried[ci]` to false (cs is now invariant — the iterator is `idx`, bumped per
-/// self-call in `tco_rewrite`). `None` if the pattern does not hold. Cert-clean: the result is the
-/// scalar-TCO loop over `idx` + the borrowed-stable `cs`; no heap back-edge merge.
 fn try_list_iter_rewrite(
     fn_name: &str,
     body: &IrExpr,
     params: &[almide_ir::IrParam],
     fresh: u32,
 ) -> Option<(IrExpr, VarId, usize)> {
-    // The body must be `match SUBJ { none => .., some(ch) => .. }` with SUBJ = `list.first(Var(cs))`.
     let IrExprKind::Match { subject, arms } = &body.kind else { return None };
     if arms.len() != 2 {
         return None;
     }
     let (cs_var, first_ty) = list_first_subject_var(subject)?;
-    // `cs` must be a param, and EVERY self-call must pass `list.drop(Var(cs), 1)` in its slot.
     let ci = params.iter().position(|p| p.var == cs_var)?;
     if !is_heap_ty(&params[ci].ty) {
         return None;
@@ -134,8 +113,6 @@ fn try_list_iter_rewrite(
     if !every_self_call_advances_by_one(fn_name, body, ci, cs_var) {
         return None;
     }
-    // Parse the two arms: a `None` arm (the BASE) and a `Some(ch | _)` arm (the BODY). `ch` is a
-    // scalar element bind (String element) — bound to `cs[idx]` (a borrow) in the rewrite.
     let (none_body, (some_body, ch_bind)) = split_option_match_arms(arms)?;
     let idx = VarId(fresh);
     let elem_ty = match &first_ty {
@@ -144,9 +121,7 @@ fn try_list_iter_rewrite(
         }
         _ => return None,
     };
-    // list.len(cs): clone the `list.first` subject node + retarget to `len`, typed Int.
     let len_call = retarget_module_call_to_len(subject)?;
-    // cond: `idx < list.len(cs)`
     let cond = tco_ir(
         IrExprKind::BinOp {
             op: almide_ir::BinOp::Lt,
@@ -155,7 +130,6 @@ fn try_list_iter_rewrite(
         },
         Ty::Bool,
     );
-    // then: `{ [let ch = cs[idx]]; SOME_BODY }` — the element BORROW.
     let mut then_stmts: Vec<IrStmt> = Vec::new();
     if let Some((ch_var, ch_ty)) = ch_bind {
         let elem = tco_ir(
@@ -194,9 +168,6 @@ fn loop_uw_node(kind: IrExprKind, ty: Ty) -> IrExpr {
     IrExpr { kind, ty, span: None, def_id: None }
 }
 
-/// The `err($x) => { __ef = true; __ev = $x }` arm (a fresh `$x` allocated from `nv`).
-/// `x_ty` is the callee's err type: one that is not the slot's is stored as the
-/// propagation desugar's own conversion of it ([`loop_uw_err_conversion`]).
 fn loop_uw_err_arm(ef: VarId, ev: VarId, err_ty: &Ty, x_ty: &Ty, nv: &mut u32) -> almide_ir::IrMatchArm {
     let x = VarId(*nv);
     *nv += 1;
@@ -207,13 +178,6 @@ fn loop_uw_err_arm(ef: VarId, ev: VarId, err_ty: &Ty, x_ty: &Ty, nv: &mut u32) -
         },
         span: None,
     };
-    // Store an OWNED copy (`$x ++ ""`, a fresh String) — NOT the borrowed match payload. The
-    // loop-carried slot must OWN its value so the post-loop move-out is not a double-free of the
-    // subject's reference; the concat allocates a fresh String, severing the borrow. This is what
-    // turns the slot's ownership certificate into the PROVEN `i(id)m` loop-slot shape (storing the
-    // bare borrow certifies as the unsound `idm` = init/drop/move-a-dead-ref). `err_ty` is gated
-    // to `String` by the caller, so `ConcatStr` typechecks and yields the same bytes as `$x`.
-    // A converted err is already a fresh String of its own.
     let owned = if x_ty == err_ty {
         loop_uw_node(
             IrExprKind::BinOp {
@@ -245,10 +209,6 @@ fn loop_uw_err_arm(ef: VarId, ev: VarId, err_ty: &Ty, x_ty: &Ty, nv: &mut u32) -
     }
 }
 
-/// A callee err of type `x_ty` stored into the loop's `String` err slot: the same
-/// conversion a top-level `!` propagates (`let_unwrap_err_payload`: the repr text of
-/// a typed err, the ", " join of a `List[String]`), over the bound err `x`. `None`
-/// when no conversion is written for the pair (a non-heap err keeps its decline).
 fn loop_uw_err_conversion(x: VarId, x_ty: &Ty, err_ty: &Ty) -> Option<IrExpr> {
     if !matches!(err_ty, Ty::String) || !is_heap_ty(x_ty) {
         return None;
@@ -257,8 +217,6 @@ fn loop_uw_err_conversion(x: VarId, x_ty: &Ty, err_ty: &Ty) -> Option<IrExpr> {
     let_unwrap_err_payload(&at, x, x_ty, err_ty)
 }
 
-/// The callee err type of `inner` when its `!` can feed the loop err slot: the slot's
-/// own type, or one [`loop_uw_err_conversion`] converts.
 fn loop_uw_err_admits(inner: &IrExpr, err_ty: &Ty) -> Option<Ty> {
     let x_ty = inner.ty.result_err_ty()?;
     if &x_ty == err_ty || loop_uw_err_conversion(VarId(0), &x_ty, err_ty).is_some() {
@@ -268,8 +226,6 @@ fn loop_uw_err_admits(inner: &IrExpr, err_ty: &Ty) -> Option<Ty> {
     }
 }
 
-/// `let v = e!` / `Expr(e!)` whose `!` propagates `Result[_, err_ty]` (or an err
-/// [`loop_uw_err_admits`] converts) → `(ok_pattern, inner, callee err type)`.
 fn loop_uw_unwrap_stmt(s: &IrStmt, err_ty: &Ty) -> Option<(almide_ir::IrPattern, IrExpr, Ty)> {
     use almide_lang::types::constructor::TypeConstructorId;
     let (ok_pat, inner): (almide_ir::IrPattern, IrExpr) = match &s.kind {
@@ -296,9 +252,6 @@ fn loop_uw_unwrap_stmt(s: &IrStmt, err_ty: &Ty) -> Option<(almide_ir::IrPattern,
     }
 }
 
-/// `let (a, b) = e!` as `let $t = e!; let (a, b) = $t` (a fresh `$t` from `nv`):
-/// the propagating bind [`loop_uw_unwrap_stmt`] reads, then the destructure of
-/// the payload it bound. `None` for any other statement.
 fn loop_uw_split_destructure(s: &IrStmt, nv: &mut u32) -> Option<[IrStmt; 2]> {
     let IrStmtKind::BindDestructure { pattern, value } = &s.kind else { return None };
     if !matches!(value.kind, IrExprKind::Unwrap { .. }) {
@@ -317,9 +270,6 @@ fn loop_uw_split_destructure(s: &IrStmt, nv: &mut u32) -> Option<[IrStmt; 2]> {
     Some([bind, destructure].map(|kind| IrStmt { kind, span: s.span }))
 }
 
-/// Does `e` contain a VALUE early-exit — an `If` whose else-arm is typed at the enclosing
-/// fn's Result return (`guard c else ok(n)`'s loop-body desugar form)? Only meaningful when
-/// the value-exit pair is enabled; drives `loop_uw_rewrite`'s pass-through fast path.
 fn expr_has_value_exit(e: &IrExpr, vx: Option<(VarId, VarId, &Ty)>) -> bool {
     let Some((_, _, ret_ty)) = vx else { return false };
     use almide_ir::visit::{walk_expr, IrVisitor};
@@ -329,8 +279,6 @@ fn expr_has_value_exit(e: &IrExpr, vx: Option<(VarId, VarId, &Ty)>) -> bool {
     }
     impl IrVisitor for S<'_> {
         fn visit_stmt(&mut self, s: &IrStmt) {
-            // A RAW `guard c else <value>` (pre-desugar_guard — the pre-TCO chain) IS a
-            // value exit; without this the Block fast-path passes it through unchanged.
             if let IrStmtKind::Guard { else_, .. } = &s.kind {
                 if else_.ty == *self.ret_ty {
                     self.found = true;
@@ -344,7 +292,6 @@ fn expr_has_value_exit(e: &IrExpr, vx: Option<(VarId, VarId, &Ty)>) -> bool {
                     self.found = true;
                 }
             }
-            // Nested loops manage their own exits.
             if matches!(&e.kind, IrExprKind::ForIn { .. } | IrExprKind::While { .. }) {
                 return;
             }
@@ -356,38 +303,24 @@ fn expr_has_value_exit(e: &IrExpr, vx: Option<(VarId, VarId, &Ty)>) -> bool {
     s.found
 }
 
-/// The invariant inputs of one `loop_uw_rewrite` pass — the flag/error slots,
-/// the error type, and the optional VALUE-exit pair, threaded unchanged through
-/// every recursion (only the var counter advances separately).
 #[derive(Copy, Clone)]
 struct UwEnv<'a> {
     ef: VarId,
     ev: VarId,
     err_ty: &'a Ty,
-    /// `(vf, vres, ret_ty)`: the VALUE-exit pair, when enabled.
     vx: Option<(VarId, VarId, &'a Ty)>,
 }
 
-/// The outcome of one specialized rewrite attempt inside `loop_uw_rewrite`:
-/// `Rewritten` maps to the former inline `return Some(..)`, `Decline` to
-/// `return None` (the whole desugar declines and the `!` WALLs), and `NotHere`
-/// to falling through to the next shape.
 enum UwStep {
     Rewritten(IrExpr),
     Decline,
     NotHere,
 }
 
-/// Rewrite a UNIT-typed loop-body remainder `e`, replacing each effect-`!` with a flag-setting
-/// `match`. Returns `None` (the whole desugar declines, leaving the `!` to WALL) if any `!` sits
-/// in a position where a clean continuation cannot be captured.
 fn loop_uw_rewrite(e: &IrExpr, env: UwEnv<'_>, nv: &mut u32) -> Option<IrExpr> {
     if !expr_has_unwrap(e) && !expr_has_value_exit(e, env.vx) {
         return Some(e.clone());
     }
-    // Call operands must become bind-position unwraps inside this iteration,
-    // before the loop's flag/continuation rewrite can settle them. Reuse the
-    // shared ANF transform; hoisting outside the loop would freeze its inputs.
     if let Some(bound) = desugar_callarg_unwrap(e, nv) {
         return loop_uw_rewrite(&bound, env, nv);
     }
@@ -413,13 +346,10 @@ fn loop_uw_rewrite(e: &IrExpr, env: UwEnv<'_>, nv: &mut u32) -> Option<IrExpr> {
             loop_uw_rewrite_match(subject, arms, e.ty.clone(), env, nv)
         }
         IrExprKind::Unwrap { expr } => loop_uw_trailing_unwrap(expr, env, nv),
-        // An `!` in a kind we do not rewrite — decline (fail-safe wall).
         _ => None,
     }
 }
 
-/// The `Match` arm of [`loop_uw_rewrite`]: rewrite every arm body, declining on
-/// an `!` in the subject or a guard (their continuation cannot be captured).
 fn loop_uw_rewrite_match(
     subject: &IrExpr,
     arms: &[almide_ir::IrMatchArm],
@@ -448,8 +378,6 @@ fn loop_uw_rewrite_match(
     ))
 }
 
-/// The `Block` arm of [`loop_uw_rewrite`]: the raw-guard value exit first, then
-/// the first direct `!` statement, then the terminal-`if`/`match` recursion.
 fn loop_uw_rewrite_block(
     stmts: &[IrStmt],
     tail: &Option<Box<IrExpr>>,
@@ -471,8 +399,6 @@ fn loop_uw_rewrite_block(
         UwStep::Decline => return None,
         UwStep::NotHere => {}
     }
-    // No direct `!` stmt: the `!` is nested in a TERMINAL `if`/`match` (the tail, or the
-    // last stmt) — recurse into it. Everything else must be `!`-free.
     if let Some(t) = tail {
         if stmts.iter().all(|s| !stmt_has_unwrap(s)) {
             let nt = loop_uw_rewrite(t, env, nv)?;
@@ -483,7 +409,6 @@ fn loop_uw_rewrite_block(
         }
         return None;
     }
-    // No tail: the unwrap must be in the LAST stmt (an `Expr(if/match)`), rest `!`-free.
     let last = stmts.len().checked_sub(1)?;
     if stmts[..last].iter().any(stmt_has_unwrap) {
         return None;
@@ -497,13 +422,6 @@ fn loop_uw_rewrite_block(
     None
 }
 
-/// The first `!`-bearing statement is a BRANCH statement (`Expr(if/match)`) that
-/// more of the block follows: rewrite the branch where it stands, then run the
-/// rest of the block only while no exit has fired —
-/// `{ <before>; <branch'>; if <not-exited> then { <rest'> } else () }`.
-/// The flag test is the branch's continuation: an arm that set the error flag
-/// skips everything after it in this iteration, exactly as the `!` would have.
-/// A branch that is the block's last element keeps the terminal-position rule.
 fn loop_uw_branch_stmt_then_rest(
     stmts: &[IrStmt],
     tail: &Option<Box<IrExpr>>,
@@ -537,7 +455,6 @@ fn loop_uw_branch_stmt_then_rest(
     ))
 }
 
-/// The `{ __vres = <payload>; __vf = true }` VALUE-exit delivery block.
 fn loop_uw_value_exit_block(vf: VarId, vres: VarId, payload: IrExpr) -> IrExpr {
     let set_res = IrStmt { kind: IrStmtKind::Assign { var: vres, value: payload }, span: None };
     let set_flag = IrStmt {
@@ -550,16 +467,6 @@ fn loop_uw_value_exit_block(vf: VarId, vres: VarId, payload: IrExpr) -> IrExpr {
     loop_uw_node(IrExprKind::Block { stmts: vec![set_res, set_flag], expr: None }, Ty::Unit)
 }
 
-/// RAW `guard c else <value>` VALUE-EXIT (vx enabled): this pass runs from the
-/// PRE-TCO `desugar_heap_branches` call — BEFORE `desugar_guard` has restructured
-/// loop-body guards — so the value exit is still a Guard STATEMENT here. Rewrite
-/// it directly to the flag form (`if c then <rest> else { __vres = n; __vf =
-/// true }`) — fusing desugar_guard's continuation-into-then restructuring with
-/// the vx delivery. WITHOUT this the Block fast-path returns the body
-/// UNCHANGED (a Guard is invisible to `expr_has_value_exit`'s If-only scan), the
-/// machinery still gets emitted, and the later-desugared heterogeneous `else
-/// ok(n)` reaches lowering where the Unit-arm tail dispatch ELIDES it — the
-/// silent empty-else infinite spin the first probe hit.
 fn loop_uw_guard_value_exit(
     stmts: &[IrStmt],
     tail: &Option<Box<IrExpr>>,
@@ -575,8 +482,6 @@ fn loop_uw_guard_value_exit(
         if expr_has_unwrap(cond) || expr_has_unwrap(else_) {
             return UwStep::Decline;
         }
-        // SCALAR Ok payload only (the `__vn` slot is an i64 local); anything
-        // else declines → the loop keeps its honest wall.
         let payload = match &else_.kind {
             IrExprKind::ResultOk { expr } if !is_heap_ty(&expr.ty) => (**expr).clone(),
             _ => return UwStep::Decline,
@@ -606,9 +511,6 @@ fn loop_uw_guard_value_exit(
     UwStep::NotHere
 }
 
-/// First DIRECT `let v=e!` / `Expr(e!)`: push the rest of the block into its
-/// ok-arm; the err-arm sets the flag pair. Everything BEFORE the `!` must be
-/// `!`-free (else its continuation is wrong).
 fn loop_uw_direct_unwrap(
     stmts: &[IrStmt],
     tail: &Option<Box<IrExpr>>,
@@ -616,13 +518,10 @@ fn loop_uw_direct_unwrap(
     nv: &mut u32,
 ) -> UwStep {
     for (i, s) in stmts.iter().enumerate() {
-        // A propagating destructure: bind the payload whole, destructure it
-        // as the next statement, and read the block again.
         if let Some(split) = loop_uw_split_destructure(s, nv) {
             let stmts = [&stmts[..i], &split[..], &stmts[i + 1..]].concat();
             return loop_uw_direct_unwrap(&stmts, tail, env, nv);
         }
-        // A propagating bound branch: the rest of the block moves into its arms.
         if let Some(stmts) = loop_uw_bound_branch_continuation(stmts, i, tail) {
             if stmts[..i].iter().any(stmt_has_unwrap) {
                 return UwStep::Decline;
@@ -659,18 +558,6 @@ fn loop_uw_direct_unwrap(
     UwStep::NotHere
 }
 
-/// VALUE EARLY-EXIT (`guard n % 2 != 0 else ok(n)` — desugar_guard's loop-body
-/// form leaves the RESULT-typed else verbatim inside the Unit body): rewrite the
-/// heterogeneous else-arm to `{ __vres = <value>; __vf = true }` — the once-assigned
-/// result-slot delivery the TCO base-case accumulator proves (`i(id)m` + a single
-/// in-exit-iteration assign; the post-loop dispatch reads the slot exactly once).
-/// Gated `!`-free (an `!` inside the exit value declines → the honest wall).
-/// Captures the SCALAR Ok payload only (`ok(n)` → `__vn = n`); the Result is
-/// constructed POST-LOOP in a dispatch arm — symmetric to the err path's
-/// `err(__ev)`, and crucially NO heap allocation feeds a slot inside a
-/// branch-in-loop frame (a shape whose certificate grouping mis-renders —
-/// the unbacked-`+1` corpus-wall breach this replaces). A non-`ok(<scalar>)`
-/// exit value declines → the loop keeps its honest wall.
 fn loop_uw_if_value_exit(
     e: &IrExpr,
     parts: (&IrExpr, &IrExpr, &IrExpr),
@@ -694,7 +581,6 @@ fn loop_uw_if_value_exit(
     ))
 }
 
-/// A bare trailing `e!` (Unit-typed): `match e { ok(_) => (), err($x) => { flag } }`.
 fn loop_uw_trailing_unwrap(expr: &IrExpr, env: UwEnv<'_>, nv: &mut u32) -> Option<IrExpr> {
     use almide_lang::types::constructor::TypeConstructorId;
     if expr_has_unwrap(expr) {

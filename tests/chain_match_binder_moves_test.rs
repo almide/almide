@@ -1,17 +1,3 @@
-//! A pattern binder of a match on a chain lambda's own element is fresh per
-//! call, like the element itself.
-//!
-//! The clone pass treats a lambda body as a loop body: only what each call
-//! binds afresh (its params and its top-level `let`s) may be moved, and
-//! everything else is cloned at its last use. A `match o { some(v) => v }`
-//! on the element `o` binds `v` afresh too, but `v` was not counted, so
-//! `list.map(xs, (o) => match o { some(v) => v, … })` rendered
-//! `Some(v) => v.clone()` over an `into_iter()` that already owned `o`: one
-//! full String copy per element.
-//!
-//! The rule stays exact. A binder is fresh only when its scrutinee is. A
-//! match on a CAPTURED value binds into a value the closure keeps, and
-//! moving out of it is E0507, so that binder is still cloned.
 use std::process::Command;
 
 const SRC: &str = r#"fn unwrap_all(xs: List[Option[String]]) -> List[String] =
@@ -49,8 +35,6 @@ fn a_binder_of_the_element_moves_and_a_binder_of_a_capture_is_cloned() {
     assert!(unwrap.contains("Some(v) => v,"), "the element's payload moves out:\n{unwrap}");
     assert!(!unwrap.contains("v.clone()"), "no copy of an owned element's payload:\n{unwrap}");
     let outer = fn_body(&rust, "with_outer");
-    // The captured value is copied per call, never moved out of the closure:
-    // either its payload (`v.clone()`) or the whole scrutinee (`outer.clone()`).
     assert!(outer.contains("v.clone()") || outer.contains("outer.clone()"), "a captured value is copied, not moved:\n{outer}");
 }
 

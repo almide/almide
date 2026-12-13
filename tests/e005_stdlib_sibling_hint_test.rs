@@ -1,11 +1,3 @@
-//! E005 names a same-stem stdlib sibling that returns the expected type (#2097).
-//!
-//! `list.find` answers the element and `list.find_index` its position, one
-//! suffix apart. "Fix the argument type" carried no information the message
-//! did not; the sibling is a lookup, so the hint names it and the `try:` line
-//! is the renamed call. (The original pair, `fs.read_bytes` / `read_bytes_raw`,
-//! became one function when `fs.read_bytes` took `Bytes`, R-fs-01.)
-
 use std::process::Command;
 
 fn almide() -> &'static str {
@@ -39,10 +31,6 @@ fn a_same_stem_sibling_with_the_expected_return_is_named() {
 
 #[test]
 fn a_let_in_another_fn_never_names_the_origin_for_a_same_named_param() {
-    // `a` binds `hit` from `list.find`; `c` has a PARAMETER `hit` of the
-    // same type. The origin table is scoped with the binding, so `c`'s E005
-    // must not claim `hit` came from `list.find` or offer a `let` rewrite
-    // into a function that has no such `let`.
     let (ok, text) = check(
         "fn at(i: Int?) -> Int = i ?? -1\n\
          fn a() -> Unit = {\n\
@@ -61,8 +49,6 @@ fn a_let_in_another_fn_never_names_the_origin_for_a_same_named_param() {
 
 #[test]
 fn a_param_shadowing_a_let_in_the_same_fn_drops_the_origin() {
-    // Same fn: the `let hit` is real, but the lambda's parameter `hit` shadows
-    // it at the E005 site. A non-`let` binding clears the origin.
     let (ok, text) = check(
         "fn at(i: Int?) -> Int = i ?? -1\n\
          fn main() -> Unit = {\n\
@@ -79,9 +65,6 @@ fn a_param_shadowing_a_let_in_the_same_fn_drops_the_origin() {
 
 #[test]
 fn without_a_sibling_the_generic_hint_stays() {
-    // `list.len` has no String form: a conversion, not a rename, so no
-    // sibling is claimed and the wording is what it was. (`list.sum` served
-    // here until it became generic over `Numeric` and stopped mismatching.)
     let (ok, text) = check(
         "fn total(xs: List[String]) -> String = string.trim(list.len(xs))\n\
          fn main() -> Unit = println(total([\"a\"]))\n",

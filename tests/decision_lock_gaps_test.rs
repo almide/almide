@@ -1,13 +1,3 @@
-//! #4852: three lock gaps, each with a fresh package the checks never saw.
-//! - `--locked` holds on every command that resolves dependencies (check,
-//!   bench, emit as well as run / build / test): a dependency the lock does
-//!   not name is refused before anything is fetched. Row `deps.locked-mode`.
-//! - A changed source is refused unless THIS dependency's own resolution came
-//!   from the locked source — another package fetching that URL does not lift
-//!   it. Row `deps.changed-source`.
-//! - A fetched package's own `path =` dependency may name only what lies
-//!   inside that package. Row `trust.local-source-exempt`.
-
 #[path = "support/git_host.rs"]
 mod git_host;
 #[path = "support/novel.rs"]
@@ -21,8 +11,6 @@ fn host() -> &'static git_host::GitHost {
     HOST.get_or_init(|| git_host::GitHost::start(&std::env::temp_dir().join(format!("almide-lockgaps-host-{}", std::process::id()))))
 }
 
-/// The host's request count is shared by every test in this binary, so the
-/// tests run one at a time: a count read across a run then sees only it.
 fn serial() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     LOCK.lock().unwrap_or_else(|e| e.into_inner())
@@ -39,7 +27,6 @@ fn git(repo: &Path, args: &[&str]) {
     assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
 }
 
-/// Commit `files` (relative path, text) and tag `tag` in `repo`.
 fn commit(repo: &Path, files: &[(&str, String)], tag: &str) {
     if !repo.join(".git").exists() {
         std::fs::create_dir_all(repo).unwrap();
@@ -68,7 +55,6 @@ fn package(name: &str, deps: &str) -> Vec<(&'static str, String)> {
     ]
 }
 
-/// A served repository at a fresh `https://github.com/almide/<name>` URL.
 fn serve(root: &Path) -> (PathBuf, String) {
     let name = novel::ident("repo").replace('_', "-");
     let dir = root.join(&name);
@@ -128,10 +114,8 @@ fn novel_a_changed_source_is_not_lifted_by_another_package_fetching_the_old_url(
     let (a, c) = (novel::ident("a"), novel::ident("c"));
     let (old, old_url) = serve(td.path());
     let (new, new_url) = serve(td.path());
-    // The old URL serves `a` at v0.1.0 and an unrelated package `c` at v0.2.0.
     commit(&old, &package(&a, ""), "v0.1.0");
     commit(&old, &package(&c, ""), "v0.2.0");
-    // The new source of `a` itself depends on `c` from the OLD URL.
     commit(&new, &package(&a, &format!("{c} = {{ git = \"{old_url}\", tag = \"v0.2.0\" }}\n")), "v0.1.0");
     let proj = app(td.path(), &format!("{a} = {{ git = \"{old_url}\", tag = \"v0.1.0\" }}\n"));
     let o = almide(&proj, &home, &["check", "src/main.almd"]);

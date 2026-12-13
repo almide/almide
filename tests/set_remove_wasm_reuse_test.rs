@@ -1,13 +1,3 @@
-//! `s = set.remove(s, x)` copied the whole set on every step on wasm, where
-//! native takes the dying set by value (`almide_rt_set_remove_owned`, from
-//! `@reuse(s)`). The stdlib inspection's complexity criterion found it on
-//! GCE (2026-10-14): the rebind loop measured O(1) per call natively and
-//! O(n) on wasm. wasm now removes in place when the op holds the block's
-//! only credit.
-//!
-//! Value semantics hold by count, not by syntax: a set another binding still
-//! holds (`let before = s`) keeps its members, and an absent member leaves
-//! the set as it was.
 use std::process::Command;
 
 const SOURCE: &str = r#"effect fn main() -> Unit = {
@@ -62,7 +52,6 @@ fn set_remove_rebind_reuses_the_dying_set_on_wasm() {
             .unwrap_or_else(|| panic!("no {k} in {counts}"))
     };
     assert_eq!(field("live="), 0, "{counts}");
-    // One copy per step is 40000 copies of up to 320 KB: gigabytes.
     let bytes = field("bytes=");
     assert!(bytes < 50_000_000, "wasm set.remove rebind allocated {bytes} bytes — copying per step? {counts}");
 }

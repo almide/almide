@@ -1,25 +1,3 @@
-//! The fs errno vocabulary every leg spells — ONE table (#2206, C-215).
-//!
-//! An `fs.*` failure reads `fs.read_text("/nope/x"): No such file or
-//! directory (os error 2)` on every leg: the native runtime and the embedded
-//! host hand the suffix to `std::io::Error`'s `Display`, and the three
-//! renderers that cannot — the incumbent WAT's static data, the p3 component
-//! shim's message pack, the interp VFS — used to spell it by hand, each from
-//! its own list, kept equal by comment. This module is the list. The WAT and
-//! the p3 pack are rendered FROM it at emit time, the VFS reads it, and
-//! `tests/fs_errno_table.rs` walks every row against the `Display` of the
-//! host the suite runs on, so a spelling can only drift by failing a test.
-//!
-//! The table has two kinds of row (C-273). A DISPLAY row ([`FS_ERRNOS`]) is
-//! an errno whose NUMBER and TEXT are identical on the linux and macos hosts
-//! the legs are compared on, spelled as the host's `Display` verbatim. An
-//! errno that differs between them (`ENOTEMPTY` is 39 on linux and 66 on
-//! macos) cannot be a Display row without breaking C-215 on one host, so it
-//! is a CLASSIFIED row ([`FS_CLASSIFIED_ERRNOS`], owner ruling 2026-10-17):
-//! one errno-free text every leg answers, the native legs included — they
-//! render through [`fs_io_error_text`]. An errno neither kind spells falls
-//! back to its renderer's generic text.
-
 /// One errno the legs spell: its WASI preview1 code, its POSIX number and
 /// the exact `std::io::Error` `Display` text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,7 +41,6 @@ pub fn by_os(os: i32) -> Option<&'static FsErrno> {
 }
 
 include!("fs_errno_classified.rs");
-// The bounded whole-file reader and its two refusal texts (#4201).
 include!("fs_read_bounded.rs");
 
 /// Every WASI preview1 code either kind of row spells, with its text: the

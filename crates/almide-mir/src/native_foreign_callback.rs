@@ -1,5 +1,3 @@
-// Host callback arguments use the ordinary typed closure dispatch. The host
-// borrows this adapter for the call; safe Rust cannot retain that borrow.
 fn callback(value: &str, params: &[Ty], ret: &Ty, effect: bool, kind: NTy) -> Result<String, LowerError> {
     let NTy::Rec(i) = kind else { return Err(wall("native: foreign callback has no typed environment")); };
     let (kinds, result) = crate::render_native_rec::closure_sig(i)
@@ -30,10 +28,6 @@ thread_local! {
     static IN_NOMINAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// `f` with the host spellings of a value held INSIDE a record or variant, or
-/// in a generic argument of one: the program's own types, which the host uses
-/// as they are (ADR-0037 ruling (A)) — a list there is the `AlmideList` block,
-/// where a list the host passes or receives directly is std's `Vec`.
 pub(crate) fn in_nominal<R>(f: impl FnOnce() -> R) -> R {
     let was = IN_NOMINAL.with(|n| n.replace(true));
     let r = f();

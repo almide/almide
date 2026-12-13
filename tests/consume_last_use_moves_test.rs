@@ -1,42 +1,6 @@
-//! #4771 — a sole-owner value whose last use is a `@consume` argument MOVES
-//! into the runtime body on the native render, as v0.69.1 did.
-//!
-//! v0.70.0's certified v1 render handed `x` to `@consume` runtime bodies
-//! by `.clone()` even where `x` was never read again: the rebind
-//! `x = http.set_status(x, ..)` copied the whole response on every step
-//! (2000 steps over 10,000 headers: 8 ms on v0.69.1, 1195 ms after).
-//!
-//! The matrix is generated, not hand-picked: [`consume_intrinsics`] reads
-//! every `@intrinsic` + `@consume` declaration out of the bundled stdlib, and
-//! [`every_consume_intrinsic_has_a_cell`] fails when one has no cell here —
-//! a new `@consume` declaration lands with its cell. Each cell renders the
-//! program `almide build` ships (the v1 render, or the standard codegen where
-//! v1 walls) twice:
-//! - POSITIVE: the consumed value dies at the call — a rebind loop
-//!   `x = f(x, ..)` where `f` returns its own kind, else a per-iteration
-//!   `let r = f(x, ..)` with `x` built fresh and not read again. `main`
-//!   must not copy it (no `.clone()` / `.to_vec()` / `.to_list()` / `clone_from`).
-//! - NEGATIVE CONTROL: the same call with the consumed value read again
-//!   afterwards (shared). `main` MUST still copy it — so a cell whose
-//!   positive passes for a reason other than a move (a scalar lowering that
-//!   never copies anything) is caught as vacuous.
-//!
-//! A rebind cell runs once more with the call inside a user fn
-//! `step(x, n)` (`x = step(x, n)`): the caller hands `x` over to `step`'s
-//! param, which reaches the `@consume` param at its last use.
-//!
-//! And once more as a self tail call, `go(x, n) = if n >= 3 then x else
-//! go(f(x, ..), n + 1)`, the re-inspection's `tail` shape: the loop the
-//! tail call becomes rebinds the RETURNED param on every step, which the
-//! liveness check had kept from moving (`http.set_status` copied the whole
-//! response per step on the native render, 4.0 s against v0.69.1's 0.02 s
-//! for 20,000 steps over 4,000 headers). Its control reads `x` after the
-//! call inside the same argument.
-
 use std::collections::BTreeSet;
 use std::process::Command;
 
-/// Every bundled `@intrinsic` fn with a `@consume` attribute, as `module.fn`.
 fn consume_intrinsics() -> BTreeSet<String> {
     use almide_lang::ast::Decl;
     let mut out = BTreeSet::new();
@@ -54,10 +18,6 @@ fn consume_intrinsics() -> BTreeSet<String> {
     out
 }
 
-/// One cell: the `@consume` declaration it covers, the program's imports,
-/// the consumed value's per-iteration build (`x`), and the call on it.
-/// `rebind`: the call returns `x`'s own kind, so the loop rebinds `x`;
-/// otherwise the call's result binds `r` and `use_r` reads it.
 struct Cell {
     decl: &'static str,
     import: &'static str,
@@ -70,7 +30,6 @@ struct Cell {
 const LIST: &str = "list.range(0, 1000)";
 const RESP: &str = "http.with_headers(200, \"b\", (list.range(0, 100) |> list.map((i) => (\"k${i}\", \"v\"))))";
 const REQ: &str = "http.new_request(\"GET\", \"/a\", \"b\", (list.range(0, 100) |> list.map((i) => (\"k${i}\", \"v\"))))";
-/// A `Result` build spells its type: `ok(..)` alone does not fix `E`.
 const RES: &str = ": Result[List[Int], String] = if n >= 0 then ok(list.range(0, n)) else err(\"no\")";
 const VAL: &str = "value.array(list.range(0, n) |> list.map((i) => value.int(i)))";
 
@@ -84,19 +43,16 @@ const fn last(decl: &'static str, import: &'static str, build: &'static str, cal
 
 fn cells() -> Vec<Cell> {
     vec![
-        // http — the runtime-typed response and request (#4771's own shape).
         rebind("http.set_status", "http", RESP, "http.set_status(x, 200 + n % 2)"),
         rebind("http.__http_response_put_header", "http", RESP, "http.set_header(x, \"k\", \"v${n}\")"),
         rebind("http.__http_response_put_body", "http", RESP, "http.set_body(x, \"b${n}\")"),
         rebind("http.__http_response_put_body_bytes", "http", RESP, "http.with_body(x, bytes.from_string(\"b${n}\"))"),
-        // #4767: a request is built around its body by move, not by a copy.
         last("http.__new_request", "http", "string.repeat(\"b\", 100 + n)", "http.new_request(\"GET\", \"/a\", x, [])", "string.len(http.body(r))"),
         rebind("http.__http_request_set_header", "http", REQ, "http.set_header(x, \"k\", \"v${n}\")"),
         rebind("http.__http_request_set_body", "http", REQ, "http.set_body(x, \"b${n}\")"),
         rebind("http.__http_request_set_body_bytes", "http", REQ, "http.set_body_bytes(x, bytes.from_string(\"b${n}\"))"),
         rebind("http.__with_params", "http", REQ, "http.__with_params(x, [\"k\", \"v${n}\"])"),
         rebind("http.__with_path", "http", REQ, "http.__with_path(x, \"/p${n}\")"),
-        // list — the consumed source list.
         rebind("list.map", "", LIST, "list.map(x, (e) => e + 1)"),
         rebind("list.filter", "", LIST, "list.filter(x, (e) => e != 5)"),
         rebind("list.flat_map", "", LIST, "list.flat_map(x, (e) => [e + 1])"),
@@ -117,13 +73,10 @@ fn cells() -> Vec<Cell> {
         last("list.group_by", "", LIST, "list.group_by(x, (e) => e % 7)", "map.len(r)"),
         last("list.__group_count", "", LIST, "map.map(list.group_by(x, (e) => e % 7), (g) => list.len(g))", "map.len(r)"),
         last("list.intersperse", "", LIST, "list.intersperse(x, n)", "list.len(r)"),
-        // map
         rebind("map.set", "", "map.from_list(list.range(0, 100) |> list.map((i) => (i, i)))", "map.set(x, n, n)"),
         rebind("map.upsert", "", "map.from_list(list.range(0, 100) |> list.map((i) => (i, i)))", "map.upsert(x, n % 7, 0, (v) => v + 1)"),
         last("map.from_list", "", "list.range(0, n) |> list.map((i) => (i, i))", "map.from_list(x)", "map.len(r)"),
-        // random (effect)
         rebind("random.shuffle", "random", LIST, "random.shuffle(x)!"),
-        // result — a heap payload, so a copy is observable.
         rebind("result.map", "", RES, "result.map(x, (v) => v + [1])"),
         rebind("result.map_err", "", RES, "result.map_err(x, (e) => e + \"!\")"),
         rebind("result.flat_map", "", RES, "result.flat_map(x, (v) => ok(v + [1]))"),
@@ -132,25 +85,17 @@ fn cells() -> Vec<Cell> {
         last("result.to_option", "", RES, "result.to_option(x)", "list.len(r ?? [])"),
         last("result.to_err_option", "", RES, "result.to_err_option(x)", "string.len(r ?? \"\")"),
         last("result.partition", "", ": List[Result[Int, String]] = list.range(0, n) |> list.map((i) => if i % 2 == 0 then ok(i) else err(\"e\"))", "result.partition(x)", "list.len(r.0)"),
-        // value
         last("value.__eq", "", VAL, "x == value.array([value.int(n)])", "if r then 1 else 0"),
         last("value.__set_path_steps", "", VAL, "value.set_path(x, value.index(value.root(), 0), value.int(n))", "match r { ok(_) => 1, err(_) => 0 }"),
     ]
 }
 
-/// `x`'s binding tail: a build that spells its type (`: T = ..`) as is.
 fn typed(build: &str) -> String {
     if build.starts_with(':') { build.to_string() } else { format!(" = {build}") }
 }
 
-/// The cells whose call the native render serves by BORROWING the consumed
-/// value (the runtime body reads it in place): neither form copies it, so
-/// their shared control has nothing to find. Exact — a listed cell whose
-/// shared form copies fails, so the list cannot hide a regression.
 const LENDS: &[&str] = &["list.fold", "value.__eq"];
 
-/// The declared type of a rebind cell's `x`, for the `step` fn the
-/// hand-over variant passes it through.
 fn ty_of(build: &str) -> &str {
     match build {
         b if b.starts_with(':') => b[1..].split(" = ").next().unwrap_or("").trim(),
@@ -162,10 +107,6 @@ fn ty_of(build: &str) -> &str {
     }
 }
 
-/// The hand-over variant of a rebind cell: the call sits in a user fn
-/// `step(x, n)` and the loop rebinds `x = step(x, n)`, so `x` reaches the
-/// `@consume` param through a param of `step` that the caller hands over at
-/// its last use. `None` for an effect call (its `!` needs an effect `step`).
 fn program_through(c: &Cell, shared: bool) -> Option<String> {
     if !c.rebind || c.call.contains('!') {
         return None;
@@ -180,13 +121,8 @@ fn program_through(c: &Cell, shared: bool) -> Option<String> {
     ))
 }
 
-/// The cells whose tail-shape control maps the still-shared list through a
-/// borrow (`x.iter().map(..)`), which copies no list: a move is not what
-/// keeps their positive copy-free, so the control is not asked to copy.
 const TAIL_LENDS: &[&str] = &["list.map"];
 
-/// The self-tail-call variant of a rebind cell: `go` rebinds its returned
-/// param `x` through the tail call; `shared` reads `x` after the call.
 fn program_tail(c: &Cell, shared: bool) -> Option<String> {
     if !c.rebind || c.call.contains('!') {
         return None;
@@ -200,13 +136,10 @@ fn program_tail(c: &Cell, shared: bool) -> Option<String> {
     ))
 }
 
-/// The cell's program; `shared`: the consumed value is read again after the
-/// call (the negative control).
 fn program(c: &Cell, shared: bool) -> String {
     let import = if c.import.is_empty() { String::new() } else { format!("import {}\n", c.import) };
     let again = "  println(\"${x}\")\n";
     let body = if c.rebind {
-        // A Result binding spells its type, or it reads as propagation (E041).
         let ty = if c.build.starts_with(':') { c.build.split(" = ").next().unwrap_or("") } else { "" };
         let keep = if shared { format!("    let keep{ty} = x\n") } else { String::new() };
         let after = if shared { "    println(\"${keep}\")\n" } else { "" };
@@ -224,14 +157,10 @@ fn program(c: &Cell, shared: bool) -> String {
     format!("{import}effect fn main() -> Unit = {{\n{body}}}\n")
 }
 
-/// What `almide build` ships for `src`: the v1 render, or the standard
-/// codegen's Rust where v1 walls (`render_v1_native_or_fallback`).
 fn shipped_rust(name: &str, src: &str) -> (String, &'static str) {
     if let Ok(rust) = almide_mir::pipeline::try_render_rust_source(src) {
         return (rust, "v1");
     }
-    // One directory per call: the tests run in parallel and render the same
-    // cell's programs, so a directory keyed by the cell alone is shared.
     static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!("almd_consume_moves_{}_{}_{seq}", name.replace('.', "_"), std::process::id()));
@@ -247,20 +176,16 @@ fn shipped_rust(name: &str, src: &str) -> (String, &'static str) {
     (String::from_utf8_lossy(&out.stdout).into_owned(), "v0")
 }
 
-/// The rendered body of the program's `main`: the v1 render's `fn main`, or
-/// the standard codegen's `__almide_main` (its `fn main` only calls it).
 fn main_body(rust: &str) -> &str {
     let at = rust.find("\npub fn __almide_main(").or_else(|| rust.find("\nfn main()")).expect("the render has a main");
     let rest = &rust[at..];
     &rest[..rest.find("\n}\n").map_or(rest.len(), |e| e + 2)]
 }
 
-/// The rendered body of the user fn `step` (v1 spells it `almd_step`).
 fn step_body(rust: &str) -> &str {
     fn_body(rust, "step")
 }
 
-/// The rendered body of the user fn `name` (v1 spells it `almd_<name>`).
 fn fn_body<'a>(rust: &'a str, name: &str) -> &'a str {
     let at = [format!("\nfn almd_{name}("), format!("\npub fn almd_{name}("), format!("\npub fn {name}("), format!("\nfn {name}(")]
         .iter()
@@ -270,7 +195,6 @@ fn fn_body<'a>(rust: &'a str, name: &str) -> &'a str {
     &rest[..rest.find("\n}\n").map_or(rest.len(), |e| e + 2)]
 }
 
-/// The copy sites in `main`'s body: one line each.
 fn copies(body: &str) -> Vec<&str> {
     body.lines()
         .filter(|l| !l.trim_start().starts_with("//"))

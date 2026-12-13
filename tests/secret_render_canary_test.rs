@@ -1,16 +1,3 @@
-//! #4107 canary gate (C-425): a canary planted in Secrets and in a field a
-//! user `T.repr` hides must never reach a byte of stdout or stderr, on the
-//! native leg, the wasm leg, the interpreter, and an `almide test` report.
-//!
-//! An empty run would pass a "no canary" check, so every run must ALSO show
-//! the renderings that replace it (`Secret(***)` and the user repr's text).
-//! The negative control is in the same test: a twin of the fixture that
-//! reveals the secret once MUST show the canary on every leg — proof the
-//! scanner reads the streams it claims to.
-//!
-//! Needs `wasmtime` on PATH for the wasm leg; without it the test skips the
-//! wasm column and says so (CI sets `ALMIDE_EXPECT_TOOLS` to fail instead).
-
 #![allow(dead_code)]
 
 include!("wasm_runtime_test_parts/interp_leg.rs");
@@ -40,7 +27,6 @@ fn wasmtime_available() -> bool {
     ok
 }
 
-/// `(leg, stdout + stderr)` for `file` on every leg this host can run.
 fn legs(file: &Path) -> Vec<(&'static str, String)> {
     let run = |extra: &[&str]| {
         let o = Command::new(almide()).arg("run").arg(file).args(extra).output().expect("almide runs");
@@ -60,8 +46,6 @@ fn legs(file: &Path) -> Vec<(&'static str, String)> {
     out
 }
 
-/// A test file whose failing asserts compare values holding the canary, and
-/// the `almide test` report of it on each test leg.
 fn test_reports() -> Vec<(&'static str, String)> {
     let dir = scratch("report");
     let file = dir.join("canary_report_test.almd");
@@ -88,8 +72,6 @@ test "secretne" {{
     };
     let mut out = vec![("test native", run(&[]))];
     if wasmtime_available() {
-        // The wasm runner stops at a file's first failing test, so each test
-        // runs alone and the three reports are read together.
         let all = ["userrepr", "secretfield", "secretne"]
             .iter()
             .map(|t| run(&["--target", "wasm", "--run", t]))
@@ -113,8 +95,6 @@ fn no_renderer_prints_a_planted_canary() {
     }
 }
 
-/// The control: the same fixture with ONE explicit `secret.reveal` printed
-/// must show the canary on every leg.
 #[test]
 fn an_explicit_reveal_shows_the_canary_on_every_leg() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -132,11 +112,6 @@ fn an_explicit_reveal_shows_the_canary_on_every_leg() {
     }
 }
 
-/// #4239 / #4240: the shapes the concrete fixture above cannot reach — a
-/// Secret rendered inside a GENERIC body (the type there is `A`; only the
-/// instance knows it is a Secret), and a Secret inside a `Set` at any depth
-/// (`Secret[Bytes]` included, which walled the wasm leg). Every leg prints
-/// the declared form, byte for byte the same.
 const GENERIC_AND_SET: &str = r#"import secret
 
 type Vault = { keys: Set[Secret[String]] }
@@ -178,8 +153,6 @@ set.from_list([Secret(***)])
 set.from_list([1, 2])
 ";
 
-/// The stock-runtime leg: the `to_wasi` build artifact under a stock
-/// wasmtime, not the embedded host `almide run --target wasm` uses.
 fn stock_wasm(file: &Path) -> Option<String> {
     if !wasmtime_available() {
         return None;
@@ -202,15 +175,11 @@ fn generic_bodies_and_sets_render_the_declared_form_on_every_leg() {
     assert!(runs.len() >= 2, "at least native and the interpreter must vote");
     for (leg, text) in &runs {
         assert!(!text.contains(CANARY), "{leg}: the canary reached the output:\n{text}");
-        // The interp leg's capture is trimmed, as every interp comparison reads it.
         let want = if *leg == "interp" { GENERIC_AND_SET_OUT.trim_end() } else { GENERIC_AND_SET_OUT };
         assert_eq!(text, want, "{leg}: not the declared form, byte for byte");
     }
 }
 
-/// The control for the generic route: the same generic `show` handed the
-/// REVEALED value prints the canary on every leg — the scanner reads what
-/// the generic body prints.
 #[test]
 fn a_generic_show_of_the_revealed_value_shows_the_canary() {
     let src = "import secret\nfn show[A](x: A) -> String = \"${x}\"\nfn main() -> Unit = {\n  let s = secret.new(\"CANARY4107x\")\n  println(show(secret.reveal(s)))\n  println(show([secret.reveal(s)]))\n}\n";

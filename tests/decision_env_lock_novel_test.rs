@@ -1,15 +1,6 @@
-//! Novel-item test for the env.* rows of the decision-site ledger
-//! (proofs/decision-sites.toml): the switch lock decides from each switch's
-//! DECLARED scope. Its own test binary: it sets build-changing switches in its
-//! process environment, which no other test may inherit.
 #[path = "support/novel.rs"]
 mod novel;
 
-/// env.*: the switch lock decides from each switch's DECLARED scope. Every
-/// registered switch whose scope changes the build — enumerated from the
-/// registry at run time, so one registered later is in it — is read as unset
-/// when inherited under the lock; and a fresh name nobody registered is
-/// refused outright (a read of it panics). Control: unlocked, each is read.
 #[test]
 fn novel_every_build_changing_switch_is_ignored_under_the_lock() {
     use almide_base::env;
@@ -24,7 +15,6 @@ fn novel_every_build_changing_switch_is_ignored_under_the_lock() {
         // the environment while it is set.
         unsafe { std::env::set_var(sw.name, "1") };
     }
-    // Control: unlocked, every inherited switch is honoured.
     let unread: Vec<&str> = held.iter().filter(|sw| !read(sw)).map(|sw| sw.name).collect();
     assert!(unread.is_empty(), "control: unlocked, these were not read: {unread:?}");
     env::lock(Vec::new());

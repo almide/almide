@@ -1,22 +1,3 @@
-//! A package's `native/*.rs` calling back into module fns whose signatures
-//! name a record or a variant (#4640).
-//!
-//! Native code is written against the struct or enum the standard codegen
-//! declares for a module type: it builds one, reads its fields, matches its
-//! cases, prints it with `{:?}`. `almide test` builds on the native render
-//! alone, which declared no such type, so a package like this one stopped
-//! building its tests where the previous release ran them.
-//!
-//! The matrix is one row per kind: a record taken and returned, borrowed and
-//! owned; a record nested in a record, a list, an option, a result, a tuple
-//! and a map; an all-scalar record with a float and a bool; a variant with
-//! unit, tuple and record-shaped cases; an all-scalar variant; a recursive
-//! variant, by tuple case and by record case; an effect fn returning a
-//! record. `SIGNATURES` and `OUTPUT` are what the previous release emitted
-//! and printed; the native render must present the same signatures and the
-//! same type definitions (both also held against this compiler's own
-//! standard-codegen emission) and print the same lines.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -87,8 +68,6 @@ pub effect fn load(x: Int) -> Point = {
 pub effect fn load_checked(x: Int) -> Result[Point, String] = if x < 0 then err("neg") else ok(mk(x, "lc"))
 "#;
 
-/// Each fn's parameter list and return type as the previous release emitted
-/// them (`almide_rt_cb_<name>` there, `almide_rt_cb_0v0_<name>` linked).
 const SIGNATURES: &[(&str, &str)] = &[
     ("mk", "(x: i64, label: AlmideString) -> almide_rt_cb_Point"),
     ("px", "(p: &almide_rt_cb_Point) -> i64"),
@@ -123,11 +102,8 @@ const SIGNATURES: &[(&str, &str)] = &[
     ("load_checked", "(x: i64) -> Result<almide_rt_cb_Point, AlmideString>"),
 ];
 
-/// The module's types, each declared by the standard codegen under this name.
 const TYPES: &[&str] = &["Point", "Shape", "Line", "Pt", "Sz", "Ev", "Tree", "Expr", "Holder"];
 
-/// Written against `SIGNATURES` and the standard codegen's definitions:
-/// every row is called, and every result is read back into one line.
 const HOST_RS: &str = r#"use crate::*;
 fn s(x: &str) -> AlmideString { AlmideString::from(x) }
 type P = almide_rt_cb_Point;
@@ -176,7 +152,6 @@ pub fn run_all() -> String {
 }
 "#;
 
-/// What the previous release printed for this package's `main`.
 const OUTPUT: &str = r#"load 6
 3a|3|true|10|4|true|true|22|3Some("p2")|3-1|Ok(4)Err("negative -4")|34|921.5true|8.5|almide_rt_cb_Pt { y: 5, x: 1, w: 0.5, on: true }|SmallBig(5)Wide(12.0, true)|8-1|btn@4|moved b|Click { x: 1, name: "c" }|3|32|99|Add { l: Var("v"), r: Neg(Num(1)) }|212|3a|Some(1)|Ok("loaded")|Err("neg")
 hello main
@@ -196,8 +171,6 @@ fn package(tag: &str, module: &str, host_rs: &str, line: &str) -> PathBuf {
     root
 }
 
-/// `almide <args>` in `root`, building in the package's own scratch dir:
-/// (success, stdout, stderr).
 fn almide(root: &Path, args: &[&str]) -> (bool, String, String) {
     let out = Command::new(almide_bin())
         .current_dir(root)
@@ -210,7 +183,6 @@ fn almide(root: &Path, args: &[&str]) -> (bool, String, String) {
     (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
 }
 
-/// The item `text` declares the module type `name` with, derives included.
 fn definition<'a>(text: &'a str, name: &str) -> &'a str {
     let at = ["struct", "enum"].iter()
         .find_map(|kind| text.find(&format!("#[derive(Clone, Debug, PartialEq)]\npub {kind} almide_rt_cb_{name} {{")))
@@ -269,11 +241,6 @@ pub fn run_all() -> String {
 }
 "#;
 
-/// Not a kind the previous release ran: a generic module fn has no item under
-/// its linked name on either route (each instance is emitted under a name of
-/// its own), so native code that calls it back never linked. The release
-/// failed this package with the same compiler error; nothing is adapted, and
-/// nothing regressed.
 #[test]
 fn a_generic_module_fn_has_no_linked_name_to_call_back() {
     if !available() {

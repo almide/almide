@@ -52,7 +52,6 @@ pub fn dump_ir(e: &IrExpr) -> String {
             _ => go_value(e, ind, out),
         }
     }
-    /// The control forms (Block / Match / If) of the dump.
     fn go_control(e: &IrExpr, ind: usize, out: &mut String) {
         use almide_ir::{IrExprKind as K, IrStmtKind as S};
         let pad = "  ".repeat(ind);
@@ -96,7 +95,6 @@ pub fn dump_ir(e: &IrExpr) -> String {
             _ => unreachable!("caller matched the control forms"),
         }
     }
-    /// The value forms of the dump.
     fn go_value(e: &IrExpr, ind: usize, out: &mut String) {
         use almide_ir::IrExprKind as K;
         let pad = "  ".repeat(ind);
@@ -165,9 +163,6 @@ pub fn dump_desugared_ir(
         return;
     }
     let desugared = desugar_all(body, fn_name == "main", layouts, record_layouts, &[]);
-    // `RAW` is the `{:#?}` of the desugared tree; the default is the readable
-    // `dump_ir` form. Both describe the SAME value, so it is computed once —
-    // the previous form called `desugar_all` in each branch.
     if crate::trace::enabled("ALMIDE_DBG_DESUGAR_RAW") {
         crate::trace::trace("ALMIDE_DBG_DESUGAR_FN", || format!("=== RAW {fn_name} ===\n{desugared:#?}"));
     } else {
@@ -200,27 +195,17 @@ pub fn desugar_method_calls(
     }
     impl IrMutVisitor for V<'_> {
         fn visit_expr_mut(&mut self, e: &mut IrExpr) {
-            // Post-order: resolve the receiver / args (which may themselves be method calls)
-            // BEFORE rewriting this node, so a chained `a.f().g()` resolves inside-out.
             walk_expr_mut(self, e);
             let (target, args) = match &mut e.kind {
                 IrExprKind::Call { target, args, .. } => (target, args),
                 IrExprKind::TailCall { target, args } => (target, args),
                 _ => return,
             };
-            // A NAMED-record receiver whose "method" is a declared FN FIELD — the
-            // field-call rewrite (the same Computed(Member) the structural receiver
-            // gets), never a fabricated `Handler.run` free fn.
             if let Some(field_ty) = self.named_fn_field_ty(target) {
                 rewrite_to_field_call(target, field_ty);
                 self.changed = true;
                 return;
             }
-            // A STRUCTURAL-record receiver (`h.run("hello")` where `run: (String) ->
-            // String` is a FN FIELD): the "method" is the field's closure — rewrite to
-            // a Computed call through the Member read (`(h.run)("hello")`), which the
-            // funcref/closure-call machinery executes. (A Named receiver keeps the
-            // Type.method resolution above; count-invariant either way — one call.)
             if structural_record_receiver(target) {
                 let Some(field_ty) = structural_fn_field_ty(target) else { return };
                 rewrite_to_field_call(target, field_ty);
@@ -243,11 +228,6 @@ pub fn desugar_method_calls(
     }
 
     impl V<'_> {
-        /// A NAMED-record receiver whose bare "method" names a declared FN
-        /// FIELD (`h.run("hello")` over `type Handler = { run: (String) ->
-        /// String, … }`): the Type.method Named resolution would fabricate an
-        /// UNDEFINED `Handler.run` fn — resolve the FIELD ty from the record
-        /// registry instead.
         fn named_fn_field_ty(&self, target: &CallTarget) -> Option<Ty> {
             let CallTarget::Method { object, method } = target else { return None };
             if method.as_str().contains('.') {
@@ -266,8 +246,6 @@ pub fn desugar_method_calls(
         }
     }
 
-    /// Rewrite a Method target to the field-call form: a Computed call through
-    /// the `Member` read (`(h.run)("hello")`).
     fn rewrite_to_field_call(target: &mut CallTarget, field_ty: Ty) {
         if let CallTarget::Method { object, method } = &*target {
             let callee = IrExpr {
@@ -286,7 +264,6 @@ pub fn desugar_method_calls(
                 if matches!(&object.ty, Ty::Record { .. } | Ty::OpenRecord { .. }))
     }
 
-    /// The structural receiver's FN-FIELD type, if the method names one.
     fn structural_fn_field_ty(target: &CallTarget) -> Option<Ty> {
         let CallTarget::Method { object, method } = target else { return None };
         match &object.ty {
@@ -298,14 +275,6 @@ pub fn desugar_method_calls(
         }
     }
 
-    /// The free-fn name a surviving Method resolves to: a pre-dotted method
-    /// (`Pigment.decode`) as spelled; a `Ty::Named(T)` receiver → the
-    /// derived/user fn `T.method`; a non-Named, non-record receiver
-    /// (`3.double()`, `"hello".exclaim()`) is plain free-fn UFCS — `x.f(a)` =
-    /// `f(x, a)` (the checker already resolved stdlib UFCS to Module calls).
-    /// (#3000: the cross-module derived-method owner map this consulted was
-    /// filled only by a deleted incumbent pass, so it answered "unchanged" on
-    /// every path; the fold keeps that answer.)
     fn resolved_free_fn_name(target: &CallTarget) -> Option<String> {
         let CallTarget::Method { object, method } = target else { return None };
         if method.as_str().contains('.') {
@@ -335,8 +304,6 @@ pub fn desugar_method_calls(
 /// `list.sort_by_keys` self-host. Gated to a Var/literal source (no double evaluation),
 /// an INLINE single-param lambda, and Int elements/keys (the self-host's domain).
 pub fn desugar_sort_by_cached_keys(body: &IrExpr) -> Option<IrExpr> {
-    // Native's checked callback adapter invokes the declared cached-key
-    // runtime directly; retain that call instead of a wasm address loop.
     if crate::lower::owned_tco_slots() { return None; }
     use almide_ir::visit_mut::{walk_expr_mut, IrMutVisitor};
     use almide_lang::intern::sym;
@@ -355,13 +322,6 @@ pub fn desugar_sort_by_cached_keys(body: &IrExpr) -> Option<IrExpr> {
                     && matches!(&args[0].ty, Ty::Applied(TypeConstructorId::List, a)
                         if a.len() == 1 && matches!(a[0], Ty::Int))
                     && matches!(&args[1].kind, IrExprKind::Lambda { params, .. } if params.len() == 1)
-                    // The KEY type must be Int too — the synthesized keys list is typed
-                    // `xs.ty` (List[Int]) and sort_by_keys compares raw i64 slots, so a
-                    // String key linked the scalar list.map (indirect-call type mismatch
-                    // trap, fuzz seed-20260718 index 866) and a Float key would sort by
-                    // i64 BIT patterns (wrong order for negatives). Non-Int keys fall
-                    // through to the mod_p4 sort_by route: Float → sort_by_float,
-                    // String → sort_by_str_key (`_rc` when the elements are heap).
                     && matches!(&args[1].ty, Ty::Fn { ret, .. } if **ret == Ty::Int));
             if !hit {
                 return;
@@ -408,15 +368,6 @@ pub fn desugar_all(
     record_layouts: &crate::lower::RecordLayouts,
     params: &[almide_ir::IrParam],
 ) -> IrExpr {
-    // Fixpoint-loop-to-or_else-chain split (codopsy8 complexity sweep): the original loop
-    // body was ALREADY a first-match-wins sequence of independent `if let Some(r) = pass(&cur)
-    // { cur = r; continue; }` checks (no shared state between checks beyond `cur` itself,
-    // re-read fresh by whichever check runs) — behaviorally IDENTICAL to an `.or_else()`
-    // chain that returns the first Some, called repeatedly until it returns None. Split
-    // into 2 named phase-groups (call/access rewrites, then match/branch rewrites) for the
-    // SAME `.or_else()` reason the `_call_name` routers throughout this crate use — a pure
-    // structural transform, EXACT same pass order preserved (each restart still re-tries
-    // from pass 1, matching the original `continue`'s "restart the loop" semantics).
     let mut cur = body.clone();
     while let Some(r) = desugar_all_try_one_pass(&cur, unit_main, layouts, record_layouts, params)
     {
@@ -425,9 +376,6 @@ pub fn desugar_all(
     cur
 }
 
-/// Extracted from `desugar_all` (codopsy8 complexity sweep): one FULL pass over every
-/// desugar rule, first-match-wins, in the SAME order the original loop body tried them.
-/// Verbatim (pure text-move from `if let .. { continue }` chains to `.or_else()`).
 fn desugar_all_try_one_pass(
     cur: &IrExpr,
     unit_main: bool,
@@ -439,10 +387,6 @@ fn desugar_all_try_one_pass(
         .or_else(|| desugar_all_try_match_branch_passes(cur, unit_main, layouts))
 }
 
-/// Extracted from `desugar_all` (codopsy8 complexity sweep, group 1 of 2 — passes 1-12 of
-/// the original loop, in the SAME order): call/access-shape rewrites (method calls,
-/// assert, map/bytes indexing, matrix binops, slices, optional-chain, guard, beta-reduce,
-/// tuple-unwrap-or, effect-unwrap). Verbatim.
 fn desugar_all_try_call_access_passes(
     cur: &IrExpr,
     unit_main: bool,
@@ -451,40 +395,19 @@ fn desugar_all_try_call_access_passes(
     params: &[almide_ir::IrParam],
 ) -> Option<IrExpr> {
     desugar_method_calls(cur, record_layouts)
-        // assert/assert_eq/assert_ne → the controlled-halt `if`/die shape — the SAME
-        // rewrite `lower_function_all_impl` applies before lowering. Without it here the
-        // COUNTED tree kept the bare `assert_eq(a, b)` Call while the lowering emitted the
-        // desugared eq's synthetic calls → a false `mir > ir` caps breach on every test fn
-        // whose assert condition now lowers (desugar-before-both must mean BOTH).
         .or_else(|| desugar_assert_calls(cur))
-        // `m[k]` → `map.get(m, k)` — same desugar-before-both contract as the assert
-        // rewrite above (the counted Call node matches the lowering's one CallFn).
         .or_else(|| desugar_map_access_calls(cur))
-        // `buf[i]` over Bytes → `bytes.index(buf, i)` — same contract.
         .or_else(|| desugar_bytes_index_calls(cur))
-        // Matrix BinOps → matrix.__mul/__add/__sub — same contract.
         .or_else(|| desugar_matrix_binops(cur))
-        // `buf[i] = v` over Bytes → the checked `bytes.index` then `bytes.__set_u8`
-        // (#2893) — same contract (both counted Module calls match the lowering's).
         .or_else(|| desugar_bytes_index_assign(cur, params))
-        // `xs[a..b]` slice RuntimeCall → `list.slice(xs, a, b)` — same contract
-        // (an elided RuntimeCall becomes ONE counted pure Module call, both sides).
         .or_else(|| desugar_list_slice_calls(cur))
-        // `p?.f` → the some/none match — same contract (adds no calls).
         .or_else(|| desugar_optional_chain(cur))
         .or_else(|| desugar_guard(cur))
         .or_else(|| desugar_beta_reduce(cur))
         .or_else(|| desugar_tuple_unwrap_or(cur))
-        // `ret_is_result=false`: this debug-dump-only path has no per-fn ABI fact available;
-        // the bare-tail-Option-`!` rewrite it skips is call-count-invariant, so the dump stays
-        // representative for the count-diff use this function serves.
         .or_else(|| desugar_effect_unwrap(cur, unit_main, false, layouts))
 }
 
-/// Extracted from `desugar_all` (codopsy8 complexity sweep, group 2 of 2 — passes 13-25 of
-/// the original loop, in the SAME order): match/branch-shape rewrites (unit-main err arms,
-/// sort_by cached keys, to_option, off-type-testing asserts, heap branches, and the tuple/
-/// variant/list pattern-match family). Verbatim.
 fn desugar_all_try_match_branch_passes(
     cur: &IrExpr,
     unit_main: bool,
@@ -495,15 +418,6 @@ fn desugar_all_try_match_branch_passes(
         .or_else(|| desugar_to_option_calls(cur))
         .or_else(|| desugar_result_combinator_to_match(cur))
         .or_else(|| desugar_offtype_testing_asserts(cur))
-        // The heap-if call-arg hoist and the mutable-global projection-arg
-        // hoist run in the LOWERING's pre-slots (mod_c.rs) — they must run on
-        // the COUNTED tree too, and BEFORE `desugar_heap_branches`: the hoist
-        // creates the statement-position `let t = if <heap>` bind whose
-        // continuation the branch desugar then DUPLICATES into both arms.
-        // Without them here the lowering counted the duplicated calls while
-        // this tree kept the originals → a false `mir > ir` caps breach
-        // (block_line_collect, the #881 hoist; desugar-before-both must mean
-        // BOTH — the assert-rewrite precedent above).
         .or_else(|| crate::lower::desugar_heap_if_call_args(cur))
         .or_else(|| crate::lower::desugar_mutable_global_projection_args(cur))
         .or_else(|| desugar_heap_branches(cur, layouts))
@@ -515,18 +429,10 @@ fn desugar_all_try_match_branch_passes(
         .or_else(|| desugar_fan_block(cur))
         .or_else(|| desugar_record_destructure_match(cur))
         .or_else(|| desugar_list_pattern_match(cur))
-        // #2473: the arms a regrouped or-pattern / nested-literal match leaves behind
-        // an already-exhaustive prefix.
         .or_else(|| desugar_variant_guard_match(cur, layouts))
         .or_else(|| desugar_prune_unreachable_arms(cur))
 }
 
-/// Rewrite the FIRST `guard` in a loop-body statement list into an `if` statement:
-/// `[pre…, Guard{cond,else}, rest…]` → `[pre…, Expr(if cond then { rest… } else E')]`
-/// (`continue` → `()`, `break`/value verbatim). The `if`'s then-block is recursively
-/// desugared so a chained guard in `rest` is handled. No guard → the list is returned
-/// unchanged (recursion into each statement's sub-exprs already happened via the caller's
-/// `map_children`, so only the list-level restructuring remains here).
 fn rewrite_guard_stmt_list(
     body: Vec<almide_ir::IrStmt>,
     changed: &mut bool,
@@ -538,14 +444,6 @@ fn rewrite_guard_stmt_list(
     else {
         return body;
     };
-    // ONLY `continue` (→ `()`) and `break` (verbatim) are sound inside a loop body.
-    // A VALUE else (`guard v != t else ok(mid)` — a function-level EARLY RETURN from
-    // inside the loop) has no loop-exit channel here: rewriting it to
-    // `if cond then { rest } else ok(mid)` in the Unit loop body silently DROPPED the
-    // return and looped forever (binary_search hung at v == target). Leave the Guard
-    // un-rewritten — the loop lowering declines a Guard body and walls honestly.
-    // #3115: a BLOCK else that ends in the jump (`else { log(); continue }`) is the
-    // same loop exit with statements in front of it.
     if let IrStmtKind::Guard { else_, .. } = &body[i].kind {
         if loop_exit_else(else_.clone()).is_none() {
             return body;
@@ -559,11 +457,6 @@ fn rewrite_guard_stmt_list(
         IrStmtKind::Guard { cond, else_ } => (cond, else_, guard.span),
         _ => unreachable!("position() found a Guard"),
     };
-    // The then-body is `{ rest… }` (Unit). `rest` is still the LOOP-BODY tail, so a
-    // further guard in it takes this same loop-level rewrite (its `continue` → `()` is
-    // sound here). Its sub-expressions were already desugared by the caller's
-    // `map_children`. (Routing it through `desugar_guard_rec`'s nested-block rule would
-    // keep the `continue` verbatim — correct, but it would wall a chain this path runs.)
     let then_block = IrExpr {
         kind: IrExprKind::Block { stmts: rewrite_guard_stmt_list(rest, changed), expr: None },
         ty: Ty::Unit,
@@ -585,10 +478,6 @@ fn rewrite_guard_stmt_list(
     pre
 }
 
-/// The loop-body guard's else as the `if`'s else branch, or `None` when it does
-/// not leave the loop: `continue` is `()` (the rest is skipped by the `if`), a
-/// `break` stays verbatim, and a block ending in either keeps its statements in
-/// front (#3115).
 fn loop_exit_else(e: almide_ir::IrExpr) -> Option<almide_ir::IrExpr> {
     use almide_ir::{IrExpr, IrExprKind, IrStmtKind};
     let unit = |span, def_id| IrExpr { kind: IrExprKind::Unit, ty: Ty::Unit, span, def_id };
@@ -618,14 +507,7 @@ fn loop_exit_else(e: almide_ir::IrExpr) -> Option<almide_ir::IrExpr> {
 
 fn desugar_guard_rec(e: IrExpr, at: GuardPos, changed: &mut bool) -> IrExpr {
     use almide_ir::{IrExprKind, IrStmtKind};
-    // Bottom-up: rewrite every child expression first (arm bodies, bind values — all
-    // reachable through `map_children`), so a guard nested inside a sub-expression is
-    // handled before this node's own restructuring.
     let e = map_guard_positions(e, at, &mut |c, at| desugar_guard_rec(c, at, changed));
-    // A LOOP BODY is a `Vec<IrStmt>` (NOT a `Block` expr — `map_children` maps each
-    // statement's sub-exprs but never restructures the list), so a `guard … else continue`
-    // inside `for`/`while` needs its OWN statement-list rewrite: `[pre…, Guard, rest…]` →
-    // `[pre…, Expr(if cond then { rest… } else E')]`. Same continue→() / break-verbatim rule.
     if let IrExprKind::ForIn { var, var_tuple, iterable, body } = e.kind {
         let new_body = tail_loop_continues(rewrite_guard_stmt_list(body, changed), changed);
         return IrExpr {
@@ -653,9 +535,6 @@ fn desugar_guard_rec(e: IrExpr, at: GuardPos, changed: &mut bool) -> IrExpr {
     else {
         return e;
     };
-    // In a STATEMENT only an else that ends its own path is rewritten: a value
-    // else there stays a `Guard`, which the statement lowering walls by name
-    // (`map_guard_positions`).
     if matches!(&stmts[i].kind, IrStmtKind::Guard { else_, .. } if !at.restructures(else_)) {
         return e;
     }
@@ -664,14 +543,12 @@ fn desugar_guard_rec(e: IrExpr, at: GuardPos, changed: &mut bool) -> IrExpr {
     let span = e.span.clone();
     let def_id = e.def_id;
     let mut pre = stmts.clone();
-    let rest = pre.split_off(i + 1); // rest = stmts[i+1..]
-    let guard = pre.pop().expect("guard at index i"); // remove the guard; pre = stmts[0..i]
+    let rest = pre.split_off(i + 1);
+    let guard = pre.pop().expect("guard at index i");
     let (cond, else_) = match guard.kind {
         IrStmtKind::Guard { cond, else_ } => (cond, else_),
         _ => unreachable!("position() found a Guard"),
     };
-    // The THEN branch (`cond` true) is the continuation `{ rest…; tail }`, same result
-    // type as this block. Recurse so a FURTHER guard inside `rest` is rewritten too.
     let then_block = desugar_guard_rec(
         IrExpr {
             kind: IrExprKind::Block { stmts: rest, expr: expr.clone() },
@@ -682,13 +559,6 @@ fn desugar_guard_rec(e: IrExpr, at: GuardPos, changed: &mut bool) -> IrExpr {
         at,
         changed,
     );
-    // The ELSE branch (`cond` false) is `E` VERBATIM, `continue` included (#4386). This
-    // block is NOT a loop body (that statement list is `rewrite_guard_stmt_list`'s), so
-    // `rest` is only the tail of a NESTED block — an `if`/`match` arm, a block statement.
-    // `continue` → `()` would fall through to the loop-body statements AFTER the
-    // enclosing construct, losing the skip. Kept as `continue`; the enclosing loop's
-    // `tail_loop_continues` (desugar_continue.rs) then sinks the statements after the
-    // construct into its arms, where the `continue` ends its path.
     let else_branch = else_;
     let if_expr = IrExpr {
         kind: IrExprKind::If {
@@ -719,10 +589,6 @@ pub fn desugar_flatten_let_block(body: &IrExpr) -> Option<IrExpr> {
     let IrExprKind::Block { stmts, expr: tail } = &body.kind else {
         return None;
     };
-    // `let x = { inner…; t }` AND `let (a, b) = { inner…; t }` (the fan sequential
-    // rewrite's destructure-of-block) both splice the inner statements before a
-    // rebuilt bind of the inner tail — a block value binds nothing extra, so the
-    // lifetime extension is the same conservative one the Bind arm always took.
     enum Target {
         Bind { var: VarId, ty: Ty, mutability: almide_ir::Mutability },
         Destructure { pattern: almide_ir::IrPattern },

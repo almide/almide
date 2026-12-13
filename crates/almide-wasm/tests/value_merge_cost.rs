@@ -1,17 +1,3 @@
-//! #3642 — `value.merge(a, b)` on the wasm leg costs O(|A|·|B|), as native's
-//! `pa.iter().position(..)` per pair of B does, not O(|A|²). `$value_merge`
-//! (value_helpers.rs) asked, for EVERY pair of A, whether it is the first
-//! pair of its key in A (a scan of A's prefix) before asking whether B has
-//! the key at all; a 2-key merge into an 80k-key object took 8.8 s on wasm
-//! against 0.35 s native.
-//!
-//! The gate is an exact COUNT, no clock: wasmtime fuel (one unit per
-//! operator) of the merge alone — the probe built with the merge minus the
-//! probe built without it, both deterministic — at |A| = n and 4n with |B|
-//! fixed at 2. Linear in |A| predicts a ratio of ~4, the quadratic prefix
-//! scan ~16; the line is 6. The probe's answers pin the fold's observables
-//! (B's value wins at A's position, B's new key appends once) on both sizes.
-
 fn probe(n: u32, merge: bool) -> String {
     let r = if merge { "value.merge(a, b)" } else { "a" };
     format!(
@@ -27,7 +13,6 @@ fn probe(n: u32, merge: bool) -> String {
     )
 }
 
-/// (fuel consumed, result) of `probe()` in the library build of `src`.
 fn fuel_of(src: &str) -> (u64, i64) {
     let ir = almide_spine::s5::lower_to_ir("value_merge_cost.almd", src).expect("front");
     let (bytes, _) = almide_wasm::emit_library_with_ops(&ir).expect("emit");
@@ -47,7 +32,6 @@ fn fuel_of(src: &str) -> (u64, i64) {
     (before - store.get_fuel().expect("fuel"), out)
 }
 
-/// The fuel of the merge alone at |A| = n, and the merged probe's answer.
 fn merge_fuel(n: u32) -> (u64, i64) {
     let (with, out) = fuel_of(&probe(n, true));
     let (without, base) = fuel_of(&probe(n, false));
@@ -60,10 +44,8 @@ fn value_merge_is_linear_in_the_left_object() {
     const N: u32 = 2_000;
     let (small, out_s) = merge_fuel(N);
     let (large, out_l) = merge_fuel(4 * N);
-    // B's "k1" overrides A's in place (-1), "new" appends: |A| + 1 keys.
     assert_eq!(out_s, i64::from(N + 1) * 1000 - 1, "merge into {N} keys answered wrong");
     assert_eq!(out_l, i64::from(4 * N + 1) * 1000 - 1, "merge into {} keys answered wrong", 4 * N);
-    // Anti-vacuous: the merge must be measurable at the small size.
     assert!(small > 10 * u64::from(N), "the merge at n={N} cost {small} fuel — too little to gate on");
     let ratio = large as f64 / small as f64;
     println!("RATCHET value.merge fuel n={N}: {small}, n={}: {large}, ratio {ratio:.2}", 4 * N);

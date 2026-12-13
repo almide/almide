@@ -1,5 +1,3 @@
-// ── part of calls_arg_b.rs, include!-spliced (split for the 800-line budget) ──
-
 impl LowerCtx {
     pub(crate) fn try_lower_heap_var_list_literal(&mut self, a: &IrExpr) -> Option<ValueId> {
         use almide_lang::types::constructor::TypeConstructorId;
@@ -21,26 +19,10 @@ impl LowerCtx {
                             || self.aggregate_field_tys(&inner[0])
                                 .and_then(|(_, tys)| crate::lower::layout::scalar_slots(&tys))
                                 .is_some()))
-            // An all-scalar aggregate element itself (`[c_add(e, t)]` — a (Float, Float)
-            // Complex): its block holds only inline scalars, rc_dec IS its full free.
             || self
                 .aggregate_field_tys(elem_ty)
                 .and_then(|(_, tys)| crate::lower::layout::scalar_slots(&tys))
                 .is_some();
-        // Beyond the flat classes: a ROUTABLE-MAP element (#1527's List-argument
-        // top family — `list.get([m0, m1], i) ?? d` over Map values). The view
-        // itself never reads element bytes (slots are borrowed handles) and the
-        // hshare accessor family the router sends these callees to is likewise
-        // handle-level; what must be EXACT is the scope-end drop story of any
-        // element temp and of the shared-out result — and for every map class
-        // below that is precisely the type-keyed route `materialized_call_arg`'s
-        // seeding ladder already installs (named-value sweep / hval / ivh / msv /
-        // mlo / the skv key sweep / the interleaved Map[heap,heap] DropListStr).
-        // The FAMILY is the parameter (the same router classes the map ops use),
-        // never a hardcoded key type.
-        // ONE-LEVEL-EXACT under a per-slot dec: a scalar side is untouched, a
-        // String/Bytes/flat-block/Flat-ctor side decs clean. Shared by the
-        // map-layout arm below and the Result-element arm.
         let one_exact = |t: &Ty| !is_heap_ty(t)
             || matches!(t, Ty::String | Ty::Bytes)
             || crate::lower::is_flat_scalar_block_ty(t)
@@ -54,15 +36,6 @@ impl LowerCtx {
             || matches!(elem_ty,
                 Ty::Applied(TypeConstructorId::Map, a)
                     if a.len() == 2 && one_exact(&a[0]) && one_exact(&a[1]))
-            // A `Result[<one-level-exact payload>, String]` element
-            // (`list.get([acc0, n1], 5) ?? x2` over Result[Option[Float],
-            // String] — the #1527 List-argument Result bucket's flat half):
-            // the element and the shared-out result both ride the DynListStr
-            // family's per-slot sweep (`is_heap_elem_list_ty` -> flat_elems),
-            // which is exact precisely when the Ok payload is one-level-exact
-            // (the Err String always is). A NESTED payload (Result[Result[..]],
-            // Result[Map[..]], Option[String]) stays declined — its slot-0 dec
-            // would leak the payload's interior.
             || matches!(elem_ty,
                 Ty::Applied(TypeConstructorId::Result, a)
                     if a.len() == 2 && matches!(a[1], Ty::String) && one_exact(&a[0]))
@@ -71,9 +44,6 @@ impl LowerCtx {
             return None;
         }
         let ops_mark = self.ops.len();
-        // Each element is a tracked heap Var (borrowed — Dup'd into the slot below) or a
-        // heap-returning NAMED call (`[c_add(e, t)]` — fft's concat element): the call's
-        // fresh OWNED result is moved into the slot directly (no Dup).
         let lhh_mark = self.live_heap_handles.len();
         let mut handles: Vec<ValueId> = Vec::with_capacity(elements.len());
         for e in elements {
@@ -107,7 +77,6 @@ impl LowerCtx {
                 args: vec![addr, oh],
             });
         }
-        // The view block itself: tracked with NO element set → plain block-only Drop.
         self.live_heap_handles.push(list);
         Some(list)
     }

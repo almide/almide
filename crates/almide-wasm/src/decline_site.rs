@@ -1,16 +1,3 @@
-//! WHERE the structural leg declined (#2807).
-//!
-//! An emit wall is a reason string (`ty-mismatch:Option(ETy(0))-vs-Scalar(Str)`)
-//! that doubles as a census key, so it carries no location. In a 77-file
-//! package that string alone cannot be acted on. This side channel records the
-//! function whose body did not lower and the source line of the innermost
-//! expression that refused, without changing the reason the ledgers key on.
-//!
-//! The innermost span is kept by clearing on every successful `lower` and
-//! setting only when unset on the way out of a failing one: a decline that a
-//! caller recovered from is erased by the next expression that lowers, so the
-//! span that survives belongs to the error that actually propagated.
-
 use almide_base::span::Span;
 use almide_ir::IrFunction;
 use std::cell::{Cell, RefCell};
@@ -56,7 +43,6 @@ impl std::fmt::Display for DeclineSite {
     }
 }
 
-/// Record the outcome of lowering one expression.
 pub(crate) fn note<T, E>(r: &Result<T, E>, span: Option<Span>) {
     PENDING.with(|p| match r {
         Ok(_) => p.set(None),
@@ -68,21 +54,15 @@ pub(crate) fn note<T, E>(r: &Result<T, E>, span: Option<Span>) {
     });
 }
 
-/// A function body starts: no span from an earlier body may leak into it.
 pub(crate) fn reset_pending() {
     PENDING.with(|p| p.set(None));
     PENDING_TOP_LET.with(|p| *p.borrow_mut() = None);
 }
 
-/// The decline that is propagating came out of the initializer of top-let
-/// `name`, declared in `module` (`None` = the entry file), lowered as part
-/// of `main`'s prelude.
 pub(crate) fn note_top_let(name: String, module: Option<String>) {
     PENDING_TOP_LET.with(|p| *p.borrow_mut() = Some((name, module)));
 }
 
-/// The site of a `main` that did not lower: the top-let whose initializer
-/// refused when one did, else `main`'s own body in the entry file.
 pub(crate) fn take_main_site() -> DeclineSite {
     let line = take_pending().map(|s| s.line);
     match PENDING_TOP_LET.with(|p| p.borrow_mut().take()) {
@@ -107,12 +87,10 @@ pub(crate) fn fn_site(
     DeclineSite { function, module, line, top_let: false }
 }
 
-/// The span of the innermost expression whose decline propagated out.
 pub(crate) fn take_pending() -> Option<Span> {
     PENDING.with(|p| p.take())
 }
 
-/// The emit pass chose which reachable body walls the program: remember it.
 pub(crate) fn set(site: Option<DeclineSite>) {
     SITE.with(|s| *s.borrow_mut() = site);
 }

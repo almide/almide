@@ -1,11 +1,3 @@
-//! C-460: a stdlib call that reaches a filesystem entry carries an `FS` leaf
-//! in `[permissions].allow` (ADR-0026 D2). `unix.connect` looks up its socket
-//! file (`FS.read`), `unix.listen` creates one and `unix.shm_create` creates
-//! its backing file (`FS.write`); they used to carry only `Net`, so a manifest
-//! granting `Net` but no `FS` leaf let them touch files. `fs.temp_dir` touches
-//! no entry and is `Env.read`. Each refusal is checked on every route, native
-//! and wasm, with the granted form as the control.
-
 use std::path::Path;
 use std::process::{Command, Output};
 
@@ -16,8 +8,6 @@ fn project(dir: &Path, permissions: &str, program: &str) {
 
 const WRITES_A_FILE: &str = "allow = [\"FS.write\", \"IO.stdout\"]\nfs = { write = [\"*\"] }\n";
 
-/// `ALMIDE_CONTROL_BIN` points the assertions at another build (the negative
-/// control: a compiler whose unix calls carry only `Net` passes them not).
 fn almide(dir: &Path, args: &[&str]) -> Output {
     let bin = std::env::var("ALMIDE_CONTROL_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_almide").to_string());
     Command::new(bin).args(args).current_dir(dir).output().expect("almide runs")
@@ -53,7 +43,6 @@ fn a_call_that_reaches_a_file_needs_its_fs_leaf_on_every_route() {
         }
         assert!(!td.path().join("s.sock").exists(), "a socket file was made under a refused manifest");
     }
-    // fs.temp_dir reads the environment: `Env.read`, not `FS.read`.
     let td = tempfile::TempDir::new().unwrap();
     project(td.path(), "allow = [\"FS\", \"IO\"]\nfs = [\"*\"]\n", TEMP_DIR);
     for args in ROUTES {
@@ -63,8 +52,6 @@ fn a_call_that_reaches_a_file_needs_its_fs_leaf_on_every_route() {
     }
 }
 
-/// The control: with the leaf granted the same programs pass the check, and
-/// the ones that touch nothing outside the project run on both legs.
 #[test]
 fn the_granted_leaf_admits_the_same_calls_on_both_legs() {
     let listens = "allow = [\"Net.listen\", \"FS.write\", \"IO.stdout\"]\nfs = { write = [\"*\"] }\n";

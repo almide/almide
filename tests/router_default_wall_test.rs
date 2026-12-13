@@ -1,20 +1,5 @@
-//! #2184: the incumbent leg's name routers no longer fall through to the plain
-//! scalar impl for a heap-typed closure return.
-//!
-//! The mechanism the routers used to leave open is the #2154 one: a self-host
-//! impl declared `f: (Int) -> Int` reached by a closure returning an i32
-//! handle is a `call_indirect` type mismatch at run time, invisible to the
-//! wasm validator, so the artifact shipped labelled verified. The router gate
-//! (`crates/almide-mir/tests/router_signature_gate.rs`) found two routers
-//! with that hole — `map.map` over a scalar-key map with a heap-valued
-//! closure, `result.map_err` with a scalar error — and every router's output
-//! now passes the caller-side signature check. These checks drive the shipped
-//! binary: the wasm leg answers each shape like native. (The incumbent's own
-//! refusal is moot since #2752: no route reaches that leg.)
-
 use std::process::Command;
 
-/// The #2154 word-count idiom: a tuple sort key over map entries.
 const ISSUE_2154_REPRO: &str = r#"
 effect fn main() -> Unit = {
   let counts = map.from_list([("pear", 2), ("fig", 3), ("apple", 2), ("date", 1)])
@@ -24,8 +9,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// `map.map` over an Int-keyed map with a closure that returns a String — the
-/// plain map_core twin declares `f: (Int) -> Int`.
 const MAP_MAP_HEAP_VALUE: &str = r#"
 effect fn main() -> Unit = {
   let m = map.from_list([(1, 10), (2, 20)])
@@ -34,8 +17,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// `result.map_err` with a closure that returns an Int error — every
-/// registered twin declares `f: (String) -> String`.
 const MAP_ERR_SCALAR_ERROR: &str = r#"
 fn to_code(_e: String) -> Int = 404
 
@@ -60,8 +41,6 @@ fn write_program(dir: &std::path::Path, program: &str) -> std::path::PathBuf {
     source
 }
 
-/// `almide build --target <target>` on the default route; returns
-/// (success, combined report).
 fn build(source: &std::path::Path, target: &str, artifact: &std::path::Path) -> (bool, String) {
     let mut cmd = Command::new(almide_bin());
     cmd.args(["build", source.to_str().expect("path"), "--target", target, "-o", artifact.to_str().expect("path")])
@@ -81,7 +60,6 @@ fn run(artifact: &std::path::Path, wasm: bool) -> String {
     String::from_utf8_lossy(&out.stdout).to_string()
 }
 
-/// Both legs answer alike, and the wasm bytes came from the structural leg.
 fn agree_on_the_default_route(program: &str, label: &str) -> String {
     let dir = tempfile::tempdir().expect("tempdir");
     let source = write_program(dir.path(), program);

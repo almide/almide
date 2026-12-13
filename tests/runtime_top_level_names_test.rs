@@ -1,16 +1,3 @@
-//! The native runtime is concatenated into ONE flat Rust file with the
-//! user's program, so every top-level runtime item shares a namespace with
-//! every user function (#1957). A bare runtime helper is a name the user may
-//! not declare: `fn log` in a module collided with the vendored libm kernel
-//! (`E0428: the name log is defined multiple times`) the moment the module
-//! was compiled on the native leg. Two gates:
-//!
-//! 1. Every top-level `fn` / `struct` / `enum` / `type` / `trait` /
-//!    `macro_rules!` the runtime emits is `almide`-prefixed (the libm kernels
-//!    live inside `mod almide_libm`, whose body is skipped).
-//! 2. A program declaring functions under the kernels' and helpers' old bare
-//!    names compiles on the native (v0 codegen) leg and prints its answer.
-
 use std::path::Path;
 use std::process::Command;
 
@@ -43,8 +30,6 @@ fn emit_rust(src: &str, name: &str) -> String {
     String::from_utf8_lossy(&out.stdout).to_string()
 }
 
-/// Top-level item names of the emitted file, with the libm module body
-/// skipped (its kernels are scoped, not flat).
 fn top_level_names(rust: &str) -> Vec<String> {
     let mut names = Vec::new();
     let mut in_libm = false;
@@ -77,11 +62,6 @@ fn top_level_names(rust: &str) -> Vec<String> {
     names
 }
 
-/// The types the stdlib modules declare (`type Deque[A] = …` in
-/// `stdlib/deque.almd`), read from the sources. An auto-imported module's
-/// type is emitted under its own name in every program, but it cannot collide
-/// with user code: a user type of the same name is emitted as
-/// `almide_rt_self_<Name>`, and a user fn cannot be capitalized.
 fn stdlib_type_names() -> std::collections::HashSet<String> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("stdlib");
     let mut names = std::collections::HashSet::new();

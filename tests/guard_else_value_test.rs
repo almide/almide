@@ -1,15 +1,3 @@
-//! #1593: a VALUE else on `guard` is a FUNCTION return — never loop control.
-//!
-//! The Rust walker's `stmt_guard_is_loop_control` classified `ok(())` (and
-//! any hoisted `Result[Unit,_]` else) as a loop `break`: at fn level that
-//! emitted `break` outside a loop (rustc E0268), and inside a loop it
-//! silently diverged from the interp/wasm legs, which RETURN from the fn
-//! (the interp's `exec_stmt_guard`: `Flow::Value → Flow::Return` — the
-//! normative reading). Only a literal `break`/`continue` else is loop
-//! control. Lives as a native-leg test (not a spec fixture) because the
-//! effect-fn guard shape sits on the v1 wasm leg's linearization frontier —
-//! a spec file would land in the fallback set the coverage ratchet freezes.
-
 use std::path::Path;
 use std::process::Command;
 
@@ -85,8 +73,6 @@ fn guard_else_value_returns_from_the_fn_on_the_native_leg() {
         "guard's value else rendered as a loop break again (#1593):\n{stderr}"
     );
     assert!(out.status.success(), "run failed:\nstdout: {stdout}\nstderr: {stderr}");
-    // check(-1) returns silently; scan_until_gap([3,-1,9]) exits the FN at
-    // -1 — no "saw 9", no "no gap".
     assert_eq!(
         stdout,
         "positive 1\nsaw 1\nsaw 2\nno gap\nsaw 3\n4\n",

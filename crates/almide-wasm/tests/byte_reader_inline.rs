@@ -1,22 +1,6 @@
-//! The typed byte IO readers inline where their Option is taken apart on the
-//! structural leg (#4944, src/inline_calls/readers.rs): `bytes.get_*(b, p)
-//! ?? d` and `match bytes.get_*(b, p) { some(v) => .., none => .. }` read in
-//! place, with no `some` cell.
-//!
-//! FAMILY RULE: every `get_*` the bytes module declares as one checked
-//! position read — `if fits(b, pos, w) then some(bytes.__read_*(b, pos)) else
-//! none` — inlines at both site shapes: all widths, both endiannesses, signed
-//! and unsigned, bool, f16 / f32 / f64. The matrix is read from the stdlib source, so a new reader of
-//! that shape joins it without an edit here. `get_u8`, whose body is
-//! `bytes.get(b, pos)` itself, is the family's one-byte read (#5292).
-//!
-//! Each case runs on the wasm leg and on the interpreter (the definition) and
-//! pins the expected text where it is short, so a bug in both cannot agree.
-
 mod harness;
 use harness::run_wasm;
 
-/// Every `get_*` of stdlib/bytes.almd whose body is one checked read.
 fn get_family() -> Vec<(String, &'static str)> {
     let src = include_str!("../../../stdlib/bytes.almd");
     let lines: Vec<&str> = src.lines().collect();
@@ -43,8 +27,6 @@ fn get_family() -> Vec<(String, &'static str)> {
         .collect()
 }
 
-/// The `bytes.<fn>` sites the inliner rewrote in `src` (the module's own
-/// `next_*` bodies are reader sites too, spelled without the module).
 fn sites(name: &str, src: &str) -> Vec<String> {
     almide_wasm::reader_sites(&ir_of(name, src)).into_iter().filter(|k| k.starts_with("bytes.")).collect()
 }
@@ -71,10 +53,6 @@ fn fallback(kind: &str) -> &'static str {
     }
 }
 
-/// Every reader answers, at the window's edges and outside it (one past the
-/// last fitting position, negative, past the end, the top of i64 where `pos
-/// + w` would wrap), what the call answered — through `??` and through
-/// `match` — and every one of those sites reads in place.
 #[test]
 fn every_reader_reads_its_window_in_place_at_every_edge() {
     let fam = get_family();
@@ -99,9 +77,6 @@ fn every_reader_reads_its_window_in_place_at_every_edge() {
     }
 }
 
-/// The site keeps the call's order: the arguments evaluate once each, left
-/// to right, before the read; the `??` fallback and the none arm only when
-/// nothing fits, the some arm only when it does.
 #[test]
 fn a_rewritten_site_keeps_the_calls_order() {
     let src = r#"effect fn at(p: Int) -> Int = {
@@ -146,10 +121,6 @@ effect fn main() -> Unit = {
     assert_eq!(sites("rd_order", src).len(), 4);
 }
 
-/// Only a module's checked reader is rewritten, and only where its Option is
-/// taken apart on the spot: a main-program fn of the same shape (the
-/// CONTROL), a reader bound to a `let` and a reader whose `match` has a
-/// guard keep their calls — and still answer what they did.
 #[test]
 fn only_a_module_reader_at_a_taking_apart_site_is_rewritten() {
     let src = r#"fn get_mine(b: Bytes, pos: Int) -> Int? = if pos >= 0 and pos < bytes.len(b) then some(pos * 2) else none
@@ -209,9 +180,6 @@ fn a_read_past_the_end_with_a_never_returning_fallback_still_stops() {
     assert_eq!(w.stdout, i.stdout);
 }
 
-/// #5292: a `bytes.get_u8` loop allocates nothing per read, whichever way the
-/// Option is taken apart and whether the buffer is the fn's own, read-only or
-/// `mut`. Before, each read called `bytes.get` and built a `some` cell.
 #[test]
 fn a_one_byte_read_allocates_nothing() {
     let program = |n: usize| {

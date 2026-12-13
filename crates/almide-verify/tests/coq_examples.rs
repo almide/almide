@@ -1,12 +1,3 @@
-//! Every `Example` the Coq checkers carry, and every fixed row
-//! `proofs/build-checker.sh` feeds the extracted binary, replayed through
-//! this crate. The Coq side proves these by `reflexivity`, so each row here is
-//! a verdict the proven checker is known to give; a mismatch is a
-//! transcription error in almide-verify.
-//!
-//! List-level examples (`check [Inc; Dec]`, `check_line [COp Inc; …]`) are
-//! written as the certificate bytes that parse to that list.
-
 use almide_verify::{check, Property};
 
 fn verdicts(property: Property, rows: &[(&str, bool)]) {
@@ -26,26 +17,23 @@ fn ownership_checker_examples() {
     verdicts(
         Property::Ownership,
         &[
-            // OwnershipChecker.v — flat check / check_all / check_cert
             ("iidd", true),
             ("idd", false),
             ("iid", false),
             ("id\niidd", true),
             ("id\nidd", false),
-            ("id\nid", true), // cert_two_objs
+            ("id\nid", true),
             ("iadm", true),
             ("im", true),
             ("iadd", true),
             ("m", false),
-            ("ir", false), // #4753: `r` is refused on every line
-            // #4753: reuses of a block another holder still holds — all refused
+            ("ir", false),
             ("iamr", false),
             ("ar", false),
             ("amar", false),
             ("i(am)r", false),
             ("isr", false),
             ("iiamdr", false),
-            // format v8 (ADR-0034): the take `k`, the probe `u`, the drain rule
             ("{k|a}m", true),
             ("{km|am}", true),
             ("{k|a}d", true),
@@ -68,7 +56,6 @@ fn ownership_checker_examples() {
             ("idb", false),
             ("b", false),
             ("iabdd", true),
-            // check_line (format v2–v4 items)
             ("i(di)m", true),
             ("i(i)m", false),
             ("i(d)m", false),
@@ -79,9 +66,7 @@ fn ownership_checker_examples() {
             ("i{i|}d", false),
             ("{i|d}", false),
             ("{d|d}", false),
-            // check_bc
             ("i{i|i}dd", true),
-            // check_xc strict structure (#4631)
             ("{|id}", true),
             ("{id}", false),
             ("{|id", false),
@@ -94,7 +79,6 @@ fn ownership_checker_examples() {
             ("[id|", false),
             ("i(id(di)m", false),
             ("{(id)|}", false),
-            // check_xc (format v5, the arm-exit marker)
             ("i{dx|}d", true),
             ("i{|dx}d", true),
             ("i{mx|}d", true),
@@ -102,7 +86,6 @@ fn ownership_checker_examples() {
             ("i{xd|}d", false),
             ("i{dx|dx}", false),
             ("idx", false),
-            // check_xc (format v6, the arm-abort terminal)
             ("i{t|d}", true),
             ("{it|}", true),
             ("i{|t}d", true),
@@ -113,7 +96,6 @@ fn ownership_checker_examples() {
             ("i{dx|t}", false),
             ("i{t|}", false),
             ("i{tx|}d", false),
-            // format v10: nested branches (OwnershipChecker.v cert_xc_nested_*).
             ("i{a{d|m}|}d", true),
             ("i{{a{d|m}|}|b}d", true),
             ("i{{dd|}|}d", false),
@@ -124,7 +106,6 @@ fn ownership_checker_examples() {
             ("i{{d|d}x|}d", false),
             ("i{{(d)|}|}d", false),
             ("i{{d|}|d", false),
-            // check_xc (#3229, owned-line resurrection)
             ("idam", false),
             ("iiddam", false),
             ("id(ad)", false),
@@ -132,7 +113,6 @@ fn ownership_checker_examples() {
             ("i(ad)a{d|d}d", true),
             ("amamam", true),
             ("(id)am", true),
-            // CallModes.v — inlined streams over the same fold
             ("iadd", true),
             ("id", true),
             ("idd", false),
@@ -148,7 +128,7 @@ fn build_checker_rows() {
             ("ID\nIIDD\n", true),
             ("IIDD\nIDD\n", false),
             ("ID\nIID\n", false),
-            ("IR\nIADR\n", false), // #4753: `r` refused
+            ("IR\nIADR\n", false),
             ("R\n", false),
             ("IARD\n", false),
             ("IIDD\n", true),
@@ -175,7 +155,6 @@ fn build_checker_rows() {
 
 #[test]
 fn subset_checker_examples() {
-    // NameTotality.v, CapabilityBound.v, Subset.v
     for property in [Property::Names, Property::Caps] {
         verdicts(
             property,
@@ -184,7 +163,7 @@ fn subset_checker_examples() {
                 ("1 2|1 5", false),
                 ("0 1|0", true),
                 ("1 2|0", false),
-                ("3 1 2|1 3", true), // cert_unsorted_fallback
+                ("3 1 2|1 3", true),
                 ("  7  8 |9", false),
                 ("  7  8 |8 7", true),
                 ("|", true),
@@ -219,7 +198,6 @@ fn bounds_examples() {
     verdicts(
         Property::Bounds,
         &[
-            // BoundsCert.v
             ("c0 a0 c1 a1 w0 w1", true),
             ("L{ s0 c0 a0 } ; B{ c3 | c3 a3 } a3", true),
             ("c0 s0 a0", false),
@@ -235,12 +213,10 @@ fn bounds_examples() {
             (";", true),
             ("L {c0}", false),
             ("c0 | a0", false),
-            // #4005: what the structural emitter writes, and its lost-check drills
             ("c0 a0 c1 a1 w0 w1 s0 s1;c0 a0 c1 a1", true),
             ("a0", false),
             ("c0 a0 s0 a0", false),
             ("w0 w1 c2 a2", false),
-            // #4280: the loop exit test
             ("c0 a0;e0 a0;e0 a0 c1 a1", true),
             ("L{ e0 a0 s0 }", true),
             ("a0 e0", false),
@@ -257,7 +233,6 @@ fn init_examples() {
     verdicts(
         Property::Init,
         &[
-            // InitCert.v
             ("h12 w8 n2 r0 s0 s1 ; h12w4n1r3s0", true),
             ("h12 w8 n3 r0 s0 s1 s2", true),
             ("", true),
@@ -273,7 +248,6 @@ fn init_examples() {
             ("h12 w8 n1 r0 s0 ;", true),
             ("h012 w8 n01 r0 s000", true),
             (";", false),
-            // loop fills (fill_bytes)
             ("h12 w8 v4 r0 f4 t8", true),
             ("h12 w8 v4 r0 f4 t8 ; h12 w8 n1 r0 s0", true),
             ("h12 w8 v4 r0 f5 t8", false),
@@ -289,7 +263,6 @@ fn fields_examples() {
     verdicts(
         Property::Fields,
         &[
-            // FieldCert.v
             ("L4 c0 n1 z16 o0 w8 o8 w4 ; k4 c0 s0 s1 ; a4 c0 f1", true),
             ("L6 c0 n2 z8 o0 w4 ; L6 c1 n2 z16 o0 w4 o8 w8 ; k6 c1 s0 s1 ; t6 ; a6 c1 f1", true),
             ("", true),
@@ -310,8 +283,6 @@ fn fields_examples() {
 
 #[test]
 fn helper_sig_examples() {
-    // HelperSig.v (#4278, B1): a helper's own certificate, judged from the
-    // entry count each declared mode states.
     verdicts(
         Property::RcSig,
         &[
@@ -331,8 +302,6 @@ fn helper_sig_examples() {
 
 #[test]
 fn native_calls_examples() {
-    // NativeCalls.v (#4006 class P): agreement, binding and the seeded lines,
-    // plus proofs/build-checker.sh's rows.
     verdicts(
         Property::NativeCalls,
         &[

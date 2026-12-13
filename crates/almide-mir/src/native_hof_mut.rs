@@ -1,7 +1,3 @@
-// Declaration-derived mutable runtime loans, included by native_hof.rs.
-
-/// A declared runtime receiver with no user callback boundary. This is used
-/// only to schedule a native global value-cell publication after its mutation.
 pub(crate) fn plain_mutator(name: &str, k: usize) -> bool {
     if crate::native_floor::declared(name).is_some_and(|f|
         matches!(f.params.get(k), Some(crate::native_floor::FloorParam::BytesMut))) {
@@ -10,10 +6,7 @@ pub(crate) fn plain_mutator(name: &str, k: usize) -> bool {
     mutable_hof(name, k).is_some_and(|h| !h.params.iter().any(|(d, _)| matches!(d, DTy::Fn(..))))
 }
 
-/// Whether an argument is a place, including a callback-bearing mutator
-/// that the plain receiver publication transform deliberately does not serve.
 pub(crate) fn mutable_argument(name: &str, k: usize) -> bool {
-    // A user fn's in-out param writes the caller's buffer (`crate::native_inout`).
     if crate::native_inout::is_inout_position(name, k) {
         return true;
     }
@@ -44,8 +37,6 @@ fn declared_param_mode(d: &DTy, mutable: bool, rust: &str) -> Option<bool> {
     }
 }
 
-/// A mutable loan must point at the caller's owned binding. A read-only
-/// view cannot substitute a clone: the mutation would disappear on return.
 fn mutable_runtime_arg(code: &str, got: NTy) -> Option<String> {
     matches!(got, NTy::Str | NTy::Vec | NTy::VecStr | NTy::Rec(_))
         .then(|| format!("&mut {code}"))
@@ -56,8 +47,6 @@ fn mutable_place_arg(a: &CallArg, code: &str, got: NTy, tys: &BTreeMap<ValueId, 
         return Some(format!("&mut *{code}"));
     }
     if let Some(arg) = mutable_runtime_arg(code, got) { return Some(arg); }
-    // A projected field is a read-only view, but the declared mutator lends
-    // the actual field of its owned parent. Never mutate a cloned view.
     let CallArg::Handle(v) = a else { return None };
     let (mut base, mut place) = crate::render_native_addr::field_of(*v)?;
     let mut seen = std::collections::BTreeSet::new();

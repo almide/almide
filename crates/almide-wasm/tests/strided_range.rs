@@ -1,28 +1,9 @@
-//! The strided ×2 range loop (src/stride.rs): a loop over a range whose
-//! body skips one parity of the loop variable — tested directly, or through
-//! an odd multiplier and an offset (in the immutable lets that open a `for`
-//! body, or in the maps before a fused chain's filter) — runs over the other
-//! parity only, two values per trip.
-//!
-//! DIFFERENTIAL: every generated loop (bounds at both ends of `Int`,
-//! negative, empty, single-value and inclusive ranges; multipliers and
-//! offsets of both signs; both skip spellings; fused chains with a sum or an
-//! order-sensitive fold, stages after the filter) runs on the wasm leg, on
-//! the interpreter (the definition) and — when the `almide` binary is at
-//! hand — on the native leg, and all three print the same order-sensitive
-//! digest. FIRES / MUST NOT FIRE: the emitter's own count of strided loops
-//! says which shapes took the lane. The controls keep the rolled loop: an
-//! even multiplier, a remainder test against 1 (sign-dependent), a test by
-//! 3, a `break`, a second `continue`, a test of a `var`, a mutable let, a
-//! filter after a map that is not pure arithmetic, a second filter first.
-
 mod harness;
 use harness::run_wasm;
 
 const MAX: &str = "9223372036854775807";
 const MIN: &str = "(-9223372036854775807 - 1)";
 
-/// One generated function body and whether it must take the lane.
 struct Case {
     body: String,
     fires: bool,
@@ -65,7 +46,6 @@ fn cases() -> Vec<Case> {
             out.push(for_case(r, lets, skip, "", fires));
         }
     }
-    // The ends of Int, with offsets that cannot overflow there.
     for (b, lets) in [
         (format!("({MAX} - 6)..<{MAX}"), "    let y = i - 1"),
         (format!("({MAX} - 6)...{MAX}"), "    let y = i - 1"),
@@ -89,8 +69,6 @@ fn cases() -> Vec<Case> {
             out.push(for_case(r, lets, skip, extra, false));
         }
     }
-    // Fused chains over `list.range`: maps before the filter, stages after
-    // it, a sum or an order-sensitive fold.
     let sum = " |> list.sum";
     let fold = " |> list.fold(0, (a, x) => (a * 31 + x % 1000) % 1000000007)";
     for (a, b) in [("0", "0"), ("0", "1"), ("1", "2"), ("-37", "1001"), ("-8", "-1"), ("6", "2"), ("0", "9")] {
@@ -133,7 +111,6 @@ fn strided_range_loops_agree_on_every_leg_and_fire_only_on_their_shape() {
         let before = almide_wasm::strided_loops_emitted();
         let bytes = almide_wasm::emit_program(&ir).unwrap_or_else(|e| panic!("{name} emits: {e:?}\n{src}"));
         let fired = almide_wasm::strided_loops_emitted() - before;
-        // Every emission pass of the program counts its loop once.
         if (fired > 0) != c.fires {
             wrong_lane.push(format!("{name} fired {fired}, want {}:\n{src}", c.fires));
         }
@@ -147,7 +124,6 @@ fn strided_range_loops_agree_on_every_leg_and_fire_only_on_their_shape() {
     let n_fire = cases.iter().filter(|c| c.fires).count();
     assert!(n_fire >= 120 && cases.len() - n_fire >= 60, "the matrix shrank: {n_fire} firing, {} controls", cases.len() - n_fire);
 
-    // The native leg: every case in one program, one line each.
     let Some(bin) = almide_bin() else {
         eprintln!("strided_range: NATIVE LEG NOT RUN — no almide binary (set ALMIDE_BIN)");
         return;

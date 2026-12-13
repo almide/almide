@@ -1,26 +1,3 @@
-//! Native storage for the Region bridge.
-//!
-//! A v1 Bytes is an owned value that a record copy clones, so a Region's
-//! address cannot be the address of its Bytes: a copy would keep the old
-//! address while owning another buffer. The address becomes storage that
-//! every copy of the Region shares instead, in one of two forms:
-//!
-//! - **Closed** (no address can cross a host boundary): a closure over a
-//!   shared Bytes cell. It uses the ordinary MIR ownership rules; no raw
-//!   address, foreign lifetime, or new writable-borrow rule is asserted.
-//! - **Lent** (a Region is passed to an `@extern(rust)` fn): the runtime's
-//!   `AlmideFfiBlock`, one fixed-size `Rc` allocation, an ordinary counted
-//!   value. The foreign call gets `(address + off, len)` of the block for
-//!   the call (`native_foreign.rs`); that address is the one trusted step.
-//!
-//! In both forms a slice observes writes through its parent and outlives the
-//! parent, and the input Bytes remains a value snapshot. The public bounds
-//! and permission checks stay in the checked ffi.almd bodies. Any other way
-//! an address could cross a boundary (an `@export`, a C binding, a Region
-//! inside another value, a returned or callback Region, a host call that
-//! takes the address itself) is refused (see `lent`). Only the native
-//! program's own boundaries count (`is_boundary`): an `@export(wasm)` fn is
-//! an ordinary fn of a native binary, so its Region stays in the closed form.
 use almide_ir::{visit_mut::{walk_expr_mut, walk_stmt_mut, walk_pattern_mut}, *};
 use almide_lang::{intern::sym, types::Ty};
 use crate::lower::LowerError;
@@ -42,8 +19,6 @@ fn has_address(t: &Ty) -> bool { t.any_node(&mut |t| *t == Ty::RawPtr) }
 
 enum RegionOp { Address, Load, Store }
 
-// The gate and the rewrite share one dispatch table. An operation is inside
-// the closed domain exactly when this pass can translate that call's shape.
 fn region_operation(name: &str, arity: usize) -> Option<RegionOp> {
     match (name, arity) {
         ("__address", 1) => Some(RegionOp::Address),
@@ -55,8 +30,6 @@ fn region_operation(name: &str, arity: usize) -> Option<RegionOp> {
 
 pub(crate) fn expand(ir: &mut IrProgram) -> Result<(), LowerError> {
     let gate = Gate::over(ir);
-    // An `@export(c)` Region parameter is minted by its adapter, outside the
-    // program's own calls.
     let lent_in = ir.functions.iter().any(|f| crate::native_foreign::is_c_export(f)
         && f.params.iter().any(|p| almide_lang::types::extern_abi::is_region(&p.ty)));
     if !gate.mint && !lent_in { return Ok(()); }
@@ -67,8 +40,6 @@ pub(crate) fn expand(ir: &mut IrProgram) -> Result<(), LowerError> {
             return Err(LowerError::at(gate.address_span,
                 "native: Region storage needs a closed Almide-owned address domain"));
         };
-    // Map every annotation together: the checked logical Handle becomes a
-    // physical closure, including records, signatures and local binders.
     for info in &mut ir.var_table.entries { info.ty = physical(&info.ty, form); }
     let mut pass = Storage { vars: &mut ir.var_table, form };
     for f in &mut ir.functions {
@@ -96,27 +67,12 @@ pub(crate) fn expand(ir: &mut IrProgram) -> Result<(), LowerError> {
     Ok(())
 }
 
-/// The domain is closed when no address can cross a host boundary: no host
-/// call consumes or creates one, the program is not metered, and no
-/// `@extern`/`@export` signature can carry one (through named declarations,
-/// containers, closures or a type parameter). A boundary fn over plain data
-/// never receives, returns or mints an address, so it does not open the
-/// domain.
 fn closed(ir: &IrProgram, gate: &Gate, reach: &AddressReach) -> bool {
     !gate.foreign && !almide_ir::meter_plan::program_has_regions(ir)
         && !ir.functions.iter().any(|f| is_boundary(f) && signature_carries(f, reach))
 }
-/// The domain is lent when every boundary that can carry an address is an
-/// `@extern(rust)` / `@extern(c)` fn or an `@export(c)` fn taking a Region directly as a by-value parameter (its
-/// `(ptr, len)` pair, the shape v0 and wasm hand their hosts), and no host
-/// call takes or makes an address itself. Nothing returns a Region, holds one
-/// inside another value, or reaches one through a callback or a type
-/// parameter, so foreign code sees the block only for the call.
 fn lent(ir: &IrProgram, gate: &Gate, reach: &AddressReach) -> bool {
     use almide_lang::types::extern_abi::{is_region, NativeExtern};
-    // An `@export(c)` fn is lent its Region parameters by its C caller: the
-    // adapter builds each over a block of the caller's bytes
-    // (native_foreign_exports.rs), the same shared block an import is lent.
     let lends = |f: &IrFunction| (crate::native_foreign::is_c_export(f)
             || matches!(crate::native_foreign::selected(f), Some((NativeExtern::Rust | NativeExtern::C, _))))
         && !reach.carries(&f.ret_ty)
@@ -124,11 +80,6 @@ fn lent(ir: &IrProgram, gate: &Gate, reach: &AddressReach) -> bool {
     !gate.foreign && !almide_ir::meter_plan::program_has_regions(ir)
         && ir.functions.iter().all(|f| !is_boundary(f) || !signature_carries(f, reach) || lends(f))
 }
-/// A boundary of the NATIVE program: an `@extern` the native build binds
-/// (`rust` / `c`) or an `@export(c)`. Another target's attribute
-/// (`@extern(wasm, ...)`, `@export(wasm, ...)`) crosses nothing here: a wasm
-/// export is an ordinary fn of the native binary, and a wasm-only extern either
-/// runs its Almide body or is refused before the render (C-461).
 fn is_boundary(f: &IrFunction) -> bool {
     crate::native_foreign::selected(f).is_some() || crate::native_foreign::is_c_export(f)
 }
@@ -136,10 +87,6 @@ fn signature_carries(f: &IrFunction, reach: &AddressReach) -> bool {
     reach.carries(&f.ret_ty) || f.params.iter().any(|p| reach.carries(&p.ty))
 }
 
-/// Which types can hold an address: `Handle` itself, or anything whose
-/// structure reaches one, following named declarations transitively. A type
-/// parameter, or a name with no declaration in the program, counts as
-/// reaching one: an unresolved shape is refused, never assumed closed.
 struct AddressReach { carrying: HashSet<String>, declared: HashSet<String> }
 impl AddressReach {
     fn new(decls: &[IrTypeDecl]) -> Self {
@@ -156,9 +103,6 @@ impl AddressReach {
         }
         let declared = decls.iter().map(|d| d.name.as_str().to_string()).collect();
         let mut reach = AddressReach { carrying: HashSet::new(), declared };
-        // A declaration's own type parameters are filled at each use, where
-        // `carries` inspects the arguments; inside the body they are not
-        // addresses. Iterate to a fixpoint for mutually recursive types.
         loop {
             let before = reach.carrying.len();
             for d in decls {
@@ -201,8 +145,6 @@ impl IrVisitor for Gate {
                 if mint && self.address_span.is_none() {
                     self.address_span = e.span;
                 }
-                // A host call that consumes or creates any address-bearing
-                // value cannot use the private cell representation.
                 self.foreign |= operation.is_none() && (has_address(&e.ty) || args.iter().any(|a| has_address(&a.ty)));
             }
             IrExprKind::RuntimeCall { .. } | IrExprKind::InlineRust { .. }
@@ -246,8 +188,6 @@ impl Storage<'_> {
     }
     fn access(&mut self, args: &[IrExpr], write: bool) -> IrExpr {
         let mut stmts = Vec::new();
-        // Snapshot operands before invoking the address; each runs once in
-        // source order, even if a later operand changes an earlier value.
         let args: Vec<_> = args.iter().map(|a| self.bind(a.clone(), &mut stmts)).collect();
         let (off, data) = if write { (args[1].clone(), args[2].clone()) }
             else { (int(-1), bytes_call("zeros", vec![int(0)], Ty::Bytes)) };
@@ -297,9 +237,6 @@ impl IrMutVisitor for Storage<'_> {
         if let IrPattern::Bind { ty, .. } = p { *ty = physical(ty, self.form); }
     }
 }
-/// A Region operation over the lent block: the same operands, renamed to the
-/// block forms ffi.almd declares. The store's Result is always `ok`; it is
-/// unwrapped in place, inside the checked `ffi.write` that reached it.
 fn block_operation(operation: RegionOp, args: Vec<IrExpr>, ty: Ty) -> IrExpr {
     let call = |func: &str, ty: Ty| node(IrExprKind::Call {
         target: CallTarget::Module { module: sym("ffi"), func: sym(func), def_id: None },

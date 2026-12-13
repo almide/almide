@@ -1,7 +1,3 @@
-// A function with exactly two complementary cfg definitions can travel as
-// one item. Keep BOTH gates and bodies; never pick the compiler host's arm.
-// This admits the fan cost model's CPU-clock helper without dropping its
-// target fallback or admitting a lone/overlapping cfg definition.
 fn take_complementary_cfg_functions(
     items: &mut HashMap<&'static str, RtItem>,
     seen: &BTreeMap<&'static str, usize>,
@@ -16,9 +12,6 @@ fn take_complementary_cfg_functions(
     }
     for (name, bodies) in families {
         if items.contains_key(name) { continue; }
-        // This floor emits only native Rust. A unique function gated solely
-        // off wasm32 is available on every supported native target. Preserve
-        // the attribute; never select a host OS/CPU-specific implementation.
         if seen.get(name) == Some(&1) && bodies.len() == 1 && native_only_cfg_function(bodies[0]) {
             items.insert(name, RtItem { text: bodies[0] });
             continue;
@@ -44,8 +37,6 @@ fn complementary_cfg_pair(bodies: &[&str]) -> Option<String> {
     let [a, b] = bodies else { return None };
     let (pa, ha) = cfg_function_head(a)?;
     let (pb, hb) = cfg_function_head(b)?;
-    // Compare the complete function head, including generic bounds. The
-    // return-type/argument scanner alone would forget those bounds.
     if ha != hb { return None; }
     let negates = |negative: &str, positive: &str| {
         negative.strip_prefix("not(").and_then(|s| s.strip_suffix(')'))
@@ -54,9 +45,6 @@ fn complementary_cfg_pair(bodies: &[&str]) -> Option<String> {
     (negates(pa, pb) || negates(pb, pa)).then(|| format!("{a}\n{b}"))
 }
 
-/// Exactly one cfg attribute followed by an ordinary function. The lexer
-/// skips strings but its offsets let us retain their exact bytes: predicates
-/// containing different string values must never compare equal.
 fn cfg_function_head(text: &str) -> Option<(&str, &str)> {
     cfg_item_head(text, "fn")
 }
@@ -122,7 +110,7 @@ mod complementary_cfg_tests {
         assert_eq!(clock.matches("fn almide_fan_cpu_ns()").count(), 2);
         assert!(clock.contains("#[cfg(not(all("));
         assert!(clock.contains("thread_cpu_ns()"));
-        assert!(clock.contains("std::time::Instant")); // the native runtime's clock fallback read as text; nothing here runs on the playground
+        assert!(clock.contains("std::time::Instant"));
         assert!(items.iter().any(|s| s.contains("mod almide_rt_sys_ffi")));
     }
 }

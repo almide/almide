@@ -1,13 +1,6 @@
 
 #[test]
 fn wasm_reassign_concat_capture_through_closure() {
-    // A non-Copy `var` GROWN by reassignment-concat through a closure
-    // (`xs = xs + [list.len(xs)]`, reading its own length each step) must behave
-    // identically on both targets. On Rust the `xs = xs + [v]` → `xs.push(v)`
-    // peephole fired even though `xs` is a `SharedMut`, producing `xs.get().push(v)`
-    // — a push onto a discarded clone, so the reassignment was lost (native stayed
-    // [0], then panicked on `xs[3]`). The peephole now skips shared cells, leaving a
-    // cell-aware `xs.set(xs.get() + [v])`. Three appends -> [0,1,2,3], len 4.
     assert_cross_target_effect_main(
         "effect fn main() -> Unit = {\n\
          \x20 var xs: List[Int] = [0]\n\
@@ -22,12 +15,6 @@ fn wasm_reassign_concat_capture_through_closure() {
 
 #[test]
 fn wasm_module_global_list_mutated_through_closure() {
-    // A module-level mutable global (`var g`) mutated through a closure must behave
-    // identically on both targets. On Rust the global lowers to a `thread_local!`
-    // `ModuleRc`; it was ALSO (wrongly) classified `shared_mut`, so the enclosing
-    // read emitted a lowercase `g.get()` that doesn't exist (`error[E0425]`) while
-    // the closure body used `G.with(…)`. Globals are now excluded from shared_mut.
-    // f() pushes twice -> len 2. Cross-target = 2.
     assert_cross_target_effect_main(
         "var g: List[Int] = []\n\
          effect fn main() -> Unit = {\n\
@@ -41,11 +28,6 @@ fn wasm_module_global_list_mutated_through_closure() {
 
 #[test]
 fn wasm_module_global_map_mutated_through_closure() {
-    // Same, via an index assign `g[k] = v` inside a closure on a `ModuleRc` global. The
-    // Rust walker only special-cased list push/pop/clear, so map/string/bytes
-    // mutators on a global mutated a discarded `(**c.borrow()).clone()` (silently
-    // wrong); the mutator set is now the shared `is_inplace_mutator`. Inserts two
-    // distinct keys -> len 2. Cross-target = 2.
     assert_cross_target_effect_main(
         "var g: Map[String, Int] = map.new()\n\
          effect fn main() -> Unit = {\n\
@@ -60,10 +42,6 @@ fn wasm_module_global_map_mutated_through_closure() {
 
 #[test]
 fn wasm_closure_selected_by_if_branch() {
-    // `let f = if c then A else B` where A, B are distinct closures. Native gave
-    // E0308 "if and else have incompatible types" (each branch a different
-    // anonymous closure). The unified boxing pass boxes both branches to
-    // `Rc<dyn Fn>` so the `if` unifies. 2 calls -> len 2. Cross-target = 2.
     assert_cross_target_effect_main(
         "effect fn main() -> Unit = {\n\
          \x20 var acc: List[Int] = []\n\
@@ -77,8 +55,6 @@ fn wasm_closure_selected_by_if_branch() {
 
 #[test]
 fn wasm_closure_selected_by_match_arm() {
-    // Same join via `match`. Native gave E0308 "match arms have incompatible
-    // types". Boxing each arm body unifies them. 1 call -> len 1.
     assert_cross_target_effect_main(
         "effect fn main() -> Unit = {\n\
          \x20 var acc: List[Int] = []\n\
@@ -92,10 +68,6 @@ fn wasm_closure_selected_by_match_arm() {
 
 #[test]
 fn wasm_closure_in_map_from_list() {
-    // A closure as the value of a `map.from_list([(k, closure)])` literal. The old
-    // boxing covered the index assign and `map.get` only; from_list's closures live inside a
-    // list-of-tuples literal. The unified pass boxes Fn positions inside a uniform
-    // container's tuple elements, so the inner list-of-tuples is handled. len 1.
     assert_cross_target_effect_main(
         "effect fn main() -> Unit = {\n\
          \x20 var acc: List[Int] = []\n\
@@ -109,10 +81,6 @@ fn wasm_closure_in_map_from_list() {
 
 #[test]
 fn wasm_closure_pushed_into_list_fn() {
-    // `list.push(fs, closure)` onto a `List[() -> Unit]` var. Boxing fired for list
-    // LITERALS only; pushing a closure into an existing `List[Fn]` was native
-    // E0562 "impl Trait not allowed in paths". The container-mutator rule boxes the
-    // pushed closure against the receiver's element type. len 1.
     assert_cross_target_effect_main(
         "effect fn main() -> Unit = {\n\
          \x20 var acc: List[Int] = []\n\
@@ -127,10 +95,6 @@ fn wasm_closure_pushed_into_list_fn() {
 
 #[test]
 fn wasm_closure_list_in_record_field() {
-    // A list of TWO distinct closures stored in a record field `{ fs: [A, B] }`.
-    // The old List[Fn] boxing fired only for a direct `Bind`; here the list is a
-    // record field value, so native failed to box (E0308). The unified pass boxes
-    // any `List[Fn]` node regardless of parent. 3 calls -> len 3.
     assert_cross_target_effect_main(
         "effect fn main() -> Unit = {\n\
          \x20 var acc: List[Int] = []\n\
@@ -145,11 +109,6 @@ fn wasm_closure_list_in_record_field() {
 
 #[test]
 fn wasm_bytes_set_at_shared_through_closure() {
-    // `bytes.put_u8`'s predecessor had no WASM dispatch arm -> fell through to an ICE in
-    // emit_wasm. Native ran fine. A `set_at` arm (in-place index store, no realloc,
-    // Unit return) was added. The Bytes buffer is shared by reference across the
-    // writer/reader closures, so after the writer sets index 0 to 99 the reader
-    // observes 99. Cross-target = 1, then 99, then 99.
     assert_cross_target_effect_main(
         "effect fn main() -> Unit = {\n\
          \x20 var b: Bytes = bytes.from_list([1, 1, 1])\n\
@@ -164,10 +123,6 @@ fn wasm_bytes_set_at_shared_through_closure() {
 
 #[test]
 fn wasm_closure_as_variant_payload() {
-    // A closure stored as a tuple-variant payload `Run(() -> Unit)`. Native gave
-    // E0562 "impl Trait not allowed in field types" — the variant field rendered
-    // `impl Fn`. The payload type is now `Rc<dyn Fn>`, the enum derives Clone only,
-    // and the constructor boxes the closure. One Run fires, one Noop fires. len 2.
     assert_cross_target_effect_main(
         "type Action = Run(() -> Unit) | Noop\n\
          effect fn main() -> Unit = {\n\
@@ -183,10 +138,6 @@ fn wasm_closure_as_variant_payload() {
 
 #[test]
 fn wasm_closure_with_fn_typed_param() {
-    // A closure whose own parameter is function-typed: `(g: () -> Unit) => ...`.
-    // Native gave E0562 "impl Trait not allowed in closure parameters". The param
-    // is now `Rc<dyn Fn>` and the call site boxes the closure it passes. The inner
-    // closure runs 3 times, each adding 10 to a captured var -> p=30.
     assert_cross_target_effect_main(
         "effect fn main() -> Unit = {\n\
          \x20 let run3 = (g: () -> Unit) => { g(); g(); g() }\n\
@@ -199,10 +150,6 @@ fn wasm_closure_with_fn_typed_param() {
 
 #[test]
 fn wasm_global_named_rust_keyword() {
-    // A global named `box` (a Rust reserved word). The thread_local static is
-    // declared `BOX` (raw name uppercased) but reads/writes used the keyword-
-    // escaped `r#box`, whose uppercase `R#BOX` is invalid Rust ("unknown prefix").
-    // Reads, writes, and the closure mutation now all route through the raw name.
     assert_cross_target_effect_main(
         "var box: List[Int] = []\n\
          effect fn main() -> Unit = {\n\
@@ -217,11 +164,6 @@ fn wasm_global_named_rust_keyword() {
 
 #[test]
 fn wasm_global_name_collides_with_stdlib_param() {
-    // A mutable global `n: Int` collides by name with the `n` parameter of stdlib
-    // numeric helpers (e.g. `int8.from_checked(n)`). The storage classifier's
-    // by-name fallback misclassified that parameter as the global, so its body
-    // read `N.with(...)` (i64) where an f64 was expected -> rustc E0308. The
-    // fallback is now restricted to ALMIDE_RT_-prefixed cross-module names.
     assert_cross_target_effect_main(
         "var n: Int = 0\n\
          var xs: List[Int] = []\n\
@@ -238,14 +180,6 @@ fn wasm_global_name_collides_with_stdlib_param() {
 
 #[test]
 fn wasm_closure_called_as_hof_lambda_param() {
-    // A closure that arrives as a higher-order-function lambda PARAMETER, called
-    // inside the lambda body: `list.fold(fns, 0, (acc, f) => acc + f(100))`. The
-    // call `f(100)` kept the type `fn(Int) -> Int` instead of its return `Int`
-    // (the param's concrete type is only fixed by the enclosing fold's
-    // unification, after the body was checked), so `acc + f(100)` tripped the IR
-    // verifier — a native ICE, and a structurally-broken WASM module. A Computed
-    // call's result type is now the callee's Fn return. fns = [+1, *2, -3];
-    // fns[0](10) = 11; fold over f(100) = 101 + 200 + 97 = 398.
     assert_cross_target_effect_main(
         "effect fn main() -> Unit = {\n\
          \x20 let fns: List[(Int) -> Int] = [(x) => x + 1, (x) => x * 2, (x) => x - 3]\n\
@@ -258,10 +192,6 @@ fn wasm_closure_called_as_hof_lambda_param() {
 
 #[test]
 fn wasm_variant_payload_parametered_closure() {
-    // A variant whose payload is a closure with a non-Unit signature
-    // (`Thunk((Int) -> Int)`). The variant field rendered `impl Fn(i64) -> i64`
-    // (E0562 in field types) for the parametered closure; it now renders
-    // `Rc<dyn Fn>`. Thunk((x) => x*x), matched and called with 9 -> 81.
     assert_cross_target_effect_main(
         "type Node = Leaf(Int) | Thunk((Int) -> Int)\n\
          effect fn main() -> Unit = {\n\
@@ -274,11 +204,6 @@ fn wasm_variant_payload_parametered_closure() {
 
 #[test]
 fn wasm_record_field_list_of_closures() {
-    // A struct/record field whose type CONTAINS a closure nested in a container
-    // (`stages: List[(Int) -> Int]`). The field type rendered `Vec<impl Fn>`
-    // (E0562: impl Trait in field types); `render_type_field_fn` now recurses
-    // into List/Map/Tuple, boxing every Fn to `Rc<dyn Fn>`. stages[1] = (x)=>x*3;
-    // (stages[1])(10) = 30; len 3.
     assert_cross_target_effect_main(
         "effect fn main() -> Unit = {\n\
          \x20 let r = { stages: [(x) => x + 2, (x) => x * 3], extra: 0 }\n\
@@ -290,12 +215,6 @@ fn wasm_record_field_list_of_closures() {
 
 #[test]
 fn wasm_closure_returning_closure_in_list() {
-    // Curried closures (`(Int) -> (Int) -> Int`) stored in a list: calling one
-    // yields an inner closure, which is then called. The inner returned closure
-    // rendered `Box<dyn Fn>` (not Clone → E0599 when cloned at the call site), and
-    // its value lacked the trait-object cast (E0271). Nested returned closures are
-    // now `Rc<dyn Fn>` with an explicit cast on both the type and the value sides.
-    // make_add(10)(5) = 15; make_mul(3)(4) = 12.
     assert_cross_target_effect_main(
         "effect fn main() -> Unit = {\n\
          \x20 let factories: List[(Int) -> (Int) -> Int] = [(n) => (x) => x + n, (n) => (x) => x * n]\n\
@@ -309,11 +228,6 @@ fn wasm_closure_returning_closure_in_list() {
 
 #[test]
 fn wasm_closure_map_from_hof_then_coalesce() {
-    // Closures collected into a map by a HOF (`map.from_list(list.map(...))`),
-    // then read with `??`. The map values were a CONCRETE closure type (the
-    // boxing pass missed HOF-produced closures), so the `??` fallback (boxed)
-    // couldn't unify → E0308. `list.map`'s mapper result is now boxed, so the map
-    // is uniformly `Rc<dyn Fn>`. greeters["x"]() -> "hi-x".
     assert_cross_target_effect_main(
         "effect fn main() -> Unit = {\n\
          \x20 let names = [\"x\", \"z\"]\n\
@@ -326,10 +240,6 @@ fn wasm_closure_map_from_hof_then_coalesce() {
 
 #[test]
 fn wasm_closure_map_set_then_coalesce() {
-    // A `Map[String, (Int) -> Int]` built with `map.set` (immutable update), read
-    // with `map.get(...) ?? fallback`. The stored closures and the `??` fallback
-    // are now both boxed to `Rc<dyn Fn>` (map.set value boxing + the get_or-as-
-    // module-call default boxing), so they unify. add(10)=11, neg(7)=-7.
     assert_cross_target_effect_main(
         "effect fn main() -> Unit = {\n\
          \x20 var m: Map[String, (Int) -> Int] = map.new()\n\
@@ -342,13 +252,6 @@ fn wasm_closure_map_set_then_coalesce() {
          }\n",
     );
 }
-
-// ── Cross-target program termination on an unhandled error ──
-// `effect fn main` that fails must, on BOTH targets, exit non-zero and print
-// `Error: <msg>` to stderr (native via the Display `fn main` wrapper, wasm via
-// `__main_runner`'s tag check → fd_write(stderr) + proc_exit(1)).
-// Spec: docs/specs/result-option-effect.md §4.
-
 
 #[test]
 fn unhandled_main_error_terminates_consistently() {
@@ -371,8 +274,6 @@ fn unhandled_main_error_terminates_consistently() {
 #[test]
 fn successful_main_exits_zero_both_targets() {
     if Command::new(almide_bin()).arg("--version").output().is_err() { return; }
-    // Guards the wasm `__main_runner` tag check: an `Ok` main must NOT be misread
-    // as an error and aborted — it must exit 0 with its normal output.
     let src = "effect fn good() -> Result[Int, String] = ok(7)\n\
                effect fn main() -> Unit = {\n\
                \x20 let v = good()!\n\
@@ -387,11 +288,6 @@ fn successful_main_exits_zero_both_targets() {
     }
 }
 
-/// #644: an unreachable `local fn` that references a native-only matrix intrinsic
-/// must NOT break the WASM build. The reachability prune drops the dead body
-/// (and the CLI native-only pre-check, sharing the same reachability, ignores it)
-/// so the build succeeds instead of ICEing/refusing. `local` is required because
-/// Almide functions are PUBLIC by default — an exported root that is never pruned.
 #[test]
 fn dead_local_native_only_intrinsic_does_not_break_wasm_build() {
     let bin = almide_bin();
@@ -426,24 +322,6 @@ fn dead_local_native_only_intrinsic_does_not_break_wasm_build() {
     );
 }
 
-// ── #1394: the WASI dirfd is DISCOVERED, not assumed ────────────────────────
-//
-// The v1 fs floor used to pass `(i32.const 3)` as the dirfd at all 13 WASI
-// path-call sites and make a guest-absolute path "fd-3-relative" by stripping
-// its leading '/'. That is right only under a host that preopens EXACTLY ONE
-// directory and that directory is `/` — which is what every other gate in this
-// repo runs (`wasmtime --dir=/`), so nothing here could see the bug. These
-// tests are the ONE place that varies the preopen set, because they drive
-// wasmtime themselves with two `--dir=` flags. A `spec/wasm_cross` fixture
-// cannot reach it: that harness's wasmtime invocation is fixed at one preopen,
-// and the native oracle it differs against has no preopen concept at all.
-//
-// `$path_norm` now scans `fd_prestat_get`/`fd_prestat_dir_name` from fd 3 up
-// (once, cached) and returns the LONGEST-PREFIX preopen fd plus the remainder.
-
-/// The probe: write / exists / read-back the ABSOLUTE path given as argv[0].
-/// Each line it prints goes through a different WASI path call, so a
-/// mis-resolved dirfd shows up whichever syscall drops it.
 const PREOPEN_PROBE_SRC: &str = "import fs\n\
      import env\n\
      \n\
@@ -460,8 +338,6 @@ const PREOPEN_PROBE_SRC: &str = "import fs\n\
      \x20 }\n\
      }\n";
 
-/// Build `PREOPEN_PROBE_SRC` to wasm in `dir`, or `None` when the toolchain is
-/// unavailable (the same skip discipline as the rest of this file).
 fn build_preopen_probe(dir: &Path) -> Option<std::path::PathBuf> {
     if Command::new(almide_bin()).arg("--version").output().is_err() {
         return None;
@@ -491,8 +367,6 @@ fn build_preopen_probe(dir: &Path) -> Option<std::path::PathBuf> {
     Some(wasm_path)
 }
 
-/// Run `wasm` on wasmtime with the given preopens (IN ORDER — the first is fd 3)
-/// and one guest path argument. Returns trimmed stdout.
 fn run_with_preopens(wasm: &Path, dirs: &[String], guest_path: &str) -> String {
     let mut cmd = Command::new("wasmtime");
     for d in dirs {
@@ -510,20 +384,12 @@ fn run_with_preopens(wasm: &Path, dirs: &[String], guest_path: &str) -> String {
 fn wasm_multi_preopen_resolves_to_the_right_root() {
     let dir = tempfile::tempdir().unwrap();
     let Some(wasm) = build_preopen_probe(dir.path()) else { return };
-    // `tempdir()` can hand back a symlinked path (macOS `/var` -> `/private/var`);
-    // canonicalize so the guest's absolute path is the one wasmtime resolves
-    // through the `/` preopen, and so the decoy below is built from the same
-    // spelling the guest will send.
     let sandbox = std::fs::canonicalize(dir.path()).unwrap();
     let first = sandbox.join("first");
     let second = sandbox.join("second");
     std::fs::create_dir_all(&first).unwrap();
     std::fs::create_dir_all(&second).unwrap();
 
-    // ── Cell B: two preopens, `/` SECOND, and the stripped path does not exist
-    // under the first. Pre-#1394 this was a loud `write=ERR[No such file or
-    // directory (os error 2)]` — fd 3 was `first/`, which has no `<sandbox>`
-    // subtree inside it.
     let target_b = second.join("b.txt");
     let out = run_with_preopens(
         &wasm,
@@ -541,10 +407,6 @@ fn wasm_multi_preopen_resolves_to_the_right_root() {
         target_b.display()
     );
 
-    // ── Cell C: the SILENT one. Same two preopens, but the stripped path DOES
-    // exist under `first/`, so the pre-#1394 floor answered `ok(())` and put the
-    // bytes in a completely different host file — no error anywhere. Build that
-    // decoy explicitly: `first/` + the guest path minus its leading '/'.
     let target_c = second.join("c.txt");
     let stripped = target_c.to_str().unwrap().trim_start_matches('/');
     let decoy = first.join(stripped);
@@ -567,9 +429,6 @@ fn wasm_multi_preopen_resolves_to_the_right_root() {
         target_c.display()
     );
 
-    // ── Control: ONE preopen, `/` — the configuration every other gate runs.
-    // This arm must behave exactly as it did pre-#1394; if the fix changed
-    // anything here it broke the whole suite, and this says so directly.
     let target_a = second.join("a.txt");
     let out = run_with_preopens(&wasm, &["/".to_string()], target_a.to_str().unwrap());
     assert_eq!(out, "write=OK\nexists=yes\nread=PREOPEN-MULTI");
@@ -578,14 +437,6 @@ fn wasm_multi_preopen_resolves_to_the_right_root() {
 
 #[test]
 fn wasm_mapped_preopen_matches_the_guest_prefix() {
-    // The exact preopen shape `src/cli/run.rs::wasmtime_fs_args` builds on
-    // Windows: `--dir=.`-style launcher cwd (fd 3) plus the host temp dir MAPPED
-    // at the guest path `/tmp` (fd 4), with `TMPDIR=/tmp` steering `fs.temp_dir`
-    // to produce `/tmp/...` paths. Pre-#1394 such a path stripped to `tmp/...`
-    // and resolved against fd 3 — the mapping set up for it was never consulted.
-    // Reproduced here on Unix, where the same two-preopen shape is expressible;
-    // the Windows CI job never writes through `fs.temp_dir`, which is why this
-    // went unreached.
     let dir = tempfile::tempdir().unwrap();
     let Some(wasm) = build_preopen_probe(dir.path()) else { return };
     let sandbox = std::fs::canonicalize(dir.path()).unwrap();
@@ -618,11 +469,6 @@ fn wasm_mapped_preopen_matches_the_guest_prefix() {
 
 #[test]
 fn wasm_preopen_prefix_match_stops_at_a_component_boundary() {
-    // The longest-prefix rule matches on '/'-separated COMPONENTS, so a preopen
-    // named `<sandbox>/pre` must not claim `<sandbox>/prefix/...`. Both dirs
-    // exist and `/` is preopened too, so a naive byte-prefix rule would silently
-    // write into `pre/` — the same silent-wrong-file class as cell C, one layer
-    // down, and the reason the match tests `path[len(name)] == '/'`.
     let dir = tempfile::tempdir().unwrap();
     let Some(wasm) = build_preopen_probe(dir.path()) else { return };
     let sandbox = std::fs::canonicalize(dir.path()).unwrap();

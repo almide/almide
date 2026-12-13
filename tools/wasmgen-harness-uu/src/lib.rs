@@ -17,9 +17,6 @@ pub fn compile_source_to_wasm(source: &str) -> Result<Vec<u8>, String> {
     let modules = almide::wasm_route::ModuleSource::Provided(&bundled);
     let routed = almide::wasm_route::render_wasm_routed("in.almd", source, modules, opts)
         .map_err(|e| format!("wall: {e:?}"))?;
-    // The structural module followed by its stock-WASI form when the
-    // transform serves every host op — byte-for-byte what the native harness
-    // writes.
     let mut bytes = routed.bytes.clone();
     if let Ok(wasi) = routed.stock_wasi() {
         bytes.extend_from_slice(&wasi);

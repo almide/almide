@@ -1,23 +1,3 @@
-//! SynthesizedNameCapture — a compiler temp read under another temp's name.
-//!
-//! The Rust walker renders a variable by its NAME (`RenderContext::var_name`),
-//! not by its `VarId`. Two distinct compiler-synthesized temps that share a
-//! fixed name are therefore one Rust identifier: when both are bound in one
-//! scope and the first is read after the second is bound, Rust's shadowing
-//! hands the read the SECOND value. The program compiles and computes the
-//! wrong result — #3049 (`let __hoist = arg(s, 1); let __hoist = arg(s, 0);
-//! assign(s, __hoist, __hoist)`) and the `__opnd` operand hoist
-//! (`a()! - b()!` evaluated `b - b`), both silent native miscompiles while
-//! wasm, which keys locals by `VarId`, answered correctly.
-//!
-//! This check re-resolves every read of a synthesized (`VarInfo::synthetic`) var the
-//! way rustc will — innermost enclosing binding of that NAME — and refuses the
-//! program when the binding found is a different `VarId`. It runs on the
-//! final IR of the Rust target, in debug and release, so the bug class aborts
-//! with a `[COMPILER BUG]` report instead of emitting a wrong program. The
-//! producer-side rule it enforces: a pass that can bind the same temp kind
-//! twice in one scope allocates through `VarTable::alloc_fresh`.
-
 use std::collections::HashMap;
 use almide_ir::*;
 use almide_ir::visit::{IrVisitor, walk_expr, walk_stmt};
@@ -39,8 +19,6 @@ impl std::fmt::Display for CapturedTemp {
     }
 }
 
-/// A compiler temp by construction (`VarInfo::synthetic`, #3333) — not by
-/// spelling: a user `let __x` renders in the user space and cannot meet one.
 fn is_synthesized(info: &VarInfo) -> bool {
     info.synthetic
 }
@@ -88,8 +66,6 @@ impl Resolver<'_> {
         }
     }
 
-    /// A statement list in its own scope: each statement's expressions are
-    /// resolved before its own bindings enter scope (`let x = x + 1`).
     fn stmts_scoped(&mut self, stmts: &[IrStmt], tail: Option<&IrExpr>) {
         self.scopes.push(HashMap::new());
         for s in stmts {
@@ -209,8 +185,6 @@ mod tests {
         p
     }
 
-    /// The #3049 shape: two temps named `__hoist` bound in one block, both
-    /// read after the second — the first read is captured.
     #[test]
     fn two_fixed_name_temps_read_after_the_second_bind_are_flagged() {
         let mut vt = VarTable::new();
@@ -231,8 +205,6 @@ mod tests {
         assert!(collect_captured_temps(&program(vt, body)).is_empty());
     }
 
-    /// A read BEFORE the shadowing bind, and a same-named temp in a NESTED
-    /// block, are both sound Rust — neither may be flagged.
     #[test]
     fn sequential_reuse_and_nested_scopes_are_not_flagged() {
         let mut vt = VarTable::new();
@@ -248,7 +220,6 @@ mod tests {
         assert!(collect_captured_temps(&program(vt, body)).is_empty());
     }
 
-    /// A user-named var is never judged: Almide's own shadowing rules own it.
     #[test]
     fn user_names_are_out_of_scope() {
         let mut vt = VarTable::new();
@@ -258,8 +229,6 @@ mod tests {
         assert!(collect_captured_temps(&program(vt, body)).is_empty());
     }
 
-    /// A user binding that SPELLS a temp's name renders in the user space,
-    /// so a temp bound over it cannot capture its read (#3333).
     #[test]
     fn a_user_binding_spelling_a_temp_name_is_not_a_temp() {
         let mut vt = VarTable::new();

@@ -1,22 +1,3 @@
-//! #2405: the parity manifest generators refuse to record goldens from a tree
-//! the rows would not reproduce on — and nothing is written when they do.
-//!
-//! The three generators (`scripts/gen-{ast,check,run}-manifest.sh`) wrote
-//! happily from any tree: an ORACLE older than the sources, a released binary
-//! off PATH, a worktree 22 commits behind develop with two emitter changes in
-//! between, an untracked fixture. The only trace was the `# oracle:` header,
-//! which the gate deliberately skips. These tests forge each of those trees
-//! and read the refusal text, the way a developer meets it.
-//!
-//! Two kinds of fixture. The BINARY forgeries run the real generators in this
-//! repository with a fake `almide` (a shell script answering `--version`),
-//! and assert the committed goldens are byte-identical afterwards — the
-//! refusal must come before the generator truncates its outputs. The TREE
-//! forgeries (an untracked fixture, a branch behind its upstream) cannot be
-//! staged in this repository without disturbing it, so they run the shared
-//! check (`scripts/lib/oracle-header.sh`, `refuse_stale_tree`) in a
-//! throwaway git repository built to shape.
-
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -37,7 +18,6 @@ const GOLDENS: &[&str] = &[
 
 const GENERATORS: &[&str] = &["gen-ast-manifest", "gen-check-manifest", "gen-run-manifest"];
 
-/// A fake `almide` that answers `--version` with `line` and nothing else.
 fn fake_oracle(at: &Path, line: &str) -> PathBuf {
     mkdir(at.parent().expect("the oracle path has a directory"));
     write(at, &format!("#!/bin/sh\n[ \"$1\" = --version ] && echo '{line}'\n"));
@@ -57,14 +37,11 @@ fn tempdir() -> tempfile::TempDir {
     tempfile::tempdir().expect("create a temp dir")
 }
 
-/// Set `at`'s mtime to `stamp` (`touch -t` form).
 fn retouch(at: &Path, stamp: &str) {
     let touched = Command::new("touch").args(["-t", stamp]).arg(at).status().expect("spawn touch");
     assert!(touched.success(), "touch -t {stamp} {}", at.display());
 }
 
-/// `script` run by bash in `root` with `ORACLE` set; `mode` sets or clears
-/// `ALMIDE_MANIFEST_TREE_CHECK`.
 fn bash_in(root: &Path, oracle: &Path, script: &str, mode: Option<&str>) -> Run {
     let mut cmd = Command::new("bash");
     cmd.args(["-c", script]).current_dir(root).env("ORACLE", oracle);
@@ -98,8 +75,6 @@ impl From<std::process::Output> for Run {
 fn run_generator(generator: &str, oracle: &Path, mode: Option<&str>) -> Run {
     let mut cmd = Command::new("bash");
     cmd.arg(format!("scripts/{generator}.sh")).current_dir(root()).env("ORACLE", oracle);
-    // The generators' own refusals are the subject, not the CI slice a PR
-    // shard inherits (which would refuse a whole-file regen first).
     cmd.env_remove("ALMIDE_CI_SLICE");
     match mode {
         Some(m) => cmd.env("ALMIDE_MANIFEST_TREE_CHECK", m),
@@ -108,8 +83,6 @@ fn run_generator(generator: &str, oracle: &Path, mode: Option<&str>) -> Run {
     Run::from(cmd.output().expect("spawn bash"))
 }
 
-/// Every generator refuses with `needle` in its refusal, and the goldens are
-/// untouched afterwards.
 fn every_generator_refuses(oracle: &Path, needle: &str) {
     let root = root();
     let before = snapshot(&root);
@@ -161,8 +134,6 @@ fn an_unstamped_binary_from_outside_this_tree_is_refused_by_every_generator() {
 
 #[test]
 fn an_unstamped_binary_older_than_the_sources_is_refused_by_every_generator() {
-    // Built in this tree (under target/), unstamped, and dated before every
-    // source: the mtime fallback — what `cargo build` itself keys on.
     let at = root().join(format!("target/almide-corpus-stale-oracle-{}/almide", std::process::id()));
     let oracle = fake_oracle(&at, &format!("almide {} (dev)", tree_version()));
     retouch(&oracle, "200001010000");
@@ -174,28 +145,17 @@ fn an_unstamped_binary_older_than_the_sources_is_refused_by_every_generator() {
 
 #[test]
 fn the_override_is_explicit_and_says_so() {
-    // `off` records anyway (a deliberate act) and leaves a warning as the
-    // trace; a misspelled mode is not an override.
     let dir = tempdir();
     let oracle = fake_oracle(&dir.path().join("almide"), "almide 0.0.1 (dev)");
     let r = run_generator("gen-ast-manifest", &oracle, Some("of"));
     assert_eq!(r.code, Some(2), "a misspelled mode must not pass; stderr:\n{}", r.err);
     assert!(r.err.contains("ALMIDE_MANIFEST_TREE_CHECK=of: expected strict, gate or off"), "{}", r.err);
-    // Under `off` a generator would proceed past the check and truncate the
-    // committed goldens (the fake oracle emits nothing), so the override is
-    // asserted on the shared check alone: it passes, and it says so.
     let Run { out, err, .. } =
         bash_in(&root(), &oracle, ". scripts/lib/oracle-header.sh; refuse_stale_tree; echo rc=$?", Some("off"));
     assert!(out.contains("rc=0"), "off must pass the check; stdout:\n{out}\nstderr:\n{err}");
     assert!(err.contains("::warning::ALMIDE_MANIFEST_TREE_CHECK=off"), "off must leave a trace; stderr:\n{err}");
 }
 
-// ── tree forgeries: a throwaway repository built to shape ───────────────────
-
-/// A git repository with the layout the check reads: a root Cargo.toml whose
-/// `[workspace.package]` version differs from `[package]`'s (the trap), a
-/// committed spec fixture, a compiler source, the shared library copied in,
-/// and a fake oracle built in-tree (under target/) after every source.
 struct Forge {
     _dir: tempfile::TempDir,
     root: PathBuf,
@@ -223,7 +183,6 @@ impl Forge {
         f.git(&["add", "-A"]);
         f.git(&["commit", "-q", "-m", "seed"]);
         let oracle = fake_oracle(&root.join("target/release/almide"), "almide 9.9.9 (dev)");
-        // Strictly newer than every source: `find -newer` compares whole seconds.
         retouch(&oracle, "203001010000");
         Forge { oracle, ..f }
     }
@@ -257,7 +216,6 @@ fn the_tree_version_is_the_package_one_not_the_workspace_one() {
     let f = Forge::new();
     let r = bash_in(&f.root, &f.oracle, ". scripts/lib/oracle-header.sh; tree_version", None);
     assert_eq!(r.out.trim(), "9.9.9");
-    // …and the Rust reader agrees.
     assert_eq!(almide_corpus::tree_version(&f.root), "9.9.9");
 }
 
@@ -269,7 +227,6 @@ fn an_untracked_fixture_is_refused_until_it_is_added() {
     assert_eq!(r.code, Some(1), "stderr:\n{}", r.err);
     assert!(r.err.contains("untracked .almd fixture(s) under spec/"), "{}", r.err);
     assert!(r.err.contains("  spec/lang/forgotten.almd"), "the fixture is named; stderr:\n{}", r.err);
-    // The gate keeps this check even while vouching for the binary.
     let g = f.check(Some("gate"));
     assert_eq!(g.code, Some(1), "gate mode must still refuse an untracked fixture; stderr:\n{}", g.err);
     assert!(g.err.contains("spec/lang/forgotten.almd"), "{}", g.err);
@@ -290,17 +247,12 @@ fn a_worktree_behind_its_upstream_is_refused_and_the_emitter_commits_are_named()
     f.git(&["commit", "-q", "-m", "Prose only"]);
     f.git(&["checkout", "-q", "fix"]);
     f.git(&["branch", "-q", "--set-upstream-to=main"]);
-    // The checkout back to `fix` restored emit.rs with a fresh mtime; the
-    // oracle is dated 2030, so the binary check stays quiet and the refusal
-    // is the tree's alone.
     let r = f.check(None);
     assert_eq!(r.code, Some(1), "stderr:\n{}", r.err);
     assert!(r.err.contains("this worktree is 2 commit(s) behind main"), "{}", r.err);
     assert!(r.err.contains("1 of them touch compiler sources:"), "{}", r.err);
     assert!(r.err.contains("Change the emitter"), "the emitter commit is named; stderr:\n{}", r.err);
     assert!(!r.err.contains("Prose only"), "a prose-only commit is not named as an emitter change; stderr:\n{}", r.err);
-    // The gate vouches for the binary and judges a detached commit: no upstream
-    // comparison there.
     let g = f.check(Some("gate"));
     assert_eq!(g.code, Some(0), "gate mode does not compare against upstream; stderr:\n{}", g.err);
 }
@@ -332,7 +284,6 @@ fn the_committed_header_is_verified_before_a_gate_regenerates_over_it() {
     assert_eq!(r.code, Some(1), "a release binary's rows are refused; stderr:\n{}", r.err);
     let r = verify("row\n");
     assert_eq!(r.code, Some(1), "no header at all is refused; stderr:\n{}", r.err);
-    // The Rust readers apply the same predicate.
     assert!(almide_corpus::verify_oracle_header(&f.root, "# oracle: almide 9.9.9 (dev) at 0 — x\n").is_ok());
     assert!(almide_corpus::verify_oracle_header(&f.root, "# oracle: almide 9.9.8 (dev) at 0 — x\n").is_err());
     assert!(almide_corpus::verify_oracle_header(&f.root, "# oracle: almide 9.9.9 (release, 0) at 0 — x\n").is_err());

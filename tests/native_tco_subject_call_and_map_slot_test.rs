@@ -1,13 +1,3 @@
-//! #3550 on the certified native render: two heap self tail calls the loop
-//! conversion used to decline, so the function walled onto the standard
-//! codegen.
-//!
-//! - A tail call in an arm of a `match` whose subject is itself a self call
-//!   (`match f(l, ..) { some(b2) => f(r, .., b2), none => none }`): the
-//!   subject stays a real call inside the loop body, as a recursing base does.
-//! - A result slot holding a `Map` (a `mut` record param with a map field
-//!   returns it beside the result): its placeholder is an empty map.
-
 fn render(src: &str) -> Result<String, String> {
     let src = src.to_string();
     std::thread::Builder::new()
@@ -18,7 +8,6 @@ fn render(src: &str) -> Result<String, String> {
         .unwrap()
 }
 
-/// The body of the rendered fn whose name contains `fn_name`.
 fn body_of(out: &str, fn_name: &str) -> (String, String) {
     let lines: Vec<&str> = out.lines().collect();
     let at = lines
@@ -60,7 +49,6 @@ effect fn main() -> Unit = {
     let out = render(src).unwrap_or_else(|e| panic!("the subject-call tail walls: {e}"));
     let (name, body) = body_of(&out, "matches");
     assert!(body.contains("while") || body.contains("loop"), "matches is a loop:\n{body}");
-    // The subject's call stays: one real self call in the loop body.
     assert_eq!(body.matches(&format!("{name}(")).count(), 1, "only the subject calls itself:\n{body}");
 }
 

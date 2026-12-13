@@ -1,7 +1,3 @@
-//! Execute the Float32 primitive family at both optimization levels. Raw
-//! bit observations preserve NaN payloads; arithmetic compares NaNs by class
-//! because their payload is not specified by the floating-point operations.
-
 use almide_mir::render_native::{render_native_items, NativeSigKind as S, NativeSigs};
 use almide_mir::{FBinOp as B, FCmpOp as C, FUnOp as U, MirFunction, MirParam, MirProgram, Op, PrimKind as P, Repr, ScalarWidth, ValueId};
 use std::process::Command;

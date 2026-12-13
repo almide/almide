@@ -1,12 +1,3 @@
-//! The wasm lowering of the subprocess family frames its argument list in
-//! work linear in the list.
-//!
-//! `__proc_argv` (stdlib/process_wasm.almd) concatenated the cells with
-//! `list.fold("", (acc, c) => acc + c)`, copying the growing frame once per
-//! argument: 400 arguments allocated 0.4 MB, 3200 allocated 25.7 MB, and 256
-//! calls with 1600 arguments ran the canonical allocator out of memory.
-//! Found by the stdlib inspection (`xtarget-fuzz inspect process.exec`,
-//! complexity at n=160000).
 #![cfg(unix)]
 use std::process::Command;
 
@@ -41,6 +32,5 @@ effect fn main() -> Unit = {{
 #[test]
 fn framing_four_times_the_arguments_allocates_about_four_times_the_bytes() {
     let (small, large) = (allocated_bytes(800), allocated_bytes(3200));
-    // Linear framing gives ~4x; the quadratic fold gave ~16x.
     assert!(large < small * 6, "800 args: {small} B, 3200 args: {large} B");
 }

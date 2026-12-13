@@ -1,12 +1,3 @@
-//! #3538: on wasm, `option.zip` and `result.partition` copied each payload
-//! out of their inputs into a new block without its credit. A temporary input
-//! (`option.zip(string.get(s, 0), …)`, `result.partition(list.map(…))`) then
-//! freed the payload under the tuple / lists — the printed strings were
-//! garbage — and a let-bound input was released twice.
-//!
-//! The program covers temporary and let-bound inputs, handle payloads (String,
-//! List) in either position, and `none`. The expected output is native's; the
-//! wasm leg must print the same and leave nothing live.
 use std::process::Command;
 
 const SOURCE: &str = r#"fn mk(i: Int) -> Result[String, String] = if i % 2 == 0 then ok("ok" + int.to_string(i)) else err("e" + int.to_string(i))

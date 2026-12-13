@@ -1,13 +1,3 @@
-//! #3216 — a `for` binder read only inside a fused chain lambda is iterated
-//! by reference on native.
-//!
-//! The clone pass iterates `for j in js` by reference when every use of `j`
-//! only reads it (`only_borrowed_uses`). An occurrence inside a fused chain
-//! (`list.any(ids, (x) => x == j)`) was refused outright, so the loop
-//! rendered `for j in js.iter().cloned()`: one String copy per element for
-//! a body that only compares. A chain lambda runs inside the loop iteration
-//! and never outlives it, so a read there is a borrow like any other. A
-//! chain that keeps the binder (`list.map(ids, (x) => j)`) still owns it.
 use std::process::Command;
 
 const SRC: &str = r#"fn hits(js: List[String], ids: List[String]) -> Int = {
@@ -55,9 +45,6 @@ fn a_binder_read_in_a_chain_is_iterated_by_reference() {
     let out = Command::new(env!("CARGO_BIN_EXE_almide")).arg(&file).args(["--target", "rust"]).output().expect("emit");
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let rust = String::from_utf8_lossy(&out.stdout);
-    // `hits` only reads `j`; `pairs` and `keeps` copy it where the chain
-    // needs an owned value (`j.clone()` inside the lambda), so the loop need
-    // not copy each element first either.
     for name in ["hits", "pairs", "keeps"] {
         let body = fn_body(&rust, name);
         assert!(body.contains("for j in js.iter() {"), "{name}: the binder is iterated by reference:\n{body}");

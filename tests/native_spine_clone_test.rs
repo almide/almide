@@ -1,19 +1,3 @@
-//! #4661: a recursive variant value is copied along its chain in a loop
-//! (`render_native_spine_clone`), and a payload is not moved out of a value
-//! while a sibling payload of it is still lent (`render_native_addr`).
-//!
-//! - A function that takes a long chain by value copies it per call. The
-//!   derived copy recursed once per level; the loop copy builds the same
-//!   value, one block per level, in a constant number of frames.
-//! - `Link(name, xs, rest) => total(rest, k + list.len(xs))` moved `rest` out
-//!   of the block `xs` was still a slice of: the render was refused by the
-//!   Rust compiler.
-//!
-//! Each program prints the same text on the native render (the ownership
-//! certificate required, rendered by the certified render itself) and on
-//! wasm; the shape of the rendered copy and the blocks a copy allocates are
-//! asserted, never a wall-clock time.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -27,7 +11,6 @@ fn scratch(tag: &str) -> PathBuf {
     dir
 }
 
-/// (stdout, stderr) of `almide run <src>` on `target`, the certificate required.
 fn run(src: &Path, target: Option<&str>, alloc: bool) -> (String, String) {
     let mut cmd = Command::new(almide());
     cmd.arg("run").arg(src).env("ALMIDE_CERTIFY_OWNERSHIP", "fail");
@@ -41,7 +24,6 @@ fn run(src: &Path, target: Option<&str>, alloc: bool) -> (String, String) {
     (String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
 }
 
-/// The counting allocator's `allocs` for `source`.
 fn allocs(tag: &str, source: &str) -> u64 {
     let dir = scratch(tag);
     let src = dir.join("prog.almd");
@@ -52,8 +34,6 @@ fn allocs(tag: &str, source: &str) -> u64 {
     line.split_whitespace().find_map(|kv| kv.strip_prefix("allocs=")).and_then(|v| v.parse().ok()).unwrap_or_else(|| panic!("malformed report `{line}`"))
 }
 
-/// `source` prints `expected` on the native render and on wasm, and the
-/// native build is the certified render's own.
 fn prints(tag: &str, source: &str, expected: &str) {
     if let Err(e) = almide_mir::pipeline::try_render_rust_source(source) {
         panic!("{tag} left the certified render: {e:?}");
@@ -68,9 +48,6 @@ fn prints(tag: &str, source: &str, expected: &str) {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A chain with a branching and a string leaf, a search tree, an expression
-/// type with no case without fields, and a list whose links hold a string
-/// and a list beside the rest of the chain.
 const SHAPES: &str = r#"type Level = | LZero | LSucc(Level) | LMax(Level, Level) | LParam(String)
 type Tree = | Leaf | Node(Tree, Int, Tree)
 type Expr = | Num(Int) | Add(Expr, Expr) | Neg(Expr)
@@ -141,7 +118,6 @@ fn shapes(depth: usize) -> String {
 
 #[test]
 fn copies_of_recursive_values_print_the_same_on_both_targets() {
-    // Each value is read again after a call that took a copy of it.
     prints(
         "shapes",
         &shapes(5000),
@@ -152,26 +128,20 @@ fn copies_of_recursive_values_print_the_same_on_both_targets() {
 #[test]
 fn a_type_with_a_fieldless_case_and_an_own_last_field_gets_the_loop_copy() {
     let rust = almide_mir::pipeline::try_render_rust_source(&shapes(10)).expect("the certified render");
-    // `Level`, `Tree` and `Chain` descend their last field in a loop.
     assert_eq!(rust.matches("impl Clone for AlmdRec").count(), 3, "{rust}");
     assert_eq!(rust.matches("dst = match dst {").count(), 4, "{rust}");
     for name in ["Level", "Tree", "Chain"] {
         assert!(rust.contains(&format!("/// variant `{name}`\n#[derive(PartialEq)]\nenum")), "{name}: {rust}");
     }
-    // `Expr` has no case without fields to stand in the hole: derived.
     assert!(rust.contains("/// variant `Expr`\n#[derive(Clone, PartialEq)]\nenum"), "{rust}");
 }
 
 #[test]
 fn a_copy_of_a_chain_allocates_one_block_per_level() {
-    // Three calls copy the chain: twice the depth is twice the blocks, with
-    // nothing added per copy but the levels themselves.
     let (small, large) = (allocs("chain-2000", &shapes(2000)), allocs("chain-4000", &shapes(4000)));
     assert!(large > small && large - small < 2 * small, "{small} blocks at depth 2000, {large} at 4000");
 }
 
-/// A link holds a string and a list beside the rest of the chain; each walk
-/// reads one of them after (or while) the rest is handed on.
 const LINKS: &str = r#"type T = | Nil | Cons(String, List[Int], T)
 
 fn mk(n: Int, acc: T) -> T = if n == 0 then acc else mk(n - 1, Cons("n" + int.to_string(n), [n, n * 3], acc))
@@ -196,7 +166,5 @@ effect fn main() -> Unit = {
 
 #[test]
 fn a_payload_read_beside_the_one_handed_on_prints_the_same_on_both_targets() {
-    // The list's slice stayed lent while the rest was moved out of the same
-    // block: the Rust compiler refused the render (E0502).
     prints("links", LINKS, "20 61 n1n2n3n4n5 n52n42n32n22n12. n12n22n32n42n52.\n9 13 hn1n2 n22n12h0. true\n");
 }

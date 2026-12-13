@@ -1,14 +1,5 @@
-//! #3649: an `@intrinsic` whose native body puts a `Send` bound on a generic
-//! (it runs its callback on threads) is reached from a stdlib signature whose
-//! type variables carry no bound, so the checker admits a non-`Send` type —
-//! a Matrix or Bytes (`Rc` underneath), a closure value (`Rc<dyn Fn>`). Each
-//! such intrinsic must have a `<name>_seq` twin with no `Send` bound, which
-//! RustLowering routes a non-`Send` call to. A new threaded intrinsic without
-//! a twin fails here instead of as a rustc E0277 in a user's program.
-
 use almide_codegen::generated::rust_runtime::RUST_RUNTIME_MODULES;
 
-/// The generic clause of `pub fn <name><…>(`, if the runtime defines `name`.
 fn generics_of<'a>(name: &str) -> Option<&'a str> {
     let head = format!("pub fn {name}");
     RUST_RUNTIME_MODULES.iter().find_map(|(_, src)| {

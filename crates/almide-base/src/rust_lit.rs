@@ -1,13 +1,3 @@
-//! Escaping user text into the body of a generated Rust `"…"` literal.
-//!
-//! One rule for every native renderer that splices an Almide string into
-//! Rust source. Besides the characters that would end or reshape the literal
-//! (`\`, `"`, newline, tab, carriage return), it escapes the Unicode bidi
-//! controls U+202A–U+202E and U+2066–U+2069 as `\u{XXXX}`: rustc's
-//! deny-by-default `text_direction_codepoint_in_literal` rejects them raw
-//! (#3438). The escape denotes the same code point, so the program's string is
-//! unchanged; only its spelling in the generated source is.
-
 /// Whether `c` is one of the code points rustc refuses raw in a literal.
 pub fn is_bidi_control(c: char) -> bool {
     matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')

@@ -1,8 +1,3 @@
-//! #4165: a derived `Codec.decode` error inside a `List` element carries the
-//! element's index in its path (`at cmds[0]`, `at cmds[0].text`). Native framed
-//! it through `almide_rt_value_decode_list`; the wasm leg decodes through the
-//! derived `T.__list_dec_go` worker, which dropped the `[i]` (`at cmds`). Error
-//! text is observable output, so both legs must print the same bytes.
 use std::process::Command;
 
 const SOURCE: &str = r#"import json

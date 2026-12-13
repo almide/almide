@@ -1,19 +1,6 @@
-//! Self-tail-call LOOP CONVERSION — a contained peephole over the
-//! ENCODED body (depth comes from parsing truth, not bookkeeping):
-//! wrap the body in one `loop`, and rewrite every `return_call $self`
-//! into `local.set` of the params (reverse order — the args are already
-//! on the stack) plus `br` to the loop head. Semantics are unchanged
-//! (same values, same termination, still constant stack); the win is
-//! ~1.4ns/call of wasmtime tail-call overhead on hot self-recursion
-//! (the stage-55 recursion kernel: 30M calls). Mutual recursion keeps
-//! `return_call` untouched.
-
 use wasm_encoder::reencode::{Reencode, RoundtripReencoder};
 use wasm_encoder::{BlockType, Function, Instruction, ValType};
 
-/// Rewrite `f` if it return_calls `self_idx`; None = no site (unchanged).
-/// `origin` receives, per instruction of the result, the ordinal of the
-/// instruction of `f` it came from (#1315: the line table follows it).
 pub(crate) fn loop_convert(
     f: &Function,
     param_vts: &[ValType],
@@ -23,8 +10,6 @@ pub(crate) fn loop_convert(
 ) -> Option<Function> {
     let mut bytes = Vec::new();
     wasm_encoder::Encode::encode(f, &mut bytes);
-    // Function::encode writes a code-section entry: LEB byte-length
-    // FIRST, then locals + body — skip the length prefix.
     let mut off = 0;
     while bytes[off] & 0x80 != 0 {
         off += 1;
@@ -60,7 +45,6 @@ pub(crate) fn loop_convert(
     });
     origin.clear();
     origin.push(0);
-    // depth = blocks currently open, INCLUDING our loop.
     let mut depth: u32 = 1;
     let mut ops = body.get_operators_reader().ok()?;
     let mut k: u32 = 0;
@@ -73,7 +57,6 @@ pub(crate) fn loop_convert(
             | wasmparser::Operator::If { .. } => depth += 1,
             wasmparser::Operator::End => {
                 if depth == 1 {
-                    // the function's closing `end`: close our loop first.
                     out.instructions().end().end();
                     origin.extend([k - 1, k - 1]);
                     return Some(out);

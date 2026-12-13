@@ -1,10 +1,3 @@
-//! `almide docs-gen --check` regression & drift-detection tests.
-//!
-//! The check runs in the repo root (which is the test's CWD by default
-//! in cargo). It must pass on a clean checkout — if this test breaks,
-//! either `llms.txt` or a source-of-truth input has drifted and the
-//! other side needs a matching update before merge.
-
 use std::process::Command;
 
 fn almide() -> &'static str {

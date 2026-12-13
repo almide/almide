@@ -1,19 +1,3 @@
-//! A user type that shares its name with a stdlib-owned type derives `Codec`
-//! as its own type (#4273).
-//!
-//! `secret` brought a generic `Secret[A]` into the stdlib. A user's
-//! `type Secret: Codec = { .. }` then went wrong in two places:
-//!
-//! - in a package module, the derive was also recorded under the bare name
-//!   `Secret` — the stdlib's generic type — so the derive check reported
-//!   E023 "is generic" (5,837 of them in teastia);
-//! - in a single file, the derived `decode` built a bare `Secret { .. }`
-//!   while the type is declared under its shadow scope `self.Secret`
-//!   (#1828), and rustc failed with E0422.
-//!
-//! Nothing here is specific to `Secret`: the other stdlib-owned names
-//! (`Regex`, `FileStat`) take the same path, a record and a variant.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 

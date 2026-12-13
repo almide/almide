@@ -1,30 +1,3 @@
-// The `!` call sites of a CAN-ERR `mut`-param callee (C-132, #2917), respelled into the
-// shapes the lowering executes. `include!`d from mod_c_tail.rs; run per statement list by
-// `normalize_stmt_lists`.
-//
-// The err-carry rewrite (almide_ir::mut_param_err_carry) gives such a callee the carrier
-// `Result[(T, Buf..), (String, Buf..)]` (was-Unit: `Result[Buf.., (String, Buf..)]`) and
-// emits three call-site forms. Its non-`!` form, the WRITE-VISIBLE one,
-//
-//   let (r, b') = match f(p) { ok((t, b)) => (ok(t), b), err((m, b)) => (err(m), b) }
-//
-// lowers, and so does a let-bound `!` over the Result it yields. Its two `!` forms put a
-// raising arm (`err(m)!`) in a match over the effect call itself, which walls. Both are
-// rewritten here into the write-visible match followed by the `!`, with the write-backs
-// exactly where the original runs them:
-//
-//   non-carried place:  let P = match f(p) { ok(x) => x, err((m, _)) => err(m)! }
-//                   ≡   let (r, b') = <write-visible>; let t = r!; let P = (t, b')
-//     (the `!` raises BEFORE `P` binds, so on err nothing is written back, as before);
-//
-//   carried place:      match f(p) { ok((t, b)) => { p = b; t }, err((m, b)) => { p = b; err((m, p))! } }
-//                   ≡   let (r, b') = <write-visible>; p = b';
-//                       let q = match r { ok(v) => ok(v), err(m') => err((m', p)) }; q!
-//     (both arms wrote back before the raise, so the write-back moves before it).
-//
-// Anything else is left alone.
-
-/// Rewrite the C-132 `!` call sites in one statement list.
 fn rewrite_c132_bang_sites(stmts: &mut Vec<almide_ir::IrStmt>, vt: &mut almide_ir::VarTable) {
     let mut i = 0;
     while i < stmts.len() {
@@ -59,8 +32,6 @@ fn c132_result_ty(ok: &Ty, err: &Ty) -> Ty {
     Ty::Applied(almide_lang::types::constructor::TypeConstructorId::Result, vec![ok.clone(), err.clone()].into())
 }
 
-/// The carrier's err half `(String, Buf..)`: the buffer types, when `ty` is
-/// `Result[_, (String, Buf..)]`.
 fn c132_err_buffers(ty: &Ty) -> Option<(Ty, Vec<Ty>)> {
     use almide_lang::types::constructor::TypeConstructorId;
     let Ty::Applied(TypeConstructorId::Result, a) = ty else { return None };
@@ -69,16 +40,12 @@ fn c132_err_buffers(ty: &Ty) -> Option<(Ty, Vec<Ty>)> {
     (matches!(first, Ty::String) && !bufs.is_empty()).then(|| (ok.clone(), bufs.to_vec()))
 }
 
-/// The value tail of an arm: `err(e)!` → `Some(e)`.
 fn c132_raised(e: &IrExpr) -> Option<&IrExpr> {
     let IrExprKind::Unwrap { expr } = &e.kind else { return None };
     let IrExprKind::ResultErr { expr: m } = &expr.kind else { return None };
     Some(m)
 }
 
-/// The write-visible match over `subject`: each arm yields `(ok(t) | err(m), buffers..)`.
-/// `ok_arm` is the Ok arm's (pattern, Ok value, buffer reads); the Err arm binds fresh
-/// `(m, b..)` itself. Returns the destructuring `let (r, b'..) = <match>` and `(r, b'..)`.
 fn c132_write_visible(
     subject: &IrExpr,
     ok_arm: (almide_ir::IrPattern, IrExpr, Vec<IrExpr>),
@@ -135,8 +102,6 @@ fn c132_write_visible(
     (stmt, r, bufs)
 }
 
-/// The non-carried `!` site's match (`match f(p) { ok(x) => x, err((m, _..)) => err(m)! }`)
-/// as `(the bound value, the call)`, or `None` for any other statement.
 fn c132_noncarried_match(stmt: &almide_ir::IrStmt) -> Option<(&IrExpr, &IrExpr)> {
     use almide_ir::{IrPattern, IrStmtKind};
     let (IrStmtKind::Bind { value, .. } | IrStmtKind::BindDestructure { value, .. }) = &stmt.kind else {
@@ -157,8 +122,6 @@ fn c132_noncarried_match(stmt: &almide_ir::IrStmt) -> Option<(&IrExpr, &IrExpr)>
     (ok_is_x && raises_m && rest.iter().all(|p| matches!(p, IrPattern::Wildcard))).then_some((value, &**subject))
 }
 
-/// The carrier Ok payload against its buffers: `(T, Buf..)` → `(T, false)`, a was-Unit
-/// `Buf` / `(Buf..)` → `(Unit, true)`.
 fn c132_ok_split(ok_ty: &Ty, buf_tys: &[Ty]) -> Option<(Ty, bool)> {
     let n = buf_tys.len();
     match ok_ty {
@@ -169,8 +132,6 @@ fn c132_ok_split(ok_ty: &Ty, buf_tys: &[Ty]) -> Option<(Ty, bool)> {
     }
 }
 
-/// The write-visible Ok arm for the non-carried site: its pattern over the payload, the Ok
-/// value (`t`, or `()` for a was-Unit callee) and the buffer reads.
 fn c132_noncarried_ok_arm(
     t_ty: &Ty,
     unit: bool,
@@ -194,8 +155,6 @@ fn c132_noncarried_ok_arm(
     (IrPattern::Tuple { elements: all }, c132_var(ot, t_ty), reads)
 }
 
-/// `let (x, b..) = …` with plain binders: the `!` binds straight into `x` (its read-shape
-/// is then the Ok payload's own) and each buffer binder from its write-visible slot.
 fn c132_direct_binders(stmt: &almide_ir::IrStmt, unit: bool, n: usize) -> Option<Vec<almide_ir::IrPattern>> {
     use almide_ir::{IrPattern, IrStmtKind};
     let IrStmtKind::BindDestructure { pattern: IrPattern::Tuple { elements }, .. } = &stmt.kind else {
@@ -205,7 +164,6 @@ fn c132_direct_binders(stmt: &almide_ir::IrStmt, unit: bool, n: usize) -> Option
     (!unit && elements.len() == n + 1 && plain).then(|| elements.clone())
 }
 
-/// The non-carried `!` site: `let P = match f(p) { ok(x) => x, err((m, _..)) => err(m)! }`.
 fn c132_noncarried_site(stmt: &almide_ir::IrStmt, vt: &mut almide_ir::VarTable) -> Option<Vec<almide_ir::IrStmt>> {
     use almide_ir::{IrPattern, IrStmt, IrStmtKind, Mutability};
     let (value, subject) = c132_noncarried_match(stmt)?;
@@ -237,7 +195,6 @@ fn c132_noncarried_site(stmt: &almide_ir::IrStmt, vt: &mut almide_ir::VarTable) 
         }
         return Some(out);
     }
-    // Otherwise the original binding takes the rebuilt Ok payload `(t, b'..)` / `b'` / `(b'..)`.
     let mut parts: Vec<IrExpr> = if unit { Vec::new() } else { vec![c132_var(t, &t_ty)] };
     parts.extend(bufs.iter().zip(&buf_tys).map(|(v, ty)| c132_var(*v, ty)));
     let payload = if parts.len() == 1 { parts.remove(0) } else { c132_tuple(parts) };
@@ -249,7 +206,6 @@ fn c132_noncarried_site(stmt: &almide_ir::IrStmt, vt: &mut almide_ir::VarTable) 
     Some(out)
 }
 
-/// The carried `!` site: `[let x =] match f(p) { ok(Q) => { p = b..; t }, err((m, b'..)) => { p = b'..; err(E)! } }`.
 fn c132_carried_site(stmt: &almide_ir::IrStmt, vt: &mut almide_ir::VarTable) -> Option<Vec<almide_ir::IrStmt>> {
     use almide_ir::{IrMatchArm, IrPattern, IrStmt, IrStmtKind, Mutability};
     let value = match &stmt.kind {
@@ -269,7 +225,6 @@ fn c132_carried_site(stmt: &almide_ir::IrStmt, vt: &mut almide_ir::VarTable) -> 
     let (IrPattern::Bind { var: m, .. }, err_bufs) = elements.split_first()? else { return None };
     let IrExprKind::Block { stmts: err_wb, expr: Some(err_tail) } = &err.body.kind else { return None };
     let raised = c132_raised(err_tail)?;
-    // Each arm writes the same places back, in order, from its own buffer binders.
     let writes = |wb: &[IrStmt]| -> Option<Vec<(almide_ir::VarId, almide_ir::VarId)>> {
         wb.iter()
             .map(|s| match &s.kind {
@@ -301,9 +256,6 @@ fn c132_carried_site(stmt: &almide_ir::IrStmt, vt: &mut almide_ir::VarTable) -> 
     for ((p, ty), b) in places.iter().zip(&buf_tys).zip(&bufs) {
         out.push(IrStmt { kind: IrStmtKind::Assign { var: *p, value: c132_var(*b, ty) }, span });
     }
-    // After the write-backs: `let q = match r { ok(v) => ok(v), err(m') => err(E[m := m']) }`,
-    // whose Err is the carrier's own error, then the statement over `q!` — a let-bound `!`,
-    // the shape the propagation lowering places.
     let res_ty = c132_result_ty(&t_ty, &Ty::String);
     let carrier_err = raised.ty.clone();
     let q_ty = c132_result_ty(&t_ty, &carrier_err);
@@ -345,7 +297,6 @@ fn c132_carried_site(stmt: &almide_ir::IrStmt, vt: &mut almide_ir::VarTable) -> 
     Some(out)
 }
 
-/// Whether `e` reads any of `vars`.
 fn c132_mentions(e: &IrExpr, vars: &[almide_ir::VarId]) -> bool {
     use almide_ir::visit::{walk_expr, IrVisitor};
     struct M<'a>(&'a [almide_ir::VarId], bool);
@@ -362,13 +313,6 @@ fn c132_mentions(e: &IrExpr, vars: &[almide_ir::VarId]) -> bool {
     m.1
 }
 
-/// `{ s; let x = r!; s'; u }` in STATEMENT position, a Unit block, splices into the enclosing
-/// list, and so does `let y = { s; let x = r!; s'; t }` (→ `s; let x = r!; s'; let y = t`):
-/// the `!` early return is placed only for a `let` of the enclosing body, and the C-132
-/// rewrite above leaves one in the block a write-back sits in (`fill2(a, b, s)!` →
-/// `{ let (r, a', b') = …; let _ = r!; a = a'; b = b' }`; a carrier fn's body block).
-/// Exact: the statements run in the same order, every VarId is unique (nothing shadowed or
-/// captured), and the block's temporaries drop at the enclosing scope's end instead.
 fn flatten_bang_statement_blocks(stmts: &mut Vec<almide_ir::IrStmt>) {
     use almide_ir::IrStmtKind;
     let binds_bang = |s: &almide_ir::IrStmt| {
@@ -376,18 +320,12 @@ fn flatten_bang_statement_blocks(stmts: &mut Vec<almide_ir::IrStmt>) {
             IrStmtKind::Bind { value, .. } | IrStmtKind::BindDestructure { value, .. }
                 if matches!(value.kind, IrExprKind::Unwrap { .. })
                     || (crate::lower::owned_tco_slots() && crate::native_propagation::propagates(value)))
-            // A move-mode Unit body is a statement block before the returned
-            // buffer. Its guard still exits the function; expose it before the
-            // function-tail guard pass captures the continuation.
             || (crate::lower::owned_tco_slots() && matches!(s.kind, IrStmtKind::Guard { .. }))
-            // Assignment propagation is lifted to a Bind later; expose its
-            // statement block now so the lifted exit keeps the fn continuation.
             || (crate::lower::owned_tco_slots() && matches!(&s.kind,
                 IrStmtKind::Assign { value, .. } if crate::native_propagation::propagates(value)))
     };
     let mut i = 0;
     while i < stmts.len() {
-        // `let x = { s; t }` holding such a statement: `s; let x = t`.
         if let IrStmtKind::Bind { value, .. } = &mut stmts[i].kind {
             if let IrExprKind::Block { stmts: inner, expr: Some(t) } = &mut value.kind {
                 if inner.iter().any(binds_bang) {
@@ -415,7 +353,6 @@ fn flatten_bang_statement_blocks(stmts: &mut Vec<almide_ir::IrStmt>) {
             continue;
         }
         let mut hoisted = std::mem::take(inner);
-        // A Unit tail that does something (`io.print(..)`) stays, as the last statement.
         if let Some(t) = tail.take().filter(|t| !matches!(t.kind, IrExprKind::Unit)) {
             let span = t.span;
             hoisted.push(almide_ir::IrStmt { kind: IrStmtKind::Expr { expr: *t }, span });
@@ -426,19 +363,6 @@ fn flatten_bang_statement_blocks(stmts: &mut Vec<almide_ir::IrStmt>) {
     }
 }
 
-/// `x = match f(..) { ok(v) => v, err(e) => err(E)! }` — the paired `!` the err-carry
-/// rewrite makes of `x = f(..)!` inside a carrier fn — writes `x` at statement level,
-/// before the `!`, in the write-visible spelling, and pairs the error after it:
-///
-///   let s = f(..)
-///   let (r, x') = match s { ok(v) => (ok(()), v), err(e) => (err(e), x) }
-///   x = x'
-///   let q = match r { ok(u) => ok(u), err(e') => err(E[e := e']) }
-///   let _ = q!
-///
-/// Exact: on Ok `x` gets the payload; on Err `x` is rewritten with itself, so `E` reads the
-/// same `x` it did before, and the raise leaves. Writing `x` inside the `!`'s continuation
-/// instead would be a heap reassignment in a control-flow frame.
 fn c132_paired_assign_site(stmt: &almide_ir::IrStmt, vt: &mut almide_ir::VarTable) -> Option<Vec<almide_ir::IrStmt>> {
     use almide_ir::{IrMatchArm, IrPattern, IrStmt, IrStmtKind, Mutability};
     let IrStmtKind::Assign { var: x, value } = &stmt.kind else { return None };

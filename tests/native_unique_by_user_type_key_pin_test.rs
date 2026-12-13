@@ -1,18 +1,3 @@
-//! NATIVE-leg regression pin for #1812: `list.unique_by` keyed by a USER type
-//! (a record, a nullary variant, a payload variant) and by a Float must build
-//! and dedup with the first-seen, first-occurrence discipline.
-//!
-//! `almide_rt_list_unique_by` required `K: Eq + Hash` for a `HashSet` seen
-//! set; a record or variant derives `Clone, Debug, PartialEq` only, so the
-//! program passed `almide check` and died at rustc with E0277 (ALS-T6
-//! check-passes/build-fails) while the structural wasm leg printed the
-//! answer. The seen set is a `PartialEq` scan now, so the two legs share one
-//! key rule: `-0.0 == 0.0` collapses and NaN never matches. The cross-target
-//! rows belong to C-053's fixture (spec/wasm_cross/list_unique_by_nonscalar_key.almd,
-//! which lands with #1811); this file pins NATIVE, per the
-//! tests/native_mut_param_pins_test.rs doctrine, without putting a
-//! wasm-skipped file under spec/ (the wasm coverage ratchet counts those).
-
 use std::path::Path;
 use std::process::Command;
 
@@ -48,8 +33,6 @@ fn unique_by_keyed_by_record_variant_and_float_builds_and_dedups_native() {
         ),
     )
     .unwrap();
-    // Require the certified route itself: the product run below alone could
-    // mask a native v1 rendering failure through its current fallback.
     let source = std::fs::read_to_string(&src).unwrap();
     let (rust, certificates) =
         almide_mir::pipeline::try_render_rust_source_certified(&source).unwrap();

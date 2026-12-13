@@ -10,7 +10,6 @@ fn text(out: &Output) -> String {
     format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
 }
 
-/// The output of the standard codegen's Rust for `source`, built with `flags`.
 fn standard(dir: &Path, source: &str, flags: &[&str]) -> Output {
     let emitted = almide(dir, &["emit", source]);
     assert!(emitted.status.success(), "{}", text(&emitted));
@@ -22,8 +21,6 @@ fn standard(dir: &Path, source: &str, flags: &[&str]) -> Output {
     Command::new(&exe).output().unwrap()
 }
 
-/// `main` (with `m` beside it) prints `expected` as the standard codegen
-/// builds it, as `run` builds it on native, and on wasm.
 fn prints_everywhere(main: &str, m: &str, expected: &str) {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir(dir.path().join("src")).unwrap();
@@ -69,7 +66,6 @@ effect fn main() -> Unit = {
     );
 }
 
-/// The write-back is the last word, as on wasm.
 #[test]
 fn a_closure_writes_it_too() {
     prints_everywhere(
@@ -117,7 +113,6 @@ effect fn main() -> Unit = {
     );
 }
 
-/// A field, a tuple slot, a method receiver and two places in one call.
 #[test]
 fn a_place_below_the_local() {
     prints_everywhere(
@@ -222,7 +217,6 @@ effect fn main() -> Unit = {
     );
 }
 
-/// In a record, a variant, a list, an Option, behind an alias, or as a generic argument.
 #[test]
 fn the_closure_arrives_inside_a_value() {
     prints_everywhere(
@@ -517,7 +511,6 @@ effect fn main() -> Unit = {
     );
 }
 
-/// Its call still borrows the cell.
 #[test]
 fn a_callee_that_runs_no_closure() {
     prints_everywhere(

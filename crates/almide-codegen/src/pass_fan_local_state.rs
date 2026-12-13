@@ -1,6 +1,3 @@
-//! Analysis-only view of invocation-local state for explicit fan purity.
-//! This IR is never emitted. Loops retain all potentially effectful children;
-//! only writes to bindings owned by this invocation are erased from the view.
 use std::collections::HashSet;
 use almide_ir::*;
 use almide_lang::types::Ty;
@@ -10,9 +7,6 @@ pub(super) fn view(function: &IrFunction) -> Option<IrExpr> {
     if !free_vars::free_vars(&function.body, &params).is_empty() { return None; }
     let mut body = function.body.clone();
     let mut locals = free_vars::bound_vars(&body);
-    // Heap parameters can alias caller-owned storage, so with one in scope
-    // only a scalar `let`/`var` binding is invocation-owned: it holds no
-    // storage a parameter could share. Writes to heap locals stay in the view.
     if !function.params.iter().all(|p| scalar(&p.ty)) {
         let mut scalars = ScalarBinds(HashSet::new());
         scalars.visit_expr(&body);
@@ -22,7 +16,6 @@ pub(super) fn view(function: &IrFunction) -> Option<IrExpr> {
     Some(body)
 }
 
-/// Every `let`/`var` binding of a scalar type.
 struct ScalarBinds(HashSet<VarId>);
 
 impl IrVisitor for ScalarBinds {

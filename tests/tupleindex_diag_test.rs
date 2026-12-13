@@ -1,10 +1,3 @@
-//! #1266: `.k` on a non-tuple and `.k` out of range both sailed through
-//! `almide check` ("No errors found"), then died at build behind the
-//! ConcretizeTypes [COMPILER BUG] banner — telling the user their own type
-//! error was ours. Both halves are check-time E045 now, and each diagnostic
-//! must carry enough to fix the site from the message alone: the non-tuple
-//! case names the offending type, the out-of-range case names the arity.
-
 use std::process::Command;
 
 fn almide() -> &'static str {

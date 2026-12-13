@@ -4,9 +4,6 @@ use super::{HintContext, HintResult, HintScope};
 /// Guide users from other languages toward Almide idioms.
 /// Covers: return, null, throw, catch, loop, print, let mut, etc.
 pub fn check(ctx: &HintContext) -> Option<HintResult> {
-    // Expression-level rejected keywords — only when the ident is used
-    // as a keyword (e.g. `new Foo()`), not as a normal identifier
-    // (e.g. `new.kind`, `new == old`, param name `new: View`).
     if ctx.scope == HintScope::Expression || ctx.scope == HintScope::Block {
         if ctx.got.token_type == TokenType::Ident {
             let is_used_as_identifier = ctx.next.map_or(false, |next| matches!(
@@ -31,7 +28,6 @@ pub fn check(ctx: &HintContext) -> Option<HintResult> {
         }
     }
 
-    // `let mut` → `var`
     if ctx.expected == Some(TokenType::Ident) || ctx.expected == Some(TokenType::Mut) || ctx.expected.is_none() {
         if ctx.got.token_type == TokenType::Mut {
             if let Some(prev) = ctx.prev {
@@ -74,13 +70,6 @@ pub(crate) fn check_rejected_ident(name: &str) -> Option<HintResult> {
             message: Some(format!("'{}' is not valid in Almide", name)),
             hint: "Almide has no try/catch. Use 'match' on Result values instead.".into(),
         }),
-        // `self` is NOT here (#1590): it is a legal identifier — the bare
-        // receiver parameter and every use in a convention-method body —
-        // and the old entry fired on `match self { … }` (the `{` after the
-        // subject fails the used-as-identifier lookahead), reporting
-        // "'self' is not valid in Almide" about a spelling three sibling
-        // positions accept. Outside a method, `self` now gets the checker's
-        // honest E003 instead of a categorically false parser rejection.
         "this" => Some(HintResult {
             message: Some("'this' is not valid in Almide".into()),
             hint: "Use `self` as the explicit first parameter of a convention method: fn Dog.repr(self) -> String".into(),

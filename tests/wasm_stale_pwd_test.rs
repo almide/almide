@@ -1,12 +1,3 @@
-//! Cross-target fixture for #874: relative fs paths must resolve against the
-//! launcher's REAL working directory even when the inherited `PWD` env var is
-//! stale — the exact spawn shape of Node `execFileSync(..., { cwd })` and IDE
-//! run configs, which set the child cwd without touching `PWD`.
-//!
-//! The launcher exports `ALMIDE_CWD` (its `current_dir()`) to both targets;
-//! the wasm `$path_norm` prefers it over `PWD`, and `env.get("PWD")` keeps
-//! observing the same (stale) inherited value on both legs.
-
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -40,8 +31,8 @@ fn run_with_stale_pwd(proj: &PathBuf, wasm: bool) -> (i32, String) {
     }
     let out = Command::new(almide())
         .args(&args)
-        .current_dir(proj) // sets the child cwd WITHOUT updating PWD…
-        .env("PWD", "/nonexistent-stale-pwd") // …which stays stale
+        .current_dir(proj)
+        .env("PWD", "/nonexistent-stale-pwd")
         .output()
         .expect("run almide");
     (

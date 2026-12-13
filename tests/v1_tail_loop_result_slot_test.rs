@@ -1,18 +1,5 @@
-//! The result slot of a loop-converted tail call on the certified native
-//! render (#4640, #3550).
-//!
-//! A self tail call that hands a heap value on becomes a loop, and a base
-//! that reads a binding of the loop body delivers its value through a result
-//! slot that needs a placeholder before the first delivery. A declared
-//! variant had none, so such a fn kept the heap tail-call refusal; a
-//! scalar-Ok Result was kept out of the slot altogether. The slot now starts
-//! at the variant's shallowest constructor (a tuple at its components'), a
-//! delivery the field builders decline goes through the ordinary bind, and a
-//! scalar-Ok Result keeps its declared carrier.
 use std::process::Command;
 
-/// The program on the native leg under the ownership certificate with no
-/// fallback to the standard codegen, and on wasm: both print `expected`.
 fn renders_and_agrees(name: &str, source: &str, expected: &str) {
     let dir = tempfile::tempdir().expect("scratch");
     let file = dir.path().join(format!("{name}.almd"));
@@ -28,7 +15,6 @@ fn renders_and_agrees(name: &str, source: &str, expected: &str) {
     }
 }
 
-/// A tuple of a variant and a count; the base reads the match binder.
 const OFFSET: &str = r##"type Level =
   | LZero
   | LSucc(Level)
@@ -53,7 +39,6 @@ effect fn main() -> Unit = {
 
 const OFFSET_STDOUT: &str = "max(0,S(0)) 2\n";
 
-/// A variant with no payload-free constructor beside a list accumulator.
 const SPINE: &str = r##"type Term =
   | V(String)
   | App(Term, Term)
@@ -76,7 +61,6 @@ effect fn main() -> Unit = {
 
 const SPINE_STDOUT: &str = "f x,(g y)\n";
 
-/// A tail call beside non-tail self calls, the bases reading several let binds.
 const LEVEL_SIMP: &str = r##"type Level = | LZero | LSucc(Level) | LMax(Level, Level) | LIMax(Level, Level) | LParam(String) | LMeta(Int)
 
 fn is_zero(l: Level) -> Bool = match l { LZero => true, _ => false }
@@ -130,7 +114,6 @@ effect fn main() -> Unit = {
 
 const LEVEL_SIMP_STDOUT: &str = "S(u)\nimax(v,u)\n0\nS(S(0))\nmax(max(a,S(0)),S(b))\n";
 
-/// The tail call inside a nested match over a let-bound self call.
 const BETA: &str = r##"type Term = | Sort(Int) | Var(Int) | Const(String, List[Int]) | App(Term, Term) | Lam(String, Term, Term) | Pi(String, Term, Term) | Meta(Int)
 
 fn subst(b: Term, a: Term) -> Term = match b {
@@ -174,7 +157,6 @@ effect fn main() -> Unit = {
 
 const BETA_STDOUT: &str = "c\n(d d)\n((\\x:Sort0.#0) c)\n(Pi a:?3.(k #7))\n";
 
-/// `Result[Int, String]`: the tail call behind `!` and `ok(..)`, bases in match arms.
 const WALK: &str = r##"effect fn fetch(page: Int) -> Result[String, String] = if page > 3 then err("gone ${page}") else ok("p${page}")
 
 fn grow(html: String, k: Int) -> Int = k + string.len(html)
@@ -207,7 +189,6 @@ effect fn main() -> Unit = {
 
 const WALK_STDOUT: &str = "d/p1.html\nd/p2.html\nd/p3.html\nok 6\nok 0\n";
 
-/// `Result[Unit, String]`: a guard, a `!`, and the tail call in a nested arm with a grown list.
 const RUN: &str = r##"effect fn step(messages: List[String], n: Int) -> Result[String, String] = if n > 5 then err("too far") else ok("m${n}/${list.len(messages)}")
 
 effect fn run(model: String, messages: List[String], n: Int, yolo: Bool) -> Result[Unit, String] = {
@@ -236,7 +217,6 @@ effect fn main() -> Unit = {
 
 const RUN_STDOUT: &str = "m0/1\nm1/3\nm2/5\nm3/7\nlimit\nok\nm0/0\nfinished m\nok\nm2/1\nstopped\nok\n";
 
-/// A `var` Result slot a user-written loop rebinds from its arms.
 const USER_SLOT: &str = r##"fn f(n: Int) -> Result[Int, String] = {
   var r: Result[Int, String] = err("none")
   var i = 0
@@ -265,8 +245,6 @@ effect fn main() -> Unit = {
 
 const USER_SLOT_STDOUT: &str = "err none\nerr \nerr e0\nok 0\nok 2\nok 1\nerr e2\nok 2\nerr e3\nok 3\n";
 
-/// Scalar arguments only, 300000 deep: the fns recursed frame by frame on this render and overflowed
-/// where wasm loops. And `let d = f(..)!; ok(d)`, on both exits.
 const DEEP: &str = r##"fn count(n: Int, k: Int) -> Result[Int, String] = {
   let cur = (k * 31 + n) % 1009
   if n <= 0 then ok(cur) else count(n - 1, cur)

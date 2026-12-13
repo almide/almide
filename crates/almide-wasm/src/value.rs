@@ -1,12 +1,3 @@
-//! The dynamic `Value` model (Codec/json's data carrier), NATIVE to this
-//! backend's ratified layout (2026-08-20 ○: rebuild, do not adopt the
-//! incumbent's len-as-tag convention). A Value is a 16-byte block:
-//! `[rc][len][cap][tag:i32 @SUM_TAG][pad][payload:8B @SUM_FIELD]` — the
-//! SAME offsets Result blocks use, so the machinery reads familiarly.
-//! Tags: 0=Null, 1=Bool, 2=Int, 3=Float, 4=Str, 5=Array, 6=Object.
-//! Str/Array payloads hold BLOCK ADDRESSES (our 4-byte-slot lists);
-//! sharing is unobservable because the Value API never mutates in place.
-
 use almide_ir::IrExpr;
 use wasm_encoder::BlockType;
 
@@ -24,13 +15,8 @@ pub(crate) const VT_FLOAT: i32 = 3;
 pub(crate) const VT_STR: i32 = 4;
 pub(crate) const VT_ARRAY: i32 = 5;
 pub(crate) const VT_OBJECT: i32 = 6;
-/// An Object box's key-index word (value_set_path.rs): the pad word beside
-/// the tag — 0, or an index block. An Object's tag and this word are written
-/// together, one i64 store of the tag (`store_object_tag`), so a box is born
-/// with no index for no more bytes than the tag alone took.
 pub(crate) const OBJECT_INDEX: u32 = almide_layout::SUM_TAG + 4;
 
-/// Write the Object tag and a zero key-index word at the box on the stack.
 pub(crate) fn store_object_tag(i: &mut wasm_encoder::InstructionSink<'_>) {
     i.i64_const(i64::from(VT_OBJECT)).i64_store(slot_memarg(almide_layout::SUM_TAG));
 }
@@ -77,8 +63,6 @@ fn value_helper(surface: &str) -> &'static str {
 }
 
 impl Emitter<'_> {
-    /// `value.*` module calls. Returns Ok(None) for unhandled names so the
-    /// caller can fall through to the qualified table / whitelist.
     pub(crate) fn lower_value_call(
         &mut self,
         func: &str,
@@ -111,19 +95,8 @@ impl Emitter<'_> {
                 Some(Lowered::owned(SliceTy::Value))
             }
             ("merge", [va, vb]) => Some(Lowered::owned(self.lower_value_merge(va, vb)?)),
-            // pick/omit: keep (drop) the named keys, kept pairs SHARED with
-            // the source (native filter+clone of the pair vec — the pair
-            // blocks themselves are never copied). Non-object passes through.
             ("pick" | "omit", [v, keys]) => Some(Lowered::owned(self.lower_value_pick_omit(func, v, keys)?)),
-            // Object: tag 6, payload = the (String, Value) pairs list —
-            // insertion order IS the block, exactly the interp's ordered
-            // object model.
             ("object", [pairs]) => {
-                // The Value KEEPS the pairs spine (its entries are read
-                // through it forever): retained, like `array`'s elements.
-                // Declared Borrow, a born-here literal was released under
-                // the object the moment list spines became droppable
-                // (`{"":null}` across the codec family, #2010 stage 2).
                 let got = self.lower_arg(pairs, None, ArgMode::Retain)?;
                 let SliceTy::List(h) = got else {
                     return Err(EmitError::Unsupported(format!("value.object-of:{got:?}")));
@@ -140,10 +113,6 @@ impl Emitter<'_> {
                 if !ok {
                     return Err(EmitError::Unsupported("value.object-el".into()));
                 }
-                // No Object holds a key twice (C-401): the pair list goes
-                // through the self-host fold (first position, last value)
-                // before it is boxed; the fold takes the retained list and
-                // answers an owned one.
                 let fold = self.value_fold_helper()?;
                 self.f.instructions().call(fold);
                 self.emit_value_box(VT_OBJECT, Some(STR))?;
@@ -157,7 +126,7 @@ impl Emitter<'_> {
                 if self.types.el(h) != SliceTy::Value {
                     return Err(EmitError::Unsupported("value.array-el".into()));
                 }
-                self.emit_value_box(VT_ARRAY, Some(STR))?; // addr slot (i32 class)
+                self.emit_value_box(VT_ARRAY, Some(STR))?;
                 Some(Lowered::owned(SliceTy::Value))
             }
             _ => return self.lower_value_call_b(func, args),
@@ -165,11 +134,6 @@ impl Emitter<'_> {
         Ok(Some(out))
     }
 
-    /// The pooled JSON/display fragment set.
-    /// merge: two Objects merge through the self-host `__vu_merge_pairs`
-    /// over their pair lists (#4207: one keyed index per call, O(|a| + |b|),
-    /// where the emitted scan per key of b was O(|a|·|b|)); any non-Object
-    /// operand yields b itself. Both operands are only READ (#2010 item 5).
     fn lower_value_merge(&mut self, va: &IrExpr, vb: &IrExpr) -> Result<SliceTy, EmitError> {
         let (merge, owned) = self.pairs_helper(value_helper("value.merge"), 2)?;
         self.lower_arg(va, Some(SliceTy::Value), ArgMode::Borrow)?;
@@ -189,9 +153,6 @@ impl Emitter<'_> {
         self.witness_arm_share_out(vb);
         let mut i = self.f.instructions();
         i.else_();
-        // Both operands are Objects on this arm (the tag test above), so the
-        // payload slot is each one's pair list: pushed as the helper's
-        // argument, with a fresh credit when the callee owns the param.
         for (k, h) in [ha, hb].into_iter().enumerate() {
             i.local_get(h).i32_load(slot_memarg(almide_layout::SUM_FIELD));
             if owned[k] {
@@ -211,15 +172,9 @@ impl Emitter<'_> {
         Ok(SliceTy::Value)
     }
 
-    /// pick/omit: keep (drop) the named keys through the self-host
-    /// `__vu_pick_pairs` / `__vu_omit_pairs` (#4207: the key list hashed once,
-    /// O(n + k), where a scan of the key list per pair was O(n·k)).
-    /// Non-object: pick answers `{}` (C-401), omit passes it through.
     fn lower_value_pick_omit(&mut self, func: &str, v: &IrExpr, keys: &IrExpr) -> Result<SliceTy, EmitError> {
         let pick = func == "pick";
         let (sel, owned) = self.pairs_helper(value_helper(if pick { "value.pick" } else { "value.omit" }), 2)?;
-        // #2010 item 5: the source is only READ — every block the result
-        // shares with it (a passed-through non-object) takes its own credit.
         self.lower_arg(v, Some(SliceTy::Value), ArgMode::Borrow)?;
         let hv = self.hold_i32()?;
         self.f.instructions().local_set(hv);
@@ -238,8 +193,6 @@ impl Emitter<'_> {
             .i32_ne()
             .if_(BlockType::Result(wasm_encoder::ValType::I32));
         if pick {
-            // pick: a non-object has none of the keys, so it picks to the
-            // empty object (C-401) — never the value back whole.
             i.i32_const(0).call(F_ALLOC).local_set(ho);
             i.local_get(ho).i32_const(0).i32_store(len_memarg());
             box_object(&mut i, ho, hp);
@@ -251,7 +204,6 @@ impl Emitter<'_> {
             i = self.f.instructions();
         }
         i.else_();
-        // An Object on this arm (the tag test above): its pair list.
         i.local_get(hv).i32_load(slot_memarg(almide_layout::SUM_FIELD));
         if owned[0] {
             i.local_get(hv).i32_load(slot_memarg(almide_layout::SUM_FIELD)).call(F_INC);
@@ -276,9 +228,6 @@ impl Emitter<'_> {
         Ok(SliceTy::Value)
     }
 
-    /// A linked self-host pair-list helper of `arity` list params: its wasm
-    /// index and which params the callee owns (an owned param is handed a
-    /// fresh credit, the callee's epilogue releases it).
     fn pairs_helper(&mut self, name: &str, arity: usize) -> Result<(u32, Vec<bool>), EmitError> {
         let Some(hi) = self.selfhost_helper(name) else {
             return Err(EmitError::Unsupported(format!("value:unlinked:{name}")));
@@ -292,8 +241,6 @@ impl Emitter<'_> {
         Ok((info.wasm_index, owned))
     }
 
-    /// `__vu_fold_pairs` (stdlib/value_utils.almd): the duplicate-key fold
-    /// every Object construction goes through (C-401).
     fn value_fold_helper(&mut self) -> Result<u32, EmitError> {
         let name = value_helper("value.object");
         let Some(hi) = self.selfhost_helper(name) else {
@@ -306,9 +253,6 @@ impl Emitter<'_> {
         Ok(self.table.infos[hi].wasm_index)
     }
 
-    /// A self-host module's PRIVATE helper by unique `.name` suffix —
-    /// registry modules carry ordinal names (`__selfhost_N`), so the
-    /// qualified key is not spellable up front. Ambiguity walls.
     fn selfhost_helper(&self, helper: &str) -> Option<usize> {
         let suffix = format!(".{helper}");
         let mut hits = self.table.by_name.iter().filter(|(k, _)| k.ends_with(&suffix));
@@ -346,8 +290,6 @@ impl Emitter<'_> {
         }
     }
 
-    /// `[value]` -> `[String]`: run the JSON serializer helpers over the
-    /// line buffer and capture the region as a real block.
     pub(crate) fn emit_value_stringify(&mut self) -> Result<(), EmitError> {
         let Some(fi) = self.resolve_qualified("float.to_string") else {
             return Err(EmitError::Unsupported("stringify:float-unlinked".into()));
@@ -382,8 +324,6 @@ impl Emitter<'_> {
         Ok(())
     }
 
-    /// `[value]` -> `[String]` — the PRETTY twin: `$vjson_pretty` from
-    /// depth 0 over the line buffer, captured as a block.
     pub(crate) fn emit_value_stringify_pretty(&mut self) -> Result<(), EmitError> {
         let Some(fi) = self.resolve_qualified("float.to_string") else {
             return Err(EmitError::Unsupported("stringify:float-unlinked".into()));
@@ -431,8 +371,6 @@ impl Emitter<'_> {
         Ok(())
     }
 
-    /// `[payload?]` -> `[value block]`: alloc, tag, store the 8-byte slot.
-    /// `payload_kind` picks the store width (None = tag-only Null).
     fn emit_value_box(
         &mut self,
         tag: i32,
@@ -448,7 +386,6 @@ impl Emitter<'_> {
             .i32_const(16)
             .call(F_ALLOC)
             .local_tee(hb);
-        // An Object is born with no key index (value_set_path.rs).
         if tag == VT_OBJECT {
             store_object_tag(&mut self.f.instructions());
         } else {
@@ -466,8 +403,6 @@ impl Emitter<'_> {
         Ok(())
     }
 
-    /// `$vfield`, with the Object key index's find over the `(String, Value)`
-    /// pair layout (#4757).
     fn value_field_helper(&mut self) -> u32 {
         let pair_ti = self.types.tuple(vec![STR, SliceTy::Value]);
         let pair = self.types.tuple_def(pair_ti);
@@ -477,18 +412,11 @@ impl Emitter<'_> {
         self.work.helper(Helper::ValueField { find, key_off, val_off })
     }
 
-    /// `[value block]` -> `[Result block]`: tag match yields ok(payload),
-    /// anything else the exact incumbent err line.
-    /// The seven `<prefix>, received <Kind>` messages, indexed by the
-    /// Value tag — the byte-for-byte twins of value_core's `__vkind`
-    /// leaves (#1675).
     fn intern_kind_msgs(&mut self, prefix: &str) -> [u32; 7] {
         ["Null", "Bool", "Int", "Float", "Str", "Array", "Object"]
             .map(|k| self.pool.intern(&format!("{prefix}, received {k}")))
     }
 
-    /// Leaves the tag-selected message from `msgs` on the stack: a
-    /// select chain over `ht` (the value's tag, already in a local).
     fn emit_kind_msg_select(&mut self, msgs: [u32; 7], ht: u32) {
         let mut i = self.f.instructions();
         i.i32_const(msgs[6] as i32);
@@ -524,9 +452,6 @@ impl Emitter<'_> {
         i.local_get(hr).local_get(hv);
         let _ = i;
         self.load_ty_slot(payload, almide_layout::SUM_FIELD);
-        // The Value keeps its interior: the Result's payload is a SHARE of
-        // it (+1), released by the Result's typed drop (#2010 stage 2c —
-        // `value.as_array` twice on one Value freed its array).
         self.arm_share_handle_top(payload);
         self.store_ty_slot(payload, almide_layout::SUM_FIELD);
         let mut i = self.f.instructions();
@@ -545,8 +470,6 @@ impl Emitter<'_> {
         Ok(())
     }
 
-    /// `as_float` with the #658 widening: Float passes through, Int
-    /// converts, anything else errs "expected Float".
     fn emit_value_as_float(&mut self) -> Result<(), EmitError> {
         let msgs = self.intern_kind_msgs("expected Float");
         let hv = self.hold_i32()?;
@@ -584,8 +507,6 @@ impl Emitter<'_> {
 }
 
 impl Emitter<'_> {
-    /// The `value.as_*` / remaining half of the value dispatch — split
-    /// from `lower_value_call` for the complexity budget.
     fn lower_value_call_b(
         &mut self,
         func: &str,
@@ -613,9 +534,6 @@ impl Emitter<'_> {
                 self.emit_value_unbox(VT_ARRAY, lv, "expected Array")?;
                 Some(Lowered::owned(SliceTy::Result(self.types.intern(lv), self.types.intern(STR))))
             }
-            // as_object (#4220): an Object's payload IS its (String, Value)
-            // pairs list (the `object` ctor boxes it), so the Ok payload is a
-            // share of that list — as_array's unbox at the pair element type.
             ("as_object", [v]) => {
                 self.lower_arg(v, Some(SliceTy::Value), ArgMode::Borrow)?;
                 let ti = self.types.tuple(vec![STR, SliceTy::Value]);
@@ -623,15 +541,11 @@ impl Emitter<'_> {
                 self.emit_value_unbox(VT_OBJECT, lp, "expected Object")?;
                 Some(Lowered::owned(SliceTy::Result(self.types.intern(lp), self.types.intern(STR))))
             }
-            // #658: a JSON number has no int/float split — an Int Value
-            // widens to a valid Float.
             ("as_float", [v]) => {
                 self.lower_arg(v, Some(SliceTy::Value), ArgMode::Borrow)?;
                 self.emit_value_as_float()?;
                 Some(Lowered::owned(SliceTy::Result(self.types.intern(FLOAT), self.types.intern(STR))))
             }
-            // The Codec-derive field accessor: tag check, first-match
-            // scan, the incumbent's exact err lines.
             ("__field", [v, key]) => {
                 self.lower_arg(v, Some(SliceTy::Value), ArgMode::Borrow)?;
                 let hv = self.hold_i32()?;
@@ -647,7 +561,6 @@ impl Emitter<'_> {
                 let not_obj = self.intern_kind_msgs("expected Object");
                 let miss_pre = self.pool.intern("missing field '");
                 let miss_post = self.pool.intern("'");
-                // The key is escaped by C-418's rule (#4126), as on native.
                 let et = self.work.helper(Helper::ErrText);
                 let he = self.hold_i32()?;
                 let ht = self.hold_i32()?;
@@ -665,8 +578,6 @@ impl Emitter<'_> {
                 i.local_get(hv).i32_const(1).i32_eq().if_(BlockType::Empty);
                 i.local_get(hr).i32_const(1).i32_store(m_tag);
                 i.local_get(hr);
-                // The key is no longer needed. Park the intermediate
-                // prefix so the second concatenation can release it.
                 i.local_get(hk).call(et).local_set(he);
                 i.i32_const(miss_pre as i32).local_get(he).call(F_CONCAT).local_tee(hk);
                 i.i32_const(miss_post as i32).call(F_CONCAT);
@@ -679,9 +590,6 @@ impl Emitter<'_> {
                 let mut i = self.f.instructions();
                 i.else_();
                 i.local_get(hr).i32_const(0).i32_store(m_tag);
-                // The object keeps the field's Value: the ok payload is a
-                // share of it (#2010 item 5 — the Result's typed drop
-                // releases it).
                 i.local_get(hv).call(F_INC);
                 let _ = i;
                 self.arm_share_stored();
@@ -703,11 +611,6 @@ impl Emitter<'_> {
             ("__keys", [v]) => {
                 self.lower_arg(v, Some(SliceTy::Value), ArgMode::Borrow)?;
                 let vk = self.work.helper(Helper::ValueKeys);
-                // The keys are COPIES of the object's key handles: the list
-                // takes its own credits, as `map.keys` does (#2010 stage 2b).
-                // Its typed drop releases every element, so without the inc
-                // each dropped key list spent one of the Value's own credits
-                // — `value.__keys(v)` released twice freed the keys under `v`.
                 let hl = self.hold_i32()?;
                 self.f.instructions().call(vk).local_set(hl);
                 self.emit_inc_elems(hl, STR);
@@ -715,8 +618,6 @@ impl Emitter<'_> {
                 self.release_i32();
                 Some(Lowered::owned(SliceTy::List(self.types.intern(STR))))
             }
-            // #4315: the set_path walk, in place where the document is the
-            // op's alone (value_set_path.rs).
             ("__set_path_steps", [v, steps, x]) => {
                 Some(Lowered::owned(self.lower_value_set_path_steps(v, steps, x)?))
             }
@@ -731,8 +632,6 @@ impl Emitter<'_> {
     }
 }
 
-/// Box the owned pair list in `pairs` as a fresh Object Value and leave it on
-/// the stack (`scratch` holds the box).
 fn box_object(i: &mut wasm_encoder::InstructionSink, pairs: u32, scratch: u32) {
     i.i32_const(16).call(F_ALLOC).local_set(scratch);
     i.local_get(scratch);

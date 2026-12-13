@@ -59,11 +59,7 @@ pub fn desugar_interp_literal_aggregate_hoist(
 ) -> Option<IrExpr> {
     use almide_ir::{IrStmt, IrStmtKind, IrStringPart, Mutability, VarId};
 
-    // Rewrite every literal-aggregate interp part INSIDE `e` to a fresh Var,
-    // collecting the hoisted binds (in evaluation order).
     fn rewrite_expr(e: &mut IrExpr, next: &mut u32, binds: &mut Vec<IrStmt>, changed: &mut bool) {
-        // Do NOT descend into nested Blocks — their own statement lists are the
-        // hoist points for their contents (handled by rewrite_block below).
         if matches!(e.kind, IrExprKind::Block { .. }) {
             return;
         }
@@ -93,7 +89,6 @@ pub fn desugar_interp_literal_aggregate_hoist(
                 *changed = true;
             }
         }
-        // Recurse into children manually (skipping Block, handled above).
         use almide_ir::visit_mut::{walk_expr_mut, IrMutVisitor};
         struct Kids<'a> {
             next: &'a mut u32,
@@ -110,7 +105,6 @@ pub fn desugar_interp_literal_aggregate_hoist(
     }
 
     fn rewrite_block(e: &mut IrExpr, next: &mut u32, changed: &mut bool) {
-        // First recurse structurally so INNER blocks hoist into themselves.
         use almide_ir::visit_mut::{walk_expr_mut, IrMutVisitor};
         struct B<'a> {
             next: &'a mut u32,
@@ -138,7 +132,6 @@ pub fn desugar_interp_literal_aggregate_hoist(
                 }
                 _ => {}
             }
-            // Nested blocks inside this statement's exprs hoist into themselves.
             {
                 let mut b = B { next, changed };
                 match &mut st.kind {
@@ -167,8 +160,6 @@ pub fn desugar_interp_literal_aggregate_hoist(
     if matches!(out.kind, IrExprKind::Block { .. }) {
         rewrite_block(&mut out, next_var, &mut changed);
     } else {
-        // A non-block body (`fn f() = "${(1, 2)}"`): hoist into a wrapping Block
-        // (allowed in tail position).
         let mut binds = Vec::new();
         let mut tail = out.clone();
         rewrite_expr(&mut tail, next_var, &mut binds, &mut changed);
@@ -204,30 +195,12 @@ pub fn desugar_to_option_calls(body: &IrExpr) -> Option<IrExpr> {
         fn visit_expr_mut(&mut self, e: &mut IrExpr) {
             walk_expr_mut(self, e);
             let IrExprKind::ToOption { expr } = &e.kind else { return };
-            // `Option[T]?` is the IDENTITY (the `?` matrix's "Option → identity" row): `?`
-            // is the to-Option CONVERSION (not `!`-propagation), so an already-Option
-            // operand converts to itself — replace the node by its operand, in any
-            // position. Count-invariant (ToOption is not a counted call; the operand's
-            // calls appear exactly once either way).
             if matches!(&expr.ty, Ty::Applied(TypeConstructorId::Option, _)) && expr.ty == e.ty {
                 let inner = (**expr).clone();
                 *e = inner;
                 self.changed = true;
                 return;
             }
-            // Admitted payloads (#1075 widening — the `value.as_*(v)?` /
-            // `value.__field(v, k)?` survivors of the json.as_*/json.get
-            // aliases produce `Result[T, String]?` for every T below): the
-            // i64-slot scalars ride the len-tag base impl bit-preservingly,
-            // and ANY heap-Ok instantiation routes to the payload-type-
-            // INDEPENDENT `_h` twin at the call-name layer
-            // (`result_call_name`, C-149 — Ok shares the handle into
-            // some(), Err is never read). E stays pinned to String, the
-            // error type of every stdlib Result surface. The emitted name
-            // is always `result.to_option` — the tracked seed
-            // (`is_self_host_option_module_fn`) and the twin routing key on
-            // it, so a later `match`/`??` over the bound result reads a
-            // real materialized Option.
             let admits = match (&expr.ty, &e.ty) {
                 (
                     Ty::Applied(TypeConstructorId::Result, a),
@@ -288,18 +261,6 @@ pub fn desugar_offtype_testing_asserts(body: &IrExpr) -> Option<IrExpr> {
             if module.as_str() != "testing" {
                 return;
             }
-            // The payload-class matrix (#1233, the family rule): these asserts
-            // read ONLY the variant TAG (stdlib/testing_assert.almd — no
-            // payload access), so admissibility is a LAYOUT question, not a
-            // payload-type question.
-            //   Option twins: the 0-or-1-element-list layout's len@4 is the
-            //     tag for EVERY payload class — any Option is admissible.
-            //   Result twins: the LAYOUT follows the Ok side (the C-229
-            //     lesson) — a HEAP-Ok Result is cap-as-tag @16 (the plain
-            //     twin's read), a SCALAR-Ok Result is len-as-tag @4 (the
-            //     `_sc` twin's read). Both err classes ride along unread.
-            // Anything outside those cells (a shape with no layout, e.g. an
-            // unresolved generic) still routes `_x` and walls at render.
             enum Route {
                 Plain,
                 Scalar,
@@ -372,9 +333,6 @@ pub fn desugar_map_literal(body: &IrExpr) -> Option<IrExpr> {
                 .iter()
                 .map(|(k, v)| IrExpr {
                     kind: IrExprKind::Tuple {
-                        // A carrier constructor does not determine its absent
-                        // channel (none, an Ok's error, or an Err's success).
-                        // The checked map supplies the complete declaration.
                         elements: vec![k.clone(), if matches!(v.kind,
                             IrExprKind::OptionNone | IrExprKind::OptionSome { .. }
                             | IrExprKind::ResultOk { .. } | IrExprKind::ResultErr { .. }) {
@@ -414,10 +372,6 @@ pub fn desugar_map_literal(body: &IrExpr) -> Option<IrExpr> {
     }
 }
 
-/// The kind of a call's resolved target — used to make a walled `Call`'s reason
-/// precise (the histogram then names which call SHAPE to admit next: a free
-/// `Named` call vs a stdlib `Module` dispatch vs an unresolved `Method` vs a
-/// `Computed` callee), so the coverage roadmap is evidence-based, not guessed.
 pub(crate) fn call_target_kind(t: &CallTarget) -> &'static str {
     match t {
         CallTarget::Named { .. } => "Named",
@@ -428,25 +382,16 @@ pub(crate) fn call_target_kind(t: &CallTarget) -> &'static str {
 }
 
 pub(crate) fn kind_name(k: &IrExprKind) -> &'static str {
-    // Named precisely so the corpus-wall `<other>` buckets break down into the
-    // exact expression forms still to admit (an evidence-based roadmap, the same
-    // discipline as `call_target_kind`). Unnamed kinds remain `<other>`.
-    //
-    // Three tables, split by role only to keep each arm list readable: leaves and
-    // containers, then the operators and control flow, then the wrappers.
     kind_name_leaf(k)
         .or_else(|| kind_name_control(k))
         .or_else(|| kind_name_wrapper(k))
         .unwrap_or("<other>")
 }
 
-/// Literals, variables and the container constructors/accessors.
 fn kind_name_leaf(k: &IrExprKind) -> Option<&'static str> {
     kind_name_literal(k).or_else(|| kind_name_container(k))
 }
 
-/// The literal/variable half of the leaf table — split from
-/// `kind_name_leaf` for the complexity budget.
 fn kind_name_literal(k: &IrExprKind) -> Option<&'static str> {
     let name = match k {
         IrExprKind::LitInt { .. } => "LitInt",
@@ -461,8 +406,6 @@ fn kind_name_literal(k: &IrExprKind) -> Option<&'static str> {
     Some(name)
 }
 
-/// The container constructor/accessor half of the leaf table — split from
-/// `kind_name_leaf` for the complexity budget.
 fn kind_name_container(k: &IrExprKind) -> Option<&'static str> {
     let name = match k {
         IrExprKind::List { .. } => "List",
@@ -482,7 +425,6 @@ fn kind_name_container(k: &IrExprKind) -> Option<&'static str> {
     Some(name)
 }
 
-/// Operators, calls, control flow and the loop forms.
 fn kind_name_control(k: &IrExprKind) -> Option<&'static str> {
     let name = match k {
         IrExprKind::BinOp { .. } => "BinOp",
@@ -506,7 +448,6 @@ fn kind_name_control(k: &IrExprKind) -> Option<&'static str> {
     Some(name)
 }
 
-/// The Result/Option constructors and the ownership wrappers.
 fn kind_name_wrapper(k: &IrExprKind) -> Option<&'static str> {
     let name = match k {
         IrExprKind::ResultOk { .. } => "ResultOk",

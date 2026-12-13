@@ -1,8 +1,3 @@
-//! A server's deadlines are sums of an instant and a limit a program wrote
-//! (`ServeLimits.request_timeout_ms`, any Int). `Instant + Duration` panics
-//! when the clock cannot name the sum, and where it counts nanoseconds in 64
-//! bits that is anything past some 580 years: a server told to wait
-//! `9223372036854775807` ms would have panicked on every connection there.
 use almide_rt_core::http_server_core::{http_server_after, HttpServerLimits};
 use std::time::{Duration, Instant};
 
@@ -17,7 +12,6 @@ fn a_deadline_of_any_length_is_computed_without_overflow() {
     }
 }
 
-/// The largest timeout a `ServeLimits` can carry reaches the clock as it is.
 #[test]
 fn the_largest_request_timeout_is_a_limit_the_server_holds() {
     let limits = HttpServerLimits::of(1, i64::MAX, 0);

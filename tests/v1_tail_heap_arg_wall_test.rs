@@ -1,23 +1,9 @@
-//! #3550: the v1 native render has a loop conversion only for the shapes
-//! `try_tco_rewrite` admits. A self call it leaves as a call, in tail
-//! position, with a heap argument, is not a jump: the argument is released
-//! after the call (`CallFn`, then `Drop`). Such a function recursed frame by
-//! frame and overflowed at a depth wasm runs in constant stack. It now walls
-//! onto the standard codegen, which loop-converts it.
-//!
-//! #4006 class A: on the native render `try_tco_rewrite` now takes any heap
-//! carry as an owned `var` slot, so these two shapes are loops on v1 too. They
-//! must render, and run a million deep in constant stack. The wall itself is
-//! pinned on a shape the conversion still declines
-//! (tests/native_owned_tco_slots_test.rs).
 use std::process::Command;
 
 const LIST_ARG: &str = "fn go(x: List[Int], i: Int) -> List[Int] = if i <= 0 then x else go([i, 1], i - 1)\n\nfn main() -> Unit = println(int.to_string(list.len(go([1, 2, 3], 1000000))))\n";
 
 const VARIANT_ARG: &str = "type T = | A(Int) | B\n\nfn go(x: T, i: Int) -> T = if i <= 0 then x else go(match x { A(n) => A(n + 1), B => B }, i - 1)\n\nfn main() -> Unit = match go(A(0), 1000000) {\n  A(n) => println(int.to_string(n)),\n  B => println(\"b\"),\n}\n";
 
-/// A heap accumulator the v1 loop conversion DOES take (#3031's corpus
-/// program): it must keep rendering on v1, not wall.
 const STRING_ACC: &str = "fn go(n: Int, acc: String) -> String =\n  if n == 0 then acc\n  else if n % 2 == 0 then go(n - 1, acc + \"y\")\n  else go(n - 1, acc + \"x\")\n\nfn main() -> Unit = println(int.to_string(string.len(go(1000, \"\"))))\n";
 
 fn run_native(name: &str, src: &str) -> String {
@@ -44,20 +30,12 @@ fn a_heap_accumulator_the_v1_loop_takes_still_renders_on_v1() {
     almide_mir::pipeline::try_render_rust_source(STRING_ACC).expect("the v1 TCO loop takes this shape");
 }
 
-/// A function with BOTH a tail self call handing a heap value on and a self
-/// call whose result is used further (`examples/roman-numeral.almd`): the
-/// tail calls become the loop, the other call stays a call.
 const MIXED: &str = "fn go(x: List[Int], i: Int) -> Int =\n  if i <= 0 then list.len(x)\n  else if i % 250000 == 7 then 1 + go(x, i - 1)\n  else go([i, 1], i - 1)\n\nfn walk(n: Int, xs: List[String], acc: String) -> String =\n  if list.is_empty(xs) then acc\n  else {\n    let h = list.get(xs, 0) ?? \"\"\n    if n > 0 and string.len(h) == 1 then h + walk(n - 1, xs, acc)\n    else walk(n, list.drop(xs, 1), acc + h)\n  }\n\nfn main() -> Unit = {\n  println(int.to_string(go([1, 2, 3], 1000000)))\n  println(walk(3, [\"a\", \"bb\", \"c\", \"dd\"], \"<\"))\n}\n";
 
 const MIXED_TESTS: &str = "\ntest \"deep\" {\n  assert_eq(go([1, 2, 3], 1000000), 6)\n  assert_eq(walk(3, [\"a\", \"bb\", \"c\", \"dd\"], \"<\"), \"aaa<abbcdd\")\n}\n";
 
-/// The same mix over scalars only: no heap value crosses the tail call, the
-/// render never refused it, and it keeps its plain recursion.
 const MIXED_SCALAR: &str = "fn f(n: Int, a: Int) -> Int = if n <= 0 then a else if n % 2 == 0 then 1 + f(n - 1, a) else f(n - 1, a + 1)\n\nfn main() -> Unit = println(int.to_string(f(1000, 0)))\n";
 
-/// A base that reads a binding of the loop body, with a RECORD result: the
-/// in-loop result slot starts at a record built fieldwise from the declaration
-/// (nested, generic and anonymous records; one base or two), a million deep.
 const RECORD_RESULT: &str = r#"type Inner = { tag: String, xs: List[Int] }
 type R = { a: Int, s: String, inner: Inner, f: Float, ok: Bool }
 type Box[T] = { v: T, n: Int }
@@ -102,9 +80,6 @@ fn main() -> Unit = {
 
 const RECORD_RESULT_STDOUT: &str = "2 done 2 t [1, 2] 1.5 true\n5 xxxxx\n4 [\"4\", \"3\", \"2\", \"1\"]\n-4 neg []\n4 zero [3, 2, 1, 0]\n";
 
-/// The base reads a binding of the loop body, so the loop delivers its
-/// result through an in-loop slot: a map result starts that slot as an
-/// empty map, and the shape loops.
 const MAP_RESULT: &str = r#"fn pick(n: Int, xs: List[Int]) -> Map[String, Int] = {
   let k = list.len(xs)
   if n == 0 then ["k": k] else pick(n - 1, [n, k])
@@ -115,8 +90,6 @@ fn main() -> Unit = {
 }
 "#;
 
-/// A heap tail call the loop conversion still declines: the same shape
-/// with a set result, which has no empty value for the in-loop slot.
 const SET_RESULT: &str = r#"fn pick(n: Int, xs: List[Int]) -> Set[Int] = {
   let k = list.len(xs)
   if n == 0 then set.from_list([k]) else pick(n - 1, [n, k])
@@ -127,7 +100,6 @@ fn main() -> Unit = {
 }
 "#;
 
-/// The rendered body of the fn whose header names `name`, and its mangled name.
 fn rendered_fn(out: &str, name: &str) -> (String, String) {
     let lines: Vec<&str> = out.lines().collect();
     let at = lines

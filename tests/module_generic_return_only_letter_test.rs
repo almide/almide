@@ -1,12 +1,3 @@
-//! A module generic whose type parameter no value parameter carries is
-//! specialized from the call's type or its explicit type args (#3494).
-//!
-//! `pub fn dekode[T](s: String) -> Option[T]` in a project module, called as
-//! `util.dekode[Int]("5")`, panicked natively with an unresolved
-//! `util.dekode` (ResolveCalls) and walled on wasm: the module mono bound
-//! letters only from the args, so the instance was never discovered and the
-//! generic was pruned under the call. The same fn in the entry file worked.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -32,7 +23,6 @@ fn write(path: &Path, content: &str) {
 
 const MANIFEST: &str = "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n";
 
-/// A project with `src/util.almd` beside the entry `src/main.almd`.
 fn project(tag: &str, util: &str, main: &str) -> PathBuf {
     let root = std::env::temp_dir().join(format!("almide-issue3494-{tag}"));
     let _ = std::fs::remove_dir_all(&root);
@@ -42,7 +32,6 @@ fn project(tag: &str, util: &str, main: &str) -> PathBuf {
     root
 }
 
-/// An app depending on a path package `dep` whose `src/mod.almd` is `dep_mod`.
 fn with_dependency(tag: &str, dep_mod: &str, main: &str) -> PathBuf {
     let root = std::env::temp_dir().join(format!("almide-issue3494-{tag}"));
     let _ = std::fs::remove_dir_all(&root);

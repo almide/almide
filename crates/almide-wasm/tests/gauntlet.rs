@@ -1,27 +1,8 @@
-//! The DDD gauntlet gate (spec/gauntlet/): every cell is a program shape
-//! a real ports-and-adapters exercise produced on the incumbent
-//! (2026-08-22..26), replayed here as a SECOND AXIS beside the corpus
-//! burn-up — written against the language, not harvested from the
-//! tracker (spec/gauntlet/README.md §1).
-//!
-//! Each cell's verdict is pinned in golden/gauntlet-manifest.txt:
-//!   run    exit=<n> sha256=<hex>   — compiles, runs, byte-pinned stdout
-//!   wall   <reason>                — the emitter's honest refusal
-//!   reject <first error line>     — the front refuses at source level
-//!
-//! ANY drift — regression or improvement — is red until the manifest is
-//! regenerated deliberately:
-//!   ALMIDE_UPDATE_GAUNTLET=1 cargo test --release -p almide-wasm --test gauntlet
-//! A silent wrong value is unrepresentable in this scheme: a run cell's
-//! stdout hash is exact, and `RUN_FLOOR` makes demoting a running cell
-//! back to a wall a two-place edit, like the burn-up's SUPPORTED_FLOOR.
-
 mod harness;
 use harness::run_wasm;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-/// Grow-only: the number of `run` rows may never drop below this.
 const RUN_FLOOR: usize = 30;
 
 fn gauntlet_root() -> PathBuf {
@@ -32,8 +13,6 @@ fn manifest_path() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/gauntlet-manifest.txt")
 }
 
-/// Every cell entry file, sorted: single-file cells, then dir cells
-/// (almide.toml + src/main.almd), then the layered packages.
 fn cells(root: &Path) -> Vec<(String, PathBuf)> {
     let mut out = Vec::new();
     let mut singles: Vec<_> = std::fs::read_dir(root.join("cells"))
@@ -64,7 +43,6 @@ fn cells(root: &Path) -> Vec<(String, PathBuf)> {
     out
 }
 
-/// One cell's verdict line (without the trailing cell name).
 fn verdict(entry: &Path) -> String {
     let text = std::fs::read_to_string(entry).expect("cell source");
     let path = entry.to_string_lossy();
@@ -86,7 +64,6 @@ fn verdict(entry: &Path) -> String {
             format!("run\texit={} sha256={h}", run.exit)
         }
         Err(almide_wasm::EmitError::Unsupported(r)) => format!("wall\t{r}"),
-        // E083 is a compiler defect, not a wall: it must never enter the ledger.
         Err(almide_wasm::EmitError::OwnershipLowering(d)) => panic!("{d}"),
     }
 }

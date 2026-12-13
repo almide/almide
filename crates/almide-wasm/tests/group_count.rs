@@ -1,5 +1,3 @@
-//! Group counts retain key order and callback observations without building
-//! per-key element lists. Compare against an explicitly materialized group.
 mod harness;
 use harness::{run_wasm, RunResult};
 

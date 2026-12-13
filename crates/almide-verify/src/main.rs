@@ -1,15 +1,3 @@
-//! The `almide-verify` command line.
-//!
-//!   almide-verify <property> <witness-file>   one witness — the `proofs/checker`
-//!                                             interface: prints ACCEPT / REJECT
-//!   almide-verify bundle <bundle-file>        every witness of a certificate bundle, and
-//!                                             (version 2) the SHA-256 of the artifact it names
-//!   almide-verify --version | --help
-//!
-//! Exit codes: 0 accept / certified, 1 reject (a bundle with no witness is a
-//! reject too), 3 a bundle whose witnesses all accept but which declares
-//! uncertified functions, 2 usage error or an input that cannot be read.
-
 use almide_verify::{bundle, check, Property, FORMATS, VERSION};
 use std::process::ExitCode;
 
@@ -71,11 +59,7 @@ fn verify_bundle(path: &str) -> ExitCode {
         },
     };
     let (verdicts, outcome) = bundle::verify(&parsed);
-    // A bundle whose artifact does not hash to the recorded digest certifies
-    // bytes that are not the file in hand: a reject, whatever the witnesses say.
     let outcome = if artifact_ok { outcome } else { bundle::Outcome::Rejected };
-    // A wasm artifact's every defined body is a function the verdict names
-    // (version 8): a bundle that does not cover it is a reject.
     let outcome = match almide_verify::coverage::judge(&parsed, artifact.as_deref()) {
         Ok(()) => outcome,
         Err(why) => {
@@ -101,10 +85,6 @@ fn verify_bundle(path: &str) -> ExitCode {
     ExitCode::from(outcome.exit_code() as u8)
 }
 
-/// Recompute the SHA-256 of the file a version-2 bundle names (relative to
-/// the bundle's directory unless absolute) and report it; `Ok(false)` on a
-/// mismatch, `Err` (exit 2) when the file cannot be read. The file's bytes
-/// come back with the answer.
 fn check_artifact(bundle_path: &str, a: &bundle::Artifact) -> Result<(bool, Vec<u8>), ExitCode> {
     let p = std::path::Path::new(&a.path);
     let file = if p.is_absolute() {

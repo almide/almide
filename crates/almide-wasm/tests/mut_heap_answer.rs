@@ -1,15 +1,3 @@
-//! #5292 — a `mut`-parameter fn that answers more than one HEAP value (two
-//! buffers, or a buffer and a block of its own) hands all but the last back
-//! through registers, not a heap tuple (src/scalar_answer.rs).
-//!
-//! The claim is a COUNT (no clock): more calls allocate nothing more. Every
-//! other test is a way a handle could be read stale, owned twice or by nobody,
-//! or written while someone else still holds the block. Each runs on the wasm
-//! leg — as shipped, and with the calls kept (tests/mut_scalar_answer.rs says
-//! why) — and on the interpreter, is pinned to the text native prints, must
-//! release every block by exit, and must have every frame's ownership
-//! certificate accepted with none declined.
-
 mod harness;
 use harness::run_wasm;
 
@@ -22,7 +10,6 @@ fn lower(name: &str, src: &str) -> almide_ir::IrProgram {
     almide_spine::s5::lower_to_ir(&format!("{name}.almd"), src).expect("lowers")
 }
 
-/// The kept form, its counters armed; every block is released by exit.
 fn counted(name: &str, src: &str) -> Ran {
     let _armed = almide_wasm::alloc_count::CountGuard::set();
     let run = run_wasm(&almide_wasm::emit_keeping_mut_calls(&lower(name, src)).expect("emits")).expect("runs");
@@ -32,7 +19,6 @@ fn counted(name: &str, src: &str) -> Ran {
     Ran { stdout: run.stdout, allocs: c.allocs }
 }
 
-/// The module's defined globals, beyond an empty program's.
 fn registers(name: &str, src: &str) -> u32 {
     let globals = |src: &str| {
         let bytes = almide_wasm::emit_keeping_mut_calls(&lower(name, src)).expect("emits");
@@ -47,9 +33,6 @@ fn registers(name: &str, src: &str) -> u32 {
     globals(src) - globals("fn main() -> Unit = ()\n")
 }
 
-/// Both forms and the interpreter print `expected`, nothing leaks, and the
-/// module declares `own` top-level bindings and `regs` answer registers: a
-/// case that quietly kept the tuple would otherwise pass on its text alone.
 fn check(name: &str, src: &str, expected: &str, own: u32, regs: u32) {
     let interp = almide_spine::s5::run_file(&format!("{name}.almd"), src).expect("interp runs");
     assert_eq!((interp.exit, interp.stdout.as_str()), (0, expected), "{name}: interpreter {}", interp.stderr);
@@ -59,7 +42,6 @@ fn check(name: &str, src: &str, expected: &str, own: u32, regs: u32) {
     assert_eq!(registers(name, src) - own, regs, "{name}: answer registers declared");
 }
 
-/// Allocations of the program `at(calls)` must not depend on `calls`.
 fn free_per_call(name: &str, at: impl Fn(usize) -> String) {
     let (one, two) = (counted(name, &at(100)), counted(name, &at(300)));
     assert_eq!(two.allocs, one.allocs, "{name}: a call allocates");
@@ -116,7 +98,6 @@ fn main() -> Unit = {{
     });
 }
 
-/// The result is the fn's own block: the calls allocate it and nothing else.
 #[test]
 fn a_heap_result_beside_a_buffer_costs_only_itself() {
     let at = |calls: usize| {
@@ -143,8 +124,6 @@ fn main() -> Unit = {{
     assert_eq!(two.allocs - one.allocs, 200, "one slice per call, no tuple");
 }
 
-/// A tail call that answers the caller's own tuple is a converted leaf, in
-/// constant stack: a million frames deep it neither allocates nor grows.
 #[test]
 fn a_tail_call_answers_for_its_caller_in_constant_stack() {
     let src = |n: usize| {
@@ -186,8 +165,6 @@ fn main() -> Unit = {{
     assert_eq!(deep.allocs, counted("tail_small", &src(6)).allocs, "a tail call allocates");
 }
 
-/// Each buffer's holder outside the call — the caller's alias, the fn's own
-/// snapshot, the block it hands out — keeps the bytes it was taken at.
 #[test]
 fn no_holder_sees_another_holders_write() {
     check(
@@ -226,8 +203,6 @@ fn main() -> Unit = {
     );
 }
 
-/// The fn swaps its buffers, points both at one block, and is handed one
-/// variable twice (the last write-back wins, as in every other leg).
 #[test]
 fn buffers_that_cross_or_meet_keep_their_own_credit() {
     check(
@@ -278,8 +253,6 @@ fn main() -> Unit = {
     );
 }
 
-/// Every early exit stores the registers it leaves by; a site among the
-/// arguments of another, and two in one expression, each read their own.
 #[test]
 fn guards_and_nested_sites_read_their_own_answer() {
     check(
@@ -314,8 +287,6 @@ fn main() -> Unit = {
     );
 }
 
-/// A list, a text, a map, a set and a scalar among the `mut` params: one
-/// register per half, each with its own type.
 #[test]
 fn every_kind_of_half_rides_its_own_register() {
     check(
@@ -355,13 +326,10 @@ fn main() -> Unit = {
 "#,
         "4.5 [1, 0, 1, 2] sxxx [\"k0\": 0, \"k1\": 1, \"k2\": 2] 3 [1] s 0\n[\"a\", \"n1\", \"n2\"] true [\"a\"] [\"a\", \"n1\"]\n",
         0,
-        // Float, three handles (names' two reuse the first two).
         4,
     );
 }
 
-/// The places a write-back stores into: record fields, a module-level `var`,
-/// and variables a closure captures; and sites that run inside a closure.
 #[test]
 fn every_place_and_a_closure_take_the_buffers_back() {
     check(
@@ -398,8 +366,6 @@ effect fn main() -> Unit = {
     );
 }
 
-/// A trap between two writes: what was printed before it, and the message,
-/// are the interpreter's.
 #[test]
 fn a_trap_inside_the_callee_stops_where_it_stands() {
     let src = r#"fn both(mut a: Bytes, mut b: Bytes, at: Int) -> Int = {
@@ -422,9 +388,6 @@ fn main() -> Unit = {
     assert!(wasm.stderr.contains("out of range for length 1"), "{}", wasm.stderr);
 }
 
-/// What has no register keeps the tuple, whole, and prints the same: a half
-/// that is neither a scalar nor one of the admitted blocks (an Option), and an
-/// effect fn, whose answer is its Result.
 #[test]
 fn an_answer_with_no_register_keeps_the_tuple() {
     check(
@@ -454,9 +417,6 @@ effect fn main() -> Unit = {
     );
 }
 
-/// The tail leaf ties two fns together: nothing in the program calls `idle`,
-/// so it keeps its tuple form, and then so must `both`, whose tuple `idle`
-/// answers with. Without `idle` the same sites convert.
 #[test]
 fn a_fn_left_in_the_tuple_form_keeps_its_tail_callee_there() {
     let idle = "fn idle(mut a: Bytes, mut b: Bytes, v: Int) -> Int = if v > 5 then both(a, b, v) else 0\n\n";
@@ -476,8 +436,6 @@ fn main() -> Unit = {
     check("untied", rest, "2 [2] [3]\n", 0, 2);
 }
 
-/// The host still gets the tuple: `both` and `cut` are exports, and what each
-/// hands back is taken apart by a fn of the module that reads the tuple.
 #[test]
 fn the_export_still_hands_the_host_a_tuple() {
     use wasmtime::Val;
@@ -531,9 +489,6 @@ fn main() -> Unit = ()
     }
 }
 
-/// Every frame of a program of such fns is certified: none declined, and the
-/// checker accepts each certificate. The callee's line for a half it hands
-/// over closes like any stored block's; the site's opens like a call result's.
 #[test]
 fn every_frame_is_certified() {
     let src = r#"fn both(mut a: Bytes, mut b: Bytes, v: Int) -> Unit = {

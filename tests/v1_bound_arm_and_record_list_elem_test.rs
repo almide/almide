@@ -1,16 +1,3 @@
-//! Two shapes the certified native render refused (#4640 walls):
-//!
-//! - a heap-result `match`/`if` arm that is a value the arm lowering has no
-//!   family for (`ok(ds) => (list.first(ds) ?? d).decl`). The arm is now
-//!   lowered as the block `{ let t = <arm>; t }` the source could have
-//!   spelled, which the bind lowering already carries;
-//! - a list whose element is a list of records (`List[List[Tok]]`), appended
-//!   to in a loop. The native render frees a list by its element type, so such
-//!   an element has a drop there, as a heap tuple element already did.
-//!
-//! Each program prints one fixed text on the native render (ownership
-//! certificate required, rendered by the certified render itself) and on wasm.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -24,7 +11,6 @@ fn scratch(tag: &str) -> PathBuf {
     dir
 }
 
-/// (stdout, stderr) of `almide run <src>` on `target`, the certificate required.
 fn run(src: &Path, target: Option<&str>) -> (String, String) {
     let mut cmd = Command::new(almide());
     cmd.arg("run").arg(src).env("ALMIDE_CERTIFY_OWNERSHIP", "fail");
@@ -35,8 +21,6 @@ fn run(src: &Path, target: Option<&str>) -> (String, String) {
     (String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
 }
 
-/// `source` prints `expected` on the native render and on wasm, and the
-/// native build is the certified render's own.
 fn prints(tag: &str, source: &str, expected: &str) {
     if let Err(e) = almide_mir::pipeline::try_render_rust_source(source) {
         panic!("{tag} left the certified render: {e:?}");

@@ -107,11 +107,6 @@ impl Bridge {
                 let xs = self.lower_expr(rec, *xs_id, vt)?;
                 let elem_ty = list_elem_ty(&xs.ty).ok_or(LowerError::MissingElementType)?;
                 let f = self.lower_lambda_arg(rec, *f_id, std::slice::from_ref(&elem_ty), vt)?;
-                // flat_map's lambda returns List[U]; overall result is
-                // List[U]. Try to recover U from the lambda's return
-                // type; if that's unresolved, fall back to List[Int]
-                // as a placeholder (saturation doesn't propagate types
-                // through slot symbols).
                 let ret_inner = lambda_ret_ty(&f)
                     .and_then(|t| t.inner().cloned())
                     .unwrap_or(elem_ty);
@@ -133,8 +128,6 @@ impl Bridge {
                 let xs = self.lower_expr(rec, *xs_id, vt)?;
                 let elem_ty = list_elem_ty(&xs.ty).ok_or(LowerError::MissingElementType)?;
                 let f = self.lower_lambda_arg(rec, *f_id, std::slice::from_ref(&elem_ty), vt)?;
-                // filter_map's lambda returns Option[U]; overall
-                // result is List[U]. Same fallback as flat_map.
                 let ret_inner = lambda_ret_ty(&f)
                     .and_then(|t| t.inner().cloned())
                     .unwrap_or(elem_ty);
@@ -159,12 +152,6 @@ impl Bridge {
         }
     }
 
-    /// Emit an `IrExprKind::Call` with `CallTarget::Module { matrix,
-    /// <func> }`. Result type inherits from the first matrix-typed
-    /// argument, which matches stdlib `matrix.<op>` signatures:
-    /// every op takes a Matrix as arg[0] and returns a Matrix that
-    /// shares its dtype. Children are lowered recursively so that
-    /// fused RHS nodes reach back to their unfused leaves.
     fn lower_matrix_call(
         &self,
         rec: &RecExpr<AlmideExpr>,
@@ -198,14 +185,6 @@ impl Bridge {
         })
     }
 
-    /// Lower a node that sits in lambda position — i.e. the second
-    /// arg of `map`/`filter` or the third of `fold`. Accepts
-    /// `(lam _slot)`, bare `identity`, `compose`, and `and-pred`.
-    ///
-    /// `param_tys` describes the types the lambda expects. For map /
-    /// filter this is a single element type; for fold it is
-    /// `[acc_ty, elem_ty]`. Compose / and-pred are only legal in the
-    /// unary case (map / filter), not fold.
     fn lower_lambda_arg(
         &self,
         rec: &RecExpr<AlmideExpr>,
@@ -240,10 +219,6 @@ impl Bridge {
                 Ok(build_identity_lambda(elem_ty.clone(), vt))
             }
             AlmideExpr::Symbol(s) => {
-                // Bare slot symbol lifted as a lambda without the
-                // `(lam ...)` wrapper — happens when the original IR
-                // put a non-literal lambda-shaped slot straight into
-                // the combinator. Fall back to slot lookup.
                 let slot_idx = parse_slot_index(s.as_str())?;
                 self.slots
                     .get(slot_idx)
@@ -279,8 +254,6 @@ impl Bridge {
                 ))
             }
             AlmideExpr::ComposeFold([g_id, f_id]) => {
-                // fold position: param_tys = [acc_ty, elem_ty].
-                // Build λ(acc, x). g(acc, f(x)).
                 let [acc_ty, elem_ty] = param_tys else {
                     return Err(LowerError::UnexpectedNode(
                         "compose-fold marker only valid in fold's reducer position".into(),
@@ -292,8 +265,6 @@ impl Bridge {
                 compose_map_into_fold_fresh(&f, &g, vt)
             }
             AlmideExpr::ComposeFlatmap([g_id, f_id]) => {
-                // flat_map position: param_tys = [elem_ty]. Build
-                // λx. list.flat_map(f(x), g).
                 let [elem_ty] = param_tys else {
                     return Err(LowerError::UnexpectedNode(
                         "compose-flatmap marker only valid in flat_map's lambda position".into(),
@@ -306,8 +277,6 @@ impl Bridge {
                 compose_flatmaps_fresh(&f, &g, vt)
             }
             AlmideExpr::ComposeMapFilter([p_id, f_id]) => {
-                // filter_map position: param_tys = [elem_ty]. Build
-                // λx. if p(f(x)) then some(f(x)) else none.
                 let [elem_ty] = param_tys else {
                     return Err(LowerError::UnexpectedNode(
                         "compose-map-filter marker only valid in filter_map's lambda position".into(),
@@ -319,8 +288,6 @@ impl Bridge {
                 compose_map_filter_fresh(&f, &p, vt)
             }
             AlmideExpr::ComposeFmFold([g_id, fm_id]) => {
-                // fold position: param_tys = [acc_ty, elem_ty]. Build
-                // λ(acc, x). match fm(x) { some(y) ⇒ g(acc, y), none ⇒ acc }.
                 let [acc_ty, elem_ty] = param_tys else {
                     return Err(LowerError::UnexpectedNode(
                         "compose-fm-fold marker only valid in fold's reducer position".into(),

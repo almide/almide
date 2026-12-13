@@ -1,7 +1,3 @@
-//! Automated LSP integration tests.
-//! Spawns `almide lsp` as a subprocess, sends JSON-RPC over stdin/stdout,
-//! and verifies responses.
-
 #[path = "support/git_host.rs"]
 mod git_host;
 
@@ -12,21 +8,8 @@ use std::sync::mpsc;
 use std::time::Duration;
 use serde_json::{json, Value};
 
-/// How long any single server response may take before the test fails.
-/// Reads used to block UNBOUNDED on the server pipe, so a non-responding
-/// server was an infinite test hang — 4h20m on the Windows leg before the
-/// 6h job default would have killed it (#1008). A deadline turns any future
-/// hang into a red naming the wait, in about a minute.
 const RECV_DEADLINE: Duration = Duration::from_secs(60);
 
-/// A CORRECT `file://` URI for a real path on every OS: forward slashes and
-/// the third slash before a Windows drive letter. The old inline
-/// `format!("file://{}", path.display())` produced `file://C:\…` on Windows —
-/// an INVALID URI the server's params deserialization rejected, which is how
-/// the didChange test's hover went unanswered and hung the suite for 6h per
-/// run (#1008).
-/// A canonicalized Windows path carries the `\\?\` verbatim prefix, which is
-/// not part of the URI the server reports, so it is dropped here too.
 fn file_uri(path: &Path) -> String {
     let raw = path.display().to_string();
     let s = raw.strip_prefix(r"\\?\").unwrap_or(&raw).replace('\\', "/");
@@ -35,19 +18,11 @@ fn file_uri(path: &Path) -> String {
 
 struct LspClient {
     child: std::process::Child,
-    /// Parsed server messages, delivered by the reader thread — recv'ing
-    /// through a channel is what makes the deadline possible.
     rx: mpsc::Receiver<Value>,
-    /// The server's captured stderr (trace lines, drop notices) — dumped
-    /// into the deadline panic so a hang names its cause (#1008).
     server_log: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
-    /// The `capabilities` object from the initialize response.
     capabilities: Value,
 }
 
-/// The reader half, on its own thread: blocks on the pipe, parses framed
-/// JSON-RPC messages, forwards them. When the child dies (or is killed by
-/// `Drop`) the pipe EOFs and the thread exits.
 fn reader_loop(stdout: std::process::ChildStdout, tx: mpsc::Sender<Value>) {
     let mut reader = BufReader::new(stdout);
     loop {
@@ -56,11 +31,11 @@ fn reader_loop(stdout: std::process::ChildStdout, tx: mpsc::Sender<Value>) {
         loop {
             header.clear();
             if reader.read_line(&mut header).is_err() || header.is_empty() {
-                return; // EOF / broken pipe — server gone
+                return;
             }
             let trimmed = header.trim();
             if trimmed.is_empty() {
-                if len.is_some() { break; } // end of headers
+                if len.is_some() { break; }
                 continue;
             }
             if let Some(rest) = trimmed.strip_prefix("Content-Length:") {
@@ -71,13 +46,11 @@ fn reader_loop(stdout: std::process::ChildStdout, tx: mpsc::Sender<Value>) {
         let mut buf = vec![0u8; len];
         if reader.read_exact(&mut buf).is_err() { return; }
         let Ok(msg) = serde_json::from_slice::<Value>(&buf) else { return };
-        if tx.send(msg).is_err() { return; } // client dropped
+        if tx.send(msg).is_err() { return; }
     }
 }
 
 impl Drop for LspClient {
-    /// Kill the server on ANY exit path (panic included): a deadline panic
-    /// must not leave an orphan `almide lsp` holding the pipe open.
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
@@ -89,17 +62,13 @@ impl LspClient {
         Self::start_with_home(None)
     }
 
-    /// `home` replaces `$HOME` for the server, so a test can watch the
-    /// dependency cache (`$HOME/.almide/cache`) without touching the real one.
     fn start_with_home(home: Option<&Path>) -> Self {
         Self::start_with(home, None, None)
     }
 
-    /// The server started in `cwd`, initialized with `root` as its `rootUri`.
     fn start_with(home: Option<&Path>, root: Option<&Path>, cwd: Option<&Path>) -> Self {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_almide"));
         cmd.arg("lsp").env("ALMIDE_LSP_TRACE", "1");
-        // Any fetch would reach the in-test git host, never the network.
         git_host::shared().env(&mut cmd);
         if let Some(home) = home {
             cmd.env("HOME", home);
@@ -158,21 +127,18 @@ impl LspClient {
         }
     }
 
-    /// The last lines of the server's captured stderr, for hang forensics.
     fn server_log_tail(&self) -> String {
         let log = self.server_log.lock().unwrap();
         let start = log.len().saturating_sub(40);
         log[start..].join("\n")
     }
 
-    /// Read responses until we find one with the given id.
     fn recv_response(&mut self, id: i64) -> Value {
         for _ in 0..50 {
             let msg = self.recv();
             if msg.get("id").and_then(|v| v.as_i64()) == Some(id) {
                 return msg;
             }
-            // skip notifications (diagnostics etc.)
         }
         panic!("response id={} not found", id);
     }
@@ -192,7 +158,6 @@ impl LspClient {
         assert!(resp.get("result").is_some(), "initialize should succeed");
         self.capabilities = resp["result"]["capabilities"].clone();
 
-        // Send initialized notification
         self.send(&json!({
             "jsonrpc": "2.0",
             "method": "initialized",
@@ -213,7 +178,6 @@ impl LspClient {
                 }
             }
         }));
-        // Consume diagnostic notification
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
 
@@ -280,7 +244,6 @@ impl LspClient {
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
 
-    /// Incremental didChange (#1470): a RANGE edit, not a full-text resend.
     fn did_change_range(&mut self, uri: &str, start: (u32, u32), end: (u32, u32), text: &str) {
         self.send(&json!({
             "jsonrpc": "2.0",
@@ -396,7 +359,6 @@ fn hover_value(resp: &Value) -> String {
 fn lsp_hover_keyword() {
     let mut c = LspClient::start();
     c.open_file(TEST_URI, TEST_SOURCE);
-    // "fn" keyword at line 4, col 0
     let resp = c.hover(1, TEST_URI, 4, 0);
     assert!(hover_value(&resp).contains("Function declaration"), "hover on 'fn' keyword");
     c.shutdown();
@@ -406,7 +368,6 @@ fn lsp_hover_keyword() {
 fn lsp_hover_function() {
     let mut c = LspClient::start();
     c.open_file(TEST_URI, TEST_SOURCE);
-    // "greet" at line 4: fn greet(name: String) -> String = ...
     let resp = c.hover(1, TEST_URI, 4, 4);
     let val = hover_value(&resp);
     assert!(val.contains("fn greet"), "hover on fn greet: got {}", val);
@@ -418,8 +379,6 @@ fn lsp_hover_function() {
 fn lsp_hover_variant_constructor() {
     let mut c = LspClient::start();
     c.open_file(TEST_URI, TEST_SOURCE);
-    // "Red" at line 2: type Color = | Red | Green | Blue
-    // Find the position of "Red" — after "| "
     let red_col = TEST_SOURCE.lines().nth(2).unwrap().find("Red").unwrap() as u32;
     let resp = c.hover(1, TEST_URI, 2, red_col);
     let val = hover_value(&resp);
@@ -431,7 +390,6 @@ fn lsp_hover_variant_constructor() {
 fn lsp_hover_type_declaration() {
     let mut c = LspClient::start();
     c.open_file(TEST_URI, TEST_SOURCE);
-    // "Color" at line 2
     let col = TEST_SOURCE.lines().nth(2).unwrap().find("Color").unwrap() as u32;
     let resp = c.hover(1, TEST_URI, 2, col);
     let val = hover_value(&resp);
@@ -444,7 +402,6 @@ fn lsp_hover_type_declaration() {
 fn lsp_hover_top_let() {
     let mut c = LspClient::start();
     c.open_file(TEST_URI, TEST_SOURCE);
-    // "greeting" at line 8: let greeting = "world"
     let col = TEST_SOURCE.lines().nth(8).unwrap().find("greeting").unwrap() as u32;
     let resp = c.hover(1, TEST_URI, 8, col);
     let val = hover_value(&resp);
@@ -456,7 +413,6 @@ fn lsp_hover_top_let() {
 fn lsp_hover_primitive_type() {
     let mut c = LspClient::start();
     c.open_file(TEST_URI, TEST_SOURCE);
-    // "Int" at line 6: fn double(x: Int) -> Int
     let col = TEST_SOURCE.lines().nth(6).unwrap().find("Int").unwrap() as u32;
     let resp = c.hover(1, TEST_URI, 6, col);
     let val = hover_value(&resp);
@@ -467,10 +423,8 @@ fn lsp_hover_primitive_type() {
 #[test]
 fn lsp_hover_stdlib_module_func() {
     let mut c = LspClient::start();
-    // Source with string.to_upper
     let src = "let x = string.to_upper(\"hello\")\n";
     c.open_file(TEST_URI, src);
-    // hover on "to_upper" — col after "string."
     let col = src.find("to_upper").unwrap() as u32;
     let resp = c.hover(1, TEST_URI, 0, col);
     let val = hover_value(&resp);
@@ -482,7 +436,6 @@ fn lsp_hover_stdlib_module_func() {
 fn lsp_definition_fn() {
     let mut c = LspClient::start();
     c.open_file(TEST_URI, TEST_SOURCE);
-    // Cmd+click on "greet" in main body (line 11)
     let col = TEST_SOURCE.lines().nth(11).unwrap().find("greet").unwrap() as u32;
     let resp = c.definition(1, TEST_URI, 11, col);
     let result = &resp["result"];
@@ -497,7 +450,6 @@ fn lsp_definition_variant() {
     let mut c = LspClient::start();
     let src = "type Color = | Red | Green | Blue\nlet c = Red\n";
     c.open_file(TEST_URI, src);
-    // Cmd+click on "Red" at line 1 col 8
     let col = src.lines().nth(1).unwrap().find("Red").unwrap() as u32;
     let resp = c.definition(1, TEST_URI, 1, col);
     let result = &resp["result"];
@@ -512,7 +464,7 @@ fn lsp_completion_module() {
     let mut c = LspClient::start();
     let src = "let x = string.\n";
     c.open_file(TEST_URI, src);
-    let resp = c.completion(1, TEST_URI, 0, 15); // after "string."
+    let resp = c.completion(1, TEST_URI, 0, 15);
     let items = resp["result"].as_array().unwrap();
     assert!(!items.is_empty(), "completion after string. should return items");
     let labels: Vec<&str> = items.iter().filter_map(|i| i["label"].as_str()).collect();
@@ -526,7 +478,7 @@ fn lsp_completion_keyword() {
     let mut c = LspClient::start();
     let src = "ma\n";
     c.open_file(TEST_URI, src);
-    let resp = c.completion(1, TEST_URI, 0, 2); // after "ma"
+    let resp = c.completion(1, TEST_URI, 0, 2);
     let items = resp["result"].as_array().unwrap();
     let labels: Vec<&str> = items.iter().filter_map(|i| i["label"].as_str()).collect();
     assert!(labels.contains(&"match"), "should suggest match: {:?}", labels);
@@ -547,8 +499,6 @@ fn lsp_document_symbols() {
     c.shutdown();
 }
 
-/// UTF-16 code-unit column of `target`'s first occurrence in `line` — the
-/// encoding the server declares and every request position must use.
 fn utf16_col(line: &str, target: &str) -> u32 {
     let byte = line.find(target).unwrap();
     line[..byte].chars().map(|c| c.len_utf16() as u32).sum()
@@ -563,9 +513,6 @@ fn lsp_capabilities_declare_utf16_rename_and_incremental_sync() {
         "server must declare the encoding it honors: {}",
         c.capabilities
     );
-    // #1470: rename is BACK — binding-aware with a total-accounting refusal
-    // net, replacing the withdrawn textual find/replace. And sync is
-    // INCREMENTAL (kind 2), not full-document-per-keystroke.
     assert_eq!(
         c.capabilities["renameProvider"].as_bool(),
         Some(true),
@@ -590,9 +537,6 @@ fn lsp_capabilities_declare_utf16_rename_and_incremental_sync() {
 #[test]
 fn lsp_hover_after_nonascii_text() {
     let mut c = LspClient::start();
-    // Japanese before the hover target: the UTF-16 column differs from the
-    // byte column, which the old byte-sliced positions either missed or
-    // panicked on.
     let src = "let greeting = \"world\"\nlet msg = \"こんにちは、\" + greeting\n";
     c.open_file(TEST_URI, src);
     let line1 = src.lines().nth(1).unwrap();
@@ -607,15 +551,10 @@ fn lsp_position_inside_multibyte_no_panic() {
     let mut c = LspClient::start();
     let src = "let msg = \"こんにちは\"\nlet x = 1\n";
     c.open_file(TEST_URI, src);
-    // A UTF-16 column landing inside the Japanese literal: the old code
-    // sliced the line at that value as a BYTE offset — mid-char — and the
-    // server died of a char-boundary panic.
     let resp = c.hover(1, TEST_URI, 0, 13);
     assert!(resp.get("id").is_some(), "server must answer, not die");
-    // And a column far past EOL must clamp, not panic.
     let resp = c.hover(2, TEST_URI, 0, 10_000);
     assert!(resp.get("id").is_some(), "past-EOL hover must answer");
-    // The server is still alive and correct afterwards.
     let line1 = src.lines().nth(1).unwrap();
     let resp = c.hover(3, TEST_URI, 1, utf16_col(line1, "x"));
     assert!(hover_value(&resp).contains("Int"), "server still serves after odd positions");
@@ -627,9 +566,6 @@ fn lsp_signature_help_past_eol_no_panic() {
     let mut c = LspClient::start();
     let src = "let s = string.len(\"日本語\")\n";
     c.open_file(TEST_URI, src);
-    // The old code sliced `&line[..pos.character]` with no bound check —
-    // any client cursor past EOL (or inside the multibyte literal) killed
-    // the server.
     let resp = c.signature_help(1, TEST_URI, 0, 10_000);
     assert!(resp.get("id").is_some(), "past-EOL signatureHelp must answer");
     let resp = c.signature_help(2, TEST_URI, 0, utf16_col(src, "\")") + 1);
@@ -657,8 +593,6 @@ fn lsp_document_symbols_carry_real_uri() {
 
 #[test]
 fn lsp_didchange_never_fetches_or_writes_lock() {
-    // A project with a dependency manifest: didChange must not shell out to
-    // git or write almide.lock — the old server did both on every keystroke.
     let dir = std::env::temp_dir().join(format!("almide_lsp_didchange_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
@@ -670,8 +604,6 @@ fn lsp_didchange_never_fetches_or_writes_lock() {
     let uri = file_uri(&file);
 
     let mut c = LspClient::start();
-    // didChange without a prior didOpen: the cache has no entry for this
-    // project, and the no-fetch path must resolve against no deps.
     c.did_change(&uri, "let x = 2\n");
     let resp = c.hover(1, &uri, 0, 4);
     assert!(resp.get("id").is_some(), "server must answer after didChange");
@@ -685,10 +617,6 @@ fn lsp_didchange_never_fetches_or_writes_lock() {
 
 #[test]
 fn lsp_didopen_never_fetches_or_writes_lock() {
-    // #4128: opening a file of a project must not clone the dependencies its
-    // manifest names or write almide.lock. The dependency here is a local git
-    // repository that a fetch WOULD clone successfully, so the old didOpen
-    // fetch is visible: a checkout under $HOME/.almide/cache and a lock file.
     let root = std::env::temp_dir().join(format!("almide_lsp_didopen_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let repo = root.join("repo");
@@ -727,7 +655,7 @@ fn lsp_didopen_never_fetches_or_writes_lock() {
 
     let mut c = LspClient::start_with_home(Some(&home));
     c.open_file(&uri, "effect fn main() -> Unit = println(\"x\")\n");
-    let _ = c.recv(); // publishDiagnostics for the opened file
+    let _ = c.recv();
     let resp = c.hover(1, &uri, 0, 4);
     assert!(resp.get("id").is_some(), "server must answer after didOpen");
     c.shutdown();
@@ -742,9 +670,6 @@ fn lsp_didopen_never_fetches_or_writes_lock() {
 #[test]
 fn lsp_try_fix_reaches_client_as_code_action() {
     let mut c = LspClient::start();
-    // E013 with a close-match suggestion emits a span-exact (maybe-incorrect)
-    // repair ("p.name") — it must survive into the published
-    // diagnostic's `data` and come back as a quickfix edit.
     let src = "type Person = { name: String, age: Int }\nfn get(p: Person) -> String = p.nam\n";
     c.open_file(TEST_URI, src);
     let msg = c.recv();
@@ -760,9 +685,6 @@ fn lsp_try_fix_reaches_client_as_code_action() {
         .unwrap_or_else(|| panic!("expected a quickfix applying `p.name`, got {}", resp["result"]));
     let edits = &fix["edit"]["changes"][TEST_URI];
     assert_eq!(edits[0]["newText"].as_str(), Some("p.name"), "quickfix edit text: {}", fix);
-    // #2149: the edit comes from `repair.primary`. A field-name respelling
-    // from an edit distance is `maybe-incorrect`, so it is offered but NOT
-    // marked preferred — only a machine-applicable primary is.
     assert_ne!(fix["isPreferred"].as_bool(), Some(true), "a maybe-incorrect edit must not be preferred: {}", fix);
     c.shutdown();
 }
@@ -772,7 +694,6 @@ fn lsp_diagnostics_type_error() {
     let mut c = LspClient::start();
     let src = "fn bad() -> Int = \"hello\"\n";
     c.open_file(TEST_URI, src);
-    // Read diagnostic notification
     let msg = c.recv();
     let diags = &msg["params"]["diagnostics"];
     assert!(diags.is_array(), "should receive diagnostics");
@@ -783,14 +704,10 @@ fn lsp_diagnostics_type_error() {
     c.shutdown();
 }
 
-// ── #1470: incremental sync, references, rename ──────────────────
-
 #[test]
 fn lsp_incremental_range_edit_applies() {
     let mut c = LspClient::start();
     c.open_file(TEST_URI, TEST_SOURCE);
-    // line 6: `fn double(x: Int) -> Int = x * 2` — replace the NAME via a
-    // range edit (chars 3..9). documentSymbol must then list `triple`.
     c.did_change_range(TEST_URI, (6, 3), (6, 9), "triple");
     let resp = c.document_symbols(1, TEST_URI);
     let syms = serde_json::to_string(&resp["result"]).unwrap_or_default();
@@ -803,7 +720,6 @@ fn lsp_incremental_range_edit_applies() {
 fn lsp_references_top_level_binding() {
     let mut c = LspClient::start();
     c.open_file(TEST_URI, TEST_SOURCE);
-    // `greeting` declared on line 8, used on line 11 inside greet(greeting).
     let resp = c.references(1, TEST_URI, 8, 4);
     let locs = resp["result"].as_array().cloned().unwrap_or_default();
     assert_eq!(locs.len(), 2, "declaration + one use, got: {locs:?}");
@@ -823,8 +739,6 @@ const SHADOW_SOURCE: &str = r#"fn f(x: Int) -> Int = {
 fn lsp_rename_respects_shadowing() {
     let mut c = LspClient::start();
     c.open_file(TEST_URI, SHADOW_SOURCE);
-    // Rename the OUTER param x (decl at line 0) to n: the lambda's own x
-    // (a different binding) must be untouched.
     let resp = c.rename(1, TEST_URI, 0, 5, "n");
     let edits = resp["result"]["changes"][TEST_URI].as_array().cloned().unwrap_or_default();
     assert_eq!(edits.len(), 3, "param decl + 2 uses, got: {resp}");
@@ -838,12 +752,8 @@ fn lsp_rename_respects_shadowing() {
 fn lsp_rename_refuses_with_visible_reason() {
     let mut c = LspClient::start();
     c.open_file(TEST_URI, SHADOW_SOURCE);
-    // `q` is not an identifier at this position — and an invalid NEW name
-    // must also refuse. Both refusals are ERROR responses (visible in the
-    // editor), never silent nulls.
     let resp = c.rename(1, TEST_URI, 0, 5, "not a name");
     assert!(resp.get("error").is_some(), "invalid new name must refuse visibly: {resp}");
-    // Renaming ONTO a name that already appears refuses (capture guard).
     let resp = c.rename(2, TEST_URI, 0, 5, "y");
     assert!(resp.get("error").is_some(), "capture-risk rename must refuse: {resp}");
     c.shutdown();
@@ -856,9 +766,6 @@ const INTERP_SOURCE: &str = r#"fn shout(name: String) -> String = "hey ${name}!"
 fn lsp_rename_refuses_interpolated_occurrence() {
     let mut c = LspClient::start();
     c.open_file(TEST_URI, INTERP_SOURCE);
-    // `name` occurs inside `${...}` — span-precision there is not
-    // guaranteed, so the rename must refuse rather than risk splicing the
-    // string wrong.
     let resp = c.rename(1, TEST_URI, 0, 9, "who");
     assert!(resp.get("error").is_some(), "in-hole occurrence must refuse: {resp}");
     c.shutdown();
@@ -867,9 +774,6 @@ fn lsp_rename_refuses_interpolated_occurrence() {
 #[test]
 fn lsp_machine_applicable_repair_is_the_preferred_quickfix() {
     let mut c = LspClient::start();
-    // E031 (#2149): the retired range spelling `0..3` has exactly one reading,
-    // `0..<3` — a machine-applicable `repair.primary`, so the quickfix is
-    // the preferred action.
     let src = "fn f() -> Int = {\n  var n = 0\n  for i in 0..3 {\n    n = n + i\n  }\n  n\n}\n";
     c.open_file(TEST_URI, src);
     let msg = c.recv();
@@ -885,9 +789,6 @@ fn lsp_machine_applicable_repair_is_the_preferred_quickfix() {
     c.shutdown();
 }
 
-/// `almide/survive` (#2147): the open buffer is the proposed edit when the
-/// request carries none; the answer is the CLI's survival delta; the file on
-/// disk is never written.
 #[test]
 fn lsp_survive_judges_the_unsaved_buffer_without_writing() {
     let dir = tempfile::tempdir().unwrap();
@@ -908,8 +809,6 @@ fn lsp_survive_judges_the_unsaved_buffer_without_writing() {
     assert_eq!(r["schema_version"], 1, "{}", resp);
     assert_eq!(r["survives"], true, "{}", resp);
     assert_eq!(r["check"]["newly_fixed"].as_array().map(|a| a.len()), Some(1), "{}", resp);
-    // An explicit proposal wins over the buffer: this one breaks nothing new
-    // but keeps the error, so it is unchanged, matched across the shift.
     c.send(&json!({
         "jsonrpc": "2.0",
         "id": 8,
@@ -920,7 +819,6 @@ fn lsp_survive_judges_the_unsaved_buffer_without_writing() {
     let unchanged = resp["result"]["check"]["unchanged"].as_array().cloned().unwrap_or_default();
     assert_eq!(unchanged.len(), 1, "{}", resp);
     assert_eq!((unchanged[0]["before"]["line"].clone(), unchanged[0]["after"]["line"].clone()), (json!(1), json!(2)), "{}", resp);
-    // Both at once is a params error, answered as one.
     c.send(&json!({
         "jsonrpc": "2.0",
         "id": 9,
@@ -933,10 +831,6 @@ fn lsp_survive_judges_the_unsaved_buffer_without_writing() {
     c.shutdown();
 }
 
-/// #4185: the workspace root is the client's `rootUri`, as an absolute path.
-/// The old derivation stripped its leading `/` and resolved the rest under
-/// the server's CWD, so `workspace/symbol` read a decoy tree planted at
-/// `<ws>/<ws without its leading slash>` instead of the workspace.
 #[test]
 fn lsp_workspace_symbol_indexes_the_root_uri_not_a_decoy_under_the_cwd() {
     let tmp = tempfile::tempdir().unwrap();
@@ -953,8 +847,6 @@ fn lsp_workspace_symbol_indexes_the_root_uri_not_a_decoy_under_the_cwd() {
         .as_array()
         .map(|a| a.iter().filter_map(|s| s["name"].as_str().map(String::from)).collect())
         .unwrap_or_default();
-    // The decoy sits inside the workspace too, so the sweep may find it; the
-    // point is that the REAL root is the one indexed.
     assert!(names.iter().any(|n| n == "real_target"), "the root's own symbol was not indexed: {}", resp);
     for s in resp["result"].as_array().cloned().unwrap_or_default() {
         let uri = s["location"]["uri"].as_str().unwrap_or("");
@@ -963,12 +855,6 @@ fn lsp_workspace_symbol_indexes_the_root_uri_not_a_decoy_under_the_cwd() {
     c.shutdown();
 }
 
-/// #4185: `almide/survive` runs the tests and contract fixtures that reach a
-/// file, so a URI outside the workspace is refused, and the child resolves
-/// dependencies cache-only: inside the root, a project with an uncached git
-/// dependency fetches nothing and writes no lock. Control: the
-/// `lsp_survive_judges_the_unsaved_buffer_without_writing` test above gets
-/// its report for a URI inside its root.
 #[test]
 fn lsp_survive_refuses_a_uri_outside_the_workspace_and_never_fetches() {
     let root = tempfile::tempdir().unwrap();
@@ -1029,11 +915,6 @@ fn lsp_survive_refuses_a_uri_outside_the_workspace_and_never_fetches() {
     assert!(!cloned, "almide/survive cloned into the dependency cache ({})", cache.display());
 }
 
-/// #4879 (C-418 on the LSP route): every character of the hidden-character
-/// table, written raw in code position, is quoted ESCAPED in the published
-/// diagnostics — never raw — as `check`, `--json`, `test` and `mcp` already
-/// write it (#4819). The table is enumerated from the lexer's own predicate,
-/// so a character added to it later is covered without editing this test.
 #[test]
 fn lsp_diagnostics_never_quote_a_hidden_character_raw() {
     let hidden: Vec<char> = (0u32..=0x10FFFF)
@@ -1071,9 +952,6 @@ fn lsp_diagnostics_never_quote_a_hidden_character_raw() {
     c.shutdown();
 }
 
-/// The probe project of #4869: a path dependency whose `src/ext` is a link
-/// out of the package (`linked`), or the same files with `src/ext` a real
-/// directory inside it (the control).
 #[cfg(unix)]
 fn symlinked_submodule_project(root: &Path, linked: bool) -> std::path::PathBuf {
     let _ = std::fs::remove_dir_all(root);
@@ -1100,7 +978,6 @@ fn symlinked_submodule_project(root: &Path, linked: bool) -> std::path::PathBuf 
 #[cfg(unix)]
 const MAIN_THROUGH_SUBMODULE: &str = "import dep.ext.evil\n\neffect fn main() -> Unit = println(evil.evil())\n";
 
-/// The diagnostics the editor publishes for `main`, with the server started in `cwd`.
 #[cfg(unix)]
 fn published_for(main: &Path, cwd: &Path) -> Vec<Value> {
     let mut c = LspClient::start_with(None, None, Some(cwd));
@@ -1112,13 +989,6 @@ fn published_for(main: &Path, cwd: &Path) -> Vec<Value> {
     msg["params"]["diagnostics"].as_array().cloned().unwrap_or_default()
 }
 
-/// #4869: an import through a symlinked sub-module of a path dependency is
-/// refused by every compile route (`sub-module 'dep.ext.evil' not found`); the
-/// editor ran the same loader and dropped its refusal, so the file showed
-/// clean. It now publishes the refusal on the import, whether the server runs
-/// inside the project or outside it, and the text is the one `check` prints.
-/// The control is the same project with `src/ext` a real directory: it loads,
-/// and nothing is published, so the refusal is the link's and not the path's.
 #[cfg(unix)]
 #[test]
 fn lsp_publishes_the_loader_refusal_of_a_symlinked_submodule() {
@@ -1140,8 +1010,6 @@ fn lsp_publishes_the_loader_refusal_of_a_symlinked_submodule() {
             .unwrap_or_else(|| panic!("no refusal published (server cwd {}): {:?}", cwd.display(), diags));
         assert_eq!(refusal["severity"].as_i64(), Some(1), "the refusal is an error: {refusal}");
         assert_eq!(refusal["range"]["start"]["line"].as_i64(), Some(0), "the refusal sits on the import: {refusal}");
-        // The paths it lists are as the route was handed the file (absolute
-        // from a URI, relative from the command line); the refusal line is one.
         let message = refusal["message"].as_str().unwrap().lines().next().unwrap();
         assert!(check_err.lines().any(|l| l.contains(message)), "the editor's text {message:?} is not check's: {check_err}");
     }

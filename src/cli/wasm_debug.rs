@@ -1,18 +1,6 @@
-//! `almide build --target wasm --debug` (#1315): the DWARF line table.
-//!
-//! The emitter records which `.almd` line each instruction came from while
-//! [`almide_wasm::debug_lines::DebugLinesGuard`] is set; after the stock-WASI
-//! transform, the record is re-anchored on the bytes that ship and appended
-//! as `.debug_*` custom sections. Without `--debug` none of this runs and the
-//! artifact is byte-identical.
-
 use crate::err;
 
-/// The recording guard for a `--debug` build, or the refusal of a
-/// combination whose bytes the line table could not describe.
 pub(super) fn debug_build_guard(component: bool, wasm_opt: bool) -> almide_wasm::debug_lines::DebugLinesGuard {
-    // wasm-opt rewrites the module outside the renderer, and a component
-    // wraps it: the addresses the table names would not be the shipped ones.
     if component || wasm_opt {
         let flag = if component { "--component" } else { "--wasm-opt" };
         err(&format!(
@@ -24,8 +12,6 @@ pub(super) fn debug_build_guard(component: bool, wasm_opt: bool) -> almide_wasm:
     almide_wasm::debug_lines::DebugLinesGuard::set()
 }
 
-/// `shipped` (the `to_wasi` form of `emitted`, with its defined-function
-/// map) plus the line table, when this build records one.
 pub(super) fn with_debug_lines(file: &str, emitted: &[u8], shipped: (Vec<u8>, Vec<Option<u32>>)) -> Vec<u8> {
     let (shipped, def_map) = shipped;
     let Some(table) = almide_wasm::debug_lines::take_table().filter(|_| almide_wasm::debug_lines::on()) else {

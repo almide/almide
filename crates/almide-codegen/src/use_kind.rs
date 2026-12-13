@@ -1,27 +1,3 @@
-//! Use-kind analysis: every occurrence of every local in a body, tagged with
-//! the syntactic position it sits in — the ONE walk the native ownership
-//! passes read their facts from (#2186).
-//!
-//! `BorrowInsertion` asks "does any occurrence of this param consume it, or
-//! hand it to a `&mut` slot?"; `CaptureClone` asks "which captures does this
-//! closure write?" and "does this fold body only borrow its captures?";
-//! `CloneInsertion` asks "how many times is this var mentioned?" and "does
-//! this loop body only borrow its binder?". Each used to carry its own
-//! recogniser over the tree, and the recognisers disagreed on which nodes
-//! they descended into. Now there is one exhaustive walk — the shape of
-//! `almide_ir::visit::walk_expr`, with every child tagged by the position its
-//! parent puts it in — that records a [`Use`] per occurrence, and each pass
-//! states its policy as a predicate over [`Site`]s. A new `IrExprKind` is a
-//! compile error here, not a silently unclassified position.
-//!
-//! The walk classifies POSITIONS, not meanings: whether a `Result` position
-//! "needs ownership" is the borrow pass's policy, whether an `Operand` counts
-//! as a by-value read is the interpolation guard's — see the consumers. The
-//! one classification every consumer shares is the call-slot mode, which the
-//! caller supplies through a [`SlotOracle`]: before `BorrowInsertion` only the
-//! signature table knows it; afterwards the IR spells every borrow, so a bare
-//! argument is consumed ([`ExplicitBorrows`]).
-
 use std::collections::{HashMap, HashSet};
 use almide_base::intern::Sym;
 use almide_ir::*;
@@ -82,7 +58,6 @@ impl UseSites {
         later.arm == earlier.arm || self.encloses(later.arm, earlier.arm) || self.encloses(earlier.arm, later.arm)
     }
 
-    /// Is `outer` a proper ancestor of `inner` in the arm tree?
     fn encloses(&self, outer: u32, inner: u32) -> bool {
         let mut a = inner;
         while let Some(&p) = self.arm_parent.get(&a) {
@@ -150,30 +125,15 @@ struct Walk<'a> {
     guard_depth: u32,
     outer_lambda: Option<u32>,
     stmt: u32,
-    /// See [`Use::top_stmt`]: set by [`Walk::stmt`] while `nest <= 1` — the
-    /// root block's own statements (or a bare statement list) — and
-    /// inherited by every statement below them.
     top_stmt: u32,
-    /// How many statement lists enclose the current position.
     nest: u32,
     arm: u32,
     next_arm: u32,
     arm_parent: HashMap<u32, u32>,
-    /// The vars a direct `&v` argument of an enclosing call borrows (one
-    /// set per enclosing call): the clone pass forces every other
-    /// occurrence of those vars among that call's arguments to clone.
     guarded: Vec<HashSet<VarId>>,
-    /// The vars an enclosing call, `match` or loop holds a borrow of across
-    /// its operands (one set per such node) — see [`Use::held_across`].
     held: Vec<HashSet<VarId>>,
-    /// The outermost fan arm being walked (see [`Use::fan_arm`]) and how many
-    /// `held` sets were pushed outside its fan node.
     fan_arm: Option<(almide_base::span::Span, u32)>,
     held_fan_outside: usize,
-    /// How many `held` sets were pushed OUTSIDE the outermost lambda being
-    /// walked: only those hold across the closure's construction; a call
-    /// inside the lambda body borrows when the closure runs, not when it is
-    /// built.
     held_outside: usize,
 }
 
@@ -202,7 +162,6 @@ impl<'a> Walk<'a> {
         });
     }
 
-    /// Walk `e` in a fresh arm under the current one.
     fn arm_expr(&mut self, e: &IrExpr, site: Site) {
         let parent = self.arm;
         self.next_arm += 1;
@@ -212,7 +171,6 @@ impl<'a> Walk<'a> {
         self.arm = parent;
     }
 
-    /// Walk a statement list in a fresh arm under the current one.
     fn arm_stmts(&mut self, stmts: &[IrStmt]) {
         let parent = self.arm;
         self.next_arm += 1;
@@ -222,15 +180,12 @@ impl<'a> Walk<'a> {
         self.arm = parent;
     }
 
-    /// Walk a statement list one nesting level down.
     fn stmts(&mut self, stmts: &[IrStmt]) {
         self.nest += 1;
         for s in stmts { self.stmt(s); }
         self.nest -= 1;
     }
 
-    /// Advance the statement ordinal; a root-level statement also opens a
-    /// new outermost statement (see [`Use::top_stmt`]).
     fn next_stmt(&mut self) {
         self.stmt += 1;
         if self.nest <= 1 {
@@ -238,14 +193,6 @@ impl<'a> Walk<'a> {
         }
     }
 
-    /// Walk a call's arguments in the order they EVALUATE once
-    /// `hoist_conflicting_reads` has run: an argument that reads the variable
-    /// a sibling `&mut` argument borrows is hoisted into a `let` before the
-    /// call, so it runs before every argument that stays. The table must say
-    /// so, or a consuming read in a staying argument looks earlier than a
-    /// hoisted read that in fact precedes it — `insert(m, k, (map.get(m, k)
-    /// ?? 0) + 1)` on `mut m` hoists the `get`, which reads `k` first; the
-    /// `insert` then moves `k` as its LAST use.
     fn call_args(&mut self, args: &[IrExpr], modes: &[SlotMode]) {
         let mut_id = args.iter().zip(modes).find_map(|(a, m)| Self::mut_borrowed_var(a, *m));
         let hoisted = |i: usize| {
@@ -259,16 +206,7 @@ impl<'a> Walk<'a> {
         }
     }
 
-    /// Walk one call operand under the call's guard set. The direct `&v`
-    /// itself is not forced by its own guard — the clone pass leaves that
-    /// borrow bare and clones the OTHER occurrences of `v` in the argument
-    /// list — so its variable leaves the top set for the duration.
     fn guarded_operand(&mut self, e: &IrExpr, mode: SlotMode, site: Site) {
-        // A lambda literal handed to a callee's NON-ESCAPING fn slot (#2288)
-        // is a scope like a chain step: the callee only calls it, so what it
-        // reads is borrowed for the call, not captured. Before
-        // `BorrowInsertion` the slot mode says so; afterwards the `Borrow`
-        // node around the lambda does (see the `Borrow` arm of `expr`).
         if mode == SlotMode::Borrow && matches!(e.kind, IrExprKind::Lambda { .. }) {
             return self.scope_lambda(e);
         }
@@ -278,10 +216,6 @@ impl<'a> Walk<'a> {
         if let Some(v) = own { self.guarded.last_mut().map(|g| g.insert(v)); }
     }
 
-    /// A lambda literal that is a SCOPE, not a closure: its body runs inside
-    /// the call it is handed to (once per element for a chain step, as often
-    /// as the callee calls it for a borrowed fn slot) and never outlives it,
-    /// so `depth` stays 0 and `in_loop` holds.
     fn scope_lambda(&mut self, lambda: &IrExpr) {
         let IrExprKind::Lambda { body, .. } = &lambda.kind else { return self.expr(lambda, Site::Callback) };
         self.loop_depth += 1;
@@ -289,8 +223,6 @@ impl<'a> Walk<'a> {
         self.loop_depth -= 1;
     }
 
-    /// The variable `e` borrows directly as a call operand: a `Borrow { Var }`,
-    /// or a bare `Var` at a `Borrow` / `Mut` slot.
     fn direct_borrow_of(e: &IrExpr, mode: SlotMode) -> Option<VarId> {
         match &e.kind {
             IrExprKind::Borrow { expr, .. } => match &expr.kind { IrExprKind::Var { id } => Some(*id), _ => None },
@@ -299,8 +231,6 @@ impl<'a> Walk<'a> {
         }
     }
 
-    /// The variable a `&mut` argument borrows: a bare `Var` at a `Mut` slot
-    /// before `BorrowInsertion`, an explicit mutable `Borrow` of one after.
     fn mut_borrowed_var(a: &IrExpr, mode: SlotMode) -> Option<VarId> {
         match &a.kind {
             IrExprKind::Var { id } if mode == SlotMode::Mut => Some(*id),
@@ -312,16 +242,10 @@ impl<'a> Walk<'a> {
         }
     }
 
-    /// Does `arg` mention `var` anywhere (closure bodies included)?
     fn reads(arg: &IrExpr, var: VarId) -> bool {
         UseSites::of_expr(arg, Site::Operand, &ExplicitBorrows).occurs(var)
     }
 
-    /// The variables a call holds a borrow of across its argument list — a
-    /// `&v` or `&v.f` argument, a bare place at a `Borrow` / `Mut` slot, a
-    /// method receiver — for [`Use::held_across`]. Broader than
-    /// [`Self::direct_borrows`] (which mirrors the clone pass's E0505 guard
-    /// exactly): a borrow through a field or index holds the root too.
     fn held_operands(args: &[IrExpr], modes: &[SlotMode], target: Option<&CallTarget>) -> HashSet<VarId> {
         let mut out = HashSet::new();
         for (a, mode) in args.iter().zip(modes) {
@@ -336,10 +260,6 @@ impl<'a> Walk<'a> {
         out
     }
 
-    /// The variables a call keeps borrowed through its argument list: a
-    /// direct `&v` argument (the clone pass's guard set after
-    /// `BorrowInsertion` spelled it), or a bare `v` handed to a slot the
-    /// oracle says borrows (the same borrow before it is spelled).
     fn direct_borrows(args: &[IrExpr], modes: &[SlotMode], target: Option<&CallTarget>) -> HashSet<VarId> {
         let mut out = HashSet::new();
         let mut take = |e: &IrExpr, mode: SlotMode| {
@@ -350,9 +270,6 @@ impl<'a> Walk<'a> {
         out
     }
 
-    /// A chain step / collector lambda: a scope that runs once per element
-    /// (see `Use::depth`), its body an arm below the current one. Anything
-    /// that is not a lambda literal (a stored closure value) is a callback.
     fn chain_lambda(&mut self, lambda: &IrExpr) {
         match &lambda.kind {
             IrExprKind::Lambda { body, .. } => {
@@ -364,12 +281,10 @@ impl<'a> Walk<'a> {
         }
     }
 
-    /// Visit `e`, which sits in `site` position.
     fn expr(&mut self, e: &IrExpr, site: Site) {
         match &e.kind {
             IrExprKind::Var { id } => self.record(*id, site, None),
 
-            // ── Leaves ──
             IrExprKind::LitInt { .. } | IrExprKind::LitFloat { .. } | IrExprKind::LitStr { .. }
             | IrExprKind::LitBool { .. } | IrExprKind::Unit | IrExprKind::FnRef { .. }
             | IrExprKind::EmptyMap | IrExprKind::OptionNone | IrExprKind::Break
@@ -377,7 +292,6 @@ impl<'a> Walk<'a> {
             | IrExprKind::RenderedCall { .. } | IrExprKind::EnvLoad { .. }
             | IrExprKind::ClosureCreate { .. } => {}
 
-            // ── Place projections root a chain ──
             IrExprKind::Member { object, .. } => {
                 self.place(object, Site::Member, Chain { top: site, len: 1, heap: heap(&e.ty) })
             }
@@ -388,9 +302,6 @@ impl<'a> Walk<'a> {
                 self.place(expr, Site::Deref, Chain { top: site, len: 1, heap: heap(&e.ty) })
             }
 
-            // ── One child, fixed position ──
-            // `&(lambda)`: a lambda literal at a borrowed fn slot, spelled by
-            // `BorrowInsertion` — a scope, not a closure (#2288).
             IrExprKind::Borrow { expr, mutable: false, .. } if matches!(expr.kind, IrExprKind::Lambda { .. }) => {
                 self.scope_lambda(expr)
             }
@@ -417,15 +328,10 @@ impl<'a> Walk<'a> {
                 if self.depth == 0 { self.outer_lambda = None; }
             }
 
-            // ── Two children ──
             IrExprKind::BinOp { op: BinOp::ConcatStr | BinOp::ConcatList, left, right } => {
                 self.expr(left, Site::Concat);
                 self.expr(right, Site::Concat);
             }
-            // A comparison of two `String` places / literals is compared as
-            // `&str` views by the clone pass (`pass_clone_compare::can_borrow`
-            // — the same shape test): each operand is a read through a
-            // reference. Every other comparison operand is an `Operand`.
             IrExprKind::BinOp { op, left: a, right: b }
                 if matches!(op, BinOp::Eq | BinOp::Neq | BinOp::Lt | BinOp::Lte | BinOp::Gt | BinOp::Gte)
                     && a.ty == Ty::String && b.ty == Ty::String
@@ -451,7 +357,6 @@ impl<'a> Walk<'a> {
                 self.expr(fallback, Site::Result);
             }
 
-            // ── Control flow ──
             IrExprKind::If { cond, then, else_ } => {
                 self.expr(cond, Site::Operand);
                 self.arm_expr(then, Site::Result);
@@ -459,10 +364,6 @@ impl<'a> Walk<'a> {
             }
             IrExprKind::Match { subject, arms } => {
                 self.held.push(place_root(subject).into_iter().collect());
-                // #4294 / #4296: a `String` subject matched against string
-                // literals is read through a `&str` view (`Site::StrView`),
-                // whatever its arms bind: a binding arm copies its binder
-                // out of the view itself, where it is wanted as a value.
                 let site = if crate::pass_match_subject::matches_through_str_view(&subject.ty, arms)
                     && stable_string_operand(subject)
                 {
@@ -477,12 +378,6 @@ impl<'a> Walk<'a> {
                     self.arm = self.next_arm;
                     self.arm_parent.insert(self.arm, parent);
                     self.pattern(&arm.pattern);
-                    // A guard is walked by the clone pass like a loop body
-                    // (#2605): it never moves what it reads — Rust binds the
-                    // arm's pattern by reference while it runs, and a failed
-                    // guard falls through to arms that may read the same
-                    // vars — so its consuming occurrences are `in_loop`,
-                    // cloned anyway, and earn a param no ownership.
                     if let Some(g) = &arm.guard {
                         self.loop_depth += 1;
                         self.guard_depth += 1;
@@ -525,7 +420,6 @@ impl<'a> Walk<'a> {
                 self.loop_depth -= 1;
             }
 
-            // ── Calls ──
             IrExprKind::Call { target, args, .. } | IrExprKind::TailCall { target, args } => {
                 let modes: Vec<SlotMode> = args.iter().enumerate().map(|(i, a)| self.oracle.call_slot(target, i, a)).collect();
                 self.guarded.push(Self::direct_borrows(args, &modes, Some(target)));
@@ -548,31 +442,13 @@ impl<'a> Walk<'a> {
                 self.guarded.pop();
             }
 
-            // ── Constructors ──
             IrExprKind::List { elements } => self.each(elements, Site::Construct(Ctor::List)),
             IrExprKind::Tuple { elements } => self.each(elements, Site::Construct(Ctor::Tuple)),
-            // A fan's arms are implicit move closures (#2239): at lambda depth
-            // 0 the OUTERMOST fan gives each arm an identity — the fan node's
-            // span and the arm's index — so the capture-move rule can see which
-            // arm holds a variable's last occurrence. Arms are NOT arms of the
-            // arm tree (every one of them runs), so `keeps_live` is untouched.
             IrExprKind::Fan { exprs } => self.fan(e.span, exprs),
             IrExprKind::RustMacro { args, .. } => self.each(args, Site::Operand),
             IrExprKind::Record { fields, .. } => self.fields(fields, Site::Construct(Ctor::Record)),
-            // `almide_box_take(x)` moves x out of its box into this position (BoxTakeLowering).
             IrExprKind::InlineRust { template, args } if template.starts_with("almide_box_take(") => self.fields(args, site),
             IrExprKind::InlineRust { args, .. } => self.fields(args, Site::Operand),
-            // FIELDS BEFORE THE BASE — the order the emitted Rust runs them
-            // (`T { f: e, ..base }` evaluates each written field, then the
-            // base), and this walk's order is what `cloned_anyway` reads as
-            // "a later occurrence still follows this one". Walking the base
-            // first made `Token { ...t, start: t.start - lead }` look like a
-            // move that a later read has to clone around, so the chain's
-            // source was left a borrow and the base rendered `..t` on a `&T`
-            // that rustc rejects (#2315). The base is the LAST thing the
-            // record literal touches; nothing follows it, and the element is
-            // simply consumed — which is also the cheaper answer, since an
-            // owned source moves the remaining fields out with no clone at all.
             IrExprKind::SpreadRecord { base, fields } => {
                 self.fields(fields, Site::Construct(Ctor::SpreadField));
                 self.expr(base, Site::Construct(Ctor::SpreadBase));
@@ -589,9 +465,6 @@ impl<'a> Walk<'a> {
                 }
             }
             IrExprKind::IterChain { source, consume, steps, collector } => {
-                // The clone pass's chain guard (#2686, `insert_clones_iter_chain`):
-                // a var a step or collector closure captures is cloned at every
-                // occurrence inside the chain, so none of them is a move.
                 self.guarded.push(chain_captured(steps, collector));
                 let outer = std::mem::replace(&mut self.in_chain, true);
                 let consumed = *consume && chain_elements_consumed(&source.ty, steps, collector, self.oracle);
@@ -624,9 +497,6 @@ impl<'a> Walk<'a> {
         }
     }
 
-    /// The object of a projection: extend the chain through nested
-    /// projections, record the root when it is a `Var`, or classify any other
-    /// object as an ordinary child in `site` position.
     fn place(&mut self, object: &IrExpr, site: Site, chain: Chain) {
         let deeper = Chain { len: chain.len + 1, ..chain };
         match &object.kind {
@@ -638,7 +508,6 @@ impl<'a> Walk<'a> {
         }
     }
 
-    /// The arms of a `fan` (see the `Fan` case of [`Self::expr`]).
     fn fan(&mut self, span: Option<almide_base::span::Span>, exprs: &[IrExpr]) {
         let (Some(span), true) = (span, self.depth == 0 && self.fan_arm.is_none()) else {
             return self.each(exprs, Site::Construct(Ctor::Fan));
@@ -743,15 +612,10 @@ pub fn written_vars(expr: &IrExpr) -> HashSet<VarId> {
     UseSites::of_expr(expr, Site::Operand, &ExplicitBorrows).written()
 }
 
-/// Is a value of this type cloned rather than copied — the copy-ness
-/// classifier every clone decision derives from (#531).
 fn heap(ty: &Ty) -> bool {
     !almide_ir::top_let_storage::clone_free(ty)
 }
 
-/// A `String` place or literal a comparison can read as a `&str` view —
-/// `pass_clone_compare::stable`, restated here so the walk classifies the
-/// operand the way the clone pass will spell it.
 fn stable_string_operand(e: &IrExpr) -> bool {
     match &e.kind {
         IrExprKind::Var { .. } | IrExprKind::LitStr { .. } => true,
@@ -760,10 +624,6 @@ fn stable_string_operand(e: &IrExpr) -> bool {
     }
 }
 
-/// Does a pattern bind nothing — literal, wildcard and nullary patterns only?
-/// A match whose every arm is such a pattern only compares its subject; a
-/// binding may move a payload out. The borrow verdict's literal-subject rule
-/// for a `String` param a match that is NOT a str view compares.
 pub(crate) fn pattern_binds_nothing(p: &IrPattern) -> bool {
     match p {
         IrPattern::Wildcard | IrPattern::Literal { .. } | IrPattern::None => true,
@@ -775,7 +635,6 @@ pub(crate) fn pattern_binds_nothing(p: &IrPattern) -> bool {
     }
 }
 
-/// The element type of a `List[T]` iterable, `None` for anything else.
 fn list_element_ty(ty: &Ty) -> Option<&Ty> {
     match ty {
         Ty::Applied(almide_lang::types::TypeConstructorId::List, args) => args.first(),
@@ -790,15 +649,6 @@ pub fn element_reads_only(uses: &UseSites, var: VarId, ty: &Ty, fields_move: boo
     let is_string = matches!(ty, Ty::String);
     let is_fn_handle = matches!(ty, Ty::Fn { .. });
     let all: Vec<&Use> = uses.of(var).collect();
-    // A consuming occurrence that a later occurrence of the binder can still
-    // follow in the same iteration is CLONED there by the clone pass (the
-    // binder stays live), as is one the E0505 call guard forces: ownership
-    // of the element buys it nothing, and a `&T` binder clones the same once
-    // (`param_borrow`'s `cloned_anyway`, applied per element). So is one
-    // inside a loop or scope lambda nested in the body (`in_loop`): it runs
-    // once per inner iteration / callback call, and the binder is bound
-    // outside it, so it can never move there (#3214 — a list `==` against
-    // the element inside a borrowed callback made the source param owned).
     let cloned_anyway = |u: &Use| u.guard_forced || u.in_loop
         || all.iter().any(|w| !std::ptr::eq(*w, u) && (*w as *const Use) > (u as *const Use) && uses.keeps_live(u, w));
     all.iter().all(|u| {
@@ -811,9 +661,6 @@ pub fn element_reads_only(uses: &UseSites, var: VarId, ty: &Ty, fields_move: boo
         let reads = match u.site {
             Site::Arg(SlotMode::Borrow) | Site::Borrow { mutable: false } | Site::Clone
             | Site::Iterable { consumed: false } => true,
-            // A field read: the field's own position decides. A heap field
-            // moved on (returned, concatenated, built into a value) would
-            // move out of a `&T` binder — E0507 — so it demands the element.
             Site::Member => match u.chain {
                 Some(c) => !(fields_move && c.heap && element_top_consumes(c.top)),
                 None => true,
@@ -825,7 +672,6 @@ pub fn element_reads_only(uses: &UseSites, var: VarId, ty: &Ty, fields_move: boo
     })
 }
 
-/// Does a projection chain's top position move the projected value?
 pub(crate) fn element_top_consumes(top: Site) -> bool {
     matches!(
         top,
@@ -867,8 +713,6 @@ pub fn loop_elements_consumed(var: VarId, var_tuple: Option<&[VarId]>, iterable_
     !element_reads_only(&UseSites::of_stmts(body, oracle), var, elem, false)
 }
 
-/// The variable a place expression reads — through fields, tuple indices,
-/// indexes, keys, derefs and shared borrows.
 fn place_root(e: &IrExpr) -> Option<VarId> {
     match &e.kind {
         IrExprKind::Var { id } => Some(*id),
@@ -879,7 +723,6 @@ fn place_root(e: &IrExpr) -> Option<VarId> {
     }
 }
 
-/// The variable a `Borrow` node holds; `None` for a by-value expression.
 fn borrow_root(e: &IrExpr) -> Option<VarId> {
     match &e.kind {
         IrExprKind::Borrow { expr, .. } => place_root(expr),
@@ -887,8 +730,6 @@ fn borrow_root(e: &IrExpr) -> Option<VarId> {
     }
 }
 
-/// The vars a chain's step or collector closures capture (their free vars) —
-/// the set the clone pass's chain guard force-clones inside the chain (#2686).
 fn chain_captured(steps: &[IterStep], collector: &IterCollector) -> HashSet<VarId> {
     let mut out = HashSet::new();
     for lam in steps.iter().filter_map(IterStep::lambda).chain(collector.lambda()) {

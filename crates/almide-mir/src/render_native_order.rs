@@ -1,5 +1,3 @@
-// Source-declared order for native aggregate runtime calls. A machine lane
-// alone is never evidence of Float or unsigned order.
 thread_local! {
     static ORDER_NAMES: RefCell<std::collections::BTreeSet<String>> = const { RefCell::new(std::collections::BTreeSet::new()) };
 }
@@ -23,9 +21,6 @@ impl Derive<'_> {
         yes
     }
 
-    // A checked structural literal can inhabit a declared Ord record.
-    // Rust's derived order is valid only when labels, slot order and all
-    // field types agree with that declaration, not merely field count.
     fn structural_order_decl(&self, n: &str) -> bool {
         let Some((true, labels)) = self.record_labels.get(n) else { return false };
         self.order_names.iter().any(|name| {
@@ -33,8 +28,6 @@ impl Derive<'_> {
                 && self.decls.get(n) == self.decls.get(name)
         })
     }
-    /// This order matches the native runtime without interpreting erased lanes.
-    /// Unsigned/narrow integer and floating orders need their own adapters.
     fn exact_order_type(&self, t: &almide_lang::types::Ty, visiting: &mut std::collections::BTreeSet<String>) -> bool {
         use almide_lang::types::{constructor::TypeConstructorId as C, Ty};
         match t {
@@ -49,7 +42,6 @@ impl Derive<'_> {
 
 }
 
-/// Check the generated representation as well as the source order witness.
 pub(crate) fn native_order_safe(i: u16) -> bool {
     fn kind(t: NTy, ds: &[RecDecl], visiting: &mut Vec<u16>) -> bool {
         match t {

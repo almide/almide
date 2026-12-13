@@ -1,6 +1,3 @@
-//! Structural module assembly (sections, tables, globals, code, data) —
-//! split from emit_program for the complexity budget.
-
 use wasm_encoder::{
     CodeSection, ConstExpr, DataSection, ElementSection, Elements, EntityType, ExportKind,
     ExportSection, Function, FunctionSection, GlobalSection, GlobalType, ImportSection,
@@ -15,39 +12,24 @@ use crate::*;
 pub(crate) struct AssembleIn<'a> {
     pub(crate) table: &'a FnTable,
     pub(crate) work: &'a FnWork,
-    /// Mutable for the helpers' own literals, interned here once the shipped
-    /// helper set is known (#3114).
     pub(crate) pool: &'a mut Pool,
     pub(crate) lowered: &'a [Result<(Function, std::collections::HashSet<usize>), String>],
-    /// Program-fn indices REACHABLE from main (the emit_program BFS) —
-    /// an unreached body ships as a 3-byte `unreachable` stub, which is
-    /// what keeps a small program's module small while the linked
-    /// registry graph stays fully loaded for resolution.
     pub(crate) reachable: &'a std::collections::HashSet<usize>,
     pub(crate) main_fn: &'a Function,
     pub(crate) entry_fn_indices: &'a [u32],
     pub(crate) extra_fns: &'a [(u32, Function)],
     pub(crate) global_decls: &'a [(almide_ir::VarId, SliceTy)],
     pub(crate) export_fns: &'a [(String, u32)],
-    /// ADR-0031 amendment A1: the `(ptr, len)` adapters of the Region
-    /// exports, appended after `extra_fns` (region_export.rs).
     pub(crate) region_exports: &'a [crate::region_export::RegionExport],
     pub(crate) main_index: u32,
 }
 
-/// The pool addresses the fixed-slot helpers bake in (#3114): `$append_bool`'s
-/// "true"/"false", `$alloc`'s C-197 line and `$str_repeat`'s overflow line.
-/// Each is interned only when its helper ships, so a module that never
-/// reaches the helper carries neither the literal nor its block header. A
-/// helper that does not ship gets address 0 — it is emitted as a stub, so
-/// the address is never encoded.
 #[derive(Default)]
 struct HelperLits {
     true_base: u32,
     false_base: u32,
     oom_msg: u32,
     repeat_msg: u32,
-    /// `$alloc`'s out-of-memory probe (runtime_alloc.rs `emit_alloc`).
     oom_probe: bool,
 }
 
@@ -59,7 +41,6 @@ impl HelperLits {
         let oom_msg = at(F_ALLOC, "Error: out of memory");
         let repeat_msg = at(F_STR_REPEAT, "Error: repeat result too large");
         if crate::checked_alloc::armed() {
-            // #4009: pooled only under the switch — the shipped data is unchanged.
             crate::checked_alloc::set_message(at(F_ALLOC, crate::checked_alloc::TEXT));
             crate::checked_alloc::set_overrun_message(at(F_ALLOC, crate::checked_alloc::OVERRUN_TEXT));
         }
@@ -67,10 +48,6 @@ impl HelperLits {
     }
 }
 
-/// The 37 fixed-slot helper bodies in F_* slot order, each with its RC signature.
-/// `ships` is the set of helpers the module reaches (`None`: placeholder
-/// bodies, built only to learn it): a helper's byte reads go into the bounds
-/// witness (#4005) only when its body ships.
 fn static_helpers(lit: &HelperLits, counters: Option<u32>, ships: Option<&std::collections::HashSet<u32>>) -> Vec<(u32, Function, Option<HelperSig>)> {
     let rec = |idx: u32, body: fn() -> Function| {
         if ships.is_some_and(|s| s.contains(&idx)) { body() } else { crate::witness::bounds::muted(body) }
@@ -116,11 +93,6 @@ fn static_helpers(lit: &HelperLits, counters: Option<u32>, ships: Option<&std::c
     ]
 }
 
-/// The pool as ONE active segment that skips its zero head and tail (#3114):
-/// linear memory starts zeroed, so the null guard + itoa scratch the pool
-/// reserves at address 0 (112 bytes in every module) need no initializer.
-/// The memory image is the same; only the bytes that say it are fewer.
-/// A pool with no nonzero byte at all ships no data section.
 fn append_pool(module: &mut Module, pool: &[u8]) {
     let lead = pool.iter().position(|&b| b != 0).unwrap_or(pool.len());
     let end = pool.iter().rposition(|&b| b != 0).map_or(lead, |i| i + 1);
@@ -147,22 +119,11 @@ pub(crate) fn assemble_module(a: AssembleIn<'_>) -> Result<Vec<u8>, EmitError> {
         region_exports,
         main_index,
     } = a;
-    // ADR-0031 A1: the Region adapters' bodies for the helper scan; their
-    // export-table global index is fixed once the globals are laid out, and
-    // the call edges do not depend on it.
     let mut adapters: Vec<Function> = region_exports.iter().map(|e| crate::region_export::adapter(e, 0)).collect();
     let shares = region_exports.iter().any(crate::region_export::RegionExport::hands_out_share);
     let leases = crate::region_export::lease_slots(region_exports);
     let mut release = shares.then(|| crate::region_export::release(0, leases));
-    // #2407: the allocation counters, APPENDED after the top-let globals so
-    // no existing index moves — four i64 globals `$alloc` / `$free` bump,
-    // present only under the `alloc_count` switch (a shipped module has
-    // none: byte-identical to a build without the switch).
     let counters = crate::alloc_count::armed().then(|| G_FIXED_COUNT + global_decls.len() as u32);
-    // #1699: which fixed-slot helpers ship. The call edges do not depend on
-    // the literal addresses, so the set is computed over placeholder bodies;
-    // the literals of the helpers that ship are then interned BEFORE the
-    // pool's length fixes the line buffer and heap base (#3114).
     let used = used_static_helpers(
         &static_helpers(&HelperLits::default(), counters, None),
         lowered
@@ -179,39 +140,33 @@ pub(crate) fn assemble_module(a: AssembleIn<'_>) -> Result<Vec<u8>, EmitError> {
         if crate::host_exports::string_abi() { &[F_ALLOC, F_DEC_FLAT] } else { &[] },
     );
     let mut lits = HelperLits::intern(pool, &used);
-    // Row 1 / C-434: a module running the contained serve loop marks its
-    // allocator's wrapped-frontier die for the embedded host (emit_alloc).
-    // The probe is no call edge, so `used` above is unchanged by it.
     lits.oom_probe = work.host_ops.borrow().contains(&crate::fs_meta::OP_HTTP_SERVE_RUN);
-    // ── assemble the module structurally ────────────────────────────────
     let line_start = (pool.data.len() as u32 + 15) & !15;
     let heap_start = u64::from(line_start) + LINE_BUF_MIN;
     let pages = heap_start.div_ceil(65536);
 
     let mut types = TypeSection::new();
-    types.ty().function([ValType::I32, ValType::I32], []); // 0: print import (ptr, len)
-    types.ty().function([ValType::I32], []); // 1: block-print(base) / exit(code)
-    types.ty().function([ValType::I32, ValType::I32, ValType::I32], [ValType::I32]); // 2: append_copy
-    types.ty().function([ValType::I32, ValType::I64], [ValType::I32]); // 3: append_i64
-    types.ty().function([], []); // 4: main
-    types.ty().function([ValType::I32, ValType::I32], [ValType::I32]); // 5: append_bool / concat / str_eq
-    types.ty().function([ValType::I64], [ValType::I32]); // 6: itoa / int_to_string
-    types.ty().function([ValType::I32], [ValType::I32]); // 7: alloc
-    types.ty().function([ValType::I32, ValType::I64], [ValType::I32]); // 8: list_get/push (8-byte)
-    types.ty().function([ValType::I32], [ValType::I64]); // 9: str_len_chars
-    types.ty().function([ValType::I32, ValType::I32, ValType::I32, ValType::I64], [ValType::I32]); // 10: scan_w64
-    types.ty().function([ValType::I32, ValType::I32, ValType::I32, ValType::I32], [ValType::I32]); // 11: scan_w32/str
-    types.ty().function([ValType::I32], [ValType::F64]); // 12: f16_to_f64
-    types.ty().function([ValType::I32, ValType::I64], [ValType::I32]); // 13: cp_off / str_repeat
-    types.ty().function([ValType::I32, ValType::I64, ValType::I64], [ValType::I32]); // 14: str_slice
+    types.ty().function([ValType::I32, ValType::I32], []);
+    types.ty().function([ValType::I32], []);
+    types.ty().function([ValType::I32, ValType::I32, ValType::I32], [ValType::I32]);
+    types.ty().function([ValType::I32, ValType::I64], [ValType::I32]);
+    types.ty().function([], []);
+    types.ty().function([ValType::I32, ValType::I32], [ValType::I32]);
+    types.ty().function([ValType::I64], [ValType::I32]);
+    types.ty().function([ValType::I32], [ValType::I32]);
+    types.ty().function([ValType::I32, ValType::I64], [ValType::I32]);
+    types.ty().function([ValType::I32], [ValType::I64]);
+    types.ty().function([ValType::I32, ValType::I32, ValType::I32, ValType::I64], [ValType::I32]);
+    types.ty().function([ValType::I32, ValType::I32, ValType::I32, ValType::I32], [ValType::I32]);
+    types.ty().function([ValType::I32], [ValType::F64]);
+    types.ty().function([ValType::I32, ValType::I64], [ValType::I32]);
+    types.ty().function([ValType::I32, ValType::I64, ValType::I64], [ValType::I32]);
     types
         .ty()
-        .function([ValType::I32; 5], [ValType::I64]); // 15: fs_call
-    types.ty().function([ValType::I32], []); // 16: host_read
-    types.ty().function([ValType::I32; 3], []); // 17: copy
+        .function([ValType::I32; 5], [ValType::I64]);
+    types.ty().function([ValType::I32], []);
+    types.ty().function([ValType::I32; 3], []);
     for (i, info) in table.infos.iter().enumerate() {
-        // Refused functions keep a placeholder type — their stub body is
-        // `unreachable` and no call site ever targets them.
         debug_assert_eq!(T_FN_BASE as usize + i, 18 + i);
         if info.refuse.is_some() {
             types.ty().function([], []);
@@ -221,8 +176,6 @@ pub(crate) fn assemble_module(a: AssembleIn<'_>) -> Result<Vec<u8>, EmitError> {
             types.ty().function(params, results);
         }
     }
-    // Function-value types (call_indirect signatures + extra fns),
-    // indices assigned eagerly during lowering from itype_base.
     for (ps, r) in work.itypes.borrow().iter() {
         types.ty().function(ps.clone(), r.iter().copied().collect::<Vec<_>>());
     }
@@ -239,47 +192,47 @@ pub(crate) fn assemble_module(a: AssembleIn<'_>) -> Result<Vec<u8>, EmitError> {
     imports.import("almide", "host_read", EntityType::Function(16));
 
     let mut functions = FunctionSection::new();
-    functions.function(1); // F_PRINTLN_BLOCK
-    functions.function(1); // F_EPRINTLN_BLOCK
-    functions.function(2); // F_APPEND_COPY
-    functions.function(6); // F_ITOA
-    functions.function(3); // F_APPEND_I64
-    functions.function(5); // F_APPEND_BOOL
-    functions.function(7); // F_ALLOC
-    functions.function(6); // F_INT_TO_STRING
-    functions.function(5); // F_CONCAT
-    functions.function(5); // F_STR_EQ
-    functions.function(8); // F_LIST_GET_8
-    functions.function(8); // F_LIST_GET_4 (idx is ALWAYS i64 — only the slot width differs)
-    functions.function(8); // F_LIST_PUSH_8
-    functions.function(5); // F_LIST_PUSH_4
-    functions.function(5); // F_LIST_JOIN
-    functions.function(7); // F_BLOCK_COPY
-    functions.function(5); // F_BUF_TO_BLOCK
-    functions.function(9); // F_STR_LEN_CHARS
-    functions.function(10); // F_SCAN_W64
-    functions.function(11); // F_SCAN_W32
-    functions.function(11); // F_SCAN_STR
-    functions.function(12); // F_F16_TO_F64
-    functions.function(13); // F_CP_OFF
-    functions.function(14); // F_STR_SLICE
-    functions.function(13); // F_STR_REPEAT
-    functions.function(5); // F_STR_CMP
-    functions.function(11); // F_STR_REPLACE
-    functions.function(17); // F_COPY
-    functions.function(1); // F_FREE ((i32) -> ())
-    functions.function(1); // F_INC
-    functions.function(1); // F_DEC_FLAT
-    functions.function(7); // F_COW ((i32) -> i32)
-    functions.function(5); // F_STR_APPEND ((i32, i32) -> i32)
-    functions.function(8); // F_BYTES_PUSH ((i32, i64) -> i32)
-    functions.function(0); // F_LINE_GROW ((i32, i32) -> ())
-    functions.function(0); // F_LINE_PRINTLN ((i32, i32) -> ())
-    functions.function(0); // F_LINE_EPRINTLN ((i32, i32) -> ())
+    functions.function(1);
+    functions.function(1);
+    functions.function(2);
+    functions.function(6);
+    functions.function(3);
+    functions.function(5);
+    functions.function(7);
+    functions.function(6);
+    functions.function(5);
+    functions.function(5);
+    functions.function(8);
+    functions.function(8);
+    functions.function(8);
+    functions.function(5);
+    functions.function(5);
+    functions.function(7);
+    functions.function(5);
+    functions.function(9);
+    functions.function(10);
+    functions.function(11);
+    functions.function(11);
+    functions.function(12);
+    functions.function(13);
+    functions.function(14);
+    functions.function(13);
+    functions.function(5);
+    functions.function(11);
+    functions.function(17);
+    functions.function(1);
+    functions.function(1);
+    functions.function(1);
+    functions.function(7);
+    functions.function(5);
+    functions.function(8);
+    functions.function(0);
+    functions.function(0);
+    functions.function(0);
     for i in 0..table.infos.len() {
         functions.function(T_FN_BASE + i as u32);
     }
-    functions.function(T_MAIN); // main, last
+    functions.function(T_MAIN);
     for (ti, _) in extra_fns {
         functions.function(*ti);
     }
@@ -288,13 +241,10 @@ pub(crate) fn assemble_module(a: AssembleIn<'_>) -> Result<Vec<u8>, EmitError> {
         functions.function(adapter_ty + k);
     }
     if release.is_some() {
-        functions.function(1); // __region_release ((i32) -> ())
+        functions.function(1);
     }
 
     let mut memories = MemorySection::new();
-    // #1729: an armed heap-cap becomes the memory's declared MAXIMUM
-    // (never below the static minimum) — growth past it fails and the
-    // allocator answers with the defined C-197 OOM abort.
     let maximum = match crate::heap_cap::heap_cap() {
         0 => None,
         cap => Some(u64::from(cap).div_ceil(65536).max(pages)),
@@ -324,7 +274,6 @@ pub(crate) fn assemble_module(a: AssembleIn<'_>) -> Result<Vec<u8>, EmitError> {
         GlobalType { val_type: ValType::I32, mutable: false, shared: false },
         &ConstExpr::i32_const(heap_start as i32),
     );
-    // Deterministic meter (G_DET_FUEL/ENTRY/VERDICT/SPEND/DEPTH).
     for init in [i64::MAX, 0, 0, 0] {
         globals.global(
             GlobalType { val_type: ValType::I64, mutable: true, shared: false },
@@ -335,7 +284,6 @@ pub(crate) fn assemble_module(a: AssembleIn<'_>) -> Result<Vec<u8>, EmitError> {
         GlobalType { val_type: ValType::I32, mutable: true, shared: false },
         &ConstExpr::i32_const(0),
     );
-    // T5-1 wall deadline / hit / verdict (globals 9/10/11).
     globals.global(
         GlobalType { val_type: ValType::I64, mutable: true, shared: false },
         &ConstExpr::i64_const(i64::MAX),
@@ -348,8 +296,6 @@ pub(crate) fn assemble_module(a: AssembleIn<'_>) -> Result<Vec<u8>, EmitError> {
         GlobalType { val_type: ValType::I64, mutable: true, shared: false },
         &ConstExpr::i64_const(0),
     );
-    // #1826: the line buffer's relocation delta (0 = the fixed room) and
-    // its logical room end (starts at the heap floor) — globals 12/13.
     globals.global(
         GlobalType { val_type: ValType::I32, mutable: true, shared: false },
         &ConstExpr::i32_const(0),
@@ -358,21 +304,15 @@ pub(crate) fn assemble_module(a: AssembleIn<'_>) -> Result<Vec<u8>, EmitError> {
         GlobalType { val_type: ValType::I32, mutable: true, shared: false },
         &ConstExpr::i32_const(heap_start as i32),
     );
-    // #1219 stage 2: the keyed-lookup side table (global 14, 0 = none yet).
     globals.global(
         GlobalType { val_type: ValType::I32, mutable: true, shared: false },
         &ConstExpr::i32_const(0),
     );
-    // #1961: the heap high-water mark (global 15), raised at region
-    // window closes.
     globals.global(
         GlobalType { val_type: ValType::I32, mutable: true, shared: false },
         &ConstExpr::i32_const(heap_start as i32),
     );
 
-    // The funcref table always exists (a call_indirect in ANY body needs
-    // it, entries or not); slot 0 stays uninitialized — null funcref =
-    // trap — so fn-value slots are +1-biased (W-1).
     let mut tables = TableSection::new();
     let mut elements = ElementSection::new();
     let n = entry_fn_indices.len() as u64 + 1;
@@ -401,20 +341,14 @@ pub(crate) fn assemble_module(a: AssembleIn<'_>) -> Result<Vec<u8>, EmitError> {
         globals.global(GlobalType { val_type: vt, mutable: true, shared: false }, &init);
     }
     crate::alloc_count::declare_globals(&mut globals, counters);
-    // #3781: a replay build's deadline-check ordinal (fuel.rs
-    // `omega_ord_global`), after the alloc counters; a live build has none.
     if crate::fuel::omega_replay() >= 0 {
         globals.global(
             GlobalType { val_type: ValType::I64, mutable: true, shared: false },
             &ConstExpr::i64_const(0),
         );
     }
-    // #4250/#4252: the deep-walk queues and depths, last of all — only when a
-    // recursive type's drop, `==` or display walks one (deep_walk.rs).
     debug_assert!(!work.deep_globals_used.get() || globals.len() == work.deep_global_base.get());
     crate::deep_walk::declare_globals(&mut globals, work);
-    // The Region export table (region_export.rs): block, count, capacity,
-    // then each address-only export's lease slot (address, block; A1d).
     if release.is_some() {
         let g = globals.len();
         for _ in 0..crate::region_export::TABLE_GLOBALS + 2 * leases {
@@ -427,21 +361,12 @@ pub(crate) fn assemble_module(a: AssembleIn<'_>) -> Result<Vec<u8>, EmitError> {
     let mut exports = ExportSection::new();
     exports.export("memory", ExportKind::Memory, 0);
     exports.export("main", ExportKind::Func, main_index);
-    // The bump-heap watermark: monotonic, so its final value IS the
-    // allocation total (plus the fixed base) — the alloc-ledger
-    // observable (#1586). Behavior-neutral: nothing in-module reads
-    // exports.
     exports.export("__heap", ExportKind::Global, G_HEAP);
-    // A region window (#1961) rewinds `__heap`; the peak the window
-    // reached lives in `__heap_high`, exported only when a window exists
-    // so a window-free module's bytes do not move.
     if work.region_used.get() {
         exports.export("__heap_high", ExportKind::Global, G_HEAP_HIGH);
     }
-    // #2407: the counters, read by the host beside `__heap` (armed only).
     crate::alloc_count::export_globals(&mut exports, counters);
     export_serve_restore_state(&mut exports, work, globals.len());
-    // #457: every clean-closure entry pub fn is host-callable.
     for (name, idx) in export_fns {
         exports.export(name, ExportKind::Func, *idx);
     }
@@ -451,28 +376,12 @@ pub(crate) fn assemble_module(a: AssembleIn<'_>) -> Result<Vec<u8>, EmitError> {
     if release.is_some() {
         exports.export(crate::region_export::RELEASE_EXPORT, ExportKind::Func, adapter_base + adapters.len() as u32);
     }
-    // #2265: the JS host allocates the `String` blocks it passes in and
-    // releases the ones it takes out through the module's own runtime —
-    // both helpers ship unconditionally (the proven core), so exporting
-    // them adds two export entries and nothing else. Only when the host
-    // surface marshals a String at all (#2276): a scalar-only surface keeps
-    // the module byte-identical to a build without the switch.
     if crate::host_exports::string_abi() {
         exports.export(crate::host_exports::ALLOC_EXPORT, ExportKind::Func, F_ALLOC);
         exports.export(crate::host_exports::RELEASE_EXPORT, ExportKind::Func, F_DEC_FLAT);
     }
 
     let mut code = CodeSection::new();
-    // #1699: the 34 fixed-slot helpers used to ship in EVERY module, and in
-    // a small program most are dead weight (hello: 3,824 B of code, ~92 %
-    // provably unreachable). Their indices are position constants, so
-    // pruning is a STUB, never a renumber — the same discipline unreached
-    // registry bodies already use below. Which helpers a module reaches is
-    // SCANNED (wasmparser over the bodies this very assembly encodes),
-    // never hand-listed, so a helper growing a new callee cannot drift the
-    // edge set. The proven runtime core (the trees StructuralRuntime.v
-    // grounds byte-for-byte: alloc, free, inc, dec_flat, cow) ships
-    // unconditionally so the grounding gate keeps its subject.
     let static_helpers = static_helpers(&lits, counters, Some(&used));
     debug_assert!(
         static_helpers.iter().enumerate().all(|(i, (idx, _, _))| *idx == F_PRINTLN_BLOCK + i as u32),
@@ -492,10 +401,6 @@ pub(crate) fn assemble_module(a: AssembleIn<'_>) -> Result<Vec<u8>, EmitError> {
     }
     for (i, l) in lowered.iter().enumerate() {
         match l {
-            // A lowered body ships only when the main BFS reaches it —
-            // dead registry bodies become the same loud stub the refused
-            // ones use (stack-polymorphic `unreachable` satisfies any
-            // declared signature).
             Ok((f, _)) if reachable.contains(&i) => {
                 code.function(f);
             }

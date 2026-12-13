@@ -1,12 +1,3 @@
-//! A bundled stdlib module checked by the wasm leg may qualify a call through
-//! its own name (`hex.__pair(..)` written in hex.almd) without importing
-//! itself, as the native bundled pipeline allows. The leg used to check it
-//! with no such scope: the call fell to UFCS with `hex` as a receiver, every
-//! argument met the parameter one to its right, and a `list.map` lambda
-//! argument whose body the slot decides was typed from the wrong parameter.
-//! The bundled module's errors are dropped, so only the wasm lowering saw the
-//! damage, as E082 (#5172).
-
 use almide::canonicalize;
 use almide::check::Checker;
 use almide::diagnostic::Level;

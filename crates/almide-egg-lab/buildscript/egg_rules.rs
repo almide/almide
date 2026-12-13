@@ -1,15 +1,3 @@
-//! Emit `egg::rewrite!` invocations for every `@rewrite` attribute in
-//! `stdlib/matrix.almd`. Output lands at the committed
-//! `src/generated/matrix_rules_gen.rs` and is `include!`-ed from
-//! `crates/almide-egg-lab/src/lib.rs`.
-//!
-//! Parser is shared with `almide-codegen/buildscript/fusion_parse.rs`
-//! as a byte-identical in-crate copy (`fusion_parse.rs` here; #3361 —
-//! a `#[path]` into the sibling crate is gone once the crate is vendored
-//! alone) — stdlib is the single source of truth for both the imperative
-//! `FusionRule` registry and the egg `rewrite!` table. Rename convention: stdlib `matrix.<func>` → egg `matrix_<func>`
-//! because egg's S-expr tokenizer treats `.` as a separator.
-
 #[path = "fusion_parse.rs"]
 mod fusion_parse;
 
@@ -53,16 +41,11 @@ fn emit_rust(decls: &[RewriteDecl]) -> String {
     out
 }
 
-/// Serialize a `Pat` as egg S-expression source with the
-/// `matrix.<func>` → `matrix_<func>` rename.
 fn emit_sexp(pat: &Pat, out: &mut String) {
     match pat {
         Pat::Call { func, children } => {
             out.push('(');
             out.push_str("matrix_");
-            // Internal stdlib names (`matrix.__mul`) keep the stable egg op
-            // name (`matrix_mul`): the dunder is a visibility marker, not
-            // part of the operator's identity.
             out.push_str(func.trim_start_matches("__"));
             for c in children {
                 out.push(' ');

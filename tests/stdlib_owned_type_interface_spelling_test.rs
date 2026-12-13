@@ -1,23 +1,9 @@
-//! The interface spelling of a STDLIB-OWNED type name (#1828): a user
-//! declaration of `IpAddr` / `FileStat` / … takes the #433 module-qualified
-//! identity (`self.IpAddr` in the entry program) so the stdlib's bare key is
-//! never rebound — but the owning module's OWN declaration is that bare key,
-//! also when the module is compiled on its own (`almide query interface net --json`
-//! stages the bundled source as the entry program). Both spellings are
-//! pinned here because the second one feeds every consumer of the module
-//! interface JSON: the wasm reachability sweep keys its argument synthesizer
-//! on the bare owned name (a `self.`-spelled owned type made every fn taking
-//! it UNPROBEABLE), the committed doc signature indexes, the target
-//! availability probe, and the release interface diff (where a `self.`
-//! spelling would read as a breaking change).
-
 use std::process::Command;
 
 fn almide() -> &'static str {
     env!("CARGO_BIN_EXE_almide")
 }
 
-/// `almide query interface <target> --json`, parsed.
 fn interface_json(target: &str) -> serde_json::Value {
     let out = Command::new(almide())
         .args(["query", "interface", target, "--json"])
@@ -31,8 +17,6 @@ fn interface_json(target: &str) -> serde_json::Value {
     serde_json::from_slice::<serde_json::Value>(&out.stdout).expect("interface JSON parses")["result"].clone()
 }
 
-/// Every nominal type name the interface spells: each declared type's name
-/// and every `named` type reference (fn params, returns, fields, constants).
 fn spelled_type_names(iface: &serde_json::Value) -> Vec<String> {
     fn walk(v: &serde_json::Value, out: &mut Vec<String>) {
         match v {
@@ -59,9 +43,6 @@ fn spelled_type_names(iface: &serde_json::Value) -> Vec<String> {
     out
 }
 
-/// Does `module`'s bundled source declare `ty` as a public `type` (not a
-/// `mod type` or `local type`)? Read from the declaration, as
-/// `stdlib_owned_types` reads it; a runtime-backed or builtin row is public.
 fn declared_public(module: &str, ty: &str) -> bool {
     let Some(src) = almide_lang::stdlib_info::bundled_source(module) else { return true };
     let private = src.lines().any(|l| {
@@ -74,8 +55,6 @@ fn declared_public(module: &str, ty: &str) -> bool {
     !private
 }
 
-/// The owning module compiled on its own spells its own types BARE — the
-/// identity every stdlib signature carries — for every row of the registry.
 #[test]
 fn bundled_owner_modules_spell_their_own_types_bare() {
     let mut owners: Vec<&str> = almide_lang::stdlib_info::stdlib_owned_types()
@@ -94,10 +73,6 @@ fn bundled_owner_modules_spell_their_own_types_bare() {
              the bare key: {scoped:?}"
         );
         for (_, ty) in almide_lang::stdlib_info::stdlib_owned_types().iter().filter(|(m, _)| *m == module) {
-            // A `mod` / `local` type that no public signature names is not part
-            // of the interface at all (ffi's `RegionExportView`, which only the
-            // compiler-made export wrapper reaches); where any type is spelled,
-            // the scoped check above holds it bare.
             if !declared_public(module, ty) && !names.iter().any(|n| n.ends_with(&format!(".{ty}"))) {
                 continue;
             }
@@ -109,8 +84,6 @@ fn bundled_owner_modules_spell_their_own_types_bare() {
     }
 }
 
-/// A USER entry program declaring a stdlib-owned name keeps the shadow scope
-/// (`self.IpAddr`) — that is #1828's point — while its other types stay bare.
 #[test]
 fn entry_program_shadow_of_an_owned_name_keeps_its_scope() {
     let dir = tempfile::tempdir().expect("tempdir");

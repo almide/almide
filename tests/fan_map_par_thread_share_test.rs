@@ -1,18 +1,3 @@
-//! ADR-0013: a `String` a parallel `fan.map` callback captures is marked
-//! thread-shared before the threads start.
-//!
-//! `fan.map`'s parallel route (`fan.map_par`, #2044) reaches the walker as a
-//! `Call { Module }`, not a `RuntimeCall`, and the thread-share marks used to
-//! cover only the latter. A captured `prefix` then kept a non-atomic count
-//! while every worker cloned and dropped it, and `fan_heap_parallel_test`
-//! failed about one run in four (a garbage string, a 532564459379244062-byte
-//! allocation, a bus error). The marks are now derived for every spelling of
-//! a call to a runtime helper whose signature bounds `Send`
-//! (`ThreadShareMarksPass`).
-//!
-//! This test pins the marks in the generated Rust and runs the race shape 50
-//! times against the sequential run: built by the compiler before the fix,
-//! 37 of 50 runs of this program diverged.
 use std::process::Command;
 
 const SOURCE: &str = r#"fn spin(seed: Int) -> Int = list.range(0, 20000) |> list.fold(seed, (a, i) => (a * 31 + i) % 1000003)

@@ -1,8 +1,3 @@
-//! #4854: every exit the emitted bytes hold is one an ExitPlan accounts for.
-//! The emitter's test hook writes the exits of a fresh function but records
-//! no plan for them; the validator must refuse the function (E083) instead of
-//! judging only the windows it was told about. Row `witness.e083-exit-validator`.
-
 #[path = "../../../tests/support/novel.rs"]
 mod novel;
 

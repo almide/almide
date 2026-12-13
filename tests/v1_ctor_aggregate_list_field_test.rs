@@ -1,15 +1,5 @@
-//! `ok((Ctor(name, xs), p))` in a branch arm where `xs` is a list of tuples
-//! or of records bound from a destructure (`Record(String, List[(String, T)])`,
-//! `Match(T, List[Arm])` — a parser's tree builders). A constructor took a
-//! list field only when its elements were scalars, strings or the variant
-//! itself, so these functions were refused ("heap-result `if` outside the
-//! executable subset") and a file holding them could not build its tests.
 use std::process::Command;
 
-/// A constructor holding a list of pairs and one holding a list of records:
-/// built in a branch arm from a destructured propagation, nested in each
-/// other, on the ok and err paths, in a hot loop — and built from a list the
-/// function then changes, which the built value must not follow.
 const SHAPE: &str = r##"type Raw =
   | RName(String)
   | RRecord(String, List[(String, Raw)])
@@ -87,8 +77,6 @@ effect fn main() -> Unit = {
 
 const SHAPE_STDOUT: &str = "P{a: x, b: y} 3\nneg\nbig\nmatch m [c => z] 2\nneg\nouter{r: N{a: x, b: y}, m: match N [c => z]} 5\nbig\nK{a: x} / 2\n7800092\n";
 
-/// The spellings that never met the refusal: a list of the variant itself,
-/// nested in itself.
 const CONTROL: &str = r##"type Raw =
   | RName(String)
   | RList(List[Raw])
@@ -124,10 +112,6 @@ effect fn main() -> Unit = {
 
 const CONTROL_STDOUT: &str = "[x, [y]] 3\nneg\nbig\n";
 
-/// A constructor holding a list of its own variant where another constructor
-/// of the type holds a list of pairs (a config tree: scalar, sequence, table):
-/// built from a call result in a tuple arm, shared between two values, built
-/// before and after the list grows, nested, and in a hot loop.
 const VARIANT_LIST: &str = r##"type Y =
   | Sc(String)
   | Sq(List[Y])

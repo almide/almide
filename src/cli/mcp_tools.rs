@@ -1,70 +1,21 @@
-//! The `almide mcp` tool catalog: what an agent may call, and how each call
-//! reaches the compiler.
-//!
-//! **One path into the compiler.** Every tool runs THE CLI —
-//! `std::env::current_exe()` with the flags a human would type — and reads the
-//! machine-readable output the CLI already emits (`check --json`,
-//! `test --json`, `fmt --check --json`, `query outline --json`). There is
-//! deliberately no second, MCP-only rendering of a diagnostic or a test result:
-//! a parallel formatter drifts from the CLI's, and the drift is invisible
-//! precisely because nobody reads the MCP output by eye.
-//!
-//! **Human text is never parsed.** Where a surface has no machine-readable
-//! form (the test runner's per-assertion output, #1313), the raw text is passed
-//! through verbatim in a field whose name says it is unstructured. Regex-
-//! scraping a rendered diagnostic would reintroduce exactly the parsing step
-//! this server exists to remove.
-//!
-//! **Read-only.** No tool here writes a source file. `fmt` is exposed only in
-//! its `--check` form; the writing forms (`almide fmt`, `almide fix`,
-//! `almide apply`) stay on the CLI, where the edit is visible in the agent's
-//! own transcript. `almide_survive` judges an edit without writing it.
-//!
-//! **Arguments are data, never flags (#4178).** The client is an agent that
-//! may be steered by text it read, so every argument is treated as untrusted:
-//! a path is confined to the project root (the server's working directory,
-//! canonicalized, so `..` and a symlink out of it are both refused) and passed
-//! after `--`, where the CLI cannot read it as a flag; a free-text value rides
-//! `--flag=value`; an enum is checked against its values. `"path":
-//! "--update-snapshots"` used to rewrite a test's expected snapshot.
-//!
-//! **Offline (#4179).** Every child runs with `ALMIDE_DEPS_CACHE_ONLY`: the
-//! dependencies resolve from what is already on disk, a dependency that is not
-//! cached is a tool error, and nothing clones a repository or writes
-//! `almide.lock` — so `readOnlyHint` / `openWorldHint: false` stay true.
-
 use serde_json::{json, Value};
 
-/// The captured result of one CLI invocation.
 struct CliRun {
     exit_code: i32,
     stdout: String,
     stderr: String,
 }
 
-/// Run the almide binary that is serving MCP (`current_exe`) with `args`.
-///
-/// Self-invocation is what makes "no second output path" true by construction:
-/// the tool result is produced by the same build of the same compiler the user
-/// would get from the shell, and a compiler panic on a malformed input kills a
-/// subprocess instead of the session.
 fn run_cli(args: &[String], cwd: Option<&std::path::Path>) -> Result<CliRun, String> {
     run_cli_with_stdin(args, cwd, None)
 }
 
-/// [`run_cli`] with `stdin` fed to the child (the proposed edit of
-/// `almide_survive`, which the CLI reads from `--with -`).
 fn run_cli_with_stdin(args: &[String], cwd: Option<&std::path::Path>, stdin: Option<&str>) -> Result<CliRun, String> {
     use std::io::Write;
     let exe = std::env::current_exe()
         .map_err(|e| format!("cannot locate the almide binary: {}", e))?;
     let mut cmd = std::process::Command::new(exe);
-    // `--raw-json`: each tool reads the command's own rows, not the shared
-    // `--json` envelope (#4590), and builds its typed result from them.
     cmd.arg("--raw-json");
-    // The child decides as this server does: a locked server (a release
-    // build, or `--lock-switches`) starts locked children with the same
-    // `--allow-switch` names, so an inherited switch is judged once, alike.
     if let Some(allowed) = almide_base::env::lock_allowances() {
         cmd.arg("--lock-switches");
         for name in allowed {
@@ -83,8 +34,6 @@ fn run_cli_with_stdin(args: &[String], cwd: Option<&std::path::Path>, stdin: Opt
         .spawn()
         .map_err(|e| format!("failed to run `almide {}`: {}", args.join(" "), e))?;
     if let Some(text) = stdin {
-        // Written from a thread: a child that fills its stdout pipe before
-        // draining stdin would otherwise deadlock against this write.
         let mut pipe = child.stdin.take().expect("piped stdin");
         let text = text.to_string();
         std::thread::spawn(move || {
@@ -101,10 +50,6 @@ fn run_cli_with_stdin(args: &[String], cwd: Option<&std::path::Path>, stdin: Opt
     })
 }
 
-/// Split NDJSON output into (parsed objects, lines that were not JSON).
-///
-/// The non-JSON remainder is never pattern-matched — it is handed back to the
-/// caller as text so a tool can report it honestly rather than guess at it.
 fn split_json_lines(text: &str) -> (Vec<Value>, Vec<&str>) {
     let mut parsed = Vec::new();
     let mut other = Vec::new();
@@ -135,8 +80,6 @@ fn arg_strs(args: &Value, key: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Keep the TAIL of a long runner dump: failures print last, and an agent's
-/// context is the scarce resource. Returns (text, truncated).
 fn tail(text: &str, limit: usize) -> (String, bool) {
     if text.len() <= limit {
         return (text.to_string(), false);
@@ -157,8 +100,6 @@ fn count_level(diags: &[Value], level: &str) -> usize {
         .count()
 }
 
-/// Attach the CLI's stderr when it said something, labelled as the
-/// unstructured channel it is.
 fn with_stderr(obj: &mut Value, run: &CliRun) {
     if !run.stderr.trim().is_empty() {
         let (text, truncated) = tail(run.stderr.trim_end(), 4000);
@@ -169,16 +110,11 @@ fn with_stderr(obj: &mut Value, run: &CliRun) {
     }
 }
 
-// ── argument confinement (#4178) ──
-
-/// Where a tool call runs: the project root every path must stay under, and
-/// the (confined) directory the child runs in.
 struct Place {
     root: std::path::PathBuf,
     cwd: std::path::PathBuf,
 }
 
-/// The project root is the directory the server was started in.
 fn place(args: &Value) -> Result<Place, String> {
     let root = std::env::current_dir()
         .and_then(|d| d.canonicalize())
@@ -190,34 +126,19 @@ fn place(args: &Value) -> Result<Place, String> {
     Ok(Place { root, cwd })
 }
 
-/// A confined path argument, handed to the child as given (it runs in the
-/// confined cwd) after the confinement check.
 fn path_arg(pl: &Place, p: &str, key: &str) -> Result<String, String> {
     super::project_scope::confined(&pl.root, &pl.cwd, p, key)?;
     Ok(p.to_string())
 }
 
-/// A free-text value for `--flag`: passed as `--flag=value`, which the CLI
-/// reads as that flag's value whatever it starts with.
 fn flag_eq(flag: &str, value: &str) -> String {
     format!("{}={}", flag, value)
 }
 
-// ── tools ──
-
-/// `almide check --json` → the diagnostic list, verbatim.
-///
-/// Each element is the compiler's own JSON diagnostic:
-/// `{level, code, message, hint, here, try, try_replace, context, file, line,
-/// col, end_col, secondary}` — `try`/`try_replace` are the fix-it snippet and
-/// the span it replaces.
 fn tool_check(args: &Value) -> Result<Value, String> {
     let file = require_str(args, "file")?;
     let pl = place(args)?;
     let target = path_arg(&pl, &file, "file")?;
-    // #4857: `target` asks for that compile target's verdict too (`wasm`:
-    // E081 / E082 at check time). A target this tool does not know is refused,
-    // never read as the default.
     let mut argv: Vec<String> = vec!["check".into(), "--json".into()];
     match arg_str(args, "target").as_deref() {
         None => {}
@@ -244,12 +165,6 @@ fn tool_check(args: &Value) -> Result<Value, String> {
     Ok(obj)
 }
 
-/// `almide test --json` → per-FILE pass/fail, plus the runner's raw text.
-///
-/// Per-TEST structure (name / expected / found / diff) does not exist yet
-/// (#1313), so the runner's own output is returned verbatim under
-/// `runner_output_unstructured` rather than parsed into a shape the CLI does
-/// not actually promise.
 fn tool_test(args: &Value) -> Result<Value, String> {
     let pl = place(args)?;
     let mut argv: Vec<String> = vec!["test".into(), "--json".into()];
@@ -279,8 +194,6 @@ fn tool_test(args: &Value) -> Result<Value, String> {
     }))
 }
 
-/// `almide query outline --json` / `almide query stdlib --json` → the API
-/// surface of a file or a stdlib module.
 fn tool_api(args: &Value) -> Result<Value, String> {
     let target = require_str(args, "target")?;
     let pl = place(args)?;
@@ -299,7 +212,6 @@ fn tool_api(args: &Value) -> Result<Value, String> {
         }
         argv.push("--".into());
         argv.push(match target.strip_prefix("@stdlib/") {
-            // A stdlib module name, never a path: letters, digits, `_`, `.`.
             Some(m) if !m.is_empty() && m.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.') => target.clone(),
             Some(_) => return Err(format!("`{}` is not a stdlib module name", target)),
             None => path_arg(&pl, &target, "target")?,
@@ -317,10 +229,6 @@ fn tool_api(args: &Value) -> Result<Value, String> {
     Ok(json!({ "target": target, "outline": outline }))
 }
 
-/// `almide explain <CODE>` → the diagnostic's reference page.
-///
-/// The payload is documentation, returned as the markdown the CLI prints; it is
-/// not parsed into fields, because it does not have any.
 fn tool_explain(args: &Value) -> Result<Value, String> {
     let code = require_str(args, "code")?;
     if code.is_empty() || !code.chars().all(|c| c.is_ascii_alphanumeric()) {
@@ -334,7 +242,6 @@ fn tool_explain(args: &Value) -> Result<Value, String> {
     Ok(json!({ "code": code.to_uppercase(), "doc": run.stdout }))
 }
 
-/// `almide fmt --check --json` → which files are not formatted. Never writes.
 fn tool_fmt_check(args: &Value) -> Result<Value, String> {
     let pl = place(args)?;
     let mut argv: Vec<String> = vec!["fmt".into(), "--check".into(), "--json".into(), "--".into()];
@@ -354,10 +261,6 @@ fn tool_fmt_check(args: &Value) -> Result<Value, String> {
     Ok(obj)
 }
 
-/// `almide apply <file> --with - --dry-run --json` → the survival delta of a
-/// proposed edit, verbatim: the report `apply --dry-run` prints (`schema_version`, `survives`,
-/// and `{unchanged, newly_broken, newly_fixed, removed}` per check / tests /
-/// contracts). The edit is handed over on stdin; the file is never written.
 fn tool_survive(args: &Value) -> Result<Value, String> {
     let file = require_str(args, "file")?;
     let edit = require_str(args, "edit")?;
@@ -403,7 +306,6 @@ fn obj_schema(props: Value, required: Value) -> Value {
     json!({ "type": "object", "properties": props, "required": required })
 }
 
-/// Read-only, no network, same answer for the same input.
 fn read_only() -> Value {
     json!({ "readOnlyHint": true, "idempotentHint": true, "openWorldHint": false })
 }

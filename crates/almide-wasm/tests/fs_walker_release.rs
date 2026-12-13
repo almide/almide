@@ -1,25 +1,3 @@
-//! The I/O walkers release what they allocate per element (#3137).
-//!
-//! The alloc ledger (alloc_ledger.rs) cannot judge these: every corpus
-//! fixture that imports `fs` is a host-variant `~` row in
-//! `alloc-baseline.txt`, since its heap depends on the files the host
-//! serves. This gate gives each walker a DETERMINISTIC input — files it
-//! writes itself into a fresh directory — and asserts the live-heap
-//! instrument (`allocs − frees − region_reclaimed`, live_at_exit.rs) reads
-//! 0 when `main` returns, together with the program's stdout.
-//!
-//! Before #3137 the line walkers (`fs.fold_lines`, `fs.for_each_line` and
-//! the fallible `__fallible_fold_lines` / `__fallible_for_each_line`, both
-//! the inline and the closure routes) left one block per line live, the
-//! prefetch fans (`fan.map` / `list.find_map` over `fs.read_text`) one Result shell
-//! per element, and the size probe under `fs.fold_lines_chunked` /
-//! `fs.stat` its 8-byte scratch.
-//!
-//! The negative control for a use-after-free: callbacks that KEEP the line
-//! (`acc + [line]`, a fallible `ok(acc + [line])`) return it in a list that
-//! is printed after the walk. Releasing a block the callback kept would
-//! print reused bytes, or trap, instead of the lines.
-
 mod harness;
 use harness::run_wasm;
 
@@ -45,8 +23,6 @@ impl Drop for Dir {
     }
 }
 
-/// Emit `src` (with `{D}` replaced by the input directory) under the
-/// counting switch, run it, and return (stdout, live blocks at exit).
 fn live_at_exit(tag: &str, src: &str) -> (String, i64) {
     let dir = Dir::new(tag);
     let src = src.replace("{D}", &dir.0.to_string_lossy());
@@ -79,8 +55,6 @@ effect fn main() -> Unit = {
     );
 }
 
-/// The negative control: the callback keeps every line, and a heap
-/// accumulator is replaced (concat), returned as-is, or failed with.
 #[test]
 fn fold_lines_keeps_what_the_callback_keeps() {
     assert_clean(
@@ -116,8 +90,6 @@ effect fn main() -> Unit = {
     );
 }
 
-/// The fallible walkers, both callback shapes: the canonical `step(a, l)!`
-/// inlines, a block body is called as a closure (#1806). Ok and err paths.
 #[test]
 fn fallible_walkers_release_each_line_and_carrier() {
     assert_clean(
@@ -178,8 +150,6 @@ effect fn main() -> Unit = {
     );
 }
 
-/// The prefetch fans: an ok's shell is released once its payload moved, a
-/// losing err is released, and an err result releases what was collected.
 #[test]
 fn prefetch_fans_release_each_result_shell() {
     assert_clean(

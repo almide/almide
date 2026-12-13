@@ -1,14 +1,3 @@
-//! A fn that calls itself in tail position and has a `guard c else E` in one
-//! of its tail blocks. The native render turns the self call into a loop,
-//! and the loop conversion reads the tail `if` arm by arm; a guard statement
-//! left in the loop body had no way to deliver its else, so the fn was
-//! refused (#4640). The guard is now read as the branch it is before the
-//! conversion. `SHAPES` holds the else as an `err`, as a plain value and as
-//! another self call, a guard after a bind and two guards in a row, at a
-//! depth the loop must carry (8 000 and 16 000 calls). `PARSER` is the shape
-//! the refusal came from: an effect fn, whose self-call tail reads as its Ok
-//! side, with propagating calls before and after the guard and a bare `err`
-//! else.
 use std::process::Command;
 
 const SHAPES: &str = r##"fn peek(t: String, p: Int) -> String = string.slice(t, p, p + 1)
@@ -105,8 +94,6 @@ effect fn main() -> Unit = {
 "##;
 const PARSER_EXPECTED: &str = "ok \nok k0,20\nok k0,20,k3,50\nok k1,k2,40\nok aot,k2,k3,a50,k2,k6,a80\nerr expected '=' at 1\nerr no value at 2\nerr no key at 0\nerr no key at 1\nerr expected '=' at 12\nerr expected '=' at 13\n";
 
-/// Both legs print `expected`; the native one is the certified render, held
-/// to the ownership certificate with no fallback to the standard codegen.
 fn both_legs_print(program: &str, expected: &str) {
     let dir = tempfile::tempdir().expect("scratch");
     let file = dir.path().join("prog.almd");

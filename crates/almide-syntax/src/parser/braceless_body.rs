@@ -1,18 +1,7 @@
-//! #3370: an indented line after a single-expression `fn … =` body.
-//!
-//! `fn main() -> Unit =` followed by two indented calls is the shape writers
-//! from indentation-based languages reach for: the body after `=` is ONE
-//! expression, so the second line is read as a new top-level item and fails
-//! as "Expected top-level declaration". The parse is correct and stays as it
-//! is; this module only names the cause and shows the braced rewrite, built
-//! from the tokens the author wrote so that pasting it compiles.
-
 use crate::diagnostic::Diagnostic;
 use crate::lexer::{Token, TokenType};
 use super::Parser;
 
-/// What `parse_fn_decl_body` saw of the last `= <body>` it parsed: token
-/// indices into the filtered stream.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct FnBodyShape {
     pub eq_idx: usize,
@@ -21,8 +10,6 @@ pub(crate) struct FnBodyShape {
     pub braced: bool,
 }
 
-/// The top-level fn parsed immediately before the current declaration, when
-/// its body was a single braceless expression.
 #[derive(Debug, Clone)]
 pub(crate) struct ExprBodiedFn {
     pub name: String,
@@ -34,10 +21,6 @@ pub(crate) struct ExprBodiedFn {
 }
 
 impl Parser {
-    /// The braces diagnostic for the token the top-level loop could not start
-    /// a declaration with, or `None` when the shape is not the #3370 one:
-    /// the previous item must be a braceless-bodied fn, and the token must
-    /// open its own line at a column deeper than that fn's declaration.
     pub(crate) fn braceless_body_overflow(&self) -> Option<Diagnostic> {
         let prev = self.preceding_expr_fn.as_ref()?;
         let tok = self.current();
@@ -77,12 +60,6 @@ impl Parser {
         Some(d)
     }
 
-    /// The fn rewritten with its body in braces: every source line from the
-    /// declaration through the indented run that starts at the current token,
-    /// reproduced from token positions, with ` {` after the `=` and a closing
-    /// `}` at the declaration's indentation. `None` when a token's spelling
-    /// cannot be reproduced exactly (a multi-line literal or comment, an
-    /// inline comment the parser filtered out) — no guessed text is offered.
     fn braced_rewrite(&self, prev: &ExprBodiedFn) -> Option<String> {
         let decl_col = self.tokens.get(prev.start_idx)?.col;
         let end_idx = self.indented_run_end(decl_col);
@@ -111,8 +88,6 @@ impl Parser {
                 buf_col = 1;
                 body_shift = None;
             }
-            // The body begins on the `=` line: break it onto its own line,
-            // indented like the run below so the block reads as one body.
             if i == prev.body_start_idx && t.line == eq.line {
                 out.push(std::mem::take(&mut buf));
                 buf.push_str(&" ".repeat(body_indent));
@@ -139,10 +114,6 @@ impl Parser {
         Some(out.join("\n"))
     }
 
-    /// One past the last token of the run of lines, starting at the current
-    /// token, whose first token sits deeper than `decl_col` — the lines the
-    /// author indented as part of the body. Blank lines inside the run belong
-    /// to it; the run ends at the first line that dedents, or at EOF.
     fn indented_run_end(&self, decl_col: usize) -> usize {
         let mut end = self.pos;
         let mut i = self.pos;
@@ -165,8 +136,6 @@ impl Parser {
     }
 }
 
-/// The token's exact source spelling, or `None` when it cannot be reproduced
-/// on one line at its recorded width.
 fn token_text(t: &Token) -> Option<String> {
     let text = t.raw.clone().unwrap_or_else(|| t.value.clone());
     if text.contains('\n') || text.chars().count() != t.end_col.saturating_sub(t.col) {

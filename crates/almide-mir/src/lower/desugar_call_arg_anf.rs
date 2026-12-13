@@ -1,19 +1,3 @@
-// The call-argument ANF hoists: a MUTABLE-GLOBAL projection argument and a
-// heap-result `if` argument are each decomposed into fresh `let` binds so the
-// call sees a plain `Var` (#881 / #904 — the two committed walker twins share
-// the loop-boundary discipline). Split out of desugar_b.rs (max-lines, #852);
-// both passes moved verbatim.
-
-/// `s(cached_items[i].content)` — a call argument that PROJECTS a heap value
-/// out of a MUTABLE module-level global (an `IndexAccess`/`Member` chain
-/// rooted at a mutable-global var) walls in STRICT value mode, while the SAME
-/// projection decomposed into `let` steps lowers (the ceangal `get_item_text`
-/// export, #881's last brick). ANF exactly that shape: each such argument's
-/// projection chain is bound step-by-step into fresh `let`s and the argument
-/// becomes the final temp's `Var`; the call moves into a Block carrying the
-/// binds. Count-preserving (the same calls, merely let-bound) and rooted-at-a
-/// -mutable-global only, so ordinary local projections keep their existing
-/// lowering byte-for-byte.
 pub(crate) fn desugar_mutable_global_projection_args(body: &IrExpr) -> Option<IrExpr> {
     use almide_ir::{IrStmt, IrStmtKind, Mutability, VarId};
 
@@ -33,8 +17,6 @@ pub(crate) fn desugar_mutable_global_projection_args(body: &IrExpr) -> Option<Ir
     fn is_projection(e: &IrExpr) -> bool {
         matches!(e.kind, IrExprKind::Member { .. } | IrExprKind::IndexAccess { .. })
     }
-    /// Bind every projection level into a temp (innermost first), returning
-    /// the `Var` of the outermost temp.
     fn bind_chain(e: &IrExpr, next: &mut u32, binds: &mut Vec<IrStmt>) -> IrExpr {
         let rebuilt = match &e.kind {
             IrExprKind::Member { object, field } if is_projection(object) => IrExpr {
@@ -71,11 +53,6 @@ pub(crate) fn desugar_mutable_global_projection_args(body: &IrExpr) -> Option<Ir
         IrExpr { kind: IrExprKind::Var { id: tmp }, ty: e.ty.clone(), span: e.span.clone(), def_id: None }
     }
 
-    /// Hoist the DEEPEST qualifying projection prefix inside `a`: the whole
-    /// arg when it qualifies, else the heap-typed mg-rooted OBJECT under a
-    /// scalar-tail projection (`float.to_string(items[0].elapsed)` — the arg
-    /// is Float, but `items[0]` is the heap read that must bind first; the
-    /// wasm_cross_pkg println concat, the ratchet regression).
     fn hoist_qualifying(a: &mut IrExpr, next: &mut u32, binds: &mut Vec<IrStmt>) -> bool {
         if qualifies(a) {
             let bound = bind_chain(a, next, binds);
@@ -90,11 +67,6 @@ pub(crate) fn desugar_mutable_global_projection_args(body: &IrExpr) -> Option<Ir
         }
     }
 
-    /// Statement-position hoist (the `desugar_heap_if_call_args` discipline —
-    /// an IN-PLACE Block around the call turns the enclosing operand into a
-    /// Block the arg/concat machinery declines, which re-walled the
-    /// wasm_cross_pkg println): binds collect into the enclosing statement
-    /// list; lambda bodies are their own hoist roots.
     fn hoist(e: &mut IrExpr, binds: &mut Vec<IrStmt>, post: &mut Vec<IrStmt>, next: &mut u32, changed: &mut bool) {
         if let IrExprKind::Lambda { body, .. } = &mut e.kind {
             if let Some(new_body) = desugar_mutable_global_projection_args(body) {
@@ -103,27 +75,11 @@ pub(crate) fn desugar_mutable_global_projection_args(body: &IrExpr) -> Option<Ir
             }
             return;
         }
-        // A LOOP is a hoist BOUNDARY: `bump(items[i], d)` inside a for body
-        // is LOOP-VARIANT (i changes, and `items` itself may be reassigned
-        // mid-loop) — hoisting its reads before the loop froze one stale
-        // handle for every iteration (p2's tick reading pre-reassign values:
-        // a silent wrong value). The loop body's statements hoist WITHIN the
-        // body instead.
         if let IrExprKind::ForIn { body, .. } | IrExprKind::While { body, .. } = &mut e.kind {
             hoist_stmt_list(body, next, changed);
-            // The While COND re-evaluates per iteration and has no
-            // per-iteration statement slot — leave it untouched (the
-            // pre-existing arg machinery lowers or walls it honestly).
             return;
         }
         almide_ir::visit_mut::walk_expr_mut(&mut HoistWalk { binds, post, next, changed }, e);
-        // The RECEIVER of an in-place mutator (`list.push(g.xs, v)`) is the
-        // place it writes, not a value it reads: binding it to a temp made the
-        // call mutate the temp and drop the write to the global (#3327).
-        // A mutator the statement lowering rewrites to a rebind of its
-        // receiver place keeps that place; one it lowers in place on a local
-        // (`list.pop`, the byte setters) works on a hoisted temp, which is
-        // written back to the place after the statement.
         let rebinds = rewrite_inplace_mutation(e).is_some();
         let in_place = !rebinds && mutates_its_receiver(e);
         let IrExprKind::Call { args, .. } = &mut e.kind else { return };
@@ -140,8 +96,6 @@ pub(crate) fn desugar_mutable_global_projection_args(body: &IrExpr) -> Option<Ir
             }
         }
     }
-    /// Hoist within a loop body's OWN statement list (binds land before their
-    /// carrying statement, inside the loop).
     fn hoist_stmt_list(stmts: &mut Vec<IrStmt>, next: &mut u32, changed: &mut bool) {
         let mut out: Vec<IrStmt> = Vec::with_capacity(stmts.len());
         for mut s in stmts.drain(..) {
@@ -218,7 +172,6 @@ pub(crate) fn desugar_mutable_global_projection_args(body: &IrExpr) -> Option<Ir
             hoist(t, &mut binds, &mut post, next, changed);
             stmts.extend(binds);
             if !post.is_empty() {
-                // The tail's value is read before its receiver is written back.
                 let r = VarId(*next);
                 *next += 1;
                 let ty = t.ty.clone();
@@ -248,12 +201,10 @@ pub(crate) fn desugar_mutable_global_projection_args(body: &IrExpr) -> Option<Ir
         &mut BlockWalk { next: &mut next, changed: &mut changed },
         &mut out,
     );
-    // A non-Block body whose tail needs hoists: wrap it in a Block carrying them.
     if !matches!(out.kind, IrExprKind::Block { .. }) {
         let (mut binds, mut post) = (Vec::new(), Vec::new());
         hoist(&mut out, &mut binds, &mut post, &mut next, &mut changed);
         if !post.is_empty() {
-            // A bare-call body whose receiver needs a write-back: bind its value.
             let r = VarId(next);
             let ty = out.ty.clone();
             let value = std::mem::replace(&mut out, IrExpr { kind: IrExprKind::Var { id: r }, ty: ty.clone(), span: None, def_id: None });
@@ -274,19 +225,6 @@ pub(crate) fn desugar_mutable_global_projection_args(body: &IrExpr) -> Option<Ir
     changed.then_some(out)
 }
 
-/// `v.color(if item.done then gray else white)` — a call argument that IS a
-/// heap-result `if` (record/variant/container-typed) walls the element/arg
-/// lowering, while the SAME `if` bound by a `let` at STATEMENT position
-/// lowers (the heap-branch desugar and `lower_bind_heap_if` both work on
-/// statement-position binds — the ceangal todo_item element chain, #881).
-/// HOIST such an argument to the nearest statement slot: every argument of
-/// the carrying call is bound to a fresh `let` IN ARGUMENT ORDER (so effects
-/// keep their sequence) and the call keeps only `Var`s. A non-Block function
-/// body (or lambda body) that needs hoists is wrapped in a Block carrying
-/// them. Lambda bodies hoist within THEIR OWN body — an argument `if` there
-/// typically reads the lambda's params. STRING-typed if-args are excluded:
-/// the existing arg machinery already lowers them, and rewriting would churn
-/// working programs' bytes for no behavior change.
 pub(crate) fn desugar_heap_if_call_args(body: &IrExpr) -> Option<IrExpr> {
     use almide_ir::{IrStmt, IrStmtKind, Mutability, VarId};
 
@@ -307,9 +245,6 @@ pub(crate) fn desugar_heap_if_call_args(body: &IrExpr) -> Option<IrExpr> {
         )
     }
 
-    /// Rewrite `e` in place: any call carrying a qualifying if-arg gets ALL
-    /// its non-atom arguments let-bound into `binds` (argument order kept)
-    /// and replaced with `Var`s. Lambda bodies are their own hoist roots.
     fn hoist(e: &mut IrExpr, binds: &mut Vec<IrStmt>, next: &mut u32, changed: &mut bool) {
         if let IrExprKind::Lambda { body, .. } = &mut e.kind {
             if let Some(new_body) = desugar_heap_if_call_args(body) {
@@ -318,23 +253,10 @@ pub(crate) fn desugar_heap_if_call_args(body: &IrExpr) -> Option<IrExpr> {
             }
             return;
         }
-        // A LOOP is a hoist BOUNDARY (the projection-hoist sibling's p2
-        // lesson): an arg `if` inside a loop body is loop-variant — hoisting
-        // it before the loop would freeze one arm choice (or one read) for
-        // every iteration. The body's statements hoist WITHIN the body.
         if let IrExprKind::ForIn { body, .. } | IrExprKind::While { body, .. } = &mut e.kind {
             hoist_stmt_list_heap_if(body, next, changed);
             return;
         }
-        // A CONDITIONALLY evaluated child is a hoist ROOT of its own: an
-        // `if` arm, a `match` arm or its guard, the right side of `and` /
-        // `or`, a `??` fallback. Its binds stay inside it (the child becomes
-        // a Block carrying them). Hoisted past the branch they ran whether or
-        // not the branch took that child — the recursive call of
-        // `if n == 0 then Leaf else Node(build(n - 1), if …)` ran before the
-        // base-case test and never returned, an argument's effects printed
-        // for the arm not taken, and a pattern-bound name was read outside
-        // the arm that binds it.
         match &mut e.kind {
             IrExprKind::If { cond, then, else_ } => {
                 hoist(cond, binds, next, changed);
@@ -364,7 +286,6 @@ pub(crate) fn desugar_heap_if_call_args(body: &IrExpr) -> Option<IrExpr> {
             }
             _ => {}
         }
-        // Children first, so an inner call's hoists land before the outer's.
         almide_ir::visit_mut::walk_expr_mut(
             &mut HoistWalk { binds, next, changed },
             e,
@@ -400,8 +321,6 @@ pub(crate) fn desugar_heap_if_call_args(body: &IrExpr) -> Option<IrExpr> {
             });
         }
     }
-    /// [`hoist`] over a conditionally evaluated child: the binds it needs
-    /// stay in the child, which becomes a Block carrying them.
     fn hoist_root(e: &mut IrExpr, next: &mut u32, changed: &mut bool) {
         let mut binds = Vec::new();
         hoist(e, &mut binds, next, changed);
@@ -502,7 +421,6 @@ pub(crate) fn desugar_heap_if_call_args(body: &IrExpr) -> Option<IrExpr> {
     let mut next = crate::lower::desugar_var_seed();
     let mut out = body.clone();
     almide_ir::IrMutVisitor::visit_expr_mut(&mut BlockWalk { next: &mut next, changed: &mut changed }, &mut out);
-    // A non-Block body whose tail needs hoists: wrap it.
     if !matches!(out.kind, IrExprKind::Block { .. }) {
         let mut binds = Vec::new();
         hoist(&mut out, &mut binds, &mut next, &mut changed);
@@ -520,17 +438,6 @@ pub(crate) fn desugar_heap_if_call_args(body: &IrExpr) -> Option<IrExpr> {
     changed.then_some(out)
 }
 
-/// `"a ${e0} ${ { s; r } } b"  ≡  { let t0 = e0; s; "a ${t0} ${r} b" }` — a string
-/// interpolation whose part is a statement block (the C-132 write-back of a `mut`-param
-/// call, `"${later(g)}"` → `{ let (r, b) = later(g); g = b; r }`) absorbs the block's
-/// statements, so the interp the lowering sees has only plain operands; a call holding it
-/// then absorbs the resulting block like any block argument ([`hoist_block_call_args`]).
-///
-/// Evaluation order is kept: an EARLIER part that calls something or reads a variable
-/// the block writes is bound to a fresh `let` first, in order, so it still evaluates
-/// before the block's statements ([`bind_earlier_interp_parts`] — a heap read through a
-/// written variable binds its rendered text); parts after the
-/// block already evaluate after it. Returns whether `e` changed.
 fn absorb_interp_block_parts(e: &mut IrExpr, vt: &mut almide_ir::VarTable) -> bool {
     let IrExprKind::StringInterp { parts } = &mut e.kind else { return false };
     let mut hoisted: Vec<almide_ir::IrStmt> = Vec::new();
@@ -559,7 +466,6 @@ fn absorb_interp_block_parts(e: &mut IrExpr, vt: &mut almide_ir::VarTable) -> bo
     true
 }
 
-/// The index of the first interpolation part that is a block with statements.
 fn first_interp_block_part(parts: &[almide_ir::IrStringPart]) -> Option<usize> {
     parts.iter().position(|p| {
         matches!(p, almide_ir::IrStringPart::Expr { expr }
@@ -567,17 +473,6 @@ fn first_interp_block_part(parts: &[almide_ir::IrStringPart]) -> Option<usize> {
     })
 }
 
-/// Make every part before `bi` safe to evaluate after the block at `bi`, and return the
-/// `let`s that do it, in order. Per non-literal part:
-///   - it reads no variable the block writes and calls nothing → stays (re-reading it
-///     after the block is unobservable);
-///   - a SCALAR part, or a heap part that is itself a call (a fresh owned result) → bound
-///     to a fresh `let`, so it is computed before the block;
-///   - any other heap part (a variable the block writes, a field or element read
-///     through one, an operator over one) → its RENDERED text is bound instead,
-///     `let t = "${p}"`: a `let` of the part itself could be a borrow into a value the
-///     block's write releases, while the one-part interpolation is a fresh owned
-///     `String` with the same bytes the part prints.
 fn bind_earlier_interp_parts(
     parts: &mut [almide_ir::IrStringPart],
     bi: usize,
@@ -594,7 +489,6 @@ fn bind_earlier_interp_parts(
             continue;
         };
         let (reads_written, calls) = part_reads_and_calls(a, &written);
-        // None = stays; Some(false) = bound as itself; Some(true) = its rendered text bound.
         let bind = match (reads_written || calls, crate::lower::is_heap_ty(&a.ty)) {
             (false, _) => None,
             (true, false) => Some(false),
@@ -628,7 +522,6 @@ fn bind_earlier_interp_parts(
     Some(binds)
 }
 
-/// Whether `e` reads a variable in `written`, and whether it contains a call.
 fn part_reads_and_calls(
     e: &IrExpr,
     written: &std::collections::HashSet<almide_ir::VarId>,
@@ -653,8 +546,6 @@ fn part_reads_and_calls(
     (r.reads, r.calls)
 }
 
-/// The variables a block's statements write: assignment targets, field / index / map
-/// write targets, and in-place mutator receivers.
 fn stmts_written_vars(block: &IrExpr) -> std::collections::HashSet<almide_ir::VarId> {
     use almide_ir::IrStmtKind;
     struct W(std::collections::HashSet<almide_ir::VarId>);
@@ -685,9 +576,6 @@ fn stmts_written_vars(block: &IrExpr) -> std::collections::HashSet<almide_ir::Va
     w.0
 }
 
-/// Does `call` write through its first argument — an in-place mutator the
-/// statement lowering rewrites to a rebind of that place, or one it lowers in
-/// place (`list.pop`, the byte setters)?
 fn mutates_its_receiver(call: &IrExpr) -> bool {
     if rewrite_inplace_mutation(call).is_some() {
         return true;
@@ -702,12 +590,6 @@ fn mutates_its_receiver(call: &IrExpr) -> bool {
     }
 }
 
-/// The rebind that writes `value` back to `place`: a `Var` is an `Assign`, a
-/// field of a var a `FieldAssign` (whose spread owns the write-back), and a
-/// deeper field path rooted at a MUTABLE GLOBAL (`g.h.ys`) writes each
-/// enclosing record back as a spread — `g.h = { ...g.h, ys: value }` — so the
-/// global's slot receives it. The write-back of a mutator receiver hoisted
-/// off a mutable global (#3327, desugar_call_arg_anf.rs).
 fn place_rebind(place: &IrExpr, value: IrExpr) -> Option<IrStmt> {
     let kind = match &place.kind {
         IrExprKind::Var { id } => IrStmtKind::Assign { var: *id, value },

@@ -1,14 +1,3 @@
-//! `almide test --update-snapshots` — the accept step of
-//! `testing.assert_snapshot` (#1314), end to end on the built binary.
-//!
-//! The fixture pair under tests/fixtures/snapshot/ is the contract: a file
-//! with one NEW snapshot (`""`), one DRIFTED heredoc and one matching call
-//! must become `drift_test.accepted.almd` byte-for-byte after one accept run
-//! — the one-line value escaped, the multi-line value written as a heredoc
-//! that reads back exactly, the matching call and everything else untouched.
-//! The negatives pin the refusals: a plain run fails with the accept hint and
-//! writes nothing; CI mode (`CI=true`) writes nothing even with the flag.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -28,10 +17,6 @@ fn fixture(name: &str) -> String {
     std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
 }
 
-/// A scratch dir holding a copy of the drifting fixture as `<tag>_test.almd`.
-/// The file name is per test on purpose: the harness keys its scratch wasm
-/// module and native worker dir on the RELATIVE path, so two parallel tests
-/// running a same-named file from different directories would race on them.
 fn scratch(tag: &str) -> (PathBuf, String) {
     let dir = std::env::temp_dir().join(format!("almd_1314_{tag}_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -40,8 +25,6 @@ fn scratch(tag: &str) -> (PathBuf, String) {
     (dir, name)
 }
 
-/// `almide test <name> <args>` in `dir`, with the CI switch pinned either
-/// way so the developer's own environment cannot flip the verdict.
 fn run_test(dir: &Path, name: &str, args: &[&str], ci: Option<&str>) -> (bool, String) {
     let mut cmd = Command::new(almide_bin());
     cmd.arg("test").arg(name).args(args).current_dir(dir);
@@ -78,7 +61,6 @@ fn the_accepted_file_is_green_on_both_lanes_and_stable_under_a_second_accept() {
     let after = std::fs::read_to_string(dir.join(&name)).unwrap();
     std::fs::remove_dir_all(&dir).ok();
     assert!(ok_native, "native:\n{t1}");
-    // wasmtime may be absent locally; a SKIP-only run is still a green exit.
     assert!(ok_wasm, "wasm:\n{t2}");
     assert!(ok_again && t3.contains("0 snapshot(s) updated"), "{t3}");
     assert_eq!(after, fixture("drift_test.accepted.almd"), "a second accept must not move the file");

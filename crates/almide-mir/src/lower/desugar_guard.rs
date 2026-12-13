@@ -18,9 +18,6 @@
 pub fn desugar_fn_body_guards(program: &mut almide_ir::IrProgram) {
     use almide_ir::{IrExpr, IrExprKind, IrStmtKind};
 
-    /// Restructure the guards of ONE fn-tail block expr, recursively (the `then`
-    /// continuation stays fn-tail). Non-Block bodies (a bare tail expr) have no
-    /// statements, hence no guards — returned unchanged.
     fn rewrite_tail_block(e: IrExpr) -> IrExpr {
         let IrExpr { kind, ty, span, def_id } = e;
         let IrExprKind::Block { stmts, expr } = kind else {
@@ -37,14 +34,6 @@ pub fn desugar_fn_body_guards(program: &mut almide_ir::IrProgram) {
                     span: span.clone(),
                     def_id,
                 };
-                // #1117: fold a CONSTANT condition at construction. The
-                // optimize-stage const fold has already run by this point, so
-                // an If born here reaches the renderers unfolded — and the
-                // render path LOST the else's effect call (`guard false else
-                // process.exit(3)` exited 0 on run/build/wasm while the
-                // --target rust emission was correct). Folding here means the
-                // renderers only ever see the shapes the source-level If
-                // already proves out.
                 if let IrExprKind::LitBool { value } = cond.kind {
                     let taken = if value { rewrite_tail_block(cont) } else { else_ };
                     return IrExpr {
@@ -134,28 +123,8 @@ pub fn normalize_tail_err_raise_ifs(program: &mut almide_ir::IrProgram) {
     use almide_lang::types::Ty;
 
     fn is_scalar_value_ty(ty: &Ty) -> bool {
-        // Scalar payloads AND String: both have a proven bind-position `!` unwrap
-        // (`let $g: String = $r!` is the fs.read_text class), so both normalize.
-        // Unit joins (#1734): `guard c else err(…)` in an `effect fn -> Unit` —
-        // the idiomatic CLI argument check — leaves a Unit-tail if whose only
-        // other lowering path is the #1537 statement-branch wall; the
-        // bind-position `!` over Result[Unit, String] is the same effect-call
-        // class (`fs.write_text(p, s)!`).
         matches!(ty, Ty::Int | Ty::Float | Ty::Bool | Ty::String | Ty::Unit)
     }
-    /// The raising arm's inner Result expr, if this arm IS an err-raise. Two
-    /// spellings, ONE meaning at a fn tail — "this function returns Err(e)":
-    ///
-    /// - `err(e)!` — an `Unwrap` over a `ResultErr` ctor (an explicit raise);
-    /// - `err(e)` — the BARE ctor. In the tail of a scalar-returning `effect
-    ///   fn` (whose compiled carrier is the synthetic `Result[T, String]`) the
-    ///   frontend accepts an `err(…)` arm against a scalar sibling arm — that
-    ///   heterogeneous `if` IS the auto-wrap ABI's carrier. This is the arm
-    ///   `guard c else err(e)` (no `!`) leaves after the guard restructure.
-    ///
-    /// The bare spelling only typechecks in that auto-wrap position (a declared
-    /// `-> Result[…]` fn rejects `if c then 1 else err("x")` with E001), so
-    /// admitting it here cannot capture a declared-Result tail.
     fn err_raise_inner(e: &IrExpr) -> Option<&IrExpr> {
         match &e.kind {
             IrExprKind::Unwrap { expr } => {
@@ -166,19 +135,10 @@ pub fn normalize_tail_err_raise_ifs(program: &mut almide_ir::IrProgram) {
         }
     }
 
-    /// `root` = this expr IS the function body (not nested under a Block tail).
-    /// A root `match` already carries the auto-wrap ABI's Result carrier and
-    /// lowers as-is, so only NON-root matches normalize (see the pass doc).
     fn rewrite_tail(e: &mut IrExpr, vt: &mut VarTable, root: bool) {
         match &mut e.kind {
             IrExprKind::Block { stmts, expr: Some(t) } => {
                 rewrite_tail(t, vt, false);
-                // FLATTEN a Block-valued tail into THIS block (its statements run
-                // unconditionally before the tail value; VarIds are unique, and the
-                // lowering already rides nested-block locals to the enclosing scope —
-                // the same conservative lifetime extension). This puts the
-                // normalization's `let $r = …; let $g = $r!` pair on the fn-body TOP
-                // block, the only statement list `desugar_let_unwrap` scans.
                 if let IrExprKind::Block { stmts: inner, expr: Some(iv) } = &mut t.kind {
                     if !inner.is_empty() {
                         stmts.extend(inner.drain(..));
@@ -188,10 +148,6 @@ pub fn normalize_tail_err_raise_ifs(program: &mut almide_ir::IrProgram) {
                 }
             }
             IrExprKind::If { .. } => rewrite_tail_raise_branch(e, vt),
-            // The `guard let` shape: a variant (Option/Result) `match` in a
-            // NON-root tail with a raise leaf. Gated on a variant subject —
-            // that is the class the tail wall rejects, and the class the
-            // bind-position value-match machinery is proven over.
             IrExprKind::Match { subject, .. }
                 if !root && crate::lower::is_variant_ty(&subject.ty) =>
             {
@@ -201,48 +157,13 @@ pub fn normalize_tail_err_raise_ifs(program: &mut almide_ir::IrProgram) {
         }
     }
 
-    /// The branch arm's whole body, moved out of [`rewrite_tail`]'s match — same
-    /// "outer name router unchanged, arm body to a named helper" split used
-    /// throughout this pass family (e.g. [`rewrite_tail_block`] above). A
-    /// sibling nested `fn` in the same block as `rewrite_tail`, so it shares
-    /// that block's other nested-fn items (`is_scalar_value_ty`,
-    /// `err_raise_inner`) exactly as the inline arm body did.
-    ///
-    /// Fold the WHOLE guard BRANCH-CHAIN (any nesting of `if`s and variant
-    /// `match`es mixing raise arms and one value-ty leaf class) into ONE
-    /// Result-typed branch tree: every VALUE leaf wraps in ok(…), every RAISE
-    /// leaf sheds its `!` — so a chained guard (`validate_age`'s two guards, or
-    /// two stacked `guard let`s) normalizes to a single bind + unwrap instead of
-    /// nesting ok() around inner binds (which no lowering path executes).
-    /// `classify_chain` returns the uniform value-leaf ty and the raise arms' Err
-    /// ty, or None outside the subset (a leaf that is neither).
     fn rewrite_tail_raise_branch(e: &mut IrExpr, vt: &mut VarTable) {
-        // Look through the empty-Block wrappers the guard restructure leaves
-        // around each continuation (`if c then { <inner if> } else E`).
         fn peel(e: &IrExpr) -> &IrExpr {
             match &e.kind {
                 IrExprKind::Block { stmts, expr: Some(t) } if stmts.is_empty() => peel(t),
                 _ => e,
             }
         }
-        // #1734 — the UNIT-tail guard chain (`guard c else err(…)` in an
-        // `effect fn -> Unit`, the idiomatic CLI argument check): the generic
-        // fold below would nest the WHOLE continuation into `ok(<block>)`,
-        // stranding its `!` binds outside the top-block position desugars.
-        // Instead, materialize only the guard VERDICT and leave the
-        // continuation at the tail, where every later desugar still sees it:
-        //
-        //   if c then <continuation> else err(e)      (Unit tail)
-        //     ≡  { let $r = if c then ok(()) else err(e); let $g = $r!;
-        //          <continuation> }
-        //
-        // The verdict-if has trivial arms (both proven ctor shapes) and the
-        // bind-position `!` over Result[Unit, E] is the effect-call class.
-        // Chained guards recurse: the continuation's own tail-if takes the
-        // same rewrite.
-        // Moved out of the fold verbatim (codopsy A: nesting depth 8 → 3); the
-        // guard cascade is early returns — `false` = not this shape, and the
-        // fold below runs exactly as before.
         fn rewrite_unit_tail_guard(e: &mut IrExpr, vt: &mut VarTable) -> bool {
             if e.ty != Ty::Unit {
                 return false;
@@ -332,13 +253,6 @@ pub fn normalize_tail_err_raise_ifs(program: &mut almide_ir::IrProgram) {
                 span: e.span,
                 def_id: e.def_id,
             };
-            // The continuation's own tail may be the next guard
-            // in the chain — normalize it in place, then FLATTEN
-            // a Block continuation into this block so every
-            // minted `let $r/$g` pair reaches the fn-body TOP
-            // statement list (the only list the `!` position
-            // desugars scan). The caller's Block-arm flatten
-            // hoists this whole block one more level.
             if let IrExprKind::Block { stmts, expr: Some(t) } = &mut e.kind {
                 rewrite_tail(t, vt, false);
                 if let IrExprKind::Block { stmts: inner, expr: Some(iv) } =
@@ -365,12 +279,8 @@ pub fn normalize_tail_err_raise_ifs(program: &mut almide_ir::IrProgram) {
                 if a.len() != 2 {
                     return None;
                 }
-                // A raise leaf: no value ty contributed; err ty named.
                 return Some((Ty::Unknown, Some(a[1].clone())));
             }
-            /// Unify two leaf classifications: `Unknown` (a raise leaf, which
-            /// contributes no value ty) yields to the other side; two concrete
-            /// value tys must agree, else the chain is outside the subset.
             fn unify(a: &Ty, b: &Ty) -> Option<Ty> {
                 match (a, b) {
                     (Ty::Unknown, v) | (v, Ty::Unknown) => Some(v.clone()),
@@ -383,10 +293,6 @@ pub fn normalize_tail_err_raise_ifs(program: &mut almide_ir::IrProgram) {
                 let (e_val, e_err) = classify_chain(else_)?;
                 return Some((unify(&t_val, &e_val)?, t_err.or(e_err)));
             }
-            // A variant `match` is the same chain node with N arms. A GUARDED
-            // arm declines: the rewrite keeps the arms verbatim, and the
-            // bind-position value-match subset the fold targets is proven over
-            // un-guarded constructor arms only.
             if let IrExprKind::Match { arms, .. } = &e.kind {
                 let mut val = Ty::Unknown;
                 let mut err = None;
@@ -407,8 +313,6 @@ pub fn normalize_tail_err_raise_ifs(program: &mut almide_ir::IrProgram) {
             return;
         }
         let result_ty = Ty::result(value_arm_ty.clone(), err_ty);
-        // Transform the tree: value leaves → ok(leaf); raise leaves → inner
-        // err(…) retyped; nested ifs keep structure at the Result ty.
         fn to_result_tree(e: &IrExpr, result_ty: &Ty) -> IrExpr {
             let e = peel(e);
             if let Some(inner) = err_raise_inner(e) {
@@ -426,9 +330,6 @@ pub fn normalize_tail_err_raise_ifs(program: &mut almide_ir::IrProgram) {
                     def_id: None,
                 };
             }
-            // The variant-`match` chain node: subject and patterns verbatim
-            // (the arm binders keep binding exactly what they bound), only the
-            // arm BODIES are lifted to the Result carrier.
             if let IrExprKind::Match { subject, arms } = &e.kind {
                 return IrExpr {
                     kind: IrExprKind::Match {
@@ -454,14 +355,7 @@ pub fn normalize_tail_err_raise_ifs(program: &mut almide_ir::IrProgram) {
                 def_id: None,
             }
         }
-        // The WHOLE branch tree lifted to the Result carrier — for an `if` this is
-        // literally the old per-arm `to_result_tree` pair reassembled, for a
-        // `match` it is the arms with their patterns intact.
         let result_branch = to_result_tree(e, &result_ty);
-        // Two-step bind: the Result-if materializes into a TRACKED var first
-        // (the heap-result-if BIND machinery seeds its match shape), then the
-        // bind-position `!` unwraps THAT var — the exact subject class the
-        // effect-unwrap desugar already proves (`let x = int.parse(s)!`).
         let r = vt.alloc(
             almide_lang::intern::sym("__guard_res"),
             result_ty.clone(),
@@ -529,7 +423,6 @@ pub fn normalize_tail_err_raise_ifs(program: &mut almide_ir::IrProgram) {
     }
 }
 
-/// Evaluate a constructor payload block before wrapping its successful value.
 fn absorb_constructor_block(e: &mut IrExpr) -> bool {
     let payload = match &mut e.kind {
         IrExprKind::ResultOk { expr } | IrExprKind::ResultErr { expr }
@@ -587,7 +480,6 @@ pub fn hoist_block_call_args(program: &mut almide_ir::IrProgram) {
                 return;
             }
             let (IrExprKind::Call { args, .. } | IrExprKind::List { elements: args }) = &mut e.kind else { return };
-            // Exactly ONE non-empty Block argument, every earlier arg pure.
             let blocks: Vec<usize> = args
                 .iter()
                 .enumerate()
@@ -599,8 +491,6 @@ pub fn hoist_block_call_args(program: &mut almide_ir::IrProgram) {
                 .collect();
             let [bi] = blocks.as_slice() else { return };
             let bi = *bi;
-            // An impure EARLIER operand (a call) is bound to a fresh temp first, in
-            // order (#3084), so it still evaluates before the block's statements.
             let Some(mut hoisted) = bind_earlier_call_operands(args, bi, self.vt) else {
                 return;
             };
@@ -627,12 +517,6 @@ pub fn hoist_block_call_args(program: &mut almide_ir::IrProgram) {
             };
         }
     }
-    // Pass 2 — STATEMENT-level interp-part hoist: a Block part inside a bind's
-    // StringInterp (`let s = "r: ${int.to_string({ let x = 10; x * 2 })}"` — the
-    // expr-level hoist above already absorbed the call into the block) splices its
-    // statements BEFORE the bind, leaving the tail as the part — the concat-tree
-    // interp lowering then sees only plain operands. Sound when every EARLIER Expr
-    // part is pure (a literal/Var); parts after the block already evaluate after it.
     fn hoist_in_stmts(stmts: &mut Vec<almide_ir::IrStmt>) {
         let mut i = 0;
         while i < stmts.len() {
@@ -644,18 +528,9 @@ pub fn hoist_block_call_args(program: &mut almide_ir::IrProgram) {
             for (k, s) in hoisted.into_iter().enumerate() {
                 stmts.insert(i + k, s);
             }
-            // Re-examine the same bind: another block part may remain.
         }
     }
 
-    /// Take the statements of the FIRST block-shaped interpolation part of a
-    /// `let` bind, leaving that part as its own tail expression. Empty when the
-    /// statement is not that shape, or when an EARLIER part is impure (moving
-    /// the block's statements before it would reorder the evaluation).
-    ///
-    /// A non-Block part only updates the purity flag; a Block part ends the scan
-    /// either way, so at most one hoist happens per call — the caller re-runs on
-    /// the same statement to find the next.
     fn take_first_block_part(stmt: &mut almide_ir::IrStmt) -> Vec<almide_ir::IrStmt> {
         use almide_ir::{IrExprKind, IrStmtKind, IrStringPart};
         let IrStmtKind::Bind { value, .. } = &mut stmt.kind else { return Vec::new() };
@@ -699,21 +574,6 @@ pub fn hoist_block_call_args(program: &mut almide_ir::IrProgram) {
     }
 }
 
-/// A BLOCK as the scrutinee of a `match` or the condition of an `if` absorbs
-/// the branch, as a block argument absorbs its call:
-///
-///   match { stmts; e } { arms }       ≡  { stmts; match e { arms } }
-///   if { stmts; c } then a else b     ≡  { stmts; if c then a else b }
-///
-/// — exact: the scrutinee / condition is evaluated before any arm, so its
-/// statements already ran first. The shape comes from the C-132 move-mode
-/// write-back (`almide_ir::mut_param`): a value-returning call with a `mut`
-/// param becomes `{ let (r, buf) = f(q); q = buf; r }`, so `match
-/// deque.pop_front(q) { … }` reached the lowering with a block scrutinee, which
-/// it walls ("call argument Block", #4080) — whenever the callee's body is in
-/// the program: a same-file fn, a user module, or a bundled module the file
-/// imports explicitly. An auto-imported one stayed a stdlib call the emitters
-/// mutate in place, so only the explicit import walled.
 fn absorb_block_scrutinee(e: &mut almide_ir::IrExpr) -> bool {
     use almide_ir::{IrExpr, IrExprKind};
     let scrutinee = match &mut e.kind {

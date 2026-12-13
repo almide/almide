@@ -1,16 +1,5 @@
-//! Module-level globals and list literals on the certified native render
-//! (#4640).
-//!
-//! A reference to a list global builds a copy of its initializer. The copy
-//! was built for Int elements and for String elements only, so a `[1.0, …]`
-//! or `[true, …]` global refused every fn that read it; it now builds as the
-//! same literal bound to a local does. And a list literal took a bound var
-//! as an element but not an immutable global, so `["a", NAME]` was refused;
-//! the element now takes the global's copy as any other reference does.
 use std::process::Command;
 
-/// The program on the native leg under the ownership certificate with no
-/// fallback to the standard codegen, and on wasm: both print `expected`.
 fn renders_and_agrees(name: &str, source: &str, expected: &str) {
     let dir = tempfile::tempdir().expect("scratch");
     let file = dir.path().join(format!("{name}.almd"));
@@ -26,7 +15,6 @@ fn renders_and_agrees(name: &str, source: &str, expected: &str) {
     }
 }
 
-/// A Float list and a Bool list: mapped, indexed, used as a condition, measured.
 const LITERAL_GLOBALS: &str = r##"let IDENT = [1.0, 0.0, 0.0, 0.5]
 let FLAGS = [true, false, true]
 
@@ -44,7 +32,6 @@ effect fn main() -> Unit = {
 
 const LITERAL_GLOBALS_STDOUT: &str = "2.0,0.0,0.0,1.0\n1.5\n121 3 4\nt\nf\nt\n";
 
-/// String and list globals as elements: a returned literal, beside a param, nested, in an arm, in a loop.
 const GLOBAL_ELEMENTS: &str = r##"let ST_NOT_RUN: String = "not-run"
 let ST_HARNESS: String = "harness"
 let NUMS = [1, 2]

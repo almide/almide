@@ -1,25 +1,3 @@
-//! The wasm leg's one-level inlining of an accumulator loop's own call
-//! (`almide_ir::self_peel`, run after `accum_tre` in crates/almide-wasm
-//! `emit.rs`) never changes what a program prints or how it exits, fires
-//! only on the accumulator loop, and never deepens the stack.
-//!
-//! Every program is built and run twice on the wasm leg: as shipped, and
-//! with the peel switched off (`ALMIDE_SELF_PEEL_OFF=1`). Whether the peel
-//! fired is read off the emitted module: the two builds differ byte for byte
-//! exactly when a body was copied.
-//!
-//! * Generated accumulator recursions (both operators, every spelling of the
-//!   bound test, either operand order, steps 1..=4, seven base expressions
-//!   including the wrapping ones): the peeled and the unpeeled run both
-//!   print what a direct evaluation of the SOURCE definition gives, computed
-//!   here in wrapping 64-bit arithmetic.
-//! * Shapes the accumulator rewrite refuses (two parameters, mutual
-//!   recursion, three self-calls, a non-commutative operator, a Float, a
-//!   division that aborts, an effect per call): the two builds are the same
-//!   bytes, so effects and aborts are where they were.
-//! * A recursion as deep as its argument: wherever the unpeeled build
-//!   finishes, the peeled one does, with the same answer.
-
 use std::collections::HashMap;
 use std::process::{Command, Output};
 
@@ -41,8 +19,6 @@ struct Built {
     code: Option<i32>,
 }
 
-/// Build `src` to wasm and run it, with the peel on or off, in a directory
-/// of its own (nothing is shared between the two builds).
 fn build_and_run(name: &str, src: &str, off: bool) -> Built {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join(format!("{name}.almd")), src).unwrap();
@@ -59,8 +35,6 @@ fn build_and_run(name: &str, src: &str, off: bool) -> Built {
     }
 }
 
-// ── generated accumulator recursions ────────────────────────────────────
-
 #[derive(Clone, Copy)]
 enum Op {
     Add,
@@ -70,11 +44,8 @@ enum Op {
 #[derive(Clone, Copy)]
 struct Shape {
     op: Op,
-    /// The recursive branch runs exactly when `n >= bound`.
     bound: i64,
-    /// How the bound test is spelled (0..6).
     test: u8,
-    /// The two self-call steps, in source order.
     steps: (i64, i64),
     base: u8,
 }
@@ -128,7 +99,6 @@ impl Shape {
         format!("fn {name}(n: Int) -> Int = {body}\n")
     }
 
-    /// The source definition, evaluated directly.
     fn eval(&self, n: i64, memo: &mut HashMap<i64, i64>) -> i64 {
         if n < self.bound {
             return base_value(self.base, n);
@@ -195,10 +165,6 @@ fn generated_accumulator_recursions_print_the_source_definition_peeled_and_unpee
     assert_ne!(peeled.wasm, unpeeled.wasm, "the peel did not fire on any generated accumulator recursion");
 }
 
-// ── where it must not fire ──────────────────────────────────────────────
-
-/// Both builds are the same module and print the same thing with the same
-/// exit code; returns that output.
 fn same_module(name: &str, src: &str) -> Built {
     let peeled = build_and_run(name, src, false);
     let unpeeled = build_and_run(name, src, true);
@@ -263,13 +229,8 @@ fn an_effect_or_an_abort_per_call_stays_where_it_was() {
     assert!(abort.stderr.contains("division by zero"), "stderr: {}", abort.stderr);
 }
 
-// ── depth ───────────────────────────────────────────────────────────────
-
 #[test]
 fn the_peeled_build_finishes_wherever_the_unpeeled_one_does() {
-    // `chain(n)` is n through a call chain n deep: the loop's step leaves
-    // the recursive range at once (to a base case worth 1), so every round
-    // makes exactly one call.
     let mut finished = 0;
     for n in [1_000i64, 4_000, 8_000, 16_000, 32_000, 64_000, 128_000, 256_000] {
         let src = format!(

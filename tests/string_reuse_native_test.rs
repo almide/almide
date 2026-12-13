@@ -1,5 +1,3 @@
-//! Declaration-driven reuse must move owned strings, preserve borrowed
-//! sources, and keep Unicode/alias observations on both compiler legs.
 use std::process::Command;
 
 const SOURCE: &str = r#"

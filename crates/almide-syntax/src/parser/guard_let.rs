@@ -1,23 +1,3 @@
-//! `guard let` / `guard var` (ALS-ST6, #4543): after the `guard` keyword.
-//!
-//! ```text
-//! guard (let|var) name [= scrutinee] else [failure-arm =>] expr
-//! failure-arm := err(name) | err(_) | none
-//! ```
-//!
-//! - `guard let x else E` is the shorthand for `guard let x = x else E`: the
-//!   scrutinee is the binding `x` itself, rebound to its payload.
-//! - `else err(e) => E` names the failure: `e` is the Result's error inside
-//!   `E`. `else none => E` is the Option spelling of the plain `else E` (fmt
-//!   writes it as `else E`).
-//!
-//! Refused here, each with one diagnostic and a recovery that keeps the
-//! statement: a field path in the shorthand (`guard let a.b else`), a nested
-//! failure pattern (`err(NotFound(p)) =>`, which would not cover every
-//! error), an `if` guard or `|` alternatives on the arm, a success-side arm
-//! (`ok(v) =>`), and a second failure arm. A guard that splits its failure
-//! into cases is a `match`.
-
 use crate::ast::*;
 use crate::intern::Sym;
 use crate::lexer::TokenType;
@@ -27,7 +7,6 @@ const SPLIT_HINT: &str = "A `guard let` has ONE failure arm. To handle failures 
      `match r { ok(x) => …, err(NotFound(p)) => …, err(e) => … }`.";
 
 impl Parser {
-    /// `let|var name [= scrutinee] else …` — the current token is `let` or `var`.
     pub(crate) fn parse_guard_let_rest(&mut self, span: Span) -> Result<Stmt, String> {
         let mutable = self.check(TokenType::Var);
         self.advance();
@@ -49,7 +28,6 @@ impl Parser {
         self.finish_guard_let(name, scrutinee, mutable, shorthand, span)
     }
 
-    /// `else [failure-arm =>] expr`, then the one-arm check.
     fn finish_guard_let(&mut self, name: Sym, scrutinee: Expr, mutable: bool, shorthand: bool, span: Span) -> Result<Stmt, String> {
         self.skip_newlines();
         self.expect(TokenType::Else)?;
@@ -62,15 +40,10 @@ impl Parser {
         Ok(Stmt::GuardLet { name, scrutinee, else_, mutable, shorthand, fail, span: Some(span) })
     }
 
-    /// `guard let a.b else …`: the shorthand names a binding, not a place.
-    /// One error with the spelled-out form as the fix, and the statement
-    /// parses as that form (`guard let b = a.b else …`).
     fn guard_let_field_path(&mut self, root: Sym, mutable: bool, span: Span) -> Result<Option<Stmt>, String> {
         if !self.check(TokenType::Dot) {
             return Ok(None);
         }
-        // `name(.field)+` then `else` — anything else after the dot is left to
-        // the `=` the plain form expects.
         let mut path = vec![root.to_string()];
         let mut off = 0;
         while self.peek_at(off).is_some_and(|t| t.token_type == TokenType::Dot)
@@ -102,11 +75,6 @@ impl Parser {
         self.finish_guard_let(name, object, mutable, false, span).map(Some)
     }
 
-    /// The offset just past a failure-arm pattern starting at `pos + off`,
-    /// when one starts there and is followed by `=>`, `if` or `|` — pure
-    /// lookahead, nothing consumed. `none`, `_`, and `err` / `ok` / `some`
-    /// with a parenthesised payload are arm heads; an expression such as
-    /// `err("bad")` (no arrow after it) is not.
     fn guard_arm_head_at(&self, off: usize) -> bool {
         let tt = |i: usize| self.peek_at(i).map(|t| t.token_type);
         let arrow = |i: usize| matches!(tt(i), Some(TokenType::FatArrow | TokenType::If | TokenType::Pipe));
@@ -134,14 +102,10 @@ impl Parser {
         }
     }
 
-    /// The failure arm after `else`, when the else is written as one. A
-    /// refused arm keeps its written pattern (the statement is already an
-    /// error) so the names it binds do not cascade into undefined-name ones.
     fn parse_guard_failure_arm(&mut self) -> Result<Option<Pattern>, String> {
         if !self.guard_arm_head_at(0) {
             return Ok(None);
         }
-        // Every refusal below points at the arm's first token.
         let head = self.current().clone();
         let at = |mut d: crate::diagnostic::Diagnostic| {
             d.line = Some(head.line);
@@ -160,8 +124,6 @@ impl Parser {
                     "guard let failure arm",
                 ).with_try("guard let x = r else err(e) => fallback(e)");
                 self.errors.push(at(diag));
-                // Keep the written pattern so its names stay bound in the
-                // else: no undefined-name cascade behind this one error.
                 Some(pattern.clone())
             }
             Pattern::Wildcard => {
@@ -191,7 +153,6 @@ impl Parser {
                 "guard let failure arm",
             );
             self.errors.push(diag);
-            // Recover: skip to the arrow.
             while !self.check(TokenType::FatArrow) && !self.check(TokenType::EOF) && !self.check(TokenType::Newline) {
                 self.advance();
             }
@@ -201,8 +162,6 @@ impl Parser {
         Ok(fail)
     }
 
-    /// `guard let x = r else err(A) => a, err(B) => b` (or the second arm on
-    /// the next line): one error, and the extra arms are consumed.
     fn refuse_second_failure_arm(&mut self) -> Result<(), String> {
         let mut off = 0;
         if self.peek_at(off).is_some_and(|t| t.token_type == TokenType::Comma) {

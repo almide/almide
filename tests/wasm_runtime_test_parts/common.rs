@@ -1,19 +1,8 @@
-// Shared execution substrate for the `wasm_runtime_*` test binaries.
-//
-// Each `tests/*.rs` file is its own crate, so the binaries pull this in with
-// `include!` (the repo's part-file idiom) instead of importing it: the
-// compiler-binary lookup, the native / wasm run-and-capture legs, and the
-// byte-compare assertions the inline regression tests are written against.
-// A binary that uses only part of it carries `#![allow(dead_code)]`.
-//
-// Requires: wasmtime in PATH (Node.js WASI is `run_wasm`'s fallback).
-
 use std::process::Command;
 use std::path::Path;
 
 
 fn almide_bin() -> String {
-    // Try: ALMIDE_BIN env → cargo build output → PATH
     if let Ok(bin) = std::env::var("ALMIDE_BIN") { return bin; }
     let cargo_bin = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("target/release/almide");
@@ -21,8 +10,6 @@ fn almide_bin() -> String {
     "almide".to_string()
 }
 
-
-/// Compile and run an .almd program on the Rust target, return stdout.
 fn run_rust(source: &str) -> String {
     let dir = tempfile::tempdir().unwrap();
     let src_path = dir.path().join("test.almd");
@@ -40,7 +27,6 @@ fn run_rust(source: &str) -> String {
     String::from_utf8_lossy(&output.stdout).trim().to_string()
 }
 
-/// Compile an .almd program to WASM, run it with Node.js, return stdout.
 fn run_wasm(source: &str) -> String {
     let dir = tempfile::tempdir().unwrap();
     let src_path = dir.path().join("test.almd");
@@ -48,7 +34,6 @@ fn run_wasm(source: &str) -> String {
 
     std::fs::write(&src_path, source).unwrap();
 
-    // Compile to WASM
     let output = Command::new(almide_bin())
         .args(["build", src_path.to_str().unwrap(), "--target", "wasm", "-o", wasm_path.to_str().unwrap()])
         .output()
@@ -59,7 +44,6 @@ fn run_wasm(source: &str) -> String {
         panic!("WASM compilation failed:\n{}", stderr);
     }
 
-    // Run with wasmtime (preferred) or Node.js WASI (fallback)
     let output = Command::new("wasmtime")
         .arg("--dir=/")
         .arg("-S")
@@ -68,9 +52,8 @@ fn run_wasm(source: &str) -> String {
         .output();
 
     let output = match output {
-        Ok(o) if o.status.code() != Some(127) => o, // wasmtime found
+        Ok(o) if o.status.code() != Some(127) => o,
         _ => {
-            // Fallback: Node.js WASI
             let js_runner = format!(r#"
 const {{ readFileSync }} = require('fs');
 const {{ WASI }} = require('wasi');
@@ -98,9 +81,7 @@ wasi.start(inst);
     String::from_utf8_lossy(&output.stdout).trim().to_string()
 }
 
-/// Assert that a program produces identical output on Rust and WASM targets.
 fn assert_cross_target(source: &str) {
-    // Skip if almide binary or node not available (e.g. CI without make install)
     let bin = almide_bin();
     if Command::new(&bin).arg("--version").output().is_err() { return; }
     if Command::new("node").arg("--version").output().is_err() { return; }
@@ -114,13 +95,6 @@ fn assert_cross_target(source: &str) {
     );
 }
 
-// ── List layout tests ──
-
-/// Compile+run on the native target; return (exit_code, stdout, stderr).
-/// Builds to a binary (compiler diagnostics discarded) THEN runs it, so the
-/// captured stderr is the PROGRAM's runtime stderr — not the compiler's warnings
-/// — matching the wasm path (build then wasmtime). Using `almide run` would mix
-/// compile-time warnings into stderr and spuriously diverge from wasm.
 fn run_native_capture(source: &str) -> (i32, String, String) {
     let dir = tempfile::tempdir().unwrap();
     let src_path = dir.path().join("test.almd");
@@ -145,12 +119,6 @@ fn run_native_capture(source: &str) -> (i32, String, String) {
     )
 }
 
-/// Compile to wasm + run via wasmtime; return (exit_code, stdout, stderr).
-/// `None` ONLY when wasmtime itself cannot be spawned. A guest exit of 127 is
-/// an ordinary comparable observable (#991): the old `!= Some(127)` guard
-/// conflated it with wasmtime-absence, and the corpus gate `return`ed green
-/// mid-run on the first such fixture — discarding every remaining fixture AND
-/// every failure already accumulated.
 fn run_wasm_capture(source: &str) -> Option<(i32, String, String)> {
     let dir = tempfile::tempdir().unwrap();
     let src_path = dir.path().join("test.almd");

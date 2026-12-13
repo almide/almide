@@ -1,12 +1,3 @@
-//! `process.spawn_detached` opens its log once, under `[permissions] fs`
-//! (C-393, C-490), and enters `dir` as the other spawns do, on both targets.
-//!
-//! - A log outside the granted directories, or reached through a link out of
-//!   them, is refused before a child starts.
-//! - The child writes to the file that was judged and opened: a directory
-//!   swapped for a link afterwards moves nothing out.
-//! - A `dir` that starts with `-`, is `-`, or is found along `CDPATH` is the
-//!   directory of that name, never another one.
 #![cfg(unix)]
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -60,7 +51,6 @@ fn run(dir: &Path, target: &[&str], envs: &[(&str, &Path)], args: &[String]) -> 
     String::from_utf8(o.stdout).expect("utf8")
 }
 
-/// The files under `dir`, after the detached children had time to write.
 fn files(dir: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     for entry in std::fs::read_dir(dir).expect("list") {
@@ -115,7 +105,6 @@ fn a_directory_flipped_to_a_link_never_carries_the_log_out_on_either_target() {
                     std::os::unix::fs::symlink(&outside, &sub).unwrap();
                     std::fs::remove_file(&sub).unwrap();
                     std::fs::rename(&aside, &sub).unwrap();
-                    // Long enough for some calls to meet the directory itself.
                     std::thread::sleep(std::time::Duration::from_micros(200));
                 }
             })
@@ -154,7 +143,6 @@ fn a_dir_is_entered_by_its_name_whatever_the_shell_would_read_into_it() {
         for d in ["work", "data"] {
             std::fs::create_dir_all(elsewhere.join(d)).expect("mkdir");
         }
-        // `data/link/..` is the directory above the link's target, as chdir has it.
         let dirs = ["work", "-P", "-", "data/link/.."].map(str::to_string);
         run(&proj, target, &[("CDPATH", &elsewhere), ("OLDPWD", &elsewhere)], &dirs);
         for entered in [proj.join("work/entered"), proj.join("-P/entered"), proj.join("-/entered"), proj.join("../entered")] {
@@ -164,8 +152,6 @@ fn a_dir_is_entered_by_its_name_whatever_the_shell_would_read_into_it() {
     }
 }
 
-/// A dependency's own list is judged where its source makes the call, by
-/// `fs`, which neither the program nor the dependency imports.
 #[test]
 fn a_dependencys_log_is_held_to_its_own_list_though_nothing_imports_fs() {
     let held = "allow = [\"Proc\", \"FS.write\"]\nproc = [\"/bin/sh\"]\nfs = { write = [";

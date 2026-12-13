@@ -1,23 +1,8 @@
-//! #4135: a run's fan workers share the run's ONE linear-memory budget.
-//!
-//! The instance-parallel fan (`crates/almide-wasm-run/src/host_fan.rs`) runs
-//! a chunk map on separate instances of the module. Each worker store used to
-//! get the whole cap, so `main` holding half the cap and N workers each
-//! allocating another half completed — the run held (N + 1) / 2 × its cap.
-//! Now every store meters against one budget: the workers' growth is refused,
-//! the offer falls back to the sequential run (the fan's own rule), and the
-//! sequential run, which needs more than the cap, ends with C-197's defined
-//! `Error: out of memory`, exit 1. The large-budget twin shows the program
-//! itself is fine: with room for every worker it completes, in parallel.
-
 use almide_wasm_run::run_wasm_capped;
 
 const MIB: usize = 1024 * 1024;
 const CAP: usize = 64 * MIB;
 
-/// `main` keeps a CAP/2 string alive across a fan whose every element
-/// builds a CAP/2 + 1 byte string more (`string` is a pure module, so the
-/// arm qualifies for the instance-parallel offer; `bytes` is not).
 const SRC: &str = r#"fn grab(i: Int) -> Int = string.len(string.repeat("x", 33554433 + i))
 
 effect fn main() -> Unit = {

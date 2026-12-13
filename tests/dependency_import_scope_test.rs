@@ -1,24 +1,5 @@
-//! What a non-`self` import LOADS must not depend on where it is written
-//! (#884).
-//!
-//! `import pkg` loads the package entry point and, through it, the package's
-//! sibling sub-namespaces. `import pkg.sub` loads only that sub-module and its
-//! transitive imports. The entry program's own imports always followed that
-//! rule; every other import position — a `self.` submodule, a module's imports,
-//! a dependency submodule's imports — routed a DOTTED import through
-//! `load_module(path[0])`, i.e. loaded the whole package.
-//!
-//! The consequence was not merely extra work: a consumer that imported
-//! `ceangal.view` from a `self.` submodule got the dependency's demo app and
-//! internal modules linked in, and their calls — into modules the consumer never
-//! imports, whose generics monomorphization had already dropped as unreachable —
-//! failed IR verification. The build produced no wasm at all, while the same
-//! import from the root module built fine.
-
 use std::path::{Path, PathBuf};
 
-/// A two-package tree: a dependency with a root module that pulls in a heavy
-/// sibling, and a light sub-module a consumer can import on its own.
 fn write_dependency(root: &Path) -> PathBuf {
     let dep = root.join("dep");
     std::fs::create_dir_all(dep.join("src")).unwrap();
@@ -27,13 +8,11 @@ fn write_dependency(root: &Path) -> PathBuf {
         "[package]\nname = \"dep\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n",
     )
     .unwrap();
-    // The light sub-module: no imports of its own.
     std::fs::write(
         dep.join("src").join("view.almd"),
         "type View = { kind: String, text: String }\n\nfn text(s: String) -> View = View { kind: \"text\", text: s }\n",
     )
     .unwrap();
-    // A sibling the ROOT pulls in, and that a consumer of `dep.view` must not get.
     std::fs::write(
         dep.join("src").join("demo.almd"),
         "fn banner() -> String = \"demo\"\n",
@@ -91,8 +70,6 @@ fn importing_a_submodule_from_the_root_loads_only_that_submodule() {
 
 #[test]
 fn importing_a_submodule_from_a_self_submodule_loads_the_same_set() {
-    // The shape that failed: the dependency import lives in `src/app.almd`,
-    // not in `src/mod.almd`.
     let td = tempfile::TempDir::new().unwrap();
     let dep = write_dependency(td.path());
     let entry = consumer(
@@ -116,7 +93,6 @@ fn importing_a_submodule_from_a_self_submodule_loads_the_same_set() {
 
 #[test]
 fn importing_the_whole_package_still_loads_its_siblings() {
-    // The other half of the rule: `import dep` DOES pull the package in.
     let td = tempfile::TempDir::new().unwrap();
     let dep = write_dependency(td.path());
     let entry = consumer(
@@ -128,12 +104,6 @@ fn importing_the_whole_package_still_loads_its_siblings() {
     assert!(mods.iter().any(|m| m == "dep.demo"), "the root's sibling must come along: {mods:?}");
 }
 
-/// #1131: `almide update` is the sanctioned path FORWARD for a locked git
-/// dependency. The lock is sticky by design (reproducibility), `add`
-/// re-pins the same commit, and the lock file's own header says not to edit
-/// it — so before this command a stale pin (e.g. a dep whose API moved) was
-/// unescapable without hand-editing. A TAG-pinned dep must never move: that
-/// would silently change what the manifest asked for.
 #[test]
 fn update_advances_a_branch_pin_but_never_a_tag_pin() {
     let dir = std::env::temp_dir().join(format!("almide-update-{}", std::process::id()));

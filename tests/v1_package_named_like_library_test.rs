@@ -1,8 +1,3 @@
-//! A package whose name is also a library module's (`base64`) and whose test
-//! imports it as itself: its calls resolve to the package's own fns on every
-//! leg. The native render dropped those bodies as ones the runtime serves
-//! and then refused the call for its argument type (#4640); it now keeps the
-//! bodies of a module the program itself brought.
 use std::process::Command;
 
 #[test]

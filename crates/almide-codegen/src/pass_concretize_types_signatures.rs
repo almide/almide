@@ -1,15 +1,9 @@
-/// Register top-level and module function return-type signatures (keyed by
-/// `(module_name_or_empty, fn_name)`) into `sigs`. Extracted from
-/// `build_symbol_table` (cog>25 decomposition): a write-only accumulator
-/// loop, never read back within this function.
 fn register_named_fn_sigs(program: &IrProgram, sigs: &mut std::collections::HashMap<(String, String), Ty>) {
-    // Top-level functions (Named call targets)
     for func in &program.functions {
         if !func.ret_ty.has_unresolved_deep() {
             sigs.insert((String::new(), func.name.to_string()), func.ret_ty.clone());
         }
     }
-    // Module functions (Module call targets)
     for module in &program.modules {
         let mname = module.name.to_string();
         for func in &module.functions {
@@ -21,12 +15,6 @@ fn register_named_fn_sigs(program: &IrProgram, sigs: &mut std::collections::Hash
     }
 }
 
-/// Register a single type declaration's record field list(s) into
-/// `record_fields` — a plain record's own fields, or every Record-shaped
-/// variant case's fields. Extracted from `build_symbol_table` (cog>25
-/// decomposition): was a local closure, promoted to a named function so
-/// its own complexity is independently measured (never wrap in a closure
-/// to dodge measurement).
 fn register_type_decl_fields(decl: &almide_ir::IrTypeDecl, record_fields: &mut std::collections::HashMap<String, Vec<(almide_base::intern::Sym, Ty)>>) {
     match &decl.kind {
         almide_ir::IrTypeDeclKind::Record { fields } => {
@@ -65,15 +53,8 @@ fn build_symbol_table(program: &IrProgram) -> SymbolTable {
     SymbolTable { sigs, record_fields }
 }
 
-/// For `ResultErr(payload)` with `ty = Result[Unknown, E]` inside an
-/// effect fn whose ret_ty was lifted to `Result[T, String]`, fill the
-/// Unknown Ok slot with `T`. The err-channel type stays whatever the
-/// inner expression produced so `err("msg")` / `err(custom_err)` both
-/// work. Returns `None` when the enclosing fn isn't a lifted Result
-/// or the inner doesn't have an Err ty yet.
 fn infer_err_ty_from_enclosing(enclosing_ret: &Ty, inner_ty: &Ty) -> Option<Ty> {
     use almide_lang::types::constructor::TypeConstructorId;
-    // Case 1: enclosing fn already returns Result[T, E] (post-ResultPropagation lift)
     if let Ty::Applied(TypeConstructorId::Result, args) = enclosing_ret {
         if args.len() == 2 && !args[0].has_unresolved_deep() {
             let ok_ty = args[0].clone();
@@ -85,8 +66,6 @@ fn infer_err_ty_from_enclosing(enclosing_ret: &Ty, inner_ty: &Ty) -> Option<Ty> 
             return Some(Ty::Applied(TypeConstructorId::Result, vec![ok_ty, err_ty].into()));
         }
     }
-    // Case 2: enclosing fn returns T (pre-lift, e.g. effect fn safe_div -> Int).
-    // The Ok slot of err() should be T, and Err slot is String (effect fn convention).
     if !enclosing_ret.has_unresolved_deep() && *enclosing_ret != Ty::Unit {
         let ok_ty = enclosing_ret.clone();
         let err_ty = if !inner_ty.has_unresolved_deep() {
@@ -99,12 +78,6 @@ fn infer_err_ty_from_enclosing(enclosing_ret: &Ty, inner_ty: &Ty) -> Option<Ty> 
     None
 }
 
-/// Push an expected type into an expression whose own inference left it
-/// `Unknown`. Narrow by design: the target is `Applied(List, [Unknown])`
-/// (the empty-list literal case) and the expected type fills the element
-/// slot. Other shapes could be added as specific gaps surface, but kept
-/// out for now so the audit keeps teeth around shapes we don't fully
-/// understand.
 fn propagate_expected_ty(expr: &mut IrExpr, expected: &Ty) {
     use almide_lang::types::constructor::TypeConstructorId;
     match (&expr.ty, expected) {
@@ -115,12 +88,8 @@ fn propagate_expected_ty(expr: &mut IrExpr, expected: &Ty) {
                 && !exp_args[0].has_unresolved_deep() =>
         {
             expr.ty = expected.clone();
-            // Tighten the List literal's declared element type too so
-            // downstream consumers (e.g. `emit_wasm::values::byte_size`)
-            // see the resolved shape.
             if let IrExprKind::List { elements } = &mut expr.kind {
                 if elements.is_empty() {
-                    // nothing to rewrite inside — ty was the only carrier
                 }
             }
         }
@@ -128,15 +97,9 @@ fn propagate_expected_ty(expr: &mut IrExpr, expected: &Ty) {
     }
 }
 
-// ── Generic back-propagation helpers ────────────────────────────────
-
-/// Shape-aware merge: returns the most concrete type when `a` and `b`
-/// share a shape but differ in `Unknown` slots. Returns `None` when the
-/// shapes disagree (can't safely merge). Leaves TypeVar alone since the
-/// pre-pass is already expected to have substituted generics.
 fn merge_more_concrete(a: &Ty, b: &Ty) -> Option<Ty> {
     use almide_lang::types::constructor::TypeConstructorId;
-    let _ = TypeConstructorId::List; // silence unused warning in some builds
+    let _ = TypeConstructorId::List;
     match (a, b) {
         (Ty::Unknown, other) | (other, Ty::Unknown) => Some(other.clone()),
         (Ty::Applied(c1, a1), Ty::Applied(c2, a2)) if c1 == c2 && a1.len() == a2.len() => {
@@ -168,28 +131,22 @@ fn merge_more_concrete(a: &Ty, b: &Ty) -> Option<Ty> {
     }
 }
 
-/// `(List { elements }, Applied(List, [elem_ty]))` arm of [`propagate_ty_down`].
 fn propagate_ty_down_list(elements: &mut [IrExpr], elem_ty: &Ty) {
     for e in elements.iter_mut() { propagate_ty_down(e, elem_ty); }
 }
 
-/// `(Tuple { elements }, Tuple(ts))` arm of [`propagate_ty_down`].
 fn propagate_ty_down_tuple(elements: &mut [IrExpr], ts: &[Ty]) {
     for (e, t) in elements.iter_mut().zip(ts.iter()) {
         propagate_ty_down(e, t);
     }
 }
 
-/// `(Match { arms, .. }, _)` arm of [`propagate_ty_down`].
 fn propagate_ty_down_match_arms(arms: &mut [IrMatchArm], expected: &Ty) {
     for arm in arms.iter_mut() {
         propagate_ty_down(&mut arm.body, expected);
     }
 }
 
-/// Push `expected` down into `expr`, recursing into wrappers (OptionSome,
-/// Result*, List, Tuple). Updates expr.ty and any matching sub-expressions
-/// whose own types have unresolved slots compatible with `expected`.
 fn propagate_ty_down(expr: &mut IrExpr, expected: &Ty) {
     use almide_lang::types::constructor::TypeConstructorId as TCI;
     if let Some(merged) = merge_more_concrete(&expr.ty, expected) {
@@ -227,18 +184,6 @@ fn propagate_ty_down(expr: &mut IrExpr, expected: &Ty) {
             propagate_ty_down(tail, expected);
         }
         (IrExprKind::Match { arms, .. }, _) => propagate_ty_down_match_arms(arms, expected),
-        // Explicit-preserve (total-by-construction). The guarded arms above
-        // handle the wrapper/branch shapes whose `expr.kind` and `expected`
-        // line up; every other (kind, expected) pairing — including a
-        // wrapper kind whose `expected` shape did NOT match its guard —
-        // falls here and is a no-op, exactly as the old `_ => {}`. The merge
-        // of `expr.ty` with `expected` already happened above, so there is
-        // nothing further to push down. Wildcarding only the `expected`
-        // slot keeps the fall-through identical while making the first
-        // tuple element exhaustive: a new IrExprKind variant is a compile
-        // error here. `If`/`Match` are NOT re-listed: their arms above are
-        // unguarded, so they already cover every `expected` and re-listing
-        // them would be an unreachable pattern.
         (IrExprKind::OptionSome { .. }, _)
         | (IrExprKind::ResultOk { .. }, _)
         | (IrExprKind::ResultErr { .. }, _)
@@ -273,9 +218,6 @@ fn propagate_ty_down(expr: &mut IrExpr, expected: &Ty) {
     }
 }
 
-/// Propagate a subject type into a match pattern, updating `Bind` pattern
-/// ty + the matching VarTable entry. Supports Some/Ok/Err/Tuple destructuring
-/// (the shapes that actually surface in spec/).
 fn propagate_pattern_ty(pat: &mut IrPattern, subj_ty: &Ty, vt: &mut VarTable) {
     use almide_lang::types::constructor::TypeConstructorId as TCI;
     match (pat, subj_ty) {
@@ -314,10 +256,6 @@ fn is_fold_like_call(expr: &IrExpr) -> bool {
     }
 }
 
-/// Accumulator type for `list.fold(xs, init, f)`: merge `init_ty` and
-/// `body_ty`, picking the most concrete shape when both are known and
-/// compatible, falling back to whichever side is concrete when only one
-/// is. Extracted from `back_propagate_fold_acc` (cog>25 decomposition).
 fn compute_fold_acc_ty(init_ty: &Ty, body_ty: &Ty) -> Option<Ty> {
     if !init_ty.has_unresolved_deep() && !body_ty.has_unresolved_deep() {
         merge_more_concrete(init_ty, body_ty)
@@ -330,10 +268,6 @@ fn compute_fold_acc_ty(init_ty: &Ty, body_ty: &Ty) -> Option<Ty> {
     }
 }
 
-/// Update the fold lambda's acc param (IR annotation + VarTable) and its
-/// `Ty::Fn` wrapper to `acc_ty`, wherever still unresolved. `args[2]` is
-/// the fold lambda arg. Extracted from `back_propagate_fold_acc` (cog>25
-/// decomposition). Returns true when a change was made.
 fn update_fold_lambda_acc(args: &mut [IrExpr], acc_ty: &Ty, vt: &mut VarTable) -> bool {
     let mut changed = false;
     if let IrExprKind::Lambda { params, .. } = &mut args[2].kind {
@@ -362,12 +296,6 @@ fn update_fold_lambda_acc(args: &mut [IrExpr], acc_ty: &Ty, vt: &mut VarTable) -
     changed
 }
 
-/// For `list.fold(xs, init, f)` where `f: (acc, t) -> acc`: the accumulator
-/// type `A` has two sources — `init.ty` and `f.body.ty` — which must agree.
-/// Pick the most concrete form available, then push it back into the init
-/// sub-expression, the lambda's acc parameter (IR annotation + VarTable),
-/// the Ty::Fn wrapper, and the Call's own ty. Returns true when changes
-/// were made.
 fn back_propagate_fold_acc(expr: &mut IrExpr, vt: &mut VarTable) -> bool {
     let args = match &mut expr.kind {
         IrExprKind::Call { args, .. } => args,
@@ -385,7 +313,6 @@ fn back_propagate_fold_acc(expr: &mut IrExpr, vt: &mut VarTable) -> bool {
 
     let mut changed = false;
 
-    // Push acc_ty into the init sub-expression when init has weaker shape
     if init_ty != acc_ty {
         propagate_ty_down(&mut args[1], &acc_ty);
         changed = true;
@@ -393,7 +320,6 @@ fn back_propagate_fold_acc(expr: &mut IrExpr, vt: &mut VarTable) -> bool {
 
     if update_fold_lambda_acc(args, &acc_ty, vt) { changed = true; }
 
-    // Update Call's own ty if it's still unresolved
     if expr.ty.has_unresolved_deep() {
         expr.ty = acc_ty;
         changed = true;

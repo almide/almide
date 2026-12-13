@@ -1,19 +1,9 @@
-//! Mutating-form and construction list surfaces (push/pop/clear/
-//! repeat/with_capacity/is_empty) — split from list.rs for the
-//! complexity budget; the dispatcher falls through here second.
-
 use almide_ir::{IrExpr, IrExprKind};
 use wasm_encoder::{BlockType, ValType};
 
 use crate::emitter::Emitter;
 use crate::*;
 
-/// `h.f`, `h.a.b`, … where `h` is a plain var: the receiver shape the mut
-/// forms (`push`, `pop`, `clear` on a list / string / bytes / map field, and
-/// map `insert` / `delete`) route through the copy-on-write field write
-/// (#2411, #2908, #2747), at any depth (#2933). The path is root-first. A
-/// receiver that is not a chain of field reads ending in a var
-/// (`xs[i].f`, a call result) is still refused by the var-only arms.
 pub(crate) fn record_field_receiver(xs: &IrExpr) -> Option<(almide_ir::VarId, Vec<almide_base::intern::Sym>)> {
     let mut path = Vec::new();
     let mut cur = xs;
@@ -33,18 +23,6 @@ pub(crate) fn record_field_receiver(xs: &IrExpr) -> Option<(almide_ir::VarId, Ve
 }
 
 impl Emitter<'_> {
-    /// The copy-on-write field write on a record var — copy the block,
-    /// release the replaced slot's credit, store the value `emit` leaves on
-    /// the stack (it owns that credit), rebind the var. `lower_field_assign`
-    /// passes a lowered expression; `list.pop` on a field passes the
-    /// shrunken copy it already holds.
-    ///
-    /// A deeper `path` (`h.a.b`, #2933) copies every record on the way down
-    /// the same way: each level's copy takes its field credits, so the
-    /// inner record it replaces gives back the credit the copy took on it,
-    /// and the fresh inner copy is stored in its place. The leaf write is
-    /// the one-level write; the var is rebound to the root copy. An alias
-    /// of any level bound before the write keeps its old value.
     pub(crate) fn field_assign_with(
         &mut self,
         target: &almide_ir::VarId,
@@ -52,11 +30,6 @@ impl Emitter<'_> {
         spends_var: bool,
         emit: impl FnOnce(&mut Self, SliceTy) -> Result<(), EmitError>,
     ) -> Result<(), EmitError> {
-        // A C-319 cell var (#2961): the local holds the CELL's address, so
-        // the record is read through it and the fresh copy is stored back
-        // into it, and the cell's credit on the replaced record is released
-        // as an Assign through a cell releases it — a closure that captured
-        // the var sees the write, and so does the enclosing scope.
         let in_cell = self.cells.contains(target);
         let (slot, declared) = match self.locals.get(target) {
             Some(&(idx, d)) => (Ok(idx), d),
@@ -68,8 +41,6 @@ impl Emitter<'_> {
         let Some((leaf, inner)) = path.split_last() else {
             return unsup("field-assign:empty-path");
         };
-        // Resolve every level before emitting anything: (record type,
-        // field type, field offset) per step, root first.
         let mut steps = Vec::with_capacity(path.len());
         let mut cur = declared;
         for field in inner.iter().chain(std::iter::once(leaf)) {
@@ -88,16 +59,12 @@ impl Emitter<'_> {
         }
         let copy = self.copy_fn_of(root);
         self.f.instructions().call(copy).local_set(hb);
-        // Walk down: copy each inner record out of its (already copied)
-        // parent. Holds are kept root-first so the stores below run
-        // innermost-first.
         let mut holds = vec![hb];
         for &(_, fty, off) in &steps[..steps.len() - 1] {
             let parent = holds[holds.len() - 1];
             let h = self.hold_i32()?;
             let copy = self.copy_fn_of(fty);
             self.f.instructions().local_get(parent).i32_load(slot_memarg(off)).call(copy).local_set(h);
-            // The parent copy's credit on the record it no longer holds.
             if let Some(dec) = self.elem_is_handle(fty).then(|| self.dec_fn_of(fty)) {
                 self.slot_release(|em| {
                     em.f.instructions().local_get(parent).i32_load(slot_memarg(off)).call(dec);
@@ -109,7 +76,6 @@ impl Emitter<'_> {
         let (_, fty, off) = steps[steps.len() - 1];
         let hl = holds[holds.len() - 1];
         self.f.instructions().local_get(hl);
-        // The replaced field's credit goes with it (stage 2c-ii).
         if let Some(dec) = self.elem_is_handle(fty).then(|| self.dec_fn_of(fty)) {
             self.slot_release(|em| {
                 em.f.instructions().local_get(hl).i32_load(slot_memarg(off)).call(dec);
@@ -118,17 +84,9 @@ impl Emitter<'_> {
         }
         emit(self, fty)?;
         self.store_ty_slot(fty, off);
-        // Link each fresh inner copy into its parent copy, innermost first.
         for (k, &(_, _, off)) in steps[..steps.len() - 1].iter().enumerate().rev() {
             self.f.instructions().local_get(holds[k]).local_get(holds[k + 1]).i32_store(slot_memarg(off));
         }
-        // The rebind settles like an Assign (#2944): a local releases the
-        // record it replaces — the copy took its own credit on every field,
-        // so the old block and whatever it alone held go — and becomes the
-        // owner of the copy. A top-let global holds one credit on its
-        // occupant (#2992), so it releases the replaced block the same way.
-        // A value that spends the var's credit (a `mut`-param call's
-        // write-back) already released or reused the old block.
         if !spends_var && self.rc_droppable(root) {
             let dec = self.dec_fn_of(root);
             match slot {
@@ -161,15 +119,10 @@ impl Emitter<'_> {
         for _ in &holds {
             self.release_i32();
         }
-        // #2755: the var now holds the root copy — its old block released
-        // above — exactly a mut receiver's rebind. A value that spent the
-        // var's credit is the C-132 write-back's, not recorded here.
         self.witness_field_rebind(*target, slot.is_err(), spends_var, root);
         Ok(())
     }
 
-    /// The (type, offset) of `field` in the record type `rec`, or the
-    /// honest wall when `rec` is not a record carrying it.
     pub(crate) fn record_field_slot(
         &self,
         rec: SliceTy,
@@ -187,11 +140,6 @@ impl Emitter<'_> {
         Ok((fi.ty, fi.offset))
     }
 
-    /// `<m>.clear(h.f)` on a record var's FIELD — list, string, bytes and
-    /// map alike — is the field write `h.f = <empty>` through
-    /// `lower_field_assign`'s copy-on-write rebind (#2411, #2747): a record
-    /// alias bound before the clear keeps its field. `false` = not a field
-    /// receiver (the caller's var arm, or its honest wall).
     pub(crate) fn lower_field_clear(&mut self, v: &IrExpr) -> Result<bool, EmitError> {
         let Some((id, path)) = record_field_receiver(v) else {
             return Ok(false);
@@ -212,15 +160,11 @@ impl Emitter<'_> {
             },
             _ => return Ok(false),
         };
-        // Pinned: `bytes.zeros(0)`'s ownership mark is keyed by its address (#3143).
         let empty = self.owned_call_marks.pin(IrExpr { kind, ty: v.ty.clone(), span: None, def_id: None });
         self.lower_field_assign(&id, &path, &empty)?;
         Ok(true)
     }
 
-    /// mut pop: `some(last)` or `none`. A plain var receiver shrinks in
-    /// place (#3760); a record var's field (#2908) is read borrowed and the
-    /// shrunken copy written back through `field_assign_with`.
     fn lower_list_pop(&mut self, xs: &IrExpr) -> ArmResult {
         if let Some((id, path)) = record_field_receiver(xs) {
             return self.lower_field_list_pop(xs, id, &path);
@@ -235,12 +179,6 @@ impl Emitter<'_> {
             return unsup(&format!("list-pop-of:{var_ty:?}"));
         };
         let elem = self.types.el(h);
-        // The copy-on-write judge leaves the block the var's alone (a copy
-        // when an alias holds it, which the var is rebound to), so the pop
-        // is the length decrement `Vec::pop` is (#3760): the last slot moves
-        // into the `some` block with the credit it holds, and the slot
-        // beyond the new length is spare capacity the typed drop never
-        // reads. Every pop copied the whole list here before.
         self.emit_read_mut_var_cow(id, var_idx, var_ty, vglob)?;
         let hb = self.hold_i32()?;
         let hlen = self.hold_i32()?;
@@ -260,11 +198,6 @@ impl Emitter<'_> {
         Ok(Some(Lowered::owned(SliceTy::Option(self.types.intern(elem)))))
     }
 
-    /// Reads the length of the list in `hb` into `hlen` and opens
-    /// `if len == 0 { hres = none } else { hres = some(last) …`: the else
-    /// arm is left open for the caller's write-back, which closes it. The
-    /// `some` block holds the last slot's bits; the caller settles who
-    /// takes the credit those bits carry.
     fn emit_pop_last_into_option(&mut self, hb: u32, hlen: u32, hres: u32, elem: SliceTy) {
         let stride = elem.slot_size() as i32;
         {
@@ -281,10 +214,6 @@ impl Emitter<'_> {
         self.store_ty_slot(elem, almide_layout::OPTION_FIELD);
     }
 
-    /// `list.pop(h.f)` on a record var's field (#2908): the field is read
-    /// borrowed, and the shrunken copy is written back through the record's
-    /// copy-on-write rebind (`field_assign_with`), so an alias of the record
-    /// keeps its list.
     fn lower_field_list_pop(
         &mut self,
         xs: &IrExpr,
@@ -307,21 +236,17 @@ impl Emitter<'_> {
         self.emit_pop_last_into_option(hb, hlen, hres, elem);
         {
             let mut i = self.f.instructions();
-            // shrunken copy, write-back
             i.local_get(hlen).i32_const(stride).i32_sub().call(F_ALLOC).local_set(hnew);
             i.local_get(hnew).i32_const(almide_layout::PAYLOAD as i32).i32_add();
             i.local_get(hb).i32_const(almide_layout::PAYLOAD as i32).i32_add();
             i.local_get(hlen).i32_const(stride).i32_sub();
             i.memory_copy(0, 0);
             if let Some(inc) = inc_elems {
-                // The popped element moves out with one credit of
-                // its own; the shrunken copy takes the rest.
                 i.local_get(hnew).call(inc);
                 i.local_get(hres).i32_load(slot_memarg(almide_layout::OPTION_FIELD)).call(F_INC);
             }
         }
         if inc_elems.is_some() {
-            // #4278 B1: the popped element's own credit stays in the Option.
             self.arm_share_stored();
         }
         self.field_assign_with(&id, path, false, |s, _| {
@@ -348,7 +273,6 @@ impl Emitter<'_> {
         let _ = &ret_hint;
         match (func, args) {
             ("pop", [xs]) => self.lower_list_pop(xs),
-            // mut form (native xs.clear()): rebind to the empty list.
             ("clear", [xs]) => {
                 if self.lower_field_clear(xs)? {
                     return Ok(Some(None));
@@ -366,26 +290,10 @@ impl Emitter<'_> {
                 self.emit_rebind_mut_var_fresh(*id, var_idx, var_ty, vglob)?;
                 Ok(None)
             }
-            // `list.push` MUTATES through its `mut` param on the oracle
-            // (the growth fixture pushes as bare statements). Lowered as a
-            // write-back: var = $push(var, v). Requires a plain var arg.
             ("push", [xs, v]) => {
-                // A field the append window admits grows in place.
                 if self.routine(|r: &bool| *r, |em| em.try_field_push_list(xs, v))? {
                     return Ok(Some(None));
                 }
-                // `list.push(h.f, v)` on a record var's FIELD — at any
-                // depth (#2933): the builder idiom (`mut h: Holder`
-                // accumulating into `h.kids` in a loop, #2316's shape) had
-                // no wasm route at all (#2411). It takes the copy-on-write
-                // rebind a field write takes — `h.f = h.f + [v]` — through
-                // `field_assign_with` (copy the records, release the
-                // replaced slot, rebind). The grown list is built here, not
-                // as a synthesized `h.f + [v]` expression: the one-element
-                // list is a temporary no arg-temp hoist ever saw, and it
-                // leaked one block per push (#2944). The concat copies the
-                // element with its own credit, so the temporary is released
-                // right after.
                 if let Some((id, path)) = record_field_receiver(xs) {
                     self.field_assign_with(&id, &path, false, |s, fty| {
                         let SliceTy::List(h) = fty else {
@@ -408,8 +316,6 @@ impl Emitter<'_> {
                         s.release_i32();
                         Ok(())
                     })?;
-                    // Handled, no value: an early return bypasses the
-                    // `.map(Some)` on the match below, so say so here.
                     return Ok(Some(None));
                 }
                 let IrExprKind::Var { id } = &xs.kind else {
@@ -422,13 +328,8 @@ impl Emitter<'_> {
                     return unsup(&format!("list-push-of:{var_ty:?}"));
                 };
                 let elem = self.types.el(h);
-                // The judge made the receiver unique (a param too, #3342),
-                // so the helper frees the block it outgrows.
                 self.emit_read_mut_var_cow(id, var_idx, var_ty, vglob)?;
                 self.lower_arg(v, Some(elem), ArgMode::Retain)?;
-                // The 8-byte helper's value param is i64; an f64 element
-                // crosses the call boundary as its BIT PATTERN (memory is
-                // bytes — the consumer reloads the slot as f64).
                 if elem.val_type() == wasm_encoder::ValType::F64 {
                     self.f.instructions().i64_reinterpret_f64();
                 }
@@ -441,20 +342,9 @@ impl Emitter<'_> {
                 self.witness_mut_rebind(*id, vglob);
                 Ok(None)
             }
-            // ONE allocation, zero copies: the linked self-host impl binds
-            // its buffer, and the bind deep-copy doubles the footprint —
-            // the C-169 boundary (2^28 slots = 2^31 bytes) then needs 4 GiB
-            // and traps where the contract requires success. Semantics
-            // verbatim from stdlib/list_make.almd list_repeat: over-ceiling
-            // dies in the T6 form, a negative count clamps to empty (C-054),
-            // and a block-typed element repeats as the SHARED word (vec![x; n]
-            // clones the handle; no-in-place-mutation makes it unobservable).
             ("repeat", [x, n]) => {
                 let elem = self.infer(x)?;
                 let stride = elem.slot_size();
-                // Borrowed, not retained: every slot of the result takes its
-                // own credit below (a Retain shared the ONE handle once and
-                // the typed drop released it n times — fuzz 20260908/611).
                 self.lower_arg(x, Some(elem), ArgMode::Borrow)?;
                 enum Hx {
                     I64(u32),
@@ -544,13 +434,8 @@ impl Emitter<'_> {
                     Hx::F64(_) => self.release_f64(),
                     Hx::I32(_) => self.release_i32(),
                 }
-                // The list is this arm's allocation: OWNED (declared as a
-                // view, the bind took +1 and the block never went — 64 B
-                // per call, the list.repeat row of #2005).
                 Ok(Some(Lowered::owned(SliceTy::List(self.types.intern(elem)))))
             }
-            // Capacity is a HINT (native clamps it and the backing
-            // buffer is unobservable) — the value is the empty list.
             ("with_capacity", [n]) => {
                 let Some(SliceTy::List(h)) = ret_hint else {
                     return unsup("list-with-capacity-no-hint");

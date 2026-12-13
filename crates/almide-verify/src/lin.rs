@@ -1,21 +1,3 @@
-//! The linear-facts procedure checker — the Rust mirror of `proofs/RoutineLin.v`'s
-//! `lcheck` / `procs_ok` through `proofs/RoutineLinCert.v`'s byte format
-//! (#4005 A4).
-//!
-//! A stretch of the program's `bounds` witness that begins with `Q` is one
-//! procedure: `Q<id>{ pre | post | result-slot | body }` (bounds.rs hands it
-//! here; the grammar is RoutineLinCert.v's header). The witness's `Q`
-//! procedures form one table keyed by id, accepted when no id repeats and
-//! every body is accepted under its precondition.
-//!
-//! Facts are linear forms `Σ a·v + c` (meaning `<= 0`) kept EXACTLY as Coq
-//! builds them — the same terms in the same order — because a certificate's
-//! proofs name facts by their index in the list and joins compare facts
-//! syntactically. Integers are unbounded (zint.rs), slot ids normalized
-//! decimals (`Nat`), so no overflow can make the two verdicts disagree. Coq's
-//! program is a continuation chain; here it is the flat item list walked
-//! with a loop, nesting only into arms and loop bodies.
-
 use crate::nat::Nat;
 use crate::zint::Z;
 
@@ -33,7 +15,6 @@ pub(crate) struct Lin {
 }
 
 type Pf = (Vec<(Nat, Z)>, Z);
-/// A call argument: parameter, value, no-wrap proofs when a contract names it.
 type Arg = (Nat, Lin, Option<(Pf, Pf)>);
 type Facts = Vec<Lin>;
 type St = Option<Facts>;
@@ -67,8 +48,6 @@ pub(crate) struct Proc {
     rslot: Nat,
     body: Vec<Item>,
 }
-
-// ── The byte format (RoutineLinCert.v) ─────────────────────────────────
 
 fn sk(s: &[u8], mut i: usize) -> usize {
     while s.get(i).is_some_and(|&b| matches!(b, b' ' | b'\n' | b'\r' | b'\t' | b',')) {
@@ -194,8 +173,6 @@ fn pf3(s: &[u8], i: usize) -> Option<([Pf; 3], usize)> {
     Some(([a, b, c], i))
 }
 
-/// `lprog_at`: the items from `i` to the first stop (not consumed past the
-/// skipped separators); a terminal item must end its sequence.
 fn lprog_at(s: &[u8], mut i: usize) -> Option<(Vec<Item>, usize)> {
     let mut items = Vec::new();
     loop {
@@ -330,8 +307,6 @@ fn lprog_at(s: &[u8], mut i: usize) -> Option<(Vec<Item>, usize)> {
     }
 }
 
-/// One procedure after `Q`: its id and its table entry; the index after the
-/// closing `}` and any separators.
 pub(crate) fn parse_lproc(s: &[u8], i: usize) -> Option<((Nat, Proc), usize)> {
     let (fid, i) = nat_at(s, i)?;
     let i = tok(s, i, b'{')?;
@@ -346,13 +321,9 @@ pub(crate) fn parse_lproc(s: &[u8], i: usize) -> Option<((Nat, Proc), usize)> {
     Some(((fid, Proc { pre, post, rslot, body }), sk(s, i)))
 }
 
-/// Where a stretch starts, for the `Q` test (RoutineLinCert.v's
-/// `lstretch_at` skips spaces and commas before it).
 pub(crate) fn stretch_start(s: &[u8], i: usize) -> usize {
     sk(s, i)
 }
-
-// ── Term algebra, exactly as RoutineLin.v builds it ─────────────────────
 
 fn one() -> Z {
     Z::from_i64(1)
@@ -409,7 +380,6 @@ fn eqs(v: &Var, l: &Lin) -> Facts {
 }
 
 fn comb(f: &[Lin], ps: &[(Nat, Z)]) -> Option<(Vec<(Var, Z)>, Z)> {
-    // Right fold: the first pair's terms come first.
     let mut ts: Vec<(Var, Z)> = Vec::new();
     let mut c = Z::zero();
     for (j, k) in ps.iter().rev() {
@@ -506,15 +476,11 @@ fn asn_facts(f: &[Lin], x: &Nat, l: &Lin, lo: &Pf, hi: &Pf) -> Facts {
     }
 }
 
-// ── Calls ──────────────────────────────────────────────────────────────
-
 fn assoc<'a, T>(k: &Nat, l: &'a [(Nat, T)]) -> Option<&'a T> {
     l.iter().find(|(k2, _)| k2 == k).map(|(_, a)| a)
 }
 
 fn tr_lin(tr: &dyn Fn(&Var) -> Option<Lin>, l: &Lin) -> Option<Lin> {
-    // tr_terms is a right fold: Some (kz 0) at the end, each term
-    // `ladd (lmul a d) rest`.
     let mut ds = Vec::with_capacity(l.terms.len());
     for (v, a) in &l.terms {
         ds.push((a.clone(), tr(v)?));
@@ -563,7 +529,6 @@ fn plook<'a>(p: &'a Table, f: &Nat) -> Option<&'a Proc> {
     p.iter().find(|(id, _)| id == f).map(|(_, d)| d)
 }
 
-/// The facts after a call, or `None` when the call is refused.
 fn call_facts(p: &Table, f: &[Lin], it: &Item) -> Option<Facts> {
     let Item::Call { f: g, args, reps, outs, res, pfs } = it else { return None };
     let d = plook(p, g)?;
@@ -628,15 +593,9 @@ fn call_facts(p: &Table, f: &[Lin], it: &Item) -> Option<Facts> {
     Some(out)
 }
 
-// ── The checker ────────────────────────────────────────────────────────
-
-/// (loop invariant inside a loop, postcondition)
 type Ctx<'a> = (Option<&'a Facts>, &'a Facts);
 
-/// `lcheck`: (fall-through state, break state), or `None` when refused.
 fn lcheck(p: &Table, c: Ctx, mut f: Facts, items: &[Item]) -> Option<(St, St)> {
-    // The breaks of the arms already passed, outermost first: the result's
-    // break state is `fjoin j1 (fjoin j2 (... b))`, as Coq's chain nests it.
     let mut joins: Vec<St> = Vec::new();
     let finish = |joins: Vec<St>, s: St, b: St| -> Option<(St, St)> {
         Some((s, joins.iter().rev().fold(b, |acc, j| fjoin(j, &acc))))
@@ -750,8 +709,6 @@ fn lcheck(p: &Table, c: Ctx, mut f: Facts, items: &[Item]) -> Option<(St, St)> {
     finish(joins, Some(f), None)
 }
 
-/// `lnodup_ids && procs_ok`: no id twice; every body accepted under its
-/// precondition, ending every path in a return or a trap.
 pub(crate) fn procs_ok(p: &Table) -> bool {
     let nodup = p.iter().enumerate().all(|(i, (id, _))| !p[i + 1..].iter().any(|(j, _)| j == id));
     nodup

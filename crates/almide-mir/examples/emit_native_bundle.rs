@@ -1,23 +1,3 @@
-//! Print the NATIVE leg's certificate bundle for one program (#4006): the
-//! ownership witness of every function the verified native renderer
-//! (`almide_mir::pipeline::try_render_rust_source_certified`) rendered,
-//! taken from the exact MIR it rendered, in the format `almide-verify
-//! bundle` reads, plus the program's `native-calls` witness (#4006 class P):
-//! every call site's parameter modes and the move each moved argument is.
-//!
-//! Usage: emit_native_bundle <program.almd> <out.rs>
-//!
-//! The rendered Rust source is written to `<out.rs>`, and the bundle (version
-//! 5) pins its SHA-256: almide-verify recomputes the digest from the file and
-//! rejects a mismatch, so the verdict is about THAT source. Exit 2 when the
-//! program walls (the native build falls back to the standard codegen, which
-//! carries no certificate) or a file cannot be written.
-//!
-//! What this certifies is the MIR the source was rendered from: RC balance
-//! over its Inc/Dec events. That rustc compiles the rendered source into a
-//! binary that keeps the balance — `Dup` as `.clone()`, `Drop` erased to
-//! Rust's scope-end drop — is trusted.
-
 use std::io::Write;
 
 fn fail(msg: &str) -> ! {

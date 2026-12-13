@@ -1,7 +1,3 @@
-//! The host face of a module fn copies a `mut` parameter in and writes it back
-//! after the call, beside the call's result `__almide_r`. The copy was named
-//! `__almide_<param>`, so a parameter named `r` read the result back instead
-//! of the buffer and the standard codegen's Rust did not compile (#5257).
 use std::process::Command;
 
 #[test]
@@ -19,7 +15,6 @@ fn a_mut_param_of_any_name_is_written_back() {
             "src/main.almd",
             "import self.buf\n\nfn main() -> Unit = {\n  var b = bytes.zeros(4)\n  buf.poke(b, 1)\n  println(\"${bytes.get_u8(b, 1) ?? 0}\")\n}\n".into(),
         );
-        // The standard codegen: the verified render never writes this face here.
         let out = Command::new(env!("CARGO_BIN_EXE_almide"))
             .args(["run", "--no-verified", "src/main.almd"])
             .env("ALMIDE_NO_VERIFIED_OK", "1")

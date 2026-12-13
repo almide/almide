@@ -1,32 +1,3 @@
-//! The ops whose native runtime takes its source either way (#3398): the
-//! list range ops and the whole-map reads.
-//!
-//! `list.take(xs, n)` and its family only READ their source, so they borrow it
-//! (`&[T]`, #3397): a source read again afterwards is never cloned whole. Where
-//! the source is NOT read again, the borrow costs a clone of every element the
-//! op keeps — 2× on a `list.drop(xs, 1)` tail recursion over strings. Each op
-//! declared `@reuse(xs)` in the stdlib has an `_owned` twin in
-//! `runtime/rs/src/list.rs` (`map.rs` for the map reads) that takes the
-//! source by value and moves the kept elements out; the build refuses a
-//! declaration without one (crates/almide-types/buildscript/reuse.rs).
-//!
-//! Who decides which entry a call site gets:
-//! - CloneInsertion (and TailCallOpt, for the loop params whose moves it owns)
-//!   leave the source a bare `Var` where their last-use analysis says a move
-//!   is legal, and a `Borrow` everywhere else.
-//! - BorrowLowering spells the result: a source that is an owned value (that
-//!   bare `Var`, or a temporary) calls the `_owned` twin by value; one that is a
-//!   reference in Rust (a by-reference param or binder, a global, a shared
-//!   cell) stays borrowed.
-//!
-//! A later argument that reads the source again (`list.slice(xs, 1,
-//! list.len(xs))`) would make every source a non-last use. Where those reads
-//! are only scalar borrows ([`SCALAR_SOURCE_READS`]), OwnedSourceHoist binds
-//! the later arguments first (`pass_owned_source_hoist.rs`, #3519), so the
-//! source is the call's last read and the two deciders above may move it.
-//!
-//! Gated by `tests/list_read_only_source_borrow_test.rs`.
-
 use almide_ir::{IrExpr, IrExprKind, IrStmtKind, VarId};
 use almide_lang::types::Ty;
 

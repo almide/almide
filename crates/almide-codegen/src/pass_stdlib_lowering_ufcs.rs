@@ -1,5 +1,3 @@
-/// Resolve a stdlib module from the receiver/arg type and method name.
-/// Only resolves when the type is known (not Unknown).
 fn resolve_module_from_ty(ty: &Ty, method: &str) -> Option<&'static str> {
     let candidates = almide_lang::stdlib_info::resolve_ufcs_candidates(method);
     if candidates.is_empty() {
@@ -9,17 +7,11 @@ fn resolve_module_from_ty(ty: &Ty, method: &str) -> Option<&'static str> {
     candidates.contains(&module).then_some(module)
 }
 
-/// Resolve bare UFCS calls in module function bodies where the checker
-/// couldn't fully resolve types. Only converts Named/Method calls that
-/// match known stdlib functions and DON'T match sibling module functions.
 fn resolve_unresolved_ufcs(expr: IrExpr, siblings: &[String]) -> IrExpr {
     let ty = expr.ty.clone();
     let span = expr.span;
 
-    // Special cases: Named calls and Method calls that resolve to stdlib
     match &expr.kind {
-        // Named call: sort(xs) → list.sort(xs) when "sort" is a stdlib function
-        // and NOT a sibling module function
         IrExprKind::Call { target: CallTarget::Named { name }, args, .. }
             if !args.is_empty()
             && !siblings.iter().any(|s| s == &**name)
@@ -43,7 +35,6 @@ fn resolve_unresolved_ufcs(expr: IrExpr, siblings: &[String]) -> IrExpr {
                 ty, span, def_id: None,
             };
         }
-        // Method call: xs.map(fn) → list.map(xs, fn) when type is known
         IrExprKind::Call { target: CallTarget::Method { method, .. }, .. }
             if !method.contains('.')
             && !almide_lang::stdlib_info::resolve_ufcs_candidates(method).is_empty() =>
@@ -71,22 +62,9 @@ fn resolve_unresolved_ufcs(expr: IrExpr, siblings: &[String]) -> IrExpr {
         }
         _ => {}
     }
-    // Default: recurse into all children
     expr.map_children(&mut |e| resolve_unresolved_ufcs(e, siblings))
 }
 
-
-// ── Iterator chain lowering ────────────────────────────────────────
-
-/// Inline math/float/int intrinsics as native Rust expressions.
-/// Eliminates runtime function call overhead for hot-path numeric operations.
-// NOTE: `float` entries that used to live here (sqrt/abs/floor/
-// ceil/round/is_nan/is_infinite) have been deleted. The bundled
-// `stdlib/float.almd` now owns those dispatches via `@inline_rust`
-// templates that emit the same Method-call form — the intercept
-// fires earlier in `rewrite_expr`, so this code would be dead even
-// if left in place. Kept `math.*` entries because the `math`
-// module has not been migrated to bundled yet.
 fn try_inline_intrinsic(module: &str, func: &str, args: &[IrExpr], ty: &Ty, span: Option<almide_base::Span>) -> Option<IrExpr> {
     try_inline_intrinsic_rounding(module, func, args, ty, span)
         .or_else(|| try_inline_intrinsic_trig(module, func, args, ty, span))
@@ -94,10 +72,6 @@ fn try_inline_intrinsic(module: &str, func: &str, args: &[IrExpr], ty: &Ty, span
         .or_else(|| try_inline_intrinsic_exp_log(module, func, args, ty, span))
 }
 
-/// `math.sqrt`/`floor`/`ceil`/`round` group of `try_inline_intrinsic`,
-/// extracted (cog>30 decomposition, pattern 1 — independent `(module,
-/// func)` name-router arms, mirrors the `list_call_name` recipe). These
-/// are the highest-impact — called in tight loops (nbody, spectralnorm).
 fn try_inline_intrinsic_rounding(module: &str, func: &str, args: &[IrExpr], ty: &Ty, span: Option<almide_base::Span>) -> Option<IrExpr> {
     let mk = |kind: IrExprKind| IrExpr { kind, ty: ty.clone(), span, def_id: None };
     match (module, func) {
@@ -145,8 +119,6 @@ fn try_inline_intrinsic_rounding(module: &str, func: &str, args: &[IrExpr], ty: 
     }
 }
 
-/// `math.sin`/`cos`/`tan`/`asin`/`acos` group of `try_inline_intrinsic`,
-/// extracted (cog>30 decomposition).
 fn try_inline_intrinsic_trig(module: &str, func: &str, args: &[IrExpr], ty: &Ty, span: Option<almide_base::Span>) -> Option<IrExpr> {
     let mk = |kind: IrExprKind| IrExpr { kind, ty: ty.clone(), span, def_id: None };
     match (module, func) {
@@ -174,8 +146,6 @@ fn try_inline_intrinsic_trig(module: &str, func: &str, args: &[IrExpr], ty: &Ty,
     }
 }
 
-/// `math.atan`/`atan2` group of `try_inline_intrinsic`, extracted (cog>30
-/// decomposition).
 fn try_inline_intrinsic_inverse_trig(module: &str, func: &str, args: &[IrExpr], ty: &Ty, span: Option<almide_base::Span>) -> Option<IrExpr> {
     let mk = |kind: IrExprKind| IrExpr { kind, ty: ty.clone(), span, def_id: None };
     match (module, func) {
@@ -191,8 +161,6 @@ fn try_inline_intrinsic_inverse_trig(module: &str, func: &str, args: &[IrExpr], 
     }
 }
 
-/// `math.exp`/`log`/`log2`/`log10`/`fpow` and constants group of
-/// `try_inline_intrinsic`, extracted (cog>30 decomposition).
 fn try_inline_intrinsic_exp_log(module: &str, func: &str, args: &[IrExpr], ty: &Ty, span: Option<almide_base::Span>) -> Option<IrExpr> {
     let mk = |kind: IrExprKind| IrExpr { kind, ty: ty.clone(), span, def_id: None };
     match (module, func) {
@@ -212,19 +180,13 @@ fn try_inline_intrinsic_exp_log(module: &str, func: &str, args: &[IrExpr], ty: &
             target: CallTarget::Method { object: Box::new(args[0].clone()), method: almide_base::intern::sym("log10") },
             args: vec![], type_args: vec![],
         })),
-        // float.__from_int / int.__raw_to_float / float.__to_int: walker handles inline cast
-        // math.__pow: Int exponentiation — keep as runtime call (i64.pow needs u32 cast)
-        // ── math.__fpow(base, exp) → base.powf(exp) ──
         ("math", "__fpow") if args.len() >= 2 => Some(mk(IrExprKind::Call {
             target: CallTarget::Method { object: Box::new(args[0].clone()), method: almide_base::intern::sym("powf") },
             args: vec![args[1].clone()], type_args: vec![],
         })),
-        // ── Constants ──
         ("math", "pi") => Some(mk(IrExprKind::LitFloat { value: std::f64::consts::PI })),
         ("math", "e") => Some(mk(IrExprKind::LitFloat { value: std::f64::consts::E })),
         ("math", "inf") => Some(mk(IrExprKind::LitFloat { value: f64::INFINITY })),
-        // `float.is_nan` / `float.is_infinite` deleted — owned by
-        // `stdlib/float.almd` via `@inline_rust`.
         ("math", "is_nan") if args.len() >= 1 => Some(mk(IrExprKind::Call {
             target: CallTarget::Method { object: Box::new(args[0].clone()), method: almide_base::intern::sym("is_nan") },
             args: vec![], type_args: vec![],
@@ -233,9 +195,6 @@ fn try_inline_intrinsic_exp_log(module: &str, func: &str, args: &[IrExpr], ty: &
     }
 }
 
-/// Prepare a lambda for consuming iterator ops (map, fold, flat_map, filter_map).
-/// Callback gets `T` (owned) — apply LambdaClone with smart single-use skip.
-/// Shared with `StreamFusionPass`, which builds the `IterChain` nodes.
 pub(crate) fn prepare_lambda(arg: IrExpr) -> IrExpr {
     let ty = arg.ty.clone();
     let span = arg.span;
@@ -261,21 +220,15 @@ pub(crate) fn prepare_lambda(arg: IrExpr) -> IrExpr {
     }
 }
 
-/// Prepare a lambda for the iterator ops whose Rust adapter hands the
-/// callback `&T` (`filter`, `find`, the `count` filter) — deref/clone
-/// bindings convert it to the owned `T` the body was typed against.
-/// Shared with `StreamFusionPass`.
 pub(crate) fn prepare_lambda_borrowed(arg: IrExpr) -> IrExpr {
     let ty = arg.ty.clone();
     let span = arg.span;
     match arg.kind {
         IrExprKind::Lambda { params, body, lambda_id } => {
-            // For &T params, always add binding: Copy types get `let x = *x;`, heap types get `let x = x.clone();`
             let deref_stmts: Vec<IrStmt> = params.iter()
                 .map(|(id, param_ty)| {
                     let is_copy = matches!(param_ty, Ty::Int | Ty::Float | Ty::Bool | Ty::Unit);
                     let value = if is_copy {
-                        // *x (deref the reference)
                         IrExpr {
                             kind: IrExprKind::Deref {
                                 expr: Box::new(IrExpr { kind: IrExprKind::Var { id: *id }, ty: param_ty.clone(), span: None, def_id: None }),
@@ -283,7 +236,6 @@ pub(crate) fn prepare_lambda_borrowed(arg: IrExpr) -> IrExpr {
                             ty: param_ty.clone(), span: None, def_id: None,
                         }
                     } else {
-                        // x.clone() (clone from reference)
                         IrExpr {
                             kind: IrExprKind::Clone {
                                 expr: Box::new(IrExpr { kind: IrExprKind::Var { id: *id }, ty: param_ty.clone(), span: None, def_id: None }),
@@ -316,12 +268,7 @@ pub(crate) fn prepare_lambda_borrowed(arg: IrExpr) -> IrExpr {
     }
 }
 
-/// Rewrite intra-module `CallTarget::Named` calls that match a sibling function
-/// to use the `almide_rt_{module}_{func}` prefix (matching the walker's definition rename).
-/// Each minted name is recorded in `minted` against (`module`, the sibling
-/// fn) — `CodegenAnnotations::minted_call_symbols`.
 fn prefix_intra_module_calls(expr: IrExpr, mod_name: &str, siblings: &[String], module: almide_base::intern::Sym, minted: &mut Vec<(almide_base::intern::Sym, (almide_base::intern::Sym, almide_base::intern::Sym))>) -> IrExpr {
-    // Special cases: Named calls and FnRef to sibling functions get prefixed
     match &expr.kind {
         IrExprKind::Call { target: CallTarget::Named { name }, .. }
             if siblings.iter().any(|s| s == &**name) =>
@@ -331,13 +278,6 @@ fn prefix_intra_module_calls(expr: IrExpr, mod_name: &str, siblings: &[String], 
             let mod_ident = almide_base::names::module_ident(mod_name);
             let stripped = if dotted { almide_base::names::strip_module_path(name.as_str(), &mod_ident).unwrap_or(name.as_str()) } else { name.as_str() };
             let sanitized = stripped.replace([' ', '-', '.'], "_");
-            // A QUALIFIED-method sibling (`varlib.Pigment.encode` called from inside
-            // module `varlib`) already carries the module in its name — strip it before
-            // prefixing, MIRRORING the walker's definition rename (#433 × #411-B), or
-            // def (`almide_rt_varlib_Pigment_encode`) and call
-            // (`almide_rt_varlib_varlib_Pigment_encode`) disagree → E0425. Gated on a
-            // dotted IR name exactly like the definition side, so a plain module fn
-            // that merely STARTS with the module ident is unaffected.
             let prefixed = format!("almide_rt_{}_{}", mod_ident, sanitized);
             minted.push((almide_base::intern::sym(&prefixed), (module, name)));
             let args = args.into_iter().map(|a| prefix_intra_module_calls(a, mod_name, siblings, module, minted)).collect();
@@ -349,7 +289,6 @@ fn prefix_intra_module_calls(expr: IrExpr, mod_name: &str, siblings: &[String], 
         IrExprKind::FnRef { name } if siblings.iter().any(|s| s == &**name) => {
             let dotted = name.contains('.');
             let mod_ident = almide_base::names::module_ident(mod_name);
-            // Same qualified-sibling strip as the Named-call arm above.
             let stripped = if dotted { almide_base::names::strip_module_path(name.as_str(), &mod_ident).unwrap_or(name.as_str()) } else { name.as_str() };
             let base = stripped.replace([' ', '-', '.'], "_");
             let minted_name = almide_base::intern::sym(&format!("almide_rt_{}_{}", mod_ident, base));
@@ -361,15 +300,11 @@ fn prefix_intra_module_calls(expr: IrExpr, mod_name: &str, siblings: &[String], 
         }
         _ => {}
     }
-    // Default: recurse into all children
     expr.map_children(&mut |e| prefix_intra_module_calls(e, mod_name, siblings, module, minted))
 }
 
-/// Rewrite CallTarget::Module names using versioned name mapping.
-/// e.g., CallTarget::Module { module: "json" } → CallTarget::Module { module: "json_v2" }
 fn rewrite_module_names(expr: IrExpr, map: &std::collections::HashMap<String, String>) -> IrExpr {
     use almide_base::intern::sym;
-    // Only CallTarget::Module needs special handling; everything else just recurses.
     if let IrExprKind::Call { target: CallTarget::Module { module, .. }, .. } = &expr.kind {
         if map.contains_key(&**module) {
             let IrExprKind::Call { target: CallTarget::Module { module, func, .. }, args, type_args } = expr.kind else { unreachable!() };
@@ -384,15 +319,11 @@ fn rewrite_module_names(expr: IrExpr, map: &std::collections::HashMap<String, St
     expr.map_children(&mut |e| rewrite_module_names(e, map))
 }
 
-// ── Lambda clone optimization: only clone multi-use params ─────────
-
-/// Types that need explicit annotation in lambda rebinding to help Rust type inference.
 fn needs_type_annotation(ty: &Ty) -> bool {
     matches!(ty, Ty::Applied(_, _) | Ty::Named(_, _) | Ty::Record { .. } | Ty::OpenRecord { .. }
         | Ty::Variant { .. } | Ty::TypeVar(_))
 }
 
-/// Build clone stmts for lambda params, skipping single-use params (they can move).
 fn build_clone_stmts_for_lambda(params: &[(VarId, Ty)], body: &IrExpr) -> Vec<IrStmt> {
     let non_copy: HashSet<VarId> = params.iter()
         .filter(|(_, t)| !matches!(t, Ty::Int | Ty::Float | Ty::Bool | Ty::Unit))
@@ -407,7 +338,6 @@ fn build_clone_stmts_for_lambda(params: &[(VarId, Ty)], body: &IrExpr) -> Vec<Ir
         .filter_map(|(id, param_ty)| {
             let count = uses.get(id).copied().unwrap_or(0);
             if count > 1 {
-                // Multi-use: clone binding (let x: T = x.clone())
                 Some(IrStmt {
                     kind: IrStmtKind::Bind {
                         var: *id,
@@ -428,7 +358,6 @@ fn build_clone_stmts_for_lambda(params: &[(VarId, Ty)], body: &IrExpr) -> Vec<Ir
                     span: None,
                 })
             } else if count == 1 && needs_type_annotation(param_ty) {
-                // Single-use but complex type: rebind for type annotation (let x: T = x)
                 Some(IrStmt {
                     kind: IrStmtKind::Bind {
                         var: *id,
@@ -448,8 +377,6 @@ fn build_clone_stmts_for_lambda(params: &[(VarId, Ty)], body: &IrExpr) -> Vec<Ir
         }).collect()
 }
 
-/// Count uses of target VarIds within a lambda body.
-/// Uses inside loops or nested lambdas are counted as 2 (conservative: forces clone).
 fn count_lambda_body_uses(expr: &IrExpr, targets: &HashSet<VarId>) -> HashMap<VarId, u32> {
     let mut counts = HashMap::new();
     count_lbu_expr(expr, targets, &mut counts, false);
@@ -460,10 +387,6 @@ fn count_lbu_expr(expr: &IrExpr, targets: &HashSet<VarId>, counts: &mut HashMap<
     LbuCounter { targets, counts, in_multi }.visit_expr(expr);
 }
 
-/// Counts target-var uses by riding the exhaustive `IrVisitor` walk, so no node
-/// kind (incl. IterChain/RcWrap/TailCall) drops a subtree and under-counts — which
-/// would let a captured var move when it must clone. A use inside a loop or nested
-/// lambda counts double (conservative: forces a clone).
 struct LbuCounter<'a> {
     targets: &'a HashSet<VarId>,
     counts: &'a mut HashMap<VarId, u32>,
@@ -476,8 +399,6 @@ impl IrVisitor for LbuCounter<'_> {
             IrExprKind::Var { id } if self.targets.contains(id) => {
                 *self.counts.entry(*id).or_insert(0) += if self.in_multi { 2 } else { 1 };
             }
-            // Multi-execution contexts: their bodies run per-iteration/per-call,
-            // so a use inside counts double.
             IrExprKind::ForIn { iterable, body, .. } => {
                 self.visit_expr(iterable);
                 let saved = std::mem::replace(&mut self.in_multi, true);
@@ -495,7 +416,7 @@ impl IrVisitor for LbuCounter<'_> {
                 self.visit_expr(body);
                 self.in_multi = saved;
             }
-            _ => walk_expr(self, expr), // default: recurse all children at current in_multi
+            _ => walk_expr(self, expr),
         }
     }
 }

@@ -1,5 +1,3 @@
-//! These whole programs regressed when product-path preparation was added to
-//! the native proof pipeline. A v0 fallback cannot satisfy this check.
 mod common;
 
 fn certifies(source: &'static str) -> String {

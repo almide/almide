@@ -1,12 +1,3 @@
-//! #5013 — the FRAME pre-judge (src/cow_hoist.rs): a fn that writes its
-//! `mut` parameter in a straight line judges copy-on-write once at entry,
-//! not at every store.
-//!
-//! Each case is a way one judge for the whole frame could let a store land
-//! in a block someone else holds. All run on the wasm leg and on the
-//! interpreter and pin the text; the sites here are outside any loop, so the
-//! fn keeps its call and its frame. The last test is the claim as a count.
-
 mod harness;
 use harness::run_wasm;
 
@@ -24,9 +15,6 @@ fn check(name: &str, src: &str, expected: &str) {
     assert_eq!(run.stdout, expected, "{name}: both legs agree on the wrong text");
 }
 
-/// The caller shared the buffer before the call: the alias keeps the old
-/// bytes, and every store of the frame — a typed writer, a wide one, an
-/// index store, the window stores — lands in the caller's own copy.
 #[test]
 fn an_alias_in_the_caller_keeps_its_bytes() {
     check(
@@ -58,9 +46,6 @@ fn main() -> Unit = {
     );
 }
 
-/// The frame itself shares the buffer between two stores — a `let`, and a
-/// tuple half evaluated before a later half that stores. The scan must
-/// refuse the parameter, so the store after the share judges and copies.
 #[test]
 fn a_share_inside_the_frame_is_not_written_through() {
     check(
@@ -92,8 +77,6 @@ fn main() -> Unit = {
     );
 }
 
-/// The buffer is the fn's own result: the caller holds it twice afterwards,
-/// and the caller's next store must not show through the result.
 #[test]
 fn a_frame_that_answers_its_own_buffer() {
     check(
@@ -223,7 +206,6 @@ fn main() -> Unit = {{
     check("frame_judge_loop_count", &writer(3, ""), "3 [5, 0, 3, 4, 5, 0, 4, 0]\n");
 }
 
-/// The `call` instructions of a whole module.
 fn calls(bytes: &[u8]) -> usize {
     let mut n = 0;
     for part in wasmparser::Parser::new(0).parse_all(bytes) {
@@ -237,11 +219,6 @@ fn calls(bytes: &[u8]) -> usize {
     n
 }
 
-/// The claim, as a COUNT: one more store in a straight-line writer adds no
-/// judge. A writer of `stores` index stores, with or without a share of the
-/// buffer taken first (which turns the pre-judge off); the calls one more
-/// store adds are counted in each. Straight-line, the store adds fewer
-/// calls than it does behind the share — there it brings its own judge.
 #[test]
 fn one_more_store_adds_no_judge() {
     let writer = |stores: usize, share: &str| {

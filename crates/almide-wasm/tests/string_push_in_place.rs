@@ -1,30 +1,6 @@
-//! `string.push` appends in place on a unique receiver (#3639). The wasm leg
-//! lowered every push as `$concat` plus a fresh rebind: a new block of the
-//! whole string and a full copy per push, so a builder loop moved O(len)
-//! bytes per push and was quadratic. `s = s + x` on the same var already took
-//! the `$str_append` window (in place under rc == 1 with capacity slack); a
-//! push is that append.
-//!
-//! The pin: each shape runs `n` and `2n` pushes onto a 4096-byte string, and
-//! the bytes the LAST half requested, per push, must stay under a small
-//! constant — independent of the string's length. Before the fix every push
-//! requested the whole string (>= 4096 bytes). Shapes: a var in a loop, a
-//! fresh pushed operand, a `mut` parameter, a self tail call threading a
-//! `mut` parameter (8 bytes a call for the boxed parameter, not for the
-//! push), and a record field (the `b.text = b.text + x` field window).
-//!
-//! Not pinned: `var a = acc` in a fold callback and `var a = s` before a self
-//! tail call share the block with the dying parameter, so the first push
-//! copies it — the receiver position's cost, which `list.push` pays alike.
-//!
-//! A shared receiver is still copied, so an alias keeps its text; the stdout
-//! below is native's (`almide run`).
-
 mod harness;
 use harness::run_wasm;
 
-/// `(stdout, payload bytes requested)` of the armed run; every block is
-/// released by exit.
 fn counted(src: &str) -> (String, u64) {
     let ir = almide_spine::s5::lower_to_ir("string_push.almd", src).expect("front");
     let bytes = {
@@ -38,7 +14,6 @@ fn counted(src: &str) -> (String, u64) {
     (r.stdout, c.bytes)
 }
 
-/// Each shape pushes `{N}` times onto a 4096-byte start and prints the length.
 const SHAPES: &[(&str, &str)] = &[
     (
         "a var in a loop",

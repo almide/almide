@@ -1,20 +1,4 @@
-//! The WASI acceptance gate (#1588): every non-host-variant manifest
-//! fixture, emitted → `to_wasi` → executed by the STOCK `wasmtime` CLI
-//! (no bespoke host anywhere in the loop), must reproduce the
-//! manifest's normalized stdout hash and exit code.
-//!
-//! This is the burn-up's judgment re-run on a third-party runtime — the
-//! tool-independence witness (aviation O7): the artifact's behavior no
-//! longer depends on our host implementation.
-//!
-//! Subset by PRINCIPLE, not list: fixtures importing fs/env/process use
-//! host ops the WASI build refuses (the defined refusal path), so they
-//! sit outside the gate the same way they sit outside the alloc ledger.
-//!
 //! A fixture that declares a stock-leg residual with `// @xf-allow:` (the
-//! header tests/wasm_runtime_fail_corpus.rs reads for the same leg — C-196's
-//! stock stack-exhaustion trap is the case) may differ in EXIT CODE only: its
-//! stdout must still reproduce the manifest hash, and the allowance is printed.
 
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
@@ -24,9 +8,6 @@ fn workspace_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().expect("test harness invariant")
 }
 
-/// The manifest's normalization, on BYTES (C-399: stdout is compared exactly,
-/// invalid UTF-8 included): drop NUL bytes and trailing newlines the way
-/// gen-run-manifest.sh's `$(...)` capture does, then end in one `\n` unless empty.
 fn normalized_hash(stdout: &[u8]) -> String {
     let no_nul: Vec<u8> = stdout.iter().copied().filter(|b| *b != 0).collect();
     let end = no_nul.iter().rposition(|b| *b != b'\n').map_or(0, |i| i + 1);
@@ -79,9 +60,6 @@ fn corpus_reproduces_on_stock_wasmtime() {
             continue;
         }
         let ir = almide_spine::s5::lower_to_ir(rel, &text).expect("front");
-        // Structurally-refused fixtures (the CLI reroutes them to the
-        // incumbent; the alloc ledger's `!` row asserts the refusal
-        // stays a refusal) have no structural module to reproduce.
         let Ok((bytes, host_ops)) = almide_wasm::emit_program_with_ops(&ir) else {
             skipped += 1;
             continue;
@@ -119,8 +97,6 @@ fn corpus_reproduces_on_stock_wasmtime() {
         failures.len(),
         failures.join("\n")
     );
-    // The 500-run floor is a whole-corpus count: the CI slice runs 1 in k
-    // rows, so it asserts only that the slice ran something.
     let floor = if almide_corpus::full_run() { 500 } else { 1 };
     assert!(
         swept >= floor,

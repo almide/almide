@@ -1,7 +1,3 @@
-// Typed reads from symbolic native slot addresses. Included by render_native_addr_op.rs.
-
-/// `Prim{Load}` at an address: a list's length, an enum's tag or scalar
-/// payload, a record's scalar field, or a scalar list's element.
 fn slot_load(s: AddrSink<'_>, width: &u8, d: &ValueId, args: &[ValueId]) -> Result<bool, LowerError> {
     let AddrSink { st, tys, out, indent } = s;
     macro_rules! line {
@@ -13,10 +9,6 @@ fn slot_load(s: AddrSink<'_>, width: &u8, d: &ValueId, args: &[ValueId]) -> Resu
     let ad = st.addrs[&args[0]];
     let bt = ty(tys, &ad.base);
     if bt == Some(NTy::Opt) && ad.idx.is_none() {
-        // Reads of a scalar Option extracted from a typed container reach
-        // rendering after the earlier Option rewrite. Use the same exact
-        // layout windows and the same native primitives, without rewriting
-        // the MIR ownership events of that borrowed container payload.
         let op = crate::native_option_rewrite::load_window(
             &PrimKind::Load { width: *width }, ad.off, *d, ad.base,
         ).ok_or_else(|| wall("native: an invalid scalar Option slot read"))?;

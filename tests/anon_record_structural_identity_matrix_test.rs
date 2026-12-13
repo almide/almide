@@ -1,23 +1,3 @@
-//! #3189: an anonymous record's structural identity is its field names AND
-//! field types. A structural record (`Ty::Record` — an un-annotated literal,
-//! or one annotated with an anonymous record type) IS a declared record type
-//! exactly when it has that type's names and types, in any order; when
-//! several declared types fit, a concrete one beats a generic one and the
-//! first declared wins. Native and the interp matched on the sorted NAMES
-//! alone, so `let r: { v: Int, n: Int } = { v: x, n: 1 }` beside
-//! `type R = { v: String, n: Int }` was built as `R`'s struct (rustc E0308)
-//! while wasm ran it; wasm in turn matched a GENERIC record only when the
-//! program happened to spell that instance elsewhere.
-//!
-//! The matrix: four shape AXES (same names with other types, the same names
-//! and types in another order, a field subset/superset, a record two declared
-//! types could be) × six POSITIONS (a literal, a destructuring pattern, a fn
-//! parameter/return, a generic instance, nesting inside list/option/record,
-//! across a module boundary). Every cell is a line `axis/position: …` in some
-//! program's expected output; `every_cell_is_written` refuses a missing one,
-//! and the legs must print every program byte-identically: the interp here
-//! (fast, every build), native and wasm in the release-shape job.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -26,14 +6,12 @@ const POSITIONS: &[&str] = &["literal", "pattern", "fn", "generic", "nested", "m
 
 struct Cell {
     name: &'static str,
-    /// `m/mod.almd`, when the program has a module.
     module: Option<&'static str>,
     entry: &'static str,
     expected: &'static str,
 }
 
 const CELLS: &[Cell] = &[
-    // The issue's program: the declared names with other field types.
     Cell {
         name: "types",
         module: None,
@@ -66,8 +44,6 @@ types/generic: { n: 8, v: 7 } 56
 types/nested: [{ n: 2, v: 1 }] some({ n: 4, v: 3 }) { inner: { n: 6, v: 5 }, tag: "t" }
 types/control: R { v: "s", n: 9 }"#,
     },
-    // The declared names AND types in another order IS the declared type;
-    // the same order swap with the types swapped too is not.
     Cell {
         name: "order",
         module: None,
@@ -95,7 +71,6 @@ order/fn: x R { v: "z", n: 0 }
 order/generic: R { v: "y", n: 2 } y
 order/nested: [R { v: "l", n: 3 }] some(R { v: "o", n: 5 }) { inner: R { v: "r", n: 4 }, tag: "t" }"#,
     },
-    // A field subset or superset of a declared record is never that record.
     Cell {
         name: "arity",
         module: None,
@@ -124,10 +99,6 @@ arity/generic: { v: "g" } { k: 2, n: 1, v: "b" }
 arity/nested: [{ v: "l" }] some({ k: 2, n: 1, v: "b" }) { inner: { k: 2, n: 1, v: "i" }, tag: 0 }
 arity/control: R { v: "r", n: 1 }"#,
     },
-    // Two declared types could be the record: the field types pick; an exact
-    // twin (`C` repeats `A`) loses to the first; a concrete type beats the
-    // generic one declared before it, and the generic one takes what no
-    // concrete type fits — when its parameter binds consistently.
     Cell {
         name: "two",
         module: None,
@@ -156,7 +127,6 @@ two/fn: 2 A { x: 7, y: "m" }
 two/generic: A { x: 1, y: "p" } P { x: 5, y: 6 }
 two/nested: [A { x: 1, y: "p" }, A { x: 8, y: "m" }] some(B { x: "q", y: 2 }) { inner: P { x: 3, y: 4 }, tag: 1 }"#,
     },
-    // Every axis across a module boundary: the declared types live in `m`.
     Cell {
         name: "module",
         module: Some(r#"type R = { v: String, n: Int }

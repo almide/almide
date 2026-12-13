@@ -1,14 +1,3 @@
-//! #4614 — the ownership witness's path walk grows linearly with the objects
-//! of one frame.
-//!
-//! A module-level `List` of N records lowers to one initializer frame with
-//! N records (and their strings) in a straight line. The walk rendered each
-//! object's line by walking the whole frame, so the wasm build grew with N²
-//! (1600 rows: 4.4 s, against 0.14 s before the witness). This counts the
-//! walk's work (`witness::path_walk_steps`: one per node a path is stepped
-//! through, one per loop activation queued) — not wall time — at N and 4N:
-//! linear work grows about 4x, the per-object full walk 16x. The bound is 6x.
-
 mod harness;
 use harness::run_wasm;
 
@@ -34,13 +23,11 @@ fn rows(n: usize) -> String {
     o.join("\n")
 }
 
-/// (walk steps, stdout) of one build of the N-row program, the witness armed.
 fn build(n: usize) -> (u64, String) {
     let ir = almide_spine::s5::lower_to_ir("witness_paths_linear.almd", &rows(n)).expect("front");
     almide_wasm::witness::start_collecting();
     let before = almide_wasm::witness::path_walk_steps();
     let bytes = almide_wasm::emit_program(&ir).expect("the structural leg lowers the probe");
-    // The path walk runs when the sink is read (witness.rs `Cert`).
     let certs = almide_wasm::witness::take();
     let steps = almide_wasm::witness::path_walk_steps() - before;
     assert!(!certs.is_empty(), "the armed build recorded no witness");

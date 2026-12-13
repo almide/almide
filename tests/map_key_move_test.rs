@@ -1,29 +1,3 @@
-//! The native Map's read side borrows its key and the word-count write moves it (#2157).
-//!
-//! `counts[w] = (map.get(counts, w) ?? 0) + 1` — the keyed-aggregation loop —
-//! used to emit `counts.insert(w.clone(), <map read>(&counts, w, 0) + 1)`:
-//! the read took the key BY VALUE, so `w` was consumed there and the insert
-//! had to clone it. Two mechanisms now remove the clone, and each one is
-//! pinned here by the emitted Rust:
-//!
-//! 1. `map.get` / `map.contains` / `set.contains` are
-//!    `@borrow_ref(key)` and the runtime takes `&Q` (`K: Borrow<Q>`), so the
-//!    lookup renders `&w` (or the bare `&str` for a borrow-inferred String
-//!    param) and never owns a key it only compares.
-//! 2. `MapInsert` with a plain-variable key evaluates its VALUE first
-//!    (`map_insert_value_first`): the clone pass counts the value's uses
-//!    ahead of the key's, so the key position is the var's last use and moves,
-//!    and the walker binds the value to a temporary ahead of the insert so
-//!    rustc sees the same order.
-//!
-//! If a `.clone()` of the key reappears in the loop, one of the two is gone —
-//! fix the pass or the declaration, don't relax the assertion. The negative
-//! case (a key still used AFTER the insert must keep its clone) guards the
-//! other direction.
-//!
-//! Skips cleanly when the `almide` binary is unavailable (CI builds it in
-//! the build step; locally run `cargo build --release` first).
-
 use std::path::Path;
 use std::process::Command;
 
@@ -42,8 +16,6 @@ fn tool_available() -> bool {
     Command::new(almide_bin()).arg("--version").output().is_ok()
 }
 
-/// Emit Rust for `source` and return the body of `fn <name>` (from its
-/// `fn <name>(` line to the first column-zero `}`).
 fn emitted_fn(source: &str, name: &str, tag: &str) -> String {
     let dir = std::env::temp_dir().join(format!("almide-map-key-move-{}-{}", tag, std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -90,9 +62,6 @@ fn word_count_loop_borrows_the_lookup_key_and_moves_it_into_the_insert() {
         return;
     }
     let body = emitted_fn(COUNT_LOOP, "count", "loop");
-    // Since the one-probe update (keyed_count_native_shape_test.rs) the
-    // read and the write are ONE call: the key is moved into it, never
-    // cloned, and the map is not read separately.
     assert!(
         !body.contains("w.clone()"),
         "the word-count loop clones its key again:\n{body}"

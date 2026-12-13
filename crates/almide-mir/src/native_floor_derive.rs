@@ -1,16 +1,5 @@
-// ── the declaration-to-floor derivation of native_floor.rs, include!-spliced back at module level ──
-//
-// A code move under the 800-line ceiling the codopsy gate holds this crate
-// to: there is no boundary of meaning here.
-
-/// `str_elems`: the call is a self-hosted body over a String list that
-/// specializes this declaration, so an equality or ordering bound on its
-/// element meets a String's, never a Float's bits.
 fn derive_for(call: &str, str_elems: bool) -> Result<FloorFn, String> {
-
     let Some((module, func)) = call.split_once('.') else {
-        // A bare registry helper (one generated code calls by its own name)
-        // that declares the stdlib fn it specializes is served as that fn.
         return match specialized_target(call) {
             Some(target) if target.contains('.') => {
                 derive_for(&target, str_elems).map_err(|e| format!("specializes `{target}`: {e}"))
@@ -31,9 +20,6 @@ fn derive_for(call: &str, str_elems: bool) -> Result<FloorFn, String> {
         _ => None,
     });
     let Some((effect, attrs, generics, params, ret, body)) = decls.next() else {
-        // A self-hosted representation-specialized body (`map.set_skv`)
-        // declares the stdlib fn it specializes (`@specializes("map.set")`):
-        // the floor serves it as that fn.
         return match specialized_target(call) {
             Some(target) if target != call => {
                 let str_elems = specialized_list_elem(call).as_deref() == Some("String");
@@ -45,8 +31,6 @@ fn derive_for(call: &str, str_elems: bool) -> Result<FloorFn, String> {
     if decls.next().is_some() {
         return Err("declared more than once".into());
     }
-    // A body that is one call of another stdlib fn with its own params, in
-    // order, IS that fn: its floor entry is the callee's.
     if !attrs.iter().any(|a| a.name.as_str() == "intrinsic") {
         if let Some(target) = body.as_ref().and_then(|b| forwarded_call(b, params)) {
             return derive_explained(&target).map_err(|e| format!("forwards to `{target}`: {e}"));
@@ -70,10 +54,7 @@ fn derive_for(call: &str, str_elems: bool) -> Result<FloorFn, String> {
         .flatten()
         .map(|g| g.name.as_str().to_string())
         .collect();
-    // A `Map[K, V]` (or `List[(K, V)]`) param binds K and V: its key, value,
-    // and the returns spelled over them, take the map's native kinds.
     let map_kv = params.iter().find_map(|p| map_params(&p.ty, &type_params)).or_else(|| map_params(ret, &type_params));
-    // A `Set[A]` param or return binds A the same way.
     let set_a = params.iter().find_map(|p| set_param_name(&p.ty, &type_params)).or_else(|| set_param_name(ret, &type_params));
     let fparams: Vec<FloorParam> = params
         .iter()
@@ -93,9 +74,6 @@ fn derive_for(call: &str, str_elems: bool) -> Result<FloorFn, String> {
         .or_else(|| set_a.as_ref().and_then(|a| set_ret(ret, a)))
         .or_else(|| floor_ret(ret, &type_params))
         .ok_or_else(|| format!("return type {ret:?} outside the per-type map"))?;
-    // A pair-list return alone does not bind its two generics from two
-    // independent lists. That signature belongs to the general typed runtime
-    // adapter; this floor's map conversion needs an actual map/pairs source.
     if fret == FloorRet::MapEntries
         && !fparams.iter().any(|p| matches!(p, FloorParam::Map(_) | FloorParam::MapPairs)) {
         return Err("pair-list return has no map or pair-list parameter to bind its types".into());
@@ -106,13 +84,6 @@ fn derive_for(call: &str, str_elems: bool) -> Result<FloorFn, String> {
     if fret == FloorRet::ResProcessStatus && (module != "process" || !process_status_decl_agrees(&program.decls)) {
         return Err("runtime ProcessStatus layout disagrees with its bundled declaration".into());
     }
-    // An effect fn's error reaches its caller through its declared Result,
-    // the carrier the call site's `!` reads; any other effect return walls.
-    // A HOST OP is the other admitted effect: its effect is a capability, not
-    // an error channel, and the certificate counts that capability at the
-    // call site (`certificate::cap_witness`, the ids the wasm leg's op_caps
-    // uses). It joins the floor when its row agrees with this declaration:
-    // the same intrinsic fn, the same runtime symbol, at least one capability.
     let counted_host_op = crate::host_ops::host_op(module, func)
         .is_some_and(|o| o.intrinsic_fn == func && o.symbol == symbol && !o.caps.is_empty());
     if is_effect
@@ -131,10 +102,6 @@ fn derive_for(call: &str, str_elems: bool) -> Result<FloorFn, String> {
     if !ret_agrees(fret, &rust_ret) {
         return Err(format!("runtime return `{rust_ret}` disagrees with the declaration"));
     }
-    // An element-typed param or return needs the list that decides it, and
-    // no equality or ordering capability on its generic (the declared
-    // `capability_bounds`, read off the runtime's bounds): a native
-    // `Vec<i64>` may carry Float bits, which `i64` comparison would misjudge.
     let elem_typed = matches!(fret, FloorRet::Elem(_)) || fparams.iter().any(|p| matches!(p, FloorParam::Elem(_)));
     if elem_typed {
         elem_typed_decided(&fparams, (module, func), str_elems)?;
@@ -151,7 +118,6 @@ fn derive_for(call: &str, str_elems: bool) -> Result<FloorFn, String> {
             return None;
         }
         let (tp, tr) = rust_signature(signature_text(rt, t)?)?;
-        // The twin differs only in taking the source by value.
         let same = tp.len() == rust_params.len()
             && tp.iter().zip(&rust_params).enumerate().all(|(k, (a, b))| k == r.param || squash(a) == squash(b))
             && squash(&tr) == squash(&rust_ret);
@@ -164,8 +130,6 @@ fn derive_for(call: &str, str_elems: bool) -> Result<FloorFn, String> {
     Ok(with_by_ref_twin(FloorFn { symbol, params: fparams, ret: fret, items, twin, str_only, ordered, borrow_twin, hinted_twin, by_ref: None }, &rust_params, &rust_ret, rt))
 }
 
-/// A declared param `p` with the borrow mode its runtime spelling `r` takes
-/// (`&…` = by reference), for the kinds whose mode the runtime decides.
 fn with_runtime_mode(p: FloorParam, r: &str) -> FloorParam {
     match p {
         FloorParam::List(elem) if squash(r).starts_with("AlmideList<") => FloorParam::ListOwned(elem),
@@ -182,8 +146,6 @@ fn with_runtime_mode(p: FloorParam, r: &str) -> FloorParam {
     }
 }
 
-/// [`derive_for`]'s element-typed declaration: a `List[A]` param decides
-/// the element, and its generic needs no equality or ordering capability.
 fn elem_typed_decided(fparams: &[FloorParam], (module, func): (&str, &str), str_elems: bool) -> Result<(), String> {
     if !fparams.iter().any(|p| matches!(p, FloorParam::List(ListElem::Any))) {
         return Err("an element-typed param or return with no `List[A]` param to decide it".into());
@@ -194,9 +156,6 @@ fn elem_typed_decided(fparams: &[FloorParam], (module, func): (&str, &str), str_
     Ok(())
 }
 
-/// Whether `module.func` bounds the element of one of its `List[A]` params by
-/// ordering (`capability_bounds`, read off the runtime's generic bounds). A
-/// bound on another generic (`sort_by`'s key) leaves the element unordered.
 fn list_elem_ordered((module, func): (&str, &str), generics: Vec<&str>, params: &[almide_lang::ast::Param]) -> bool {
     almide_lang::capability_bounds::of(module, func).any(|b| {
         b.cap == almide_lang::capability_bounds::Cap::Ord

@@ -1,6 +1,3 @@
-//! Typed display helpers for the native MIR path. Helpers are ordinary IR:
-//! their calls, borrows and releases pass through the same MIR checks as user
-//! functions. No formatter name grants a proof exemption or a v0 route.
 use almide_ir::{visit_mut::{walk_expr_mut, IrMutVisitor}, *};
 use almide_lang::{intern::{sym, Sym}, types::{constructor::TypeConstructorId as TC, Ty}};
 use crate::lower::{RecordLayouts, VariantLayouts};
@@ -45,9 +42,6 @@ fn structural(t: &Ty) -> bool {
     match t {
         Ty::Named(..) | Ty::Record { .. } | Ty::Tuple(_) => true,
         Ty::Applied(TC::Option | TC::Result | TC::Map | TC::Set, _) => true,
-        // Sized numbers need their declared formatter: treating Float32 as
-        // Float or UInt64 as Int changes observable text. Keep the existing
-        // primitive list fast paths; synthesize typed iteration for these.
         Ty::Applied(TC::List, args) => args.iter().any(|t| structural(t) || matches!(t,
             Ty::Applied(..) | Ty::Bytes | Ty::Int8 | Ty::Int16 | Ty::Int32 | Ty::Int64 |
             Ty::UInt8 | Ty::UInt16 | Ty::UInt32 | Ty::UInt64 | Ty::Float32 | Ty::Float64)),
@@ -62,8 +56,6 @@ impl IrMutVisitor for Display<'_> {
         for part in parts {
             let IrStringPart::Expr { expr } = part else { continue };
             if !structural(&expr.ty) { continue; }
-            // Unsupported fields must leave the original expression intact.
-            // Generated helpers and variables are committed together.
             let vars = self.vars.entries.len();
             let keys = self.keys.len();
             let helpers = self.helpers.len();
@@ -89,8 +81,6 @@ impl Display<'_> {
         if let Some((_, name)) = self.keys.iter().find(|(t, _)| *t == value.ty) {
             return Some(named(*name, value));
         }
-        // Stops expanding polymorphic recursion; ordinary recursive types
-        // reach their existing key above and produce a real recursive call.
         if self.keys.len() >= 256 { return None; }
         let name = self.fresh_name();
         let ty = value.ty.clone();
@@ -185,8 +175,6 @@ impl Display<'_> {
         }
     }
 
-    /// The display arm of constructor `ctor` of variant type `n`, its fields
-    /// instantiated.
     fn variant_arm(&mut self, n: Sym, ctor: Sym, fields: Vec<(Sym, Ty)>) -> Option<IrMatchArm> {
         let record = self.record_cases.contains(&(n, ctor));
         let mut patterns = Vec::new();

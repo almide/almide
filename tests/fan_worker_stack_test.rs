@@ -1,12 +1,3 @@
-//! A `fan` arm and a parallel worker get the main thread's stack (#4617, C-196).
-//!
-//! Arm threads and the `list.par` pool took Rust's spawned-thread default of
-//! 2 MiB while the sequential evaluation runs on the main thread (8 MiB by
-//! default), so a recursion depth of 200000 finished sequentially and ended in
-//! `Error: stack overflow`, exit 1, inside a `fan { }` arm on every machine and
-//! inside a parallel `fan.map` on two or more CPUs: the exit code depended on
-//! the core count. The arms and the workers now take the main thread's size.
-
 use std::process::Command;
 
 fn almide() -> String {
@@ -25,7 +16,6 @@ effect fn arm(id: Int, n: Int) -> Result[Int, String] = {
 }
 "#;
 
-/// The fan program: a two-arm block, then a parallel map over four elements.
 const FAN_MAIN: &str = r#"
 effect fn main() -> Unit = {
   let n = 200000
@@ -39,7 +29,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// Its sequential reading: the arms one after another, the map in list order.
 const SEQ_MAIN: &str = r#"
 effect fn main() -> Unit = {
   let n = 200000

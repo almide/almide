@@ -1,14 +1,3 @@
-//! An ordering comparison of a cell-held `String` against a literal builds on
-//! the Rust target (#4780).
-//!
-//! A `var` captured by a callback after an in-place call is lowered to a
-//! shared cell, and its read at a `&str` slot rendered `&a.get()` — a
-//! `&AlmideStr` — while the literal side stayed `"q"`. `AlmideStr` orders only
-//! against itself, so rustc refused `(&a.get() > "q")` (E0308) on a program
-//! `almide check` accepts and the wasm leg runs. The cell read at a `&str`
-//! slot now derefs through to `str`, as the plain var's `&*a` always did.
-//! Found by the 2026-11 stdlib re-inspection through `testing.assert_gt`.
-
 use std::io::Write;
 use std::path::Path;
 use std::process::Command;
@@ -55,7 +44,6 @@ fn a_cell_string_orders_against_a_literal() {
 
 #[test]
 fn a_cell_string_still_orders_against_a_string() {
-    // The other side owned: the comparison keeps building and agrees.
     let src = PROGRAM.replace("a > \"q\"", "a > string.repeat(\"q\", 1)");
     run_prints("cell_owned", &src, "false false true 1");
 }

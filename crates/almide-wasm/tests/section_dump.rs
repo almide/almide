@@ -1,21 +1,3 @@
-//! Section-dump goldens (#1586, the zig CheckObject lesson): encoding
-//! regressions never surface in behavior tests — zig shipped a ULEB bug
-//! that turned `i32.const -64` into a different constant, and only a
-//! structural dump caught it. Two micro-fixtures pin the full decoded
-//! structure (types, imports, tables, globals, exports, elements, data,
-//! and EVERY operator with its immediates) against goldens:
-//!
-//!   leb_consts — i64 constants straddling the 1/2/3-byte (S)LEB128
-//!                boundaries, both signs;
-//!   fn_values  — the +1-biased funcref table, element segment, and
-//!                call_indirect type indices;
-//!   exports    — the export section of an entry `pub fn` (#457) and an
-//!                `@export(wasm, "sym")` declared export (#2752).
-//!
-//! Any byte-level encoding change decodes differently and drifts the
-//! dump. Ratify deliberately:
-//!   ALMIDE_UPDATE_DUMPS=1 cargo test --release -p almide-wasm --test section_dump
-
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
@@ -189,7 +171,6 @@ fn export_section_encodes_stably() {
     check("exports", EXPORTS);
 }
 
-/// The emitter's refusal for `src`, which must not produce a module.
 fn refusal(name: &str, src: &str) -> String {
     let ir = almide_spine::s5::lower_to_ir(&format!("{name}.almd"), src).expect("front");
     match almide_wasm::emit_program(&ir) {
@@ -216,7 +197,6 @@ fn an_export_claiming_a_module_owned_name_is_refused() {
     assert!(err.contains("duplicate wasm export name `memory` (fn `m` and the module's own export)"), "{err}");
 }
 
-/// A fn whose body does not lower: the typed hole the leg refuses on purpose.
 const GROW: &str = "fn grow(n: Int) -> Int = if n > 100 then todo(\"big\") else n + 1\n";
 
 fn export_names(bytes: &[u8]) -> Vec<String> {
@@ -239,8 +219,6 @@ fn an_unlowered_fn_main_reaches_refuses_the_module_at_its_site() {
 
 #[test]
 fn an_unlowered_fn_main_does_not_reach_is_not_exported() {
-    // #457: an entry fn exports only when its whole call closure lowers;
-    // one that does not is left out, never shipped as a trapping stub.
     let ir = almide_spine::s5::lower_to_ir("unreached_hole.almd", &format!("{GROW}\nfn main() -> Unit = println(\"main\")\n"))
         .expect("front");
     let bytes = almide_wasm::emit_program(&ir).expect("main never reaches the hole");
@@ -258,8 +236,6 @@ fn a_declared_export_that_does_not_lower_is_refused() {
 
 #[test]
 fn a_library_export_that_does_not_lower_is_refused() {
-    // Library ABI: every public fn must export, so the hole refuses the
-    // module where a program would only leave the fn out.
     let ir = almide_spine::s5::lower_to_ir("library_hole.almd", GROW).expect("front");
     let err = format!("{:?}", almide_wasm::emit_library_with_ops(&ir).expect_err("must refuse"));
     assert!(err.contains("exported function `grow` cannot be lowered"), "{err}");

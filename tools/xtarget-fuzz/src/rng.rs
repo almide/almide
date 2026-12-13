@@ -1,16 +1,3 @@
-//! Deterministic pseudo-random source.
-//!
-//! Every generated program is fully reproducible from `(seed, index)`:
-//! the driver seeds one `SplitMix64` per program as
-//! `SplitMix64::new(seed ^ mix(index))`, so a finding can be replayed
-//! byte-for-byte from the two integers recorded alongside it. There is
-//! no wall-clock, thread, or OS-entropy input anywhere in the pipeline.
-//!
-//! SplitMix64 is chosen over a larger generator (xoshiro, PCG) on
-//! purpose: it is a single 64-bit state word with a closed-form `next`,
-//! which keeps the "replay from a seed" contract trivially auditable
-//! and has no platform-dependent behaviour.
-
 /// A small, fast, fully deterministic 64-bit generator (Steele,
 /// Lea & Flood — "Fast Splittable Pseudorandom Number Generators").
 #[derive(Clone)]
@@ -18,12 +5,8 @@ pub struct SplitMix64 {
     state: u64,
 }
 
-/// The SplitMix64 increment (golden-ratio odd constant). Mixing it into
-/// the state each step is what gives the generator its full period.
 const GOLDEN_GAMMA: u64 = 0x9E37_79B9_7F4A_7C15;
-/// First avalanche multiplier from the reference finalizer.
 const MIX_MULT_1: u64 = 0xBF58_476D_1CE4_E5B9;
-/// Second avalanche multiplier from the reference finalizer.
 const MIX_MULT_2: u64 = 0x94D0_49BB_1331_11EB;
 
 impl SplitMix64 {
@@ -56,7 +39,6 @@ impl SplitMix64 {
         let mut m = (x as u64).wrapping_mul(bound as u64);
         let mut lo = m as u32;
         if lo < bound {
-            // Rejection threshold = -bound mod bound, computed without %.
             let threshold = bound.wrapping_neg() % bound;
             while lo < threshold {
                 x = self.next_u64() as u32;
@@ -77,9 +59,7 @@ impl SplitMix64 {
         lo + self.below_u64(span + 1) as i64
     }
 
-    /// Uniform `u64` in `[0, bound)`. `bound` must be non-zero.
     fn below_u64(&mut self, bound: u64) -> u64 {
-        // 128-bit Lemire multiply-shift.
         let mut x = self.next_u64();
         let mut m = (x as u128).wrapping_mul(bound as u128);
         let mut lo = m as u64;
@@ -123,9 +103,6 @@ impl SplitMix64 {
     }
 }
 
-/// SplitMix64 finalizer (the avalanche mixing function). Exposed at
-/// module scope so `for_program` can decorrelate the index seed with
-/// the exact same mixing the stream uses.
 fn finalize(mut z: u64) -> u64 {
     z = (z ^ (z >> 30)).wrapping_mul(MIX_MULT_1);
     z = (z ^ (z >> 27)).wrapping_mul(MIX_MULT_2);
@@ -150,7 +127,6 @@ mod tests {
         let mut a = SplitMix64::for_program(7, 123);
         let mut b = SplitMix64::for_program(7, 123);
         assert_eq!(a.next_u64(), b.next_u64());
-        // Different index ⇒ different early output (decorrelated).
         let mut c = SplitMix64::for_program(7, 124);
         assert_ne!(SplitMix64::for_program(7, 123).next_u64(), c.next_u64());
     }
@@ -168,7 +144,6 @@ mod tests {
     #[test]
     fn weighted_respects_zero_weight() {
         let mut r = SplitMix64::new(9);
-        // Middle option has zero weight ⇒ never selected.
         let weights = [3, 0, 3];
         for _ in 0..500 {
             assert_ne!(r.pick_weighted(&weights), 1);

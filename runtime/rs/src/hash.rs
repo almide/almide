@@ -1,16 +1,3 @@
-// hash — non-cryptographic digests + SHA-256 (#1467).
-//
-// FNV-1a is the 32-BIT variant on purpose: every step is `(h ^ byte) *
-// 16777619` masked to 32 bits, so the largest intermediate is < 2^56 and the
-// wasm self-host (stdlib/hash_impl.almd) reproduces it exactly in i64
-// arithmetic — the 64-bit variant would need a wrapping 64-bit multiply the
-// self-host floor does not have. The result is the unsigned 32-bit hash as a
-// non-negative Int.
-//
-// SHA-256 is the FIPS 180-4 construction, all 32-bit lanes masked the same
-// way, byte-identical to the self-host twin (spec/wasm_cross/hash_digests.almd
-// pins the NIST vectors on both legs).
-
 const ALMIDE_FNV_OFFSET32: u64 = 2166136261;
 const ALMIDE_FNV_PRIME32: u64 = 16777619;
 
@@ -41,7 +28,6 @@ fn sha256(data: &[u8]) -> AlmideList<u8> {
         0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
         0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
     ];
-    // Pad: message ++ 0x80 ++ zeros ++ 64-bit big-endian bit length.
     let mut m = data.to_vec();
     let bits = (data.len() as u64) * 8;
     m.push(0x80);

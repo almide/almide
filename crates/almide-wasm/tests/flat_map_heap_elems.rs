@@ -1,16 +1,3 @@
-//! #3756 — `list.flat_map` over heap elements is linear in bytes on the wasm
-//! leg.
-//!
-//! Int / Float chunks rode the amortized push window (#1729) and a scalar
-//! literal tail reserved the result (#2980), but a chunk of handles (String,
-//! a tuple, …) still took `$concat(acc, chunk)` per source element: a fresh
-//! accumulator of the whole length every iteration, so n chunks requested
-//! O(n²) bytes — 20,000 Strings reached 1.73 GB under the canonical
-//! allocator, 80,000 ran it out of memory. The inspection meter instantiates
-//! type variables as Int, so this path was never measured there.
-//!
-//! The bytes requested must grow linearly with n, and every module balances.
-
 mod harness;
 use harness::run_wasm;
 
@@ -25,8 +12,6 @@ fn counts(src: &str) -> (String, u64, u64, u64) {
     (r.stdout, c.bytes, c.allocs, c.frees)
 }
 
-/// Bytes requested by the program at `n`, after checking its output and
-/// its alloc/free balance.
 fn measured(program: fn(u32) -> String, n: u32, want: &str) -> u64 {
     let (out, bytes, a, f) = counts(&program(n));
     assert_eq!(out, want, "n={n}");
@@ -34,8 +19,6 @@ fn measured(program: fn(u32) -> String, n: u32, want: &str) -> u64 {
     bytes
 }
 
-/// Quadrupling n must not take the bytes past six times: a linear path
-/// lands near four, the per-element concat near sixteen.
 fn assert_linear(name: &str, small: u64, large: u64) {
     assert!(
         large < 6 * small,
@@ -65,8 +48,6 @@ fn tuples(n: u32) -> String {
     )
 }
 
-/// A callback returning a captured list: the chunk is borrowed, so its
-/// elements are shared into the result and the holder keeps its own.
 fn captured(n: u32) -> String {
     format!(
         "effect fn main() -> Unit = {{
