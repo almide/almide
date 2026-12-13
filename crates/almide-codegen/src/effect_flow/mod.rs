@@ -39,7 +39,7 @@ use graph::{cats_of, Edge, FnIx, Graph};
 use index::{Index, Pools};
 use scan::{may_hold_fn, Scan, Shared};
 
-pub(crate) use crate::pass_effect_inference::{foreign_code, module_to_effect, runtime_name_to_effect, ForeignCode};
+pub(crate) use crate::pass_effect_inference::{foreign_code, module_to_effect, runtime_name_to_effect, Answered, ForeignCode};
 
 struct Solved<'a> {
     g: Graph,
@@ -205,7 +205,7 @@ pub fn infer(program: &IrProgram) -> EffectMap {
             }
             for slot in graph::natives_of(cats) {
                 let path = paths.render_bit(&g, l, graph::native_bit(slot)).unwrap_or_default();
-                for key in g.native_keys_of(graph::native_bit(slot)) {
+                for (key, _) in g.native_keys_of(graph::native_bit(slot)) {
                     fe.closure_native.entry(key).or_insert_with(|| path.clone());
                 }
             }
@@ -237,7 +237,15 @@ fn scan_function(program: &IrProgram, ix: &Index<'_>, pools: &Pools, callees: &c
     match info.func {
         Some(func) => {
             let in_stdlib = info.table > 0 && crate::pass_effect_inference::is_stdlib_module(&program.modules[info.table - 1]);
-            let declared = declared_by_foreign_code(scan.g, program, info.table, foreign_code(func, in_stdlib));
+            let package = package_of(program, info.table);
+            let answered = if in_stdlib {
+                Answered::ByTheCallTable
+            } else if almide_ir::native_review::covers(&package, func) {
+                Answered::ByItsRecord
+            } else {
+                Answered::ByItsPackage
+            };
+            let declared = declared_by_foreign_code(scan.g, &package, foreign_code(func, answered));
             if declared != 0 {
                 let kind = if func.extern_attrs.is_empty() { "@inline_rust" } else { "@extern" };
                 let label = format!("{kind} {}", func.name);
@@ -264,11 +272,12 @@ fn scan_function(program: &IrProgram, ix: &Index<'_>, pools: &Pools, callees: &c
     }
 }
 
-fn declared_by_foreign_code(g: &mut Graph, program: &IrProgram, table: usize, code: ForeignCode) -> u64 {
+fn declared_by_foreign_code(g: &mut Graph, package: &str, code: ForeignCode) -> u64 {
     match code {
         ForeignCode::None => 0,
         ForeignCode::Unbounded => Effect::ALL.into_iter().fold(0, |m, c| m | graph::bit(c)),
-        ForeignCode::OfPackage => graph::native_bit(g.native_slot(&package_of(program, table))),
+        ForeignCode::OfPackage => graph::native_bit(g.native_slot(package)),
+        ForeignCode::Declared(leaves) => leaves.into_iter().fold(graph::native_bit(g.reviewed_slot(package)), |m, c| m | graph::bit(c)),
     }
 }
 
@@ -329,12 +338,15 @@ fn summarize(g: &Graph, paths: &paths::Paths, direct: &HashMap<usize, u64>, f: u
     let params = info.func.map_or(&[][..], |func| func.params.as_slice());
     let slot = |i: usize| g.param_names[f].get(i).filter(|n| !n.is_empty()).cloned().unwrap_or_else(|| format!("arg {}", i + 1));
     let arg = |i: &usize| params.get(*i).map_or_else(|| slot(*i), |p| format!("{} (arg {})", p.name, i + 1));
-    let native = graph::natives_of(own.cats)
+    let (reviewed, native): (Vec<(String, bool, String)>, Vec<(String, bool, String)>) = graph::natives_of(own.cats)
         .flat_map(|slot| {
             let path = paths.render_bit(g, info.own, graph::native_bit(slot)).unwrap_or_default();
-            g.native_keys_of(graph::native_bit(slot)).into_iter().map(move |key| (key, path.clone()))
+            g.native_keys_of(graph::native_bit(slot)).into_iter().map(move |(key, reviewed)| (key, reviewed, path.clone()))
         })
-        .collect();
+        .partition(|(_, reviewed, _)| *reviewed);
+    let keyed = |found: Vec<(String, bool, String)>| -> std::collections::BTreeMap<String, String> {
+        found.into_iter().map(|(key, _, path)| (key, path)).collect()
+    };
     FunctionEffects {
         direct: set_of(direct),
         transitive: set_of(own.cats),
@@ -343,7 +355,8 @@ fn summarize(g: &Graph, paths: &paths::Paths, direct: &HashMap<usize, u64>, f: u
         returns: set_of(ret.cats),
         returns_indirect: ret.syms.iter().map(arg).collect(),
         paths: cats_of(own.cats).filter_map(|c| paths.render(g, info.own, c).map(|p| (c, p))).collect(),
-        native,
+        native: keyed(native),
+        reviewed_native: keyed(reviewed),
         ..Default::default()
     }
 }

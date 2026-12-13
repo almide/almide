@@ -29,7 +29,7 @@ impl Reach {
         for e in &fe.transitive {
             self.kinds.entry(*e).or_insert_with(|| fe.paths.get(e).cloned().unwrap_or_default());
         }
-        for (key, path) in &fe.native {
+        for (key, path) in fe.native.iter().chain(&fe.reviewed_native) {
             self.natives.entry(key.clone()).or_insert_with(|| path.clone());
         }
         if fe.package.is_empty() {

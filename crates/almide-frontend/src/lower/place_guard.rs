@@ -3,7 +3,9 @@ use std::sync::Arc;
 
 use almide_base::intern::{sym, Sym};
 use almide_ir::visit_mut::{walk_expr_mut, IrMutVisitor};
+use almide_ir::effect::Effect;
 use almide_ir::{BinOp, CallTarget, IrExpr, IrExprKind, IrFunction, IrProgram, IrStmt, IrStmtKind, IrTopLet, Mutability, Span, VarTable};
+use almide_lang::ast::AttrValue;
 use almide_lang::types::Ty;
 
 #[derive(Debug, Clone)]
@@ -19,17 +21,32 @@ pub struct CallGuard {
     pub unjudged: Option<String>,
 }
 
+#[derive(Debug, Clone)]
+pub struct MarkGuard {
+    pub effect: Effect,
+    pub guard: CallGuard,
+    pub with_also: Option<(Sym, Sym)>,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct LegGuards {
     pub calls: HashMap<(Sym, Sym), Vec<CallGuard>>,
     pub root: Vec<Option<String>>,
     pub packages: HashMap<Sym, Vec<Option<String>>>,
+    pub marks: HashMap<Sym, Vec<MarkGuard>>,
 }
 
 impl LegGuards {
     pub fn holds(&self, kind: usize) -> bool {
         let held = |grants: &Vec<Option<String>>| grants.get(kind).is_some_and(|g| g.is_some());
         held(&self.root) || self.packages.values().any(held)
+    }
+
+    fn declared_judges(&self) -> Vec<Sym> {
+        if almide_ir::native_review::is_empty() {
+            return Vec::new();
+        }
+        self.marks.values().flatten().filter(|m| self.holds(m.guard.kind)).map(|m| m.guard.judge.0).collect()
     }
 
     fn fingerprint(&self) -> String {
@@ -51,6 +68,16 @@ impl LegGuards {
                     && carrier.as_str() == module
                 {
                     out.insert(func.to_string());
+                }
+            }
+        }
+        if almide_ir::native_review::is_empty() {
+            return;
+        }
+        for m in self.marks.values().flatten().filter(|m| self.holds(m.guard.kind)) {
+            for (judge_module, judge) in std::iter::once(m.guard.judge).chain(m.with_also) {
+                if judge_module.as_str() == module {
+                    out.insert(judge.to_string());
                 }
             }
         }
@@ -123,6 +150,7 @@ pub fn judges_to_load(loaded: &dyn Fn(&str) -> bool) -> Vec<String> {
             let called = found.iter().filter(|g| leg.holds(g.kind) && g.twin.is_none()).map(|g| g.judge.0);
             out.extend(called.filter(|judge| judge != declared && !loaded(judge.as_str())).map(|judge| judge.to_string()));
         }
+        out.extend(leg.declared_judges().into_iter().filter(|judge| !loaded(judge.as_str())).map(|judge| judge.to_string()));
     }
     out.into_iter().collect()
 }
@@ -167,11 +195,84 @@ fn refused_at_run_time(ty: &Ty, message: IrExpr, span: Option<Span>) -> IrExpr {
     })
 }
 
+const FS_MARKS: &[&str] = &["fs_path", "fs_glob", "fs_temp", "fs_root"];
+
+#[derive(Debug, Clone)]
+struct Marked {
+    mark: Sym,
+    at: usize,
+    also: Option<usize>,
+    effects: Vec<Effect>,
+}
+
+fn marked_of(f: &IrFunction, package: &str) -> Vec<Marked> {
+    if !almide_ir::native_review::covers(package, f) {
+        return Vec::new();
+    }
+    let effects = almide_ir::native_review::declared_effects(&f.attrs);
+    let positions = |attr: &almide_lang::ast::Attribute| -> Vec<usize> {
+        attr.args
+            .iter()
+            .filter_map(|arg| match &arg.value {
+                AttrValue::Ident { name } => f.params.iter().position(|p| p.name == *name),
+                _ => None,
+            })
+            .collect()
+    };
+    let reads: Vec<usize> = f.attrs.iter().filter(|a| a.name.as_str() == "fs_reads").flat_map(positions).collect();
+    let mut out = Vec::new();
+    for attr in &f.attrs {
+        let at = positions(attr);
+        if attr.name.as_str() == "net_host" {
+            if let Some(&first) = at.first() {
+                out.push(Marked { mark: attr.name, at: first, also: at.get(1).copied(), effects: effects.clone() });
+            }
+            continue;
+        }
+        let fs = FS_MARKS.contains(&attr.name.as_str());
+        for i in at {
+            let effects = if !fs || reads.is_empty() {
+                effects.clone()
+            } else if reads.contains(&i) {
+                vec![Effect::FsRead]
+            } else {
+                effects.iter().copied().filter(|e| *e != Effect::FsRead).collect()
+            };
+            out.push(Marked { mark: attr.name, at: i, also: None, effects });
+        }
+    }
+    out
+}
+
+fn declared_guards(marks: &HashMap<Sym, Vec<MarkGuard>>, found: &[Marked]) -> Vec<CallGuard> {
+    let mut out = Vec::new();
+    for m in found {
+        let Some(templates) = marks.get(&m.mark) else { continue };
+        let named = templates.iter().any(|t| m.effects.contains(&t.effect));
+        for t in templates.iter().filter(|t| !named || m.effects.contains(&t.effect)) {
+            let mut guard = t.guard.clone();
+            guard.at = Some(m.at);
+            guard.also = m.also;
+            if let (Some(_), Some(judge)) = (m.also, t.with_also) {
+                guard.judge = judge;
+            }
+            out.push(guard);
+        }
+    }
+    out
+}
+
+struct Declared<'a> {
+    own: &'a HashMap<Sym, Vec<Marked>>,
+    modules: &'a HashMap<(Sym, Sym), Vec<Marked>>,
+}
+
 struct Guard<'a> {
     vars: &'a mut VarTable,
     guards: &'a LegGuards,
     grants: &'a [Option<String>],
     errors: Vec<String>,
+    declared: Option<Declared<'a>>,
 }
 
 impl<'a> Guard<'a> {
@@ -263,12 +364,28 @@ impl<'a> Guard<'a> {
         *e = if stmts.is_empty() { body } else { expr(IrExprKind::Block { stmts, expr: Some(Box::new(body)) }, ty, span) };
     }
 
-    fn call(&mut self, e: &mut IrExpr, module: Sym, func: Sym) {
-        let guards = self.guards;
-        let Some(found) = guards.calls.get(&(module, func)) else { return };
-        let callee = format!("{module}.{func}");
+    fn found(&self, module: Option<Sym>, func: Sym) -> Vec<CallGuard> {
+        match (&self.declared, module) {
+            (None, Some(module)) => self.guards.calls.get(&(module, func)).cloned().unwrap_or_default(),
+            (None, None) => Vec::new(),
+            (Some(declared), module) => {
+                let marked = match module {
+                    Some(module) => declared.modules.get(&(module, func)),
+                    None => declared.own.get(&func),
+                };
+                marked.map_or_else(Vec::new, |found| declared_guards(&self.guards.marks, found))
+            }
+        }
+    }
+
+    fn call(&mut self, e: &mut IrExpr, module: Option<Sym>, func: Sym) {
+        let found = self.found(module, func);
+        if found.is_empty() {
+            return;
+        }
+        let callee = module.map_or_else(|| func.to_string(), |module| format!("{module}.{func}"));
         let mut held: Vec<(&CallGuard, usize, &str)> = Vec::new();
-        for guard in found {
+        for guard in &found {
             let Some(grant) = self.grant(guard.kind) else { continue };
             match (guard.twin, guard.at) {
                 (Some(twin), _) => self.twin(e, twin, grant),
@@ -284,13 +401,14 @@ impl<'a> Guard<'a> {
         }
     }
 
-    fn value(&mut self, e: &mut IrExpr, module: &str, func: &str) {
-        let Some(found) = self.guards.calls.get(&(sym(module), sym(func))) else { return };
+    fn value(&mut self, e: &mut IrExpr, module: Option<Sym>, func: Sym) {
+        let found = self.found(module, func);
         let Some(guard) = found.iter().find(|guard| self.grant(guard.kind).is_some()) else { return };
         let span = e.span;
+        let callee = module.map_or_else(|| func.to_string(), |module| format!("{module}.{func}"));
         let Ty::Fn { params: param_tys, ret, .. } = &e.ty else {
             self.errors.push(format!(
-                "{module}.{func} passed as a value: its type is not a function's, so [permissions] {} cannot bound the call it makes later",
+                "{callee} passed as a value: its type is not a function's, so [permissions] {} cannot bound the call it makes later",
                 guard.shown
             ));
             return;
@@ -298,12 +416,12 @@ impl<'a> Guard<'a> {
         let params: Vec<(almide_ir::VarId, Ty)> =
             param_tys.iter().map(|t| (self.vars.alloc_fresh("__place_param", t.clone(), Mutability::Let, span), t.clone())).collect();
         let args: Vec<IrExpr> = params.iter().map(|(v, t)| expr(IrExprKind::Var { id: *v }, t.clone(), span)).collect();
-        let mut body = expr(
-            IrExprKind::Call { target: CallTarget::Module { module: sym(module), func: sym(func), def_id: None }, args, type_args: vec![] },
-            ret.as_ref().clone(),
-            span,
-        );
-        self.call(&mut body, sym(module), sym(func));
+        let target = match module {
+            Some(module) => CallTarget::Module { module, func, def_id: None },
+            None => CallTarget::Named { name: func },
+        };
+        let mut body = expr(IrExprKind::Call { target, args, type_args: vec![] }, ret.as_ref().clone(), span);
+        self.call(&mut body, module, func);
         let ty = e.ty.clone();
         *e = expr(IrExprKind::Lambda { params, body: Box::new(body), lambda_id: None }, ty, span);
     }
@@ -312,17 +430,27 @@ impl<'a> Guard<'a> {
 impl IrMutVisitor for Guard<'_> {
     fn visit_expr_mut(&mut self, e: &mut IrExpr) {
         walk_expr_mut(self, e);
+        let own = self.declared.is_some();
         match &e.kind {
             IrExprKind::Call { target: CallTarget::Module { module, func, .. }, .. } => {
                 let (module, func) = (*module, *func);
-                self.call(e, module, func);
+                self.call(e, Some(module), func);
             }
-            IrExprKind::FnRef { name } => {
-                if let Some((module, func)) = name.as_str().split_once('.') {
-                    let (module, func) = (module.to_string(), func.to_string());
-                    self.value(e, &module, &func);
+            IrExprKind::Call { target: CallTarget::Named { name }, .. } if own => {
+                let name = *name;
+                self.call(e, None, name);
+            }
+            IrExprKind::FnRef { name } => match name.as_str().split_once('.') {
+                Some((module, func)) => {
+                    let (module, func) = (sym(module), sym(func));
+                    self.value(e, Some(module), func);
                 }
-            }
+                None if own => {
+                    let name = *name;
+                    self.value(e, None, name);
+                }
+                None => {}
+            },
             _ => {}
         }
     }
@@ -335,17 +463,19 @@ pub(super) fn apply_to_entry(mut program: IrProgram, entry_is_bundled: bool) -> 
     program
 }
 
-pub(super) fn apply(functions: &mut [IrFunction], top_lets: &mut [IrTopLet], vars: &mut VarTable, package: Option<Sym>) {
-    let Some(guards) = installed() else { return };
-    let leg = if WASM_LEG.with(|leg| leg.get()) { &guards.wasm } else { &guards.native };
-    let grants: &[Option<String>] = match package {
+fn grants_of(leg: &LegGuards, package: Option<Sym>) -> &[Option<String>] {
+    match package {
         Some(key) => leg.packages.get(&key).map_or(&[][..], |g| g.as_slice()),
         None => leg.root.as_slice(),
-    };
+    }
+}
+
+fn guard_table(functions: &mut [IrFunction], top_lets: &mut [IrTopLet], vars: &mut VarTable, leg: &LegGuards, package: Option<Sym>, declared: Option<Declared<'_>>) {
+    let grants = grants_of(leg, package);
     if grants.iter().all(|g| g.is_none()) {
         return;
     }
-    let mut guard = Guard { vars, guards: leg, grants, errors: Vec::new() };
+    let mut guard = Guard { vars, guards: leg, grants, errors: Vec::new(), declared };
     for f in functions.iter_mut() {
         guard.visit_expr_mut(&mut f.body);
     }
@@ -355,5 +485,46 @@ pub(super) fn apply(functions: &mut [IrFunction], top_lets: &mut [IrTopLet], var
     let found = guard.errors;
     if !found.is_empty() {
         ERRORS.with(|errors| errors.borrow_mut().extend(found));
+    }
+}
+
+pub(super) fn apply(functions: &mut [IrFunction], top_lets: &mut [IrTopLet], vars: &mut VarTable, package: Option<Sym>) {
+    let Some(guards) = installed() else { return };
+    let leg = if WASM_LEG.with(|leg| leg.get()) { &guards.wasm } else { &guards.native };
+    guard_table(functions, top_lets, vars, leg, package, None);
+}
+
+fn own_marks(functions: &[IrFunction], package: Option<Sym>) -> HashMap<Sym, Vec<Marked>> {
+    let key = package.map(|p| p.to_string()).unwrap_or_default();
+    functions.iter().map(|f| (f.name, marked_of(f, &key))).filter(|(_, found)| !found.is_empty()).collect()
+}
+
+pub fn apply_declared(program: &mut IrProgram) {
+    if almide_ir::native_review::is_empty() {
+        return;
+    }
+    let Some(guards) = installed() else { return };
+    let leg = if WASM_LEG.with(|leg| leg.get()) { &guards.wasm } else { &guards.native };
+    if leg.marks.is_empty() {
+        return;
+    }
+    let entry = own_marks(&program.functions, None);
+    let tables: Vec<HashMap<Sym, Vec<Marked>>> = program.modules.iter().map(|m| own_marks(&m.functions, m.package)).collect();
+    let mut modules: HashMap<(Sym, Sym), Vec<Marked>> = HashMap::new();
+    for (m, own) in program.modules.iter().zip(&tables) {
+        for (func, found) in own {
+            modules.insert((m.name, *func), found.clone());
+            if let Some(versioned) = m.versioned_name {
+                modules.insert((versioned, *func), found.clone());
+            }
+        }
+    }
+    if entry.is_empty() && modules.is_empty() {
+        return;
+    }
+    let at_entry = Declared { own: &entry, modules: &modules };
+    guard_table(&mut program.functions, &mut program.top_lets, &mut program.var_table, leg, None, Some(at_entry));
+    for (m, own) in program.modules.iter_mut().zip(&tables) {
+        guard_table(&mut m.functions, &mut m.top_lets, &mut m.var_table, leg, m.package, Some(Declared { own, modules: &modules }));
     }
 }

@@ -139,6 +139,9 @@ pub(crate) fn lower_user_modules(
         lower_one_user_module(checker, module, module_irs, ir_program, &sources, &mut module_diags, is_test);
     }
     resolved.sources = sources;
+    if let Some(ir) = ir_program.as_mut() {
+        almide::lower::place_guard::apply_declared(ir);
+    }
     module_diags
 }
 

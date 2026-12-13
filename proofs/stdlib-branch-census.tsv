@@ -5,12 +5,12 @@
 # runtime-core codegen. Only distribution and runtime-core codegen may grow;
 # the rows in the other classes may only fall, and `ceiling` is their count.
 # Checked by scripts/check-stdlib-branch-census.py.
-# ceiling = 203
+# ceiling = 202
 file	function	class	note
 crates/almide-codegen/src/effect_flow/index.rs	Index::build	safety	per-fn stdlib flag the scan branches on
 crates/almide-codegen/src/effect_flow/mod.rs	infer	safety	report attribution: library vs own vs package; harmless if only labelling
 crates/almide-codegen/src/effect_flow/mod.rs	is_own_table	safety	report attribution: library vs own vs package; harmless if only labelling
-crates/almide-codegen/src/effect_flow/mod.rs	scan_function	safety	stdlib: @inline_rust not foreign, @extern = all effects, @halts report-only; package: @extern/@inline_rust = the package's native slot (whole grant). Open: D3 per-fn declaration replaces OfPackage
+crates/almide-codegen/src/effect_flow/mod.rs	scan_function	safety	stdlib: @inline_rust not foreign, @extern = all effects, @halts report-only; package: @extern/@inline_rust = the package's native slot (whole grant), or what the fn declares when a matched review record covers it (D3). Open: the SDK modules answered by their records too (PR6)
 crates/almide-codegen/src/effect_flow/scan.rs	Scan::call	safety	a stdlib callee's effects come from its declaration (module_to_effect), a package callee's from its scanned body. Open: D3 declarations on any fn, used when bound to a review record
 crates/almide-codegen/src/effect_flow/scan.rs	Scan::fn_ref	safety	a stdlib callee's effects come from its declaration (module_to_effect), a package callee's from its scanned body. Open: D3 declarations on any fn, used when bound to a review record
 crates/almide-codegen/src/fs_scope.rs	bundled_sources	safety	[permissions] fs native guards derived from @fs_path/@fs_glob/... on bundled intrinsics only. Open: read the marks from any declared native fn (D3)
@@ -18,7 +18,6 @@ crates/almide-codegen/src/fs_scope.rs	fs_judged_symbols	safety	[permissions] fs 
 crates/almide-codegen/src/fs_scope.rs	fs_runtime_guards	safety	[permissions] fs native guards derived from @fs_path/@fs_glob/... on bundled intrinsics only. Open: read the marks from any declared native fn (D3)
 crates/almide-codegen/src/fs_scope.rs	fs_write_only_symbols	safety	[permissions] fs native guards derived from @fs_path/@fs_glob/... on bundled intrinsics only. Open: read the marks from any declared native fn (D3)
 crates/almide-codegen/src/fs_scope.rs	intrinsic_symbols	safety	[permissions] fs native guards derived from @fs_path/@fs_glob/... on bundled intrinsics only. Open: read the marks from any declared native fn (D3)
-crates/almide-codegen/src/pass_effect_inference.rs	foreign_code	safety	the stdlib/package split of foreign code: a stdlib @extern has declared effects, a package's is the whole native grant
 crates/almide-codegen/src/pass_effect_inference.rs	is_stdlib_module	safety	origin predicate (no package, no versioned name, stdlib name) the effect split rests on
 crates/almide-codegen/src/pass_effect_inference.rs	module_to_effect	safety	a stdlib callee's effects and place judges come from its declaration
 crates/almide-codegen/src/pass_fan_lowering.rs	OrderedReach::minted_reaches_ordered	safety	@ordered: fan arms run sequentially; only stdlib can declare it. Open: honour @ordered on native package fns (D3)

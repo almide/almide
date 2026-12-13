@@ -3,7 +3,7 @@ use std::path::{Component, Path, PathBuf};
 
 use almide::ir::effect::{Effect, EffectMap};
 use almide::ir::visit::IrVisitor;
-use almide::ir::{CallTarget, IrExpr, IrExprKind, IrProgram, IrStmt, IrStmtKind, VarId, VarTable};
+use almide::ir::{CallTarget, IrExpr, IrExprKind, IrFunction, IrProgram, IrStmt, IrStmtKind, VarId, VarTable};
 
 use super::grant_gate::RunKind;
 use super::proc_spawn::{marked, CommandAt};
@@ -122,6 +122,50 @@ fn kinds_of(mark: &str, module: &str, func: &str) -> Vec<PlaceKind> {
     }
 }
 
+fn declared_kinds(mark: &str, effects: &[Effect]) -> Vec<PlaceKind> {
+    match mark {
+        "env_name" => vec![PlaceKind::Env],
+        "net_host" | "net_url" => vec![PlaceKind::Net],
+        "spawns_process" => vec![PlaceKind::Proc],
+        _ => {
+            let kinds: Vec<PlaceKind> =
+                [PlaceKind::FsRead, PlaceKind::FsWrite].into_iter().filter(|kind| effects.iter().any(|e| PlaceKind::of(*e) == Some(*kind))).collect();
+            if kinds.is_empty() { vec![PlaceKind::FsRead, PlaceKind::FsWrite] } else { kinds }
+        }
+    }
+}
+
+type DeclaredMarks = std::collections::HashMap<(String, String), Vec<(&'static str, Option<CommandAt>, Vec<PlaceKind>)>>;
+
+fn declared_marks(ir: &IrProgram) -> DeclaredMarks {
+    let mut out = DeclaredMarks::new();
+    let mut add = |module: &str, package: &str, f: &IrFunction| {
+        if !almide::ir::native_review::covers(package, f) {
+            return;
+        }
+        let effects = almide::ir::native_review::declared_effects(&f.attrs);
+        for (mark, index) in MARKS {
+            let Some(attr) = f.attrs.iter().find(|a| a.name.as_str() == *mark) else { continue };
+            let Some(arg) = attr.args.get(*index) else { continue };
+            let at = match &arg.value {
+                almide::ast::AttrValue::Ident { name } => f.params.iter().position(|p| p.name == *name).map(CommandAt::Arg),
+                _ => None,
+            };
+            out.entry((module.to_string(), f.name.to_string())).or_default().push((*mark, at, declared_kinds(mark, &effects)));
+        }
+    };
+    for f in &ir.functions {
+        add("", "", f);
+    }
+    for m in &ir.modules {
+        let package = m.package.map(|p| p.to_string()).unwrap_or_default();
+        for f in &m.functions {
+            add(m.name.as_str(), &package, f);
+        }
+    }
+    out
+}
+
 type Hoisted = std::collections::HashMap<VarId, IrExpr>;
 
 const HOISTED: &str = "__place_arg_";
@@ -181,10 +225,24 @@ struct Uses<'a> {
     found: Vec<PlaceUse>,
     vars: &'a VarTable,
     hoisted: Hoisted,
+    declared: &'a DeclaredMarks,
+    module: &'a str,
 }
 
 impl Uses<'_> {
+    fn record_declared(&mut self, module: &str, func: &str, args: Option<&[IrExpr]>, line: Option<usize>) {
+        let Some(found) = self.declared.get(&(module.to_string(), func.to_string())) else { return };
+        let callee = if module.is_empty() { func.to_string() } else { format!("{module}.{func}") };
+        for (_, at, kinds) in found {
+            let place = args.zip(at.as_ref()).and_then(|(args, at)| literal_at(at, args, &self.hoisted)).map(str::to_string);
+            for kind in kinds {
+                self.found.push(PlaceUse { kind: *kind, place: place.clone(), callee: callee.clone(), line });
+            }
+        }
+    }
+
     fn record(&mut self, module: &str, func: &str, args: Option<&[IrExpr]>, line: Option<usize>) {
+        self.record_declared(module, func, args, line);
         if almide_types::stdlib_info::is_signals_process_stdlib_fn(module, func) {
             self.found.push(PlaceUse { kind: PlaceKind::Proc, place: Some(SIGNAL_COMMAND.to_string()), callee: format!("{module}.{func}"), line });
         }
@@ -223,11 +281,17 @@ impl IrVisitor for Uses<'_> {
             IrExprKind::Call { target: CallTarget::Module { module, func, .. }, args, .. } => {
                 self.record(module.as_str(), func.as_str(), Some(args), line);
             }
-            IrExprKind::FnRef { name } => {
-                if let Some((module, func)) = name.as_str().split_once('.') {
-                    self.record(module, func, None, line);
-                }
+            IrExprKind::Call { target: CallTarget::Named { name }, args, .. } => {
+                let own = self.module;
+                self.record_declared(own, name.as_str(), Some(args), line);
             }
+            IrExprKind::FnRef { name } => match name.as_str().split_once('.') {
+                Some((module, func)) => self.record(module, func, None, line),
+                None => {
+                    let own = self.module;
+                    self.record_declared(own, name.as_str(), None, line);
+                }
+            },
             _ => {}
         }
         almide::ir::visit::walk_expr(self, e);
@@ -256,26 +320,27 @@ pub(crate) fn kinds_granted(allowed: &std::collections::HashSet<Effect>) -> Vec<
 
 pub(crate) fn uses(ir: &IrProgram, map: &EffectMap, kind: RunKind) -> BTreeMap<String, ScopedUses> {
     let mut out: BTreeMap<String, ScopedUses> = BTreeMap::new();
-    let mut scan = |fe: Option<&almide::ir::effect::FunctionEffects>, vars: &VarTable, bodies: &mut dyn Iterator<Item = &IrExpr>| {
+    let declared = declared_marks(ir);
+    let mut scan = |fe: Option<&almide::ir::effect::FunctionEffects>, module: &str, vars: &VarTable, bodies: &mut dyn Iterator<Item = &IrExpr>| {
         let Some(fe) = fe else { return };
         if fe.library {
             return;
         }
         let Some(in_tests) = super::grant_gate::judged_in_tests(fe, kind) else { return };
-        let mut uses = Uses { found: Vec::new(), vars, hoisted: Hoisted::new() };
+        let mut uses = Uses { found: Vec::new(), vars, hoisted: Hoisted::new(), declared: &declared, module };
         bodies.for_each(|body| uses.visit_expr(body));
         let scoped = out.entry(fe.package.clone()).or_default();
         if in_tests { scoped.tests.extend(uses.found) } else { scoped.program.extend(uses.found) }
     };
     for f in &ir.functions {
-        scan(map.functions.get(f.name.as_str()), &ir.var_table, &mut std::iter::once(&f.body));
+        scan(map.functions.get(f.name.as_str()), "", &ir.var_table, &mut std::iter::once(&f.body));
     }
-    scan(map.top_levels.get("<top-level>"), &ir.var_table, &mut ir.top_lets.iter().map(|l| &l.value));
+    scan(map.top_levels.get("<top-level>"), "", &ir.var_table, &mut ir.top_lets.iter().map(|l| &l.value));
     for m in &ir.modules {
         for f in &m.functions {
-            scan(map.functions.get(&format!("{}.{}", m.name, f.name)), &m.var_table, &mut std::iter::once(&f.body));
+            scan(map.functions.get(&format!("{}.{}", m.name, f.name)), m.name.as_str(), &m.var_table, &mut std::iter::once(&f.body));
         }
-        scan(map.top_levels.get(&format!("{}.<top-level>", m.name)), &m.var_table, &mut m.top_lets.iter().map(|l| &l.value));
+        scan(map.top_levels.get(&format!("{}.<top-level>", m.name)), m.name.as_str(), &m.var_table, &mut m.top_lets.iter().map(|l| &l.value));
     }
     out
 }
