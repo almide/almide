@@ -65,14 +65,14 @@ jobs:
       - name: Sign the records the key has not signed
         id: sign
         env:
-          ALMIDE_SDK_REVIEW_KEY: ${{ secrets.ALMIDE_SDK_REVIEW_KEY }}
+          SDK_REVIEW_KEY: ${{ secrets.ALMIDE_SDK_REVIEW_KEY }}
         run: |
           set -euo pipefail
           trusted=$(python3 -c 'import tomllib; print("\n".join(s["key"] for s in tomllib.load(open("src/default_trust.toml","rb")).get("signer", [])))')
           umask 077
           pem=$(mktemp)
           trap 'rm -f "$pem"' EXIT
-          printf '%s\n' "$ALMIDE_SDK_REVIEW_KEY" > "$pem"
+          printf '%s\n' "$SDK_REVIEW_KEY" > "$pem"
           chmod 600 "$pem"
           signed=""
           for record in stdlib/review/*.toml; do
