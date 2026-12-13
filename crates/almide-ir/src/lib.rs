@@ -1,16 +1,3 @@
-/// Typed IR data types.
-///
-/// Owns:     IR node definitions, use-count computation
-/// Does NOT: construction (lower.rs), consumption (codegen)
-///
-/// Design goals:
-/// - Every node carries full `Ty` (no runtime type queries during codegen)
-/// - VarId for all variables (eliminates shadowing bugs)
-/// - Type-dispatched operators (emitters never re-derive arithmetic variant)
-/// - Pipes, UFCS, string interpolation desugared once
-/// - Patterns compiled with VarId bindings
-/// - Call targets resolved (module calls, constructors, free functions)
-
 use std::collections::HashSet;
 use serde::{Serialize, Deserialize};
 pub use almide_base::Span;
@@ -68,8 +55,6 @@ pub use visit::{IrVisitor, walk_expr, walk_stmt, walk_pattern};
 pub use visit_mut::{IrMutVisitor, walk_expr_mut, walk_stmt_mut, walk_pattern_mut};
 pub use substitute::{substitute_var_in_expr, substitute_var_in_stmt};
 pub use mono_name::{mono_instance_name, mono_instance_base, mono_base_or_self};
-
-// ── Identifiers ─────────────────────────────────────────────────
 
 /// Unique variable identifier. Eliminates shadowing ambiguity.
 /// `Ord` so VarId sets can be `BTreeSet` for deterministic iteration
@@ -130,8 +115,6 @@ impl DefTable {
     pub fn is_empty(&self) -> bool { self.entries.is_empty() }
 }
 
-// ── Operators (type-dispatched) ─────────────────────────────────
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BinOp {
@@ -172,8 +155,6 @@ impl BinOp {
 pub enum UnOp {
     NegInt, NegFloat, Not,
 }
-
-// ── Variable metadata ───────────────────────────────────────────
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -291,16 +272,12 @@ impl VarTable {
     }
 }
 
-// ── String interpolation ────────────────────────────────────────
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum IrStringPart {
     Lit { value: String },
     Expr { expr: IrExpr },
 }
-
-// ── Patterns (for match arms) ───────────────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -341,8 +318,6 @@ pub struct IrMatchArm {
     pub body: IrExpr,
 }
 
-// ── Call targets (resolved) ─────────────────────────────────────
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum CallTarget {
@@ -355,8 +330,6 @@ pub enum CallTarget {
     /// Computed callee: `(fn_expr)(args)`
     Computed { callee: Box<IrExpr> },
 }
-
-// ── Expressions ─────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IrExpr {
@@ -385,29 +358,24 @@ impl Default for IrExpr {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum IrExprKind {
-    // ── Literals ──
     LitInt { value: i64 },
     LitFloat { value: f64 },
     LitStr { value: String },
     LitBool { value: bool },
     Unit,
 
-    // ── Variables ──
     Var { id: VarId },
     /// Reference to a named function used as a value (e.g., `list.map(xs, double)`)
     FnRef { name: Sym },
 
-    // ── Operators (type-dispatched) ──
     BinOp { op: BinOp, left: Box<IrExpr>, right: Box<IrExpr> },
     UnOp { op: UnOp, operand: Box<IrExpr> },
 
-    // ── Control flow ──
     If { cond: Box<IrExpr>, then: Box<IrExpr>, else_: Box<IrExpr> },
     Match { subject: Box<IrExpr>, arms: Vec<IrMatchArm> },
     Block { stmts: Vec<IrStmt>, expr: Option<Box<IrExpr>> },
     Fan { exprs: Vec<IrExpr> },
 
-    // ── Loops ──
     ForIn {
         var: VarId,
         var_tuple: Option<Vec<VarId>>,
@@ -418,7 +386,6 @@ pub enum IrExprKind {
     Break,
     Continue,
 
-    // ── Calls (fully resolved) ──
     Call { target: CallTarget, args: Vec<IrExpr>, #[serde(default, skip_serializing_if = "Vec::is_empty")] type_args: Vec<Ty> },
     /// Tail call: same as Call but emits `return_call` in WASM.
     /// Inserted by TailCallMarkPass for calls in tail position.
@@ -430,7 +397,6 @@ pub enum IrExprKind {
     /// `docs/roadmap/active/dispatch-unification-plan.md` §Phase 1e-2.
     RuntimeCall { symbol: Sym, args: Vec<IrExpr> },
 
-    // ── Collections ──
     List { elements: Vec<IrExpr> },
     MapLiteral { entries: Vec<(IrExpr, IrExpr)> },
     EmptyMap,
@@ -439,20 +405,16 @@ pub enum IrExprKind {
     Tuple { elements: Vec<IrExpr> },
     Range { start: Box<IrExpr>, end: Box<IrExpr>, inclusive: bool },
 
-    // ── Access ──
     Member { object: Box<IrExpr>, field: Sym },
     TupleIndex { object: Box<IrExpr>, index: usize },
     IndexAccess { object: Box<IrExpr>, index: Box<IrExpr> },
     /// Map key lookup: `map[key]` → returns Option<V>. Distinct from IndexAccess (list).
     MapAccess { object: Box<IrExpr>, key: Box<IrExpr> },
 
-    // ── Functions ──
     Lambda { params: Vec<(VarId, Ty)>, body: Box<IrExpr>, lambda_id: Option<u32> },
 
-    // ── Strings ──
     StringInterp { parts: Vec<IrStringPart> },
 
-    // ── Result / Option ──
     ResultOk { expr: Box<IrExpr> },
     ResultErr { expr: Box<IrExpr> },
     OptionSome { expr: Box<IrExpr> },
@@ -467,7 +429,6 @@ pub enum IrExprKind {
     /// expr?.field — optional chaining
     OptionalChain { expr: Box<IrExpr>, field: Sym },
 
-    // ── Codegen-specific (inserted by Nanopass passes) ──
     /// Explicit clone: `expr.clone()` (Rust)
     Clone { expr: Box<IrExpr> },
     /// Explicit deref: `*expr` (Box'd pattern bindings)
@@ -508,7 +469,6 @@ pub enum IrExprKind {
         args: Vec<(Sym, IrExpr)>,
     },
 
-    // ── Closure Conversion (inserted by ClosureConversionPass, WASM target) ──
     /// Create a closure object: lifted function + captured environment.
     ClosureCreate {
         func_name: Sym,
@@ -520,7 +480,6 @@ pub enum IrExprKind {
         index: u32,
     },
 
-    // ── Iterator chain (inserted by StreamFusionPass, Rust target) ──
     /// Replaces runtime function calls for list operations with Rust iterator chains.
     /// `source.into_iter().step1().step2()...collector()`
     IterChain {
@@ -534,7 +493,6 @@ pub enum IrExprKind {
         collector: IterCollector,
     },
 
-    // ── Misc ──
     Hole,
     Todo { message: String },
 }
@@ -652,13 +610,6 @@ pub fn source_element_receivers<'a>(steps: &'a [IterStep], collector: &'a IterCo
     Some(out)
 }
 
-// ── Structural recursion helpers ────────────────────────────────
-//
-// `map_children` applies `f` to every direct child `IrExpr`.
-// All variants are listed explicitly (no wildcard) so that adding
-// a new IrExprKind variant causes a compile error here — forcing
-// the author to decide how its children should be traversed.
-
 impl IrExpr {
     /// Apply `f` to every immediate child expression, returning a new `IrExpr`.
     /// Leaf nodes (literals, Var, Unit, …) are returned unchanged.
@@ -667,7 +618,6 @@ impl IrExpr {
         let span = self.span;
         let def_id = self.def_id;
         let kind = match self.kind {
-            // ── Leaves (no child expressions) ──
             IrExprKind::LitInt { .. } | IrExprKind::LitFloat { .. }
             | IrExprKind::LitStr { .. } | IrExprKind::LitBool { .. }
             | IrExprKind::Unit | IrExprKind::Var { .. } | IrExprKind::FnRef { .. }
@@ -677,7 +627,6 @@ impl IrExpr {
             | IrExprKind::ClosureCreate { .. } | IrExprKind::EnvLoad { .. }
             | IrExprKind::Hole | IrExprKind::Todo { .. } => self.kind,
 
-            // ── Unary wrappers ──
             IrExprKind::UnOp { op, operand } => IrExprKind::UnOp { op, operand: Box::new(f(*operand)) },
             IrExprKind::Clone { expr } => IrExprKind::Clone { expr: Box::new(f(*expr)) },
             IrExprKind::Deref { expr } => IrExprKind::Deref { expr: Box::new(f(*expr)) },
@@ -692,7 +641,6 @@ impl IrExpr {
             IrExprKind::ResultErr { expr } => IrExprKind::ResultErr { expr: Box::new(f(*expr)) },
             IrExprKind::ToOption { expr } => IrExprKind::ToOption { expr: Box::new(f(*expr)) },
 
-            // ── Binary / access ──
             IrExprKind::BinOp { op, left, right } => IrExprKind::BinOp {
                 op, left: Box::new(f(*left)), right: Box::new(f(*right)),
             },
@@ -712,7 +660,6 @@ impl IrExpr {
                 start: Box::new(f(*start)), end: Box::new(f(*end)), inclusive,
             },
 
-            // ── Control flow ──
             IrExprKind::If { cond, then, else_ } => IrExprKind::If {
                 cond: Box::new(f(*cond)), then: Box::new(f(*then)), else_: Box::new(f(*else_)),
             },
@@ -729,7 +676,6 @@ impl IrExpr {
                 expr: expr.map(|e| Box::new(f(*e))),
             },
 
-            // ── Loops ──
             IrExprKind::ForIn { var, var_tuple, iterable, body } => IrExprKind::ForIn {
                 var, var_tuple,
                 iterable: Box::new(f(*iterable)),
@@ -740,7 +686,6 @@ impl IrExpr {
                 body: body.into_iter().map(|s| s.map_exprs(f)).collect(),
             },
 
-            // ── Calls ──
             IrExprKind::Call { target, args, type_args } => {
                 let args = args.into_iter().map(|a| f(a)).collect();
                 let target = match target {
@@ -764,7 +709,6 @@ impl IrExpr {
                 IrExprKind::TailCall { target, args }
             }
 
-            // ── Collections ──
             IrExprKind::List { elements } => IrExprKind::List {
                 elements: elements.into_iter().map(|e| f(e)).collect(),
             },
@@ -785,7 +729,6 @@ impl IrExpr {
                 entries: entries.into_iter().map(|(k, v)| (f(k), f(v))).collect(),
             },
 
-            // ── Functions ──
             IrExprKind::Lambda { params, body, lambda_id } => IrExprKind::Lambda {
                 params, body: Box::new(f(*body)), lambda_id,
             },
@@ -796,7 +739,6 @@ impl IrExpr {
                 template, args: args.into_iter().map(|(n, a)| (n, f(a))).collect(),
             },
 
-            // ── Strings ──
             IrExprKind::StringInterp { parts } => IrExprKind::StringInterp {
                 parts: parts.into_iter().map(|p| match p {
                     IrStringPart::Expr { expr } => IrStringPart::Expr { expr: f(expr) },
@@ -804,7 +746,6 @@ impl IrExpr {
                 }).collect(),
             },
 
-            // ── Iterator chain ──
             IrExprKind::IterChain { source, consume, steps, collector } => IrExprKind::IterChain {
                 source: Box::new(f(*source)),
                 consume,
