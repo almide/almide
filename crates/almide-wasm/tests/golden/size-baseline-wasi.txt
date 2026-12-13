@@ -102,7 +102,7 @@
 9265	spec/wasm_cross/closure_captured_map_key_write.almd
 7227	spec/wasm_cross/closure_captured_map_records.almd
 10920	spec/wasm_cross/closure_captured_record_field_mutation.almd
-7765	spec/wasm_cross/closure_mut_arg_in_nested_match.almd
+7771	spec/wasm_cross/closure_mut_arg_in_nested_match.almd
 6439	spec/wasm_cross/closure_reads_var_written_by_mut_call.almd
 6041	spec/wasm_cross/closure_rich_list_capture.almd
 7044	spec/wasm_cross/closure_scalar_captures.almd
@@ -458,7 +458,7 @@
 33090	spec/wasm_cross/json_value.almd
 2407	spec/wasm_cross/kernel_conformance.almd
 3511	spec/wasm_cross/koka_hqueens.almd
-3379	spec/wasm_cross/lambda_captures_mut_param.almd
+3382	spec/wasm_cross/lambda_captures_mut_param.almd
 17832	spec/wasm_cross/lambda_failure_channel.almd
 4930	spec/wasm_cross/leak_free_list_rest_exit.almd
 9197	spec/wasm_cross/leak_free_map_walk_exit.almd
@@ -623,10 +623,10 @@
 12326	spec/wasm_cross/mut_param_alias_in_place_mutators.almd
 4160	spec/wasm_cross/mut_param_branch_forward.almd
 5279	spec/wasm_cross/mut_param_call_chain.almd
-10852	spec/wasm_cross/mut_param_cell_tail_capture_read.almd
-6096	spec/wasm_cross/mut_param_cell_tail_capture_write.almd
-4044	spec/wasm_cross/mut_param_closure_capture_read.almd
-6860	spec/wasm_cross/mut_param_closure_capture_write.almd
+10876	spec/wasm_cross/mut_param_cell_tail_capture_read.almd
+6126	spec/wasm_cross/mut_param_cell_tail_capture_write.almd
+4050	spec/wasm_cross/mut_param_closure_capture_read.almd
+6869	spec/wasm_cross/mut_param_closure_capture_write.almd
 7872	spec/wasm_cross/mut_param_closure_field_path_write.almd
 2635	spec/wasm_cross/mut_param_copy_kept_closure.almd
 3668	spec/wasm_cross/mut_param_copy_kept_when_read.almd
@@ -635,7 +635,7 @@
 2645	spec/wasm_cross/mut_param_effect_never_err.almd
 5873	spec/wasm_cross/mut_param_effect_unpropagated.almd
 11082	spec/wasm_cross/mut_param_err_write_visible.almd
-4427	spec/wasm_cross/mut_param_fn_value_alternatives.almd
+4448	spec/wasm_cross/mut_param_fn_value_alternatives.almd
 4829	spec/wasm_cross/mut_param_global_callee_sees_precall.almd
 3119	spec/wasm_cross/mut_param_global_no_reach_in_place.almd
 14376	spec/wasm_cross/mut_param_interpolated.almd

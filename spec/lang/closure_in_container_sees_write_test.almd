@@ -1,0 +1,95 @@
+// @contract: C-319
+// #5308: a closure kept in a container shares the local it captured, however
+// the local is written next. The verified native render lent the local's buffer
+// to a `mut` parameter as if no closure could still read it, and copied a list
+// into the closure as if an element write could not be missed: the closure
+// answered from the value the local had when the closure was made.
+// tests/closure_in_container_sees_write_test.rs crosses the routes a closure
+// can take with the writes.
+type Box = { f: () -> Int, k: Int }
+
+type Slot = | Empty | Full(() -> Int)
+
+var kept: List[() -> Int] = []
+
+fn grow(mut l: List[Int]) -> Unit = list.push(l, 1)
+
+fn extend(mut s: String) -> Unit = {
+  s = s + "c"
+}
+
+fn sum(fs: List[() -> Int]) -> Int = {
+  let held = fs
+  var t = 0
+  for f in held {
+    t = t + f()
+  }
+  t
+}
+
+fn boxed(f: () -> Int) -> Box = Box { f: f, k: 1 }
+
+fn filled(f: () -> Int) -> Slot = Full(f)
+
+fn keep(f: () -> Int) -> Unit = list.push(kept, f)
+
+fn keep_in(mut fs: List[() -> Int], f: () -> Int) -> Unit = list.push(fs, f)
+
+test "a pushed closure sees a mut-parameter write to a list" {
+  var x: List[Int] = []
+  var hooks: List[() -> Int] = []
+  list.push(hooks, () => list.len(x))
+  grow(x)
+  assert_eq(sum(hooks), 1)
+  grow(x)
+  assert_eq(sum(hooks), 2)
+}
+
+test "and to a string" {
+  var s = "ab"
+  var hooks: List[() -> Int] = []
+  list.push(hooks, () => string.len(s))
+  extend(s)
+  assert_eq(sum(hooks), 3)
+}
+
+test "a callee returns the closure inside a record or a variant" {
+  var x: List[Int] = []
+  let b = boxed(() => list.len(x))
+  let s = filled(() => list.len(x) * 10)
+  grow(x)
+  assert_eq((b.f)(), 1)
+  match s {
+    Full(f) => assert_eq(f(), 10),
+    Empty => assert(false),
+  }
+}
+
+test "a callee keeps the closure in a module variable or its own mut parameter" {
+  var x: List[Int] = []
+  kept = []
+  keep(() => list.len(x))
+  var mine: List[() -> Int] = []
+  keep_in(mine, () => list.len(x) * 10)
+  grow(x)
+  assert_eq(sum(kept), 1)
+  assert_eq(sum(mine), 10)
+}
+
+test "an element write is seen too" {
+  var x = [7]
+  let one = [
+    () => x[0]
+  ]
+  var more: List[() -> Int] = []
+  list.push(more, () => x[0] * 10)
+  let pair = (() => x[0] + 100, 1)
+  x[0] = 3
+  assert_eq(one[0](), 3)
+  assert_eq(sum(more), 30)
+  assert_eq((pair.0)(), 103)
+  for i in 0..<2 {
+    x[0] = x[0] + 1
+  }
+  assert_eq(one[0](), 5)
+}
