@@ -172,7 +172,11 @@
 # its issue) as UNCOMPENSATED: 62 -> 64. The same inventory reading.
 # 2026-12-13: the comment gate maps two limits it does not cover (directories not
 # yet cleaned, and a kept comment that is wrong) as UNCOMPENSATED: 64 -> 66.
-# uncompensated_blind_ceiling = "66"
+# 2026-12-13: the SDK trust debt gate (ADR-0046 D2) maps two limits it does not
+# cover (an SDK module's trust written in the runtime core in prose that names
+# no runtime file or host symbol, and a row that understates its paragraph) as
+# UNCOMPENSATED: 66 -> 68. The same inventory reading.
+# uncompensated_blind_ceiling = "68"
 #
 # History of the unverified ceiling: it moved 0 -> 2 when enumerating the
 # Almide gates (#2128) brought `output-parity` and `fuzz-track-record` INTO the
@@ -1951,6 +1955,16 @@ evidence = "landing (2026-11-01, #4005 A4, #4395): `--self-test` runs in CI and 
 measures = "which declared String producers lack a ledger row: the public stdlib signatures, host op numbers, self-hosted prims, prim.alloc_str minting sources and emitter helpers. Also whether each validates/construction row's cited test exists, calls its producer, checks with the utf8_ok oracle and holds a byte no UTF-8 contains, and the open rows against open_ceiling. Read from docs/stdlib/*.md, stdlib/*.almd, crates/almide-wasm/src, crates/almide-wasm-run/src, crates/almide-wasi/src and proofs/utf8-producers.toml"
 varies = "landing (2026-11-01): 18 problems on the first run of the drafted ledger -> 0; revived onto the 11-05 base (sec-a4-revive): 17 problems (13 host ops and 3 stdlib fns added since, one stale fn) -> 0 once each got its row; 19 open rows, moving down as the host-boundary fix lands"
 blind = "a cited test that holds the invalid corpus and calls its producer but never routes the one into the other (the check is textual) -> UNCOMPENSATED; a wrong none / message / typed / obligation verdict, which needs no evidence -> UNCOMPENSATED; whether a cited test passes -> spec/stdlib/utf8_string_producers_test.almd run by `almide test spec/` on native and wasm, and tests/utf8_host_boundary_test.rs under cargo test; a String the incumbent emitter mints inline while lowering a stdlib call (neither a helper nor a stdlib source) -> spec/stdlib/utf8_string_producers_test.almd (it runs those calls on wasm); a host fn row's `ops` list (declared, not derived) -> tests/utf8_host_boundary_test.rs; the native leg's Strings (Rust String, and the runtime's unchecked conversions) -> scripts/check-runtime-unsafe.sh"
+
+[[gate]]
+path = "scripts/check-sdk-trust-debt.py"
+reads = "structured"
+wired_by = ".github/workflows/ci.yml"
+class = "NEGATIVE_TESTED"
+evidence = "landing (2026-12-13, ADR-0046 D2): `--self-test` runs in CI before every real check and forges, from the committed TRUSTED_BASE.md and proofs/sdk-trust-debt.tsv, a new row under a raised ceiling, a raised ceiling, a new row under the old ceiling, a row renamed to a new id, a dropped row whose ceiling stayed, a row of a runtime-core module, a row naming no paragraph, a module moved into runtime_core_modules, a core module no list declares, an SDK paragraph no row names, `runtime/rs/src/http.rs` and `almide_rt_process_exec` written into the runtime-core part, a document without the SDK part and a list without its ceiling, requiring each to be refused for its own reason, and accepts the tree against itself, a bootstrap, a dropped row with its ceiling lowered, a reworded entry and a runtime-core file named in the core."
+measures = "the SDK-module entries of proofs/TRUSTED_BASE.md's last part as rows of proofs/sdk-trust-debt.tsv: their ids against the base commit's, the row count against debt_ceiling and the ceiling against the base's, and the SDK modules' runtime files and almide_rt_ symbols named in the runtime-core part (SDK modules: STDLIB_MODULES and HOST_CALL_MODULES of crates/almide-types/src/generated/modules.rs minus runtime_core_modules)"
+varies = "landing (2026-12-13): bootstrap at 19 rows over 13 modules; the self-test's forged list (20 rows under a ceiling of 19) reads a row the base did not have"
+blind = "an SDK module's trust written in the runtime-core part in prose that names neither its runtime file nor an almide_rt_ symbol -> UNCOMPENSATED; a row whose `trusted` cell understates what its paragraph trusts (the cell is read, not compared with the prose) -> UNCOMPENSATED; an SDK module's unsafe lines, counted per runtime file -> scripts/check-runtime-unsafe.sh"
 
 [[gate]]
 path = "scripts/check-native-walls.sh"
