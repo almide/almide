@@ -18,6 +18,7 @@
 //!   x!  (x : Result[A, E])      → match x { ok(v) => v, err(e) => err((e, b))! }
 //!   guard c else err(m)         → guard c else err((m, b))
 //!   guard c else v              → guard c else ok(<v paired>)
+//!   guard c else r  (a Result)  → guard c else ok(<r! paired>), its `!` as above
 //!
 //! and the tail `(ret, b)` becomes `ok((ret, b))`.
 //!
@@ -38,14 +39,16 @@
 //!
 //!   match f(p, ..) { ok((r, b)) => { p = b; r }, err((e, b)) => { p = b; err(e)! } }
 //!
-//! Any other place dies with the propagation, so its err arm only re-raises:
+//! So does a module variable, and inside a closure a captured variable: the
+//! next reader sees what the callee wrote before it erred (#5300). Any other
+//! place dies with the propagation, so its err arm only re-raises:
 //!
 //!   { let (r, b) = match f(p, ..) { ok(x) => x, err((e, _)) => err(e)! }; p = b; r }
 //!
 //! A fn whose raises cannot all be paired keeps the #1576 form (ok arm
-//! only); its unpropagated call sites stay walled. That is an Option-typed
-//! `!` or an error of another type than `E` in the body, or a guard exiting
-//! with a Result value that is not an `err(..)` constructor.
+//! only); its unpropagated call sites stay walled. That is an error of another
+//! type than `E` in the body. (An Option's `!` is already spelled as an
+//! `err("none")!` here: `mut_param_option_bang`.)
 
 use std::collections::HashSet;
 
@@ -90,17 +93,9 @@ pub(crate) fn pairable(body: &IrExpr, chan: &Ty) -> bool {
         }
         fn visit_stmt(&mut self, s: &IrStmt) {
             if let IrStmtKind::Guard { else_, .. } = &s.kind {
-                // A raising exit is an `err(..)` constructor, bare or under
-                // `!`; a value exit is neither a Result nor a propagation.
-                let exit = through_empty_blocks(else_);
-                let ok = match &exit.kind {
-                    IrExprKind::ResultErr { .. } => true,
-                    IrExprKind::Unwrap { expr } | IrExprKind::Try { expr } => {
-                        matches!(through_empty_blocks(expr).kind, IrExprKind::ResultErr { .. })
-                    }
-                    _ => exit.ty.result_ok_ty().is_none(),
-                };
-                if !ok {
+                // An exit that is a whole Result raises its err as a tail
+                // does; a `!` in it is an operand like any other.
+                if !raises_err(else_) && !else_.ty.result_err_ty().is_none_or(|t| channel_admits(&t, self.1)) {
                     self.0 = false;
                     return;
                 }
@@ -120,6 +115,17 @@ fn through_empty_blocks(mut e: &IrExpr) -> &IrExpr {
         e = inner;
     }
     e
+}
+
+/// Is `e` an `err(..)` constructor, bare or under `!`?
+pub(crate) fn raises_err(e: &IrExpr) -> bool {
+    match &through_empty_blocks(e).kind {
+        IrExprKind::ResultErr { .. } => true,
+        IrExprKind::Unwrap { expr } | IrExprKind::Try { expr } => {
+            matches!(through_empty_blocks(expr).kind, IrExprKind::ResultErr { .. })
+        }
+        _ => false,
+    }
 }
 
 fn through_empty_blocks_mut(e: &mut IrExpr) -> &mut IrExpr {
@@ -508,6 +514,38 @@ pub(crate) fn own_buffers(
     std::iter::once(*idx).chain(extra.iter().map(|(i, _)| *i)).filter_map(|i| func.params.get(i).map(|p| p.var)).collect()
 }
 
+/// The places that outlive a raise out of the body being walked: the fn's own
+/// carried buffers ([`own_buffers`]), the module variables, and inside a
+/// closure every variable it captures.
+#[derive(Clone, Default)]
+pub(crate) struct Outliving {
+    vars: HashSet<VarId>,
+    /// Inside a closure: the vars it binds itself. Any other one is captured.
+    closure_own: Option<HashSet<VarId>>,
+}
+
+impl Outliving {
+    /// The module variables a body of this table can name: its module's own,
+    /// and the use-site vars of other modules' (`module_origin`).
+    pub(crate) fn globals(own: impl IntoIterator<Item = VarId>, vt: &VarTable) -> Outliving {
+        let imported = vt.entries.iter().enumerate().filter(|(_, v)| v.module_origin.is_some()).map(|(i, _)| VarId(i as u32));
+        Outliving { vars: own.into_iter().chain(imported).collect(), closure_own: None }
+    }
+
+    pub(crate) fn with_buffers(&self, buffers: HashSet<VarId>) -> Outliving {
+        Outliving { vars: self.vars.union(&buffers).copied().collect(), closure_own: None }
+    }
+
+    pub(crate) fn in_closure(&self, params: &[(VarId, Ty)], body: &IrExpr) -> Outliving {
+        let own = params.iter().map(|(v, _)| *v).chain(crate::free_vars::bound_vars(body)).collect();
+        Outliving { vars: self.vars.clone(), closure_own: Some(own) }
+    }
+
+    fn contains(&self, v: &VarId) -> bool {
+        self.vars.contains(v) || self.closure_own.as_ref().is_some_and(|own| !own.contains(v))
+    }
+}
+
 /// The recorded site blocks of carry callees, by [`site_key`], each with its
 /// callee's err channel type.
 pub(crate) type Sites = std::collections::HashMap<VarId, Ty>;
@@ -530,11 +568,11 @@ pub(crate) fn site_key(block: &IrExpr) -> Option<VarId> {
     }
 }
 
-/// A `!` over a recorded site block. When the block writes back into one of
-/// the walked fn's OWN carried buffers, the write-back is observable after
-/// the err (the fn's raise carries that buffer), so both arms write back and
-/// the err arm then re-raises ([`write_back_armwise`]). Any other place dies
-/// with the propagation, so the err arm only re-raises the message:
+/// A `!` over a recorded site block. When the block writes back into a place
+/// that outlives the raise ([`Outliving`]), the write-back is observable after
+/// the err, so both arms write back and the err arm then re-raises
+/// ([`write_back_armwise`]). Any other place dies with the propagation, so the
+/// err arm only re-raises the message:
 ///
 ///   { let <pat> = match f(p, ..) { ok(x) => x, err((e, _)) => err(e)! }; p = b; <tail> }
 ///
@@ -543,7 +581,7 @@ pub(crate) fn propagate_site(
     expr: &mut IrExpr,
     pending: &mut Sites,
     vt: &mut VarTable,
-    own_bufs: &HashSet<VarId>,
+    outliving: &Outliving,
 ) -> bool {
     let (IrExprKind::Unwrap { expr: inner } | IrExprKind::Try { expr: inner }) = &mut expr.kind else {
         return false;
@@ -553,12 +591,16 @@ pub(crate) fn propagate_site(
     let span = expr.span;
     let mut block = std::mem::replace(inner.as_mut(), placeholder());
     let IrExprKind::Block { stmts, .. } = &block.kind else { unreachable!("site_key matched a block") };
-    let writes_own = stmts[1..].iter().any(|s| match &s.kind {
-        IrStmtKind::Assign { var, .. } => own_bufs.contains(var),
-        IrStmtKind::FieldAssign { target, .. } => own_bufs.contains(target),
+    // A nested place's level temps are the block's own.
+    let temps: HashSet<VarId> = stmts[1..].iter().filter_map(|s| match &s.kind {
+        IrStmtKind::Bind { var, .. } => Some(*var),
+        _ => None,
+    }).collect();
+    let writes_outliving = stmts[1..].iter().any(|s| match &s.kind {
+        IrStmtKind::Assign { var: v, .. } | IrStmtKind::FieldAssign { target: v, .. } => !temps.contains(v) && outliving.contains(v),
         _ => false,
     });
-    if writes_own {
+    if writes_outliving {
         write_back_armwise(&mut block, vt, &ty, true, &chan);
     } else {
         reraise_only(&mut block, vt, &chan);
@@ -688,15 +730,27 @@ fn write_back_armwise(block: &mut IrExpr, vt: &mut VarTable, ty: &Ty, propagate:
     // A nested place's write-back (#3092) binds `var` temps and stores a
     // rebuilt tuple: the err arm gets its own temps, and every buffer read —
     // at any depth of a statement — reads the err arm's buffer.
+    let mut temps: std::collections::HashMap<VarId, VarId> = Default::default();
     let mut subst: Vec<(VarId, IrExpr)> = fresh.iter().map(|(o, n, t)| (*o, var(*n, t.clone()))).collect();
     let err_wbs: Vec<IrStmt> = wbs
         .iter()
         .map(|s| {
             let mut s = subst.iter().fold(s.clone(), |s, (o, r)| crate::substitute::substitute_var_in_stmt(&s, *o, r));
-            if let IrStmtKind::Bind { var: v, ty, .. } = &mut s.kind {
-                let t = vt.alloc(sym("__mp_place"), ty.clone(), Mutability::Var, None);
-                subst.push((*v, var(t, ty.clone())));
-                *v = t;
+            match &mut s.kind {
+                IrStmtKind::Bind { var: v, ty, .. } => {
+                    let t = vt.alloc(sym("__mp_place"), ty.clone(), Mutability::Var, None);
+                    subst.push((*v, var(t, ty.clone())));
+                    temps.insert(*v, t);
+                    *v = t;
+                }
+                // The write into a level temp names it as a target, which the
+                // substitution (of reads) leaves: it wrote the ok arm's.
+                IrStmtKind::Assign { var: v, .. } | IrStmtKind::FieldAssign { target: v, .. } => {
+                    if let Some(t) = temps.get(v) {
+                        *v = *t;
+                    }
+                }
+                _ => {}
             }
             s
         })

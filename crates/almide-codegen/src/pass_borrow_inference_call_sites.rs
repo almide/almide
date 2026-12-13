@@ -255,20 +255,23 @@ fn rewrite_calls_stmt(stmt: IrStmt, sigs: &HashMap<String, Vec<ParamBorrow>>, mo
 /// user code — a user fn call, which may read `G` through its own body —
 /// would re-borrow the cell while it is mutably borrowed and panic. Those
 /// siblings are hoisted too, so they evaluate before the borrow is taken.
+/// A `var` a closure captures lives in a cell of its own, and a call of that
+/// closure is a sibling that reaches it (#5300): the same rule.
 pub fn hoist_conflicting_reads(program: &mut IrProgram) {
     // Another module's global is reached through a USE-SITE var
     // (`module_origin` set), a different VarId than its declaration, and the
     // walker renders its `&mut` place through the same cell (#3307).
-    let globals: HashSet<VarId> = program.top_lets.iter()
+    let cells: HashSet<VarId> = program.top_lets.iter()
         .chain(program.modules.iter().flat_map(|m| m.top_lets.iter()))
         .filter(|tl| tl.mutable)
         .map(|tl| tl.var)
         .chain(program.var_table.entries.iter().enumerate()
             .filter(|(_, vi)| vi.module_origin.is_some())
             .map(|(i, _)| VarId(i as u32)))
+        .chain(captured_vars(program))
         .collect();
     let IrProgram { functions, modules, var_table, .. } = program;
-    let mut cx = HoistCx { vt: var_table, globals: &globals };
+    let mut cx = HoistCx { vt: var_table, cells: &cells };
     for func in functions.iter_mut() {
         func.body = hoist_expr(std::mem::take(&mut func.body), &mut cx);
     }
@@ -280,18 +283,37 @@ pub fn hoist_conflicting_reads(program: &mut IrProgram) {
 }
 
 /// The hoist's state: the var table it allocates `__hoist` temps in, and the
-/// mutable top-level vars whose `&mut` places the walker renders through the
-/// global's cell.
+/// vars whose `&mut` places the walker renders through a cell: the mutable
+/// top-level ones and the ones a closure captures.
 struct HoistCx<'a> {
     vt: &'a mut VarTable,
-    globals: &'a HashSet<VarId>,
+    cells: &'a HashSet<VarId>,
 }
 
 impl HoistCx<'_> {
     /// Must the sibling `arg` of a `&mut` place rooted at `root` be hoisted?
     fn must_hoist(&self, arg: &IrExpr, root: VarId) -> bool {
-        reads_var(arg, root) || (self.globals.contains(&root) && may_run_user_code(arg))
+        reads_var(arg, root) || (self.cells.contains(&root) && may_run_user_code(arg))
     }
+}
+
+/// Every variable some closure of the program captures.
+fn captured_vars(program: &IrProgram) -> HashSet<VarId> {
+    struct Captures(HashSet<VarId>);
+    impl IrVisitor for Captures {
+        fn visit_expr(&mut self, e: &IrExpr) {
+            if let IrExprKind::Lambda { params, body, .. } = &e.kind {
+                let own: HashSet<VarId> = params.iter().map(|(v, _)| *v).collect();
+                self.0.extend(almide_ir::free_vars::free_vars(body, &own));
+            }
+            walk_expr(self, e);
+        }
+    }
+    let mut c = Captures(HashSet::new());
+    for f in program.functions.iter().chain(program.modules.iter().flat_map(|m| m.functions.iter())) {
+        c.visit_expr(&f.body);
+    }
+    c.0
 }
 
 /// Does `arg` run user code when it is evaluated — a user fn call, or a

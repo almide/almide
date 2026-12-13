@@ -59,11 +59,15 @@ pub(super) fn render_lambda_with(ctx: &RenderContext, params: &[(VarId, Ty)], bo
     // `E`, not the enclosing fn's — `?` on a typed error inside a `String`
     // channel needs the Debug `map_err` even in a fn whose error is the same
     // typed `E` (the E0277 "`?` couldn't convert the error to `String`").
-    let lambda_ctx = match &body.ty {
-        Ty::Applied(TypeConstructorId::Result, args) if args.len() == 2 && ctx.fn_err_ty.as_ref() != Some(&args[1]) =>
-            Some(super::with_fn_err_ty(ctx, Some(args[1].clone()))),
-        _ => None,
+    let fn_err_ty = match &body.ty {
+        Ty::Applied(TypeConstructorId::Result, args) if args.len() == 2 => Some(args[1].clone()),
+        _ => ctx.fn_err_ty.clone(),
     };
+    // #5210: that holds in a test too — the test's `.unwrap()` form belongs to
+    // the test body and to a closure with no channel to propagate into.
+    let bang_unwraps = ctx.is_test && !body.ty.is_result() && !body.ty.is_option();
+    let lambda_ctx = (fn_err_ty != ctx.fn_err_ty || bang_unwraps != ctx.bang_unwraps)
+        .then(|| super::RenderContext { bang_unwraps, ..super::with_fn_err_ty(ctx, fn_err_ty) });
     let ctx = lambda_ctx.as_ref().unwrap_or(ctx);
     let mut body_str = if let IrExprKind::Var { id } = &body.kind {
         if ctx.ann.is_rc_cow(id) {

@@ -312,14 +312,9 @@ fn render_expr_call(ctx: &RenderContext, expr: &IrExpr) -> String {
     let (IrExprKind::Call { target, args, .. } | IrExprKind::TailCall { target, args }) = &expr.kind else { unreachable!() };
     match target {
         CallTarget::Module { module, func, .. } => {
-            // Module calls: use template (TS/JS) or runtime function (Rust)
-            let args_str = args.iter().map(|a| render_expr_owned(ctx, a)).collect::<Vec<_>>().join(", ");
             let mod_ident = almide_base::names::module_ident(module.as_str());
             let func_ident = func.replace('.', "_");
-            let call = ctx.templates.render_with("module_call", None, &[], &[("module", mod_ident.as_str()), ("func", func_ident.as_str()), ("args", args_str.as_str())])
-                .unwrap_or_else(|| {
-                    format!("almide_rt_{}_{}({})", mod_ident, func_ident, args_str)
-                });
+            let call = render_module_call(ctx, module.as_str(), &format!("almide_rt_{mod_ident}_{func_ident}"), args);
             // #617: same raw-runtime-result → AlmideRcCow boundary as RuntimeCall —
             // but ONLY for STDLIB modules (native runtime signatures). A USER
             // module fn's generated signature already carries the mapped AlmideRcCow
@@ -589,8 +584,8 @@ fn render_expr_unwrap(ctx: &RenderContext, expr: &IrExpr) -> String {
     // call, unwrap FIRST, then glue the Ok value — `AlmideRcCow::from((raw)?)` is
     // concretely typed end to end, and the arg-position `&` deref-coerces.
     // Narrow by construction: String-err only (the template's map_err
-    // variants keep their path), non-test (tests use .unwrap()).
-    if !ctx.is_test {
+    // variants keep their path), a propagating `!` (a test body uses .unwrap()).
+    if !ctx.bang_unwraps {
         if let IrExprKind::RuntimeCall { symbol, args } = &inner.kind {
             if rc_cow_symbol_is_native_runtime(symbol.as_str()) {
                 if let Ty::Applied(almide_lang::types::constructor::TypeConstructorId::Result, rargs) = &inner.ty {
@@ -609,7 +604,7 @@ fn render_expr_unwrap(ctx: &RenderContext, expr: &IrExpr) -> String {
     let s = render_expr(ctx, inner);
     // In test functions, ? cannot be used (return type is ()).
     // Use .unwrap() instead.
-    if ctx.is_test {
+    if ctx.bang_unwraps {
         format!("({}).unwrap()", s)
     } else {
         // An Option operand in a fn that does NOT return Result can only have
