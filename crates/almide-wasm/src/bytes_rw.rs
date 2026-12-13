@@ -29,9 +29,7 @@ pub(crate) fn is_scalar_buffer_read(module: &str, func: &str) -> bool {
 
 pub(crate) fn read_span(func: &str) -> Option<(i128, i128)> {
     let read = func.strip_prefix("__read_")?;
-    let bits = if read == "u8" {
-        8
-    } else if read.contains("16") {
+    let bits = if read.contains("16") {
         16
     } else if read.contains("32") {
         32
@@ -416,11 +414,6 @@ impl Emitter<'_> {
                 self.lower_bytes_read_bits(b, i, 1, false, false)?;
                 self.f.instructions().i64_const(0).i64_ne();
                 Ok(Some(Some(Lowered::scalar(BOOL))))
-            }
-            // One byte (#5292): what `bytes.get_u8` inlines to (readers.rs).
-            ("read_u8", [b, i]) => {
-                self.lower_bytes_read_bits(b, i, 1, false, false)?;
-                Ok(Some(Some(Lowered::scalar(INT))))
             }
             ("read_u16_le" | "read_u16_be" | "read_i16_le" | "read_i16_be" | "read_u32_le"
             | "read_u32_be" | "read_i32_le" | "read_i32_be" | "read_i64_le" | "read_i64_be", [b, i]) => {

@@ -30,13 +30,6 @@
 //! position read of the matrix (`get_f16_be` reads through a helper), keeps
 //! its call.
 //!
-//! A body that only hands its params to `bytes.get` (`get_u8`, #5292) IS such
-//! a reader, spelled through the native floor: `bytes.get(b, pos)` answers
-//! `some` of the byte exactly when one byte fits at `pos`. It reads as
-//! `if bytes.room#(b, pos, 1) then bytes.__read_u8(b, pos) else none`, where
-//! `__read_u8` is the emitter's one-byte read (bytes_rw.rs), which no source
-//! spells.
-//!
 //! The arguments bind (or substitute) exactly as any inlined call's do
 //! (`inline_parts`), before the guard; `d` / `B` evaluate only on the none
 //! path and `A` only on the some path, after the arguments — the order the
@@ -108,45 +101,6 @@ pub(super) fn room_guard(cond: &IrExpr, decls: &[IrFunction]) -> IrExpr {
     cond
 }
 
-/// `bytes.<func>(args)` of type `ty`, spelled by this pass.
-fn bytes_op(func: &str, args: Vec<IrExpr>, ty: Ty, span: Option<almide_ir::Span>) -> IrExpr {
-    let target = CallTarget::Module { module: almide_base::intern::sym("bytes"), func: almide_base::intern::sym(func), def_id: None };
-    IrExpr { kind: IrExprKind::Call { target, args, type_args: Vec::new() }, ty, span, def_id: None }
-}
-
-/// A fn `(b: Bytes, pos: Int) -> Int?` whose whole body is `bytes.get(b, pos)`
-/// over its own params, as the one-byte checked reader it is (#5292).
-fn byte_get_body(f: &IrFunction, payload: &Ty) -> Option<IrExpr> {
-    let [b, pos] = f.params.as_slice() else { return None };
-    if *payload != Ty::Int || b.is_mut || pos.is_mut || !is_byte_view(&b.ty) || pos.ty != Ty::Int {
-        return None;
-    }
-    let body = match &f.body.kind {
-        IrExprKind::Block { stmts, expr: Some(tail) } if stmts.is_empty() => tail,
-        _ => &f.body,
-    };
-    let (IrExprKind::Call { target: CallTarget::Module { module, func, .. }, args, .. }
-    | IrExprKind::TailCall { target: CallTarget::Module { module, func, .. }, args }) = &body.kind
-    else {
-        return None;
-    };
-    let [a0, a1] = args.as_slice() else { return None };
-    let is = |e: &IrExpr, v: almide_ir::VarId| matches!(e.kind, IrExprKind::Var { id } if id == v);
-    if module.as_str() != "bytes" || func.as_str() != "get" || !is(a0, b.var) || !is(a1, pos.var) {
-        return None;
-    }
-    let one = IrExpr { kind: IrExprKind::LitInt { value: 1 }, ty: Ty::Int, span: body.span, def_id: None };
-    let room = bytes_op(crate::emit::front_desugar::BYTES_ROOM, vec![a0.clone(), a1.clone(), one], Ty::Bool, body.span);
-    let read = bytes_op("__read_u8", args.clone(), Ty::Int, body.span);
-    let none = IrExpr { kind: IrExprKind::OptionNone, ty: f.ret_ty.clone(), span: body.span, def_id: None };
-    Some(IrExpr {
-        kind: IrExprKind::If { cond: Box::new(room), then: Box::new(read), else_: Box::new(none) },
-        ty: Ty::Int,
-        span: body.span,
-        def_id: None,
-    })
-}
-
 /// The body of a checked reader (see the module doc) as the scalar `if guard
 /// then read else none`, the `none` a placeholder each site replaces, the
 /// module's own `Named` calls respelled `module.fn` (they resolve to the same
@@ -157,9 +111,6 @@ fn byte_get_body(f: &IrFunction, payload: &Ty) -> Option<IrExpr> {
 /// paths the frame's witness enumerates at every site.
 pub(super) fn reader_body(f: &IrFunction, fns: &HashSet<String>, module: &str, decls: &[IrFunction]) -> Option<IrExpr> {
     let payload_ty = option_payload(&f.ret_ty)?;
-    if let Some(body) = byte_get_body(f, payload_ty) {
-        return Some(body);
-    }
     if !f.params.iter().any(|p| is_byte_view(&p.ty)) || !f.params.iter().all(|p| !p.is_mut && (is_scalar(&p.ty) || is_byte_view(&p.ty))) {
         return None;
     }
