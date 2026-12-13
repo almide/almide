@@ -455,7 +455,7 @@ fn http_server_asks_close(headers: &[(String, String)]) -> bool {
 /// Write `bytes` on a connection that is kept; `None` when the client did not
 /// take them, which closes it. [`http_server_receive`] bounded the write.
 fn http_server_put_kept(mut stream: std::net::TcpStream, bytes: &[u8]) -> Option<std::net::TcpStream> {
-    std::io::Write::write_all(&mut stream, bytes).ok()?;
+    http_server_give(&mut stream, bytes, HTTP_SERVER_DRAIN_MS, HTTP_SERVER_SLOWEST_READER).ok()?;
     Some(stream)
 }
 
@@ -1780,6 +1780,39 @@ fn http_server_send(conn: HttpServerConn, status: i64, headers: &[(String, Strin
     }
 }
 
+/// The slowest a client may take an answer, in bytes a second over the whole
+/// of it and [`HTTP_SERVER_DRAIN_MS`] besides. A connection holds a place under
+/// `max_in_flight` until its answer is written, so a client that takes a few
+/// bytes now and then must not be able to keep it for hours.
+const HTTP_SERVER_SLOWEST_READER: u64 = 32 * 1024;
+
+/// How much of the `left` bytes one write call is given. A blocking write counts
+/// the socket's timeout from its start on Linux, and elsewhere from the last byte
+/// it could place: there a call takes a small piece, so the clock is looked at
+/// between.
+fn http_server_piece(left: usize) -> usize {
+    if cfg!(target_os = "linux") { left } else { left.min(64 * 1024) }
+}
+
+/// Write all of `bytes` to a stream whose write timeout is `stall_ms`, within
+/// `stall_ms` and a second for each `slowest` bytes.
+pub fn http_server_give(stream: &mut std::net::TcpStream, bytes: &[u8], stall_ms: u64, slowest: u64) -> std::io::Result<()> {
+    let until = http_server_after(std::time::Instant::now(), stall_ms.saturating_add((bytes.len() as u64).saturating_mul(1000) / slowest.max(1)));
+    let mut rest = bytes;
+    while !rest.is_empty() {
+        match std::io::Write::write(stream, &rest[..http_server_piece(rest.len())]) {
+            Ok(0) => return Err(std::io::Error::from(std::io::ErrorKind::WriteZero)),
+            Ok(n) => rest = &rest[n..],
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+        if !rest.is_empty() && std::time::Instant::now() >= until {
+            return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "the client takes the answer too slowly"));
+        }
+    }
+    Ok(())
+}
+
 /// Write `bytes`, then close without resetting: the write side is shut first
 /// and whatever the client still sends (a body the core refused, a pipelined
 /// request) is read and dropped for a moment, so the close does not turn
@@ -1787,7 +1820,7 @@ fn http_server_send(conn: HttpServerConn, status: i64, headers: &[(String, Strin
 /// it.
 fn http_server_put(mut stream: std::net::TcpStream, bytes: &[u8]) -> Result<(), String> {
     let _ = stream.set_write_timeout(Some(std::time::Duration::from_millis(HTTP_SERVER_DRAIN_MS)));
-    let sent = std::io::Write::write_all(&mut stream, bytes).map_err(|e| e.to_string());
+    let sent = http_server_give(&mut stream, bytes, HTTP_SERVER_DRAIN_MS, HTTP_SERVER_SLOWEST_READER).map_err(|e| e.to_string());
     let _ = stream.shutdown(std::net::Shutdown::Write);
     let until = std::time::Instant::now() + std::time::Duration::from_millis(250);
     let mut sink = [0u8; 16 * 1024];

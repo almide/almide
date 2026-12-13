@@ -66,7 +66,10 @@ fn http_url_error(url: &str, why: &str) -> String {
 /// dial its canonical form; and `.` / `..` path segments, `%2e` spellings
 /// included, are removed before the target is sent.
 pub fn http_parse_url(url: &str) -> Result<AlmideHttpUrl, String> {
-    let (url, except) = match url.split_once('\u{1e}') {
+    // The exceptions are the last thing appended (`__place_with`), so they are
+    // split off from the end: a separator inside the URL stays in the URL,
+    // where it is a control character like any other.
+    let (url, except) = match url.rsplit_once('\u{1e}') {
         Some((url, listed)) => (url, listed.split('\u{1f}').filter(|e| !e.is_empty()).map(str::to_string).collect()),
         None => (url, std::vec::Vec::new()),
     };

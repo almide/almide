@@ -255,3 +255,27 @@ fn a_missing_tag_names_the_dependency_the_chain_and_the_existing_tags() {
     assert!(String::from_utf8_lossy(&o.stdout).contains("the repository and the tag exist"));
     assert_eq!(std::fs::read(app2.join("almide.toml")).unwrap(), before, "a dry run wrote the manifest");
 }
+
+/// Two requests for one package at two branches have no versions to compare.
+/// The root's own line decides, wherever it stands: a dependency walked before
+/// it does not choose the branch the root's code is built from.
+#[test]
+fn a_dependency_does_not_choose_the_branch_of_a_package_the_root_requires() {
+    for (n, first) in [true, false].into_iter().enumerate() {
+        let fx = Fixture::new(&format!("root-ref-{n}"));
+        let url = fx.repo("shared", "", &[]);
+        let main = fx.head("shared");
+        let work = fx.root.join("remotes/shared");
+        git(&work, &["checkout", "-qb", "other"]);
+        fx.advance("shared", 666);
+        git(&work, &["checkout", "-q", "main"]);
+        let a = fx.repo("aaa", &format!("\n[dependencies]\nshared = {{ git = \"{url}\", branch = \"other\" }}\n"), &["v1.0.0"]);
+        let own = format!("shared = {{ git = \"{url}\", branch = \"main\" }}\n");
+        let via = format!("aaa = {{ git = \"{a}\", tag = \"v1.0.0\" }}\n");
+        let proj = fx.project("consumer", &if first { format!("{via}{own}") } else { format!("{own}{via}") });
+        let o = fx.run(&proj, &["check", "src/main.almd"]);
+        assert!(o.status.success(), "{}", stderr(&o));
+        assert_eq!(locked_commit(&proj, "shared").as_deref(), Some(main.as_str()), "via first: {first}\n{}", stderr(&o));
+        assert!(stderr(&o).contains("`shared` is taken at main, as this project asks"), "{}", stderr(&o));
+    }
+}

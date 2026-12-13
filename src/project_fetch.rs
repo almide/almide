@@ -877,6 +877,7 @@ fn walk_graph<'a>(project: &'a Project, locked: &'a [LockedDep]) -> Result<Walk<
         let mut walk = Walk {
             root: &project.package.name,
             locked,
+            direct: &project.dependencies,
             trusted: &project.trust_owners,
             fetched: Vec::new(),
             visited: std::collections::HashSet::new(),
@@ -1067,6 +1068,9 @@ struct Walk<'a> {
     /// The root package's name: the first link of the chain a fetch error
     /// names (#4528).
     root: &'a str,
+    /// What the root itself requires: where it names a package, its ref is the
+    /// one fetched ([`Walk::as_the_root_asks`]).
+    direct: &'a [Dependency],
     locked: &'a [LockedDep],
     /// The ROOT manifest's `[trust] owners` (#4093). A dependency's own
     /// `[trust]` is never consulted.
@@ -1081,6 +1085,16 @@ struct Walk<'a> {
 }
 
 impl Walk<'_> {
+    /// The request the root makes for the package `dep` names, when it is at
+    /// another ref of the same version. Only one ref of a version is fetched,
+    /// the first the walk meets, and a branch has no version to compare: a
+    /// dependency walked before the root's own line would otherwise choose the
+    /// branch the root's code is built from.
+    fn as_the_root_asks(&self, dep: &Dependency) -> Option<&Dependency> {
+        let same = |own: &&Dependency| dep.git.is_some() && own.git == dep.git && own.subdir == dep.subdir && resolve_dep_version(own) == resolve_dep_version(dep);
+        self.direct.iter().find(same).filter(|own| dep_ref_name(own) != dep_ref_name(dep))
+    }
+
     /// `deps`, required through `chain` (the dependency names from the root).
     fn deps(&mut self, deps: &[Dependency], chain: &[String], by: RequiredBy) -> Result<(), String> {
         for dep in deps {
@@ -1095,6 +1109,12 @@ impl Walk<'_> {
                     return Err(crate::trust::fetch_refusal(&chain, src));
                 }
             }
+            let own = self.as_the_root_asks(dep).cloned();
+            if let Some(own) = &own {
+                err(&format!("note: `{}` is taken at {}, as this project asks; {} asks for {}", own.name, dep_ref_name(own), chain.join(" → "), dep_ref_name(dep)));
+            }
+            // The root's own request, so no other package's lock speaks for it.
+            let (dep, by) = own.as_ref().map_or((dep, by), |own| (own, RequiredBy::Root));
             self.published.request(dep, by);
             fetch_one_dep_recursive(dep, self, &chain, by)?;
         }
