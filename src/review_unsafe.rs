@@ -295,7 +295,7 @@ pub fn scan(file: &str, src: &str) -> Scan {
             }
             Tok::Ident(w) if punct(&tokens, i + 1, '!') && !punct(&tokens, i + 2, '=') => {
                 if let Some(kind) = MACRO_KINDS.iter().find(|k| **k == w.as_str()) {
-                    out.sites.push(site(t.line, *kind));
+                    out.sites.push(site(t.line, kind));
                 } else if INCLUDES.contains(&w.as_str()) {
                     let literal = match tokens.get(i + 3).map(|t| &t.tok) {
                         Some(Tok::Str(p)) if matches!(tokens.get(i + 2).map(|t| &t.tok), Some(Tok::Punct('(' | '[' | '{'))) => Some(p),
@@ -323,7 +323,7 @@ pub fn scan(file: &str, src: &str) -> Scan {
                 for (k, tk) in tokens.iter().enumerate().take(end).skip(open) {
                     let Tok::Ident(name) = &tk.tok else { continue };
                     if let Some(kind) = ATTRIBUTE_KINDS.iter().find(|a| **a == name.as_str()) {
-                        out.sites.push(site(tk.line, *kind));
+                        out.sites.push(site(tk.line, kind));
                     } else if name == "path" && punct(&tokens, k + 1, '=') {
                         out.refused.push(format!(
                             "{file}:{}: `#[path]` takes a module's file from anywhere, which the review cannot follow; name the module's file after it under native/",
