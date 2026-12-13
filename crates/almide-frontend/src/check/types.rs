@@ -121,18 +121,18 @@ impl UnionFind {
         id
     }
 
-    pub fn fresh_number_literal(&mut self, ty: Ty) -> u32 {
+    pub(crate) fn fresh_number_literal(&mut self, ty: Ty) -> u32 {
         let id = self.fresh();
         self.bound[id as usize] = Some(ty);
         self.number[id as usize] = true;
         id
     }
 
-    pub fn is_number_literal(&self, id: u32) -> bool {
+    pub(crate) fn is_number_literal(&self, id: u32) -> bool {
         self.number.get(self.find(id) as usize).copied().unwrap_or(false)
     }
 
-    pub fn settle_number_literal(&mut self, id: u32, ty: Ty) {
+    pub(crate) fn settle_number_literal(&mut self, id: u32, ty: Ty) {
         let root = self.find(id) as usize;
         self.bound[root] = Some(ty);
         self.number[root] = false;
