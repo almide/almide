@@ -214,6 +214,9 @@ pub struct CodegenAnnotations {
     /// containing a fn-carrying type still derived Debug and rustc refused
     /// the generated Rust.
     pub fn_blocked_types: HashSet<String>,
+    /// Some module `var`'s type has room for a closure, so any fn may run one
+    /// it was never handed.
+    pub var_global_holds_fn: bool,
     /// User-defined record/enum names that transitively contain an
     /// `Rc`-backed value — a closure, or a `Bytes` / `Matrix` (`AlmideRcCow`).
     /// A value of one is neither `Send` nor `Sync`, so a top-level `let` of it
