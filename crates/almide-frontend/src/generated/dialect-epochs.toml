@@ -873,7 +873,7 @@ breaks = [
 n = 19
 since = "0.72.0"
 name = "one-place-one-mut-argument"
-summary = "One call writes a place through at most one `mut` parameter (#5303). Each `mut` argument is copied in and written back, so two arguments naming the same place, or a place and a part of it, kept only the last write-back and dropped the other writes with no error. Measured impact: 0 calls across spec/, examples/, stdlib/, research/ and the almide, almide-graphics and Aid-On checkouts."
+summary = "One call writes a place through at most one `mut` parameter (#5303). Each `mut` argument is copied in and written back, so two arguments naming the same place, or a place and a part of it, kept only the last write-back and dropped the other writes with no error. Measured impact: 1 call across spec/, examples/, stdlib/, research/ and the almide, almide-graphics and Aid-On checkouts, a test added in this cycle that pinned the last write-back; it passes two variables now."
 breaks = [
   "a call that passes the same `var` or field to two `mut` parameters (`f(x, x)`, `x |> f(x)`, `x.f(x)`), or a value and a part of it (`f(r, r.xs)`), is E125: pass a separate `var` for one of them, or give the function one `mut` parameter. Two different fields (`f(r.xs, r.ys)`) and a `mut` beside a plain parameter (`g(x, x)`) are accepted as before",
   "a pipe into a `mut` parameter is checked as the direct call is (#5301): `xs |> list.push(5)` with a `let`, a parameter that is not `mut` or a temporary on the left is E032, where it changed the binding in place; declare it with `var`",
