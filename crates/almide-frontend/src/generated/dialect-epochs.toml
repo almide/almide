@@ -869,6 +869,17 @@ breaks = [
   "a lock entry with no `sum` (a lock written before tree sums) is not read on any command (#5060, decision K of #5057), where it pinned a commit only: the run is refused with `lock entry '<name>' has no \\`sum\\``, and `almide update --sums` writes the sum of each such entry from the commit it pins (fetched and re-hashed; nothing moves)",
 ]
 
+[[epoch]]
+n = 19
+since = "0.72.0"
+name = "one-place-one-mut-argument"
+summary = "One call writes a place through at most one `mut` parameter (#5303). Each `mut` argument is copied in and written back, so two arguments naming the same place, or a place and a part of it, kept only the last write-back and dropped the other writes with no error. Measured impact: 0 calls across spec/, examples/, stdlib/, research/ and the almide, almide-graphics and Aid-On checkouts."
+breaks = [
+  "a call that passes the same `var` or field to two `mut` parameters (`f(x, x)`, `x |> f(x)`, `x.f(x)`), or a value and a part of it (`f(r, r.xs)`), is E125: pass a separate `var` for one of them, or give the function one `mut` parameter. Two different fields (`f(r.xs, r.ys)`) and a `mut` beside a plain parameter (`g(x, x)`) are accepted as before",
+  "a pipe into a `mut` parameter is checked as the direct call is (#5301): `xs |> list.push(5)` with a `let`, a parameter that is not `mut` or a temporary on the left is E032, where it changed the binding in place; declare it with `var`",
+  "a protocol method that declares `mut` is checked through a type-parameter bound as the direct call is: `fn go[T: Counter](t: T) = t.bump(1)` with `fn bump(mut self, ..)` is E032, where the write was lost; declare the parameter `mut t: T`",
+]
+
 # DEPRECATIONS — spellings accepted for a window, with the epoch that removes them
 # =============================================================
 

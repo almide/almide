@@ -1190,7 +1190,9 @@ impl Checker {
                 match &mut callee.kind {
                     ExprKind::Ident { name, .. } => {
                         let name = *name;
-                        self.pipe_named_call(callee, callee_id, &name, &all_arg_tys)
+                        let ty = self.pipe_named_call(callee, callee_id, &name, &all_arg_tys);
+                        self.validate_piped_mut_args(&name, left, args);
+                        ty
                     }
                     ExprKind::Member { object, field, .. } if self.local_shadows_module(object) => {
                         let written: Vec<ast::Expr> = std::iter::once((**left).clone()).chain(args.iter().cloned()).collect();
@@ -1199,7 +1201,9 @@ impl Checker {
                     ExprKind::Member { object, field, .. } => {
                         let module_key = self.resolve_module_call(object, field);
                         if let Some(key) = module_key {
-                            return self.check_named_call(&key, &all_arg_tys);
+                            let ty = self.check_named_call(&key, &all_arg_tys);
+                            self.validate_piped_mut_args(&key, left, args);
+                            return ty;
                         }
                         let ct = self.infer_expr(callee);
                         let ret = self.fresh_var();
@@ -1217,7 +1221,9 @@ impl Checker {
             ExprKind::Ident { name, .. } => {
                 let name = *name;
                 self.arg_spans = vec![left_span];
-                self.pipe_named_call(right, right_id, &name, &[left_ty])
+                let ty = self.pipe_named_call(right, right_id, &name, &[left_ty]);
+                self.validate_piped_mut_args(&name, left, &[]);
+                ty
             }
             ExprKind::Member { object, field, .. } if self.local_shadows_module(object) => {
                 let written = vec![(**left).clone()];
@@ -1227,7 +1233,9 @@ impl Checker {
                 let all_arg_tys = vec![left_ty];
                 if let Some(key) = self.resolve_module_call(object, field) {
                     self.arg_spans = vec![left_span];
-                    return self.check_named_call(&key, &all_arg_tys);
+                    let ty = self.check_named_call(&key, &all_arg_tys);
+                    self.validate_piped_mut_args(&key, left, &[]);
+                    return ty;
                 }
                 let ct = self.infer_expr(right);
                 let ret = self.fresh_var();

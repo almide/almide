@@ -67,6 +67,7 @@ impl Checker {
             return ty;
         }
         if let Some(ty) = self.check_call_target_typevar_protocol(&obj_concrete, &field, arg_tys) {
+            self.validate_ufcs_mut_args(&field, object, args);
             return ty;
         }
         if self.env.functions.contains_key(&sym(&field)) {
@@ -188,6 +189,7 @@ impl Checker {
                 for proto_name in &proto_names {
                     if let Some(proto_def) = self.env.protocols.get(proto_name).cloned() {
                         if let Some(method_sig) = proto_def.methods.iter().find(|m| m.name == *field) {
+                            self.last_mut_params = method_sig.mut_params.clone();
                             let mut ret = self.substitute_self_in_ty(&method_sig.ret, obj_concrete);
                             if !proto_def.generics.is_empty() {
                                 let args = self.env.generic_protocol_bound_args.get(&(*tv, *proto_name)).cloned()
