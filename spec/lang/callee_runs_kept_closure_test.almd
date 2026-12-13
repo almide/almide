@@ -1,0 +1,81 @@
+// @contract: C-132
+// #5309: a fn that writes its `mut` parameter may also run a closure that
+// reads the variable passed in, handed to it or kept in a module variable.
+// During the call the closure answers the value from before it, every time.
+// wasm emptied the variable's shared cell for the call, or let the callee's
+// in-place write show through it. tests/callee_runs_kept_closure_test.rs
+// crosses the ways the callee reaches the closure with what is passed.
+var hooks: List[() -> Int] = []
+
+fn run_hooks() -> Int = {
+  var t = 0
+  for h in hooks {
+    t = t + h()
+  }
+  t
+}
+
+fn grow(mut l: List[Int]) -> Int = {
+  list.push(l, 1)
+  run_hooks()
+}
+
+fn grow_with(mut l: List[Int], f: () -> Int) -> Int = {
+  list.push(l, 1)
+  f()
+}
+
+fn raise(mut l: List[Int], f: () -> Int) -> Int = {
+  l[0] = l[0] + 1
+  f()
+}
+
+fn note(mut l: List[Int], s: String, g: () -> Int) -> Int = {
+  let k = g()
+  list.push(l, string.len(s))
+  k
+}
+
+test "a module variable keeps the closure" {
+  var x: List[Int] = []
+  hooks = [
+    () => list.len(x)
+  ]
+  assert_eq(grow(x), 0)
+  assert_eq(grow(x), 1)
+  for i in 2..<6 {
+    assert_eq(grow(x), i)
+  }
+  assert_eq(list.len(x), 6)
+}
+
+test "the closure is an argument" {
+  var x = [7]
+  let f = () => list.len(x)
+  for i in 1..<6 {
+    assert_eq(grow_with(x, f), i)
+  }
+  assert_eq(list.len(x), 6)
+}
+
+test "an element write" {
+  var x = [7]
+  let f = () => x[0]
+  for i in 7..<10 {
+    assert_eq(raise(x, f), i)
+  }
+  assert_eq(x, [10])
+}
+
+test "a by-value argument keeps its value while the closure writes the variable" {
+  var l: List[Int] = []
+  var s = "a"
+  let g = () => {
+    s = s + "b"
+    string.len(s)
+  }
+  for i in 2..<5 {
+    assert_eq(note(l, s, g), i)
+  }
+  assert_eq(l, [1, 2, 3])
+}

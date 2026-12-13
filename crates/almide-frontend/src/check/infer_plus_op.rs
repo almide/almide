@@ -13,6 +13,9 @@ impl Checker {
         if let Some(t) = self.infer_plus_op_sized(lc, rc, left, right) {
             return t;
         }
+        if let Some(t) = self.literal_beside_open(&lt, &rt) {
+            return t;
+        }
         if lc != rc && (*lc == Ty::Float || *rc == Ty::Float) {
             return Ty::Float;
         }
@@ -43,7 +46,7 @@ impl Checker {
                     self.constrain(le.clone(), re.clone(), "list concatenation element");
                 }
             }
-            return Some(resolve_ty(lt, &self.uf));
+            return Some(super::types::resolve_ty_keeping_literals(lt, &self.uf));
         }
         None
     }

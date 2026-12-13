@@ -296,11 +296,14 @@ impl Checker {
     }
 
     fn literal_number_type(&self, context: &Option<Ty>, literal: almide_lang::ast::ExprId) -> Option<Ty> {
-        [context.as_ref(), self.type_map.get(&literal)]
-            .into_iter()
-            .flatten()
-            .map(|t| resolve_ty(t, &self.uf))
-            .find(crate::check::solving::is_numeric_scalar)
+        let number = |t: Option<&Ty>| {
+            t.map(|t| resolve_ty(t, &self.uf)).filter(crate::check::solving::is_numeric_scalar)
+        };
+        let solved = number(self.type_map.get(&literal));
+        if solved.as_ref().is_some_and(|t| !matches!(t, Ty::Int | Ty::Float)) {
+            return solved;
+        }
+        number(context.as_ref()).or(solved)
     }
 
     fn validate_int_overflow_literals(&mut self) {

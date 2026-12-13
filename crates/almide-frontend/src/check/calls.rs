@@ -122,7 +122,7 @@ impl Checker {
                 self.arg_spans = args.iter().map(|a| a.span).collect();
                 self.check_effect_alias_call(&name);
                 let local_fn_ty = self.env.lookup_var(&name)
-                    .map(|t| resolve_ty(t, &self.uf))
+                    .map(|t| super::types::resolve_ty_keeping_literals(t, &self.uf))
                     .filter(|t| matches!(t, Ty::Fn { .. }));
                 if let Some(t) = local_fn_ty {
                     if let Some(ret) = self.call_fn_typed_local(&name, &t, &arg_tys) {
@@ -227,7 +227,8 @@ impl Checker {
             if let Some(sig) = call_sig {
                 if let Some((_, pty)) = sig.params.get(i) {
                     let apart = self.caller_letters_apart_from(sig);
-                    Self::unify_apart(pty, &resolve_ty(&aty, &self.uf), &apart, &mut bindings);
+                    let written = super::types::resolve_ty_keeping_literals(&aty, &self.uf);
+                    Self::unify_apart(pty, &written, &apart, &mut bindings);
                 }
             }
             tys.push(aty);
@@ -453,6 +454,7 @@ impl Checker {
 
         let (mut bindings, concrete_args, aligned_raw) = self.build_call_bindings(&sig, arg_tys, type_args);
         let e005_fired = self.unify_call_args(name, &sig, &concrete_args, &mut bindings);
+        self.keep_literals_in_bindings(&sig, arg_tys, &aligned_raw, &mut bindings);
 
         for g in &sig.generics {
             bindings.entry(*g).or_insert_with(|| self.fresh_var());

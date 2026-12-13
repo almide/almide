@@ -434,6 +434,28 @@ impl TypeTable {
     }
 
     /// A tuple shape by id (cloned — defs are tiny).
+    /// Has a value of type `t` room for a closure, at any depth (#5309)? A
+    /// type this table excludes counts as having it.
+    pub(crate) fn holds_closure(&self, t: SliceTy) -> bool {
+        let mut seen = std::collections::HashSet::new();
+        let mut todo = vec![t];
+        while let Some(t) = todo.pop() {
+            match t {
+                SliceTy::Fn(_) => return true,
+                SliceTy::Option(h) | SliceTy::List(h) | SliceTy::Set(h) => todo.push(self.el(h)),
+                SliceTy::Result(a, b) | SliceTy::Map(a, b) => todo.extend([self.el(a), self.el(b)]),
+                SliceTy::Tuple(i) => todo.extend(self.tuple_def(i).fields.iter().map(|&(f, _)| f)),
+                SliceTy::Named(i) if seen.insert(i) => match self.def(i) {
+                    NamedDef::Record(def) => todo.extend(def.fields.iter().map(|f| f.ty)),
+                    NamedDef::Variant(def) => todo.extend(def.cases.iter().flat_map(|c| c.fields.iter().map(|f| f.ty))),
+                    NamedDef::Excluded => return true,
+                },
+                SliceTy::Named(_) | SliceTy::Scalar(_) | SliceTy::Unit | SliceTy::Value | SliceTy::Matrix => {}
+            }
+        }
+        false
+    }
+
     pub(crate) fn tuple_def(&self, i: u32) -> TupleDef {
         self.tuples.borrow()[i as usize].clone()
     }

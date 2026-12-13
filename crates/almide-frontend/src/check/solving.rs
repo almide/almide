@@ -16,6 +16,7 @@ impl Checker {
                 self.report_type_budget_at(c.span, None);
             }
         }
+        self.join_operands_found_late();
         self.apply_lambda_channel_defaults();
         for (slot, declared) in std::mem::take(&mut self.result_slot_defaults) {
             if is_inference_var(&resolve_ty(&slot, &self.uf)).is_some() {
@@ -153,6 +154,29 @@ impl Checker {
         is_inference_var(ty).is_some_and(|v| self.uf.is_number_literal(v.0))
     }
 
+    pub(crate) fn unannotated_binding_ty(&self, value: &Ty) -> Ty {
+        let written = resolve_ty_keeping_literals(value, &self.uf);
+        if matches!(written, Ty::Fn { .. }) { written } else { resolve_ty(value, &self.uf) }
+    }
+
+    pub(crate) fn literal_beside_open(&self, a: &Ty, b: &Ty) -> Option<Ty> {
+        let open = |t: &Ty| matches!(resolve_ty(t, &self.uf), Ty::TypeVar(_));
+        match (self.is_number_literal(a), self.is_number_literal(b)) {
+            (true, false) if open(b) => Some(b.clone()),
+            (false, true) if open(a) => Some(a.clone()),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn join_number_literals(&mut self, a: &Ty, b: &Ty) {
+        let open = |t: &Ty| matches!(resolve_ty(t, &self.uf), Ty::TypeVar(_) | Ty::Unknown);
+        if open(a) || open(b) {
+            self.open_operands.push((a.clone(), b.clone()));
+        } else if self.is_number_literal(a) || self.is_number_literal(b) {
+            self.unify_infer(a, b);
+        }
+    }
+
     fn keep_if_apart(&mut self, id: u32, existing: Ty, (found, found_is_expected): (&Ty, bool)) -> bool {
         let agree = if found_is_expected { self.unify_infer(found, &existing) } else { self.unify_infer(&existing, found) };
         if !agree {
@@ -207,6 +231,12 @@ impl Checker {
             (Some(ia), Some(ib)) => {
                 if self.uf.is_record_literal(ia.0) || self.uf.is_record_literal(ib.0) {
                     return self.union_record_literal(ia.0, ib.0);
+                }
+                if self.uf.find(ia.0) != self.uf.find(ib.0)
+                    && let (Some(x), Some(y)) = (self.uf.resolve(ia.0).cloned(), self.uf.resolve(ib.0).cloned())
+                    && !self.unify_infer(&x, &y)
+                {
+                    return false;
                 }
                 self.uf.union(ia.0, ib.0);
                 true
