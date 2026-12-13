@@ -58,6 +58,17 @@ fn never_errs(body: &IrExpr, quiet: &dyn Fn(&str) -> bool) -> bool {
                 crate::visit::walk_expr(self, e);
             }
         }
+        fn visit_stmt(&mut self, s: &IrStmt) {
+            // A guard exiting with a whole Result returns its err (#5305).
+            if let IrStmtKind::Guard { else_, .. } = &s.kind
+                && passes_carrier_through(else_, self.1)
+            {
+                self.0 = true;
+            }
+            if !self.0 {
+                crate::visit::walk_stmt(self, s);
+            }
+        }
     }
     let mut r = Raises(false, quiet);
     r.visit_expr(body);

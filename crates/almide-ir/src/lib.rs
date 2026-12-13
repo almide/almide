@@ -33,6 +33,7 @@ pub mod mut_param;
 pub mod param_rebind;
 pub mod effect_abi;
 mod mut_param_err_carry;
+mod mut_param_option_bang;
 mod mut_param_place;
 mod mut_param_tail_value;
 mod mut_param_unpropagated;

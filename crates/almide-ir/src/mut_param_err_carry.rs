@@ -18,6 +18,7 @@
 //!   x!  (x : Result[A, E])      → match x { ok(v) => v, err(e) => err((e, b))! }
 //!   guard c else err(m)         → guard c else err((m, b))
 //!   guard c else v              → guard c else ok(<v paired>)
+//!   guard c else r  (a Result)  → guard c else ok(<r! paired>), its `!` as above
 //!
 //! and the tail `(ret, b)` becomes `ok((ret, b))`.
 //!
@@ -45,9 +46,9 @@
 //!   { let (r, b) = match f(p, ..) { ok(x) => x, err((e, _)) => err(e)! }; p = b; r }
 //!
 //! A fn whose raises cannot all be paired keeps the #1576 form (ok arm
-//! only); its unpropagated call sites stay walled. That is an Option-typed
-//! `!` or an error of another type than `E` in the body, or a guard exiting
-//! with a Result value that is not an `err(..)` constructor.
+//! only); its unpropagated call sites stay walled. That is an error of another
+//! type than `E` in the body. (An Option's `!` is already spelled as an
+//! `err("none")!` here: `mut_param_option_bang`.)
 
 use std::collections::HashSet;
 
@@ -92,17 +93,9 @@ pub(crate) fn pairable(body: &IrExpr, chan: &Ty) -> bool {
         }
         fn visit_stmt(&mut self, s: &IrStmt) {
             if let IrStmtKind::Guard { else_, .. } = &s.kind {
-                // A raising exit is an `err(..)` constructor, bare or under
-                // `!`; a value exit is neither a Result nor a propagation.
-                let exit = through_empty_blocks(else_);
-                let ok = match &exit.kind {
-                    IrExprKind::ResultErr { .. } => true,
-                    IrExprKind::Unwrap { expr } | IrExprKind::Try { expr } => {
-                        matches!(through_empty_blocks(expr).kind, IrExprKind::ResultErr { .. })
-                    }
-                    _ => exit.ty.result_ok_ty().is_none(),
-                };
-                if !ok {
+                // An exit that is a whole Result raises its err as a tail
+                // does; a `!` in it is an operand like any other.
+                if !raises_err(else_) && !else_.ty.result_err_ty().is_none_or(|t| channel_admits(&t, self.1)) {
                     self.0 = false;
                     return;
                 }
@@ -122,6 +115,17 @@ fn through_empty_blocks(mut e: &IrExpr) -> &IrExpr {
         e = inner;
     }
     e
+}
+
+/// Is `e` an `err(..)` constructor, bare or under `!`?
+pub(crate) fn raises_err(e: &IrExpr) -> bool {
+    match &through_empty_blocks(e).kind {
+        IrExprKind::ResultErr { .. } => true,
+        IrExprKind::Unwrap { expr } | IrExprKind::Try { expr } => {
+            matches!(through_empty_blocks(expr).kind, IrExprKind::ResultErr { .. })
+        }
+        _ => false,
+    }
 }
 
 fn through_empty_blocks_mut(e: &mut IrExpr) -> &mut IrExpr {
