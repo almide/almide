@@ -322,18 +322,28 @@ fn only_called_with(e: &IrExpr, v: VarId, writes: &HashMap<String, Vec<usize>>) 
 }
 
 fn has_fn(ty: &Ty) -> bool {
-    matches!(ty, Ty::Fn { .. }) || ty.children().into_iter().any(has_fn)
+    let declared = |n: &str| FN_TYPES.with(|s| s.borrow().contains(n));
+    match ty {
+        Ty::Fn { .. } | Ty::TypeVar(_) | Ty::Unknown => true,
+        Ty::Named(n, _) if declared(n.as_str()) => true,
+        Ty::Applied(TypeConstructorId::UserDefined(n), _) if declared(n.as_str()) => true,
+        _ => ty.children().into_iter().any(has_fn),
+    }
 }
 
 fn keeps_nothing(target: &CallTarget, args: &[IrExpr], ty: &Ty, writes: &HashMap<String, Vec<usize>>) -> bool {
+    let written = |k: usize| args.get(k).is_none_or(|a| has_fn(&a.ty));
     let callee = match target {
-        CallTarget::Module { .. } => true,
+        CallTarget::Module { module, func, .. } => {
+            !almide_ir::mut_args::stdlib_mut_positions(module.as_str(), func.as_str()).into_iter().flatten().any(written)
+        }
         CallTarget::Named { name } => {
-            !writes.get(name.as_str()).is_some_and(|ks| ks.iter().any(|&k| args.get(k).is_none_or(|a| has_fn(&a.ty))))
+            !FN_GLOBAL.with(|g| g.get()) && !writes.get(name.as_str()).is_some_and(|ks| ks.iter().any(|&k| written(k)))
         }
         _ => false,
     };
-    callee && !has_fn(ty)
+    let hands_on = |a: &IrExpr| matches!(&a.ty, Ty::Fn { params, .. } if params.iter().any(has_fn));
+    callee && !has_fn(ty) && !args.iter().any(hands_on)
 }
 
 fn scoped_read(target: &CallTarget, args: &[IrExpr], ty: &Ty, p: VarId, writes: &HashMap<String, Vec<usize>>) -> bool {

@@ -385,7 +385,8 @@ pub fn demote_unused_mut_with(program: &mut IrProgram, callee_mut: &dyn Fn(&Call
 }
 
 /// Every variable a call in `expr` hands to a `mut` param position (as the
-/// argument itself, or as the record a field argument is read from).
+/// argument itself, or as the root of the place it names: `x.1`, `w.r.xs`;
+/// #5308, only one field step was followed).
 pub fn collect_mut_arg_targets(
     expr: &IrExpr,
     callee_mut: &dyn Fn(&CallTarget) -> Option<Vec<usize>>,
@@ -400,11 +401,7 @@ pub fn collect_mut_arg_targets(
         fn visit_expr(&mut self, e: &IrExpr) {
             if let IrExprKind::Call { target, args, .. } = &e.kind {
                 for i in (self.callee_mut)(target).unwrap_or_default() {
-                    let place = args.get(i).map(|a| match &a.kind {
-                        IrExprKind::Member { object, .. } => &object.kind,
-                        k => k,
-                    });
-                    if let Some(IrExprKind::Var { id }) = place {
+                    if let Some(id) = args.get(i).and_then(crate::mut_args::place_root) {
                         self.out.insert(id.0);
                     }
                 }

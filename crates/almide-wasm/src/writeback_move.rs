@@ -289,7 +289,7 @@ impl Emitter<'_> {
         if !listed || self.other_arg_holds(args, k, root) {
             return Ok(None);
         }
-        if self.cells.contains(&root) && !args.iter().all(|a| inert_ty(&a.ty)) {
+        if self.cells.contains(&root) && self.call_runs_closures(i) {
             return Ok(None);
         }
         let Some(emptied) = self.emptied_place(place, idx, root_ty, want)? else { return Ok(None) };

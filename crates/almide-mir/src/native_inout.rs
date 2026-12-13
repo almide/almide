@@ -11,6 +11,8 @@ thread_local! {
     static INOUT: RefCell<BTreeMap<String, Vec<usize>>> = const { RefCell::new(BTreeMap::new()) };
     static LOWERING: RefCell<HashSet<VarId>> = RefCell::new(HashSet::new());
     static RECORDS: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
+    static FN_TYPES: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
+    static FN_GLOBAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 type Cands = BTreeMap<String, Vec<usize>>;
@@ -362,6 +364,7 @@ pub(crate) fn select(ir: &mut IrProgram) {
             .map(|d| d.name.to_string())
             .collect()
     });
+    note_fn_holders(ir);
     let mut names: HashMap<String, usize> = HashMap::new();
     for f in &ir.functions {
         *names.entry(f.name.to_string()).or_insert(0) += 1;
@@ -381,6 +384,33 @@ pub(crate) fn select(ir: &mut IrProgram) {
         }
     }
     INOUT.with(|m| *m.borrow_mut() = cands);
+}
+
+fn note_fn_holders(ir: &IrProgram) {
+    use almide_ir::{IrTypeDeclKind, IrVariantKind};
+    FN_TYPES.with(|s| s.borrow_mut().clear());
+    loop {
+        let mut found = Vec::new();
+        for d in &ir.type_decls {
+            let holds = match &d.kind {
+                IrTypeDeclKind::Record { fields } => fields.iter().any(|f| has_fn(&f.ty)),
+                IrTypeDeclKind::Variant { cases, .. } => cases.iter().any(|c| match &c.kind {
+                    IrVariantKind::Unit => false,
+                    IrVariantKind::Tuple { fields } => fields.iter().any(has_fn),
+                    IrVariantKind::Record { fields } => fields.iter().any(|f| has_fn(&f.ty)),
+                }),
+                IrTypeDeclKind::Alias { target } => has_fn(target),
+            };
+            if holds && !FN_TYPES.with(|s| s.borrow().contains(d.name.as_str())) {
+                found.push(d.name.to_string());
+            }
+        }
+        if found.is_empty() {
+            break;
+        }
+        FN_TYPES.with(|s| s.borrow_mut().extend(found));
+    }
+    FN_GLOBAL.with(|g| g.set(ir.top_lets.iter().any(|t| t.mutable && has_fn(&t.ty))));
 }
 
 fn candidate_positions(f: &IrFunction, names: &HashMap<String, usize>) -> Option<Vec<usize>> {

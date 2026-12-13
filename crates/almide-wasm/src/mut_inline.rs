@@ -273,6 +273,7 @@ fn site_of<'s>(call: &'s IrStmt, back: &'s IrStmt) -> Option<Site<'s>> {
 struct Inliner<'a> {
     callees: &'a HashMap<String, Callee>,
     globals: &'a HashSet<VarId>,
+    shared: HashSet<VarId>,
     me: &'a str,
     vars: &'a mut VarTable,
     assigning: Vec<VarId>,
@@ -368,6 +369,7 @@ impl<'a> Inliner<'a> {
             || callee.value != site.answer.is_some()
             || callee.params.len() != site.args.len()
             || self.globals.contains(&site.buffer)
+            || self.shared.contains(&site.buffer)
             || self.assigning.contains(&site.buffer)
             || read_after(rest, tail, site.temp)
         {
@@ -388,6 +390,7 @@ impl<'a> Inliner<'a> {
                 IrExprKind::Var { id }
                     if *id != site.buffer
                         && !self.globals.contains(id)
+                        && !self.shared.contains(id)
                         && (quiet || self.vars.get(*id).mutability == Mutability::Let) =>
                 {
                     names.insert(*param, *id);
@@ -485,6 +488,7 @@ pub(crate) fn inline_mut_loop_sites(ir: &IrProgram) -> Option<IrProgram> {
         let mut inliner = Inliner {
             callees: &callees,
             globals: &globals,
+            shared: crate::cells::cell_vars_of(&f.body),
             me: &me,
             vars: &mut out.var_table,
             assigning: Vec::new(),
