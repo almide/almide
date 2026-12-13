@@ -219,7 +219,9 @@ fn github_token() -> Option<String> {
     std::env::var("GITHUB_TOKEN").ok().filter(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_graphic()))
 }
 
-fn api_repository(path: &str) -> Result<(u16, Option<String>, Option<(u64, String)>), FetchError> {
+type ApiRepository = (u16, Option<String>, Option<(u64, String)>);
+
+fn api_repository(path: &str) -> Result<ApiRepository, FetchError> {
     let token = github_token();
     let answer = http::api_get(GITHUB_API, path, token.as_deref()).map_err(|e| FetchError::Unreachable(e.text().to_string()))?;
     if answer.status != 200 {
