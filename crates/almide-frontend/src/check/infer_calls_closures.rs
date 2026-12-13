@@ -589,7 +589,7 @@ impl Checker {
         if !matches!(expr.kind, ExprKind::Lambda { .. }) {
             return;
         }
-        if let Ty::Fn { is_effect, params, ret } = resolve_ty(expected, &self.uf) {
+        if let Ty::Fn { is_effect, params, ret } = super::types::resolve_ty_keeping_literals(expected, &self.uf) {
             self.lambda_slot_effect = is_effect;
             self.lambda_ret_expect = Some(*ret);
             self.lambda_arg_hint = Some(params.into_iter().map(Some).collect());
@@ -631,7 +631,7 @@ impl Checker {
                     format!("lambda parameter '{}'", p.name),
                 ));
             }
-            let concrete = resolve_ty(&ty, &self.uf);
+            let concrete = super::types::resolve_ty_keeping_literals(&ty, &self.uf);
             match &p.tuple_names {
                 Some(names) if names.len() > 1 => {
                     let elems: Vec<Ty> = match &concrete {
@@ -643,7 +643,7 @@ impl Checker {
                         }
                     };
                     for (n, et) in names.iter().zip(elems.iter()) {
-                        let e = resolve_ty(et, &self.uf);
+                        let e = super::types::resolve_ty_keeping_literals(et, &self.uf);
                         self.env.define_var(n, e);
                     }
                 }
@@ -743,7 +743,8 @@ impl Checker {
         if let Some(payload) = self.report_qq_missing_bang(inner, fallback, &resolved, &ft) {
             return payload;
         }
-        let inner_ty = if let Some(ty) = resolved.option_inner().or_else(|| resolved.result_ok_ty()) {
+        let written = super::types::resolve_ty_keeping_literals(&t, &self.uf);
+        let inner_ty = if let Some(ty) = written.option_inner().or_else(|| written.result_ok_ty()) {
             ty
         } else if matches!(&resolved, Ty::Unknown | Ty::TypeVar(_)) {
             ft.clone()
@@ -1151,7 +1152,7 @@ impl Checker {
             }
             _ => {}
         }
-        let left_ty = super::types::resolve_ty(&left_ty, &self.uf);
+        let left_ty = super::types::resolve_ty_keeping_literals(&left_ty, &self.uf);
         let right_expect = self.call_expect.remove(&right.id);
         match &right.kind {
             ExprKind::Call { callee, .. } => self.warn_if_deprecated(callee),

@@ -288,6 +288,7 @@ pub struct Checker {
     /// (E037, #4018 / security row 11b): see `eq_operands.rs`.
     pub(crate) deferred_eq_pair_checks: Vec<eq_operands::EqPairSite>,
     pub(crate) deferred_operand_checks: Vec<operand_rules::OperandSite>,
+    pub(crate) open_operands: Vec<(Ty, Ty)>,
     pub(crate) operand_reqs: std::collections::HashMap<Sym, std::collections::HashMap<Sym, Vec<InterpReq>>>,
     pub(crate) operand_reported: std::collections::HashSet<(Option<String>, usize, usize, Sym)>,
     /// Annotation-resolved types awaiting the post-solve UNKNOWN-NAME check
@@ -643,6 +644,7 @@ impl Checker {
             deferred_opaque_spreads: Vec::new(),
             deferred_eq_pair_checks: Vec::new(),
             deferred_operand_checks: Vec::new(),
+            open_operands: Vec::new(),
             operand_reqs: std::collections::HashMap::new(),
             operand_reported: std::collections::HashSet::new(),
             deferred_empty_collection_checks: Vec::new(),
@@ -776,7 +778,7 @@ impl Checker {
         let sized = resolved.iter().find(|t| is_narrow_sized(t))?.clone();
         let saved = self.current_span;
         for (i, t) in resolved.iter().enumerate() {
-            if !is_canonical_peer_of(&sized, t) || peers[i].2 {
+            if !is_canonical_peer_of(&sized, t) || peers[i].2 || self.is_number_literal(&peers[i].0) {
                 continue;
             }
             self.current_span = peers[i].1.or(saved);

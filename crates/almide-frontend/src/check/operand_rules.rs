@@ -117,6 +117,13 @@ impl Checker {
         });
     }
 
+    pub(super) fn join_operands_found_late(&mut self) {
+        for (left, right) in std::mem::take(&mut self.open_operands) {
+            self.join_number_literals(&left, &right);
+        }
+        self.open_operands.clear();
+    }
+
     pub(super) fn validate_operands(&mut self) {
         for site in std::mem::take(&mut self.deferred_operand_checks) {
             let left = (resolve_ty(&site.left.0, &self.uf), site.left.1);
