@@ -1,2 +1,5 @@
 sdk_debt = "accept"
-signer = []
+
+[[signer]]
+key = "ed25519:jR5JwtrjhXxgx9+p0s6aBEIs/ne9hHHq43dXnmcghjY="
+floors = ["no_malice", "contained"]
