@@ -1,0 +1,15 @@
+# Negative control of project-fetch.unanswered-repository (ADR-0048; applied by the probe branch, kept applicable by tests/ledger_test.rs): a question GitHub does not answer is taken as a repository with no number, and the lock is written.
+# control_test: tests/repository_number_test.rs::a_question_github_does_not_answer_writes_no_lock
+diff --git a/src/project_fetch.rs b/src/project_fetch.rs
+index 648b40a75b..1d463c8d37 100644
+--- a/src/project_fetch.rs
++++ b/src/project_fetch.rs
+@@ -912,7 +912,7 @@ fn walk_graph<'a>(project: &'a Project, locked: &'a [LockedDep]) -> Result<Walk<
+ }
+ 
+ fn confirm_repository(name: &str, src: &GitSource, recorded: Option<(u64, String)>) -> Result<Option<u64>, String> {
+-    let answer = fetch::github_repository(src).map_err(|e| format!("error: dependency `{name}`: {e}"))?;
++    let answer = fetch::github_repository(src).unwrap_or(None);
+     match answer {
+         None => Ok(None),
+         Some(fetch::GithubRepository::Here { id }) => match recorded {

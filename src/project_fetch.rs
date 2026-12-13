@@ -849,6 +849,17 @@ fn resolve_all_deps(project: &Project) -> Result<(Vec<FetchedDep>, Vec<Resolutio
         }
         r.unrecorded_by = published.unrecorded_by(&r.lock);
         r.lock.unchecked = !r.unrecorded_by.is_empty();
+        let pinned = pin_of(&locked, &r.lock.git, &r.lock.ref_name, &r.lock.subdir);
+        r.lock.repo = pinned.filter(|p| p.commit == r.lock.commit).and_then(|p| p.repo);
+        if r.lock.repo.is_some() || locked_mode || offline() {
+            continue;
+        }
+        let recorded = locked
+            .iter()
+            .find(|l| l.git == r.lock.git && l.repo.is_some())
+            .and_then(|l| l.repo.map(|n| (n, "this project's almide.lock".to_string())))
+            .or_else(|| published.recorded_repository(&r.lock.git));
+        r.lock.repo = confirm_repository(&r.lock.name, &r.lock.git, recorded)?;
     }
 
     if !project.dependencies.is_empty() {
@@ -897,6 +908,27 @@ fn walk_graph<'a>(project: &'a Project, locked: &'a [LockedDep]) -> Result<Walk<
             return Ok(walk);
         }
         disputed.extend(found);
+    }
+}
+
+fn confirm_repository(name: &str, src: &GitSource, recorded: Option<(u64, String)>) -> Result<Option<u64>, String> {
+    let answer = fetch::github_repository(src).map_err(|e| format!("error: dependency `{name}`: {e}"))?;
+    match answer {
+        None => Ok(None),
+        Some(fetch::GithubRepository::Here { id }) => match recorded {
+            Some((was, by)) if was != id => Err(format!(
+                "error: dependency `{name}`: a different repository answers at {src}: {by} records GitHub repository {was}, and GitHub now answers with repository {id}\n  \
+                 note: a repository keeps its number when it is renamed or moved, so the one recorded was deleted and another was created under this name, or its owner's name was taken by someone else; nothing was written\n  \
+                 hint: if the new repository is the one you mean, delete the `{name}` entry from almide.lock and run the command again, which records the new number"
+            )),
+            _ => Ok(Some(id)),
+        },
+        Some(fetch::GithubRepository::Moved { to }) => Err(format!(
+            "error: dependency `{name}`: {src} has moved to `{to}`, and GitHub answers the old URL with that repository\n  \
+             note: trust is decided on the owner the URL in almide.toml names, and that is not the owner who serves this content\n  \
+             hint: write the new URL in almide.toml; if its owner is not github.com/almide, grant it in [trust] owners"
+        )),
+        Some(fetch::GithubRepository::Missing) => Err(format!("error: dependency `{name}`: GitHub has no public repository at {src}")),
     }
 }
 
@@ -1041,16 +1073,48 @@ fn refuse_changed_sources(project: &Project, locked: &[LockedDep], resolved: &[R
 /// dependency: skipping it would drop its requirements silently, and a
 /// requirement in a refused form (ADR-0035 D1) would vanish instead of
 /// being reported.
-fn resolve_fetched_dep_manifest(path: &Path, fallback_name: &str, chain: &[String]) -> Result<(String, PathBuf, Vec<Dependency>), String> {
+fn resolve_fetched_dep_manifest(path: &Path, fallback_name: &str, chain: &[String], fetched_from: Option<&GitSource>) -> Result<(String, PathBuf, Vec<Dependency>), String> {
     let src_dir = if path.join("src").is_dir() { path.join("src") } else { path.to_path_buf() };
     let dep_toml = path.join("almide.toml");
     if !dep_toml.exists() {
         return Ok((fallback_name.to_string(), src_dir, vec![]));
     }
     match parse_toml(&dep_toml) {
-        Ok(dep_project) => Ok((dep_project.package.name, src_dir, dep_project.dependencies)),
+        Ok(dep_project) => {
+            if let (Some(src), Some(named)) = (fetched_from, dep_project.package.repository.as_deref()) {
+                refuse_other_repository(fallback_name, named, src, chain)?;
+            }
+            Ok((dep_project.package.name, src_dir, dep_project.dependencies))
+        }
         Err(e) => Err(format!("error: the manifest of dependency `{fallback_name}`{} is refused:\n{e}", chain_text(chain))),
     }
+}
+
+fn repository_key(src: &GitSource) -> (String, Option<u16>, String) {
+    let host = src.host.as_str().to_ascii_lowercase();
+    let path = src.remote_path(false).trim_matches('/').to_string();
+    let path = if host == "github.com" { path.to_ascii_lowercase() } else { path };
+    (host, src.port, path)
+}
+
+fn refuse_other_repository(name: &str, named: &str, src: &GitSource, chain: &[String]) -> Result<(), String> {
+    let via = chain_text(chain);
+    let named_src = GitSource::parse(named).map_err(|e| {
+        format!(
+            "error: dependency `{name}`{via} names its repository as `{}` in [package] repository, which does not read as a git source: {}\n  \
+             note: a package's `repository` is compared with the source it was fetched from (ADR-0048); the fault is in `{name}`, not in this project",
+            crate::fetch::pktline::shown(named.as_bytes()),
+            e.why
+        )
+    })?;
+    if repository_key(&named_src) == repository_key(src) {
+        return Ok(());
+    }
+    Err(format!(
+        "error: dependency `{name}`{via} names its repository as `{named_src}`, but it was fetched from `{src}`\n  \
+         note: the package says it lives elsewhere: the repository moved, or the URL names a copy of it; nothing was locked\n  \
+         hint: write `{named_src}` in almide.toml; if its owner is not github.com/almide, grant it in [trust] owners. A fork names its own repository in its almide.toml"
+    ))
 }
 
 /// MVS ordering: parse as semver, treating an unparseable version as the
@@ -1228,7 +1292,7 @@ fn fetch_one_dep_recursive(dep: &Dependency, walk: &mut Walk, chain: &[String], 
     let declaring_dir = path.clone();
     let (fetched, resolved) = (&mut walk.fetched, &mut walk.resolved);
 
-    let (module_name, source_dir, transitive_deps) = resolve_fetched_dep_manifest(&path, &dep.name, &shown)?;
+    let (module_name, source_dir, transitive_deps) = resolve_fetched_dep_manifest(&path, &dep.name, &shown, dep.git.as_ref())?;
 
     let actual_pkg_id = PkgId::from_version_str(&module_name, &version_str);
     // Record what THIS dependency resolved to, here, where the manifest entry
@@ -1245,6 +1309,7 @@ fn fetch_one_dep_recursive(dep: &Dependency, walk: &mut Walk, chain: &[String], 
                 sum: Some(sum),
                 subdir: dep.subdir.clone(),
                 unchecked: false,
+                repo: None,
             },
             unrecorded_by: Vec::new(),
             pkg_id: actual_pkg_id.clone(),
@@ -1485,6 +1550,8 @@ pub fn update_locked_deps(project: &Project, only: Option<&str>) -> Result<Vec<(
             err(&format!("{} already at {} ({})", dep.name, head.short(), ref_name));
             continue;
         }
+        let recorded = locked.iter().find(|l| l.git == *src && l.repo.is_some()).and_then(|l| l.repo).map(|n| (n, "this project's almide.lock".to_string()));
+        let repo = confirm_repository(&dep.name, src, recorded)?;
         let tree = use_tree(&dep.name, src, &head, None)?;
         write_index(&index_ref_file(src, ref_name), &format!("{head}\n"));
         match locked.iter_mut().find(|l| l.name == dep.name) {
@@ -1494,6 +1561,7 @@ pub fn update_locked_deps(project: &Project, only: Option<&str>) -> Result<Vec<(
                 entry.commit = head.clone();
                 entry.sum = Some(tree.sum);
                 entry.subdir = dep.subdir.clone();
+                entry.repo = repo;
             }
             None => locked.push(LockedDep {
                 name: dep.name.clone(),
@@ -1503,6 +1571,7 @@ pub fn update_locked_deps(project: &Project, only: Option<&str>) -> Result<Vec<(
                 sum: Some(tree.sum),
                 subdir: dep.subdir.clone(),
                 unchecked: false,
+                repo,
             }),
         }
         changed.push((dep.name.clone(), before.map(|c| c.to_string()).unwrap_or_default(), head.to_string()));
@@ -1555,11 +1624,13 @@ fn advance_indirect_pins(
             err(&format!("{} already at {} ({})", entry.name, head.short(), entry.ref_name));
             continue;
         }
+        let repo = confirm_repository(&entry.name, &entry.git, entry.repo.map(|n| (n, "this project's almide.lock".to_string())))?;
         let tree = use_tree(&entry.name, &entry.git, &head, None)?;
         write_index(&index_ref_file(&entry.git, &entry.ref_name), &format!("{head}\n"));
         moved.push((entry.name.clone(), entry.commit.to_string(), head.to_string()));
         entry.commit = head;
         entry.sum = Some(tree.sum);
+        entry.repo = repo;
     }
     Ok(moved)
 }

@@ -21,6 +21,7 @@ fn mk_project(almide_min: Option<&str>) -> Project {
             name: "t".into(),
             version: "0.1.0".into(),
             almide_min: almide_min.map(String::from),
+            repository: None,
         },
         dependencies: vec![],
         permissions: vec![],

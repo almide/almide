@@ -44,6 +44,7 @@ fn hostile_ref_round_trips() {
             sum: tsum(),
             subdir: None,
             unchecked: false,
+            repo: None,
         },
         // A comma, a closing brace, a quote and a space — each one broke the
         // old splitter in a different way.
@@ -55,6 +56,7 @@ fn hostile_ref_round_trips() {
             sum: tsum(),
             subdir: None,
             unchecked: false,
+            repo: None,
         },
         // #3381: a package in a subdirectory of the repository.
         LockedDep {
@@ -65,6 +67,7 @@ fn hostile_ref_round_trips() {
             sum: Some(almide::package_tree::TreeSum::of(std::iter::once(("a", [7u8; 32])))),
             subdir: Some("pkgs/ceangal".into()),
             unchecked: false,
+            repo: Some(1208461173),
         },
     ];
     write_lock_file(&path, &deps).expect("write");
@@ -80,6 +83,7 @@ fn hostile_ref_round_trips() {
         assert_eq!(got.commit, want.commit);
         assert_eq!(got.sum, want.sum);
         assert_eq!(got.subdir, want.subdir);
+        assert_eq!(got.repo, want.repo);
     }
     // An entry without `subdir` is written exactly as before #3381.
     let text = std::fs::read_to_string(&path).expect("read");
@@ -115,6 +119,7 @@ fn one_dep(commit: &str) -> Vec<LockedDep> {
         sum: tsum(),
         subdir: None,
         unchecked: false,
+        repo: None,
     }]
 }
 
