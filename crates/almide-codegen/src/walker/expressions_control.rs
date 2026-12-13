@@ -313,9 +313,9 @@ fn render_expr_call(ctx: &RenderContext, expr: &IrExpr) -> String {
     match target {
         CallTarget::Module { module, func, .. } => {
             // Module calls: use template (TS/JS) or runtime function (Rust)
-            let args_str = args.iter().map(|a| render_expr_owned(ctx, a)).collect::<Vec<_>>().join(", ");
             let mod_ident = almide_base::names::module_ident(module.as_str());
             let func_ident = func.replace('.', "_");
+            let args_str = render_module_call_args(ctx, module.as_str(), &format!("almide_rt_{mod_ident}_{func_ident}"), args);
             let call = ctx.templates.render_with("module_call", None, &[], &[("module", mod_ident.as_str()), ("func", func_ident.as_str()), ("args", args_str.as_str())])
                 .unwrap_or_else(|| {
                     format!("almide_rt_{}_{}({})", mod_ident, func_ident, args_str)

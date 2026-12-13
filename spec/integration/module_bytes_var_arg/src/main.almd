@@ -1,0 +1,24 @@
+// #5211: a module variable of type Bytes passed straight to a function of
+// another module. The standard native codegen handed the callee the raw bytes
+// block where its parameter is the shared Bytes value (rustc E0308).
+// tests/module_bytes_var_arg_test.rs builds this program through it.
+import self.sink
+
+var out: Bytes = bytes.new()
+
+let fixed: Bytes = bytes.from_string("abc")
+
+var held = { bytes: bytes.from_string("z"), n: 1 }
+
+let parts: List[Bytes] = [bytes.from_string("ab"), bytes.from_string("cde")]
+
+let grid: Matrix = matrix.zeros(2, 3)
+
+effect fn main() -> Unit = {
+  println("${sink.size(out)} ${sink.sum(out, 1) ?? -1}")
+  out = bytes.from_list([7, 8])
+  println("${sink.size(out)} ${sink.sum(out, 1) ?? -1}")
+  println("${sink.size(fixed)} ${sink.size(held.bytes)}")
+  println("${sink.total(parts)} ${sink.rows(grid)}")
+  println("${bytes.len(out)}")
+}

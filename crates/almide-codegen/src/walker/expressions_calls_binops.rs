@@ -1318,6 +1318,17 @@ fn render_runtime_call_args_owned(ctx: &RenderContext, symbol: &almide_base::int
         .join(", ")
 }
 
+/// The arguments of a call that reached the walker as `module.func`. A
+/// package module's fn is user code: its Bytes/Matrix params are the mapped
+/// `&AlmideRcCow<…>`, so a module variable reaches it glued, as it reaches a
+/// fn of its own file (#5211). A stdlib fn is judged by its symbol.
+fn render_module_call_args(ctx: &RenderContext, module: &str, symbol: &str, args: &[IrExpr]) -> String {
+    if almide_lang::stdlib_info::is_stdlib_module(module) {
+        return render_runtime_call_args_owned(ctx, &almide_base::intern::sym(symbol), args);
+    }
+    args.iter().map(|a| render_user_call_arg(ctx, a)).collect::<Vec<_>>().join(", ")
+}
+
 /// One argument of [`render_runtime_call_args_owned`].
 fn render_runtime_call_arg_owned(ctx: &RenderContext, symbol: &almide_base::intern::Sym, a: &IrExpr) -> String {
     // A user-module fn normalized into the RuntimeCall spelling

@@ -1,0 +1,6 @@
+[package]
+name = "module_bytes_var_arg"
+version = "0.1.0"
+
+[permissions]
+allow = ["IO.stdout"]
