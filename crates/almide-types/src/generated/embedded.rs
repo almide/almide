@@ -6698,7 +6698,7 @@ pub const SRC_FLOAT_CONVERT: &str = r#"
 
 
 
-fn float_to_uint64(f: Float) -> UInt64 = {
+fn float_to_uint64(f: Float) -> Int = {
   let lt0 = prim.flt(f, 0.0)
   if lt0 then 0
   else {

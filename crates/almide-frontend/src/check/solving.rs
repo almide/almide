@@ -145,7 +145,64 @@ impl Checker {
         }
     }
 
+    pub(crate) fn number_literal(&mut self, ty: Ty) -> Ty {
+        Ty::TypeVar(almide_base::intern::sym(&format!("?{}", self.uf.fresh_number_literal(ty))))
+    }
+
+    pub(crate) fn is_number_literal(&self, ty: &Ty) -> bool {
+        is_inference_var(ty).is_some_and(|v| self.uf.is_number_literal(v.0))
+    }
+
+    fn keep_if_apart(&mut self, id: u32, existing: Ty, (found, found_is_expected): (&Ty, bool)) -> bool {
+        let agree = if found_is_expected { self.unify_infer(found, &existing) } else { self.unify_infer(&existing, found) };
+        if !agree {
+            self.uf.bind(id, existing);
+        }
+        agree
+    }
+
+    fn unify_number_literal(&mut self, id: u32, literal: &Ty, other: &Ty) -> bool {
+        if let Some(peer) = is_inference_var(other) {
+            match self.uf.resolve(peer.0).cloned() {
+                None => {
+                    self.uf.union(id, peer.0);
+                    return true;
+                }
+                Some(bound) if self.uf.is_number_literal(peer.0) => {
+                    if bound == *literal {
+                        self.uf.union(id, peer.0);
+                        return true;
+                    }
+                    return false;
+                }
+                Some(bound) => return self.unify_number_literal(id, literal, &bound),
+            }
+        }
+        let resolved = resolve_ty_keeping_literals(other, &self.uf);
+        if resolved != *other && is_inference_var(&resolved).is_some() {
+            return self.unify_number_literal(id, literal, &resolved);
+        }
+        if adopts_width(literal, &resolved) {
+            self.uf.settle_number_literal(id, resolved);
+            return true;
+        }
+        self.unify_infer(literal, &resolved)
+    }
+
     pub(crate) fn unify_infer(&mut self, a: &Ty, b: &Ty) -> bool {
+        for (side, other) in [(a, b), (b, a)] {
+            if let Some(v) = is_inference_var(side)
+                && self.uf.is_number_literal(v.0)
+                && let Some(literal) = self.uf.resolve(v.0).cloned()
+            {
+                if let Some(peer) = is_inference_var(other)
+                    && self.uf.find(peer.0) == self.uf.find(v.0)
+                {
+                    return true;
+                }
+                return self.unify_number_literal(v.0, &literal, other);
+            }
+        }
         match (is_inference_var(a), is_inference_var(b)) {
             (Some(ia), Some(ib)) => {
                 if self.uf.is_record_literal(ia.0) || self.uf.is_record_literal(ib.0) {
@@ -166,7 +223,7 @@ impl Checker {
                 let b_resolved = resolve_ty_keeping_literals(b, &self.uf);
                 if !self.uf.occurs(ia.0, &b_resolved) {
                     if let Some(existing) = self.uf.bind(ia.0, b_resolved.clone()) {
-                        self.unify_infer(&existing, &b_resolved);
+                        return self.keep_if_apart(ia.0, existing, (&b_resolved, false));
                     }
                 }
                 true
@@ -175,7 +232,7 @@ impl Checker {
                 let a_resolved = resolve_ty_keeping_literals(a, &self.uf);
                 if !self.uf.occurs(ib.0, &a_resolved) {
                     if let Some(existing) = self.uf.bind(ib.0, a_resolved.clone()) {
-                        self.unify_infer(&a_resolved, &existing);
+                        return self.keep_if_apart(ib.0, existing, (&a_resolved, true));
                     }
                 }
                 true
@@ -240,8 +297,10 @@ impl Checker {
         if let Some(out) = self.unify_record_like(a, b) { return out; }
         if let Some(out) = self.unify_nominal(a, b) { return out; }
         if let Some(out) = self.unify_const_carrier(a, b) { return out; }
+        if is_numeric_scalar(a) && is_numeric_scalar(b) {
+            return same_number_type(a, b);
+        }
         a.compatible(b)
-            || (is_numeric_scalar(a) && is_numeric_scalar(b) && b.compatible(a))
     }
 
     fn unify_composite(&mut self, a: &Ty, b: &Ty) -> Option<bool> {
@@ -379,6 +438,25 @@ pub(crate) fn collect_inference_vars(t: &Ty, out: &mut Vec<Ty>) {
     }
     for child in t.children() {
         collect_inference_vars(child, out);
+    }
+}
+
+fn same_number_type(a: &Ty, b: &Ty) -> bool {
+    a == b
+        || matches!(
+            (a, b),
+            (Ty::Int, Ty::Int64) | (Ty::Int64, Ty::Int) | (Ty::Float, Ty::Float64) | (Ty::Float64, Ty::Float)
+        )
+}
+
+fn adopts_width(literal: &Ty, slot: &Ty) -> bool {
+    match literal {
+        Ty::Int => matches!(
+            slot,
+            Ty::Int | Ty::Int8 | Ty::Int16 | Ty::Int32 | Ty::Int64 | Ty::UInt8 | Ty::UInt16 | Ty::UInt32 | Ty::UInt64
+        ),
+        Ty::Float => matches!(slot, Ty::Float | Ty::Float32 | Ty::Float64),
+        _ => false,
     }
 }
 

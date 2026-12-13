@@ -102,11 +102,12 @@ pub struct UnionFind {
     /// nominal record it is unified with; a structural unification never
     /// replaces a nominal binding.
     literal: Vec<bool>,
+    number: Vec<bool>,
 }
 
 impl UnionFind {
     pub fn new() -> Self {
-        UnionFind { parent: Vec::new(), rank: Vec::new(), bound: Vec::new(), literal: Vec::new() }
+        UnionFind { parent: Vec::new(), rank: Vec::new(), bound: Vec::new(), literal: Vec::new(), number: Vec::new() }
     }
 
     /// Allocate a fresh, unbound type variable.
@@ -116,7 +117,25 @@ impl UnionFind {
         self.rank.push(0);
         self.bound.push(None);
         self.literal.push(false);
+        self.number.push(false);
         id
+    }
+
+    pub fn fresh_number_literal(&mut self, ty: Ty) -> u32 {
+        let id = self.fresh();
+        self.bound[id as usize] = Some(ty);
+        self.number[id as usize] = true;
+        id
+    }
+
+    pub fn is_number_literal(&self, id: u32) -> bool {
+        self.number.get(self.find(id) as usize).copied().unwrap_or(false)
+    }
+
+    pub fn settle_number_literal(&mut self, id: u32, ty: Ty) {
+        let root = self.find(id) as usize;
+        self.bound[root] = Some(ty);
+        self.number[root] = false;
     }
 
     /// A fresh class for an anonymous record literal, bound to its structural
@@ -160,6 +179,10 @@ impl UnionFind {
         let loser_bound = self.bound[loser as usize].take();
         let literal = self.literal[winner as usize] || self.literal[loser as usize];
         self.literal[winner as usize] = literal;
+        self.number[winner as usize] = match (&self.bound[winner as usize], &loser_bound) {
+            (Some(_), Some(_)) => self.number[winner as usize] && self.number[loser as usize],
+            _ => self.number[winner as usize] || self.number[loser as usize],
+        };
         let take_loser = match (&self.bound[winner as usize], &loser_bound) {
             (None, _) => true,
             (Some(w), Some(l)) => literal && is_structural_record(w) && matches!(l, Ty::Named(..)),
@@ -299,8 +322,8 @@ fn resolve_keeping_literals_in(ty: &Ty, uf: &UnionFind, left: &mut u64, memo: &m
     }
     if let Ty::TypeVar(name) = ty
         && let Some(id) = name.strip_prefix('?').and_then(|n| n.parse::<u32>().ok())
-        && uf.is_record_literal(id)
-        && uf.resolve(id).is_some_and(is_structural_record)
+        && (uf.is_number_literal(id)
+            || (uf.is_record_literal(id) && uf.resolve(id).is_some_and(is_structural_record)))
     {
         spend(left)?;
         return Some(Ty::TypeVar(sym(&format!("?{}", uf.find(id)))));

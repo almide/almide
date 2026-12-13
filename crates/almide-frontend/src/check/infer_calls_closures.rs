@@ -1151,7 +1151,7 @@ impl Checker {
             }
             _ => {}
         }
-        let left_ty = super::types::resolve_ty(&left_ty, &self.uf);
+        let left_ty = super::types::resolve_ty_keeping_literals(&left_ty, &self.uf);
         let right_expect = self.call_expect.remove(&right.id);
         match &right.kind {
             ExprKind::Call { callee, .. } => self.warn_if_deprecated(callee),

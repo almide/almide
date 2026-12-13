@@ -97,7 +97,7 @@ impl Checker {
             "+" => {
                 let lc = resolve_ty(&lt, &self.uf);
                 let rc = resolve_ty(&rt, &self.uf);
-                self.infer_plus_op(&lc, &rc, lt, left, right)
+                self.infer_plus_op(&lc, &rc, (lt, rt), left, right)
             }
             "-" | "*" | "/" | "%" | "^" => self.infer_binop_arith(op, &lt, &rt, left, right),
             "++" => {
@@ -351,7 +351,13 @@ impl Checker {
                 lc
             } else if lc.compatible(&rc) && is_sized_scalar(&lc) {
                 lc
-            } else if lc == Ty::Float || rc == Ty::Float { Ty::Float } else { lt.clone() }
+            } else if lc != rc && (lc == Ty::Float || rc == Ty::Float) {
+                Ty::Float
+            } else if self.is_number_literal(lt) {
+                rt.clone()
+            } else {
+                lt.clone()
+            }
         }
     }
 
