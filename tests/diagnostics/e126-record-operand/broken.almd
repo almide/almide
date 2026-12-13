@@ -1,0 +1,7 @@
+type Money = { cents: Int }
+
+fn main() -> Unit = {
+  let m = Money { cents: 5 }
+  let total = [m + 1]
+  println("${list.len(total)}")
+}

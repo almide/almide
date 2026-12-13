@@ -90,7 +90,10 @@ impl Checker {
                 return t;
             }
         }
-        match op.as_str() {
+        let judged = matches!(op.as_str(), "+" | "-" | "*" | "/" | "%" | "^" | "<" | ">" | "<=" | ">=");
+        let diags_before = self.diagnostics.len();
+        let operands = (lt.clone(), rt.clone());
+        let ty = match op.as_str() {
             "+" => {
                 let lc = resolve_ty(&lt, &self.uf);
                 let rc = resolve_ty(&rt, &self.uf);
@@ -106,7 +109,11 @@ impl Checker {
             "==" | "!=" | "<" | ">" | "<=" | ">=" => self.infer_binop_compare(op, left, right, &lt, &rt),
             "and" | "or" => self.infer_binop_logical(op, &lt, &rt),
             _ => lt,
+        };
+        if judged && self.diagnostics.len() == diags_before {
+            self.note_operands(op.as_str(), (&**left, operands.0), (&**right, operands.1));
         }
+        ty
     }
 
     fn operand_effect_unwrap(&mut self, operand: &ast::Expr, t: Ty) -> Ty {

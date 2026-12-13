@@ -59,7 +59,7 @@ fn is_numeric(t: &Ty) -> bool {
     )
 }
 
-fn numeric_agree(a: &Ty, b: &Ty, sa: &LitShape, sb: &LitShape) -> bool {
+pub(super) fn numeric_agree(a: &Ty, b: &Ty, sa: &LitShape, sb: &LitShape) -> bool {
     if matches!((a, b), (Ty::Int, Ty::Int64) | (Ty::Int64, Ty::Int) | (Ty::Float, Ty::Float64) | (Ty::Float64, Ty::Float)) {
         return true;
     }

@@ -66,7 +66,12 @@ impl Checker {
 
     pub(super) fn infer_expr_g3_range_ctor(&mut self, expr: &mut ast::Expr) -> Option<Ty> {
         Some(match &mut expr.kind {
-            ExprKind::Range { start, end, .. } => { let st = self.infer_expr(start); self.infer_expr(end); Ty::list(st) }
+            ExprKind::Range { start, end, .. } => {
+                let st = self.infer_expr(start);
+                let et = self.infer_expr(end);
+                self.note_operands("..", (&**start, st.clone()), (&**end, et));
+                Ty::list(st)
+            }
 
             ExprKind::Some { expr, .. } => { let inner = self.infer_expr(expr); Ty::option(inner) }
             ExprKind::Ok { expr, .. } => {
