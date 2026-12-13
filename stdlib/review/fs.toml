@@ -28,37 +28,37 @@ decl = "sha256:df94d783cd29b8dc10fa4ee0ffa7859c8e87eec64d0375b2fbe7f340f61f983c"
 [[fn]]
 file = "stdlib/fs.almd"
 name = "write_text"
-decl = "sha256:4160caffb40b929d0089f4c61953792840228789efdb64de0d54ee2fc293a65e"
+decl = "sha256:704d8bdc4d38b8fa7b75d65487de1c1ba8b7224471c8d12c61111943f87b9fdd"
 
 [[fn]]
 file = "stdlib/fs.almd"
 name = "write_bytes"
-decl = "sha256:d28b69cff9caad76a768e465a44cb131fc167669e9bbb65284f5ec8531a9c011"
+decl = "sha256:8df91578d18514e94e22f90006c8e9eec55ef5dcb78a111701e4fc704f69dc71"
 
 [[fn]]
 file = "stdlib/fs.almd"
 name = "append_text"
-decl = "sha256:351435a6bcb97f3b2f895597dd62127d71a56e0406d5e02c71c900b13ad2bcbe"
+decl = "sha256:75ff27459c07025a57956b601dd67371b3b926060ec63c495df3a11d9f843546"
 
 [[fn]]
 file = "stdlib/fs.almd"
 name = "append_bytes"
-decl = "sha256:408154f4f2c2769e747b4b9ec92c91dc1836bafee508f65981c109e82ea9bcce"
+decl = "sha256:7720d4e94e6348fc0700bc6546849eacf521e313524e2ea6c90bba24ca46357e"
 
 [[fn]]
 file = "stdlib/fs.almd"
 name = "append_text_synced"
-decl = "sha256:8dba07f3cc6e3670ddac0fb063a2fc1e46474d7e1ee82d1bf9368611d356ea87"
+decl = "sha256:483c6128798f82b5dba8402839579286821b856d60b26bf13aa8413042d93e4b"
 
 [[fn]]
 file = "stdlib/fs.almd"
 name = "append_text_private"
-decl = "sha256:1153ba80110950bdee698bc6278eb1f21111022519f4a6defa60cdebd3dd18ac"
+decl = "sha256:90bb47fd43dd1810c0c05a98868b9723ed05fc973f3d1e50aee3a52a0f734e35"
 
 [[fn]]
 file = "stdlib/fs.almd"
 name = "mkdir_p"
-decl = "sha256:f44d9f15cd34ae3cd310a835e0caf1d22e5d9e38bd568a748896c5d973fa2c32"
+decl = "sha256:91c9a87c6a4f44512ab809e3a1cb2677d12597e7c5a492fbfb0f0d263ad7ada0"
 
 [[fn]]
 file = "stdlib/fs.almd"
@@ -93,12 +93,12 @@ decl = "sha256:7b6df75dbf3085de94ebb0cdd33bd82f865396426d1dcb2e707154a717e26c9e"
 [[fn]]
 file = "stdlib/fs.almd"
 name = "fold_lines_range"
-decl = "sha256:e365ef16135605644f74c2a58276c0d65a5723be3f5aef8ad834a0c958a6db40"
+decl = "sha256:c3c4b643c3d3bbca5b79e2d5b8e4eb370f8c86f87d8b5cd02822a56a5dbec3cf"
 
 [[fn]]
 file = "stdlib/fs.almd"
 name = "fold_lines_chunked"
-decl = "sha256:fa6c0fafab7c5265a935633d1a11dd11e6fd792692a03599120ae652aec356d3"
+decl = "sha256:7d221a83eaf5c3ceedd5309ddc7b2f63584b183dec78aa9c0e24b74be312f79f"
 
 [[fn]]
 file = "stdlib/fs.almd"
@@ -118,7 +118,7 @@ decl = "sha256:b0a8faf628928929a193b45aa347af17bc88a41e9a333ba34ce19698441d0839"
 [[fn]]
 file = "stdlib/fs.almd"
 name = "remove"
-decl = "sha256:51ef28402585a8fe26766177fec84642044038dce5fee19a601fb4a764b3d25b"
+decl = "sha256:51d7aa3da496fa343082d6a270b6955026e740ea164318227ba1ad4bfd36d4f0"
 
 [[fn]]
 file = "stdlib/fs.almd"
@@ -138,12 +138,12 @@ decl = "sha256:532284a7641e88882780eaa29fc43a7f9e3cd8a5049a285622ac04db3a3111ef"
 [[fn]]
 file = "stdlib/fs.almd"
 name = "copy"
-decl = "sha256:67c0d571d72ff9e4f8509c4327431fdf4ba477c23ce09e0042b0be744d512457"
+decl = "sha256:372080cc3c62bdaf9f4c68b71e0b846bcf88318e00636bf8fc01e2cbda60ab94"
 
 [[fn]]
 file = "stdlib/fs.almd"
 name = "rename"
-decl = "sha256:6f1988c5f0ac3bdb1ea30be3ac6e08e31a784b0f7338c4eaf276c191392e87c4"
+decl = "sha256:da4464fc435381590ec251a3a28377d373d283e2cf418a2f6d5dfd90a380c9fa"
 
 [[fn]]
 file = "stdlib/fs.almd"
@@ -153,7 +153,7 @@ decl = "sha256:419c1a054272f7d8670cd44f38c2980427d2384f5a463e690bf8ec156d7d69a4"
 [[fn]]
 file = "stdlib/fs.almd"
 name = "remove_all"
-decl = "sha256:2a68999403dbb5c18f9fc018291fc3d6f1dc7011de5560ea5161b7a7cf62f6c5"
+decl = "sha256:b50a3b4196393aa90074535eb8d0c44e3bcc3c28a6370af71e8b2c3a26989c1e"
 
 [[fn]]
 file = "stdlib/fs.almd"
@@ -173,12 +173,12 @@ decl = "sha256:12c6f6e4e99e2bfcfed8dd934df921d298cffe941807fb1f4c3350c887fdd589"
 [[fn]]
 file = "stdlib/fs.almd"
 name = "create_temp_file"
-decl = "sha256:f64b9a14f5922224409110ff6ba1785ed0faebd9909883bba4651a33f38a7a22"
+decl = "sha256:26e12140818734eb0198cdeb44756a5385d915e3b4d665f7ffd9c5f29978a4a2"
 
 [[fn]]
 file = "stdlib/fs.almd"
 name = "create_temp_dir"
-decl = "sha256:6ee84395727c55b5c09a6c47e70fbe643a26288c896bd1652a1c0f55eada8f56"
+decl = "sha256:81330f332e95b973981db70e01c16edaac75951cb182279197bf9c1ece8725fd"
 
 [[fn]]
 file = "stdlib/fs.almd"
