@@ -65,7 +65,7 @@ pub const STDLIB_ONLY_ATTRS: &[&str] = &[
 ];
 
 enum RuntimeReach<'a> {
-    Attr(&'a Attribute),
+    Attr(&'a Attribute, bool),
     HostImport(&'a ExternAttr),
 }
 
@@ -77,12 +77,13 @@ impl<'a> RuntimeReach<'a> {
         let host_import = extern_attrs
             .iter()
             .find(|a| a.target.as_str() == "wasm" && almide_lang::types::extern_abi::is_host_import_module(a.module.as_str()));
-        attr.map(RuntimeReach::Attr).or(host_import.map(RuntimeReach::HostImport))
+        attr.map(|a| RuntimeReach::Attr(a, STDLIB_ONLY_ATTRS.contains(&a.name.as_str())))
+            .or(host_import.map(RuntimeReach::HostImport))
     }
 
     fn message(&self, fn_name: &str) -> String {
         match self {
-            RuntimeReach::Attr(attr) => format!("@{} on fn '{}' outside the stdlib", attr.name, fn_name),
+            RuntimeReach::Attr(attr, _) => format!("@{} on fn '{}' outside the stdlib", attr.name, fn_name),
             RuntimeReach::HostImport(import) => format!(
                 "@extern(wasm) on fn '{fn_name}' imports `{}.{}`, an entry point of the host, outside the stdlib",
                 import.module, import.function
@@ -91,8 +92,8 @@ impl<'a> RuntimeReach<'a> {
     }
 
     fn hint(&self) -> String {
-        let attr = match self {
-            RuntimeReach::Attr(attr) => attr,
+        let (attr, read_only_by_stdlib) = match self {
+            RuntimeReach::Attr(attr, read_only_by_stdlib) => (attr, *read_only_by_stdlib),
             RuntimeReach::HostImport(_) => {
                 return "`almide` and the interfaces of its namespace (`almide:…`) are where the hosts serve the compiler's own \
                         calls (every fs, net, process and kv operation goes through them), so a declaration of your own \
@@ -101,7 +102,7 @@ impl<'a> RuntimeReach<'a> {
                     .to_string();
             }
         };
-        if STDLIB_ONLY_ATTRS.contains(&attr.name.as_str()) {
+        if read_only_by_stdlib {
             format!(
                 "`@{}` is read only from the standard library's own declarations: written here it would do \
                  nothing, and nothing it declares would be checked or applied. Remove it",
@@ -135,7 +136,7 @@ impl<'a> RuntimeReach<'a> {
 
     fn span(&self) -> Option<Span> {
         match self {
-            RuntimeReach::Attr(attr) => attr.span,
+            RuntimeReach::Attr(attr, _) => attr.span,
             RuntimeReach::HostImport(_) => None,
         }
     }
