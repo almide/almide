@@ -1,20 +1,3 @@
-
-// Error-surface lints (ADR-0004 D1/D3, #1105). Purely syntactic — run after
-// inference so they appear alongside the other post-solve diagnostics, but
-// they read only the AST. Both are WARNINGS: existing code keeps compiling.
-//
-// E035 — branching on error message text. Inside a `match` arm that binds an
-// err payload (`err(e) => …`), using `e` in a branch condition via
-// `string.contains(e, …)` / `e.contains(…)` or `e ==`/`!=` a string literal
-// is the Go-〜1.12 string-match pattern the doctrine forbids. Detection is
-// deliberately conservative (err-pattern bindings only, direct uses only —
-// no dataflow) so it never false-positives on ordinary string code.
-//
-// E036 — a `map_err` lambda that never reads its error parameter. The
-// canonical context idiom is `map_err((e) => "ctx: ${e}")`; forgetting
-// `${e}` type-checks and silently destroys the original error. `(_) => …`
-// is the explicit-discard spelling and is exempt.
-
 impl Checker {
     pub(crate) fn lint_error_surface(&mut self, program: &ast::Program) {
         let mut lint = ErrorSurfaceLint { diags: Vec::new() };
@@ -38,10 +21,8 @@ struct ErrorSurfaceLint {
 }
 
 impl ErrorSurfaceLint {
-    /// `err_binds` is the stack of in-scope err-pattern binding names.
     fn walk_expr(&mut self, expr: &ast::Expr, err_binds: &[Sym]) {
         use ast::ExprKind as EK;
-        // E036: any call whose callee is a `.map_err` member with a lambda arg.
         if let EK::Call { callee, args, .. } = &expr.kind
             && let EK::Member { field, .. } = &callee.kind
             && field.as_str() == "map_err"
@@ -73,17 +54,9 @@ impl ErrorSurfaceLint {
         }
     }
 
-    /// Recurse into every sub-expression of a node the lint has no rule for.
-    ///
-    /// Arms are grouped by CHILD SHAPE, not by node family: every variant whose
-    /// traversal is "walk one child" shares one arm, "walk two children" the
-    /// next, and so on. Or-pattern binding renames (`Member { object: e, .. }`)
-    /// line the field names up, and the shapes with their own order (blocks,
-    /// loops, calls) delegate to a named helper.
     fn walk_children(&mut self, expr: &ast::Expr, err_binds: &[Sym]) {
         use ast::ExprKind as EK;
         match &expr.kind {
-            // ── One child ──
             EK::Member { object: e, .. } | EK::TupleIndex { object: e, .. }
             | EK::Lambda { body: e, .. } | EK::Unary { operand: e, .. }
             | EK::Try { expr: e } | EK::Unwrap { expr: e } | EK::ToOption { expr: e }
@@ -91,7 +64,6 @@ impl ErrorSurfaceLint {
             | EK::Err { expr: e } | EK::TypeAscription { expr: e, .. }
             | EK::OptionalChain { expr: e, .. } => self.walk_expr(e, err_binds),
 
-            // ── Two children, left to right ──
             EK::IndexAccess { object: a, index: b }
             | EK::Pipe { left: a, right: b } | EK::Compose { left: a, right: b }
             | EK::UnwrapOr { expr: a, fallback: b }
@@ -103,7 +75,6 @@ impl ErrorSurfaceLint {
                 self.walk_expr(b, err_binds);
             }
 
-            // ── Three children ──
             EK::IfLet { scrutinee: a, then: b, else_: c, .. }
             | EK::FanRaceMap { budget: Some(a), list: b, mapper: c } => {
                 self.walk_expr(a, err_binds);
@@ -115,7 +86,6 @@ impl ErrorSurfaceLint {
                 self.walk_expr(mapper, err_binds);
             }
 
-            // ── A flat sequence of children ──
             EK::List { elements: xs } | EK::Tuple { elements: xs } | EK::Fan { exprs: xs, .. }
             | EK::FanRace { arms: xs, .. } | EK::FanSettle { arms: xs } => {
                 for e in xs {
@@ -127,9 +97,6 @@ impl ErrorSurfaceLint {
         }
     }
 
-    /// The [`Self::walk_children`] arms whose children are not a plain list of
-    /// sub-expressions — literals with parts, keyed containers, calls, and the
-    /// nodes that carry statement bodies.
     fn walk_children_nested(&mut self, expr: &ast::Expr, err_binds: &[Sym]) {
         use ast::ExprKind as EK;
         match &expr.kind {
@@ -156,7 +123,6 @@ impl ErrorSurfaceLint {
                 self.walk_expr(iterable, err_binds);
                 self.walk_body(body, err_binds);
             }
-            // A `while` condition is a branch condition, so it gets the E035 check.
             EK::While { cond, body } => {
                 self.check_condition(cond, err_binds);
                 self.walk_expr(cond, err_binds);
@@ -166,7 +132,6 @@ impl ErrorSurfaceLint {
         }
     }
 
-    /// The interpolated sub-expressions of a `"${..}"` literal.
     fn walk_interpolation(&mut self, parts: &[ast::StringPart], err_binds: &[Sym]) {
         for p in parts {
             if let ast::StringPart::Expr { expr } = p {
@@ -175,14 +140,12 @@ impl ErrorSurfaceLint {
         }
     }
 
-    /// The value of every field in a record or spread-record literal.
     fn walk_record_fields(&mut self, fields: &[ast::FieldInit], err_binds: &[Sym]) {
         for f in fields {
             self.walk_expr(&f.value, err_binds);
         }
     }
 
-    /// A block: every statement, then the tail expression.
     fn walk_block(&mut self, stmts: &[ast::Stmt], tail: Option<&ast::Expr>, err_binds: &[Sym]) {
         self.walk_body(stmts, err_binds);
         if let Some(e) = tail {
@@ -190,7 +153,6 @@ impl ErrorSurfaceLint {
         }
     }
 
-    /// A statement list (block body, loop body).
     fn walk_body(&mut self, stmts: &[ast::Stmt], err_binds: &[Sym]) {
         for s in stmts {
             self.walk_stmt(s, err_binds);
@@ -215,7 +177,6 @@ impl ErrorSurfaceLint {
             }
             S::GuardLet { scrutinee, else_, fail, .. } => {
                 self.walk_expr(scrutinee, err_binds);
-                // #4543: `else err(e) => …` is an err-pattern binding too.
                 let mut binds = err_binds.to_vec();
                 if let Some(p) = fail {
                     collect_err_pattern_binds(p, &mut binds);
@@ -227,17 +188,12 @@ impl ErrorSurfaceLint {
         }
     }
 
-    /// E035: fire on `string.contains(e, …)` / `e.contains(…)` /
-    /// `e == "lit"` / `e != "lit"` inside a branch condition, where `e` is an
-    /// err-pattern binding. Only the condition's top-level structure (through
-    /// parens and and/or chains) is inspected — conservative by design.
     fn check_condition(&mut self, cond: &ast::Expr, err_binds: &[Sym]) {
         use ast::ExprKind as EK;
         if err_binds.is_empty() {
             return;
         }
         match &cond.kind {
-            // Transparent wrappers: keep looking at what they wrap.
             EK::Paren { expr: inner } | EK::Unary { operand: inner, .. } => {
                 self.check_condition(inner, err_binds)
             }
@@ -251,9 +207,6 @@ impl ErrorSurfaceLint {
         }
     }
 
-    /// The `Binary` arm of [`Self::check_condition`]: `and`/`or` keep the walk
-    /// going down both sides, `==`/`!=` between an err binding and a string
-    /// literal IS the report.
     fn check_binary_condition(
         &mut self,
         cond: &ast::Expr,
@@ -291,7 +244,6 @@ impl ErrorSurfaceLint {
         self.diags.push(d);
     }
 
-    /// E036: `map_err` lambda whose (named) error parameter is never read.
     fn check_maperr_lambda(&mut self, arg: &ast::Expr) {
         use ast::ExprKind as EK;
         let EK::Lambda { params, body } = &arg.kind else { return };
@@ -313,18 +265,14 @@ impl ErrorSurfaceLint {
     }
 }
 
-/// `e`, where `e` is one of the err-pattern bindings in scope.
 fn is_err_ident(e: &ast::Expr, err_binds: &[Sym]) -> bool {
     matches!(&e.kind, ast::ExprKind::Ident { name } if err_binds.contains(name))
 }
 
-/// A string literal — the right-hand side of the comparison E035 reports.
 fn is_str_lit(e: &ast::Expr) -> bool {
     matches!(&e.kind, ast::ExprKind::String { .. })
 }
 
-/// `string.contains(e, …)` (module spelling) or `e.contains(…)` (UFCS), where
-/// `e` is an err-pattern binding.
 fn contains_call_on_err(callee: &ast::Expr, args: &[ast::Expr], err_binds: &[Sym]) -> bool {
     use ast::ExprKind as EK;
     let EK::Member { object, field } = &callee.kind else { return false };
@@ -354,16 +302,12 @@ fn collect_err_pattern_binds(pat: &ast::Pattern, out: &mut Vec<Sym>) {
     }
 }
 
-/// True when `name` appears as an identifier anywhere in `expr` (including
-/// interpolation segments). Shadowing is ignored on purpose — any appearance
-/// counts as a use, keeping the lint free of false positives.
 fn expr_uses_ident(expr: &ast::Expr, name: Sym) -> bool {
     use ast::ExprKind as EK;
     let uses = |e: &ast::Expr| expr_uses_ident(e, name);
     match &expr.kind {
         EK::Ident { name: n } => *n == name,
 
-        // ── One child ──
         EK::Member { object: e, .. } | EK::TupleIndex { object: e, .. }
         | EK::Lambda { body: e, .. } | EK::Unary { operand: e, .. }
         | EK::Try { expr: e } | EK::Unwrap { expr: e } | EK::ToOption { expr: e }
@@ -371,7 +315,6 @@ fn expr_uses_ident(expr: &ast::Expr, name: Sym) -> bool {
         | EK::Err { expr: e } | EK::TypeAscription { expr: e, .. }
         | EK::OptionalChain { expr: e, .. } => uses(e),
 
-        // ── Two children ──
         EK::IndexAccess { object: a, index: b }
         | EK::Pipe { left: a, right: b } | EK::Compose { left: a, right: b }
         | EK::UnwrapOr { expr: a, fallback: b }
@@ -380,14 +323,12 @@ fn expr_uses_ident(expr: &ast::Expr, name: Sym) -> bool {
         | EK::FanBounded { budget: a, body: b }
         | EK::FanTimeout { deadline: a, body: b } => uses(a) || uses(b),
 
-        // ── Three children ──
         EK::If { cond: a, then: b, else_: c }
         | EK::IfLet { scrutinee: a, then: b, else_: c, .. } => uses(a) || uses(b) || uses(c),
         EK::FanRaceMap { budget, list, mapper } => {
             budget.as_ref().is_some_and(|b| uses(b)) || uses(list) || uses(mapper)
         }
 
-        // ── A flat sequence of children ──
         EK::List { elements: xs } | EK::Tuple { elements: xs } | EK::Fan { exprs: xs, .. }
         | EK::FanRace { arms: xs, .. } | EK::FanSettle { arms: xs } => xs.iter().any(uses),
 
@@ -395,9 +336,6 @@ fn expr_uses_ident(expr: &ast::Expr, name: Sym) -> bool {
     }
 }
 
-/// The [`expr_uses_ident`] arms whose children are not a plain list of
-/// sub-expressions — literals with parts, keyed containers, calls, and the
-/// nodes that carry statement bodies.
 fn expr_uses_ident_nested(expr: &ast::Expr, name: Sym) -> bool {
     use ast::ExprKind as EK;
     let uses = |e: &ast::Expr| expr_uses_ident(e, name);

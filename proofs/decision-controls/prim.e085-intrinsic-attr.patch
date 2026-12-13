@@ -3,7 +3,7 @@
 diff --git a/crates/almide-frontend/src/check/intrinsic_authority.rs b/crates/almide-frontend/src/check/intrinsic_authority.rs
 --- a/crates/almide-frontend/src/check/intrinsic_authority.rs
 +++ b/crates/almide-frontend/src/check/intrinsic_authority.rs
-@@ -161,7 +161,7 @@
+@@ -175,7 +175,7 @@ impl Checker {
          else {
              return;
          };

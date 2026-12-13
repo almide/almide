@@ -1,26 +1,3 @@
-// ADR-0032 (row 11e): a response's Content-Type is its body's type. Two
-// check-time rules read off stdlib declarations, never off function names:
-//
-// - E116: a fn declared `@header_write(name, value, owned = "<fn>")` (or
-//   `(headers, owned = …)` for a list of pairs) writes header fields; the
-//   names `<fn>`'s list holds are owned by the body (`Content-Type`), so a
-//   literal one is refused here, and its body refuses a computed one at run
-//   time. A generic `[M: HttpMessage]` writer is judged by the per-type
-//   requirement its body dispatches to for the argument's type, so
-//   `set_header` on a request is not a response write.
-// - E117: a fn declared `@literal_media(p)` takes parameter `p` only as a
-//   string literal naming a well-formed media type that is neither owned by a
-//   stdlib `Body` type nor script-capable (`crate::media_owners`, read off
-//   `@media_owns` and html's `@script_capable`), and that is one of the
-//   closed `@media_table` its result type's media fn declares or one the
-//   application grants itself (`[trust] media = { "self" = [...] }`); any
-//   other type, and every type when no table is declared, is refused. Naming such a fn as
-//   a value is E117 too: its argument could then never be read.
-//
-// Spliced into check/mod.rs; runs once per program after inference.
-
-/// The header-write declaration of a stdlib fn: the parameters holding header
-/// fields and the header names the body owns.
 struct HeaderWrite {
     fields: Vec<Sym>,
     owned: Vec<String>,
@@ -30,7 +7,6 @@ const HEADER_WRITE_ATTR: &str = "header_write";
 const LITERAL_MEDIA_ATTR: &str = "literal_media";
 const MEDIA_TABLE_ATTR: &str = "media_table";
 
-/// One stdlib fn's declaration, from its bundled module source.
 fn stdlib_fn_decl(module: &str, func: &str) -> Option<&'static ast::Decl> {
     if !almide_lang::stdlib_info::is_bundled_module(module) {
         return None;
@@ -51,7 +27,6 @@ fn positional_idents(attr: &ast::Attribute) -> Vec<Sym> {
         .collect()
 }
 
-/// The string literals of the list a stdlib fn of `module` returns.
 fn listed_strings(module: &str, list_fn: &str) -> Vec<String> {
     let Some(ast::Decl::Fn { body: Some(body), .. }) = stdlib_fn_decl(module, list_fn) else { return Vec::new() };
     let ast::ExprKind::List { elements } = &body.kind else { return Vec::new() };
@@ -60,10 +35,6 @@ fn listed_strings(module: &str, list_fn: &str) -> Vec<String> {
         .collect()
 }
 
-/// The closed media-type table of what a `@literal_media` fn of `module`
-/// builds: the `@media_table` strings on the module's fn whose first
-/// parameter is of the builder's declared return type (that type's media fn).
-/// None declared: empty, so every type needs the application's grant.
 fn literal_media_table(module: &str, decl: &ast::Decl) -> Vec<String> {
     let simple = |t: &ast::TypeExpr| match t { ast::TypeExpr::Simple { name } => Some(*name), _ => None };
     let ast::Decl::Fn { return_type, .. } = decl else { return Vec::new() };
@@ -76,12 +47,10 @@ fn literal_media_table(module: &str, decl: &ast::Decl) -> Vec<String> {
         .collect()
 }
 
-/// The table of `http.typed`, the builder the E116 fix writes.
 fn typed_table() -> Vec<String> {
     stdlib_fn_decl("http", "typed").map(|d| literal_media_table("http", d)).unwrap_or_default()
 }
 
-/// The header-write declaration of `module.func`, if any.
 fn header_write_of(module: &str, func: &str) -> Option<HeaderWrite> {
     let attr = fn_attr(stdlib_fn_decl(module, func)?, HEADER_WRITE_ATTR)?;
     let owned_fn = attr.args.iter()
@@ -92,17 +61,10 @@ fn header_write_of(module: &str, func: &str) -> Option<HeaderWrite> {
     (!fields.is_empty() && !owned.is_empty()).then_some(HeaderWrite { fields, owned })
 }
 
-/// An RFC 9110 `token` character.
 fn is_tchar(c: char) -> bool {
     c.is_ascii_alphanumeric() || "!#$%&'*+-.^_`|~".contains(c)
 }
 
-/// Why a literal media type cannot be `@literal_media`'s argument: malformed
-/// (not `type/subtype[; params]`), owned by a stdlib body type, script-capable
-/// without the application's grant of that exact type (owner ruling
-/// 2026-11-25: a pattern grant admits none), or neither in the declaration's
-/// closed `table` nor granted by the application to itself (`[trust] media`
-/// "self").
 fn media_refusal(value: &str, table: &[String], granted: &[String]) -> Option<String> {
     let essence = value.split(';').next().unwrap_or("").trim();
     let Some((ty, sub)) = essence.split_once('/') else {
@@ -137,8 +99,6 @@ use crate::media_owners;
 
 impl Checker {
     pub(crate) fn check_body_rules(&mut self, program: &ast::Program) {
-        // A call that is a pipe's right side is judged with the pipe, where
-        // its first argument is known; a callee is judged with its call.
         let mut piped: std::collections::HashSet<ast::ExprId> = std::collections::HashSet::new();
         let mut callees: std::collections::HashSet<ast::ExprId> = std::collections::HashSet::new();
         let mut collect = |e: &ast::Expr| match &e.kind {
@@ -153,7 +113,6 @@ impl Checker {
         for_each_body(program, &mut collect);
         let mut found: Vec<Diagnostic> = Vec::new();
         let mut on = |e: &ast::Expr| {
-            // A `@literal_media` fn named as a value.
             if matches!(e.kind, ast::ExprKind::Member { .. } | ast::ExprKind::Ident { .. }) && !callees.contains(&e.id) {
                 if let Some((module, func)) = self.stdlib_callee(e)
                     && let Some(decl) = stdlib_fn_decl(&module, &func)
@@ -183,7 +142,6 @@ impl Checker {
             }).collect();
             let arg_named = |n: Sym| params.iter().position(|p| p.name == n).and_then(|i| bound[i]);
             let callee_name = format!("{module}.{func}");
-            // E117: the media type of a `@literal_media` fn.
             if let Some(attr) = fn_attr(decl, LITERAL_MEDIA_ATTR) {
                 let table = literal_media_table(&module, decl);
                 for p in positional_idents(attr) {
@@ -198,7 +156,6 @@ impl Checker {
                     }
                 }
             }
-            // E116: an owned header written by name.
             let Some(hw) = header_write_of(&module, &func).or_else(|| self.dispatched_header_write(&module, &func, &bound)) else {
                 return;
             };
@@ -262,13 +219,6 @@ impl Checker {
         self.located(d, span)
     }
 
-    /// The machine fix for an owned Content-Type written as a literal pair on
-    /// one line: `m.with_headers(st, s, [("Content-Type", "t"), rest…])` →
-    /// `m.with_headers(st, m.typed("t", bytes.from_string(s)), [rest…])`, and
-    /// `m.set_header(r, "Content-Type", "t")` with `r` a name →
-    /// `m.with_body(r, m.typed("t", m.body_bytes(r)))`. Only when the body
-    /// is a String, the type is one `typed` accepts, and every piece reads
-    /// back from the source; otherwise the diagnostic stands without a fix.
     #[allow(clippy::too_many_arguments)]
     fn owned_header_fix(
         &self,
@@ -303,8 +253,6 @@ impl Checker {
                 if resolve_ty(self.type_map.get(&body.id)?, &self.uf) != Ty::String || !single_token(status) || !single_token(body) {
                     return None;
                 }
-                // Only a list holding the one owned pair: the pieces of a
-                // longer list do not read back from their spans.
                 let ast::ExprKind::List { elements } = &list.kind else { return None };
                 let [p] = elements.as_slice() else { return None };
                 let ast::ExprKind::Tuple { elements: kv } = &p.kind else { return None };
@@ -337,8 +285,6 @@ impl Checker {
         }
     }
 
-    /// `module.func` for a callee written `m.f` (an imported stdlib module)
-    /// or as a bare selectively imported name.
     fn stdlib_callee(&self, callee: &ast::Expr) -> Option<(String, String)> {
         match &callee.kind {
             ast::ExprKind::Member { object, field } => {
@@ -360,10 +306,6 @@ impl Checker {
         }
     }
 
-    /// The header-write declaration of the per-type requirement a generic
-    /// writer dispatches to: its body calls `p.__self_<verb>(…)` on a
-    /// parameter `p`, and the argument passed for `p` has a named type whose
-    /// requirement fn (`requirement_fn_name`) declares one.
     fn dispatched_header_write(&self, module: &str, func: &str, bound: &[Option<&ast::Expr>]) -> Option<HeaderWrite> {
         let ast::Decl::Fn { params, body: Some(body), .. } = stdlib_fn_decl(module, func)? else { return None };
         let prefix = almide_lang::stdlib_info::PER_TYPE_REQUIREMENT_PREFIX;
@@ -387,14 +329,10 @@ impl Checker {
     }
 }
 
-/// An argument whose span reads back as its whole source: a name or a
-/// literal.
 fn single_token(e: &ast::Expr) -> bool {
     matches!(e.kind, ast::ExprKind::Ident { .. } | ast::ExprKind::Int { .. } | ast::ExprKind::String { .. })
 }
 
-/// Every expression body of the program: fns (and their parameter
-/// defaults), top-level lets and tests.
 fn for_each_body(program: &ast::Program, f: &mut impl FnMut(&ast::Expr)) {
     for decl in &program.decls {
         match decl {

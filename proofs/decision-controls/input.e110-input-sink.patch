@@ -3,9 +3,9 @@
 diff --git a/crates/almide-frontend/src/check/input_sink.rs b/crates/almide-frontend/src/check/input_sink.rs
 --- a/crates/almide-frontend/src/check/input_sink.rs
 +++ b/crates/almide-frontend/src/check/input_sink.rs
-@@ -135,7 +135,8 @@
-             // #4861: a container of the decoded type is judged by what it
-             // holds (`List[User]`, `Option[User]`, a tuple, a record field).
+@@ -100,7 +100,8 @@ impl Checker {
+             }
+             Ty::Variant { name, .. } => self.not_an_input_type(&Ty::Named(*name, Default::default()), caller),
              Ty::Applied(_, args) | Ty::Tuple(args) | Ty::Union(args) => {
 -                args.iter().find_map(|a| self.not_an_input_type(a, caller))
 +                let _ = args;

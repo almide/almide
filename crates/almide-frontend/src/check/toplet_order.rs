@@ -1,27 +1,8 @@
-//! #3164: the order in which the top-level `let`s are type-checked.
-//!
-//! A top-level `let` may name a LATER one — `let PAIRS = [("a", TEXT)]` above
-//! `let TEXT = "hello"`. Registration seeds each entry in source order, so
-//! `PAIRS`'s seed is `List[(String, Unknown)]`, and checking the initializers
-//! in source order re-read that `Unknown` for `TEXT` before `TEXT` had been
-//! checked. The result was never upgraded (an `Unknown` read is not an
-//! inference variable the solver could bind later), a function that iterated
-//! `PAIRS` typed its loop variable `(String, Unknown)`, and the build panicked
-//! in `ConcretizeTypes` behind a green `almide check`.
-//!
-//! Top-level declarations are order-independent (a function may call one
-//! declared below it), so the initializers are checked dependencies first: a
-//! post-order walk over the `let`-to-`let` references. Members of a reference
-//! cycle keep their source order — the cycle itself is the error the real
-//! pass reports.
-
 use crate::types::{Ty, TypeEnv};
 use almide_base::intern::{Sym, sym};
 use almide_lang::ast;
 use std::collections::HashMap;
 
-/// Indices into `decls` of every `TopLet`, each one after the top-level
-/// `let`s its initializer names (source order otherwise).
 pub(super) fn toplet_check_order(decls: &[ast::Decl]) -> Vec<usize> {
     let lets: Vec<(usize, Sym)> = decls
         .iter()
@@ -39,7 +20,6 @@ pub(super) fn toplet_check_order(decls: &[ast::Decl]) -> Vec<usize> {
             _ => Vec::new(),
         })
         .collect();
-    // 0 = unvisited, 1 = on the current path, 2 = emitted.
     let mut state = vec![0u8; lets.len()];
     let mut order = Vec::with_capacity(lets.len());
     for root in 0..lets.len() {
@@ -48,9 +28,6 @@ pub(super) fn toplet_check_order(decls: &[ast::Decl]) -> Vec<usize> {
     order.into_iter().map(|k| lets[k].0).collect()
 }
 
-/// `(bare name, type)` for every top-level `let` of `decls` whose entry —
-/// under `prefix.name` for a module, the bare name otherwise — is fully
-/// concrete.
 pub(super) fn concrete_top_lets(env: &TypeEnv, decls: &[ast::Decl], prefix: Option<&str>) -> Vec<(Sym, Ty)> {
     decls
         .iter()
@@ -69,23 +46,13 @@ pub(super) fn concrete_top_lets(env: &TypeEnv, decls: &[ast::Decl], prefix: Opti
         .collect()
 }
 
-/// Whose top-level `let`s a refresh pre-pass reads (#3485).
-///
-/// The entry program is told apart from a module by this tag, never by a
-/// module name: a user module file `__entry.almd` is a module named `__entry`,
-/// and while the name was the test, that module's refreshed types were
-/// adopted onto the entry's same-named lets.
 #[derive(Clone, Copy)]
 pub(super) enum TopLetScope<'a> {
-    /// The entry program: its bare keys are the real ones.
     Entry,
-    /// A user module, by its canonical name.
     Module(&'a str),
 }
 
 impl<'a> TopLetScope<'a> {
-    /// The module the pre-pass checks under: the module itself, or for the
-    /// entry the pseudo-module [`ENTRY_PSEUDO_MODULE`].
     pub(super) fn module_name(self) -> &'a str {
         match self {
             TopLetScope::Entry => ENTRY_PSEUDO_MODULE,
@@ -94,16 +61,8 @@ impl<'a> TopLetScope<'a> {
     }
 }
 
-/// The pseudo-module the entry's pre-pass runs under. A module name is an
-/// identifier (`import m`), so neither a user module nor a qualified type a
-/// user writes can be spelled with it (#3485; it was `__entry`).
 const ENTRY_PSEUDO_MODULE: &str = "<entry>";
 
-/// The entry program's pre-pass runs under [`ENTRY_PSEUDO_MODULE`], so the
-/// user types in what it inferred are spelled `<entry>.Op`; the entry's real
-/// pass names them `Op`. Strip the pseudo-qualifier before the types are read
-/// as the entry's own (a `List[<entry>.Op]` is a type nothing else spells —
-/// it routed a closure-holding `let` to the wrong storage, #3164).
 pub(super) fn unqualify_entry(refreshed: Vec<(Sym, Ty)>) -> Vec<(Sym, Ty)> {
     let pfx = format!("{ENTRY_PSEUDO_MODULE}.");
     refreshed.into_iter().map(|(n, t)| (n, strip_qualifier(&t, &pfx))).collect()
@@ -130,9 +89,6 @@ fn strip_qualifier(t: &Ty, pfx: &str) -> Ty {
     own.map_children(&|c| strip_qualifier(c, pfx))
 }
 
-/// Upgrade each bare `top_lets` entry that is still a partial seed to the
-/// concrete type `concrete_top_lets` found. A concrete entry (an annotation)
-/// is never replaced.
 pub(super) fn adopt_top_lets(env: &mut TypeEnv, refreshed: Vec<(Sym, Ty)>) {
     for (name, t) in refreshed {
         let partial = env
@@ -148,7 +104,6 @@ pub(super) fn adopt_top_lets(env: &mut TypeEnv, refreshed: Vec<(Sym, Ty)>) {
 fn referenced_lets(value: &ast::Expr, slot: &HashMap<Sym, usize>) -> Vec<usize> {
     let mut out = Vec::new();
     ast::visit_expr(value, &mut |e| {
-        // A capitalised name (`TEXT`) parses as a TypeName, not an Ident.
         let name = match &e.kind {
             ast::ExprKind::Ident { name, .. } | ast::ExprKind::TypeName { name } => name,
             _ => return,

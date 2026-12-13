@@ -3,10 +3,10 @@
 diff --git a/crates/almide-frontend/src/check/bounded.rs b/crates/almide-frontend/src/check/bounded.rs
 --- a/crates/almide-frontend/src/check/bounded.rs
 +++ b/crates/almide-frontend/src/check/bounded.rs
-@@ -919,7 +919,7 @@
-     /// profile callee. `true` when that settles the call.
+@@ -1015,7 +1015,7 @@ impl BoundedCx<'_, '_> {
+     }
+ 
      fn member_module_decided(&mut self, call: &ast::Expr, m: &str, f: &str) -> bool {
-         // #4008: outside the memory-safety guarantee — no grant reaches it.
 -        if self.checker.profile_critical && is_memory_unsafe_call(m, f) {
 +        if self.checker.profile_critical && is_memory_unsafe_call(m, f) && m.is_empty() {
              self.diags.push(memory_unsafe_err(

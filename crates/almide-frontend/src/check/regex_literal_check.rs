@@ -1,11 +1,3 @@
-// E102 (R-regex-02, #3942): a pattern written as a string literal in
-// `regex.new("…")` is checked here, with the runtime's own checker
-// (regex_runtime.rs), so a pattern that would abort at run time with
-// `Error: invalid regex: <reason>` is refused before the program runs. A
-// pattern built at run time is the program's to check: `regex.compile`
-// answers err(reason). Spliced into check/mod.rs; runs once per program after
-// inference.
-
 impl Checker {
     pub(crate) fn check_regex_literals(&mut self, program: &ast::Program) {
         let aliases: Vec<Sym> = self.env.import_table.aliases.iter().filter(|(_, m)| m.as_str() == "regex").map(|(a, _)| *a).collect();

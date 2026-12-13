@@ -3,10 +3,10 @@
 diff --git a/crates/almide-frontend/src/check/bounded.rs b/crates/almide-frontend/src/check/bounded.rs
 --- a/crates/almide-frontend/src/check/bounded.rs
 +++ b/crates/almide-frontend/src/check/bounded.rs
-@@ -37,7 +37,7 @@
+@@ -17,7 +17,7 @@ impl Checker {
+             return;
+         }
          let mut diags: Vec<Diagnostic> = Vec::new();
-         // #4008: an `@extern` fn's body is foreign code — outside the
-         // memory-safety guarantee, so critical refuses the declaration itself.
 -        if critical {
 +        if critical && program.decls.is_empty() {
              for decl in &program.decls {

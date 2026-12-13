@@ -1,31 +1,3 @@
-// ADR-0040: two check-time rules of a key-value store, read off stdlib
-// declarations, never off function names:
-//
-// - E123: a fn declared `@store_name(p)` takes parameter `p` only as a string
-//   literal that is a store name (1 to 64 of `a-z A-Z 0-9 _ - .`), so a
-//   program's stores are the ones its source names and no request can make
-//   one. A fn declared `@caller_package("<fn>")` is lowered to `<fn>` with
-//   the calling package first (lower/calls_caller_package.rs): it is only
-//   ever CALLED, directly. Named as a value or piped into, the call would
-//   not be the one the lowering rewrites, and is refused here.
-// - E124: a fn declared `@key_overwrite(store, key)` writes a key without
-//   reading it. After a call of a fn declared `@key_read(store, key)` whose
-//   store and key are written the same way, on a path that runs both, the
-//   write is refused when the program KEPT what it read: the read is an
-//   argument of the write, its value is bound to a name (`let` / `var` / an
-//   assignment), or it is in a condition (`if`, `match`, `guard`, `while`).
-//   The value may have changed between the two, and the change would be
-//   lost. A read whose value only goes out (printed, asserted, passed on) is
-//   not kept, so `assert_eq(kv.get(s, k)!, some("a"))` before a `kv.set` of
-//   the same key checks. Two arms of one `if` / `match` are not one path.
-//   The rule reads one fn body at a time and compares the arguments as
-//   written, so a read and a write split across fns, or naming the key two
-//   ways, is not seen; what it refuses is the form a program reaches for
-//   first.
-//
-// Spliced into check/mod.rs after body_rules.rs, whose declaration readers
-// it shares; runs once per program after inference.
-
 const STORE_NAME_ATTR: &str = "store_name";
 const CALLER_PACKAGE_ATTR: &str = "caller_package";
 const KEY_READ_ATTR: &str = "key_read";
@@ -35,7 +7,6 @@ const KEY_OVERWRITE_ATTR: &str = "key_overwrite";
 /// carries one (`TypeEnv::has_store_rule_fns`).
 pub const STORE_RULE_ATTRS: [&str; 4] = [STORE_NAME_ATTR, CALLER_PACKAGE_ATTR, KEY_READ_ATTR, KEY_OVERWRITE_ATTR];
 
-/// Why a literal is not a store name, or none.
 fn store_name_refusal(value: &str) -> Option<String> {
     let label = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.');
     if !value.is_empty() && value.len() <= 64 && value.bytes().all(label) {
@@ -44,9 +15,6 @@ fn store_name_refusal(value: &str) -> Option<String> {
     Some(format!("`{value}` is not a store name: write 1 to 64 of the characters a-z, A-Z, 0-9, `_`, `-` and `.`"))
 }
 
-/// An argument as the text two calls share when they name the same store or
-/// key: a name, a literal, a field of one, an interpolation of them, a call
-/// over them. None for any other shape, which is then the same as no other.
 fn written_as(e: &ast::Expr) -> Option<String> {
     let all = |xs: &[ast::Expr]| xs.iter().map(written_as).collect::<Option<Vec<_>>>().map(|v| v.join(","));
     Some(match &e.kind {
@@ -69,8 +37,6 @@ fn written_as(e: &ast::Expr) -> Option<String> {
     })
 }
 
-/// A call's arguments by the callee's parameters: named ones by name, the
-/// rest in order, a pipe's left side first.
 fn bound_args<'a>(params: &[ast::Param], call: &'a ast::Expr, first: Option<&'a ast::Expr>) -> Vec<Option<&'a ast::Expr>> {
     let ast::ExprKind::Call { args, named_args, .. } = &call.kind else { return Vec::new() };
     params.iter().enumerate().map(|(i, p)| {
@@ -85,8 +51,6 @@ fn bound_args<'a>(params: &[ast::Param], call: &'a ast::Expr, first: Option<&'a 
     }).collect()
 }
 
-/// Every expression body of the program, one at a time: fns, top-level lets
-/// and tests.
 fn each_body(program: &ast::Program) -> Vec<&ast::Expr> {
     program.decls.iter().filter_map(|d| match d {
         ast::Decl::Fn { body, .. } => body.as_ref(),
@@ -96,8 +60,6 @@ fn each_body(program: &ast::Program) -> Vec<&ast::Expr> {
     }).collect()
 }
 
-/// For every expression under an arm of an `if` / `if let` / `match` of
-/// `body`: the arms it sits in, as (the branching expression, the arm).
 fn arm_paths(body: &ast::Expr) -> std::collections::HashMap<ast::ExprId, Vec<(ast::ExprId, usize)>> {
     let mut paths: std::collections::HashMap<ast::ExprId, Vec<(ast::ExprId, usize)>> = std::collections::HashMap::new();
     ast::visit_expr(body, &mut |e: &ast::Expr| {
@@ -115,9 +77,6 @@ fn arm_paths(body: &ast::Expr) -> std::collections::HashMap<ast::ExprId, Vec<(as
     paths
 }
 
-/// Every expression of `body` whose value the program keeps: bound to a name
-/// by a `let` / `var` / assignment, or read by a condition (`if`, `if let`,
-/// `match`, `guard`, `while`).
 fn kept_values(body: &ast::Expr) -> std::collections::HashSet<ast::ExprId> {
     let mut kept: std::collections::HashSet<ast::ExprId> = std::collections::HashSet::new();
     let keep = |e: &ast::Expr, kept: &mut std::collections::HashSet<ast::ExprId>| {
@@ -156,23 +115,18 @@ fn kept_values(body: &ast::Expr) -> std::collections::HashSet<ast::ExprId> {
     kept
 }
 
-/// One call of a `@key_read` or `@key_overwrite` fn in a body.
 struct KeyUse {
     id: ast::ExprId,
-    /// Its place in the body's walk: an expression comes before its children.
     order: usize,
     overwrite: bool,
-    /// The store and the key as written (`written_as`).
     at: (String, String),
     callee: String,
     span: Option<ast::Span>,
-    /// The expressions inside the call: its arguments run before it does.
     inside: std::collections::HashSet<ast::ExprId>,
 }
 
 impl Checker {
     pub(crate) fn check_store_rules(&mut self, program: &ast::Program) {
-        // No loaded fn declares a store rule: nothing to walk for.
         if !self.env.has_store_rule_fns {
             return;
         }
@@ -186,7 +140,6 @@ impl Checker {
         }
     }
 
-    /// E123 over every body.
     fn check_store_names(&self, program: &ast::Program, found: &mut Vec<Diagnostic>) {
         let mut piped: std::collections::HashSet<ast::ExprId> = std::collections::HashSet::new();
         let mut callees: std::collections::HashSet<ast::ExprId> = std::collections::HashSet::new();
@@ -242,7 +195,6 @@ impl Checker {
         });
     }
 
-    /// E124 over one body.
     fn check_read_then_overwrite(&self, body: &ast::Expr, found: &mut Vec<Diagnostic>) {
         let mut piped: std::collections::HashSet<ast::ExprId> = std::collections::HashSet::new();
         ast::visit_expr(body, &mut |e: &ast::Expr| {
@@ -300,19 +252,12 @@ impl Checker {
         }
     }
 
-    /// The stdlib fn a call names: `m.f(..)` on a module, or `s.f(..)` on a
-    /// value whose type a stdlib module declares (`counts.get(k)` is
-    /// `kv.get(counts, k)`), which also answers the receiver, the call's
-    /// first argument.
     fn keyed_callee<'a>(&self, callee: &'a ast::Expr) -> Option<(String, String, Option<&'a ast::Expr>)> {
         if let Some((module, func)) = self.stdlib_callee(callee) {
             return Some((module, func, None));
         }
         let ast::ExprKind::Member { object, field } = &callee.kind else { return None };
         let Ty::Named(type_name, _) = resolve_ty(self.type_map.get(&object.id)?, &self.uf) else { return None };
-        // The receiver's type names its module, qualified (`kv.KvStore`) or
-        // by the one module that declares it — the cross-module method rule
-        // of `check_call_target_cross_module_ufcs`.
         let type_name = type_name.as_str();
         let module = match type_name.rsplit_once('.') {
             Some((m, _)) => m.to_string(),

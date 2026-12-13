@@ -1,49 +1,3 @@
-// Continuation of `impl Checker` (spliced into check/mod.rs by `include!`):
-// the post-solve string-form checks over `${…}` segments.
-//
-// E089 — a value with no defined string form cannot be interpolated. The
-// native leg renders a segment through `Display` (scalars, String) or
-// `AlmideRepr` (containers, records, variants); a type with neither passed
-// `check` and died at rustc with E0277 behind the codegen wall, while both
-// wasm legs walled the shape. So the set below has never printed anywhere,
-// and rejecting it at check time changes no program that built:
-//
-//   Bytes            (the rule since b8e69c77c; the hint names the spellings)
-//   Unit             `"${u}"`, `"${noop()}"`
-//   Matrix           `Display` is not implemented for AlmideMatrix
-//   a raw pointer    `*mut u8`
-//   a function value `Rc<dyn Fn>` — bare, or held by a container, tuple,
-//                    anonymous record, or a named record / variant field
-//                    (transitively, including through the type's arguments)
-//
-//   ...unless the type DECLARES its repr (#4314): a named type with an
-//   explicit `fn T.repr` prints through that declaration (#4107) whatever
-//   its fields hold — `Region` holds a Handle and a closure, `Secret[A]`
-//   any A — so neither it nor a compound holding it is a gap. The rule
-//   reads the declaration, never a type name.
-//
-// Inside a container Unit, Bytes and Matrix DO render (`[(), ()]`,
-// `[[1, 2]]`, `[matrix.from_lists([[0]])]`) — the `AlmideRepr` impls exist
-// — so only the function-value / raw-pointer gap propagates through a
-// compound; the three scalars are gaps at the top level only.
-//
-// GENERIC BODIES (#2496): `fn show[T](v: T) = "v=${v}"` is fine for
-// `show(1)` and E0277 for `show(bytes)`; the segment's type is a rigid
-// `T` when the body is checked, so the rule cannot fire there. Instead the
-// segment becomes a REQUIREMENT on `show` — "`T` must have a string form"
-// — and every call to a generic user fn is judged against its callee's
-// requirements once the call's bindings resolve. A requirement whose
-// substituted type still names the CALLER's generics transfers to the
-// caller (`fn wrap[U](u: U) = show(u)` inherits show's), to a fixpoint.
-//
-// The entry program is inferred before the modules it imports, so a call
-// and the requirement it violates may sit in files inferred either way
-// round; requirements and calls are checker-wide and the check re-runs at
-// every program's post-solve, anchoring the diagnostic on the site in the
-// file being inferred and naming the other in the message. A pair is
-// reported once.
-
-/// One `${…}` segment, pending the post-solve string-form checks.
 #[derive(Debug, Clone)]
 pub(crate) struct InterpSite {
     pub ty: Ty,
@@ -57,7 +11,6 @@ pub(crate) struct InterpSite {
     pub in_fn: Option<(Sym, Vec<Sym>)>,
 }
 
-/// A call to a generic user fn, pending the resolution of its bindings.
 #[derive(Debug, Clone)]
 pub(crate) struct DeferredGenericCall {
     pub callee: Sym,
@@ -72,7 +25,6 @@ pub(crate) struct DeferredGenericCall {
     pub call_span: Option<crate::ast::Span>,
 }
 
-/// A call to a generic user fn with its bindings resolved (#2496).
 #[derive(Debug, Clone)]
 pub(crate) struct GenericCall {
     pub callee: Sym,
@@ -82,8 +34,6 @@ pub(crate) struct GenericCall {
     pub call_span: Option<crate::ast::Span>,
 }
 
-/// A requirement a generic fn's body places on its instantiations: the
-/// segment type (in the fn's rigid generics) must have a string form.
 #[derive(Debug, Clone)]
 pub(crate) struct InterpReq {
     pub ty: Ty,
@@ -95,7 +45,6 @@ pub(crate) struct InterpReq {
     pub via: Vec<InterpLoc>,
 }
 
-/// A source location a post-solve check may anchor a diagnostic on.
 #[derive(Debug, Clone)]
 pub(crate) struct InterpLoc {
     pub file: Option<String>,
@@ -105,7 +54,6 @@ pub(crate) struct InterpLoc {
     pub label: String,
 }
 
-/// Why a type has no defined string form (E089).
 pub(crate) struct StringFormGap {
     /// "a Bytes value", "a `List[(Int) -> Int]` value — it holds a function value".
     pub what: String,
@@ -126,8 +74,6 @@ const FN_HINT: &str = "A function value has no text. Call it and interpolate the
 const HOLDS_HINT: &str = "Interpolate the printable parts instead — map the function values \
      away first (`list.map(fs, (f) => f(0))`), or pick the fields that are data.";
 
-/// A rigid generic: a `TypeVar` that is a declared generic name, not a
-/// `?N` inference slot.
 fn is_rigid_generic(t: &Ty) -> bool {
     matches!(t, Ty::TypeVar(n) if !n.as_str().starts_with('?'))
 }
@@ -136,17 +82,11 @@ fn mentions_rigid_generic(ty: &Ty) -> bool {
     ty.any_child_recursive(&is_rigid_generic)
 }
 
-/// Unresolved after the whole program solved (E025 / E018 territory): the
-/// instantiation cannot be judged, and is not.
 fn mentions_unresolved(ty: &Ty) -> bool {
     ty.any_child_recursive(&|t| matches!(t, Ty::Unknown) || matches!(t, Ty::TypeVar(n) if n.as_str().starts_with('?')))
 }
 
 impl Checker {
-    /// The key a fn DECLARED in the program being inferred resolves under
-    /// at its call sites: `{module}.{name}` inside a module (the canonical
-    /// registration; `declares_it_itself` in calls.rs asks the same
-    /// question), bare in the entry program.
     pub(crate) fn fn_decl_key(&self, name: &str) -> Sym {
         match &self.current_module_prefix {
             Some(p) => sym(&format!("{p}.{name}")),
@@ -154,11 +94,6 @@ impl Checker {
         }
     }
 
-    /// The key a CALL's generic callee is recorded under, or `None` for a
-    /// stdlib fn (the trusted runtime below the check; none interpolates a
-    /// generic). Mirrors `resolve_call_sig_and_import`'s resolution order:
-    /// a selective import's canonical name, an alias-resolved qualified
-    /// name, a module's own bare name under its prefix, else the bare name.
     pub(crate) fn generic_call_key(&self, name: &str, qualified_via_direct: Option<&str>) -> Option<Sym> {
         let key = if let Some(q) = qualified_via_direct {
             q.to_string()
@@ -174,8 +109,6 @@ impl Checker {
             name.to_string()
         };
         if let Some((module, _)) = key.rsplit_once('.') {
-            // A user module may share a stdlib module's name (#2223): the
-            // file's import table knows which one it brought in.
             let table = &self.env.import_table;
             let user_import = table.aliases.contains_key(&sym(module)) && !table.stdlib.contains(&sym(module));
             if crate::stdlib::is_stdlib_module(module) && !user_import {
@@ -185,8 +118,6 @@ impl Checker {
         Some(sym(&key))
     }
 
-    /// `Some` when `ty` has no defined string form — see the file header
-    /// for the set and its reasons.
     pub(crate) fn string_form_gap(&self, ty: &Ty) -> Option<StringFormGap> {
         use almide_lang::types::constructor::TypeConstructorId as TC;
         let gap = |what: String, hint: &'static str| Some(StringFormGap { what, hint });
@@ -196,9 +127,6 @@ impl Checker {
             Ty::Matrix | Ty::Applied(TC::Matrix, _) => gap("a Matrix value".into(), MATRIX_HINT),
             Ty::RawPtr => gap("a Handle".into(), RAWPTR_HINT),
             Ty::Fn { .. } => gap("a function value".into(), FN_HINT),
-            // An opaque newtype's string form is its TARGET's (#2496): the
-            // emitted struct renders the wrapped value. So a newtype over
-            // one of the gaps above is the same gap, named for the reader.
             Ty::Named(name, _) => {
                 if self.declares_repr(*name) {
                     return None;
@@ -221,20 +149,11 @@ impl Checker {
         }
     }
 
-    /// The type declares its string form: an explicit `fn T.repr` with a
-    /// body, in any module (#4314). Every renderer prints such a value
-    /// through that declaration (#4107), so what the type holds is never
-    /// rendered.
     fn declares_repr(&self, name: Sym) -> bool {
         crate::canonicalize::registration::declared_convention_key(&self.env, name.as_str(), "repr").is_some()
     }
 
-    /// The type an opaque newtype wraps, when `name` is one — a `type` decl
-    /// whose registered form is neither a record nor a variant. `None` for a
-    /// record, a variant, an undeclared name, and for a newtype over itself.
     fn newtype_target(&self, name: Sym) -> Option<Ty> {
-        // An OPAQUE alias keeps its target in its own registry (#1835); a
-        // transparent alias resolved away long before here.
         if let Some(t) = self.env.opaque_alias_targets.get(&name) {
             return Some(t.clone());
         }
@@ -245,10 +164,6 @@ impl Checker {
         }
     }
 
-    /// The first function value / raw pointer reachable inside `ty` —
-    /// through containers, tuples, unions, anonymous records, and named
-    /// records / variants (their definition and their type arguments) —
-    /// described for the message. `visiting` guards recursive types.
     fn unprintable_leaf_in(&self, ty: &Ty, visiting: &mut Vec<Sym>) -> Option<String> {
         match ty {
             Ty::Fn { .. } => Some("a function value".to_string()),
@@ -269,8 +184,6 @@ impl Checker {
                     .map(|l| format!("{l} (case `{}`)", c.name))
             }),
             Ty::Named(name, args) => {
-                // A declared repr is the type's whole string form (#4314):
-                // neither its fields nor its arguments are rendered.
                 if self.declares_repr(*name) {
                     return None;
                 }
@@ -290,10 +203,6 @@ impl Checker {
         }
     }
 
-    /// Post-solve, per program: E089 on a concrete segment with no string
-    /// form; a segment in a generic body whose type names the fn's generics
-    /// becomes a requirement on that fn; and the #1051 warning for a
-    /// Result the lowering will not auto-`?`.
     fn validate_result_interpolations(&mut self) {
         let sites = std::mem::take(&mut self.deferred_result_interp_checks);
         for site in sites {
@@ -309,10 +218,6 @@ impl Checker {
                 }
                 continue;
             }
-            // An undecidable slot is E025's business (the same carve-out the
-            // orderable-element check makes): a recovery type like the
-            // reserved-ctor `err` binding's `fn(?1) -> Result[?2, ?1]` would
-            // otherwise stack a second error under the real one.
             if mentions_unresolved(&resolved) {
                 continue;
             }
@@ -330,8 +235,6 @@ impl Checker {
                 self.diagnostics.push(diag);
                 continue;
             }
-            // #1123: a CALL segment's Result belongs to the implicit-
-            // propagation check (E041); warning on it too would be noise.
             if site.auto_unwrap_call || !resolved.is_result() {
                 continue;
             }
@@ -351,10 +254,6 @@ impl Checker {
         }
     }
 
-    /// Post-solve, per program: resolve this program's generic calls into
-    /// the checker-wide list, propagate requirements through calls made
-    /// inside generic bodies, and report every concrete instantiation that
-    /// has no string form (#2496).
     fn validate_interp_instantiations(&mut self) {
         let file = self.source_file.clone();
         for call in std::mem::take(&mut self.deferred_generic_calls) {
@@ -389,17 +288,10 @@ impl Checker {
         }
     }
 
-    /// A requirement whose type, under a call's bindings, still names the
-    /// CALLER's generics is the caller's requirement too. To a fixpoint,
-    /// since a chain may be any length.
     fn propagate_interp_reqs(&mut self) {
         propagate_reqs(&self.generic_calls, &mut self.interp_reqs);
     }
 
-    /// One E089 for a (call, requirement) pair, anchored on the first site
-    /// of the chain — the call, the calls it travelled through, the
-    /// segment — that lies in the file being inferred, so the snippet is
-    /// real; the other end is named in the message. Reported once.
     fn report_interp_instantiation(&mut self, call: &GenericCall, req: &InterpReq, concrete: &Ty, gap: &StringFormGap) {
         let key = (
             call.site.file.clone().unwrap_or_default(),
@@ -449,7 +341,6 @@ impl Checker {
             diag.line = Some(s.line);
             diag.col = Some(s.col);
         }
-        // The other end, when it is in this file too, underlined as well.
         for other in std::iter::once(&req.origin).chain(std::iter::once(&call.site)) {
             if here(other)
                 && other.span != anchor.span

@@ -1,22 +1,6 @@
-// Operator inference: unary operators, the binary dispatch, time arithmetic,
-// and the arithmetic / comparison / logical binops. `include!`d through
-// infer_control_ops.rs (the 800-line file budget); it shares that module's
-// scope and imports.
-
 impl Checker {
     fn infer_expr_g2_unary(&mut self, expr: &mut ast::Expr) -> Ty {
         let ExprKind::Unary { op, operand, .. } = &mut expr.kind else { unreachable!("infer_expr_g2_unary called on the wrong ExprKind") };
-                // #626: `-<int literal>` lets the negation reach i64::MIN, whose
-                // magnitude (2^63) overflows a bare positive literal but is a
-                // valid i64. Mark the candidate (registered while inferring the
-                // operand) so its post-solve range check uses the signed MIN bound.
-                //
-                // The sign recorded is the NET sign of this node's WHOLE operand
-                // chain, not "this node is a minus": `--300` is +300 and
-                // `--9223372036854775808` is +2^63, which no signed type holds.
-                // Each `Unary` on the way up writes the parity of its own subtree
-                // and the operand is inferred first, so the OUTERMOST minus writes
-                // last and its answer — the one the source actually states — wins.
                 let chain = (op.as_str() == "-")
                     .then(|| super::int_literal_chain(operand))
                     .flatten()
@@ -27,8 +11,6 @@ impl Checker {
                         site.negated = negated;
                     }
                 }
-                // #2196: `-f()` / `not g()` on an effect call — the same
-                // operand rule as a binary operand, reported at the call.
                 let t = self.operand_effect_unwrap(operand, t);
                 let resolved = resolve_ty(&t, &self.uf);
                 match op.as_str() {
@@ -43,11 +25,7 @@ impl Checker {
                 }
     }
 
-    /// The operand rule of prefix `not`: a Bool. Before this the checker
-    /// accepted any operand and `not 5` reached the IR verifier as an
-    /// internal compiler error on both targets.
     fn check_unary_not_operand(&mut self, t: &Ty) {
-        // `Never` (#3144): `not panic(..)` diverges before `not` runs.
         if matches!(t, Ty::Bool | Ty::Unknown | Ty::TypeVar(_) | Ty::Never) {
             return;
         }
@@ -57,18 +35,12 @@ impl Checker {
             "operator not").with_code("E001"));
     }
 
-    /// The operand rule of prefix `-`: a SIGNED numeric type. Negation has
-    /// no value in an unsigned domain, and `-128.to_uint16()` (which parses
-    /// as `-(128.to_uint16())`) passed check and then failed the native
-    /// build (`cannot apply unary operator '-' to type u16`) while the wasm
-    /// leg printed a UInt16 of -128 (fuzz seed 585689703896 index 7506).
     fn check_unary_neg_operand(&mut self, t: &Ty) {
         match t {
             Ty::Int | Ty::Float | Ty::Unknown | Ty::TypeVar(_)
             | Ty::Int8 | Ty::Int16 | Ty::Int32 | Ty::Int64
             | Ty::Float32 | Ty::Float64
             | Ty::Matrix | Ty::Named(..)
-            // `-panic(..)` diverges before `-` runs (#3144).
             | Ty::Never => {}
             Ty::UInt8 | Ty::UInt16 | Ty::UInt32 | Ty::UInt64 => {
                 let name = t.display();
@@ -89,7 +61,6 @@ impl Checker {
         }
     }
 
-    /// The operand's type resolves to the bottom type: it diverges.
     fn is_never(&self, t: &Ty) -> bool {
         matches!(resolve_ty(t, &self.uf), Ty::Never)
     }
@@ -98,24 +69,8 @@ impl Checker {
         let ExprKind::Binary { op, left, right, .. } = &mut expr.kind else { unreachable!("infer_expr_g2_binary called on the wrong ExprKind") };
         let lt = self.infer_expr(left);
         let rt = self.infer_expr(right);
-        // #1050: operand-position strip. In an effect-fn body the checker
-        // strips Result from a CALL operand so the operator check reads the
-        // OK type — and, since #2196, reports the call (E041, or E042 when
-        // the operator's value is discarded), so `helper() + 1` is the same
-        // explicit-`!` rule as `let x = helper()` (ADR-0008). VARs are
-        // untouched: a var's unwrap is decided at its binding, and a
-        // Result-typed var operand stays a type error (whose hint names the
-        // unwrap operators). This also closes an acceptance-parity hole:
-        // `helper() == ok(0)` used to pass check and explode in the generated
-        // Rust (auto-? unwrapped the left side under a Result comparand);
-        // it is now an honest check-time mismatch.
         let lt = self.operand_effect_unwrap(left, lt);
         let rt = self.operand_effect_unwrap(right, rt);
-        // #3144: a diverging operand (`g() + panic("p")`) is `Never`, which
-        // fits any operand slot. Read it as the OTHER operand's type, so the
-        // operator's ordinary rule types the expression and still checks the
-        // other side; two diverging operands give the operator nothing to
-        // check. The lowering cuts the expression at the diverging operand.
         let (lt, rt) = match (self.is_never(&lt), self.is_never(&rt)) {
             (true, true) => {
                 return match op.as_str() {
@@ -128,9 +83,6 @@ impl Checker {
             (false, false) => (lt, rt),
         };
         self.pin_binop_literal_context(op, left, right, &lt, &rt);
-        // ADR-0001 S3: the time-type operator matrix intercepts BEFORE the
-        // generic paths — `Named` types pass the generic numeric check (the
-        // GPU-vector allowance), which would silently admit `T * T`.
         {
             let lc0 = resolve_ty(&lt, &self.uf);
             let rc0 = resolve_ty(&rt, &self.uf);
@@ -157,18 +109,6 @@ impl Checker {
         }
     }
 
-    /// The #1050 operand strip: `expr` is a binary or unary operand; when it
-    /// is a CALL whose type resolved to `Result[T, E]` inside an auto-unwrap
-    /// context (an effect-fn body outside lambdas), give the operator `T` so
-    /// the operator check reads the value the writer meant. Anything else
-    /// (vars, ctors, non-effect contexts) passes through.
-    ///
-    /// The strip is RECOVERY, not acceptance (ADR-0008, #2196): the call is
-    /// queued for the post-solve E041 report at its own span — where the `!`
-    /// goes — and a position that discards the operator's value (a statement)
-    /// upgrades it to E042 through `queue_implicit_prop_leaves`. Before this,
-    /// `let x = f() + 1` passed check and the lowering's `insert_auto_try`
-    /// propagated the error with no `!` in the source.
     fn operand_effect_unwrap(&mut self, operand: &ast::Expr, t: Ty) -> Ty {
         if !self.env.auto_unwrap || !matches!(operand.kind, ExprKind::Call { .. }) {
             return t;
@@ -183,12 +123,6 @@ impl Checker {
         }
     }
 
-    /// ADR-0001 S3: the time-type operator matrix. `None` = no time operand
-    /// (or an op outside the matrix) — fall through to the generic paths.
-    /// Same-clock algebra: `T + T`, `T - T` (0-saturating), `T * Int` /
-    /// `Int * T`, and comparisons. Everything else on a time type is a NAMED
-    /// error: `T * T` (the Go #64420 silent-10⁹ class), clock mixing, bare
-    /// Int join, and the intentionally omitted `/` (S7).
     fn infer_time_binop(&mut self, op: &str, lc: &Ty, rc: &Ty, lt: &Ty, rt: &Ty) -> Option<Ty> {
         let sides = TimeOperands {
             lc,
@@ -210,8 +144,6 @@ impl Checker {
         }
     }
 
-    /// `/`, `%`, `^` on a time type: never defined. `/` is intentionally
-    /// omitted (ADR-0001 S7); the others were never in the matrix.
     fn time_binop_undefined(&mut self, op: &str, sides: &TimeOperands) -> Ty {
         let hint = if op == "/" {
             "Division is intentionally omitted (ADR-0001 S7) — divide the Int \
@@ -227,8 +159,6 @@ impl Checker {
         sides.time_side().clone()
     }
 
-    /// `T * Int` / `Int * T` scales; `T * T` would be time², which has no
-    /// meaning.
     fn time_binop_scale(&mut self, sides: &TimeOperands) -> Ty {
         match (sides.l, sides.r) {
             (Some(_), Some(_)) => {
@@ -250,8 +180,6 @@ impl Checker {
         }
     }
 
-    /// `T + T` / `T - T` — same clock only. A bare Int operand is a NAMED
-    /// error, never an implicit join.
     fn time_binop_additive(&mut self, op: &str, sides: &TimeOperands) -> Ty {
         match (sides.l, sides.r) {
             (Some(a), Some(b)) => {
@@ -278,7 +206,6 @@ impl Checker {
         }
     }
 
-    /// Comparisons — same clock only, and never against a bare Int.
     fn time_binop_compare(&mut self, op: &str, sides: &TimeOperands) -> Ty {
         match (sides.l, sides.r) {
             (Some(a), Some(b)) => {
@@ -304,8 +231,6 @@ impl Checker {
         Ty::Bool
     }
 
-    /// The two clocks have no bridge (ADR-0001): a deterministic budget is
-    /// Compute, a wall-clock deadline is Duration — there is no conversion.
     fn emit_clock_mix(&mut self, op: &str, verb: &str) {
         self.emit(super::err(
             format!("cannot {verb} Compute and Duration"),
@@ -314,13 +239,6 @@ impl Checker {
             format!("operator {op}")));
     }
 
-    /// E024, binop-operand edition (fuzz seed-20260718 index 114): a bare
-    /// int literal meeting a SIZED operand adopts its width at lowering —
-    /// pin that width as the literal's range context so the post-solve
-    /// check fires (`(x - x) - 256` with x: Int8 — native rustc rejected
-    /// `256i8` while check passed). Every literal has a site now (the
-    /// liberal enqueue), so this only sets context_ty. Verbatim text move
-    /// out of [`Self::infer_expr_g2_binary`].
     fn pin_binop_literal_context(&mut self, op: &Sym, left: &ast::Expr, right: &ast::Expr, lt: &Ty, rt: &Ty) {
         if matches!(op.as_str(), "+" | "-" | "*" | "/" | "%" | "^") {
             let lit_id = |e: &ast::Expr| match &e.kind {
@@ -360,13 +278,6 @@ impl Checker {
         }
     }
 
-    /// The operators a Matrix operand admits, each lowered to one matrix
-    /// operation on every leg: `+ - * /` between two Matrix values
-    /// (elementwise, `*` the matrix product) and `*` with an Int or Float
-    /// scale on either side (R-matrix-14). Anything else — `m / 2.0`,
-    /// `m + 1`, `%`, `^` — has no matrix operation behind it and is refused
-    /// here rather than reaching lowering as a scalar `BinOp` on a Matrix
-    /// (an IR verify ICE). An operand still being inferred is let through.
     pub(super) fn check_matrix_operands(&mut self, op: &str, lc: &Ty, rc: &Ty) -> Ty {
         let pending = |t: &Ty| matches!(t, Ty::Unknown | Ty::TypeVar(_) | Ty::Never);
         let scale = |t: &Ty| matches!(t, Ty::Int | Ty::Float) || pending(t);
@@ -386,17 +297,12 @@ impl Checker {
         Ty::Matrix
     }
 
-    /// `-`/`*`/`/`/`%`/`^` arm of [`Self::infer_expr_g2_binary`]: Matrix
-    /// arithmetic, numeric-operand and mixed-sized-width diagnostics, and
-    /// same-width/Float-promotion result-type resolution. Verbatim text move.
     fn infer_binop_arith(&mut self, op: &Sym, lt: &Ty, rt: &Ty, left: &ast::Expr, right: &ast::Expr) -> Ty {
         let lc = resolve_ty(lt, &self.uf);
         let rc = resolve_ty(rt, &self.uf);
         if lc == Ty::Matrix || rc == Ty::Matrix {
             self.check_matrix_operands(op.as_str(), &lc, &rc)
         } else {
-            // Sized Numeric Types (Stage 1c): same-width
-            // arithmetic accepts every sized numeric variant.
             let is_numeric = |t: &Ty| matches!(
                 t,
                 Ty::Int | Ty::Float | Ty::Unknown | Ty::TypeVar(_)
@@ -404,8 +310,6 @@ impl Checker {
                     | Ty::UInt8 | Ty::UInt16 | Ty::UInt32 | Ty::UInt64
                     | Ty::Float32 | Ty::Float64
                     | Ty::Matrix
-                    // GPU vector/matrix types (Vec2, Vec3, Vec4, Mat3, Mat4)
-                    // support arithmetic ops; emitted as WGSL builtins.
                     | Ty::Named(..)
             );
             let is_sized_scalar = |t: &Ty| matches!(
@@ -415,8 +319,6 @@ impl Checker {
                     | Ty::Float32 | Ty::Float64
             );
             if !is_numeric(&lc) || !is_numeric(&rc) {
-                // Same Result-specific hint as `+` (#1050): the generic text
-                // never named the unwrap operators.
                 let hint = if lc.is_result() || rc.is_result() {
                     "Unwrap the Result operand first: `!` propagates the error (effect fn body), \
                      `?? fallback` supplies a default, or `match` handles ok/err"
@@ -427,13 +329,9 @@ impl Checker {
                     format!("operator '{}' requires numeric types but got {} and {}", op, lc.display(), rc.display()),
                     hint, format!("operator {}", op)));
             }
-            // A sized operand meeting a canonical `Int`/`Float` VALUE is the
-            // same mistake with the wide side spelled differently (#902).
             if let Some(t) = self.check_mixed_canonical_width(op.as_str(), &lc, &rc, left, right) {
                 return t;
             }
-            // Stage 1c: reject mixed-sized-width arithmetic.
-            // See `infer_plus_op` for rationale.
             if is_sized_scalar(&lc) && is_sized_scalar(&rc) && lc != rc {
                 self.emit(super::err(
                     format!(
@@ -450,12 +348,7 @@ impl Checker {
         }
     }
 
-    /// `==`/`!=`/`<`/`>`/`<=`/`>=` arm of [`Self::infer_expr_g2_binary`]:
-    /// none-comparison validity, TypeVar unification, and the ordering
-    /// (`<`/`>`/`<=`/`>=`) scalar-orderable-types restriction (#652).
-    /// Verbatim text move.
     fn infer_binop_compare(&mut self, op: &Sym, left: &ast::Expr, right: &ast::Expr, lt: &Ty, rt: &Ty) -> Ty {
-        // Check none comparison: only valid with Option types
         let left_is_none = matches!(left.kind, ExprKind::None);
         let right_is_none = matches!(right.kind, ExprKind::None);
         if right_is_none && !left_is_none {
@@ -474,15 +367,8 @@ impl Checker {
                     "Use Option type or check with is_ok()/is_err() for Result", "comparison with none"));
             }
         }
-        // Unify left/right types so TypeVars in none/err/constructors get resolved
         self.unify_infer(lt, rt);
         let diags_before = self.diagnostics.len();
-        // #1050: a Result on exactly ONE side of ==/!= can never compare —
-        // `unify_infer` stays silent on a concrete mismatch, so this shape
-        // used to pass check and explode as an E0308 in the generated Rust
-        // (`helper() == ok(0)`: the operand strip / auto-? gives the call
-        // side `T` while the ctor side keeps `Result`). Report it here with
-        // the unwrap operators named.
         if matches!(op.as_str(), "==" | "!=") {
             let lc = resolve_ty(lt, &self.uf);
             let rc = resolve_ty(rt, &self.uf);
@@ -495,58 +381,30 @@ impl Checker {
                     format!("operator {}", op)).with_code("E037"));
             } else if !(left_is_none || right_is_none)
                 && lc.is_option() != rc.is_option() && !opaque(&lc) && !opaque(&rc) {
-                // #1518: the same one-sided rule for Option. `opt() == 1`
-                // (and the deeper `Option[Int]? == Int`) passed check and died
-                // as rustc E0308 natively / an unresolvable-Eq wall on wasm.
-                // A literal `none` operand is excluded: the dedicated
-                // none-comparison rule above already reported it.
                 self.emit(super::err(
                     format!("operator '{}' compares {} with {}", op, lc.display(), rc.display()),
                     "Unwrap the Option operand first (`?? fallback`, or `match` on some/none) \
                      — or compare two Options",
                     format!("operator {}", op)).with_code("E037"));
             } else if same_head_applied_mismatch(&lc, &rc) {
-                // #1116: `unify_infer` stays silent on a concrete mismatch, so
-                // same-head shapes with different params (`Result[Int, String]
-                // == Result[Int, Int]`, `Option[Int] == Option[String]`)
-                // passed check and died as rustc E0308 behind the
-                // codegen-produced-invalid-Rust wall. Both sides fully
-                // concrete + structurally different = can never compare.
                 self.emit(super::err(
                     format!("operator '{}' compares {} with {}", op, lc.display(), rc.display()),
                     "== requires both operands to have the same type — convert one side \
                      (or compare the payloads after unwrapping)",
                     format!("operator {}", op)).with_code("E037"));
             } else if scalar_kind_mismatch(&lc, &rc) {
-                // #4018: two concrete scalars of different kinds (`1 == "1"`,
-                // `true == 0`) passed check the same way and were refused only
-                // by rustc E0308 natively and a ty-mismatch wall on wasm.
-                // Numeric widths are left to the literal-typing rules: only
-                // kinds that no coercion relates are reported.
                 self.emit(super::err(
                     format!("operator '{}' compares {} with {}", op, lc.display(), rc.display()),
                     "== requires both operands to have the same type — convert one side \
                      (`int.to_string(n)`, `int.parse(s)`)",
                     format!("operator {}", op)).with_code("E037"));
             }
-            // #1116: `none == none` (both sides `Option[?0]`, never pinned)
-            // passed check and died as rustc E0282. Queue the unified operand
-            // type for the post-solve E025 sweep — same rule as bindings and
-            // interpolation segments.
             self.deferred_unresolved_binding_checks.push(super::UnresolvedBindingSite {
                 ty: lt.clone(), name: None, span: left.span,
             });
-            // #2606: and for the post-solve Eq check — a function anywhere in
-            // the operand type has no equality.
             let in_fn = self.generic_fn_key();
             self.deferred_eq_checks.push(super::EqSite { ty: lt.clone(), span: left.span, what: format!("operator '{}'", op), in_fn, generic_compare: false });
         }
-        // #4018 (security row 11b): `unify_infer` is permissive, so whether the
-        // two operands name ONE type is judged after the solve, on every
-        // comparison operator (`eq_operands.rs`). A literal `none` side is the
-        // none-comparison rule's.
-        // An operand mismatch already reported above (with its own hint) is
-        // not reported twice.
         if !(left_is_none || right_is_none) && self.diagnostics.len() == diags_before {
             self.deferred_eq_pair_checks.push(super::eq_operands::EqPairSite {
                 op: *op,
@@ -555,14 +413,6 @@ impl Checker {
                 span: left.span,
             });
         }
-        // Ordering (< <= > >=) is defined ONLY on scalar orderable
-        // types. On a compound operand (Tuple/Option/Result/List/
-        // Map/Set/Record/custom) the checker used to pass while
-        // codegen diverged: native silently relied on Rust's derive
-        // (and FAILED on records, E0369) and WASM ICEd
-        // (equality.rs no-comparison arm). Reject uniformly so check
-        // matches codegen on both targets; equality (== !=) still
-        // works (deep structural). #652
         if matches!(op.as_str(), "<" | ">" | "<=" | ">=") {
             let lc = resolve_ty(lt, &self.uf);
             if !self.is_orderable_operand(&lc) {
@@ -575,9 +425,6 @@ impl Checker {
         Ty::Bool
     }
 
-    /// Does `< <= > >=` apply to an operand of resolved type `lc` (#652)? A
-    /// scalar orderable type, an unresolved one (reported elsewhere), or a
-    /// declared type ordered by its protocol's `compare` (BigInt: Integer).
     fn is_orderable_operand(&self, lc: &Ty) -> bool {
         matches!(lc,
             Ty::Int | Ty::Float | Ty::Int8 | Ty::Int16 | Ty::Int32 | Ty::Int64
@@ -588,7 +435,6 @@ impl Checker {
                 &self.env, n.as_str(), crate::canonicalize::protocols::ORDER_REQUIREMENT))
     }
 
-    /// `and`/`or` arm of [`Self::infer_expr_g2_binary`]. Verbatim text move.
     fn infer_binop_logical(&mut self, op: &Sym, lt: &Ty, rt: &Ty) -> Ty {
         let lc = resolve_ty(lt, &self.uf);
         let rc = resolve_ty(rt, &self.uf);
