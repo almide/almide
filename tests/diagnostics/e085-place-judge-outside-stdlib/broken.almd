@@ -1,0 +1,9 @@
+// E085: `@place_judge` is read only from the standard library's own
+// declarations (ADR-0046 D1). Written here it would do nothing, so the
+// argument it names would never be judged; it is refused, not ignored.
+import fs
+
+@place_judge(path)
+effect fn open_config(path: String) -> String = fs.read_text(path)!
+
+effect fn main() -> Unit = println(open_config("app.toml"))
