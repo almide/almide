@@ -164,3 +164,64 @@ fn a_missing_lock_is_refused_under_locked() {
     assert!(lock(&app).is_none(), "--locked wrote {LOCK}");
     cleanup(&app);
 }
+
+/// Give the probe crate `name` another version, behind the lock's back.
+fn set_probe_version(app: &Path, name: &str, version: &str) {
+    std::fs::write(
+        app.parent().expect("root").join(format!("probe_{name}")).join("Cargo.toml"),
+        format!("[package]\nname = \"almide_lock_probe_{name}\"\nversion = \"{version}\"\nedition = \"2021\"\n\n[workspace]\n"),
+    )
+    .expect("write probe manifest");
+}
+
+/// A new program text, so the build is not a hit in the native build cache
+/// (a path crate's own files are not part of its key).
+fn set_main(app: &Path, text: &str) {
+    std::fs::write(app.join("src/main.almd"), format!("effect fn main() -> Unit = println(\"{text}\")\n")).expect("write main");
+}
+
+/// The lock is seeded into the generated crate, and cargo has to change it:
+/// the locked path crate's version moved, and `[native-deps]` did not, so
+/// the lock's settled resolution is not re-run. The build fails naming the
+/// crate, with and without `--locked`, and writes nothing; the next build
+/// re-resolves (refused as drift under `--locked`, written without it).
+#[test]
+fn a_seeded_lock_cargo_had_to_change_fails_the_build() {
+    if !cargo_available() {
+        eprintln!("skip: cargo unavailable");
+        return;
+    }
+    let app = package("seeded", "");
+    set_native(&app, &format!("[native-deps]\nalmide_lock_probe_a = {}\n", probe(&app, "a")));
+    let (ok, text) = build(&app, &[]);
+    assert!(ok, "the build failed:\n{text}");
+    let first = lock(&app).expect("the first build wrote the lock");
+    assert!(first.contains("version = \"0.1.0\""), "{first}");
+
+    set_probe_version(&app, "a", "0.2.0");
+    set_main(&app, "two");
+    let (ok, text) = build(&app, &["--locked"]);
+    assert!(!ok, "--locked built a crate other than the locked one:\n{text}");
+    assert!(
+        text.contains(&format!("did not compile the crates {LOCK} locks")) && text.contains("`almide_lock_probe_a 0.1.0` (built 0.2.0)"),
+        "{text}"
+    );
+    assert_eq!(lock(&app).as_deref(), Some(first.as_str()), "--locked wrote {LOCK}");
+    let (ok, text) = build(&app, &["--locked"]);
+    assert!(!ok && text.contains("+almide_lock_probe_a 0.2.0"), "the next --locked build did not re-resolve:\n{text}");
+    assert_eq!(lock(&app).as_deref(), Some(first.as_str()), "--locked wrote {LOCK}");
+    let (ok, text) = build(&app, &[]);
+    assert!(ok, "the build after re-resolving failed:\n{text}");
+    let second = lock(&app).expect("the lock");
+    assert!(second.contains("version = \"0.2.0\""), "the lock was not re-resolved:\n{second}");
+
+    set_probe_version(&app, "a", "0.3.0");
+    set_main(&app, "three");
+    let (ok, text) = build(&app, &[]);
+    assert!(!ok && text.contains("`almide_lock_probe_a 0.2.0` (built 0.3.0)"), "{text}");
+    assert_eq!(lock(&app).as_deref(), Some(second.as_str()), "a failed build wrote {LOCK}");
+    let (ok, text) = build(&app, &[]);
+    assert!(ok, "the build after re-resolving failed:\n{text}");
+    assert!(lock(&app).is_some_and(|l| l.contains("version = \"0.3.0\"")), "the lock was not re-resolved");
+    cleanup(&app);
+}

@@ -323,4 +323,27 @@ mod tests {
         assert!(settle(td.path(), &[], &[]).unwrap().is_none());
         assert!(!td.path().join(LOCK_FILE).exists());
     }
+
+    /// What cargo built is held to the lock entry by entry: the runtime's
+    /// extra crates and a changed root entry pass; a changed version, a
+    /// changed checksum and a dropped crate each fail, naming the crate.
+    #[test]
+    fn the_built_crate_holds_every_locked_crate() {
+        let td = tempfile::TempDir::new().unwrap();
+        let lock = NativeLock { root: td.path().to_path_buf(), bytes: LOCK_A.as_bytes().to_vec() };
+        let check = |built: &str| {
+            std::fs::write(td.path().join("Cargo.lock"), built).unwrap();
+            lock.check_built(td.path())
+        };
+        let extra = "\n[[package]]\nname = \"flate2\"\nversion = \"1.0.30\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"cc\"\n";
+        let root_moved = LOCK_A.replace("name = \"almide-native-deps\"", "name = \"almide-out\"");
+        assert!(check(&format!("{root_moved}{extra}")).is_ok(), "a superset of the lock was refused");
+
+        let text = check(&LOCK_A.replace("1.0.11", "1.0.15")).unwrap_err();
+        assert!(text.contains("`itoa 1.0.11` (built 1.0.15)") && text.contains(LOCK_FILE), "{text}");
+        let text = check(&LOCK_A.replace("checksum = \"aa\"", "checksum = \"bb\"")).unwrap_err();
+        assert!(text.contains("`itoa 1.0.11` (built from another source or checksum)"), "{text}");
+        let text = check("version = 4\n").unwrap_err();
+        assert!(text.contains("`itoa 1.0.11` (not built)"), "{text}");
+    }
 }
