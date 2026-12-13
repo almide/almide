@@ -1,107 +1,267 @@
-file:line	function	class	note
-src/resolve.rs:166	refresh_module_toplets	distribution	skips source-less (runtime-only) stdlib modules
-src/resolve.rs:258,265	resolve_named_import	distribution	stdlib import resolved from the compiler, not the filesystem
-src/resolve.rs:309,312,314,328	resolve_imports_with_deps	distribution	bundled module (no PkgId + embedded source) pruned to live fns; user sources stay whole
-src/resolve.rs:374,376	load_bundled_module	distribution	a bundled module's deps loaded from embedded source, else from disk
-src/resolve.rs:470	self_module_canonical	distribution	library names are not project module names
-src/resolve.rs:497	refuse_library_name	distribution	a project module may not take a library name; this is what makes the name-based predicates below mean origin
-src/compile_driver.rs:209	lower_one_user_module	distribution	skip source-less stdlib modules
-src/cli/check.rs:125	resolve_and_typecheck_for_check	distribution	same skip
-src/cli/wasm_compile.rs:38	lower_one_wasm_module	distribution	same skip
-src/wasm_leg.rs:276	lower_resolved_as	distribution	same skip
-crates/almide-mir/src/pipeline.rs:354,355	skip_stdlib_module	distribution	same skip
-crates/almide-mir/src/pipeline.rs:97	linkable_module_fns	distribution	which fns of a bundled module are linked
-src/wasm_leg.rs:636	scan_program	distribution	self-hosted/bundled modules linked as library
-src/wasm_leg.rs:849	Mentions::visit_expr (link_self_host)	distribution	links bundled bodies a program mentions
-src/wasm_leg.rs:1110-1114,1151	bundled_self_import	distribution	checks a bundled module with checker.in_bundled_module=true: this flag is what grants stdlib_authority
-src/cli/compile.rs:26,163	(compile entry)	distribution	in_bundled_module = bundled_module.is_some(): origin marking feeding stdlib_authority
-crates/almide-mir/src/pipeline_native_bundled.rs:99-102	(native bundled pipeline)	distribution	origin marking, as above
-crates/almide-frontend/src/canonicalize/mod.rs:101	canonicalize_program_with	distribution	records entry_bundled_module (origin of the entry)
-crates/almide-frontend/src/canonicalize/mod.rs:121,203,273	canonicalize_program_with / canonicalize_modules_env / canonicalize_entry_onto	distribution	a non-stdlib root is a package root for name resolution
-crates/almide-frontend/src/bundled_sigs.rs:242,335	build_module_sigs / register_bundled_types	distribution	signatures and types of a bundled module read from its embedded source
-crates/almide-frontend/src/bundled_reach.rs:542	is_module_name	distribution	reach pruning over bundled modules
-crates/almide-codegen/src/runtime_reach.rs:112; runtime_crates.rs:18-43; lib.rs:836	(runtime crate deps)	distribution	MODULE_CRATES: which runtime crates a stdlib module links
-crates/almide-codegen/src/pass_resolve_calls.rs:92,102	Rewriter::visit_expr_mut	distribution	link name almide_rt_<mod>_<fn> for stdlib calls (linkage, not optimisation)
-crates/almide-codegen/src/pass_resolve_calls.rs:167,168	CallChecker::visit_expr	distribution	same, checked
-crates/almide-codegen/src/walker/expressions_calls_binops.rs:957	rc_cow_symbol_is_native_runtime	runtime-core codegen	runtime symbol ownership convention (lines 1515,1540 are #[cfg(test)], excluded)
-crates/almide-optimize/src/optimize/value_fuse.rs:204-249	declared_value_op	runtime-core codegen	@value_op read from bundled source only; Value build/consume fusion
-crates/almide-wasm/src/bytes_decl.rs:82	(bytes decls)	runtime-core codegen	@writes_within/@reads_only read from bundled source only
-crates/almide-ir/src/fusion.rs:27,42,45	stdlib_module_is_pure / module_is_pure_by_declaration	runtime-core codegen	fusion admits only stdlib modules declaring no effect; packages could use their inferred effect set
-crates/almide-mir/src/prim_ops.rs:265	(prim op table)	runtime-core codegen	@prim_op read from embedded prim.almd
-crates/almide-codegen/src/pass_stdlib_lowering.rs:56,264,309,504,506,530,582,583	is_bundled_only / seed_bundled_fns / seed_inline_rust_table / rewrite_expr_call_module / rewrite_expr_call_other	stdlib-module codegen	@inline_rust templates of every stdlib module (fs, http included) inlined at call sites
-crates/almide-codegen/src/pass_builtin_lowering.rs:557,559	rewrite_call_method	stdlib-module codegen	method on any stdlib module -> almide_rt_ symbol
-crates/almide-codegen/src/walker/expressions_control.rs:327	render_expr_call	stdlib-module codegen	rc_cow result glue for any stdlib module call
-src/wasm_leg.rs:78	drop_registered_intrinsic_stubs	stdlib-module codegen	stdlib intrinsic stubs dropped for wasm
-crates/almide-wasm/src/calls.rs:293	Emitter::lower_call_at	stdlib-module codegen	ownership-mark pinning only inside bundled module bodies
-crates/almide-mir/src/native_floor.rs:317,475,541,553,582	(native floor) / forwarded_call / protocol_instance	stdlib-module codegen	native floor serves bundled fns from their source
-crates/almide-mir/src/native_floor_derive.rs:21	derive_for	stdlib-module codegen	refuses non-bundled modules
-crates/almide-mir/src/pipeline_native_bundled.rs:218	refresh_declared_reprs	stdlib-module codegen	declared repr targets of bundled modules
-crates/almide-mir/src/native_nested_places.rs:128	P::visit_expr	stdlib-module codegen	stdlib call ends nested-place proof attempt
-crates/almide-frontend/src/lower/declared_repr.rs:67	convention_call_target	stdlib-module codegen	representation-specialized bundled calls
-crates/almide-codegen/src/pass_instance_factory.rs:130; crates/almide-mir/src/native_hof_derive.rs:6,94	(instance factory)	stdlib-module codegen	@instance_factory hooks of http.serve, read from bundled source
-crates/almide-codegen/src/pass_intrinsic_lowering.rs:305; pass_borrow_inference.rs:289; pass_result_propagation.rs:154; pass_rust_lowering_fan.rs:144; crates/almide-mir/src/native_hof.rs:169; native_hof_mut.rs:21; native_hof_parallel.rs:88,235; native_defaults.rs:25; crates/almide-interp/src/stdlib_pool.rs:180,200	(passes reading bundled source)	stdlib-module codegen	per-module lowering facts read only from embedded stdlib source
-crates/almide-codegen/src/effect_flow/scan.rs:419,505,558,568 (and module_to_effect at 322,327,437,510,523,575)	Scan::fn_ref / Scan::call	safety	a stdlib callee's effects come from its declaration (module_to_effect), a package callee's from its scanned body. Open: D3 declarations on any fn, used when bound to a review record
-crates/almide-codegen/src/effect_flow/scan.rs:550	Scan::call	safety	a stdlib @place_judge callee makes its result untracked. Open: honour @place_judge after the D6 call-graph check
-crates/almide-codegen/src/effect_flow/mod.rs:240,241,261	scan_function	safety	stdlib: @inline_rust not foreign, @extern = all effects, @halts report-only; package: @extern/@inline_rust = the package's native slot (whole grant). Open: D3 per-fn declaration replaces OfPackage
-crates/almide-codegen/src/pass_effect_inference.rs:54,55,56	foreign_code	safety	the stdlib/package split of foreign code above
-crates/almide-codegen/src/pass_effect_inference.rs:71	is_stdlib_module	safety	origin predicate (no package, no versioned name, stdlib name); sound as origin
-crates/almide-codegen/src/effect_flow/index.rs:45,90	Index::build / Index::is_stdlib_fn	safety	per-fn stdlib flag the scan branches on
-crates/almide-codegen/src/effect_flow/mod.rs:85,198	is_own_table / infer	safety	report attribution: library vs own vs package; harmless if only labelling
-crates/almide-ir/src/effect.rs:180-333	stdlib_module_effects / stdlib_call_effect / stdlib_fn_judges_a_place	safety	@module effects, @category, @halts, @place_judge read only from bundled source (MODULE_EFFECTS). Open: same readers over package sources + D3 review record
-crates/almide-frontend/src/lower/place_guard.rs:316,317; lower/mod.rs:302,303; lower/ir_signatures.rs:20	apply_to_entry / (lower entry)	safety	runtime place guards and escaped-fn analysis skipped when the entry is a bundled module. Open: harmless once a package's @place_judge body is checked; guards are skipped only inside the judge itself
-crates/almide-codegen/src/fs_scope.rs:104-264	(fs category symbols / bundled_sources)	safety	[permissions] fs native guards derived from @fs_path/@fs_glob/... on bundled intrinsics only. Open: read the marks from any declared native fn (D3)
-src/cli/proc_spawn.rs:45-127	(spawn marks)	safety	[permissions] proc: @spawns_process marks read from bundled sources only. Open: same, from package declarations
-src/cli/place_gate.rs:157,179	store_names / Uses::record	safety	proc/kv place uses known only for @signals_process/@store_name stdlib fns
-src/cli/place_guard.rs:148,207,243,245,274	(place guard planning)	safety	place judges and fs kinds read from stdlib declarations only
-crates/almide-types/src/stdlib_info.rs:503-641	ordered_stdlib_fns / memory_unsafe_stdlib_fns / signals_process_stdlib_fns / marked_stdlib_fns	safety	@ordered/@memory_unsafe/@signals_process honoured only in bundled source; in a package they are silently inert (not refused)
-crates/almide-frontend/src/check/scoped.rs:601-604	check_stdlib_call	safety	scoped region admits a stdlib call by signature and the three marks above. Open: admit a package fn by its checked effect set
-crates/almide-frontend/src/check/bounded.rs:115-137,205,229-236,373	BOUNDED_PURE_MODULES / BOUNDED_DENIED_MODULES / is_memory_unsafe_call / stdlib_sized_by	safety	@bounded: module-name allowlist and denylist, @sized_by stdlib-only. Packages must be @bounded themselves, so stricter not looser
-crates/almide-frontend/src/check/intrinsic_authority.rs:184	Checker::check_media_ownership	safety	E118 checks skipped for stdlib sources. Open: give stdlib owners the same check; stdlib_owners() is the registry
-crates/almide-frontend/src/media_owners.rs:60-76	stdlib_owners	safety	@media_owns/@script_capable of stdlib read from bundled source
-crates/almide-frontend/src/check/intrinsic_authority.rs:318	Checker::record_outside_guarantee	safety	stdlib @extern/@region/Handle not recorded in outside_guarantee (the inspection ledger). Open: record them too, as D4 counts every unsafe
-crates/almide-frontend/src/check/intrinsic_authority.rs:446	Checker::reject_unopted_memory_unsafe	safety	E100 opt-in (import ffi) exempt for stdlib sources. Open: drop exemption, stdlib imports ffi like anyone
-crates/almide-frontend/src/check/intrinsic_authority.rs:384	Checker::reject_unopted_memory_unsafe_member	safety	harmless: name test selects the callee (an ffi fn), not the caller
-crates/almide-frontend/src/request_flow.rs:574	judged_fns	safety	bundled modules' fns are opaque transforms in request-flow judgement. Open: judge package fns too (they already are); stdlib exemption needs evidence
-crates/almide-frontend/src/request_flow.rs:612	type_table	safety	stdlib-declared types flagged in the request-flow type table
-crates/almide-frontend/src/check/input_sink.rs:223	Checker::declared_by_stdlib	safety	E110: stdlib-declared types skipped in nested sent-out search
-crates/almide-frontend/src/bundled_sigs.rs:112	input_sink_param_types	safety	@input_sink read from bundled source only. Open: read from any module
-crates/almide-frontend/src/check/body_rules.rs:34-86,158-173,342-385	stdlib_fn_decl / stdlib_callee	safety	E116/E117 @header_write/@literal_media/@media_table read from bundled only
-crates/almide-frontend/src/check/store_rules.rs:205-308	(store rules)	safety	E123/E124 @store_name/@key_read/@key_overwrite read from bundled only
-crates/almide-frontend/src/concurrent_reach.rs:378,438,1284,1328,1351,1361,1398; concurrent_reach_escape.rs:88	Analyzer::is_user_module / resolve_member_callee / stdlib_closed_slots / Analyzer::module_member	safety	E008/E095: stdlib callees summarised from @concurrent/@instance_closed declarations, user modules from bodies
-crates/almide-frontend/src/canonicalize/mod.rs:234	compute_concurrent_summaries	safety	stdlib modules excluded from body summaries (declarations used instead)
-crates/almide-codegen/src/pass_fan_lowering.rs:202,219,260	(fan ordering)	safety	@ordered: fan arms run sequentially; only stdlib can declare it. Open: honour @ordered on native package fns (D3)
-crates/almide-wasm/src/region.rs:176-178	(region lending)	safety	lending refused for ordered/memory_unsafe/signals stdlib fns
-crates/almide-mir/src/purity.rs:59,271-311; crates/almide-ir/src/host_reach.rs:92,101,145; crates/almide-mir/src/host_ops.rs:522	is_pure_module / stdlib_fn_reaches_host / CAP_MODULES	safety	empty capability witness granted by stdlib module-name lists (PURE_MODULES twice, HOST_CALL_MODULES)
-crates/almide-wasm/src/fan_par.rs:59,362,367	(fan parallel)	safety	parallel fan admitted only for a hard-coded pure stdlib module list (race freedom)
-src/native_grant.rs:187	native_fns	safety	harmless: scans package files uniformly for native code
-crates/almide-frontend/src/check/intrinsic_authority.rs:142-168	Checker::stdlib_authority	privilege gate	origin judge: in_bundled_module, --stdlib-authority dir, or stdlib/ dir + text equal to embedded source
-crates/almide-frontend/src/check/intrinsic_authority.rs:49; src/dispatch.rs:1046	grant_stdlib_authority	privilege gate	CLI flag grants stdlib authority to a directory (invoker only)
-crates/almide-frontend/src/check/intrinsic_authority.rs:74-81,234-247	RuntimeReach::of / reject_user_intrinsic	privilege gate	E085 for @intrinsic @wasm_intrinsic @prim_op @sized_by @caller_package @instance_factory @spread_record @targets and wasm host imports. Open per D6: @targets by removing it from the list; @intrinsic needs the callback design; host imports stay
-crates/almide-types/src/types/extern_abi.rs:180	is_host_import_module	privilege gate	module allowlist for the host entry points E085 guards (stays closed per D6)
-crates/almide-frontend/src/check/intrinsic_authority.rs:261-296	reject_user_prim	privilege gate	E085 on prim.<field> outside stdlib; runtime floor, should stay
-crates/almide-frontend/src/check/intrinsic_authority.rs:483-494	reject_user_prim_import	privilege gate	E085 on import prim
-crates/almide-frontend/src/stdlib.rs:17,24,43	NOT_USER_IMPORTABLE	privilege gate	prim not importable (same boundary)
-crates/almide-types/src/stdlib_info.rs:300,305,311; crates/almide-frontend/src/stdlib.rs:9	is_stdlib_module / is_bundled_module / is_any_stdlib	other	predicate definitions: module-name lists
-crates/almide-frontend/src/stdlib.rs:44	is_import_suggestable	other	diagnostic hint
-crates/almide-types/src/stdlib_info/targets.rs:192-238	declared_stdlib_targets / stdlib_fn_targets	other	availability (E081): @targets read from bundled only
-crates/almide-frontend/src/check/deprecation_warn.rs:52; bundled_sigs.rs:76	deprecation_of / lookup_deprecation	other	deprecation warnings only from stdlib sources
-crates/almide-frontend/src/check/exit_literal.rs:10,41,47	reject_exit_literal / is_stdlib_exit	other	exit status literal domain on the stdlib exit fn: callee identity, harmless
-crates/almide-frontend/src/check/mod.rs:1446	check_reimpl_lint	other	E015 lint off inside bundled modules
-src/cli/lsp.rs:81,86	AnalyzedDoc::analyze	other	E015 suppressed by path containing /stdlib/ (lint)
-crates/almide-tools/src/fmt.rs:336,340	stdlib_source_module	other	formatter: path check parent dir == stdlib
-crates/almide-tools/src/interface.rs:379,382	extract_dependencies	other	interface export flag
-crates/almide-ir/src/verify.rs:356	collect_known_module_functions	other	IR verifier
-crates/almide-ir/src/mut_args.rs:55,73,91,174,197; call_writes.rs:394; crates/almide-frontend/src/lower/mod.rs:721; crates/almide-wasm/src/cells.rs:149	stdlib_mut_positions / stdlib_fn_has_almide_body / is_bundled_intrinsic_symbol / MutParamTable::of / MutParamTable::writes / writes_no_variable / finalize_ir_program / linked_param_mut	other	value-semantics write analysis: stdlib positions declared, package fns inferred from body
-crates/almide-frontend/src/check/calls.rs:1090,1094,1102,1109,1132	Checker::finalize_call_return_ty	other	typing of template-dispatched bundled effect fns
-crates/almide-frontend/src/check/call_defaults.rs:54	Checker::fill_cross_module_defaults	other	default args for bundled calls filled elsewhere
-crates/almide-frontend/src/check/interp_string_form.rs:181	Checker::generic_call_key	other	typing
-crates/almide-frontend/src/check/calls_arg.rs:299,309	Checker::likely_typevar_hint	other	hint
-crates/almide-frontend/src/lower/calls_target.rs:184; lower/expressions_block.rs:567	lower_call_target_module_call / eta_expand_module_fn	other	call-target naming
-crates/almide-frontend/src/type_env.rs:466,1065,1099	entry_owns_stdlib_type / owner_qualified / ctor_owner_visible	other	type naming/visibility: stdlib types keep bare keys; bundled ctors visible without import
-crates/almide-frontend/src/canonicalize/registration.rs:160,654; registration_decls.rs:69,140,329	shadows_stdlib_type / register_derive_sigs / register_type_decl / opaque_alias_identity / reserve_own_nominal_types	other	type identity; bundled types registered as opaque records
-crates/almide-frontend/src/canonicalize/resolve.rs:117,149,220,313,326,343,371,418,445,743	register_scoped_bare_type_keys / stdlib_shadow_key / canonical_user_type_sym_* / own_module_alias / FileTypeScope::new	other	type identity and shadowing (#1828)
-crates/almide-frontend/src/lower/types.rs:26,144; lower/expressions_access.rs:566	lower_type_decl / lower_bundled_type_decl / record_ctor_name_by_spelling	other	type naming
-crates/almide-frontend/src/check/infer_members.rs:74,522; post_solve_validation.rs:355; qualified_type_head.rs:77,94	(member/type scope checks)	other	type naming and hints
-crates/almide-mir/src/lower/mod_d.rs:385,405; crates/almide-types/src/stdlib_info.rs:268	canonical_record_key / bare_is_stdlib_own_identity / stdlib_type_vs_user_shadow	other	type naming
-crates/almide-types/src/callback_params.rs:26; crates/almide-frontend/src/removed_signatures.rs:220; check/prim_wrappers.rs:62; src/cli/fix.rs:809	(source readers)	other	hints, removed-signature notes, fix-its
-crates/almide-spine/src/s3.rs:16,96,134,137; bin/s4_probe.rs:28,44,52,54; bin/s3_bench.rs:14,52	stdlib_only / check_file_json / main	other	bench and probe harnesses (binaries, not the compiler)
+# ADR-0046 D1: every function in non-test compiler code that branches on whether
+# code is the stdlib's, one row per (file, function). A site is a function that
+# names an origin test listed in scripts/check-stdlib-branch-census.py.
+# Classes: safety, privilege gate, other, stdlib-module codegen, distribution,
+# runtime-core codegen. Only distribution and runtime-core codegen may grow;
+# the rows in the other classes may only fall, and `ceiling` is their count.
+# Checked by scripts/check-stdlib-branch-census.py.
+# ceiling = 202
+file	function	class	note
+crates/almide-codegen/src/effect_flow/index.rs	Index::build	safety	per-fn stdlib flag the scan branches on
+crates/almide-codegen/src/effect_flow/mod.rs	infer	safety	report attribution: library vs own vs package; harmless if only labelling
+crates/almide-codegen/src/effect_flow/mod.rs	is_own_table	safety	report attribution: library vs own vs package; harmless if only labelling
+crates/almide-codegen/src/effect_flow/mod.rs	scan_function	safety	stdlib: @inline_rust not foreign, @extern = all effects, @halts report-only; package: @extern/@inline_rust = the package's native slot (whole grant). Open: D3 per-fn declaration replaces OfPackage
+crates/almide-codegen/src/effect_flow/scan.rs	Scan::call	safety	a stdlib callee's effects come from its declaration (module_to_effect), a package callee's from its scanned body. Open: D3 declarations on any fn, used when bound to a review record
+crates/almide-codegen/src/effect_flow/scan.rs	Scan::fn_ref	safety	a stdlib callee's effects come from its declaration (module_to_effect), a package callee's from its scanned body. Open: D3 declarations on any fn, used when bound to a review record
+crates/almide-codegen/src/fs_scope.rs	bundled_sources	safety	[permissions] fs native guards derived from @fs_path/@fs_glob/... on bundled intrinsics only. Open: read the marks from any declared native fn (D3)
+crates/almide-codegen/src/fs_scope.rs	fs_judged_symbols	safety	[permissions] fs native guards derived from @fs_path/@fs_glob/... on bundled intrinsics only. Open: read the marks from any declared native fn (D3)
+crates/almide-codegen/src/fs_scope.rs	fs_runtime_guards	safety	[permissions] fs native guards derived from @fs_path/@fs_glob/... on bundled intrinsics only. Open: read the marks from any declared native fn (D3)
+crates/almide-codegen/src/fs_scope.rs	fs_write_only_symbols	safety	[permissions] fs native guards derived from @fs_path/@fs_glob/... on bundled intrinsics only. Open: read the marks from any declared native fn (D3)
+crates/almide-codegen/src/fs_scope.rs	intrinsic_symbols	safety	[permissions] fs native guards derived from @fs_path/@fs_glob/... on bundled intrinsics only. Open: read the marks from any declared native fn (D3)
+crates/almide-codegen/src/pass_effect_inference.rs	foreign_code	safety	the stdlib/package split of foreign code: a stdlib @extern has declared effects, a package's is the whole native grant
+crates/almide-codegen/src/pass_effect_inference.rs	is_stdlib_module	safety	origin predicate (no package, no versioned name, stdlib name) the effect split rests on
+crates/almide-codegen/src/pass_effect_inference.rs	module_to_effect	safety	a stdlib callee's effects and place judges come from its declaration
+crates/almide-codegen/src/pass_fan_lowering.rs	OrderedReach::minted_reaches_ordered	safety	@ordered: fan arms run sequentially; only stdlib can declare it. Open: honour @ordered on native package fns (D3)
+crates/almide-codegen/src/pass_fan_lowering.rs	Walk::visit_expr	safety	@ordered: fan arms run sequentially; only stdlib can declare it. Open: honour @ordered on native package fns (D3)
+crates/almide-frontend/src/bundled_sigs.rs	input_sink_param_types	safety	@input_sink read from bundled source only. Open: read from any module
+crates/almide-frontend/src/canonicalize/mod.rs	compute_concurrent_summaries	safety	stdlib modules excluded from body summaries (declarations used instead)
+crates/almide-frontend/src/check/body_rules.rs	Checker::check_body_rules	safety	E116/E117 @header_write/@literal_media/@media_table read from bundled only
+crates/almide-frontend/src/check/body_rules.rs	Checker::dispatched_header_write	safety	E116/E117 @header_write/@literal_media/@media_table read from bundled only
+crates/almide-frontend/src/check/body_rules.rs	header_write_of	safety	E116/E117 @header_write/@literal_media/@media_table read from bundled only
+crates/almide-frontend/src/check/body_rules.rs	listed_strings	safety	E116/E117 @header_write/@literal_media/@media_table read from bundled only
+crates/almide-frontend/src/check/body_rules.rs	literal_media_table	safety	E116/E117 @header_write/@literal_media/@media_table read from bundled only
+crates/almide-frontend/src/check/body_rules.rs	stdlib_fn_decl	safety	E116/E117 @header_write/@literal_media/@media_table read from bundled only
+crates/almide-frontend/src/check/body_rules.rs	typed_table	safety	E116/E117 @header_write/@literal_media/@media_table read from bundled only
+crates/almide-frontend/src/check/bounded.rs	BoundedCx::member_module_decided	safety	@bounded: module-name allowlist and stdlib io effects
+crates/almide-frontend/src/check/bounded.rs	declared_effects	safety	@bounded: module-name allowlist and denylist
+crates/almide-frontend/src/check/bounded.rs	granted_modules	safety	@bounded: module-name allowlist and denylist, @sized_by stdlib-only. Packages must be @bounded themselves, so stricter not looser
+crates/almide-frontend/src/check/bounded.rs	is_denied_module	safety	@bounded: module-name denylist
+crates/almide-frontend/src/check/bounded.rs	is_memory_unsafe_call	safety	@bounded: module-name allowlist and denylist, @sized_by stdlib-only. Packages must be @bounded themselves, so stricter not looser
+crates/almide-frontend/src/check/bounded.rs	stdlib_sized_by	safety	@sized_by read from bundled source only
+crates/almide-frontend/src/check/input_sink.rs	Checker::declared_by_stdlib	safety	E110: stdlib-declared types skipped in nested sent-out search
+crates/almide-frontend/src/check/intrinsic_authority.rs	Checker::check_media_ownership	safety	E118 checks skipped for stdlib sources. Open: give stdlib owners the same check; stdlib_owners() is the registry
+crates/almide-frontend/src/check/intrinsic_authority.rs	Checker::record_outside_guarantee	safety	stdlib @extern/@region/Handle not recorded in outside_guarantee (the inspection ledger). Open: record them too, as D4 counts every unsafe
+crates/almide-frontend/src/check/intrinsic_authority.rs	Checker::reject_unopted_memory_unsafe	safety	E100 opt-in (import ffi) exempt for stdlib sources. Open: drop exemption, stdlib imports ffi like anyone
+crates/almide-frontend/src/check/intrinsic_authority.rs	Checker::reject_unopted_memory_unsafe_member	safety	harmless: name test selects the callee (an ffi fn), not the caller
+crates/almide-frontend/src/check/pure_attr.rs	Checker::impure_callee	safety	@pure: a stdlib callee's effects come from its declaration
+crates/almide-frontend/src/check/scoped.rs	ScopedCx::check_call	safety	scoped region routes a stdlib call to check_stdlib_call
+crates/almide-frontend/src/check/scoped.rs	ScopedCx::check_stdlib_call	safety	scoped region admits a stdlib call by signature and the @ordered, @memory_unsafe and @signals_process marks. Open: admit a package fn by its checked effect set
+crates/almide-frontend/src/check/store_rules.rs	Checker::check_read_then_overwrite	safety	E123/E124 @store_name/@key_read/@key_overwrite read from bundled only
+crates/almide-frontend/src/check/store_rules.rs	Checker::check_store_names	safety	E123/E124 @store_name/@key_read/@key_overwrite read from bundled only
+crates/almide-frontend/src/check/store_rules.rs	Checker::keyed_callee	safety	E123/E124 @store_name/@key_read/@key_overwrite read from bundled only
+crates/almide-frontend/src/concurrent_reach.rs	Analyzer::is_user_module	safety	E008/E095: stdlib callees summarised from @concurrent/@instance_closed declarations, user modules from bodies
+crates/almide-frontend/src/concurrent_reach.rs	Analyzer::resolve_member_callee	safety	E008/E095: stdlib callees summarised from @concurrent/@instance_closed declarations, user modules from bodies
+crates/almide-frontend/src/concurrent_reach.rs	slot_heads	safety	E008/E095: stdlib callees summarised from @concurrent/@instance_closed declarations, user modules from bodies
+crates/almide-frontend/src/concurrent_reach.rs	stdlib_closed_table	safety	E008/E095: stdlib callees summarised from @concurrent/@instance_closed declarations, user modules from bodies
+crates/almide-frontend/src/concurrent_reach.rs	stdlib_slot_attributes_naming_no_parameter	safety	E008/E095: stdlib callees summarised from @concurrent/@instance_closed declarations, user modules from bodies
+crates/almide-frontend/src/concurrent_reach.rs	stdlib_slot_table	safety	E008/E095: stdlib callees summarised from @concurrent/@instance_closed declarations, user modules from bodies
+crates/almide-frontend/src/concurrent_reach_escape.rs	Analyzer::module_member	safety	E008/E095: stdlib callees summarised from @concurrent/@instance_closed declarations, user modules from bodies
+crates/almide-frontend/src/lower/ir_signatures.rs	entry_fn_ir_signatures	safety	runtime place guards and escaped-fn analysis skipped when the entry is a bundled module. Open: harmless once a package's @place_judge body is checked; guards are skipped only inside the judge itself
+crates/almide-frontend/src/lower/mod.rs	lower_program	safety	runtime place guards and escaped-fn analysis skipped when the entry is a bundled module. Open: harmless once a package's @place_judge body is checked; guards are skipped only inside the judge itself
+crates/almide-frontend/src/lower/module_lowering.rs	lower_module	safety	runtime place guards skipped for library modules
+crates/almide-frontend/src/media_owners.rs	script_capable	safety	@media_owns/@script_capable of stdlib read from bundled source
+crates/almide-frontend/src/media_owners.rs	stdlib_owners	safety	@media_owns/@script_capable of stdlib read from bundled source
+crates/almide-frontend/src/request_flow.rs	judged_fns	safety	bundled modules' fns are opaque transforms in request-flow judgement. Open: judge package fns too (they already are); stdlib exemption needs evidence
+crates/almide-frontend/src/request_flow.rs	type_table	safety	stdlib-declared types flagged in the request-flow type table
+crates/almide-ir/src/effect.rs	intrinsic_declaration	safety	@module effects and declarations read only from bundled source
+crates/almide-ir/src/effect.rs	module_effects	safety	@module effects, @category, @halts, @place_judge read only from bundled source (MODULE_EFFECTS). Open: same readers over package sources + D3 review record
+crates/almide-ir/src/effect.rs	module_fns	safety	@module effects, @category, @halts, @place_judge read only from bundled source (MODULE_EFFECTS). Open: same readers over package sources + D3 review record
+crates/almide-ir/src/effect.rs	module_type_alias	safety	@module effects and declarations read only from bundled source
+crates/almide-ir/src/effect.rs	runtime_symbol_is_effect	safety	@module effects and declarations read only from bundled source
+crates/almide-ir/src/effect.rs	runtime_symbol_module	safety	@module effects and declarations read only from bundled source
+crates/almide-ir/src/effect.rs	stdlib_module_effects	safety	@module effects, @category, @halts, @place_judge read only from bundled source (MODULE_EFFECTS). Open: same readers over package sources + D3 review record
+crates/almide-ir/src/effect.rs	uncharged_fns_reaching_a_category	safety	@module effects and declarations read only from bundled source
+crates/almide-ir/src/host_reach.rs	serving_bodies	safety	host reach judged over bundled bodies only
+crates/almide-mir/src/host_ops.rs	is_uncounted_host_call	safety	capability witness: CAP_MODULES and stdlib host reach
+crates/almide-mir/src/purity.rs	is_pure	safety	empty capability witness granted by stdlib module-name lists (PURE_MODULES twice, HOST_CALL_MODULES)
+crates/almide-mir/src/purity.rs	is_pure_fn_in_impure_module	safety	empty capability witness granted by stdlib module-name lists (PURE_MODULES twice, HOST_CALL_MODULES)
+crates/almide-mir/src/purity.rs	is_pure_module	safety	empty capability witness granted by stdlib module-name lists (PURE_MODULES twice, HOST_CALL_MODULES)
+crates/almide-types/src/stdlib_info.rs	bundled_module_declares_effect	safety	@ordered/@memory_unsafe/@signals_process honoured only in bundled source; in a package they are silently inert (not refused)
+crates/almide-types/src/stdlib_info.rs	marked_stdlib_fns	safety	@ordered/@memory_unsafe/@signals_process honoured only in bundled source; in a package they are silently inert (not refused)
+crates/almide-wasm/src/fan_par.rs	Purity::judge_target	safety	parallel fan admitted only for a hard-coded pure stdlib module list (race freedom)
+crates/almide-wasm/src/region.rs	stdlib_call_by_signature	safety	lending refused for ordered/memory_unsafe/signals stdlib fns
+src/cli/place_gate.rs	Uses::record	safety	proc/kv place uses known only for @signals_process/@store_name stdlib fns
+src/cli/place_gate.rs	kinds_of	safety	proc/kv place kinds from stdlib effect declarations
+src/cli/place_guard.rs	calls	safety	place judges and fs kinds read from stdlib declarations only
+src/cli/place_guard.rs	file_reaching_fns	safety	place judges and fs kinds read from stdlib declarations only
+src/cli/place_guard.rs	fs_calls	safety	place judges and fs kinds read from stdlib declarations only
+src/cli/place_guard.rs	fs_kinds	safety	place judges and fs kinds read from stdlib declarations only
+src/cli/proc_spawn.rs	attributed	safety	[permissions] proc: @spawns_process marks read from bundled sources only. Open: same, from package declarations
+src/cli/proc_spawn.rs	attributed_all	safety	[permissions] proc: @spawns_process marks read from bundled sources only. Open: same, from package declarations
+src/cli/proc_spawn.rs	marked	safety	[permissions] proc: @spawns_process marks read from bundled sources only. Open: same, from package declarations
+crates/almide-frontend/src/check/intrinsic_authority.rs	Checker::reject_user_intrinsic	privilege gate	E085 for @intrinsic @wasm_intrinsic @prim_op @sized_by @caller_package @instance_factory @spread_record @targets and wasm host imports. Open per D6: @targets by removing it from the list; @intrinsic needs the callback design; host imports stay
+crates/almide-frontend/src/check/intrinsic_authority.rs	Checker::reject_user_prim	privilege gate	E085 on prim.<field> outside stdlib; runtime floor, should stay
+crates/almide-frontend/src/check/intrinsic_authority.rs	Checker::reject_user_prim_import	privilege gate	E085 on import prim
+crates/almide-frontend/src/check/intrinsic_authority.rs	Checker::stdlib_authority	privilege gate	origin judge: in_bundled_module, --stdlib-authority dir, or stdlib/ dir + text equal to embedded source
+crates/almide-frontend/src/check/intrinsic_authority.rs	RuntimeReach::of	privilege gate	E085 for @intrinsic @wasm_intrinsic @prim_op @sized_by @caller_package @instance_factory @spread_record @targets and wasm host imports. Open per D6: @targets by removing it from the list; @intrinsic needs the callback design; host imports stay
+crates/almide-frontend/src/check/intrinsic_authority.rs	grant_stdlib_authority	privilege gate	CLI flag grants stdlib authority to a directory (invoker only)
+crates/almide-frontend/src/check/intrinsic_authority.rs	under_granted_dir	privilege gate	a path under a directory granted stdlib authority
+crates/almide-frontend/src/stdlib.rs	is_user_nameable_module	privilege gate	prim not importable (the E085 boundary)
+src/dispatch.rs	dispatch	privilege gate	CLI flag grants stdlib authority to a directory (invoker only)
+crates/almide-frontend/src/bundled_sigs.rs	bundled_effect_fn_has_body	other	typing of template-dispatched bundled effect fns
+crates/almide-frontend/src/bundled_sigs.rs	bundled_effect_fn_is_template	other	typing of template-dispatched bundled effect fns
+crates/almide-frontend/src/bundled_sigs.rs	lookup_deprecation	other	deprecation warnings only from stdlib sources
+crates/almide-frontend/src/canonicalize/registration.rs	register_derive_sigs	other	type identity; bundled types registered as opaque records
+crates/almide-frontend/src/canonicalize/registration.rs	shadows_stdlib_type	other	type identity; bundled types registered as opaque records
+crates/almide-frontend/src/canonicalize/registration_decls.rs	opaque_alias_identity	other	type identity; bundled types registered as opaque records
+crates/almide-frontend/src/canonicalize/registration_decls.rs	register_type_decl	other	type identity; bundled types registered as opaque records
+crates/almide-frontend/src/canonicalize/registration_decls.rs	reserve_own_nominal_types	other	type identity; bundled types registered as opaque records
+crates/almide-frontend/src/canonicalize/resolve.rs	FileTypeScope::new	other	type identity and shadowing (#1828)
+crates/almide-frontend/src/canonicalize/resolve.rs	canonical_user_type_sym_bare	other	type identity and shadowing (#1828)
+crates/almide-frontend/src/canonicalize/resolve.rs	canonical_user_type_sym_own_module	other	type identity and shadowing (#1828)
+crates/almide-frontend/src/canonicalize/resolve.rs	canonical_user_type_sym_qualified	other	type identity and shadowing (#1828)
+crates/almide-frontend/src/canonicalize/resolve.rs	canonical_user_type_sym_sibling	other	type identity and shadowing (#1828)
+crates/almide-frontend/src/canonicalize/resolve.rs	own_module_alias	other	type identity and shadowing (#1828)
+crates/almide-frontend/src/canonicalize/resolve.rs	register_scoped_bare_type_keys	other	type identity and shadowing (#1828)
+crates/almide-frontend/src/canonicalize/resolve.rs	stdlib_shadow_key	other	type identity and shadowing (#1828)
+crates/almide-frontend/src/check/call_defaults.rs	Checker::fill_cross_module_defaults	other	default args for bundled calls filled elsewhere
+crates/almide-frontend/src/check/calls.rs	Checker::finalize_call_return_ty	other	typing of template-dispatched bundled effect fns
+crates/almide-frontend/src/check/deprecation_warn.rs	Checker::deprecation_of	other	deprecation warnings only from stdlib sources
+crates/almide-frontend/src/check/exit_literal.rs	Checker::is_stdlib_exit	other	exit status literal domain on the stdlib exit fn: callee identity, harmless
+crates/almide-frontend/src/check/exit_literal.rs	Checker::reject_exit_literal	other	exit status literal domain on the stdlib exit fn: callee identity, harmless
+crates/almide-frontend/src/check/infer_members.rs	Checker::foreign_opaque_record	other	type naming and hints
+crates/almide-frontend/src/check/infer_members.rs	Checker::stdlib_shadow_note	other	type naming and hints
+crates/almide-frontend/src/check/interp_string_form.rs	Checker::generic_call_key	other	typing
+crates/almide-frontend/src/check/mod.rs	Checker::check_reimpl_lint	other	E015 lint off inside bundled modules
+crates/almide-frontend/src/check/mod.rs	Checker::find_stdlib_reimpl	other	E015 lint: a user fn that reimplements a stdlib fn
+crates/almide-frontend/src/check/post_solve_validation.rs	Checker::module_in_scope_here	other	type naming and hints
+crates/almide-frontend/src/check/prim_wrappers.rs	stdlib_sources	other	hints, removed-signature notes, fix-its
+crates/almide-frontend/src/check/qualified_type_head.rs	Checker::qualified_type_miss	other	type naming and hints
+crates/almide-frontend/src/check/qualified_type_head.rs	Checker::type_qualifier_module	other	type naming and hints
+crates/almide-frontend/src/lower/calls_target.rs	lower_call_target_module_call	other	call-target naming
+crates/almide-frontend/src/lower/expressions_access.rs	record_ctor_name_by_spelling	other	type naming
+crates/almide-frontend/src/lower/expressions_block.rs	eta_expand_module_fn	other	call-target naming
+crates/almide-frontend/src/lower/mod.rs	finalize_ir_program	other	value-semantics write analysis: stdlib positions declared, package fns inferred from body
+crates/almide-frontend/src/lower/mod.rs	is_user_module	other	fn-name spelling of user vs library modules
+crates/almide-frontend/src/lower/types.rs	lower_bundled_type_decl	other	type naming
+crates/almide-frontend/src/lower/types.rs	lower_type_decl	other	type naming
+crates/almide-frontend/src/removed_signatures.rs	declared_generics	other	hints, removed-signature notes, fix-its
+crates/almide-frontend/src/stdlib.rs	(module)	other	predicate definitions: module-name lists
+crates/almide-frontend/src/stdlib.rs	is_import_suggestable	other	diagnostic hint
+crates/almide-frontend/src/type_env.rs	TypeEnv::all_visible_names	other	names offered in diagnostics
+crates/almide-frontend/src/type_env.rs	TypeEnv::ctor_owner_visible	other	type naming/visibility: stdlib types keep bare keys; bundled ctors visible without import
+crates/almide-frontend/src/type_env.rs	TypeEnv::entry_owns_stdlib_type	other	type naming/visibility: stdlib types keep bare keys; bundled ctors visible without import
+crates/almide-frontend/src/type_env.rs	TypeEnv::owner_qualified	other	type naming/visibility: stdlib types keep bare keys; bundled ctors visible without import
+crates/almide-ir/src/call_writes.rs	writes_no_variable	other	value-semantics write analysis: stdlib positions declared, package fns inferred from body
+crates/almide-ir/src/mut_args.rs	MutParamTable::of	other	value-semantics write analysis: stdlib positions declared, package fns inferred from body
+crates/almide-ir/src/mut_args.rs	MutParamTable::writes	other	value-semantics write analysis: stdlib positions declared, package fns inferred from body
+crates/almide-ir/src/mut_args.rs	is_bundled_intrinsic_symbol	other	value-semantics write analysis: stdlib positions declared
+crates/almide-ir/src/mut_args.rs	stdlib_fn_has_almide_body	other	value-semantics write analysis: stdlib positions declared, package fns inferred from body
+crates/almide-ir/src/mut_args.rs	stdlib_mut_fns	other	value-semantics write analysis: stdlib positions declared
+crates/almide-ir/src/mut_args.rs	stdlib_mut_positions	other	value-semantics write analysis: stdlib positions declared, package fns inferred from body
+crates/almide-ir/src/mut_param.rs	call_spelling	other	value-semantics write analysis: stdlib call spelling
+crates/almide-ir/src/mut_param.rs	mut_call_spelling	other	value-semantics write analysis: stdlib call spelling
+crates/almide-ir/src/verify.rs	collect_known_module_functions	other	IR verifier
+crates/almide-spine/src/bin/s4_probe.rs	main	other	bench and probe harnesses (binaries, not the compiler)
+crates/almide-spine/src/s3.rs	check_file_json	other	bench and probe harnesses (binaries, not the compiler)
+crates/almide-spine/src/s3.rs	stdlib_only	other	bench and probe harnesses (binaries, not the compiler)
+crates/almide-tools/src/fmt.rs	import_is_live	other	formatter: import kept for memory-unsafe stdlib fns
+crates/almide-tools/src/fmt.rs	import_to_add	other	formatter: stdlib import added
+crates/almide-tools/src/fmt.rs	stdlib_module_defines_any	other	formatter: stdlib module contents
+crates/almide-tools/src/fmt.rs	stdlib_owned_ctor_owners	other	formatter: stdlib constructor owners
+crates/almide-tools/src/fmt.rs	stdlib_source_module	other	formatter: path check parent dir == stdlib
+crates/almide-tools/src/interface.rs	extract_dependencies	other	interface export flag
+crates/almide-types/src/callback_params.rs	callback_params	other	hints, removed-signature notes, fix-its
+crates/almide-types/src/stdlib_info.rs	is_any_stdlib	other	predicate definitions: module-name lists
+crates/almide-types/src/stdlib_info.rs	is_bundled_module	other	predicate definition: module-name list
+crates/almide-types/src/stdlib_info.rs	is_stdlib_module	other	predicate definition: module-name list
+crates/almide-types/src/stdlib_info.rs	stdlib_owned_types	other	type naming: stdlib-owned types read from bundled source
+crates/almide-types/src/stdlib_info.rs	stdlib_type_vs_user_shadow	other	type naming
+crates/almide-types/src/stdlib_info/targets.rs	declared_stdlib_targets	other	availability (E081): @targets read from bundled only
+crates/almide-wasm/src/cells.rs	linked_param_mut	other	value-semantics write analysis: stdlib positions declared, package fns inferred from body
+src/cli/fix.rs	regex_first_ops	other	hints, removed-signature notes, fix-its
+src/cli/ide.rs	collect_stdlib_outline	other	IDE outline
+src/cli/lsp.rs	AnalyzedDoc::analyze	other	E015 suppressed by path containing /stdlib/ (lint)
+src/trust.rs	import_hint	other	hint
+crates/almide-codegen/src/pass_borrow_inference.rs	seed_intrinsic_sigs	stdlib-module codegen	per-module lowering facts read only from embedded stdlib source
+crates/almide-codegen/src/pass_builtin_lowering.rs	rewrite_call_method	stdlib-module codegen	method on any stdlib module -> almide_rt_ symbol
+crates/almide-codegen/src/pass_instance_factory.rs	Writer::may_forward	stdlib-module codegen	@instance_factory forwarding only for non-bundled modules
+crates/almide-codegen/src/pass_instance_factory.rs	declared_slots	stdlib-module codegen	@instance_factory hooks of http.serve, read from bundled source
+crates/almide-codegen/src/pass_intrinsic_lowering.rs	collect_intrinsics	stdlib-module codegen	per-module lowering facts read only from embedded stdlib source
+crates/almide-codegen/src/pass_result_propagation.rs	collect_intrinsic_effect_result_syms	stdlib-module codegen	per-module lowering facts read only from embedded stdlib source
+crates/almide-codegen/src/pass_rust_lowering_fan.rs	parallel_declarations	stdlib-module codegen	per-module lowering facts read only from embedded stdlib source
+crates/almide-codegen/src/pass_stdlib_lowering.rs	parse_bundled_inline_rust	stdlib-module codegen	@inline_rust templates read from bundled source
+crates/almide-codegen/src/pass_stdlib_lowering.rs	rewrite_expr_call_module	stdlib-module codegen	@inline_rust templates of every stdlib module (fs, http included) inlined at call sites
+crates/almide-codegen/src/pass_stdlib_lowering.rs	seed_bundled_fns	stdlib-module codegen	@inline_rust templates of every stdlib module (fs, http included) inlined at call sites
+crates/almide-codegen/src/pass_stdlib_lowering.rs	seed_inline_rust_table	stdlib-module codegen	@inline_rust templates of every stdlib module (fs, http included) inlined at call sites
+crates/almide-codegen/src/walker/expressions_control.rs	render_expr_call	stdlib-module codegen	rc_cow result glue for any stdlib module call
+crates/almide-codegen/src/walker/extern_c.rs	callback_face_applies	stdlib-module codegen	the extern-C callback face applies to user modules only
+crates/almide-frontend/src/lower/declared_repr.rs	convention_call_target	stdlib-module codegen	representation-specialized bundled calls
+crates/almide-interp/src/stdlib_pool.rs	bundled_module	stdlib-module codegen	per-module lowering facts read only from embedded stdlib source
+crates/almide-interp/src/stdlib_pool.rs	source_stubs	stdlib-module codegen	per-module lowering facts read only from embedded stdlib source
+crates/almide-mir/src/host_ops.rs	native_row_host_calls	stdlib-module codegen	host-call rows of capability modules
+crates/almide-mir/src/lower/control_p2_b.rs	LowerCtx::try_materialize_effect_result_subject	stdlib-module codegen	effect results of capability modules materialised
+crates/almide-mir/src/native_defaults.rs	literal_defaults	stdlib-module codegen	per-module lowering facts read only from embedded stdlib source
+crates/almide-mir/src/native_floor.rs	declared_floor_calls	stdlib-module codegen	native floor serves bundled fns from their source
+crates/almide-mir/src/native_floor.rs	forwarded_call	stdlib-module codegen	native floor serves bundled fns from their source
+crates/almide-mir/src/native_floor.rs	protocol_instance	stdlib-module codegen	native floor serves bundled fns from their source
+crates/almide-mir/src/native_floor.rs	scalar_text_of	stdlib-module codegen	native floor serves bundled fns from their source
+crates/almide-mir/src/native_floor_derive.rs	derive_for	stdlib-module codegen	refuses non-bundled modules
+crates/almide-mir/src/native_floor_sig.rs	file_stat_slots	stdlib-module codegen	native floor reads fs declarations from bundled source
+crates/almide-mir/src/native_hof.rs	unlinked	stdlib-module codegen	per-module lowering facts read only from embedded stdlib source
+crates/almide-mir/src/native_hof_derive.rs	derive_explained	stdlib-module codegen	@instance_factory hooks of http.serve, read from bundled source
+crates/almide-mir/src/native_hof_mut.rs	mutable_argument	stdlib-module codegen	per-module lowering facts read only from embedded stdlib source
+crates/almide-mir/src/native_hof_parallel.rs	declared_fn_params	stdlib-module codegen	per-module lowering facts read only from embedded stdlib source
+crates/almide-mir/src/native_hof_parallel.rs	parallel_declared_hof	stdlib-module codegen	per-module lowering facts read only from embedded stdlib source
+crates/almide-mir/src/native_inout.rs	candidate_positions	stdlib-module codegen	a library module's fns keep their own calling convention
+crates/almide-mir/src/native_nested_places.rs	P::visit_expr	stdlib-module codegen	stdlib call ends nested-place proof attempt
+crates/almide-mir/src/pipeline_native_bundled.rs	refresh_declared_reprs	stdlib-module codegen	declared repr targets of bundled modules
+crates/almide-wasm/src/calls.rs	Emitter::lower_call_at	stdlib-module codegen	ownership-mark pinning only inside bundled module bodies
+crates/almide-wasm/src/room_limit.rs	Emitter::keeps_length	stdlib-module codegen	length-keeping applies to user code only
+src/wasm_leg.rs	drop_registered_intrinsic_stubs	stdlib-module codegen	stdlib intrinsic stubs dropped for wasm
+crates/almide-codegen/src/pass_resolve_calls.rs	CallChecker::visit_expr	distribution	link name almide_rt_<mod>_<fn> for stdlib calls, checked
+crates/almide-codegen/src/pass_resolve_calls.rs	Rewriter::visit_expr_mut	distribution	link name almide_rt_<mod>_<fn> for stdlib calls (linkage, not optimisation)
+crates/almide-codegen/src/pass_resolve_calls.rs	bundled_has_fn	distribution	whether a bundled module defines a fn, for its link name
+crates/almide-codegen/src/runtime_reach.rs	wasip1_aborting_fns	distribution	MODULE_CRATES: which runtime crates a stdlib module links
+crates/almide-frontend/src/bundled_reach.rs	auto_modules	distribution	reach pruning over bundled modules
+crates/almide-frontend/src/bundled_reach.rs	auto_program	distribution	reach pruning over bundled modules
+crates/almide-frontend/src/bundled_reach.rs	is_module_name	distribution	reach pruning over bundled modules
+crates/almide-frontend/src/bundled_reach/live.rs	surface_is_named	distribution	reach pruning over bundled modules
+crates/almide-frontend/src/bundled_sigs.rs	build_module_sigs	distribution	signatures and types of a bundled module read from its embedded source
+crates/almide-frontend/src/bundled_sigs.rs	bundled_type_owners	distribution	types of a bundled module read from its embedded source
+crates/almide-frontend/src/bundled_sigs.rs	register_bundled_types	distribution	signatures and types of a bundled module read from its embedded source
+crates/almide-frontend/src/canonicalize/mod.rs	canonicalize_entry_onto	distribution	a non-stdlib root is a package root for name resolution
+crates/almide-frontend/src/canonicalize/mod.rs	canonicalize_modules_env	distribution	a non-stdlib root is a package root for name resolution
+crates/almide-frontend/src/canonicalize/mod.rs	canonicalize_program_check_in	distribution	passes the entry's origin (entry_bundled_module) on
+crates/almide-frontend/src/canonicalize/mod.rs	canonicalize_program_in	distribution	passes the entry's origin (entry_bundled_module) on
+crates/almide-frontend/src/canonicalize/mod.rs	canonicalize_program_with	distribution	records entry_bundled_module (origin of the entry)
+crates/almide-frontend/src/check/mod.rs	Checker::from_env	distribution	origin mark (in_bundled_module) starts false
+crates/almide-frontend/src/import_table.rs	register_import_stdlib	distribution	a stdlib name resolves to the stdlib module
+crates/almide-frontend/src/ir_link.rs	ir_link	distribution	stdlib modules linked from the compiler
+crates/almide-frontend/src/type_env.rs	TypeEnv::new	distribution	origin mark (entry_bundled_module) starts empty
+crates/almide-mir/src/pipeline.rs	add	distribution	bundled module loaded from embedded source
+crates/almide-mir/src/pipeline.rs	linkable_module_fns	distribution	which fns of a bundled module are linked
+crates/almide-mir/src/pipeline.rs	prepare_checked_ir	distribution	stdlib modules not lowered as user modules
+crates/almide-mir/src/pipeline.rs	resolve_user_module_calls_impl	distribution	stdlib modules not resolved as user modules
+crates/almide-mir/src/pipeline.rs	skip_stdlib_module	distribution	skip source-less stdlib modules
+crates/almide-mir/src/pipeline.rs	unresolved_import_wall	distribution	an unresolved stdlib import
+crates/almide-mir/src/pipeline_native_bundled.rs	Resolve::reference	distribution	references to user modules resolved, stdlib ones linked
+crates/almide-mir/src/pipeline_native_bundled.rs	flatten	distribution	bundled modules flattened from embedded source
+crates/almide-mir/src/pipeline_native_bundled.rs	load	distribution	bundled module loaded from embedded source
+crates/almide-mir/src/pipeline_native_bundled.rs	lower_module	distribution	origin marking feeding stdlib_authority
+crates/almide-types/src/lib.rs	types_source	distribution	embedded type source by stem
+crates/almide-wasm/src/package_keys.rs	is_compiler_namespace	distribution	namespaces the compiler resolves without a package module
+src/cli/check.rs	resolve_and_typecheck_for_check	distribution	skip source-less stdlib modules
+src/cli/compile.rs	parse_and_typecheck_for_compile	distribution	in_bundled_module = bundled_module.is_some(): origin marking feeding stdlib_authority
+src/cli/compile.rs	resolve_module_to_file	distribution	in_bundled_module = bundled_module.is_some(): origin marking feeding stdlib_authority
+src/cli/wasm_compile.rs	lower_one_wasm_module	distribution	skip source-less stdlib modules
+src/compile_driver.rs	lower_one_user_module	distribution	skip source-less stdlib modules
+src/resolve.rs	load_bundled_module	distribution	a bundled module's deps loaded from embedded source, else from disk
+src/resolve.rs	refresh_module_toplets	distribution	skips source-less (runtime-only) stdlib modules
+src/resolve.rs	refuse_library_name	distribution	a project module may not take a library name; this is what makes the name-based predicates mean origin
+src/resolve.rs	resolve_imports_with_deps	distribution	bundled module (no PkgId + embedded source) pruned to live fns; user sources stay whole
+src/resolve.rs	resolve_named_import	distribution	stdlib import resolved from the compiler, not the filesystem
+src/resolve.rs	self_module_canonical	distribution	library names are not project module names
+src/wasm_leg.rs	bundled_self_import	distribution	checks a bundled module with checker.in_bundled_module=true: this flag is what grants stdlib_authority
+src/wasm_leg.rs	infer_module_capturing	distribution	checks a bundled module with checker.in_bundled_module=true: this flag is what grants stdlib_authority
+src/wasm_leg.rs	link_self_host	distribution	links bundled bodies a program mentions
+src/wasm_leg.rs	lower_resolved_as	distribution	skip source-less stdlib modules
+src/wasm_leg.rs	scan_program	distribution	self-hosted/bundled modules linked as library
+crates/almide-codegen/src/walker/expressions_calls_binops.rs	rc_cow_symbol_is_native_runtime	runtime-core codegen	runtime symbol ownership convention
+crates/almide-codegen/src/walker/expressions_calls_binops.rs	stdlib_symbol_has_almide_body	runtime-core codegen	runtime symbol ownership convention, as rc_cow_symbol_is_native_runtime
+crates/almide-ir/src/fusion.rs	module_is_pure_by_declaration	runtime-core codegen	fusion admits only stdlib modules declaring no effect; packages could use their inferred effect set
+crates/almide-ir/src/fusion.rs	stdlib_module_is_pure	runtime-core codegen	fusion admits only stdlib modules declaring no effect; packages could use their inferred effect set
+crates/almide-mir/src/prim_ops.rs	table	runtime-core codegen	@prim_op read from embedded prim.almd
+crates/almide-optimize/src/optimize/value_fuse.rs	declared_value_op	runtime-core codegen	@value_op read from bundled source only; Value build/consume fusion
+crates/almide-optimize/src/optimize/value_fuse.rs	op_fn	runtime-core codegen	@value_op read from bundled source only; Value build/consume fusion
+crates/almide-wasm/src/bytes_decl.rs	table	runtime-core codegen	@writes_within/@reads_only read from bundled source only

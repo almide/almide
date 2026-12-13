@@ -29,18 +29,18 @@ So the heavier a feature, the stronger the pull to put it in the standard librar
 
 Trust in the standard library is itself not proof. Its Rust is trusted on evidence: `TRUSTED_BASE.md`, the runtime `unsafe` allowlist, the owner's rulings, the inspection stamps. That evidence can be asked of anyone.
 
-The census sorts 106 sites (repeats folded per function) in non-test compiler code that depend on code being the stdlib's:
+The census sorts 258 sites (one per function, repeats folded) in non-test compiler code that depend on code being the stdlib's:
 
 | Class | Sites |
 |---|---|
-| safety (permission, effect, place, certificate, inspection) | 34 |
-| distribution (where a module comes from, how it is loaded) | 24 |
-| other (type naming, lints, hints, bench harnesses) | 24 |
-| codegen for stdlib modules such as `fs` and `http` | 12 |
-| privilege gate (refusing a stdlib-only attribute) | 7 |
-| codegen for the runtime core | 5 |
+| safety (permission, effect, place, certificate, inspection) | 82 |
+| distribution (where a module comes from, how it is loaded) | 48 |
+| other (type naming, lints, hints, bench harnesses) | 75 |
+| codegen for stdlib modules such as `fs` and `http` | 36 |
+| privilege gate (refusing a stdlib-only attribute) | 9 |
+| codegen for the runtime core | 8 |
 
-A name pattern (`is_stdlib|from_stdlib|in_stdlib|stdlib_only|is_bundled`) finds 152 of these lines and misses about 60 that read attributes through `bundled_source()` or `BUNDLED_MODULES`. The stdlib is identified by origin in `stdlib_authority` (the bundled flag, `--stdlib-authority`, or a `stdlib/` file equal to the embedded text); most other sites compare module names, which is sound only because `refuse_library_name` keeps a package from taking a stdlib name.
+A name pattern (`is_stdlib|from_stdlib|in_stdlib|stdlib_only|is_bundled`) finds 129 of the 377 lines these sites hold, and touches only 104 of the 258 sites; the rest read through `bundled_source()`, `BUNDLED_MODULES`, the module-name lists or the declaration readers. The stdlib is identified by origin in `stdlib_authority` (the bundled flag, `--stdlib-authority`, or a `stdlib/` file equal to the embedded text); most other sites compare module names, which is sound only because `refuse_library_name` keeps a package from taking a stdlib name.
 
 ### What other languages do
 
@@ -60,9 +60,9 @@ Several keep the core small or name the packages that may use native code. None 
 ### D1. One invariant, counted in CI
 The permission checker and the evidence checker hold no branch on whether code is the standard SDK's. Two exceptions only:
 - resolving where a module is distributed from;
-- code generation for performance, and only for the runtime core (D2), never for SDK modules such as `fs` or `http`. The 12 such sites today (`pass_stdlib_lowering` inlining `@inline_rust` templates for every stdlib module, `@instance_factory` for `http.serve`) are opened to packages whose native code meets D3, or removed.
+- code generation for performance, and only for the runtime core (D2), never for SDK modules such as `fs` or `http`. The 36 such sites today (`pass_stdlib_lowering` inlining `@inline_rust` templates for every stdlib module, `@instance_factory` for `http.serve`) are opened to packages whose native code meets D3, or removed.
 
-The census is `proofs/stdlib-branch-census.tsv`. A CI gate keeps it current and refuses a new site that is not classed distribution or runtime-core codegen, the way `uninspected_ceiling` works. The gate counts calls into the origin test (`stdlib_authority`, `is_stdlib_module`, `bundled_source()`, `BUNDLED_MODULES` and the name lists), not a name pattern, which misses a third of the sites. Done when the safety, privilege-gate and stdlib-module codegen counts are zero.
+The census is `proofs/stdlib-branch-census.tsv`. A CI gate keeps it current and refuses a new site that is not classed distribution or runtime-core codegen, the way `uninspected_ceiling` works. The gate counts calls into the origin test (`stdlib_authority`, `is_stdlib_module`, `bundled_source()`, `BUNDLED_MODULES` and the name lists), not a name pattern, which misses more than half of the sites. Done when the safety, privilege-gate and stdlib-module codegen counts are zero.
 
 Until a stdlib-only attribute is opened, writing it outside the stdlib is refused, never silently ignored. This is the first change, and it needs no other part of this ADR: a package that writes `@place_judge` today believes its argument is judged, and it is not.
 
