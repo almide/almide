@@ -426,8 +426,23 @@ native deps resolve to are locked at the package root, beside `almide.lock`:
   build resolves from it with `cargo update --workspace`, which keeps every
   locked crate whose requirement still holds, and rewrites it only when
   `[native-deps]` change what it holds. The generated crate's `Cargo.lock`
-  starts as this file, so cargo builds the locked versions. A build that
-  declares no native crate writes no lock. Commit the file.
+  starts as this file. A build that declares no native crate writes no lock.
+  Commit the file.
+- **What is compiled is what is locked.** On every route that runs cargo
+  (binary, `--cdylib`, `almide run`, `almide test`), after cargo has built the
+  generated crate, every crate the lock holds (its root entry aside) must be
+  in the crate's `Cargo.lock` with the same name, version, source and
+  checksum. The crates the runtime adds may be there besides. When cargo
+  changed a locked entry (a path crate whose version moved, a runtime crate
+  that needs another version), the build fails, naming each crate, and its
+  output is not used; the next build without `--locked` resolves anew:
+
+```text
+error: the build did not compile the crates almide-native.lock locks: `probe 0.1.0` (built 0.2.0)
+  note: cargo changed the locked crates for this build, so the build fails and its output is not used
+  hint: run the command again without --locked to resolve [native-deps] anew, review the almide-native.lock diff, and commit it
+```
+
 - **`--locked`** (`build`, `run`, `test`, `bench`) refuses a build that
   declares native crates and has no `almide-native.lock`, and one whose
   `[native-deps]` would resolve to anything other than the lock, naming each
@@ -441,7 +456,9 @@ error: --locked: almide-native.lock does not match what [native-deps] resolve to
 
 Tests: `tests/native_deps_lock_test.rs` (the first build writes the lock; a
 target table is locked; a drifted and a missing lock are refused under
-`--locked`), with local path crates and no network; the `native_lock` unit
+`--locked`; a seeded lock that cargo had to change fails the build, with and
+without `--locked`, and the next build re-resolves), with local path crates
+and no network; the `native_lock` unit
 tests (the manifest the lock resolves, the refusal's text). That a registry
 crate's `checksum` enters the lock is Cargo's behaviour and is not tested here.
 

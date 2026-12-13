@@ -102,6 +102,7 @@ codegen-units = 1
             .and_then(|t| super::native_target::cross_toolchain_error(&stderr, t))
             .unwrap_or(stderr));
     }
+    inputs.check_cargo_lock(project_dir)?;
     if !lib_path.exists() {
         return Err(format!("expected library not found at {}", lib_path.display()));
     }
@@ -366,6 +367,7 @@ fn run_cargo_build_and_locate_binary(
         }
         return Err(wrap_codegen_leak(stderr));
     }
+    inputs.check_cargo_lock(project_dir)?;
 
     if !bin_path.exists() {
         return Err(format!(
@@ -756,6 +758,7 @@ fn run_cargo_test_no_run_and_locate_binary(project_dir: &std::path::Path, inputs
         );
         return Err(wrap_codegen_leak(combined));
     }
+    inputs.check_cargo_lock(project_dir)?;
 
     locate_test_binary(&String::from_utf8_lossy(&output.stdout))
         .ok_or_else(|| "could not determine test binary path from cargo output".to_string())

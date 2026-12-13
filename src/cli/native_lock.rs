@@ -39,8 +39,70 @@ const LOCK_PACKAGE: &str = "almide-native-deps";
 /// `None` when the build declares no native crate.
 ///
 /// Resolves (or confirms) the lock, writes it when it changed and the run is
-/// not `--locked`, and returns the bytes the build is to use.
-pub(super) fn settle(root: &Path, own: &[NativeDep], deps: &[NativeDep]) -> Result<Option<Vec<u8>>, String> {
+/// not `--locked`, and returns the lock the build is to use.
+pub(super) fn settle(root: &Path, own: &[NativeDep], deps: &[NativeDep]) -> Result<Option<NativeLock>, String> {
+    let bytes = settle_bytes(root, own, deps)?;
+    Ok(bytes.map(|bytes| NativeLock { root: root.to_path_buf(), bytes }))
+}
+
+/// `almide-native.lock` as a build uses it: the generated crate starts from
+/// it ([`NativeLock::seed`]), and what cargo then built is held to it
+/// ([`NativeLock::check_built`]).
+#[derive(Debug)]
+pub(super) struct NativeLock {
+    root: std::path::PathBuf,
+    bytes: Vec<u8>,
+}
+
+impl NativeLock {
+    pub(super) fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    /// Start the generated crate in `project_dir` from the lock.
+    pub(super) fn seed(&self, project_dir: &Path) -> Result<(), String> {
+        let path = project_dir.join("Cargo.lock");
+        std::fs::write(&path, &self.bytes).map_err(|e| format!("failed to write {}: {e}", path.display()))
+    }
+
+    /// After cargo built the generated crate in `project_dir`: every crate the
+    /// lock holds (its root entry aside) is in the crate's `Cargo.lock` with
+    /// the same name, version, source and checksum. Seeding alone does not
+    /// promise it: cargo changes a locked entry when a requirement no longer
+    /// holds (a path crate whose version moved, the runtime's crates asking
+    /// for another version), and a resolution recorded as settled is not
+    /// re-run. A difference fails the build, naming each crate, and the
+    /// record is dropped so the next build without `--locked` resolves anew.
+    pub(super) fn check_built(&self, project_dir: &Path) -> Result<(), String> {
+        let built_path = project_dir.join("Cargo.lock");
+        let built = std::fs::read(&built_path).map_err(|e| format!("failed to read {}: {e}", built_path.display()))?;
+        let built = entries(&built);
+        let missing: Vec<String> = entries(&self.bytes)
+            .into_iter()
+            .filter(|e| e.name != LOCK_PACKAGE && !built.contains(e))
+            .map(|e| {
+                let now: Vec<String> = built.iter().filter(|b| b.name == e.name).map(|b| b.version.clone()).collect();
+                match now.as_slice() {
+                    [] => format!("`{} {}` (not built)", e.name, e.version),
+                    _ if now.contains(&e.version) => format!("`{} {}` (built from another source or checksum)", e.name, e.version),
+                    _ => format!("`{} {}` (built {})", e.name, e.version, now.join(", ")),
+                }
+            })
+            .collect();
+        if missing.is_empty() {
+            return Ok(());
+        }
+        forget_resolution(&self.root);
+        Err(format!(
+            "error: the build did not compile the crates {LOCK_FILE} locks: {}\n  \
+             note: cargo changed the locked crates for this build, so the build fails and its output is not used\n  \
+             hint: run the command again without --locked to resolve [native-deps] anew, review the {LOCK_FILE} diff, and commit it",
+            missing.join(", ")
+        ))
+    }
+}
+
+fn settle_bytes(root: &Path, own: &[NativeDep], deps: &[NativeDep]) -> Result<Option<Vec<u8>>, String> {
     if own.is_empty() && deps.is_empty() {
         return Ok(None);
     }
@@ -95,10 +157,7 @@ fn lock_manifest(own: &[NativeDep], deps: &[NativeDep]) -> String {
 /// recorded there, and is not resolved again: a rebuild whose
 /// `[native-deps]` did not change makes no cargo call and no network access.
 fn resolve(root: &Path, manifest: &str, stored: Option<&[u8]>) -> Result<Vec<u8>, String> {
-    let root_key = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    let dir = super::build_dir::cache_base()
-        .join("native-lock")
-        .join(format!("{:016x}", super::hash64(root_key.to_string_lossy().as_bytes())));
+    let dir = scratch_dir(root);
     std::fs::create_dir_all(&dir).map_err(|e| format!("failed to create {}: {e}", dir.display()))?;
     // Two builds of one package (parallel test workers) resolve in turn.
     let _flock = super::build_dir::BuildDirLock::acquire(&dir)?;
@@ -148,9 +207,9 @@ fn stamp(manifest: &str, lock: &[u8]) -> String {
 /// The `--locked` refusal of a lock that resolving would change, naming
 /// each crate that would come or go.
 fn drift_text(stored: &[u8], resolved: &[u8]) -> String {
-    let (before, after) = (packages(stored), packages(resolved));
-    let mut changes: Vec<String> = after.iter().filter(|p| !before.contains(p)).map(|p| format!("+{}", p.0)).collect();
-    changes.extend(before.iter().filter(|p| !after.contains(p)).map(|p| format!("-{}", p.0)));
+    let (before, after) = (entries(stored), entries(resolved));
+    let mut changes: Vec<String> = after.iter().filter(|e| !before.contains(e)).map(|e| format!("+{} {}", e.name, e.version)).collect();
+    changes.extend(before.iter().filter(|e| !after.contains(e)).map(|e| format!("-{} {}", e.name, e.version)));
     let what = if changes.is_empty() {
         "the same crates, written differently (another cargo wrote the file)".to_string()
     } else {
@@ -163,20 +222,47 @@ fn drift_text(stored: &[u8], resolved: &[u8]) -> String {
     )
 }
 
-/// Each `[[package]]` of a lock: `("<name> <version>", the rest of the
-/// entry)`, so two locks differ where any field of an entry differs and the
-/// refusal names the crate by its name and version.
-fn packages(lock: &[u8]) -> Vec<(String, String)> {
+/// One `[[package]]` of a lock, by what identifies the crate built: name,
+/// version, source and `.crate` checksum (empty when the entry has none, as
+/// a path crate's has neither). Its `dependencies` list follows from the
+/// others and from the manifest, and is not compared.
+#[derive(Debug, PartialEq)]
+struct Entry {
+    name: String,
+    version: String,
+    source: String,
+    checksum: String,
+}
+
+/// Every `[[package]]` of a lock. A lock that is not TOML has none.
+fn entries(lock: &[u8]) -> Vec<Entry> {
     let Ok(value) = String::from_utf8_lossy(lock).parse::<toml::Table>() else { return Vec::new() };
-    let Some(entries) = value.get("package").and_then(toml::Value::as_array) else { return Vec::new() };
-    entries
+    let Some(packages) = value.get("package").and_then(toml::Value::as_array) else { return Vec::new() };
+    packages
         .iter()
         .filter_map(toml::Value::as_table)
         .map(|t| {
             let field = |k: &str| t.get(k).and_then(toml::Value::as_str).unwrap_or_default().to_string();
-            (format!("{} {}", field("name"), field("version")), format!("{t:?}"))
+            Entry { name: field("name"), version: field("version"), source: field("source"), checksum: field("checksum") }
         })
         .collect()
+}
+
+/// The private scratch directory `root`'s lock is resolved in.
+fn scratch_dir(root: &Path) -> std::path::PathBuf {
+    let root_key = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    super::build_dir::cache_base()
+        .join("native-lock")
+        .join(format!("{:016x}", super::hash64(root_key.to_string_lossy().as_bytes())))
+}
+
+/// Drop the record that `root`'s lock is settled, so the next resolution
+/// runs cargo again.
+fn forget_resolution(root: &Path) {
+    let dir = scratch_dir(root);
+    if let Ok(_flock) = super::build_dir::BuildDirLock::acquire(&dir) {
+        let _ = std::fs::remove_file(dir.join("resolved"));
+    }
 }
 
 /// Replace `path` with `bytes` through a sibling file and a rename, so a

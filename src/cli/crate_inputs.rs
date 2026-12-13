@@ -33,7 +33,7 @@ pub(super) struct CrateInputs {
     /// `almide-native.lock` as this build uses it (`native_lock::settle`):
     /// the resolved closure of every `[native-deps]` above and of the
     /// building package's own. `None` when the build declares no crate.
-    native_lock: Option<Vec<u8>>,
+    native_lock: Option<super::native_lock::NativeLock>,
 }
 
 #[derive(Default, Debug)]
@@ -154,7 +154,7 @@ impl CrateInputs {
             acc.push_str(&format!("dep:{}={}@{};", nd.name, nd.spec, nd.target.as_deref().unwrap_or("")));
         }
         if let Some(lock) = &self.native_lock {
-            acc.push_str(&format!("native-lock:{:016x};", super::hash64(lock)));
+            acc.push_str(&format!("native-lock:{:016x};", super::hash64(lock.bytes())));
         }
         acc
     }
@@ -164,9 +164,15 @@ impl CrateInputs {
     /// (and resolves only the crates the runtime adds). Without a lock the
     /// crate's `Cargo.lock` is left as it is.
     pub(super) fn seed_cargo_lock(&self, project_dir: &std::path::Path) -> Result<(), String> {
-        let Some(lock) = &self.native_lock else { return Ok(()) };
-        let path = project_dir.join("Cargo.lock");
-        std::fs::write(&path, lock).map_err(|e| format!("failed to write {}: {e}", path.display()))
+        self.native_lock.as_ref().map_or(Ok(()), |lock| lock.seed(project_dir))
+    }
+
+    /// After cargo built the crate in `project_dir`: what it compiled is the
+    /// closure `almide-native.lock` holds, crate for crate
+    /// (`NativeLock::check_built`). Every route that runs cargo calls it
+    /// before its artifact is used.
+    pub(super) fn check_cargo_lock(&self, project_dir: &std::path::Path) -> Result<(), String> {
+        self.native_lock.as_ref().map_or(Ok(()), |lock| lock.check_built(project_dir))
     }
 
     /// Write the collected files into `src_dir`, declare their modules in
