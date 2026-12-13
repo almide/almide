@@ -193,8 +193,16 @@ impl Checker {
                         }
                     }
                 }
-                else if let Some(ty) = self.selective_top_let_ty(name) { ty }
-                else if let Some(ty) = self.env.top_lets.get(&sym(name)).cloned() { ty }
+                // A capitalized module-level `let` / `var` (the only binding the
+                // parser lets a capital start) is a value like any other: from
+                // here on its node says so, or every rule that asks an
+                // `Ident` what it may do (is this place mutable?, who reads
+                // it?) answers for a constructor instead — `pour(OUT, 2)`
+                // was refused as writing a temporary.
+                else if self.selective_top_let_ty(name).is_some() || self.env.top_lets.contains_key(&sym(name)) {
+                    expr.kind = ExprKind::Ident { name: *name };
+                    self.infer_expr_g2_ident(expr)
+                }
                 // A DECLARED type's bare name is a legitimate value-position
                 // occurrence (static-dispatch receiver `Type.method`, enum
                 // case access `Color.Red` — the Member path infers the object
