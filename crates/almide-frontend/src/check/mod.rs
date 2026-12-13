@@ -972,6 +972,7 @@ impl Checker {
     /// Skips import table building and declaration registration — inference only.
     pub fn infer_program(&mut self, program: &mut ast::Program) -> Vec<Diagnostic> {
         let _phase = almide_base::profile::phase_scope(almide_base::profile::Phase::Check);
+        self.env.admit_selected_vars();
         self.check_top_let_shapes(&program.decls);
         for decl in &program.decls {
             if let ast::Decl::Fn { name, return_type, .. } = decl {

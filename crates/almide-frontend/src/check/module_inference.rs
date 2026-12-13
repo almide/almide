@@ -41,7 +41,8 @@ impl Checker {
     /// then cleans them up.
     pub fn infer_module(&mut self, prog: &mut ast::Program, module_name: &str) {
         let _phase = almide_base::profile::phase_scope(almide_base::profile::Phase::Check);
-        self.refresh_module_top_lets(prog, module_name);
+        let saved_mutable = (std::mem::take(&mut self.env.mutable_vars), std::mem::take(&mut self.env.mutable_decl));
+        self.refresh_top_lets(prog, toplet_order::TopLetScope::Module(module_name));
         let saved_constraints = std::mem::take(&mut self.constraints);
         let saved_slot_defaults = std::mem::take(&mut self.result_slot_defaults);
         let saved_uf = std::mem::replace(&mut self.uf, UnionFind::new());
@@ -53,6 +54,7 @@ impl Checker {
         let saved_import_table = std::mem::replace(&mut self.env.import_table, ImportTable::new());
         let (mod_table, diags) = build_import_table(prog, Some(import_table_name), &self.env.user_modules);
         self.env.import_table = mod_table;
+        self.env.admit_selected_vars();
         self.diagnostics.extend(diags);
         self.check_top_let_shapes(&prog.decls);
         crate::canonicalize::resolve::register_scoped_bare_type_keys(&mut self.env, Some(module_name));
@@ -92,6 +94,7 @@ impl Checker {
         self.result_slot_defaults = saved_slot_defaults;
         self.uf = saved_uf;
         self.value_callees = saved_value_callees;
+        (self.env.mutable_vars, self.env.mutable_decl) = saved_mutable;
         self.env.import_table = saved_import_table;
         self.env.restore_keys(snapshot);
     }
@@ -105,7 +108,9 @@ impl Checker {
     /// bracket as `infer_module`; decls are cloned so the module AST stays
     /// pristine for the real inference later.
     pub fn refresh_module_top_lets(&mut self, prog: &ast::Program, module_name: &str) {
+        let saved_mutable = (self.env.mutable_vars.clone(), self.env.mutable_decl.clone());
         self.refresh_top_lets(prog, toplet_order::TopLetScope::Module(module_name));
+        (self.env.mutable_vars, self.env.mutable_decl) = saved_mutable;
     }
 
     fn refresh_top_lets(&mut self, prog: &ast::Program, scope: toplet_order::TopLetScope<'_>) {
