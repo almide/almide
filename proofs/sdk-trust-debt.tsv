@@ -1,0 +1,52 @@
+# SDK-module trust debt (ADR-0046 D2), gated by scripts/check-sdk-trust-debt.py
+# (CI `Emit & Format`, with its --self-test drill).
+#
+# proofs/TRUSTED_BASE.md has two parts. The runtime core (the toolchain, the
+# allocator, the value representations, the code generator's conventions and
+# what the Rocq development is about) is the language's proof boundary. The
+# last part, "SDK modules: the trust debt", is what is trusted of the
+# standard SDK's own native code: a debt, since these modules owe the same
+# declarations and evidence as any package (D3-D5). Each trusted statement of
+# that part is one row below:
+#   id       stable name of the entry; the gate refuses an id the base lacks
+#   module   the SDK module whose native code is trusted
+#   trusted  what is trusted of it
+#   where    the bold title of the TRUSTED_BASE.md paragraph that says it
+#
+# The list only shrinks. `debt_ceiling` equals the number of rows. A row
+# leaves, with its words in TRUSTED_BASE.md, when its module carries the
+# evidence a package carries; the ceiling comes down in a commit of its own.
+# A new native function in the standard SDK meets D3-D5 instead of joining.
+#
+# `runtime_core_modules` names the stdlib modules that are the runtime core
+# (value representations and the FFI boundary). Every other stdlib module
+# (STDLIB_MODULES and HOST_CALL_MODULES in
+# crates/almide-types/src/generated/modules.rs) is an SDK module: a
+# runtime-core paragraph that names its runtime file (runtime/rs/src/<m>.rs)
+# or host symbol (almide_rt_<m>_...) is refused. The core list does not grow.
+#
+# History: 2026-12-13 (ADR-0046 D2, accepted 2026-12-13): the split; 19 rows
+# over 13 modules.
+#
+# debt_ceiling = "19"
+# runtime_core_modules = "bool bytes float float32 float64 ffi int int8 int16 int32 int64 list map option result set string uint8 uint16 uint32 uint64 value"
+id	module	trusted	where
+fs-runtime	fs	the runtime fs code behind the named native fs host calls (runtime/rs/src/fs.rs and the rt-core files it includes): what the host does on the filesystem, its error semantics, and the Send-free twin's host semantics	Native fs host calls (#4006 class E)
+fs-scope	fs	descriptor-relative path traversal and access refusals of the [permissions] fs scoped twin and path guards (almide-codegen fs_scope)	Native fs host calls (#4006 class E)
+fs-line-callbacks	fs	host IO and callback scheduling of the four streaming line callbacks (fold_lines, for_each_line and their effect forms)	Native fs host calls (#4006 class E)
+fs-line-range	fs	range ownership of lines, byte partitioning, worker scheduling and IO of the range and chunked line folds	Range and chunked line folds
+unix-runtime	unix	the runtime unix code (unix.rs, net_unix_core.rs, net_unix_sys.rs): descriptor bookkeeping and the sendmsg / recvmsg / poll / fcntl system calls	Native unix host calls
+process-rows	process	the runtime code behind the module's host-op rows on the certified native render	Native row host calls
+http-rows	http	the runtime code behind the module's host-op rows on the certified native render	Native row host calls
+net-rows	net	the runtime code behind the module's host-op rows on the certified native render	Native row host calls
+env-rows	env	the runtime code behind the module's host-op rows on the certified native render	Native row host calls
+io-rows	io	the runtime code behind the module's host-op rows on the certified native render	Native row host calls
+kv-rows	kv	the runtime code behind the module's host-op rows on the certified native render	Native row host calls
+datetime-rows	datetime	the runtime code behind the module's host-op rows on the certified native render	Native row host calls
+random-rows	random	the runtime code behind the module's host-op rows on the certified native render	Native row host calls
+testing-rows	testing	the runtime code behind the module's host-op rows on the certified native render	Native row host calls
+uuid-rows	uuid	the runtime code behind the module's host-op rows on the certified native render	Native row host calls
+http-values	http	runtime behaviour of the native HTTP request, response and call values, including the retained native-only TLS impls, their Clone/Drop and Send/Sync	Native HTTP values
+io-sinks	io	the stdout / stderr byte sinks, stdin reads and the OS I/O implementations behind them	Native host I/O
+random-entropy	random	the OS entropy wrappers (random.rs, sys.rs) behind random.bytes, and the quality of the OS entropy	Native OS entropy
+matrix-kernels	matrix	the embedded almide_kernel Rust kernels and their target-feature dispatch	Native matrix kernels
