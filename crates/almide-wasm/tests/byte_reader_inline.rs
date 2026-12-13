@@ -7,7 +7,8 @@
 //! position read — `if fits(b, pos, w) then some(bytes.__read_*(b, pos)) else
 //! none` — inlines at both site shapes: all widths, both endiannesses, signed
 //! and unsigned, bool, f16 / f32 / f64. The matrix is read from the stdlib source, so a new reader of
-//! that shape joins it without an edit here.
+//! that shape joins it without an edit here. `get_u8`, whose body is
+//! `bytes.get(b, pos)` itself, is the family's one-byte read (#5292).
 //!
 //! Each case runs on the wasm leg and on the interpreter (the definition) and
 //! pins the expected text where it is short, so a bug in both cannot agree.
@@ -26,7 +27,8 @@ fn get_family() -> Vec<(String, &'static str)> {
             let rest = l.strip_prefix("fn get_")?;
             let name = format!("get_{}", &rest[..rest.find('(')?]);
             let body = format!("{} {}", l, lines.get(k + 1).unwrap_or(&""));
-            if name.ends_with("_array") || !body.contains("then some(bytes.__read_") {
+            let checked = body.contains("then some(bytes.__read_") || l.ends_with(" = bytes.get(b, pos)");
+            if name.ends_with("_array") || !checked {
                 return None;
             }
             let kind = if l.contains("-> Bool?") {
@@ -76,7 +78,8 @@ fn fallback(kind: &str) -> &'static str {
 #[test]
 fn every_reader_reads_its_window_in_place_at_every_edge() {
     let fam = get_family();
-    assert!(fam.len() >= 16, "the matrix lost cells: {fam:?}");
+    assert!(fam.len() >= 17, "the matrix lost cells: {fam:?}");
+    assert!(fam.iter().any(|(n, _)| n == "get_u8"), "the one-byte read left the matrix: {fam:?}");
     for (name, kind) in fam {
         let d = fallback(kind);
         let mut body = String::new();
@@ -204,4 +207,51 @@ fn a_read_past_the_end_with_a_never_returning_fallback_still_stops() {
     assert_eq!(w.exit, i.exit, "the two legs exit differently");
     assert_eq!(w.stdout, "before\n");
     assert_eq!(w.stdout, i.stdout);
+}
+
+/// #5292: a `bytes.get_u8` loop allocates nothing per read, whichever way the
+/// Option is taken apart and whether the buffer is the fn's own, read-only or
+/// `mut`. Before, each read called `bytes.get` and built a `some` cell.
+#[test]
+fn a_one_byte_read_allocates_nothing() {
+    let program = |n: usize| {
+        format!(
+            r#"fn sum(b: Bytes, n: Int) -> Int = {{
+  var acc = 0
+  for i in 0..<n {{
+    acc = acc + (bytes.get_u8(b, i) ?? -1)
+    acc = match bytes.get_u8(b, i + 1) {{
+      some(v) => acc + v,
+      none => acc - 1,
+    }}
+  }}
+  acc
+}}
+
+fn bump(mut b: Bytes, n: Int) -> Unit = {{
+  for i in 0..<n {{
+    bytes.put_u8(b, i, (bytes.get_u8(b, i) ?? 0) + 1)
+  }}
+}}
+
+fn main() -> Unit = {{
+  var b = bytes.repeat(bytes.from_list([255]), {n})
+  let before = sum(b, {n})
+  bump(b, {n})
+  println("${{before}} ${{sum(b, {n})}}")
+}}
+"#
+        )
+    };
+    let allocs = |n: usize| {
+        let ir = ir_of("rd_u8_allocs", &program(n));
+        let _armed = almide_wasm::alloc_count::CountGuard::set();
+        let r = run_wasm(&almide_wasm::emit_program(&ir).expect("emits")).expect("runs");
+        assert_eq!(r.stdout, format!("{} -1\n", 2 * 255 * n - 256));
+        let c = r.alloc_count.expect("the armed module exports the counters");
+        assert_eq!(c.live(), 0, "every block is released by exit");
+        c.allocs
+    };
+    agree("rd_u8_allocs", &program(10));
+    assert_eq!(allocs(10), allocs(1000), "a one-byte read allocates");
 }
