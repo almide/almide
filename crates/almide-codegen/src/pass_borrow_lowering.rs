@@ -26,6 +26,8 @@ use super::pass::{NanoPass, PassResult, Target};
 
 #[path = "pass_borrow_lowering_take.rs"]
 mod take;
+#[path = "pass_borrow_lowering_match.rs"]
+mod ref_mut_match;
 
 #[derive(Debug)]
 pub struct BorrowLoweringPass;
@@ -68,7 +70,8 @@ impl NanoPass for BorrowLoweringPass {
             for p in &func.params {
                 param_borrows.insert(p.var, p.borrow);
             }
-            let mut lower = Lower { params: &func.params, ann: codegen_annotations, ir_fns: &ir_fns, counting_binders: HashSet::new(), ref_binders: HashSet::new() };
+            let matched_by_reference = ref_mut_match::params_matched_by_reference(func, codegen_annotations);
+            let mut lower = Lower { params: &func.params, ann: codegen_annotations, ir_fns: &ir_fns, counting_binders: HashSet::new(), ref_binders: HashSet::new(), matched_by_reference };
             lower.visit_expr_mut(&mut func.body);
             lower.own_consumed_ref_mut(body_tail(&mut func.body));
             ref_binders.extend(lower.ref_binders);
@@ -82,7 +85,7 @@ impl NanoPass for BorrowLoweringPass {
         let top_lets = program.top_lets.iter_mut()
             .chain(program.modules.iter_mut().flat_map(|m| m.top_lets.iter_mut()));
         for tl in top_lets {
-            let mut lower = Lower { params: &[], ann: &program.codegen_annotations, ir_fns: &ir_fns, counting_binders: HashSet::new(), ref_binders: HashSet::new() };
+            let mut lower = Lower { params: &[], ann: &program.codegen_annotations, ir_fns: &ir_fns, counting_binders: HashSet::new(), ref_binders: HashSet::new(), matched_by_reference: HashSet::new() };
             lower.visit_expr_mut(&mut tl.value);
             ref_binders.extend(lower.ref_binders);
         }
@@ -133,6 +136,7 @@ struct Lower<'a> {
     /// derefs (`*n`) and a `&b` of a heap one is the naked binder, the same
     /// spellings a `&mut` param and a borrowed loop binder get.
     ref_binders: HashSet<VarId>,
+    matched_by_reference: HashSet<VarId>,
 }
 
 /// Every variable a pattern binds (`Bind` and `As`, at any depth).
@@ -725,6 +729,7 @@ impl Lower<'_> {
             | IrExprKind::ResultErr { expr: e } => vec![e.as_mut()],
             IrExprKind::UnwrapOr { expr: e, fallback } => vec![e.as_mut(), fallback.as_mut()],
             IrExprKind::Unwrap { expr: e } | IrExprKind::Try { expr: e } | IrExprKind::ToOption { expr: e } => vec![e.as_mut()],
+            IrExprKind::ForIn { iterable, .. } if !matches!(iterable.ty, Ty::Applied(TypeConstructorId::List, _)) => vec![iterable.as_mut()],
             IrExprKind::MapLiteral { entries } => entries.iter_mut().flat_map(|(k, v)| [k, v]).collect(),
             IrExprKind::Record { fields, .. } => fields.iter_mut().map(|(_, f)| f).collect(),
             IrExprKind::List { elements } | IrExprKind::Tuple { elements } => elements.iter_mut().collect(),
@@ -754,6 +759,7 @@ impl IrMutVisitor for Lower<'_> {
         // `Deref` first (a scalar is exempt anyway; the order keeps the two
         // rules independent).
         self.lower_consumers(expr);
+        self.lower_ref_mut_subject(expr);
         // A match on a by-reference param (or on a binder such a match
         // bound) binds its payloads by reference: note them before the arms
         // are walked, so their reads lower like a `&mut` param's.
@@ -823,6 +829,7 @@ impl IrMutVisitor for Lower<'_> {
         // carries the reference on purpose, and only becomes a bare `Var`
         // once the expression walk below lowers it.
         self.take_overwritten_ref_mut(stmt);
+        self.own_destructured_ref_mut(stmt);
         // `let { b, n } = p` over a by-reference param (or a binder such a
         // match or destructure bound) binds its fields by reference, exactly
         // like a match arm's payloads (#3303): record them before the

@@ -112,5 +112,10 @@ impl IrVisitor for Scan {
             _ => walk_expr(self, e),
         }
     }
-    fn visit_stmt(&mut self, s: &IrStmt) { walk_stmt(self, s); }
+    fn visit_stmt(&mut self, s: &IrStmt) {
+        if let IrStmtKind::Assign { var, .. } | IrStmtKind::FieldAssign { target: var, .. } = &s.kind {
+            self.root_seen |= Some(*var) == self.root;
+        }
+        walk_stmt(self, s);
+    }
 }
