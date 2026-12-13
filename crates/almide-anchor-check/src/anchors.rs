@@ -36,9 +36,7 @@ pub type RcLines = (
     Vec<(usize, String)>,
 );
 
-/// The anchor file read by [`parse_anchors`]: `(alloc, init anchors, bounds
-/// anchors, judge sites, rc lines)`.
-pub type Anchors = (u32, String, String, Vec<At>, Option<RcLines>);
+pub(crate) type Anchors = (u32, String, String, Vec<At>, Option<RcLines>);
 
 /// [`Anchors`] with the `holds` sites after the judges (#4280).
 pub type AnchorsHeld = (u32, String, String, Vec<At>, Vec<At>, Option<RcLines>);

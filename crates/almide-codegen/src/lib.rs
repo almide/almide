@@ -36,7 +36,7 @@ pub mod certify_ownership;
 pub mod pass_borrow_inference;
 pub mod pass_box_deref;
 pub mod pass_builtin_lowering;
-pub mod pass_decode_slot_hint;
+pub(crate) mod pass_decode_slot_hint;
 pub mod pass_decode_err_frame;
 pub mod pass_capture_clone;
 pub mod pass_shared_cell_borrow;
@@ -52,7 +52,7 @@ mod pass_clone_record_fields;
 pub mod pass_top_let_storage;
 pub mod pass_var_storage;
 pub mod pass_borrow_lowering;
-pub mod pass_slice_binders;
+pub(crate) mod pass_slice_binders;
 pub mod pass_str_map_key;
 pub mod pass_box_take;
 pub mod pass_thread_share;
@@ -96,7 +96,7 @@ pub use prelude_region::region_arena_prelude_source;
 pub mod perceus_verified;
 pub mod pass_egg_saturation;
 pub mod pass_matrix_shape_spec;
-pub mod pass_const_fold;
+pub(crate) mod pass_const_fold;
 pub mod pass_rust_lowering;
 mod pass_rust_lowering_stmts;
 pub mod pass_rust_lowering_fan;
@@ -178,14 +178,7 @@ pub fn codegen(program: &mut IrProgram, target: Target) -> CodegenOutput {
     codegen_with(program, target, &CodegenOptions::default())
 }
 
-/// Matrix ops with a native (Rust) intrinsic but no WASM lowering: no primitive
-/// decomposition (`@rewrite` desugar) and no hand-written wasm arm, so the wasm
-/// emitter cannot lower a call to them. Empty since #1827: the packed-GGUF Qwen3
-/// blocks and their GEMVs link self-hosted bodies on wasm
-/// (stdlib/matrix_shape.almd). Add an op here only if you introduce another
-/// native-only matrix intrinsic; the CLI then rejects WASM builds that call it
-/// with a clear message instead of letting the emitter ICE.
-pub const NATIVE_ONLY_MATRIX_OPS: &[&str] = &[];
+pub(crate) const NATIVE_ONLY_MATRIX_OPS: &[&str] = &[];
 
 /// If the program calls a native-only matrix op (see [`NATIVE_ONLY_MATRIX_OPS`]),
 /// return its name. The CLI uses this to reject WASM builds at build time with a

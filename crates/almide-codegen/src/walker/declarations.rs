@@ -426,12 +426,7 @@ fn render_repr_variant_arm(ctx: &RenderContext, type_name: &str, v: &IrVariantDe
     }
 }
 
-/// The declared record types a structural record can be — matched on field
-/// names AND types (#3189) — each labelled with the Rust struct a record
-/// literal of that shape constructs. A bundled twin (`FileStat`, #1821) is
-/// labelled with the runtime's reserved struct, since its decl is never
-/// emitted.
-pub fn collect_named_records(program: &IrProgram) -> RecordShapeIndex {
+pub(crate) fn collect_named_records(program: &IrProgram) -> RecordShapeIndex {
     RecordShapeIndex::build(program, super::runtime_owned::decl_rust_name)
 }
 

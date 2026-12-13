@@ -727,14 +727,6 @@ impl<'a> Interpreter<'a> {
         self.stop = Some(stop);
         self
     }
-
-    /// Supply the run's argv tail (argv[1..]). The oracle harness never sets
-    /// this — fixtures run argument-less on all three legs — but a caller
-    /// embedding the interp can inject real args.
-    pub fn with_args(mut self, args: Vec<String>) -> Self {
-        self.args = args;
-        self
-    }
 }
 
 include!("lib_run.rs");

@@ -375,11 +375,8 @@ fn float_order_key(x: f64) -> i64 {
     b ^ (((b >> 63) as u64) >> 1) as i64
 }
 
-pub struct TotalOrder<'a> {
+pub(crate) struct TotalOrder<'a> {
     tags: &'a VariantTags,
-    /// How a record whose type defines its order through its protocol's
-    /// `compare` orders (#4788, C-456): `Some(answer)` for such a pair, `None`
-    /// for any other record pair, which then orders by its fields.
     records: Option<std::cell::RefCell<&'a mut RecordOrder<'a>>>,
 }
 

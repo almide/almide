@@ -96,9 +96,7 @@ pub struct MirProgram {
 /// `HEAP_BASE`; with no mutable globals the bump allocator starts exactly here).
 pub const MG_SLOT_BASE: u32 = 8192;
 
-/// The linear-memory address of mutable-global slot `index` (one uniform 8-byte slot per
-/// module-level `var`: a scalar holds its i64 value, a heap global its block handle).
-pub const fn mg_slot_addr(index: u32) -> u32 {
+pub(crate) const fn mg_slot_addr(index: u32) -> u32 {
     MG_SLOT_BASE + 8 * index
 }
 

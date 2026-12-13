@@ -132,9 +132,7 @@ fn code_bytes(wasm: &[u8]) -> Result<Vec<&[u8]>, String> {
     Ok(out)
 }
 
-/// A named routine as it ships: its role, its function index, and its
-/// instruction bytes.
-pub type Shipped = (&'static str, u32, Vec<u8>);
+pub(crate) type Shipped = (&'static str, u32, Vec<u8>);
 
 /// The routines the anchor file names, as they ship, and the index of the
 /// import named `proc_exit` when the module has one. This is what the proof

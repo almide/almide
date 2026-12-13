@@ -214,12 +214,7 @@ pub(super) fn ty_mentions_fn(ty: &Ty) -> bool {
     }
 }
 
-/// Render a type for a STORAGE position (struct/record field, variant payload),
-/// rendering every `Fn` — directly or nested inside a `List`/`Map`/`Tuple`/
-/// `Option`/`Result` — as `Rc<dyn Fn(...) -> T>` rather than `impl Fn` (which is
-/// illegal in field types, E0562) or `Box<dyn Fn>` (not `Clone`). Fn-free
-/// subtrees fall through to the normal `render_type`.
-pub fn render_type_field_fn(ctx: &RenderContext, ty: &Ty) -> String {
+pub(crate) fn render_type_field_fn(ctx: &RenderContext, ty: &Ty) -> String {
     use almide_lang::types::constructor::TypeConstructorId as TCI;
     if !ty_mentions_fn(ty) {
         return super::types::render_type(ctx, ty);

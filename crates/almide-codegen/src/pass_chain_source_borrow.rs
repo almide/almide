@@ -7,7 +7,7 @@ use super::pass::{NanoPass, PassResult, Target};
 use super::use_kind::written_vars;
 
 #[derive(Debug)]
-pub struct ChainSourceBorrowPass;
+pub(crate) struct ChainSourceBorrowPass;
 
 impl NanoPass for ChainSourceBorrowPass {
     fn name(&self) -> &str { "ChainSourceBorrow" }

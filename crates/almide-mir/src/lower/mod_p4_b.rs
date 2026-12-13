@@ -481,32 +481,7 @@ fn interp_part_leaf_fallback(expr: &IrExpr) -> Option<IrExpr> {
     Some(to_string_call(module, func, expr.clone()))
 }
 
-/// Desugar a STRING INTERPOLATION `"…${e}…"` into a left-nested `ConcatStr` fold,
-/// seeded by an empty `""` literal: `(((("" ++ p0) ++ p1) … ) ++ p_{K-1})`. Each
-/// part is wrapped in its type's `to_string` ([`interp_part_leaf`]) — a Lit/String
-/// part is a no-call leaf, every other part a single `module.to_string` call.
-/// Concatenating with the leading `""` is byte-identical to v0's `emit_string_interp`
-/// (`"" ++ bytes == bytes`), so the folded String matches v0 in EVERY position.
-///
-/// This is the SINGLE source the lowering ([`LowerCtx::try_lower_string_interp`])
-/// AND the corpus caps gate (`count_ir_calls` in classify_corpus) BOTH consult: the
-/// gate counts the call NODES of the very tree the lowering emits, so the synthetic
-/// MIR `Op::CallFn`s are 1:1 backed by IR call nodes — `mir_calls == ir_calls` for an
-/// in-profile interp BY CONSTRUCTION (no `mir > ir` over-count, no spurious caps
-/// taint). Soundness rests on one invariant: when this returns `Some(tree)`, every
-/// leaf lowers to exactly one `CallFn` (a pure `module.to_string`, admitted by
-/// `purity::is_pure`) or a no-call passthrough — so `try_lower_concat_str` never
-/// rolls back. Returns `None` (the interp stays the deferred Opaque, credited 0 by
-/// the gate) iff a part has no admitted `to_string` module — a memory-safe defer.
-///
-/// THE WALL DOES THE HEAVY LIFTING: a part whose `to_string` is UNLINKED (Float /
-/// compound — registered in `PURE_MODULES` but not in the self-host runtime) still
-/// desugars to a real `CallFn`, so the enclosing function emits an unlinked call and
-/// the render wall (`try_render_wasm_program`) REJECTS it as `Unsupported`. Such a
-/// function is OUT of profile, so it can never contribute a `count != lower`
-/// mismatch — the only IN-profile interps are the fully-linkable ones (Lit/String/
-/// Int/Bool), where `count == lower` is trivially exact.
-pub fn desugar_string_interp(parts: &[IrStringPart], registry: &RecordLayouts) -> Option<IrExpr> {
+pub(crate) fn desugar_string_interp(parts: &[IrStringPart], registry: &RecordLayouts) -> Option<IrExpr> {
     let mut acc = lit_str("");
     for p in parts {
         let leaf = interp_part_leaf(p, registry)?;

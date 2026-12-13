@@ -69,28 +69,15 @@ fn is_domain_refusal(arm: &IrExpr) -> bool {
     exits && matches!(args.as_slice(), [IrExpr { kind: IrExprKind::LitStr { value }, .. }] if value == OUT_OF_RANGE_MSG)
 }
 
-/// The WASI preview-1 wall: rewrite every `process.exit(code)` whose code is
-/// not a literal in 0..=125 so that 126..=255 prints [`PREVIEW1_WALL_MSG`] and
-/// exits 1. Runs on the incumbent wasm renderer's IR only, after
-/// [`guard_exit_codes`] has already refused everything outside 0..=255 — the
-/// incumbent's artifact always calls `proc_exit` directly. The structural leg
-/// does NOT take this pass: its module is also run by the embedded host, which
-/// carries the whole domain, so its wall lives in the `to_wasi` exit shim,
-/// the one step that turns it into a preview-1 command.
-pub fn wall_preview1_exit_codes(program: &mut IrProgram) -> usize {
-    rewrite_exits(program, Rule::PREVIEW1)
-}
-
 #[derive(Clone, Copy)]
 struct Rule {
-    lo: Option<i64>,
+    lo: i64,
     hi: i64,
     msg: &'static str,
 }
 
 impl Rule {
-    const DOMAIN: Rule = Rule { lo: Some(0), hi: MAX_EXIT_CODE, msg: OUT_OF_RANGE_MSG };
-    const PREVIEW1: Rule = Rule { lo: None, hi: PREVIEW1_MAX_EXIT_CODE, msg: PREVIEW1_WALL_MSG };
+    const DOMAIN: Rule = Rule { lo: 0, hi: MAX_EXIT_CODE, msg: OUT_OF_RANGE_MSG };
 }
 
 fn rewrite_exits(program: &mut IrProgram, rule: Rule) -> usize {
@@ -171,11 +158,11 @@ fn guarded_exit(
             Ty::Never,
         )
     };
-    let above = cmp(BinOp::Gt, slot_ref(), int(rule.hi));
-    let out_of_range = match rule.lo {
-        Some(lo) => cmp(BinOp::Or, cmp(BinOp::Lt, slot_ref(), int(lo)), above),
-        None => above,
-    };
+    let out_of_range = cmp(
+        BinOp::Or,
+        cmp(BinOp::Lt, slot_ref(), int(rule.lo)),
+        cmp(BinOp::Gt, slot_ref(), int(rule.hi)),
+    );
     let complain = at(
         IrExprKind::Call {
             target: CallTarget::Named { name: almide_base::intern::sym("eprintln") },

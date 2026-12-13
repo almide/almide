@@ -9,7 +9,7 @@ use super::pass::{NanoPass, PassResult, Target};
 type DefaultArgs = Vec<Option<ast::Expr>>;
 
 #[derive(Debug)]
-pub struct IntrinsicLoweringPass;
+pub(crate) struct IntrinsicLoweringPass;
 
 impl NanoPass for IntrinsicLoweringPass {
     fn name(&self) -> &str { "IntrinsicLowering" }

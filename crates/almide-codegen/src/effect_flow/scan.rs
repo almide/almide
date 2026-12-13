@@ -108,9 +108,7 @@ pub(super) struct Scan<'g, 'a> {
 }
 
 impl Scan<'_, '_> {
-    /// Allocates a local node for every `let`/`var` that may hold a fn, so a
-    /// read before the (textually later) assignment still sees it.
-    pub fn bind_locals(&mut self, body: &IrExpr) {
+    pub(crate) fn bind_locals(&mut self, body: &IrExpr) {
         struct Binds(Vec<VarId>);
         impl IrVisitor for Binds {
             fn visit_stmt(&mut self, s: &IrStmt) {

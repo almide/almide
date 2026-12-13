@@ -82,10 +82,10 @@ fn the_table_matches_the_runtime_manifest() {
             assert!(manifest.lines().any(|l| l.trim() == line), "{module}: `{line}` is not runtime/rs/Cargo.toml's spelling");
         }
     }
-    let src = |f: &str| std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime/rs/src").join(f)).unwrap();
-    assert!(src("zlib.rs").contains("flate2"), "the zlib runtime module no longer names flate2 — update RUNTIME_MODULE_CRATES");
-    assert!(src("zlib.rs").contains("miniz_oxide"), "the zlib runtime module no longer names miniz_oxide — update RUNTIME_MODULE_CRATES");
-    assert!(src("http.rs").contains("rustls"), "the http runtime module no longer names rustls — update RUNTIME_MODULE_CRATES");
+    let src = |f: &str| std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(f)).unwrap();
+    assert!(src("runtime/rs/src/zlib.rs").contains("flate2::"), "the zlib runtime module no longer names flate2 — update RUNTIME_MODULE_CRATES");
+    assert!(src("runtime/rs/src/zlib.rs").contains("miniz_oxide::"), "the zlib runtime module no longer names miniz_oxide — update RUNTIME_MODULE_CRATES");
+    assert!(src("crates/almide-rt-core/src/http_client_core.rs").contains("rustls::"), "the http client core no longer uses rustls — update RUNTIME_MODULE_CRATES");
 }
 
 #[test]

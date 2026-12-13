@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::Parser;
 use crate::ast::{self, Expr, ExprId, ExprKind, Program};
-use crate::lexer::{Lexer, Token, TokenType};
+use crate::lexer::{Token, TokenType};
 use crate::span::Span;
 
 /// The dialect whose grammar groups `??` as an infix level. A file stamped
@@ -41,9 +41,9 @@ pub fn parse_legacy_tokens(tokens: Vec<Token>) -> Option<(Program, u32)> {
     Some((program, parser.expr_id_counter()))
 }
 
-/// [`parse_legacy_tokens`] over source text.
-pub fn parse_legacy(source: &str) -> Option<(Program, u32)> {
-    parse_legacy_tokens(Lexer::tokenize(source))
+#[cfg(test)]
+pub(crate) fn parse_legacy(source: &str) -> Option<(Program, u32)> {
+    parse_legacy_tokens(crate::lexer::Lexer::tokenize(source))
 }
 
 /// ADR-0005 D6 as the pre-16 checker and lowering applied it: `??` bound

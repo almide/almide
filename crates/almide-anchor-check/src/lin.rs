@@ -1343,8 +1343,7 @@ pub fn matches(tpl: &[Tok], cert: &[u8], at: usize) -> Option<usize> {
     matches_at(tpl, cert, at).ok()
 }
 
-/// [`matches`], or where it stops: (template token, certificate offset).
-pub fn matches_at(tpl: &[Tok], cert: &[u8], mut at: usize) -> Result<usize, (usize, usize)> {
+pub(crate) fn matches_at(tpl: &[Tok], cert: &[u8], mut at: usize) -> Result<usize, (usize, usize)> {
     for (k, t) in tpl.iter().enumerate() {
         let s = &cert[at.min(cert.len())..];
         let here = at;

@@ -122,7 +122,6 @@ fn an_unbalanced_literal_that_hides_the_end_is_reported_too() {
 fn every_embedded_runtime_and_kernel_source_strips_cleanly() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut scanned = 0usize;
-    let mut tails = 0usize;
     for dir in ["runtime/rs/src", "crates/almide-kernel/src", "crates/almide-rt-core/src"] {
         let d = root.join(dir);
         let mut paths: Vec<_> = std::fs::read_dir(&d)
@@ -134,19 +133,14 @@ fn every_embedded_runtime_and_kernel_source_strips_cleanly() {
         for path in paths {
             let src = std::fs::read_to_string(&path).expect("source");
             let label = path.display().to_string();
-            let out = strip_test_blocks(&src, &label)
+            let tail = "// the last line of the file";
+            let out = strip_test_blocks(&format!("{src}\n{tail}\n"), &label)
                 .unwrap_or_else(|e| panic!("a source in the tree over-runs: {e}"));
             scanned += 1;
-            if let Some(last) = src.lines().rev().find(|l| !l.trim().is_empty()) {
-                if last.starts_with("//") && !last.starts_with("///") {
-                    tails += 1;
-                    assert!(out.contains(last), "{label}: the trailing comment `{last}` was stripped away");
-                }
-            }
+            assert!(out.contains(tail), "{label}: the comment after the last item was stripped away");
         }
     }
     assert!(scanned >= 40, "only {scanned} sources scanned — the sweep went blind");
-    assert!(tails >= 3, "only {tails} trailing-comment file(s) found — the tail clause went blind");
 }
 
 #[test]

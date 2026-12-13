@@ -25,6 +25,7 @@ fn code(text: &str) -> String {
         .map(|l| l.split("//").next().unwrap_or(""))
         .collect::<Vec<_>>()
         .join("\n")
+        + "\n"
 }
 
 fn fn_body<'a>(text: &'a str, name: &str) -> &'a str {

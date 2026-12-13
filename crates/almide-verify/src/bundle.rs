@@ -2,8 +2,7 @@ use crate::{check, Property};
 
 /// The first line of a version-1 bundle.
 pub const MAGIC: &str = "almide-certificate-bundle 1";
-/// The first line of a version-2 bundle (version 1 + the `artifact` record).
-pub const MAGIC_V2: &str = "almide-certificate-bundle 2";
+pub(crate) const MAGIC_V2: &str = "almide-certificate-bundle 2";
 /// The first line of a version-3 bundle (version 2 + the share-out `s`).
 pub const MAGIC_V3: &str = "almide-certificate-bundle 3";
 /// The first line of a version-4 bundle (version 3 + `rc-sig` records).

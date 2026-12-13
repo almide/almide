@@ -149,16 +149,7 @@ pub fn check(host_ops: &[i32], p3: bool) -> Result<(), String> {
     }
 }
 
-/// Whether the p3 SERVICE shim (the stock serve export, #2659, C-375) serves
-/// `op`: the p3 command shim's set without the filesystem — the service
-/// world imports no `wasi:filesystem`, which `wasmtime serve` does not link
-/// without a flag (#2659, measured on wasmtime 47) — plus `http.serve`'s
-/// own ops 70..=72 and 75 (the contained loop, #4203, answered "not
-/// served"), which the shim answers guest-side. Nor does the service world
-/// import wasi:sockets: a handler's datagram wait would hold the one
-/// request the export is serving, so UDP and name lookup (140..=145) stay
-/// E081 there.
-pub fn serves_service(op: i32) -> bool {
+pub(crate) fn serves_service(op: i32) -> bool {
     let fs = matches!(op, 40..=42) || crate::wasi::FS_SERVICE_OPS.iter().any(|(o, _, _)| *o == op);
     let net = almide_wasm::host_ops::UDP.contains(&op)
         || almide_wasm::host_ops::TCP.contains(&op)

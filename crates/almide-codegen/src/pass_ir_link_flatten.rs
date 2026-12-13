@@ -6,7 +6,7 @@ use super::pass::{NanoPass, PassResult, Target};
 use std::collections::{HashSet, HashMap};
 
 #[derive(Debug)]
-pub struct IrLinkFlattenPass;
+pub(crate) struct IrLinkFlattenPass;
 
 impl NanoPass for IrLinkFlattenPass {
     fn name(&self) -> &str { "IrLinkFlatten" }
