@@ -238,6 +238,7 @@ pub(super) fn prepare_mutable_values(ir: &mut IrProgram) {
     // selection clears: run it first (it is idempotent; the rewrite runs it
     // again).
     almide_ir::call_writes::hoist_operands_before_mut_places(ir);
+    snapshot_matched_vars(ir);
     crate::native_inout::select(ir);
     almide_ir::mut_param::lower_mut_params_move_mode(ir);
     crate::native_propagation::expand(ir);
@@ -358,6 +359,7 @@ pub(super) fn snapshot_mut_reads(ir: &mut IrProgram) {
 }
 
 include!("pipeline_native_loop_snapshots.rs");
+include!("pipeline_native_match_snapshots.rs");
 
 struct Resolve<'a> {
     bodies: &'a HashMap<String, HashSet<String>>,
