@@ -48,7 +48,7 @@ pub(super) fn lower_pattern(ctx: &mut LowerCtx, pat: &ast::Pattern, ty: &Ty) -> 
                 inner: Box::new(lower_pattern(ctx, inner, ty)),
             }
         }
-        ast::Pattern::Literal { value } => lower_pattern_literal(ctx, value),
+        ast::Pattern::Literal { value } => lower_pattern_literal(ctx, value, ty),
         ast::Pattern::Constructor { name, args } => {
             let bare_name = bare_ctor_name(name);
             let payload_tys = get_constructor_payload_tys_from_subject(ctx, name, ty);
@@ -103,15 +103,14 @@ pub(super) fn lower_pattern(ctx: &mut LowerCtx, pat: &ast::Pattern, ty: &Ty) -> 
     }
 }
 
-/// Lower a literal pattern.
-///
-/// Pattern literals may have no `expr_types` entry — they are patterns, not
-/// expressions — so the four scalar forms build their IR directly with a known
-/// type instead of asking the `TypeMap`. Anything else is an expression that
-/// happens to appear in pattern position and does go through `lower_expr`.
-fn lower_pattern_literal(ctx: &mut LowerCtx, value: &ast::Expr) -> IrPattern {
+fn lower_pattern_literal(ctx: &mut LowerCtx, value: &ast::Expr, matched: &Ty) -> IrPattern {
     let Some((kind, ty)) = scalar_pattern_literal(value) else {
         return IrPattern::Literal { expr: lower_expr(ctx, value) };
+    };
+    let (kind, ty) = match kind {
+        IrExprKind::LitFloat { value } if matches!(ctx.env.resolve_named(matched), Ty::Float32) =>
+            (IrExprKind::LitFloat { value: f64::from(value as f32) }, Ty::Float32),
+        other => (other, ty),
     };
     IrPattern::Literal { expr: ctx.mk(kind, ty, value.span) }
 }

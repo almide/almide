@@ -332,6 +332,7 @@ pub struct Checker {
     /// `i64::MIN` magnitude (`-9223372036854775808`).
     pub(crate) deferred_int_overflow_checks: Vec<IntOverflowSite>,
     pub(crate) deferred_float_overflow_checks: Vec<FloatOverflowSite>,
+    pub(crate) deferred_literal_patterns: Vec<LiteralPatternSite>,
     /// Un-annotated value bindings / discarded expression statements whose
     /// inferred type must be fully decidable. Each entry carries the binding's
     /// value `Ty` (with inference vars intact), an optional binding name (for the
@@ -460,6 +461,13 @@ pub(crate) struct FloatOverflowSite {
     /// Float32 context lives on the binding and must be pinned here (the same
     /// reason `IntOverflowSite` carries it).
     pub context_ty: Option<Ty>,
+    pub span: Option<crate::ast::Span>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct LiteralPatternSite {
+    pub literal: crate::ast::Expr,
+    pub matched: Ty,
     pub span: Option<crate::ast::Span>,
 }
 
@@ -651,6 +659,7 @@ impl Checker {
             deferred_empty_collection_checks: Vec::new(),
             deferred_int_overflow_checks: Vec::new(),
             deferred_float_overflow_checks: Vec::new(),
+            deferred_literal_patterns: Vec::new(),
             deferred_numeric_narrowing_checks: Vec::new(),
             deferred_unresolved_binding_checks: Vec::new(),
             errored_slots: Vec::new(),

@@ -68,6 +68,11 @@ breaks = [
   "a local fn whose name collides with a selectively-imported fn is E050 — rename one, or drop the selective import",
   "two cases with the same name in one module are E019 at registration — previously the later registration silently won",
 ]
+# Late enforcement of an existing break, not a new epoch. The ledger is
+# append-only; this note adds to epoch 3 without changing what it means.
+notes = [
+  "2026-12-13, after 0.71.2 (#5341): a literal in a pattern is held to the type of the value it is matched against, like a literal anywhere else. `match x { 1 => … }` on a `Float` passed `check`, took the wrong arm on native and did not lower on wasm; it is E001, and the fix is to write `1.0`. The same holds for every other pairing of Int, Float, String, Bool and their sized forms, at any depth of a pattern, and a literal outside the value's width (`300` on an `Int8`) is E024 as it is in a `let`. Measured impact: 0 of the 6,176 tracked .almd files.",
+]
 
 [[epoch]]
 n = 4

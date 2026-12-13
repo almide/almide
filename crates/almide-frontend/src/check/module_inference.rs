@@ -13,6 +13,7 @@ impl Checker {
         self.validate_operands();
         self.validate_unknown_named_types();
         self.validate_empty_collection_elements();
+        self.validate_literal_patterns();
         self.validate_int_overflow_literals();
         self.validate_float_overflow_literals();
         self.validate_numeric_narrowing();
@@ -117,6 +118,7 @@ impl Checker {
         let saved_uf = std::mem::replace(&mut self.uf, UnionFind::new());
         let saved_type_map = std::mem::take(&mut self.type_map);
         let saved_diag_len = self.diagnostics.len();
+        let saved_literal_patterns = self.deferred_literal_patterns.len();
         let saved_deferred_lens = (
             self.deferred_tuple_indices.len(),
             self.deferred_field_accesses.len(),
@@ -174,6 +176,7 @@ impl Checker {
         self.env.import_table = saved_import_table;
         self.env.restore_keys(snapshot);
         self.diagnostics.truncate(saved_diag_len);
+        self.deferred_literal_patterns.truncate(saved_literal_patterns);
         self.deferred_tuple_indices.truncate(saved_deferred_lens.0);
         self.deferred_field_accesses.truncate(saved_deferred_lens.1);
         self.deferred_map_key_checks.truncate(saved_deferred_lens.2);
