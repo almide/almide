@@ -417,7 +417,9 @@ impl LowerCtx {
         // call `f(args)` to this `var` is DEFUNCTIONALIZED (the body inlined with the
         // params bound to the args, captures resolved through `value_of`). Recorded
         // for BOTH the liftable and the capturing case — the call site prefers inline.
-        self.lambda_bindings.insert(var, (params.clone(), (**body).clone()));
+        if !self.reassigned_vars.contains(&var) {
+            self.lambda_bindings.insert(var, (params.clone(), (**body).clone()));
+        }
         if let Some(dst) = self.lift_lambda(params, body, ty) {
             self.value_of.insert(var, dst);
             return Ok(());
