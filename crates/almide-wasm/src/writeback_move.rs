@@ -411,11 +411,8 @@ impl Emitter<'_> {
         if !listed || self.other_arg_holds(args, k, root) {
             return Ok(None);
         }
-        // A C-319 cell (#3343) is shared with every closure that captured
-        // it, so a closure the callee runs could read it while it is empty —
-        // admitted only when no argument has room for one and the callee can
-        // reach no module-level `var` that keeps one (#5309).
-        if self.cells.contains(&root) && self.call_runs_closures(i) {
+        let frame_tail = self.moves.move_in.as_ref().is_some_and(|m| m.is_frame_tail(args, place));
+        if self.cells.contains(&root) && (frame_tail || self.call_runs_closures(i)) {
             return Ok(None);
         }
         let Some(emptied) = self.emptied_place(place, idx, root_ty, want)? else { return Ok(None) };
