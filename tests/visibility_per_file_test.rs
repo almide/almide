@@ -1,21 +1,3 @@
-//! `local fn` is same-FILE, `mod fn` is same-PROJECT (#870).
-//!
-//! Every source file loads as its own namespace module, so file identity IS
-//! module identity. `check_fn_visibility` previously (a) allowed the ENTRY
-//! program to reach any module's `local fn` (the `self_module_name` bypass),
-//! and (b) rejected a same-project cross-file `mod fn` call (module equality
-//! stood in for project identity). The caller is now the module being
-//! inferred (`current_module_prefix`), and project identity derives from the
-//! module NAME shape: dotted → the first segment's package, bare → a dep
-//! package iff it is a known dep import root, else the self package.
-//!
-//! The locks, over one package with `src/mod.almd` + two siblings:
-//!   1. sibling → other sibling's `local fn`  — E420.
-//!   2. entry (mod.almd) → sibling's `local fn` — E420 (was silently allowed).
-//!   3. sibling → other sibling's `mod fn` — ALLOWED (was wrongly E420).
-//!   4. entry → sibling's `mod fn` — ALLOWED.
-//!   5. `pub fn` everywhere — ALLOWED (control).
-
 use std::path::Path;
 use std::process::Command;
 
@@ -34,7 +16,6 @@ fn tools_available() -> bool {
     Command::new(almide_bin()).arg("--version").output().is_ok()
 }
 
-/// (combined output, exit code) of `almide check src/mod.almd` inside `dir`.
 fn check_in(dir: &Path) -> (String, i32) {
     let output = Command::new(almide_bin())
         .args(["check", "src/mod.almd"])
@@ -46,8 +27,6 @@ fn check_in(dir: &Path) -> (String, i32) {
     (combined, output.status.code().unwrap_or(-1))
 }
 
-/// One package: helper.almd declares the three visibility tiers; `other_body`
-/// and `mod_body` are the sibling caller and the entry program.
 fn scratch(name: &str, other_body: &str, mod_body: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("almide-issue870-{}", name));
     let _ = std::fs::remove_dir_all(&dir);

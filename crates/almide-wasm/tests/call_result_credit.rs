@@ -1,10 +1,3 @@
-//! #1986 — a user fn's droppable result arrives with exactly ONE owned
-//! credit (the callee's ret-inc, or its certainly-fresh alloc), and the
-//! caller's bind / assign / return routes must not add another. Before
-//! the fix every returned List/Str/Bytes ended at rc 1 forever: 64 B per
-//! call, invisible to stdout and pinned silently by the alloc ledger as a
-//! higher watermark. Pinned here as a FLAT high-water mark across N.
-
 mod harness;
 use harness::run_wasm;
 
@@ -70,9 +63,6 @@ fn flat_in(program: fn(u32, &str) -> String, name: &str, body: &str, expect_1000
     assert_eq!(h1, h8, "{name}: the high-water mark must not grow with N (N=1000 {h1} B, N=8000 {h8} B — {} B per call leaked)", (h8 - h1) / 7000);
 }
 
-/// #2010 stage 2b: a List of heap handles releases its ELEMENTS with the
-/// spine (the typed drop glue) — a list of two fresh strings per call
-/// stays flat (was 2 × 32 B per call at stage 2a, spine-only).
 #[test]
 fn a_list_of_strings_releases_its_elements() {
     flat(
@@ -83,10 +73,6 @@ fn a_list_of_strings_releases_its_elements() {
     );
 }
 
-/// #2010 stage 2b: a spine COPIED from another spine (slice / take /
-/// filter / concat / reverse …) holds its own element credits — the copy
-/// and the source each release exactly what they hold, flat and without
-/// a double free (the double-free trap is in every wasm build since #4023).
 #[test]
 fn a_copied_spine_holds_its_own_element_credits() {
     flat(
@@ -97,9 +83,6 @@ fn a_copied_spine_holds_its_own_element_credits() {
     );
 }
 
-/// #2010 stage 2c: an Option / Result / tuple block whose payload is a
-/// heap handle releases the payload with the block (the typed shape
-/// drop) — `some(str)`, `ok(list)` and `(str, list)` per call stay flat.
 #[test]
 fn a_shape_block_releases_its_handle_payload() {
     flat(
@@ -110,10 +93,6 @@ fn a_shape_block_releases_its_handle_payload() {
     );
 }
 
-/// #2010 Map stage b: a Map releases its ENTRIES with its entries array —
-/// handle keys and values through the typed entry walk; the functional
-/// set / remove copies and a bind of a shared map take their own entry
-/// credits; the in-place overwrite releases the value it replaced.
 #[test]
 fn a_map_releases_its_entries() {
     flat(
@@ -124,8 +103,6 @@ fn a_map_releases_its_entries() {
     );
 }
 
-/// #2010 Map stage b, the Set half: a Set releases its MEMBERS; every
-/// algebra result and `to_list` copy hold their own member credits.
 #[test]
 fn a_set_releases_its_members() {
     flat(
@@ -136,7 +113,6 @@ fn a_set_releases_its_members() {
     );
 }
 
-/// #2010 stage 2c: a list of options of strings releases every level.
 #[test]
 fn a_list_of_options_of_strings_releases_every_level() {
     flat(
@@ -180,16 +156,9 @@ fn a_fresh_string_result_is_released() {
 
 #[test]
 fn a_return_call_releases_the_owned_locals_before_the_jump() {
-    // The tail call replaces the frame, so the epilogue never runs — the
-    // bound local must be released before the jump (a sibling of #1986,
-    // found by the phase-B1 witness: the local's stream ended `iam`).
     flat("let x = mk(i); take(x)", "    total = total + bind_then_tail(i)", "3000", "24000");
 }
 
-/// #2004 — a call result used directly as an ARGUMENT moves its one
-/// credit into the callee: no share-guard +1 (that is for borrowed
-/// args). Before, `take(mk(i))` and `string.len(int.to_string(i))` left
-/// the temporary at rc 1 forever (32 B and 16 B per call).
 #[test]
 fn a_call_result_argument_moves_into_the_callee() {
     flat("take(mk(i))", "    total = total + take(mk(i))", "3000", "24000");
@@ -201,10 +170,6 @@ fn a_call_result_argument_moves_into_the_callee() {
     );
 }
 
-/// #2004 — the other READERS of a droppable value born in the expression
-/// (arg_temps.rs binds them so the frame owns them): a loop over a call
-/// result, a match on one, an index into one, an interpolation of one,
-/// nested concatenation over born-here operands.
 #[test]
 fn a_born_here_value_read_by_a_consumer_is_released() {
     flat("for x in list.range(0, 3)", "    for x in list.range(0, 3) { total = total + x }", "3000", "24000");
@@ -222,9 +187,6 @@ fn a_born_here_value_read_by_a_consumer_is_released() {
         "46890",
     );
     flat("mk(i) + [4] + [5, 6]", "    let t = mk(i) + [4] + [5, 6]\n    total = total + list.len(t)", "6000", "48000");
-    // `i % 10`: a constant-length digit, so the block class of the held
-    // string does not shift with N (a 4-digit tail moved the mark by one
-    // block, not per call).
     flat(
         "\"a\" + int.to_string(i % 10) + \"b\"",
         "    let t = \"a\" + int.to_string(i % 10) + \"b\"\n    total = total + string.len(t)",
@@ -233,16 +195,8 @@ fn a_born_here_value_read_by_a_consumer_is_released() {
     );
 }
 
-/// The ERROR exits — `f()!` propagating an err, and a raised `err(..)` —
-/// are function exits like any other: the frame's owned locals and its
-/// droppable params must be released before the `return`. Measured as a
-/// per-call growth that must not exceed the ok path's (both paths leak
-/// the same Result carrier today; the err path leaked the param and the
-/// local on top).
 fn err_exit_heap(n: u32, fail: bool) -> (u64, String) {
     let cmp = if fail { ">=" } else { "<" };
-    // `guard` PASSES when its condition holds — the failing probe wants
-    // the negation.
     let ncmp = if fail { "<" } else { ">=" };
     let src = format!(
         r#"effect fn boom(n: Int) -> Int = if n {cmp} 0 then err("no") else ok(1)
@@ -298,16 +252,6 @@ fn an_error_exit_releases_the_frame_like_the_ok_exit() {
     );
 }
 
-/// #2509 — the OK path of `f(x)!` releases the carrier the effect ABI built
-/// for the call. The usual shape never showed the gap: arg_temps parks a
-/// Result-TYPED operand in a local, whose dec releases the carrier AND the
-/// credit it holds on the payload. A MOVE-MODE effect call (the C-132 `mut`
-/// parameter rewrite) is typed with the RAW payload, so the park never fired
-/// and the carrier had no owner at all — the argument's count grew by one per
-/// call and the buffer was never freed. Latent while nothing read the count;
-/// #2503's rc-gated copy read it and a 64 KiB buffer through a 20,000-call
-/// effect loop went out of memory. Pinned flat across N, with the buffer FRESH
-/// per call so the leak is a watermark and not only a count.
 #[test]
 fn an_effect_call_releases_its_heap_argument_credit() {
     fn mut_param(n: u32, body: &str) -> String {
@@ -329,7 +273,6 @@ effect fn main() -> Unit = {{
 "#
         )
     }
-    // A fresh buffer per call: a leaked argument credit keeps every one alive.
     flat_in(
         mut_param,
         "poke(fresh buffer)!",
@@ -337,7 +280,6 @@ effect fn main() -> Unit = {{
         "7000",
         "56000",
     );
-    // One long-lived buffer: the carrier block itself, 32 B per call.
     flat_in(
         mut_param,
         "poke(held buffer)!",
@@ -345,8 +287,6 @@ effect fn main() -> Unit = {{
         "7000",
         "56000",
     );
-    // The plain (non-mut) heap argument through the same `!`: the carrier is
-    // typed Result and parked in a temporary — the shape that always balanced.
     flat_in(
         mut_param,
         "width(fresh buffer)!",
@@ -356,10 +296,6 @@ effect fn main() -> Unit = {{
     );
 }
 
-/// The registry-table tail call (`lower_linked_call`'s `return_call`) is
-/// the third tail site — found by scripts/check-exit-sites.sh the day it
-/// went in (#1995): a user fn whose tail is `string.to_upper(s)` replaced its
-/// frame with no release, so the owned `s` stayed at rc 1 on every call.
 #[test]
 fn a_linked_tail_call_releases_the_frame() {
     fn heap(n: u32) -> (u64, String) {
@@ -394,12 +330,6 @@ effect fn main() -> Unit = {{
     assert_eq!(h1, h8, "linked tail call: the high-water mark must not grow with N (N=1000 {h1} B, N=8000 {h8} B — {} B per call leaked)", (h8 - h1) / 7000);
 }
 
-/// #1990 — a `bytes.append_*` loop must grow LINEARLY: the linked impl
-/// returns a fresh buffer on every call and the old one has to go.
-/// Before the fix the old buffer stayed at rc 1 on every append (the
-/// module-space wrapper never released its param at the tail site and a
-/// `prim.alloc_*` result carried an extra credit), so N=2000 peaked at
-/// 3.84× N=1000 — quadratic.
 fn append_heap(n: u32) -> (u64, String) {
     let src = format!(
         r#"effect fn main() -> Unit = {{
@@ -424,18 +354,12 @@ fn a_registry_tail_call_releases_its_owned_param() {
     let (h2, o2) = append_heap(2000);
     assert_eq!(o1, "2000");
     assert_eq!(o2, "4000");
-    // Linear: doubling N at most doubles the live buffer (plus the fixed
-    // floor). The quadratic leak measured 3.84×.
     assert!(
         (h2 as f64) < 2.5 * (h1 as f64),
         "bytes.append_* loop is not linear: N=1000 {h1} B, N=2000 {h2} B"
     );
 }
 
-/// #2004, the builtin half: `println` / `eprintln` are Named builtins with
-/// no module-call wrapper around them, so `lower_print` is its own
-/// wrapper — the fresh string it printed is released right after the
-/// write (was 16 B per call).
 #[test]
 fn a_printed_call_result_is_released() {
     flat(
@@ -446,13 +370,6 @@ fn a_printed_call_result_is_released() {
     );
 }
 
-/// #2005: a prim-tier body (raw-address rule: releases stay on the
-/// epilogue) that ENDS in a tail call handed its owned scratch block to
-/// the dead epilogue — `float.to_string` leaked its 4 KB scratch list on
-/// every call. Such a frame keeps the call in non-tail form so the
-/// epilogue runs (`tail_transfer_ok`). Pinned through `float.to_string`
-/// itself: `prim` is not user surface (#3025), so the probe cannot build
-/// its own prim-tier body.
 #[test]
 fn a_prim_body_with_owned_locals_releases_them_after_its_tail_call() {
     flat(
@@ -463,10 +380,6 @@ fn a_prim_body_with_owned_locals_releases_them_after_its_tail_call() {
     );
 }
 
-/// #2010 stage 1: a flat-payload block — a tuple or an Option of scalars —
-/// is droppable like a Str: the bind owns the call's one credit and the
-/// exit plan releases it (before: every `(Int, Int)` return and every
-/// `some(n)` stayed on the bump graveyard forever).
 #[test]
 fn a_flat_tuple_result_is_released() {
     flat(
@@ -487,9 +400,6 @@ fn a_flat_option_result_is_released() {
     );
 }
 
-/// #2010 stage 2a: a List of ANY element type releases its SPINE like a
-/// List of scalars (the elements keep their own credits until stage 2b's
-/// glue) — every `List[String]` return stayed on the graveyard before.
 #[test]
 fn a_list_of_strings_spine_is_released() {
     flat(
@@ -500,10 +410,6 @@ fn a_list_of_strings_spine_is_released() {
     );
 }
 
-/// #2317: a user fn's VARIANT result hands back one credit too. A
-/// constructor call was classed borrowed, so every route took a second
-/// credit: `make`'s `if d == 0 then Leaf else Node(…)` returned each node
-/// at rc 2 and no tree was ever freed (2.1 MB per `make(16)` round).
 const TREES: &str = r#"type Tree = Leaf | Node(Tree, Tree)
 
 type Slot[T] = Empty | Full(T)
@@ -552,9 +458,6 @@ fn a_match_over_constructors_hands_back_one_credit() {
     flat_in(tree_program, "spine(4)", "    let t = spine(4)\n    total = total + size(t)", "9000", "72000");
 }
 
-/// `graft`'s `then` arm returns its borrowed param, its `else` arm a fresh
-/// node: each arm hands the join one credit (the borrowed one takes its +1
-/// inside), so neither path is returned with two.
 #[test]
 fn an_if_mixing_a_borrowed_param_and_a_fresh_arm_hands_back_one_credit() {
     flat_in(
@@ -566,8 +469,6 @@ fn an_if_mixing_a_borrowed_param_and_a_fresh_arm_hands_back_one_credit() {
     );
 }
 
-/// A constructor nested in a constructor moves into its slot, and one
-/// passed straight to a borrowed param is released after the call.
 #[test]
 fn a_nested_build_hands_back_one_credit() {
     flat_in(
@@ -579,8 +480,6 @@ fn a_nested_build_hands_back_one_credit() {
     );
 }
 
-/// A generic case (`Full(T)` of `Slot[T]`) resolves through the call's own
-/// type, exactly as its lowering does.
 #[test]
 fn a_generic_constructor_hands_back_one_credit() {
     flat_in(
@@ -592,15 +491,6 @@ fn a_generic_constructor_hands_back_one_credit() {
     );
 }
 
-/// The key list of `value.as_object(v)` copies the object's key HANDLES into a fresh list, and
-/// the list's typed drop releases every element — so the list has to take
-/// its own credit per key, as `map.keys` does (#2010 stage 2b). Without the
-/// inc, each dropped key list spent one of the Value's credits: two calls
-/// freed the keys under the object, and the next allocations overwrote them
-/// (`{"beta":20,…}` stringified as `{"�":20,"zzz…3":10,…}`). Found while
-/// closing #2515: the leaked destructure tuple of `json.parse`'s key loop
-/// had been holding one spare credit per key, which is what one extra
-/// release used to spend.
 #[test]
 fn a_value_keys_list_holds_its_own_key_credits() {
     let src = r#"import json
@@ -625,8 +515,6 @@ fn main() -> Unit = {
     );
 }
 
-/// Per-call high-water growth of `body` in `program`, after checking both
-/// outputs — the measurement the two #2515/#2516 cell pairs share.
 fn growth_in(program: fn(u32, &str) -> String, name: &str, body: &str, expect_1000: &str, expect_8000: &str) -> u64 {
     let (h1, o1) = heap_of(&program(1000, body));
     let (h8, o8) = heap_of(&program(8000, body));
@@ -635,5 +523,4 @@ fn growth_in(program: fn(u32, &str) -> String, name: &str, body: &str, expect_10
     (h8 - h1) / 7000
 }
 
-// Part 2: the tuple-destructure, carrier-to-Option and later-operand rows.
 include!("call_result_credit_parts/tuples_and_carriers.rs");

@@ -1,13 +1,3 @@
-//! Two modules may each declare a top-level `let` of the same name, with
-//! different types. A use of one must get its own module's type.
-//!
-//! #3688 (nightly fuzz, NativeBuildFailure): `m0.cell` is a function value and
-//! `m1.cell` a Matrix. The call `m0.cell(…)` is lowered with an Unknown
-//! callee type, and ConcretizeTypes filled Unknown use-site types from a
-//! table of every module's top-let types keyed by the bare name. `m0.cell`
-//! got `m1.cell`'s Matrix type, the native leg wrapped the closure in
-//! `AlmideRcCow::<AlmideMatrix>::from(…)`, and rustc refused it (E0277,
-//! E0618). The wasm leg printed the right answer.
 use std::process::Command;
 
 fn project() -> tempfile::TempDir {

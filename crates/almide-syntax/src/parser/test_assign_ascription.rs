@@ -1,16 +1,9 @@
-//! #3051: the value of an assignment takes a trailing `: Type` ascription,
-//! the inline form the E018 hint names. `s.xs = []` needs none (the field's
-//! type is the expected type), but the ascribed spelling is accepted in every
-//! assignment form — field, index and plain var — rather than failing to
-//! parse at the `:`.
-
 #[cfg(test)]
 mod tests {
     use crate::ast::{Decl, ExprKind, Stmt};
     use crate::lexer::Lexer;
     use super::super::Parser;
 
-    /// Parse `fn main` with `body` and return the statements of its block.
     fn stmts(body: &str) -> Vec<Stmt> {
         let src = format!("fn main() -> Unit = {{\n{body}\n  ()\n}}\n");
         let mut parser = Parser::new(Lexer::tokenize(&src));

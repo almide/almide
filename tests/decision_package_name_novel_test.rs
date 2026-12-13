@@ -1,10 +1,3 @@
-//! manifest.package-name: `[package].name` is held to one grammar — ASCII
-//! letters, digits and `_`, not starting with a digit — by the manifest
-//! reader itself (`parse_toml`), so every route that reads the manifest
-//! refuses a name the file-name routes (build, compile, install) would
-//! refuse. Each name here is a fresh identifier with one non-plain spelling
-//! put into it, so no list of bad names can have held it. The control is the
-//! fresh identifier itself, which every route accepts.
 use std::path::Path;
 use std::process::{Command, Output};
 
@@ -17,7 +10,6 @@ fn project(dir: &Path, name: &str) {
     std::fs::write(dir.join("src/main.almd"), "effect fn main() -> Unit = println(\"hi\")\n\ntest \"t\" { assert(true) }\n").expect("main");
 }
 
-/// Every route, as the argument list after the subcommand.
 const ROUTES: &[&[&str]] = &[
     &["check", "src/main.almd"],
     &["run", "src/main.almd"],

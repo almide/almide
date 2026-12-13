@@ -1,18 +1,3 @@
-// ── tail of desugar_b.rs, include!-spliced back at module level ──
-//
-// A pure code move: this file continues its parent verbatim. The split exists
-// only so the parent stays under the 800-line ceiling the codopsy gate holds
-// this crate to; there is no boundary of meaning here, and `include!` at module
-// level is the one splice Rust allows (an impl-item position rejects it).
-
-/// `option.unwrap_or(option.map(list.find(xs, λ1), λ2), 32)` — the C-127 PIPED
-/// generic chain. The lambda lift is statement-position-sensitive: the SAME chain
-/// written as source `let`s lowers, while the nested-call form walls its HOF
-/// links. ANF the nested heap-result HOF links into `let` bindings at the
-/// fn/Block TAIL, so the lowering sees the proven decomposed form. Trigger: a
-/// tail Module call carrying a heap-result Module-call argument that
-/// (transitively) takes a Lambda. Call COUNT is preserved (desugar-before-both:
-/// the counting gate sees the same calls, merely let-bound).
 pub(crate) fn desugar_hof_chain_anf(body: &IrExpr) -> Option<IrExpr> {
     use almide_ir::{IrStmt, IrStmtKind, Mutability, VarId};
     fn call_carries_lambda(e: &IrExpr) -> bool {
@@ -111,15 +96,6 @@ pub(crate) fn desugar_hof_chain_anf(body: &IrExpr) -> Option<IrExpr> {
             _ => e.clone(),
         }
     }
-    // C-127 TYPE AUTHORITY: `unwrap_or(o: Option[T], d: T)` type-checks with ONE
-    // T, so the chain payload and the default are the SAME type — but an
-    // under-constrained generic chain leaves the payload UNRESOLVED (`Option[B]`),
-    // which is judged heap and routes the whole chain (and its lambda) down the
-    // heap leg — invalid for the scalar values that actually flow. The default's
-    // type is authoritative (the C-127 contract): DEEP-substitute the unresolved
-    // payload spelling with the default's concrete type across the rewritten
-    // tail. A resolved chain has payload == default, so the substitution is the
-    // identity there.
     fn subst_ty(t: &Ty, from: &Ty, to: &Ty) -> Ty {
         use almide_lang::types::constructor::TypeConstructorId as TCI;
         if t == from {
@@ -166,13 +142,9 @@ pub(crate) fn desugar_hof_chain_anf(body: &IrExpr) -> Option<IrExpr> {
         }
         S { from, to }.visit_expr_mut(e);
     }
-    // Pure guard, no recursion — named so the recursive `tail_unwrap_payload`
-    // match arm below reads as one condition instead of three inlined clauses.
     fn is_unwrap_or_call(module: almide_lang::intern::Sym, func: almide_lang::intern::Sym, arg_count: usize) -> bool {
         func.as_str() == "unwrap_or" && matches!(module.as_str(), "option" | "result") && arg_count == 2
     }
-    // Pure extraction, no recursion — the Option/Result payload ty an `unwrap_or`'s
-    // first arg carries, or None outside those two shapes.
     fn unwrap_or_payload_ty(arg_ty: &Ty) -> Option<Ty> {
         use almide_lang::types::constructor::TypeConstructorId as TCI;
         match arg_ty {
@@ -181,7 +153,6 @@ pub(crate) fn desugar_hof_chain_anf(body: &IrExpr) -> Option<IrExpr> {
             _ => None,
         }
     }
-    // Find the (unresolved payload, authoritative default) pair at the Block tail.
     fn tail_unwrap_payload(e: &IrExpr) -> Option<(Ty, Ty)> {
         match &e.kind {
             IrExprKind::Block { expr: Some(t), .. } => tail_unwrap_payload(t),
@@ -199,8 +170,6 @@ pub(crate) fn desugar_hof_chain_anf(body: &IrExpr) -> Option<IrExpr> {
     let mut next = crate::lower::desugar_var_seed();
     let mut out = rewrite_tail(body, &mut next, &mut changed);
     if changed {
-        // Substitute across the WHOLE rewritten body — the chain links now live in
-        // the hoisted binds, not inside the tail call's own subtree.
         if let Some((p, d_ty)) = tail_unwrap_payload(&out) {
             subst_expr(&mut out, &p, &d_ty);
         }

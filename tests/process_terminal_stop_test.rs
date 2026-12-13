@@ -1,13 +1,3 @@
-//! #2540: `process.output` runs the child in its own process
-//! group (so a timeout can kill the whole tree, #2065), which makes it a
-//! BACKGROUND job for the controlling terminal. A child that touches the
-//! terminal is stopped by SIGTTOU / SIGTTIN and used to sit stopped until
-//! the deadline, then come back as a plain `exec timed out` — nothing said
-//! why. The stop is now answered at once with an error naming the signal
-//! and `process.run`, the entry point that runs a child on the terminal.
-//!
-//! No pty is needed: `kill -TTOU $$` stops the shell exactly as the kernel
-//! does when a background job writes terminal settings.
 #![cfg(unix)]
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -68,11 +58,9 @@ fn run_shares_the_parents_stdio_and_errs_on_a_failed_command() {
     ok(_) => println("unexpected ok"),
     err(e) => println(e),
   }"#);
-    // Inherited, in order: the parent's buffered line is flushed before the child runs.
     let mut lines = stdout.lines();
     assert_eq!(lines.next(), Some("before"));
     assert_eq!(lines.next(), Some("child-out"));
-    // #4148: a non-zero exit is an err naming the call, not `ok(3)`.
     assert_eq!(lines.next(), Some("process.run(\"sh\"): exited with status 3"));
     assert_eq!(lines.next(), Some("zero"));
     assert_eq!(lines.next(), Some("after ok"));
@@ -104,9 +92,6 @@ fn run_runs_the_child_in_the_given_directory() {
     );
 }
 
-/// #4148: `process.run(c)!` stops the program on a failed command, the shape
-/// `process.run(test)!` then a deploy is written in. Before, the `!` passed
-/// `ok(1)` and the next line ran.
 #[test]
 fn a_failed_run_stops_the_program_at_its_bang() {
     let dir = tempfile::tempdir().unwrap();

@@ -1,8 +1,3 @@
-//! Module-surface call dispatch, split from `calls.rs` for the 800-line
-//! file discipline: the three-stage `lower_module_call` chain (special
-//! forms → qualified table → verified self-host whitelist). `calls.rs`
-//! keeps the user-call/ctor/print lowerings and the linked-call tail.
-
 use almide_ir::{CallTarget, IrExpr};
 use wasm_encoder::BlockType;
 
@@ -10,9 +5,6 @@ use crate::emitter::Emitter;
 use crate::*;
 
 impl Emitter<'_> {
-    /// Module-surface dispatch — special forms first, then the qualified
-    /// table and the verified self-host whitelist. Split from
-    /// `lower_call_at` for the complexity budget.
     pub(crate) fn lower_module_call(
         &mut self,
         target: &CallTarget,
@@ -20,32 +12,16 @@ impl Emitter<'_> {
         tail: bool,
         ret_hint: Option<SliceTy>,
     ) -> Result<Option<SliceTy>, EmitError> {
-        // The ONE reader of an arm's ownership declaration (arm.rs): the
-        // result the arm declared `Owned` — a fresh block, or the
-        // registry-table callee's handed-over credit — marks this call
-        // node so the bind / assign / return / argument routes take no
-        // borrow +1 (`rc_owned_result`). A `View` or a `Scalar` marks
-        // nothing. There is no list and no default: the arm said.
-        // The arguments' half of the declaration (arm.rs `ArgMode`): the
-        // scope releases every temporary an arm only BORROWED once the op
-        // is done and its result sits on the stack ($dec_flat is
-        // stack-neutral).
         let depth = self.borrowed_temps.len();
         let hooks_before = self.witness.as_ref().map(|w| w.arg_hooks());
-        // #4277: the arm's instruction window, for the RC byte check.
         let arm_from = self.f.byte_len();
         let window = crate::witness::rc::window_open();
         let lowered = self.arm_scope(|em| {
             let l = em.lower_module_call_dispatch(target, args, tail, ret_hint)?;
-            // The witness audit (#1696 step 4): the arm fired one argument
-            // hook per argument, and declared no droppable View — or the
-            // frame declines, before the promotion below adds a +1.
             if let (Some(before), CallTarget::Module { module, func, .. }) = (hooks_before, target)
             {
                 em.witness_module_result(&format!("{module}.{func}"), args, before);
             }
-            // A `View` into a temporary this scope releases next would
-            // dangle: it takes its share BEFORE the release (below).
             Ok(match l {
                 Some(l) if l.own == Own::View && em.borrowed_temps.len() > depth => {
                     Some(em.promote_escaping_view(l))
@@ -69,11 +45,6 @@ impl Emitter<'_> {
         }))
     }
 
-    /// Run a compound routine's route — the emitter's choice point between
-    /// an in-place or fused routine (append, string building, a map edit)
-    /// and the general lowering (#4277 / #4278). When the route is `taken`,
-    /// its instruction window is recorded: RC the routine does inside itself
-    /// is the routine's own, accounted by the witness at the operation.
     pub(crate) fn routine<T>(
         &mut self,
         taken: impl Fn(&T) -> bool,
@@ -109,11 +80,6 @@ impl Emitter<'_> {
             CallTarget::Module { module, func, .. }
                 if module.as_str() == "process" && func.as_str() == "exit" =>
             {
-                // The abort floor (C-153 family): surface the code to the
-                // host import, then trap. The host records the code BEFORE
-                // the unwind, so exit-code parity is exact; the trailing
-                // `unreachable` keeps the stack polymorphic (nothing after
-                // `process.exit` executes on any target).
                 match args.first() {
                     Some(a) => {
                         self.lower_arg(a, Some(INT), ArgMode::Borrow)?;
@@ -123,8 +89,6 @@ impl Emitter<'_> {
                         self.f.instructions().i32_const(1);
                     }
                 }
-                // #4203: mark the exit as the program's own, after the code is
-                // evaluated (an abort inside it stays an abort).
                 self.note_host_op(crate::fs_meta::OP_EXIT_MARK);
                 let mut i = self.f.instructions();
                 i.i32_const(crate::fs_meta::OP_EXIT_MARK)
@@ -134,9 +98,6 @@ impl Emitter<'_> {
                     .i32_const(0);
                 i.call(F_FS_CALL).drop();
                 let _ = i;
-                // Record the same process-ending continuation as a panic:
-                // no frame credit is released after the host exits, and
-                // unreachable value arms must not invent a returned credit.
                 let plan = self.exit_plan(crate::exit_plan::Continuation::Abort);
                 self.emit_exit(&plan);
                 self.f.instructions().call(F_EXIT_IMPORT).unreachable();
@@ -147,12 +108,8 @@ impl Emitter<'_> {
             {
                 self.lower_arg(&args[0], Some(INT), ArgMode::Borrow)?;
                 self.f.instructions().call(F_INT_TO_STRING);
-                // A fresh block at rc 1 — declared owned (#2004: the bind
-                // route's borrow +1 left every `int.to_string` temporary at
-                // rc 1 forever).
                 Ok(Some(Lowered::owned(STR)))
             }
-            // Two-value i64 min/max — one select each.
             CallTarget::Module { module, func, .. }
                 if module.as_str() == "int"
                     && matches!(func.as_str(), "max" | "min")
@@ -166,7 +123,6 @@ impl Emitter<'_> {
                 let hb = self.hold_i64()?;
                 let mut i = self.f.instructions();
                 i.local_set(hb);
-                // select(v1, v2, cond) = cond ? v1 : v2
                 i.local_get(ha).local_get(hb);
                 i.local_get(ha).local_get(hb);
                 if is_max {
@@ -180,8 +136,6 @@ impl Emitter<'_> {
                 self.release_i64();
                 Ok(Some(Lowered::scalar(INT)))
             }
-            // i64 → f64 is one wasm op; f64.convert_i64_s IS Rust's
-            // `as f64` (IEEE round-to-nearest-even), bit-exact.
             CallTarget::Module { module, func, .. }
                 if module.as_str() == "int"
                     && func.as_str() == "__raw_to_float"
@@ -220,8 +174,6 @@ impl Emitter<'_> {
         }
     }
 
-    /// Module dispatch, second third (mechanical split — first-match
-    /// order preserved).
     pub(crate) fn lower_module_call_b(
         &mut self,
         target: &CallTarget,
@@ -235,14 +187,6 @@ impl Emitter<'_> {
                     && func.as_str() == "unwrap_or"
                     && args.len() == 2 =>
             {
-                // `unwrap_or` is an ordinary STRICT call: the default is
-                // evaluated before the selection, as native does — a default
-                // that aborts (`int.clamp(3, 3, 1)`) aborts on an `ok`
-                // receiver too. The branch form that evaluated it only in
-                // the none/err arm was the lazy `??` (≡ unwrap_or_else)
-                // semantics under the eager name (#1906). The receiver
-                // still lowers first (its side effects come first in source
-                // order); the default lands in a held local of its type.
                 let got = self.lower_arg(&args[0], None, ArgMode::Borrow)?;
                 let (et, is_option) = match got {
                     SliceTy::Option(h) => (self.types.el(h), true),
@@ -284,12 +228,7 @@ impl Emitter<'_> {
                         almide_layout::SUM_FIELD
                     },
                 );
-                // The payload handed out is a SHARE of the receiver's (+1):
-                // with the retained default, both branches hand back an
-                // owned value (#2010 stage 2c).
                 self.arm_share_handle_top(et);
-                // #2969: the default was evaluated (strict) and retained, and
-                // this branch does not hand it back — its credit ends here.
                 self.arm_release_hold(hdef, et, &args[1]);
                 self.f.instructions().end();
                 match et.val_type() {
@@ -304,10 +243,6 @@ impl Emitter<'_> {
                 if let Some(out) = self.lower_matrix_call(func.as_str(), args)? {
                     return Ok(out);
                 }
-                // No arm: the prim-free compositions (stdlib/matrix_fused.almd,
-                // whitelist.rs MATRIX_COMPOSITIONS) link like any audited
-                // self-host body — their leaves are the arms above. Anything
-                // else stays the honest `call:matrix.<fn>` wall.
                 self.lower_linked_call("matrix", func.as_str(), args, tail)
             }
             CallTarget::Module { module, func, .. } if module.as_str() == "fan" => {
@@ -320,9 +255,6 @@ impl Emitter<'_> {
                 if let Some(out) = self.lower_fs_call(func.as_str(), args)? {
                     return Ok(out);
                 }
-                // An fs fn written in Almide over the host ops (the rooted
-                // family, #4022) takes the linked route; one with neither
-                // walls as `call:fs.<func>` there, as before.
                 self.lower_linked_call("fs", func.as_str(), args, tail)
             }
             CallTarget::Module { module, func, .. }
@@ -331,25 +263,14 @@ impl Emitter<'_> {
                 if let Some(out) = self.lower_host_call(module.as_str(), func.as_str(), args)? {
                     return Ok(out);
                 }
-                // The subprocess family (#2589) is self-hosted over the
-                // `__proc_*` leaves (stdlib/process_wasm.almd): the registry
-                // route, as http's non-host fns take it.
-                // io's handle layer (R-L0-44: `io.read` / `io.write` over a
-                // handle, the streams' `__stdin_read` / `__stdout_write`) is
-                // Almide over the leaves above, and takes the same route.
                 if matches!(module.as_str(), "process" | "io") {
                     return self.lower_module_call_c(target, args, tail, ret_hint);
                 }
-                // `env.set` is written in Almide over its `__set` op (#4200):
-                // the linked route, as fs's rooted family takes it.
                 if module.as_str() == "env" {
                     return self.lower_linked_call("env", func.as_str(), args, tail);
                 }
                 unsup(&format!("call:{module}.{func}"))
             }
-            // datetime.now (#2703) and datetime.monotonic_ns are the two host
-            // reads in the module; the rest of it is self-host and keeps the
-            // generic route.
             CallTarget::Module { module, func, .. }
                 if module.as_str() == "datetime"
                     && matches!(func.as_str(), "now" | "monotonic_ns") =>
@@ -359,7 +280,6 @@ impl Emitter<'_> {
                 }
                 unsup(&format!("call:{module}.{func}"))
             }
-            // datetime.now_ms (R-datetime-01): the third clock read.
             CallTarget::Module { module, func, .. }
                 if module.as_str() == "datetime" && func.as_str() == "now_ms" =>
             {
@@ -368,26 +288,16 @@ impl Emitter<'_> {
                 }
                 unsup(&format!("call:{module}.{func}"))
             }
-            // http (#1710): the ported client fns take the host route; the
-            // REST of the family keeps its pre-port path (self-host /
-            // honest wall) — walling here regressed the pure constructors
-            // (http.response measured lower before the port).
             CallTarget::Module { module, func, .. } if module.as_str() == "http" => {
                 if let Some(out) = self.lower_host_call("http", func.as_str(), args)? {
                     return Ok(out);
                 }
-                // The family's pre-port route verbatim (`_ =>` below): the
-                // self-host registry serves the pure fns (url_decode, the
-                // response constructors) exactly as before the port.
                 self.lower_module_call_c(target, args, tail, ret_hint)
             }
             CallTarget::Module { module, func, .. } if module.as_str() == "value" => {
                 if let Some(out) = self.lower_value_call(func.as_str(), args)? {
                     return Ok(out);
                 }
-                // A value fn written in Almide (the Option readers and the Path
-                // family, #4220) takes the linked route, as fs's rooted family
-                // does; one with neither walls as `call:value.<func>` there.
                 self.lower_linked_call("value", func.as_str(), args, tail)
             }
             CallTarget::Module { module, func, .. } if module.as_str() == "bytes" => {
@@ -402,7 +312,6 @@ impl Emitter<'_> {
         }
     }
 
-    /// Module dispatch, final third + the qualified fallback.
     pub(crate) fn lower_module_call_c(
         &mut self,
         target: &CallTarget,
@@ -421,7 +330,6 @@ impl Emitter<'_> {
                 if let Some(e) = args.get(2) {
                     self.lower_arg(e, Some(INT), ArgMode::Borrow)?;
                 } else {
-                    // the surface's `end` default: i64::MAX ("to the end")
                     self.f.instructions().i64_const(i64::MAX);
                 }
                 self.f.instructions().call(F_STR_SLICE);
@@ -448,9 +356,6 @@ impl Emitter<'_> {
                 self.lower_prim_call(func.as_str(), args)
             }
             CallTarget::Module { module, func, .. } => {
-                // The option/result intrinsic combinator matrix first —
-                // its source-level siblings (flatten, to_list, zip on the
-                // result side, …) fall through to the linked path below.
                 if matches!(module.as_str(), "option" | "result")
                     && let Some(out) =
                         self.lower_sum_combinator(module.as_str(), func.as_str(), args)?
@@ -475,21 +380,11 @@ impl Emitter<'_> {
 }
 
 impl Emitter<'_> {
-    /// Mark this call node's result as OWNED by the caller (#1990 /
-    /// #2004): read by `rc_owned_result` through the node's identity.
     pub(crate) fn mark_owned_call(&mut self, target: &CallTarget) {
         self.owned_call_marks.mark_target(target);
     }
 }
 
-/// The test-only NOVEL ARM (decision row witness.subset-gate): when a test
-/// names a `(module, func)`, its calls are lowered by an arm the witness gate
-/// has never seen — one that takes a literal callback with neither a loop
-/// activation nor a closure value (the callback is not lowered at all), every
-/// other argument an ordinary borrowed argument, and a scalar zero for its
-/// result. The module-call audit must refuse the frame
-/// (`module-arm:unaudited`), whatever the gate's arm table says. Process-wide;
-/// `tests/decision_novel_test.rs` is its one user.
 static NOVEL_CALLBACK_ARM: std::sync::Mutex<Option<(String, String)>> = std::sync::Mutex::new(None);
 
 /// Test hook: lower `module.func` by the novel arm above (`None`: off).
@@ -499,7 +394,6 @@ pub fn test_novel_callback_arm(arm: Option<(&str, &str)>) {
 }
 
 impl Emitter<'_> {
-    /// [`test_novel_callback_arm`]'s arm, for the call it names.
     fn lower_novel_callback_arm(&mut self, target: &CallTarget, args: &[IrExpr], ret_hint: Option<SliceTy>) -> Result<Option<Option<Lowered>>, EmitError> {
         let CallTarget::Module { module, func, .. } = target else { return Ok(None) };
         let armed = NOVEL_CALLBACK_ARM.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref()

@@ -1,19 +1,3 @@
-//! A native test run builds its test crates concurrently, each in a crate dir
-//! of its own. A test crate that needs a runtime crate (zlib, http, …) builds
-//! through `cargo test --no-run`, and an inherited `CARGO_TARGET_DIR` sent all
-//! of those builds to ONE target dir, where every one links the same
-//! `almide_out-<hash>` test binary. Each file then took whichever binary was
-//! there when its build ended: several files ran one sibling's tests — and a
-//! sibling's passing tests read as theirs. The build now pins the crate's own
-//! target dir, as the bin and cdylib builds already did.
-//!
-//! The fixture: twelve such files, built at once under a shared
-//! `CARGO_TARGET_DIR`, each holding one test named for the file. A file that
-//! ran another file's binary fails its run (the completion ledger does not
-//! hold the test it selected), so the run must pass whole. Negative control:
-//! `ALMIDE_BIN` at a build without the pin (44843fe3a) fails this on an
-//! n2-standard-32 in every run tried.
-
 use std::path::Path;
 use std::process::Command;
 

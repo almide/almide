@@ -1,7 +1,3 @@
-//! List combinator surfaces (last/contains/product/flatten/all/
-//! take_while/reduce/scan/zip/zip_with/unique/intersperse) — split for
-//! the file budget; semantics verbatim from runtime/rs.
-
 use almide_ir::IrExpr;
 use wasm_encoder::{BlockType, ValType};
 
@@ -13,7 +9,6 @@ use crate::*;
 mod list_zip;
 
 impl Emitter<'_> {
-    /// some(last) or none (native `xs.last().cloned()`).
     pub(crate) fn lower_list_last(&mut self, xs: &IrExpr) -> ArmResult {
         let h = match self.lower_arg(xs, None, ArgMode::Borrow)? {
             SliceTy::List(h) => h,
@@ -34,8 +29,6 @@ impl Emitter<'_> {
         i.local_get(hb).local_get(hb).i32_load(len_memarg()).i32_add().i32_const(stride).i32_sub();
         let _ = i;
         self.load_ty_slot(elem, 0);
-        // The element handle inside the Option block takes +1
-        // (leak-not-dangle until the Option's typed drop, stage 2c).
         self.arm_share_handle_top(elem);
         self.store_ty_slot(elem, almide_layout::OPTION_FIELD);
         self.f.instructions().local_get(hr).end();
@@ -44,8 +37,6 @@ impl Emitter<'_> {
         Ok(Some(Lowered::owned(SliceTy::Option(self.types.intern(elem)))))
     }
 
-    /// Sequential product (native: Int wrapping_mul fold from 1;
-    /// Float `iter().product()` — the same left fold from 1.0).
     pub(crate) fn lower_list_product(&mut self, xs: &IrExpr) -> ArmResult {
         let h = match self.lower_arg(xs, None, ArgMode::Borrow)? {
             SliceTy::List(h) => h,
@@ -94,7 +85,6 @@ impl Emitter<'_> {
         Ok(Some(Lowered::scalar(elem)))
     }
 
-    /// Concat of the inner lists, in order.
     pub(crate) fn lower_list_flatten(&mut self, xs: &IrExpr) -> ArmResult {
         let h = match self.lower_arg(xs, None, ArgMode::Borrow)? {
             SliceTy::List(h) => h,
@@ -108,10 +98,6 @@ impl Emitter<'_> {
         let hacc = self.hold_i32()?;
         let hdst = self.hold_i32()?;
         let payload = almide_layout::PAYLOAD as i32;
-        // Two passes (#3534): the byte total of the inner lists, then one
-        // allocation that every inner payload is copied into in order. A
-        // `$concat` per inner list re-copied the growing result each time —
-        // 800,000 one-element lists took 32.5 s.
         let mut i = self.f.instructions();
         i.local_set(hb);
         i.i32_const(0).local_set(hdst);
@@ -138,8 +124,6 @@ impl Emitter<'_> {
         i.local_get(hc).i32_const(4).i32_add().local_set(hc);
         i.br(0).end().end();
         let _ = i;
-        // The inner lists' handles were COPIED through the concats: the
-        // result takes one credit per element, once, on the final spine.
         self.emit_inc_elems(hacc, self.types.el(inner));
         self.f.instructions().local_get(hacc);
         for _ in 0..4 {
@@ -148,8 +132,6 @@ impl Emitter<'_> {
         Ok(Some(Lowered::owned(SliceTy::List(inner))))
     }
 
-    /// Sequential sum (native: Int wrapping fold from 0; Float
-    /// `iter().sum()` — the same left fold from 0.0).
     pub(crate) fn lower_list_sum(&mut self, xs: &IrExpr) -> ArmResult {
         if let Some(fused) = self.lower_list_sum_fused(xs)? {
             return Ok(fused);
@@ -201,8 +183,6 @@ impl Emitter<'_> {
         Ok(Some(Lowered::scalar(elem)))
     }
 
-    /// CONSECUTIVE dedup (native `r.last() != Some(x)` — unlike unique,
-    /// only adjacent equals fold).
     pub(crate) fn lower_list_dedup(&mut self, xs: &IrExpr) -> ArmResult {
         let h = match self.lower_arg(xs, None, ArgMode::Borrow)? {
             SliceTy::List(h) => h,
@@ -234,7 +214,6 @@ impl Emitter<'_> {
         {
             let mut i = self.f.instructions();
             i.local_set(hx);
-            // keep unless equal to the LAST kept element
             i.local_get(hacc).i32_load(len_memarg()).i32_eqz();
             i.if_(BlockType::Result(ValType::I32));
             i.i32_const(1);
@@ -281,7 +260,6 @@ impl Emitter<'_> {
             i.local_get(hc).i32_const(stride).i32_add().local_set(hc);
             i.br(0).end().end();
         }
-        // The kept elements are COPIES of the source's handles.
         self.emit_inc_elems(hacc, elem);
         self.f.instructions().local_get(hacc);
         self.release_val(elem);
@@ -291,8 +269,6 @@ impl Emitter<'_> {
         Ok(Some(Lowered::owned(SliceTy::List(h))))
     }
 
-    /// Suffix after the first false (native skip_while: the callback
-    /// runs through the first failing element).
     pub(crate) fn lower_list_drop_while(
         &mut self,
         xs: &IrExpr,
@@ -306,12 +282,9 @@ impl Emitter<'_> {
         self.f.instructions().i32_const(0).local_set(hd);
         self.f.instructions().block(BlockType::Empty).loop_(BlockType::Empty);
         self.hof_elem_into(elem, bh, ch, ih, params[0]);
-        // #2755: the callback runs on the dropping arm only; a kept element
-        // is shared into the suffix.
         self.witness_callback_open(cb, None);
         self.witness_branch_open();
         self.witness_branch_arm();
-        // still dropping? run the callback; a false flips to keeping
         self.f.instructions().local_get(hd).i32_eqz().if_(BlockType::Empty);
         let then_at = self.arm_anchor_here();
         self.witness_branch_anchor(then_at);
@@ -332,8 +305,6 @@ impl Emitter<'_> {
             8 => F_LIST_PUSH_8,
             _ => F_LIST_PUSH_4,
         };
-        // The pushed element is a COPY of the source's handle: the result
-        // takes its share (#2010).
         self.arm_share_handle_top(elem);
         self.f.instructions().call(push).local_set(hacc);
         self.f.instructions().end();
@@ -345,7 +316,6 @@ impl Emitter<'_> {
         Ok(Some(Lowered::owned(SliceTy::List(self.types.intern(elem)))))
     }
 
-    /// Exists (native `iter().any`): the first true wins, empty = false.
     pub(crate) fn lower_list_any(
         &mut self,
         xs: &IrExpr,
@@ -370,7 +340,6 @@ impl Emitter<'_> {
         Ok(Some(Lowered::scalar(BOOL)))
     }
 
-    /// Forall (native `iter().all`): the first false wins, empty = true.
     pub(crate) fn lower_list_all(
         &mut self,
         xs: &IrExpr,
@@ -395,8 +364,6 @@ impl Emitter<'_> {
         Ok(Some(Lowered::scalar(BOOL)))
     }
 
-    /// Matching-element count (native `filter().count()` — every element
-    /// runs through the callback, no early exit).
     pub(crate) fn lower_list_count(
         &mut self,
         xs: &IrExpr,
@@ -421,19 +388,11 @@ impl Emitter<'_> {
         Ok(Some(Lowered::scalar(INT)))
     }
 
-    /// Prefix while true (the callback runs through the FIRST false).
     pub(crate) fn lower_list_take_while(
         &mut self,
         xs: &IrExpr,
         cb: &IrExpr,
     ) -> ArmResult {
-        // Scan for the prefix length first, then copy the prefix in ONE
-        // `memory.copy` the way `list.take` does. Pushing element by element
-        // regrew the result by doubling: up to twice the prefix's bytes
-        // copied, and how much of that the allocator could extend in place
-        // depended on the heap, so the inspection's bytes-moved meter read a
-        // different constant per size (c4-standard-4, n=20000: one doubling
-        // step short of the copy the larger sizes paid).
         let (params, body) = self.hof_lambda(cb, 1)?;
         let (elem, bh, ch, ih) = self.hof_loop_open(xs)?;
         self.f.instructions().block(BlockType::Empty).loop_(BlockType::Empty);
@@ -441,7 +400,6 @@ impl Emitter<'_> {
         self.lower_inlined_predicate(cb, body)?;
         self.f.instructions().i32_eqz().br_if(1);
         self.hof_step(ih);
-        // ih = the prefix length; copy that many slots and share each one.
         let ho = self.hold_i32()?;
         let mut i = self.f.instructions();
         i.local_get(ih).i32_const(elem.slot_size() as i32).i32_mul().call(F_ALLOC).local_set(ho);
@@ -458,7 +416,6 @@ impl Emitter<'_> {
         Ok(Some(Lowered::owned(SliceTy::List(self.types.intern(elem)))))
     }
 
-    /// some(fold-from-first) or none (native `into_iter().reduce`).
     pub(crate) fn lower_list_reduce(
         &mut self,
         xs: &IrExpr,
@@ -471,21 +428,13 @@ impl Emitter<'_> {
         let none_at = self.arm_anchor_here();
         self.f.instructions().i32_const(0).else_();
         let some_at = self.arm_anchor_here();
-        // acc = xs[0] (into the ACC param), walk from 1
         self.f.instructions().local_get(bh);
-        // #2755: the empty list answers none; the other arm seeds the
-        // accumulator with a share of the head, moved into the walk, whose
-        // activations are list.fold's.
         self.witness_branch_open();
         self.witness_branch_arm();
         self.witness_branch_anchor(none_at);
         self.witness_branch_arm();
         self.witness_branch_anchor(some_at);
         self.load_ty_slot(elem, 0);
-        // The accumulator OWNS one credit on every step, as `list.fold`'s
-        // does (#2977): the first element takes its share, each step's
-        // borrowed result takes its share and the replaced accumulator is
-        // released, and the last one MOVES into the `some` cell.
         self.share_handle_top(elem);
         self.witness_payload_share(elem);
         self.f.instructions().local_set(params[0]);
@@ -502,7 +451,6 @@ impl Emitter<'_> {
         self.f.instructions().local_set(params[0]);
         self.witness_loop_close();
         self.hof_step(ih);
-        // some(acc)
         self.f
             .instructions()
             .i32_const(elem.slot_size() as i32)
@@ -518,7 +466,6 @@ impl Emitter<'_> {
         Ok(Some(Lowered::owned(SliceTy::Option(self.types.intern(elem)))))
     }
 
-    /// Running-accumulator list (native scan: push EVERY new acc).
     pub(crate) fn lower_list_scan(
         &mut self,
         xs: &IrExpr,
@@ -527,13 +474,6 @@ impl Emitter<'_> {
     ) -> ArmResult {
         let (params, body) = self.hof_lambda(cb, 2)?;
         let b_ty = self.infer(body)?;
-        // The seed is only READ (never pushed): a borrow, released by the
-        // scope after the loop. Every pushed accumulator is a value the
-        // result list holds — a borrowed body result (the seed, the
-        // previous accumulator) takes its share before the push (fuzz
-        // 20260910: `scan(xs, s, (a, x) => a)` pushed one block twice).
-        // The source before the seed, as native evaluates them (#2045); a
-        // seed that runs code keeps the source alive across it.
         let src = self.loop_src_open_block(xs, init)?;
         self.lower_arg(init, Some(b_ty), ArgMode::Borrow)?;
         self.f.instructions().local_set(params[0]);
@@ -547,8 +487,6 @@ impl Emitter<'_> {
         self.witness_callback_open(cb, None);
         self.lower(body, Some(b_ty))?;
         self.rc_share_guard(body, b_ty);
-        // #2755: the guarded value moves into the result list; the
-        // accumulator param is a view of it for the next element.
         self.witness_store(body, b_ty);
         self.witness_loop_close();
         self.f.instructions().local_set(params[0]);
@@ -568,7 +506,6 @@ impl Emitter<'_> {
         Ok(Some(Lowered::owned(SliceTy::List(self.types.intern(b_ty)))))
     }
 
-    /// First-seen order dedup (native nested contains walk).
     pub(crate) fn lower_list_unique(&mut self, xs: &IrExpr) -> ArmResult {
         let h = match self.lower_arg(xs, None, ArgMode::Borrow)? {
             SliceTy::List(h) => h,
@@ -601,7 +538,6 @@ impl Emitter<'_> {
         {
             let mut i = self.f.instructions();
             i.local_set(hx);
-            // seen? scan the OUT list
             i.i32_const(0).local_set(hf);
             i.i32_const(0).local_set(hj);
             i.block(BlockType::Empty).loop_(BlockType::Empty);
@@ -654,7 +590,6 @@ impl Emitter<'_> {
             i.local_get(hc).i32_const(stride).i32_add().local_set(hc);
             i.br(0).end().end();
         }
-        // The kept elements are COPIES of the source's handles.
         self.emit_inc_elems(hacc, elem);
         self.f.instructions().local_get(hacc);
         self.release_val(elem);
@@ -664,7 +599,6 @@ impl Emitter<'_> {
         Ok(Some(Lowered::owned(SliceTy::List(h))))
     }
 
-    /// sep between every pair (native intersperse).
     pub(crate) fn lower_list_intersperse(
         &mut self,
         xs: &IrExpr,
@@ -681,11 +615,6 @@ impl Emitter<'_> {
         self.lower_arg(sep, Some(elem), ArgMode::Borrow)?;
         let hx = self.hold_val(elem)?;
         self.f.instructions().local_set(hx);
-        // The result's length is known: 2·len − 1 slots (none for an empty
-        // list). Allocate it once and store each slot into place. Pushing slot
-        // by slot regrew by doubling — 11 allocations for 1000 Ints, and a
-        // bytes-moved count that depended on how much of the regrowth the
-        // allocator could extend in place.
         let hc = self.hold_i32()?;
         let hacc = self.hold_i32()?;
         let hn = self.hold_i32()?;
@@ -722,8 +651,6 @@ impl Emitter<'_> {
             i.local_get(hc).i32_const(stride).i32_add().local_set(hc);
             i.br(0).end().end();
         }
-        // Every slot — the copied elements and each occurrence of the
-        // separator — holds its own credit.
         self.emit_inc_elems(hacc, elem);
         self.f.instructions().local_get(hacc);
         self.release_i32();

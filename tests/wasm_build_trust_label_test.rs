@@ -1,10 +1,3 @@
-//! The one line `almide build --target wasm` prints names the leg that
-//! produced the bytes AND the trust that leg has actually earned (#2184).
-//!
-//! The structural leg — the only wasm leg since #2752 — is trusted end to end
-//! with its certificate pending (#1696, docs/contracts/proven-vs-trusted.md): saying `verified`
-//! there attached the word to output no certificate covered, and #2154's
-//! run-time trap shipped under it.
 use std::process::Command;
 
 const PROGRAM: &str = "effect fn main() -> Unit = println(\"hello\")\n";

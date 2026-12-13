@@ -1,15 +1,3 @@
-//! The init checker — the Rust mirror of `proofs/InitCert.v`'s
-//! `check_init_cert` (#4013).
-//!
-//! The witness is `;`-separated construction sites: a fixed site
-//! `h H w W n N r R` followed by `s I` stores, or a loop fill
-//! `h H w W v K r R f L t S` (the count in local K, the countdown loop on
-//! local L, the cursor step S). Whitespace between tokens is ignored, but a
-//! tag touches its digits. A string that does not parse is rejected; the
-//! empty string is vacuous. A fixed site is accepted iff H > 0, W > 0, every
-//! slot below N is stored and no store names a slot at or past N
-//! (`site_ok`); a loop fill iff H > 0, W > 0, K = L and S = W (`fill_ok`).
-
 use crate::nat::Nat;
 use std::collections::BTreeSet;
 
@@ -29,7 +17,6 @@ fn skip_blank(s: &[u8], mut i: usize) -> usize {
     i
 }
 
-/// `field tag`: after blanks, `tag` touching at least one digit.
 fn field(s: &[u8], i: usize, tag: u8) -> Option<(Nat, usize)> {
     let i = skip_blank(s, i);
     if s.get(i) != Some(&tag) || !s.get(i + 1).is_some_and(u8::is_ascii_digit) {
@@ -40,7 +27,6 @@ fn field(s: &[u8], i: usize, tag: u8) -> Option<(Nat, usize)> {
     Some((Nat::from_digits(&s[start..end]), end))
 }
 
-/// `site_at`: one site, and where the rest begins (the end or a `;`).
 fn site_at(s: &[u8], i: usize) -> Option<(Site, usize)> {
     let (hdr, i) = field(s, i, b'h')?;
     let (width, i) = field(s, i, b'w')?;
@@ -94,7 +80,6 @@ fn site_ok(site: &Site) -> bool {
             if *hdr == zero || *width == zero || stores.iter().any(|i| i >= count) {
                 return false;
             }
-            // Every store is below N; they cover 0..N exactly when N of them are distinct.
             let distinct: BTreeSet<&Nat> = stores.iter().collect();
             Nat::from_digits(distinct.len().to_string().as_bytes()) == *count
         }
@@ -104,7 +89,6 @@ fn site_ok(site: &Site) -> bool {
     }
 }
 
-/// `check_init_cert`: the bytes parse and every site is accepted.
 pub(crate) fn check_init_cert(witness: &[u8]) -> bool {
     parse(witness).is_some_and(|sites| sites.iter().all(site_ok))
 }

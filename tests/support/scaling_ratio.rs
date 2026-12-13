@@ -1,18 +1,3 @@
-//! #4644: the scaling judge the map/set remove and delete gates share.
-//!
-//! A wall-clock 4n/n ratio from two separate runs is not a property of the
-//! code under load: a busy runner's cache contention slows the 4n collection
-//! SYSTEMATICALLY (a constant-time remove read 2.5–4.4 in half of 50 loaded
-//! rounds). Dividing by a lookup's growth on the same collection hid it, but
-//! also hid a linear op whose access is sequential: the lookup's size effect
-//! is the random-access one, so a linear control read 2.43 on CI (#4734).
-//!
-//! The judge now runs both sizes in ONE process, worked in alternating timed
-//! chunks of equal op count (the program prints both per-op times): the two
-//! collections see the same load at the same instant and each other's cache
-//! pressure, so contention cancels in the ratio instead of being divided out,
-//! and nothing is divided by a reference with its own size effect.
-
 /// Runs per measurement; each size keeps its best.
 pub const ROUNDS: usize = 5;
 

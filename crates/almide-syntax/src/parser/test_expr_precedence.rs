@@ -1,16 +1,9 @@
-//! Expression precedence tests — scenario matrix from pipe-operator-precedence.md
-//!
-//! Tests the parse tree shape (not evaluation). Each test parses a source fragment
-//! and checks the resulting ExprKind nesting using a compact string representation.
-
 #[cfg(test)]
 mod tests {
     use crate::lexer::Lexer;
     use crate::ast::ExprKind;
     use super::super::Parser;
 
-    /// Parse a single expression and return its ExprKind tree as a compact string.
-    /// Format: `(op left right)` for binary, `(|> left right)` for pipe, etc.
     fn parse_shape(src: &str) -> String {
         let tokens = Lexer::tokenize(src);
         let mut parser = Parser::new(tokens);
@@ -75,10 +68,6 @@ mod tests {
         }
     }
 
-    // ═══════════════════════════════════════════════════════
-    //  A: Pipe × Arithmetic
-    // ═══════════════════════════════════════════════════════
-
     #[test]
     fn a1_basic_pipe() {
         assert_eq!(parse_shape("xs |> list.map(f)"), "(|> xs list.map(f))");
@@ -86,7 +75,6 @@ mod tests {
 
     #[test]
     fn a2_pipe_then_add() {
-        // THE BLOCKER: pipe result + ys
         assert_eq!(parse_shape("xs |> list.map(f) + ys"), "(+ (|> xs list.map(f)) ys)");
     }
 
@@ -122,10 +110,6 @@ mod tests {
             "(+ (* (|> xs list.len) 2) 1)"
         );
     }
-
-    // ═══════════════════════════════════════════════════════
-    //  R: Pipe × Range
-    // ═══════════════════════════════════════════════════════
 
     #[test]
     fn r1_range_then_pipe() {
@@ -169,10 +153,6 @@ mod tests {
         );
     }
 
-    // ═══════════════════════════════════════════════════════
-    //  C: Pipe Chains
-    // ═══════════════════════════════════════════════════════
-
     #[test]
     fn c1_pipe_chain_2() {
         assert_eq!(parse_shape("xs |> f |> g"), "(|> (|> xs f) g)");
@@ -195,10 +175,6 @@ mod tests {
             "(|> (+ (|> xs f) ys) g)"
         );
     }
-
-    // ═══════════════════════════════════════════════════════
-    //  L: Pipe × Comparison / Logical
-    // ═══════════════════════════════════════════════════════
 
     #[test]
     fn l1_pipe_then_compare() {
@@ -237,10 +213,6 @@ mod tests {
         );
     }
 
-    // ═══════════════════════════════════════════════════════
-    //  M: Pipe × Match
-    // ═══════════════════════════════════════════════════════
-
     #[test]
     fn m1_pipe_match() {
         assert_eq!(
@@ -256,10 +228,6 @@ mod tests {
             "(match (|> xs list.first()) [2 arms])"
         );
     }
-
-    // ═══════════════════════════════════════════════════════
-    //  F: Compose >>
-    // ═══════════════════════════════════════════════════════
 
     #[test]
     fn f1_compose_basic() {
@@ -281,10 +249,6 @@ mod tests {
         assert_eq!(parse_shape("f >> g + h"), "(+ (>> f g) h)");
     }
 
-    // ═══════════════════════════════════════════════════════
-    //  B: Real-world patterns (almide-bindgen)
-    // ═══════════════════════════════════════════════════════
-
     #[test]
     fn b1_flat_map_plus_map() {
         assert_eq!(
@@ -295,7 +259,6 @@ mod tests {
 
     #[test]
     fn b2_add_paren_pipe() {
-        // Parens already make this unambiguous — must not break
         assert_eq!(
             parse_shape("header + (xs |> list.join(sep))"),
             "(+ header (|> xs list.join(sep)))"
@@ -310,22 +273,13 @@ mod tests {
         );
     }
 
-    // ═══════════════════════════════════════════════════════
-    //  U: Unary / Postfix × Pipe
-    // ═══════════════════════════════════════════════════════
-
     #[test]
     fn u4_unary_minus_pipe() {
         assert_eq!(parse_shape("-xs |> f"), "(|> (unary:- xs) f)");
     }
 
-    // ═══════════════════════════════════════════════════════
-    //  E: Edge cases
-    // ═══════════════════════════════════════════════════════
-
     #[test]
     fn e1_lambda_body_add() {
-        // + inside lambda body is NOT affected by pipe
         assert_eq!(
             parse_shape("xs |> list.map((x) => x + 1)"),
             "(|> xs list.map((\\(x) (+ x 1))))"
@@ -341,10 +295,6 @@ mod tests {
     fn e6_power_then_pipe() {
         assert_eq!(parse_shape("a ^ 2 |> f"), "(|> (^ a 2) f)");
     }
-
-    // ═══════════════════════════════════════════════════════
-    //  K: Compatibility — must match current behavior
-    // ═══════════════════════════════════════════════════════
 
     #[test]
     fn k_basic_arithmetic() {
@@ -384,12 +334,6 @@ mod tests {
         assert_eq!(parse_shape("not a and b"), "(and (unary:not a) b)");
     }
 
-    // ═══════════════════════════════════════════════════════
-    //  Q: `??` as an infix level (dialect 16, #4531)
-    //  Every pair whose order moved, then the pairs that kept it.
-    // ═══════════════════════════════════════════════════════
-
-    /// The pre-16 reading of `src`, for the pairs that moved.
     fn legacy_shape(src: &str) -> String {
         let mut parser = Parser::new(Lexer::tokenize(src)).with_legacy_grouping(true);
         match parser.parse_expr() {
@@ -447,13 +391,11 @@ mod tests {
 
     #[test]
     fn q7_pipe_both_sides() {
-        // the pipe binds tighter: its result is what the fallback applies to
         assert_eq!(parse_shape("xs |> list.first ?? 0"), "(?? (|> xs list.first) 0)");
         assert_eq!(parse_shape("xs |> f(a) ?? d"), "(?? (|> xs f(a)) d)");
         assert_eq!(parse_shape("xs |> list.first ?? 0 |> g"), "(?? (|> xs list.first) (|> 0 g))");
         assert_eq!(legacy_shape("xs |> list.first ?? 0 |> g"), "(|> (|> xs (?? list.first 0)) g)");
         assert_eq!(parse_shape("a ?? xs |> f"), "(?? a (|> xs f))");
-        // the right side of `|>` stays one stage (`>>` included)
         assert_eq!(parse_shape("xs |> list.map(f) + ys"), "(+ (|> xs list.map(f)) ys)");
         assert_eq!(parse_shape("xs |> f >> g ?? d"), "(?? (|> xs (>> f g)) d)");
         assert_eq!(parse_shape("xs |> (f ?? g)"), "(|> xs (?? f g))");
@@ -467,14 +409,12 @@ mod tests {
 
     #[test]
     fn q9_kept_pairs() {
-        // above the comparisons, `and` and `or`, as before
         assert_eq!(parse_shape("a ?? b == c"), "(== (?? a b) c)");
         assert_eq!(parse_shape("a == b ?? c"), "(== a (?? b c))");
         assert_eq!(parse_shape("a ?? b < c"), "(< (?? a b) c)");
         assert_eq!(parse_shape("a ?? b and c"), "(and (?? a b) c)");
         assert_eq!(parse_shape("a or b ?? c"), "(or a (?? b c))");
         assert_eq!(parse_shape("f(x) ?? g(y)"), "(?? f(x) g(y))");
-        // everything that does not touch `??` keeps its order
         assert_eq!(parse_shape("a + b |> f"), "(|> (+ a b) f)");
         assert_eq!(parse_shape("0 ..< n |> list.map(f)"), "(|> (..< 0 n) list.map(f))");
         assert_eq!(parse_shape("xs |> list.len == 0"), "(== (|> xs list.len) 0)");

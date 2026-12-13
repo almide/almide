@@ -1,15 +1,3 @@
-//! #4143 (C-396): `fs.walk` and `fs.glob` never descend into a symlinked
-//! directory; the symlink is an entry like any other. A link to the outside
-//! therefore lists nothing outside the walked directory, and a link loop
-//! cannot repeat the walk.
-//!
-//! The stdlib cannot make a symlink, so the tree is built here:
-//! `root/top.txt`, `root/sub/a.txt`, `root/sub/link -> ../../outside` (which
-//! holds `secret.txt`) and `root/sub/loop -> ..`. Native, the embedded wasm
-//! host and the stock artifact (`almide build --target wasm` under wasmtime)
-//! print the same lines. Negative control: the pre-#4143 walk descended on
-//! `is_dir()`, which follows links, and answered 164 entries for this tree,
-//! `root/sub/link/secret.txt` among them.
 #![cfg(unix)]
 
 use std::path::Path;

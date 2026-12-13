@@ -1,16 +1,3 @@
-//! #2206 (C-215): the fs error text is ONE table (`almide_base::fs_errno`),
-//! rendered by every leg — native's `std::io::Error` `Display`, the embedded
-//! host and the p1 fs service's statics
-//! (#2742) — so the message a program observes is byte-identical across them.
-//! This runs the issue's own probe (a file, a directory, a missing path;
-//! read/write/mkdir_p through and onto each) on the two legs the CLI can
-//! drive from one binary, plus the stock-p1 artifact `almide build` writes
-//! under wasmtime, and differs the outputs; the p3 component lane is
-//! `component_p3_test.rs`'s.
-//!
-//! The EEXIST line is printed TWICE on purpose: the retired incumbent laid the table's
-//! rows over the self-host's newline scratch once, and only the SECOND print
-//! of a row showed it (the first fd_write had already stored the `\n`).
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -63,10 +50,6 @@ fn run_leg(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> String {
     String::from_utf8(o.stdout).expect("utf8")
 }
 
-/// The shipped form: `almide build --target wasm` (the structural module
-/// through `to_wasi` and its p1 fs service) run by a stock wasmtime, the cwd
-/// handed over as `PWD` the way an inheriting shell does. `None` without
-/// wasmtime.
 fn run_stock_p1(dir: &Path) -> Option<String> {
     let wasm = dir.join("probe.wasm");
     let o = Command::new(almide_bin())
@@ -103,9 +86,6 @@ fn every_leg_spells_the_table_byte_for_byte() {
         format!("fs.read_text(\"nope.txt\"): {}", ENOENT.text),
         format!("fs.read_text(\"adir\"): {}", EISDIR.text),
         format!("fs.write_text(\"adir\"): {}", EISDIR.text),
-        // A directory source fails as reading it does (the stock leg's
-        // self-hosted copy reads first), not with std::fs::copy's own
-        // errno-less InvalidInput text.
         format!("fs.copy(\"adir\", \"copied\"): {}", EISDIR.text),
     ]
     .join("\n")

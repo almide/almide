@@ -1,4 +1,3 @@
-//! Proofs for reading projections without copying their containing values.
 use std::collections::HashSet;
 use almide_ir::*;
 use super::use_kind::{Ctor, ExplicitBorrows, Site, UseSites};
@@ -12,12 +11,6 @@ pub(super) fn root(e: &IrExpr) -> Option<VarId> {
     }
 }
 
-/// An index a read may borrow INTO the list at (`&xs[i]`, `almide_index_ref!`):
-/// a variable, a literal, or integer arithmetic over them (`i + 1`,
-/// `seed % n`, `n - 1 - i`). No call and no closure, so evaluating it cannot
-/// touch the list the reference points into; it is evaluated exactly once,
-/// where the copying read evaluated it, and aborts (`/ 0`) exactly as that
-/// read did.
 pub(super) fn borrowable_index(e: &IrExpr) -> bool {
     match &e.kind {
         IrExprKind::Var { .. } | IrExprKind::LitInt { .. } => true,
@@ -34,11 +27,6 @@ pub(super) fn mentions(e: &IrExpr, v: VarId) -> bool {
     almide_ir::free_vars::free_vars(e, &HashSet::new()).contains(&v)
 }
 
-/// Does every occurrence of `var` in `e` read it through a borrow the walker
-/// renders identically for a `&T` binding — a shared `Borrow`, a `Clone`, a
-/// field read, an interpolation part (`{}` / `almide_repr(&…)` print a
-/// reference as they print the value)? A bare occurrence, a write, anything under a `&mut`, and any
-/// use a closure or fused chain captures says no.
 pub(super) fn reads_binding(e: &IrExpr, var: VarId) -> bool {
     UseSites::of_expr(e, Site::Result, &ExplicitBorrows).of(var).all(|u| {
         u.depth == 0 && !u.in_chain && !u.in_mut
@@ -52,8 +40,6 @@ pub(super) fn match_binders(subject: &IrExpr, arms: &[IrMatchArm]) -> Option<Has
         return None;
     }
     let root = match &subject.kind {
-        // A live variable is matched through `&x` as its fields are: the
-        // clone copied the whole value to test which case it holds.
         IrExprKind::Var { id } => *id,
         IrExprKind::Member { .. } | IrExprKind::TupleIndex { .. } => root(subject)?,
         IrExprKind::RuntimeCall { .. } => super::pass_clone_head::head_source(subject)?,
@@ -61,8 +47,6 @@ pub(super) fn match_binders(subject: &IrExpr, arms: &[IrMatchArm]) -> Option<Has
     };
     let mut all = HashSet::new();
     for arm in arms {
-        // No arm may mutate or move the source while its fields are borrowed;
-        // a shared read (an interpolation, a field) beside the borrow is fine.
         let held = |e: &IrExpr| mentions(e, root) && !reads_binding(e, root);
         if held(&arm.body) || arm.guard.as_ref().is_some_and(held) {
             return None;
@@ -79,19 +63,12 @@ pub(super) fn match_binders(subject: &IrExpr, arms: &[IrMatchArm]) -> Option<Has
     Some(all)
 }
 
-/// The by-reference head read [`borrowed_subject`] makes of `list.get` /
-/// `list.first`: `Option<&T>`, so the arms bind `&T`.
 pub(super) const BORROWED_HEAD: &str = "almide_list_get_ref!";
 
-/// Is `subject` a head read [`borrowed_subject`] borrowed, whose arms bind
-/// their payloads by reference?
 pub(super) fn is_borrowed_head(subject: &IrExpr) -> bool {
     matches!(&subject.kind, IrExprKind::RuntimeCall { symbol, .. } if symbol.as_str() == BORROWED_HEAD)
 }
 
-/// The borrowed form of a subject `match_binders` accepted: a head read
-/// becomes `almide_list_get_ref!(xs, i)` (`list.first` reads index 0), a
-/// place projection `&place`.
 pub(super) fn borrowed_subject(subject: IrExpr) -> IrExpr {
     let IrExpr { kind, ty, span, .. } = subject;
     match kind {
@@ -108,8 +85,6 @@ pub(super) fn borrowed_subject(subject: IrExpr) -> IrExpr {
     }
 }
 
-/// An adjacent, single-use projection alias has no observable evaluation gap.
-/// Fold it before liveness counting so its match can use the original place.
 pub(super) fn fold_bindings(body: &mut IrExpr) {
     use almide_ir::visit_mut::{IrMutVisitor, walk_expr_mut};
     struct Fold;

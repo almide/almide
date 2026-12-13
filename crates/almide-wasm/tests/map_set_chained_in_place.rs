@@ -1,18 +1,3 @@
-//! #3537 — a chained `map.set` / `map.upsert` / `map.update` writes in place on the wasm leg.
-//!
-//! `m = map.set(map.set(m, j, 1), j + 1, 2)` in a loop copied the whole map
-//! once or twice per step, where a single `m = map.set(m, k, v)` writes in
-//! place. The outer op decided whether its receiver was an owned temporary
-//! BEFORE lowering it, and a module call's ownership mark is set only by its
-//! own lowering, so the inner `map.set`'s fresh result read as borrowed and
-//! was copied. The receiver is now lowered retained and the in-place judge
-//! (`rc == 1`, map_inplace.rs) decides by count, as the `@reuse` list edits
-//! do (#3533).
-//!
-//! The bytes the last 200 of 400 steps request must not grow with the map.
-//! A receiver another binding still holds must still be copied (its value
-//! is printed after the loop), and every module balances.
-
 mod harness;
 use harness::run_wasm;
 
@@ -29,7 +14,6 @@ fn counts(src: &str) -> (String, u64, u64, u64) {
     (r.stdout, c.bytes, c.allocs, c.frees)
 }
 
-/// `k` chained steps over a map of `n` entries.
 fn program(step: &str, n: u32, k: u32) -> String {
     format!(
         "effect fn main() -> Unit = {{
@@ -64,7 +48,6 @@ fn step_bytes(step: &str, n: u32) -> (u64, String) {
 
 #[test]
 fn a_chained_set_does_not_copy_the_map_per_step() {
-    // The expected lines are the native leg's (`almide run`, 400 steps).
     for (step, out_small, out_large) in [
         (SET, "2000 1 2\n", "8000 1 2\n"),
         (UPSERT, "2000 1 410\n", "8000 1 410\n"),

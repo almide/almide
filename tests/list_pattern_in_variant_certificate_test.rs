@@ -1,7 +1,3 @@
-//! A list pattern inside a variant (or Option) pattern, with the subject itself
-//! returned by another arm (#5184): the native certificate was rejected. Not a
-//! `spec/` program: the per-file MIR classifier walls this match, which the
-//! native build lowers after its desugaring.
 use std::process::Command;
 
 const PROGRAM: &str = r##"// A list pattern inside a variant (or Option) pattern, with the subject itself

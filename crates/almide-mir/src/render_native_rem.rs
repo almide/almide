@@ -1,20 +1,8 @@
-// `x % <literal>` on the certified native leg (#4006): the standard codegen
-// spells it `almide_rem_const::<D>(x)` (prelude_rem.rs: the magic-number
-// remainder, faster on a remainder chain than rustc's own lowering),
-// and the certified render must not be slower than the route it replaces.
-// The divisor is a literal when its value is a `ConstInt` defined once and
-// never rebound by a `SetLocal` (a loop-carried `var` starts as a
-// `ConstInt` too) — read from the function's ops, not from a name. The
-// divisors that qualify (`>= 3`, not a power of two) can be neither 0 nor
-// -1, so the checked shim's two aborts are unreachable and dropping them
-// changes no observable byte.
-
 thread_local! {
     static REM_DIVISORS: std::cell::RefCell<BTreeMap<ValueId, i64>> =
         const { std::cell::RefCell::new(BTreeMap::new()) };
 }
 
-/// The values of `func` that hold one literal divisor for its whole life.
 pub(crate) fn literal_divisors(func: &MirFunction) -> BTreeMap<ValueId, i64> {
     let mut defs: BTreeMap<ValueId, (i64, usize)> = BTreeMap::new();
     let mut rebound = std::collections::BTreeSet::new();
@@ -33,9 +21,6 @@ pub(crate) fn literal_divisors(func: &MirFunction) -> BTreeMap<ValueId, i64> {
         .collect()
 }
 
-/// Holds `func`'s literal divisors for the length of its render, and puts
-/// back the enclosing function's on drop (a nested render cannot leak its
-/// ids into the outer one).
 pub(crate) struct RemDivisorScope(Option<BTreeMap<ValueId, i64>>);
 
 pub(crate) fn rem_divisor_scope(func: &MirFunction) -> RemDivisorScope {

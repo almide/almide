@@ -1,31 +1,3 @@
-//! C-331: zlib DECODING is byte-identical across legs — the `err` text
-//! included. The native leg spelled flate2's io errors (`invalid gzip
-//! header`, `corrupt gzip stream does not have a matching checksum`, …) and
-//! decoded only the first gzip member, while the self-hosted decoder the wasm
-//! legs run (stdlib/zlib_inflate.almd) named the failure its own way and
-//! decoded every member — so `zlib.gunzip("  spaced  ")` said `invalid gzip
-//! header` natively and `not gzip` on wasm.
-//!
-//! One canonical message set, per corrupt-input class:
-//!
-//! | class                                         | text                            |
-//! |-----------------------------------------------|---------------------------------|
-//! | empty, header cut short, trailer cut short    | `unexpected end of file`        |
-//! | bad magic / method / reserved flags (gzip)    | `invalid gzip header`           |
-//! | FHCRC does not match (gzip)                   | `header crc mismatch`           |
-//! | bad CM / CINFO / FCHECK (zlib)                | `invalid zlib header`           |
-//! | FDICT set (zlib)                              | `preset dictionary unsupported` |
-//! | DEFLATE stream needs bytes past the input     | `incomplete deflate stream`     |
-//! | DEFLATE stream malformed                      | `corrupt deflate stream`        |
-//! | CRC-32 / ISIZE / Adler-32 trailer wrong       | `crc mismatch` / `size mismatch` / `adler32 mismatch` |
-//! | bytes after a zlib / raw DEFLATE stream       | `trailing data after stream` (#4268) |
-//!
-//! A distance reaching before the stream's first output byte is `corrupt
-//! deflate stream` (RFC 1951 §3.2.5), never the empty window's zeros (#4268).
-//!
-//! The probe pins every named case to its text on both legs, then sweeps
-//! every prefix and every single-byte xor of three valid vectors and requires
-//! the two legs to print the same line for each.
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -226,7 +198,6 @@ const EXPECTED: &[(&str, &str)] = &[
     ("decompress bad-table", "err zlib.decompress: corrupt deflate stream"),
     ("decompress far", "err zlib.decompress: corrupt deflate stream"),
     ("decompress trailing-garbage", "err zlib.decompress: trailing data after stream"),
-    // #4268: a distance before the first output byte, and bytes after the stream
     ("inflate far-after-lit", "err zlib.inflate: corrupt deflate stream"),
     ("inflate trailing-xyz", "err zlib.inflate: trailing data after stream"),
     ("decompress trailing-GARBAGE", "err zlib.decompress: trailing data after stream"),

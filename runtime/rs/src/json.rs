@@ -1,33 +1,7 @@
-// json extern — JSON parse, stringify, and AlmideValue query/manipulation
-// AlmideValue type is defined in value.rs (included before this file)
-
-// The nesting bound (#4020 / #4209): JSON_MAX_DEPTH and json_depth_error(),
-// declared once for every leg, are spliced into value.rs (value.set_path
-// holds the same bound and links without this module; this one always pulls
-// value.rs in).
-
-// ── Parse + Stringify ──
-
 pub fn almide_rt_json_stringify(v: &AlmideValue) -> AlmideString { almide_rt_value_stringify(v) }
 
 pub fn almide_rt_json_parse(text: &str) -> Result<AlmideValue, AlmideString> {
     let __almide_r: Result<AlmideValue, String> = (|| {
-        // Byte-offset recursive descent (#1678) over RFC 8259 plus I-JSON
-        // (RFC 7493), STRICT (ALS-T3, C-087 / C-400 / C-401, #4111 / #4112):
-        // the whole text is one value between JSON whitespace (space, tab, LF,
-        // CR), and every departure is an err with one text per case — a lone
-        // surrogate, an unknown or short escape, a raw control character, a
-        // noncharacter, an unterminated string, a duplicate key, trailing data,
-        // an unquoted key, a trailing comma, a missing separator, a number
-        // outside the RFC grammar. Nothing is ever dropped: the parser used to
-        // delete a lone surrogate and an unknown escape, so `ad\ud800min`
-        // decoded to `admin`. An error reports the CHAR index of the offending
-        // position, computed by one linear count at error time only.
-        // stdlib/json_parse.almd is the self-hosted twin, clause for clause.
-        //
-        // Nesting is bounded (R-L0-47, R-json-04, #4020): an array or object
-        // opened inside JSON_MAX_DEPTH (1000) others is
-        // `json: nesting deeper than 1000`.
         fn at(what: &str, t: &str, pos: usize) -> String {
             format!("{} at pos {}", what, t[..pos].chars().count())
         }
@@ -35,13 +9,8 @@ pub fn almide_rt_json_parse(text: &str) -> Result<AlmideValue, AlmideString> {
             let b = t.as_bytes();
             while *pos < b.len() && matches!(b[*pos], b' ' | b'\t' | b'\n' | b'\r') { *pos += 1; }
         }
-        /// I-JSON §2.1: U+FDD0..=U+FDEF and every U+xFFFE / U+xFFFF.
         #[inline]
         fn is_nonchar(cp: u32) -> bool { (0xFDD0..=0xFDEF).contains(&cp) || (cp & 0xFFFE) == 0xFFFE }
-        /// From `i`, the offset of the next `"` or `\` (or the end). A raw
-        /// control character or a raw noncharacter on the way is an err.
-        /// Noncharacters are three or four UTF-8 bytes led by 0xEF..=0xF4, so
-        /// only those lead bytes are decoded.
         fn scan_plain(t: &str, mut i: usize) -> Result<usize, String> {
             let b = t.as_bytes();
             while i < b.len() {
@@ -80,9 +49,6 @@ pub fn almide_rt_json_parse(text: &str) -> Result<AlmideValue, AlmideString> {
         fn parse_literal(t: &str, pos: &mut usize, word: &[u8], v: AlmideValue, msg: &'static str) -> Result<AlmideValue, String> {
             if t.as_bytes()[*pos..].starts_with(word) { *pos += word.len(); Ok(v) } else { Err(msg.into()) }
         }
-        /// A string at its opening quote. The escape-free run becomes the
-        /// `AlmideString` straight from the input slice (#2157); anything with
-        /// an escape is decoded into a `String` first.
         fn parse_string(t: &str, pos: &mut usize) -> Result<AlmideString, String> {
             let open = *pos;
             let start = open + 1;
@@ -95,8 +61,6 @@ pub fn almide_rt_json_parse(text: &str) -> Result<AlmideValue, AlmideString> {
             }
             decode_string(t, pos, open, start, i).map(AlmideString::from)
         }
-        /// An object key: the escape-free run is interned straight from the
-        /// input slice; anything with an escape is decoded and then interned.
         fn parse_key(t: &str, pos: &mut usize) -> Result<AlmideKey, String> {
             let open = *pos;
             let start = open + 1;
@@ -109,7 +73,6 @@ pub fn almide_rt_json_parse(text: &str) -> Result<AlmideValue, AlmideString> {
             }
             decode_string(t, pos, open, start, i).map(|s| almide_rt_intern_key(&s))
         }
-        /// The general path: `[start, i)` is plain and `i` is at a backslash.
         fn decode_string(t: &str, pos: &mut usize, open: usize, start: usize, mut i: usize) -> Result<String, String> {
             let b = t.as_bytes();
             let mut s = String::with_capacity(i - start + 8);
@@ -117,7 +80,6 @@ pub fn almide_rt_json_parse(text: &str) -> Result<AlmideValue, AlmideString> {
             loop {
                 if i >= b.len() { return Err(at("json: unterminated string", t, open)); }
                 if b[i] == b'"' { *pos = i + 1; return Ok(s); }
-                // b[i] is a backslash.
                 let Some(&e) = b.get(i + 1) else { return Err(at("json: unterminated string", t, open)) };
                 let simple = match e {
                     b'"' => Some('"'), b'\\' => Some('\\'), b'/' => Some('/'),
@@ -145,9 +107,6 @@ pub fn almide_rt_json_parse(text: &str) -> Result<AlmideValue, AlmideString> {
             if !h.iter().all(|c| c.is_ascii_hexdigit()) { return None; }
             u32::from_str_radix(std::str::from_utf8(h).ok()?, 16).ok()
         }
-        /// `\uXXXX` at `i` (the backslash): the code point, a high+low
-        /// surrogate pair joined (#651). A surrogate that is not such a pair
-        /// is a lone surrogate; a noncharacter is refused.
         fn unicode_escape(t: &str, i: usize) -> Result<u32, String> {
             let b = t.as_bytes();
             let unit = hex4(t, i + 2).ok_or_else(|| at("json: invalid unicode escape", t, i))?;
@@ -169,8 +128,6 @@ pub fn almide_rt_json_parse(text: &str) -> Result<AlmideValue, AlmideString> {
             while p < b.len() && b[p].is_ascii_digit() { p += 1; }
             p
         }
-        /// The number token is the run of `0-9 + - . e E` from `pos`; it must
-        /// match `-? (0 | [1-9][0-9]*) (. [0-9]+)? ([eE] [+-]? [0-9]+)?` whole.
         fn parse_number(t: &str, pos: &mut usize) -> Result<AlmideValue, String> {
             let b = t.as_bytes();
             let start = *pos;
@@ -198,9 +155,6 @@ pub fn almide_rt_json_parse(text: &str) -> Result<AlmideValue, AlmideString> {
             if q != end { return bad(); }
             *pos = end;
             let s = &t[start..end];
-            // A float token reads as `float.parse` reads it (C-413), the wasm
-            // leg's json_parse.almd included: one that overflows binary64 is
-            // the same err there, never an infinity (I-JSON, RFC 7493 §2.2).
             if is_float {
                 match s.parse::<f64>() {
                     Ok(f) if f.is_infinite() => Err("float literal out of range".to_string()),
@@ -213,9 +167,6 @@ pub fn almide_rt_json_parse(text: &str) -> Result<AlmideValue, AlmideString> {
             let b = t.as_bytes();
             *pos += 1;
             skip_ws(t, pos);
-            // Sized for the common small container: a Vec that grows from 0 reallocates
-            // at 4 and 8 on the way to a typical 8-field object (#1678 follow-up, measured
-            // 3-8% on the parse benchmark).
             let mut items = AlmideList::with_capacity(8);
             if *pos < b.len() && b[*pos] == b']' { *pos += 1; return Ok(AlmideValue::Array(items)); }
             loop {
@@ -234,10 +185,6 @@ pub fn almide_rt_json_parse(text: &str) -> Result<AlmideValue, AlmideString> {
                 }
             }
         }
-        /// A key the object already holds is refused where the repeat starts
-        /// (I-JSON §2.3). Small objects compare against the pairs read so far;
-        /// from 16 keys on, the Object's own key index answers (#4297), and
-        /// the parsed Object keeps it for its lookups.
         fn parse_object(t: &str, pos: &mut usize, depth: usize) -> Result<AlmideValue, String> {
             let b = t.as_bytes();
             *pos += 1;
@@ -279,14 +226,8 @@ pub fn almide_rt_json_parse(text: &str) -> Result<AlmideValue, AlmideString> {
     __almide_r.map_err(Into::into)
 }
 
-// ── Key-based getters ──
 
 
-
-
-
-
-// ── Keyless extractors ──
 
 pub fn almide_json_to_string(j: &AlmideValue) -> Option<AlmideString> { let __almide_v: Option<AlmideString> = (|| {
     match j { AlmideValue::Str(s) => Some(s.clone()), _ => None }
@@ -308,8 +249,6 @@ pub fn almide_json_as_array(j: &AlmideValue) -> Option<AlmideList<AlmideValue>> 
     match j { AlmideValue::Array(a) => Some(a.clone()), _ => None }
 }
 
-// ── Object operations ──
-
 pub fn almide_json_keys(j: &AlmideValue) -> AlmideList<AlmideString> { let __almide_v: AlmideList<String> = (|| {
     match j { AlmideValue::Object(entries) => entries.iter().map(|(k, _)| k.to_string()).collect(), _ => almide_list![] }
 })(); __almide_v.into_almide() }
@@ -325,16 +264,10 @@ pub fn almide_json_from_int(n: i64) -> AlmideValue { AlmideValue::Int(n) }
 pub fn almide_json_from_bool(b: bool) -> AlmideValue { AlmideValue::Bool(b) }
 pub fn almide_json_array(items: &[AlmideValue]) -> AlmideValue { AlmideValue::Array(AlmideList::from(items)) }
 
-// ── Stringify pretty ──
-
 pub fn almide_json_stringify_pretty(j: &AlmideValue) -> AlmideString { let __almide_v: String = (|| {
     stringify_value(j, 0)
 })(); __almide_v.into_almide() }
 
-/// JSON string quoting is `almide_rt_value_json_quote` (value.rs) — the one
-/// RFC 8259 §7 rule every serializer shares (#2802). The previous `{:?}`
-/// (Rust `escape_debug`) escaped combining marks as `\u{301}` — not valid
-/// JSON escaping, and a byte divergence against the wasm leg.
 fn json_quote(s: &str) -> String {
     String::from(almide_rt_value_json_quote(s))
 }

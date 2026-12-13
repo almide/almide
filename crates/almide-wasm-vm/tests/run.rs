@@ -1,6 +1,3 @@
-//! The interpreter and the runner contract, one requirement at a time, on
-//! small modules written as text.
-
 use almide_wasm_vm::{run_program, Limits};
 
 struct Ran {
@@ -21,8 +18,6 @@ fn run(wat: &str) -> Ran {
     run_with(wat, Limits::default(), b"")
 }
 
-/// A module with the five WASI imports, one page of memory, a string at 16,
-/// a `$print(ptr, len, fd)` helper, and the given body for `_start`.
 fn program(data: &str, extra: &str, start: &str) -> String {
     let data = data.replace('\n', "\\n");
     format!(
@@ -246,13 +241,9 @@ fn a_bad_pointer_handed_to_the_host_traps() {
     assert_eq!(r.err, format!("{TRAP}Pointer out of bounds\n"));
 }
 
-/// REQ-VM-2: a vector is two operand cells, and it lives only between its
-/// load and the store that takes it.
 #[test]
 fn a_vector_is_two_cells_between_its_load_and_its_store() {
     const TEXT: &str = "0123456789abcdefghijKLMN";
-    // the emitter's window move: both ends of [16, 36) are loaded before
-    // either is stored at [20, 40), so the overlapping move arrives whole
     let moved = r#"
       (i32.const 20) (v128.load align=1 (i32.const 16))
       (i32.const 24) (v128.load offset=4 align=1 (i32.const 16))
@@ -262,7 +253,6 @@ fn a_vector_is_two_cells_between_its_load_and_its_store() {
     let r = run(&program(TEXT, "", moved));
     assert_eq!((r.exit, r.out.as_str(), r.err.as_str()), (0, "01230123456789abcdefghij", ""));
 
-    // the access is 16 bytes wide, at either end of it
     let at = |load: &str, store: &str| format!("(i32.const 0) (v128.load {load} (i32.const 0)) (v128.store {store})");
     let r = run(&program("", "", &at("offset=65520", "offset=65520")));
     assert_eq!((r.exit, r.err.as_str()), (0, ""), "the last 16 bytes are in bounds");
@@ -271,8 +261,6 @@ fn a_vector_is_two_cells_between_its_load_and_its_store() {
     let r = run(&program("", "", &at("", "offset=65521")));
     assert_eq!(r.err, format!("{TRAP}out of bounds memory access\n"), "a store that straddles the end");
 
-    // a branch out of a block cuts the operand stack in cells: the address
-    // and both halves of the vector beneath the carried value go with it
     let extra = r#"
       (func $leave (param $c i32) (result i32)
         (block $out (result i32)
@@ -289,8 +277,6 @@ fn a_vector_is_two_cells_between_its_load_and_its_store() {
     let r = run(&program(TEXT, extra, start));
     assert_eq!((r.exit, r.out.as_str(), r.err.as_str()), (0, "0123456789abcdef", ""));
 
-    // four vectors and their four addresses are twelve cells: a frame is
-    // sized in cells, so a stack of eleven refuses it before it runs
     let wide = (0..4).map(|k| format!("(i32.const {}) (v128.load align=1 (i32.const 16))", 64 + 16 * k)).collect::<String>()
         + &"(v128.store align=1)".repeat(4);
     let r = run_with(&program(TEXT, "", &wide), Limits { stack_cells: 12, ..Limits::default() }, b"");

@@ -1,12 +1,3 @@
-//! #1934: a list pattern whose element is a TUPLE pattern (`[(name, n),
-//! ..rest]`) bound nothing for `name` / `n` on the native leg — the
-//! list-pattern lowering handled only a plain bind per element, so rustc
-//! saw free names behind a green check. The structural leg lowered it all
-//! along. Kept OUT of the spec corpus on purpose: the incumbent brick walls
-//! every list-rest pattern (a COMPILER_FRONTIER row retiring with #1584),
-//! and a corpus function it walls is a walled-real baseline entry — this
-//! runs both legs directly instead of growing that ledger.
-
 use std::process::Command;
 
 fn almide_bin() -> String {

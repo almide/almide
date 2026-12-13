@@ -1,24 +1,3 @@
-//! A map literal's entries built as Rust pairs, not as lists (#4006,
-//! no-perf-loss rule).
-//!
-//! `["k": v]` lowers to a two-slot list per entry (the pair), a list of those
-//! pairs, and a `map.from_list` call over it (`FloorParam::MapPairs`). On the
-//! native render each pair was a `Vec` and the entries another `Vec`, copied
-//! pair by pair into the runtime's pairs: three allocations per literal where
-//! the standard codegen builds the map from an array of pairs.
-//!
-//! Here, when nothing else reads them, the pair blocks are never built: each
-//! slot's value waits in a local (`<pair>_e0`, `<pair>_e1`), the entry list's
-//! slot k binds the tuple of its pair's locals (`<list>_e<k>`), and the call
-//! takes the array of those tuples. The MIR and its ownership events are
-//! unchanged — each value is still stored once and handed to the map once.
-//!
-//! An entry list qualifies when it is a constant-length block whose every
-//! slot is stored once with the handle of a pair block, and whose only other
-//! read is the one `MapPairs` argument of a call, its last read. A pair block
-//! qualifies when it is a two-slot block whose slots are each stored once and
-//! whose only other read is that one store into the entry list.
-
 use crate::lower::layout::{BLOCK_HEADER, SLOT_SIZE};
 use crate::native_floor::FloorParam;
 use crate::render_native::{var, NTy};
@@ -28,15 +7,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
 struct Entries {
-    /// Entry lists that may stay unbuilt → their pair blocks.
     lists: BTreeMap<ValueId, Vec<ValueId>>,
-    /// Pair blocks that may stay unbuilt.
     pairs: BTreeSet<ValueId>,
-    /// The handle each pair is stored into its entry list as → the pair.
     handles: BTreeMap<ValueId, ValueId>,
-    /// Pairs left unbuilt by the render.
     deferred: BTreeSet<ValueId>,
-    /// Entry lists left unbuilt by the render → their element kind.
     unbuilt: BTreeMap<ValueId, NTy>,
 }
 
@@ -44,13 +18,11 @@ thread_local! {
     static ENTRIES: RefCell<Entries> = RefCell::new(Entries::default());
 }
 
-/// Record the entry lists and pair blocks of the function about to render.
 pub(crate) fn begin(func: &MirFunction) {
     let found = entries(func);
     ENTRIES.with(|e| *e.borrow_mut() = found);
 }
 
-/// At the alloc of the string list `v`: whether it is a pair left unbuilt.
 pub(crate) fn defer_pair(v: ValueId) -> bool {
     ENTRIES.with(|e| {
         let mut e = e.borrow_mut();
@@ -62,13 +34,10 @@ pub(crate) fn defer_pair(v: ValueId) -> bool {
     })
 }
 
-/// `v` is a pair block left unbuilt.
 pub(crate) fn is_deferred(v: ValueId) -> bool {
     ENTRIES.with(|e| e.borrow().deferred.contains(&v))
 }
 
-/// The Rust pair the handle `h` of an unbuilt pair block, stored into its
-/// entry list, stands for.
 pub(crate) fn pair_of(h: ValueId) -> Option<String> {
     let p = ENTRIES.with(|e| {
         let e = e.borrow();
@@ -77,8 +46,6 @@ pub(crate) fn pair_of(h: ValueId) -> Option<String> {
     Some(format!("({0}_e0, {0}_e1)", var(p)))
 }
 
-/// At the alloc of the entry list `v` of element kind `elem`: whether it
-/// stays unbuilt — its pairs are unbuilt string pairs, or two-field structs.
 pub(crate) fn leave_unbuilt(v: ValueId, elem: Option<NTy>) -> bool {
     ENTRIES.with(|e| {
         let mut e = e.borrow_mut();
@@ -94,12 +61,10 @@ pub(crate) fn leave_unbuilt(v: ValueId, elem: Option<NTy>) -> bool {
     })
 }
 
-/// `v` is an entry list left unbuilt.
 pub(crate) fn unbuilt(v: ValueId) -> bool {
     ENTRIES.with(|e| e.borrow().unbuilt.contains_key(&v))
 }
 
-/// The array of pairs the unbuilt entry list spelled `code` hands the map.
 pub(crate) fn array_of(code: &str) -> Option<String> {
     ENTRIES.with(|e| {
         let e = e.borrow();
@@ -123,7 +88,6 @@ fn entries(func: &MirFunction) -> Entries {
             _ => None,
         })
         .collect();
-    // A slot address: (block, slot number) for `handle + constant`.
     let mut slot_of: BTreeMap<ValueId, (ValueId, i64)> = BTreeMap::new();
     for op in &func.ops {
         if let Op::IntBinOp { dst, op: IntOp::Add, a, b } = op {
@@ -134,7 +98,6 @@ fn entries(func: &MirFunction) -> Entries {
             }
         }
     }
-    // Every slot store, per block: (op index, slot, the stored value's block).
     let mut stores: BTreeMap<ValueId, Vec<(usize, i64, ValueId)>> = BTreeMap::new();
     let mut stored: BTreeMap<usize, ValueId> = BTreeMap::new();
     for (j, op) in func.ops.iter().enumerate() {
@@ -145,15 +108,12 @@ fn entries(func: &MirFunction) -> Entries {
             }
         }
     }
-    // A block's alloc: (op index, constant length).
     let alloc = |b: &ValueId| {
         func.ops.iter().enumerate().find_map(|(j, op)| match op {
             Op::Alloc { dst, init: Init::DynList { len } | Init::DynListStr { len }, .. } if dst == b => consts.get(len).map(|n| (j, *n)),
             _ => None,
         })
     };
-    // The ops that read `b` other than as its own handle, address
-    // arithmetic, slot stores and releases.
     let other_reads = |b: ValueId| -> Vec<usize> {
         let mut reads = Vec::new();
         let mut out = Vec::new();
@@ -166,7 +126,6 @@ fn entries(func: &MirFunction) -> Entries {
             let own = match op {
                 Op::Prim { kind: PrimKind::Handle, args, .. } => args.as_slice() == [b],
                 Op::IntBinOp { .. } => true,
-                // A write into the block itself (a slot, or its length word).
                 Op::Prim { kind: PrimKind::Store { .. }, args, .. } => args.first().and_then(|a| root.get(a)) == Some(&b),
                 op => crate::render_native_move::bookkeeping(op),
             };
@@ -176,7 +135,6 @@ fn entries(func: &MirFunction) -> Entries {
         }
         out
     };
-    // Its slots 0..n each stored once, in order.
     let slots_once = |b: ValueId, n: i64| {
         let ks: Vec<i64> = stores.get(&b).map(|s| s.iter().map(|(_, k, _)| *k).collect()).unwrap_or_default();
         ks == (0..n).collect::<Vec<_>>()
@@ -196,7 +154,6 @@ fn entries(func: &MirFunction) -> Entries {
             let list = root.get(arg).unwrap_or(arg);
             let Some((at, _)) = alloc(list).filter(|(_, n)| *n > 0 && slots_once(*list, *n)) else { continue };
             let held: Vec<(usize, ValueId)> = stores[list].iter().map(|(s, _, v)| (*s, *v)).collect();
-            // A pair: two slots, read only by its one store into the list.
             let pair = |(s, pb): &(usize, ValueId)| {
                 alloc(pb).filter(|(pa, n)| *n == 2 && *pa < at && slots_once(*pb, 2)).map(|(pa, _)| pa)
                     .filter(|_| other_reads(*pb) == [*s])

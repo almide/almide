@@ -1,23 +1,3 @@
-//! #3192: a `mut` param a closure captures and the fn writes is rebound onto a
-//! write-back cell on native (#3154). Every shape of the fn's TAIL that reads
-//! that cell — a call taking the param by `mut` or by value, a `!`-propagated
-//! call, a `match` / `if` whose arms call with it, nested blocks, a loop, an
-//! early `guard` exit — must build on native and print the same bytes on
-//! native, structural wasm and the reference interpreter, for every way the
-//! closure captures the param.
-//!
-//! The family's completeness rule: CAPTURES × TAILS, no omissions. Before the
-//! fix the tail's temporary `RefMut` (`f(&mut *s.borrow_mut())`) outlived the
-//! cell — a tail expression's temporaries drop after the block's locals under
-//! edition 2021 — and rustc refused the program (E0597) for every cell whose
-//! tail reads the param.
-//!
-//! The caller prints the param after the call, so the copy-in/write-back the
-//! cell carries (#3103 ruling (A)) is observed on every exit, the `!` error
-//! exit included. One program holds every cell and `main` runs the one its
-//! first argument names, so native and wasm build ONCE; the interpreter runs
-//! each cell from its own `main`.
-
 #![allow(dead_code)]
 
 use std::path::Path;
@@ -33,23 +13,19 @@ fn wasmtime_available() -> bool {
     Command::new("wasmtime").arg("--version").output().is_ok_and(|o| o.status.success())
 }
 
-/// (capture, the body lines that capture `s` in a closure and write `s`).
 const CAPTURES: &[(&str, &str)] = &[
     ("whole", "let ys = s.xs |> list.map((x) => x + weigh(s))\n  s.xs = ys"),
     ("field", "let ys = s.xs |> list.map((x) => x + s.n)\n  s.xs = ys"),
     ("writes", "let note = (k: Int) => bump(s, k)\n  note(3)"),
 ];
 
-/// How a cell's result is observed by `main`.
 #[derive(Clone, Copy)]
 enum Ret {
     Unit,
     Int,
-    /// An `effect fn -> Unit`; `main` matches its `ok` / `err`.
     Fallible,
 }
 
-/// (tail, return kind, the tail lines).
 const TAILS: &[(&str, Ret, &str)] = &[
     ("mut_call", Ret::Unit, "bump(s, 1)"),
     ("mut_call_value", Ret::Int, "bumpv(s, 1)"),
@@ -88,7 +64,6 @@ fn show(s: S) -> Unit =
 struct Cell {
     name: String,
     fn_src: String,
-    /// The `main` lines that run the cell on a fresh `s` and print it.
     call: String,
 }
 
@@ -115,8 +90,6 @@ fn cells() -> Vec<Cell> {
 }
 
 fn program_with_main(cells: &[Cell], main: &str) -> String {
-    // The dispatching main reads its cell name from argv (`env.args()`); the
-    // import goes on top only then, so a single-cell main has no unused one.
     let mut src = if main.contains("env.args()") { format!("import env\n\n{PRELUDE}") } else { PRELUDE.to_string() };
     for c in cells {
         src.push('\n');

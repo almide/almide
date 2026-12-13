@@ -1,18 +1,3 @@
-//! Generate `src/generated/reuse.rs`: the `@reuse(p)` declarations of the
-//! stdlib, as one table both legs read (ruling 2026-10-11).
-//!
-//! `@reuse(p)` on a stdlib function says: when the argument for `p` is at
-//! its last use, the result may take over its storage. The native leg
-//! realises that either because the runtime fn already takes `p` by value
-//! (the declaration also says `@consume(p)`) or through the runtime's
-//! `<intrinsic>_owned` twin. A declaration with neither fails the build here,
-//! naming the twin to write. The wasm leg reads the same table to decide
-//! which reads a dying var may move into.
-//!
-//! This is a text scan, as the embedded table above is: the attribute lines
-//! directly above a `fn`, the fn's name and its parameter names. The scan is
-//! checked against the real parser by `crates/almide-codegen/tests/reuse_decl_test.rs`.
-
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
@@ -24,11 +9,9 @@ struct Decl {
     arity: usize,
     intrinsic: String,
     consumes: bool,
-    /// `@appends`: the result is the reused list with the fn's other param appended as one element.
     appends: bool,
 }
 
-/// `@name(a, b)` -> ("name", ["a", "b"]); `@name("s")` -> ("name", ["s"]).
 fn attr(line: &str) -> Option<(&str, Vec<String>)> {
     let rest = line.trim().strip_prefix('@')?;
     let (name, args) = match rest.split_once('(') {
@@ -43,7 +26,6 @@ fn attr(line: &str) -> Option<(&str, Vec<String>)> {
     Some((name, args))
 }
 
-/// The parameter names of `fn name[..](p: T, q: (A) -> B) -> R = …`.
 fn params(sig: &str) -> Option<(String, Vec<String>)> {
     let after = sig.trim().strip_prefix("fn ")?;
     let name: String = after

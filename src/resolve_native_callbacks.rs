@@ -1,22 +1,3 @@
-//! The modules a package's own `native/*.rs` calls back into (#3424).
-//!
-//! A native module that calls the package's Almide code spells the symbol a
-//! CONSUMER of the package links: the module path `<pkg>_v<N>` (root,
-//! `src/mod.almd`) or `<pkg>_v<N>.<sub>` (a sub-module) through
-//! `almide_base::names::module_ident` — `crate::almide_rt_tf_0v0_entry`,
-//! `crate::almide_rt_tf_0v0_1calc_double`. Built as a dependency, the package's modules are loaded under
-//! that versioned name and the shim links. Built as ITSELF (its own tests, its
-//! own `almide run`), the `native/` tree is copied into the crate all the same
-//! (`cli::crate_inputs::CrateInputs`), but the root module was loaded only when
-//! the entry file imported it, and every `self` module lowered unversioned
-//! (`almide_rt_tf_entry`) — so the shim failed rustc with E0425 on a name
-//! that did not exist.
-//!
-//! The native Rust build therefore (1) loads every module the native code
-//! names, the root always among them, and (2) lowers the package's own
-//! modules under the versioned name the native code spells. Nothing changes
-//! for a package whose native code does not call back.
-
 use super::*;
 use std::collections::HashMap;
 
@@ -63,7 +44,6 @@ pub fn include_native_callback_modules(
     if src_dir.join("mod.almd").exists() && !ctx.loaded.iter().any(|m| m.3) {
         resolve_self_import(&[crate::intern::sym("self")], Some(&root), &mut ctx)?;
     }
-    // Every sub-module the native code names.
     for segs in self_module_paths(&src_dir) {
         let path = format!("{prefix}.{}", segs.join("."));
         let ident = almide_base::names::module_ident(&path);
@@ -80,8 +60,6 @@ pub fn include_native_callback_modules(
     Ok(versioned_self_names(resolved, &src_dir, &prefix))
 }
 
-/// The text of the package's `native/*.rs` modules (the files the native
-/// build declares as `mod`s), concatenated.
 fn native_sources(root: &Path) -> String {
     let Ok(entries) = std::fs::read_dir(root.join("native")) else { return String::new() };
     let mut paths: Vec<PathBuf> = entries
@@ -93,9 +71,6 @@ fn native_sources(root: &Path) -> String {
     paths.iter().filter_map(|p| std::fs::read_to_string(p).ok()).collect::<Vec<_>>().join("\n")
 }
 
-/// The major `N` of the first `almide_rt_<pkg>_0v<N>_` (module path
-/// `<pkg>_v<N>`) the native code names. (The pre-#3338 spelling
-/// `almide_rt_<pkg>_v<N>_` is no name since dialect epoch 14.)
 fn callback_major(native: &str, pkg: &str) -> Option<u64> {
     let needle = format!("almide_rt_{}_0v", almide_base::names::module_ident(pkg));
     native.match_indices(needle.as_str()).find_map(|(at, _)| {
@@ -106,8 +81,6 @@ fn callback_major(native: &str, pkg: &str) -> Option<u64> {
     })
 }
 
-/// The `self.<path>` of every non-test module under `src/` other than the
-/// root: `src/a/b.almd` is `[a, b]`, `src/a/mod.almd` is `[a]`. Sorted.
 fn self_module_paths(src_dir: &Path) -> Vec<Vec<String>> {
     fn walk(dir: &Path, prefix: &[String], out: &mut Vec<Vec<String>>) {
         let Ok(entries) = std::fs::read_dir(dir) else { return };
@@ -137,9 +110,6 @@ fn self_module_paths(src_dir: &Path) -> Vec<Vec<String>> {
     out
 }
 
-/// The versioned name of every resolved module read from the package's own
-/// `src/`: the root is `<prefix>`, `src/a/b.almd` is `<prefix>.a.b` — the
-/// names a consumer's build gives the same files.
 fn versioned_self_names(resolved: &ResolvedModules, src_dir: &Path, prefix: &str) -> SelfVersionedNames {
     let Ok(src_dir) = src_dir.canonicalize() else { return HashMap::new() };
     let mut out = HashMap::new();

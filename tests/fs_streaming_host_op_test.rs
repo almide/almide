@@ -1,24 +1,3 @@
-//! `fold_lines` / `for_each_line` walk real lines on BOTH legs (#2090).
-//!
-//! #2090 gave these two their own host ops (51/52) so the wasm leg could name
-//! `fs.fold_lines` where it used to borrow `fs.read_lines`' op. Routing them to
-//! `fs_dispatch_r2` was right; letting them fall through to its `_` arm was not.
-//! That arm is the raw-BYTES reader, so the guest — which decodes u32-LE
-//! length-prefixed FRAMES — walked nothing:
-//!
-//! ```text
-//! fs.fold_lines(csv, 0, (acc, line) => acc + parse_row(line))  =>  0   (want 6)
-//! ```
-//!
-//! No error, no wall, no failing assertion: an empty walk returns `init`, which
-//! is a perfectly good Int. `almide test` stayed 440/440 green.
-//!
-//! What DID catch it was a `docs/stdlib/fs.md` run fence, and the reason the
-//! suite missed it is worth pinning: `spec/stdlib/fs_streaming_test.almd` asserts
-//! the same sum, but with an INLINE lambda, and that shape does not take the
-//! structural op path. The doc fence used a NAMED function. So this test uses a
-//! named function deliberately — the callback shape is the routing input.
-
 use std::process::Command;
 
 fn almide() -> &'static str {
@@ -52,8 +31,6 @@ fn run(dir: &std::path::Path, target: Option<&str>) -> String {
     )
 }
 
-/// 1+2+3 = 6 and the three one-character lines total 3. An empty walk answers
-/// `init` (0) on both counts, which is exactly the shape that hid the bug.
 #[test]
 fn a_named_callback_folds_every_line_on_both_legs() {
     let dir = tempfile::tempdir().expect("tempdir");

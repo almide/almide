@@ -3,8 +3,8 @@
 diff --git a/crates/almide-syntax/src/parser/diagnostics.rs b/crates/almide-syntax/src/parser/diagnostics.rs
 --- a/crates/almide-syntax/src/parser/diagnostics.rs
 +++ b/crates/almide-syntax/src/parser/diagnostics.rs
-@@ -155,7 +155,7 @@
-     /// unaffected: its spelling is ASCII.
+@@ -111,7 +111,7 @@ impl Parser {
+ 
      pub(crate) fn report_hidden_chars(&mut self) {
          let found = std::mem::take(&mut self.hidden_chars);
 -        for (ch, line, col) in found {

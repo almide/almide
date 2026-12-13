@@ -1,8 +1,3 @@
-//! The split_once kernel cut in three (split_match.rs): the first byte
-//! occurrence of the separator, and the two pieces around it — the
-//! self-hosted `string_split_once` body (stdlib/string_search.almd),
-//! result for result, minus the option cell and the tuple it would wrap them in.
-
 use almide_ir::IrExpr;
 use wasm_encoder::BlockType;
 
@@ -10,8 +5,6 @@ use crate::emitter::Emitter;
 use crate::*;
 
 impl Emitter<'_> {
-    /// `split_once#at(s, sep)`: the byte index of the first occurrence of
-    /// `sep` in `s`, or -1. An empty `sep` hits at 0 (Rust semantics).
     pub(crate) fn lower_split_at(&mut self, s: &IrExpr, sep: &IrExpr) -> ArmResult {
         self.lower_arg(s, Some(STR), ArgMode::Borrow)?;
         let hs = self.hold_i32()?;
@@ -24,8 +17,6 @@ impl Emitter<'_> {
         i.local_set(hp);
         i.local_get(hs).i32_load(len_memarg()).local_set(hn);
         i.local_get(hp).i32_load(len_memarg()).local_set(hm);
-        // An empty separator hits at 0; otherwise one KMP search (crate::kmp,
-        // #4206), whose result is -1 when the separator is absent.
         i.i32_const(0).local_set(hr);
         i.local_get(hm).if_(BlockType::Empty);
         let kmp = crate::kmp::Kmp { hay: hs, n: hn, pat: hp, m: hm, tbl: ht, k: hk, c: hc, q: hq };
@@ -41,14 +32,10 @@ impl Emitter<'_> {
         Ok(Some(Lowered::scalar(INT)))
     }
 
-    /// `split_once#head(s, at)` = a fresh `s[0 .. at]`, and
-    /// `split_once#tail(s, sep, at)` = a fresh `s[at + len(sep) ..]` (`sep`
-    /// `None`: the head).
     pub(crate) fn lower_split_piece(&mut self, s: &IrExpr, sep: Option<&IrExpr>, at: &IrExpr) -> ArmResult {
         self.lower_arg(s, Some(STR), ArgMode::Borrow)?;
         let hs = self.hold_i32()?;
         self.f.instructions().local_set(hs);
-        // the piece's first byte
         let hstart = self.hold_i32()?;
         match sep {
             Some(sep) => {

@@ -1,15 +1,3 @@
-//! #4787: a Set element or Map key of a generated type (a record, a tuple, a
-//! variant) stayed on the native runtime's linear scan — the runtime hashes
-//! only key types it can name — so building a set of n distinct records was
-//! O(n^2) (40,000 BigInts took 2 s). The native render now gives each such
-//! type canonical key bytes and registers it at the start of `main`, so the
-//! runtime indexes it like an Int or String key. A type whose `==` is not the
-//! derived field-by-field one over exact values (a Float field) keeps the
-//! linear scan.
-//!
-//! Two checks: the render registers exactly the qualifying key types (the old
-//! render registered none), and a program that drives every operation past
-//! the index threshold prints the same answers natively and on wasm.
 use std::process::Command;
 
 const SOURCE: &str = r#"type Point = { x: Int, name: String }
@@ -36,9 +24,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// A Float field: a Set compares it with the collection key equality
-/// (ALS-C11, 0.0 and -0.0 one key), so the native render writes its canonical
-/// bits as the key bytes and every leg answers 20.
 const FLOAT_SOURCE: &str = r#"type Reading = { at: Int, value: Float }
 
 effect fn main() -> Unit = {
@@ -47,9 +32,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// A program that imports `fs`: the bundled `FileStat` decl reaches its type
-/// decls, but the runtime defines that type under its reserved spelling and
-/// the standard codegen never emits the decl, so it must not get a key impl.
 const TWIN_SOURCE: &str = r#"import fs
 
 type Point = { x: Int, name: String }
@@ -71,10 +53,8 @@ fn record_variant_and_tuple_keys_are_registered_and_float_ones_are_not() {
         .and_then(|rest| rest.split('}').next())
         .unwrap_or_else(|| panic!("no key-type registration in the render:\n{rust}"));
     let registered = registration.matches("almide_map_register_key::<").count();
-    // Point (the Set element) and Shape (the Map key).
     assert_eq!(registered, 2, "{registration}");
     assert!(rust.contains("    almide_register_key_types();\n"), "main does not register the key types");
-    // One impl per generated key type, beside the runtime's own impls.
     let user = rust.split("pub use almide_v1_rt::*;").nth(1).unwrap_or(&rust);
     assert_eq!(user.matches("impl AlmideKeyEncode for ").count(), 2, "{user}");
 }
@@ -95,7 +75,6 @@ fn record_keys_answer_the_same_natively_and_on_wasm() {
             assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
             assert_eq!(String::from_utf8_lossy(&out.stdout), expected, "{name} wasm={wasm}");
         }
-        // The standard codegen (the v0 parity oracle) carries the same keys.
         let bin = dir.path().join(format!("{name}_v0"));
         let out = Command::new(env!("CARGO_BIN_EXE_almide"))
             .env("ALMIDE_NO_VERIFIED_OK", "1")

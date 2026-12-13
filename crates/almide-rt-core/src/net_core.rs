@@ -1,20 +1,3 @@
-// net_core (#3620, the net/tcp design): the tcp family, ONE source for two
-// consumers —
-//
-// - runtime/rs/src/net.rs `include!`s this file verbatim and keeps one
-//   `AlmideNetTables` per thread, so the native `almide_rt_net_tcp_*`
-//   intrinsics are thin wrappers over these functions;
-// - almide-wasm-run links this crate and keeps one table per run for the
-//   embedded host's net ops (dropped with the run, which closes every socket,
-//   as process exit does natively).
-//
-// Handles are plain integers: streams and listeners are separate tables, each
-// counting from 0, and a new handle takes the lowest free slot. Every err is
-// net_error_core's text — the class of the failure, never the platform's
-// errno string.
-//
-// Splice discipline (lib.rs): no `crate::` paths, no `mod`, no `use` lines.
-
 include!("net_error_core.rs");
 
 #[derive(Default)]
@@ -70,11 +53,6 @@ impl AlmideNetSlotKind for std::net::UdpSocket {
     }
 }
 
-// The handles opened on THIS thread while an `http.serve` handler runs on it
-// (#4203). The table is one per process (native, #4199) or per run
-// (embedded), but the record is per thread: a handler runs on the serve
-// loop's thread, so a `fan` arm's thread or another serve loop's opens are
-// never in it, and an abort closes only what its own handler opened.
 thread_local! {
     static ALMIDE_NET_REQUEST: std::cell::RefCell<Option<std::vec::Vec<AlmideNetOpened>>> = const { std::cell::RefCell::new(None) };
 }
@@ -102,8 +80,6 @@ pub fn almide_net_request_end() -> std::vec::Vec<AlmideNetOpened> {
     ALMIDE_NET_REQUEST.with(|r| r.borrow_mut().take().unwrap_or_default())
 }
 
-/// The slot behind `h`: the invalid-handle err past the end (a negative
-/// handle included), the closed err for an emptied slot.
 fn almide_net_get<'a, T>(v: &'a mut [Option<T>], kind: &'static str, h: i64) -> Result<&'a mut T, String> {
     let i = usize::try_from(h).ok().filter(|i| *i < v.len()).ok_or_else(|| net_err_invalid_handle(kind, h))?;
     v[i].as_mut().ok_or_else(|| net_err_closed_handle(kind, h))
@@ -113,8 +89,6 @@ fn almide_net_len(f: &'static str, len: i64) -> Result<usize, String> {
     usize::try_from(len).map_err(|_| net_err_negative_len(f, len))
 }
 
-/// Resolve `host:port`. An IP literal (IPv6 bare or in brackets) is parsed,
-/// never looked up; a name goes to the platform resolver.
 fn almide_net_resolve(f: &'static str, host: &str, port: i64) -> Result<std::vec::Vec<std::net::SocketAddr>, String> {
     let head = format!("{f}({}:{port})", almide_rt_errtext_escape(host));
     let port = u16::try_from(port).map_err(|_| net_err_port_range(&head))?;
@@ -179,7 +153,6 @@ fn almide_net_each_out<T>(f: &'static str, operand: &str, port: i64, go: impl Fn
     almide_net_try(f, almide_net_operand(operand).0, port, addrs, go)
 }
 
-/// Try each address in turn; the last failure classifies the err.
 fn almide_net_each<T>(f: &'static str, host: &str, port: i64, go: impl FnMut(&std::net::SocketAddr) -> std::io::Result<T>) -> Result<T, String> {
     let addrs = almide_net_resolve(f, host, port)?;
     almide_net_try(f, host, port, addrs, go)
@@ -242,9 +215,6 @@ impl AlmideNetTables {
     pub fn tcp_read_exact(&mut self, h: i64, len: i64) -> Result<AlmideList<u8>, String> {
         let n = almide_net_len("tcp_read_exact", len)?;
         let s = self.stream(h)?;
-        // The answer grows with the bytes that arrive (#4123): `len` is the
-        // program's number, and allocating it up front aborted the process on
-        // a huge one before a single byte was read.
         let mut chunk = ::std::vec![0u8; n.min(ALMIDE_NET_READ_CHUNK)];
         let mut buf = AlmideList::new();
         while buf.len() < n {
@@ -344,8 +314,6 @@ impl AlmideNetTables {
         usize::try_from(h).ok().and_then(|i| self.streams.get(i)).is_some_and(|s| s.is_some())
     }
 
-    // ── UDP (R-net-02): its own table, counting from 0 like the tcp ones ──
-
     fn udp(&mut self, h: i64) -> Result<&mut std::net::UdpSocket, String> {
         almide_net_get(&mut self.udps, "UdpSocket", h)
     }
@@ -425,16 +393,8 @@ pub fn almide_net_lookup_host(host: &str) -> Result<std::vec::Vec<String>, Strin
     Ok(out)
 }
 
-/// The most one read takes into memory at a time (#4123): a read's buffer is
-/// never the program's `len` itself, which a huge `len` turned into an
-/// allocation failure that aborted the process.
 const ALMIDE_NET_READ_CHUNK: usize = 64 * 1024;
 
-/// One `read` of at most `n` bytes — at most 64 KiB of them, as a read may
-/// always answer fewer than asked; 0 bytes is EOF (or `n == 0`).
-/// A zero-length read answers empty WITHOUT the syscall: Linux's `recv` on
-/// a zero-length buffer waits for data where macOS returns at once, so
-/// `tcp_read(c, 0)` on an idle stream hung on Linux (#3679's CI).
 fn almide_net_read_once(s: &mut std::net::TcpStream, n: usize, f: &'static str) -> Result<AlmideList<u8>, String> {
     if n == 0 {
         return Ok(AlmideList::new());

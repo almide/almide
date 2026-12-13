@@ -1,14 +1,3 @@
-//! Module-level vars of an instantiated GENERIC record on the structural wasm
-//! leg (#2877): `var n: bx.Box[Int]` in a module other than the entry, spelled
-//! through that module's own import alias, and the same shape inside a path
-//! DEPENDENCY (`var counter: cl.Cell[Int]`, the reactive-cell state model).
-//!
-//! The alias spelling used to resolve to the bare `Box` when the module was
-//! registered — its alias was only in scope while the module was checked — so
-//! the global's type named no declaration and the structural leg declined
-//! with `bind-ty:Named`. Forced-structural success proves the structural leg
-//! lowered it (a wall is a hard error), and the output matches native.
-
 use std::path::Path;
 use std::process::Command;
 

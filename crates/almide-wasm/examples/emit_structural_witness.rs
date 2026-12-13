@@ -1,16 +1,3 @@
-//! Print one structural-leg ownership witness (#1696 phase A2) — the
-//! gate.sh feeder for the EXTRACTED kernel-proven checker, mirroring
-//! `almide-mir`'s `emit_cert_from_source` for the incumbent leg.
-//!
-//! Usage: emit_structural_witness <fixture-rel-path> <fn-name>
-//!
-//! Lowers the fixture through the SAME front the product leg uses
-//! (`almide_spine::s5`), arms the witness sink, emits the whole program,
-//! and prints the named function's certificate (v0 event streams, one
-//! object per line) to stdout. Exit 2 if the function was not witnessed —
-//! a straightline-gate regression the gate must fail loudly on, never
-//! skip.
-
 fn main() {
     let mut args = std::env::args().skip(1);
     let (Some(rel), Some(fn_name)) = (args.next(), args.next()) else {
@@ -30,9 +17,6 @@ fn main() {
     almide_wasm::witness::start_collecting();
     let _ = almide_wasm::emit_program(&ir);
     for (name, cert) in almide_wasm::witness::take() {
-        // A `!decline:` / `!poison` line is not a certificate: it falls
-        // through to the exit-2 refusal below instead of reaching a checker
-        // whose parser would skip it (#2754).
         if name == fn_name && !cert.starts_with('!') {
             print!("{cert}");
             return;

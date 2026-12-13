@@ -1,12 +1,3 @@
-// ── IR Visitor trait (read-only) ─────────────────────────────────
-//
-// Centralizes IR tree walking. Each analysis pass implements IrVisitor
-// and overrides only the visit_* methods it needs. The walk_* functions
-// handle exhaustive recursion into child nodes.
-//
-// Adding a new IrExprKind variant requires updating only walk_expr —
-// all passes automatically traverse the new node's children.
-
 use super::*;
 
 /// Read-only visitor for IR trees.
@@ -29,7 +20,6 @@ pub trait IrVisitor: Sized {
 /// variant is still a compile error here until its shape is declared.
 pub fn walk_expr<V: IrVisitor>(v: &mut V, expr: &IrExpr) {
     match &expr.kind {
-        // ── No children ──
         IrExprKind::LitInt { .. } | IrExprKind::LitFloat { .. } | IrExprKind::LitStr { .. }
         | IrExprKind::LitBool { .. } | IrExprKind::Unit | IrExprKind::Var { .. }
         | IrExprKind::FnRef { .. } | IrExprKind::EmptyMap | IrExprKind::OptionNone
@@ -37,7 +27,6 @@ pub fn walk_expr<V: IrVisitor>(v: &mut V, expr: &IrExpr) {
         | IrExprKind::Todo { .. } | IrExprKind::RenderedCall { .. }
         | IrExprKind::EnvLoad { .. } | IrExprKind::ClosureCreate { .. } => {}
 
-        // ── One child ──
         IrExprKind::UnOp { operand: e, .. } | IrExprKind::Lambda { body: e, .. }
         | IrExprKind::Member { object: e, .. } | IrExprKind::TupleIndex { object: e, .. }
         | IrExprKind::OptionalChain { expr: e, .. }
@@ -50,7 +39,6 @@ pub fn walk_expr<V: IrVisitor>(v: &mut V, expr: &IrExpr) {
             v.visit_expr(e);
         }
 
-        // ── Two children, left to right ──
         IrExprKind::BinOp { left: a, right: b, .. }
         | IrExprKind::Range { start: a, end: b, .. }
         | IrExprKind::IndexAccess { object: a, index: b }
@@ -60,19 +48,16 @@ pub fn walk_expr<V: IrVisitor>(v: &mut V, expr: &IrExpr) {
             v.visit_expr(b);
         }
 
-        // ── Three children ──
         IrExprKind::If { cond, then, else_ } => {
             v.visit_expr(cond);
             v.visit_expr(then);
             v.visit_expr(else_);
         }
 
-        // ── A flat sequence of children ──
         IrExprKind::List { elements: xs } | IrExprKind::Tuple { elements: xs }
         | IrExprKind::Fan { exprs: xs } | IrExprKind::RuntimeCall { args: xs, .. }
         | IrExprKind::RustMacro { args: xs, .. } => walk_expr_each(v, xs),
 
-        // ── Name-tagged children (record fields, inline-Rust args) ──
         IrExprKind::Record { fields, .. } | IrExprKind::InlineRust { args: fields, .. } => {
             walk_expr_fields(v, fields)
         }
@@ -81,7 +66,6 @@ pub fn walk_expr<V: IrVisitor>(v: &mut V, expr: &IrExpr) {
             walk_expr_fields(v, fields);
         }
 
-        // ── Shapes with their own traversal order ──
         IrExprKind::Match { subject, arms } => walk_expr_match(v, subject, arms),
         IrExprKind::Block { stmts, expr } => walk_expr_block(v, stmts, expr.as_deref()),
         IrExprKind::ForIn { iterable: lead, body, .. }
@@ -97,23 +81,19 @@ pub fn walk_expr<V: IrVisitor>(v: &mut V, expr: &IrExpr) {
     }
 }
 
-/// The "flat sequence of children" arm of [`walk_expr`].
 fn walk_expr_each<V: IrVisitor>(v: &mut V, exprs: &[IrExpr]) {
     for e in exprs { v.visit_expr(e); }
 }
 
-/// `Block` arm of [`walk_expr`]: every statement, then the tail expression.
 fn walk_expr_block<V: IrVisitor>(v: &mut V, stmts: &[IrStmt], tail: Option<&IrExpr>) {
     for s in stmts { v.visit_stmt(s); }
     if let Some(e) = tail { v.visit_expr(e); }
 }
 
-/// `MapLiteral` arm of [`walk_expr`]: each entry's key, then its value.
 fn walk_expr_map_entries<V: IrVisitor>(v: &mut V, entries: &[(IrExpr, IrExpr)]) {
     for (k, val) in entries { v.visit_expr(k); v.visit_expr(val); }
 }
 
-/// `Match` arm of [`walk_expr`]: subject + per-arm pattern/guard/body.
 fn walk_expr_match<V: IrVisitor>(v: &mut V, subject: &IrExpr, arms: &[IrMatchArm]) {
     v.visit_expr(subject);
     for arm in arms {
@@ -123,7 +103,6 @@ fn walk_expr_match<V: IrVisitor>(v: &mut V, subject: &IrExpr, arms: &[IrMatchArm
     }
 }
 
-/// `Call`/`TailCall` arm of [`walk_expr`]: resolve the call target, then args.
 fn walk_expr_call<V: IrVisitor>(v: &mut V, target: &CallTarget, args: &[IrExpr]) {
     match target {
         CallTarget::Method { object, .. } => v.visit_expr(object),
@@ -133,7 +112,6 @@ fn walk_expr_call<V: IrVisitor>(v: &mut V, target: &CallTarget, args: &[IrExpr])
     for a in args { v.visit_expr(a); }
 }
 
-/// `IterChain` arm of [`walk_expr`]: source, then each step's lambda, then the collector.
 fn walk_expr_iter_chain<V: IrVisitor>(
     v: &mut V,
     source: &IrExpr,
@@ -162,22 +140,15 @@ fn walk_expr_iter_chain<V: IrVisitor>(
     }
 }
 
-/// `ForIn`/`While` arms of [`walk_expr`]: both are "visit the loop-controlling
-/// expression (iterable / cond), then walk every body statement" — identical
-/// shape, so they share one helper.
 fn walk_expr_loop_body<V: IrVisitor>(v: &mut V, lead: &IrExpr, body: &[IrStmt]) {
     v.visit_expr(lead);
     for s in body { v.visit_stmt(s); }
 }
 
-/// Name-tagged child loop shared by [`walk_expr`] — `Record` /
-/// `SpreadRecord` fields and `InlineRust` args all carry `(Sym, IrExpr)`
-/// pairs whose name plays no part in traversal.
 fn walk_expr_fields<V: IrVisitor>(v: &mut V, fields: &[(Sym, IrExpr)]) {
     for (_, val) in fields { v.visit_expr(val); }
 }
 
-/// `StringInterp` arm of [`walk_expr`]: visit each interpolated sub-expression.
 fn walk_expr_string_interp<V: IrVisitor>(v: &mut V, parts: &[IrStringPart]) {
     for p in parts {
         if let IrStringPart::Expr { expr } = p { v.visit_expr(expr); }

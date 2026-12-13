@@ -1,10 +1,3 @@
-//! Novel-item tests for the decision-site ledger (proofs/decision-sites.toml),
-//! condition c2: an item the site has never seen is refused.
-//!
-//! Each test builds its subject from tests/support/novel.rs — a fresh name, a
-//! fresh module, a fresh runtime symbol — or enumerates the declarations the
-//! site reads at run time, so the test covers an item added after it was
-//! written. Each is also the `control_test` its row's c4 patch must turn red.
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -22,9 +15,6 @@ fn run(dir: &Path, args: &[&str]) -> Output {
     Command::new(almide()).args(args).current_dir(dir).stdin(Stdio::null()).output().expect("almide runs")
 }
 
-/// `almide verify` with the real verifier first on `PATH` (built when the run
-/// did not build it, a failed build failing the test): without it the command
-/// stops at `verifier-missing` before judging anything.
 fn run_verify(dir: &Path, args: &[&str]) -> Output {
     Command::new(almide()).args(args).current_dir(dir).stdin(Stdio::null())
         .env("PATH", support_verifier::path_with_verifier(None))
@@ -61,8 +51,6 @@ fn refused_with(o: &Output, code: &str, what: &str) {
     assert!(t.contains(code), "{what}: refused without {code}\n{t}");
 }
 
-/// effect.e006-isolation: an effect fn with a fresh name, in a fresh module,
-/// called from a pure fn.
 #[test]
 fn novel_e006_fresh_effect_fn_in_a_fresh_module() {
     let m = novel::module();
@@ -75,7 +63,6 @@ fn novel_e006_fresh_effect_fn_in_a_fresh_module() {
     refused_with(&run(&proj, &["check", "src/main.almd"]), "E006", "a pure fn calling a fresh module's effect fn");
 }
 
-/// critical.extern-decl: an `@extern` fn with a fresh name under `--profile critical`.
 #[test]
 fn novel_extern_fn_with_a_fresh_name_under_critical() {
     let f = novel::ident("ext");
@@ -97,9 +84,6 @@ fn arg_for(ty: &str) -> &'static str {
     }
 }
 
-/// critical.memory-unsafe-call: EVERY public stdlib fn the stdlib declares
-/// `@memory_unsafe`, read from the declarations at run time, is refused under
-/// `--profile critical` — a fn marked later is covered without editing this.
 #[test]
 fn novel_every_memory_unsafe_stdlib_fn_under_critical() {
     let declared = novel::stdlib_fns_declared("@memory_unsafe");
@@ -126,7 +110,6 @@ fn novel_every_memory_unsafe_stdlib_fn_under_critical() {
     assert!(judged >= 5, "only {judged} @memory_unsafe fns could be called");
 }
 
-/// prim.e085-intrinsic-attr: a fresh fn binding a fresh runtime symbol.
 #[test]
 fn novel_user_intrinsic_with_a_fresh_runtime_symbol() {
     let f = novel::ident("bind");
@@ -138,7 +121,6 @@ fn novel_user_intrinsic_with_a_fresh_runtime_symbol() {
     refused_with(&run(&proj, &["check", "src/main.almd"]), "E085", "a fresh @intrinsic");
 }
 
-/// prim.stdlib-authority: a `stdlib/<fresh>.almd` layout is not the stdlib.
 #[test]
 fn novel_stdlib_layout_with_a_fresh_stem() {
     let stem = novel::module();
@@ -150,14 +132,10 @@ fn novel_stdlib_layout_with_a_fresh_stem() {
     refused_with(&run(&proj, &["check", &format!("stdlib/{stem}.almd")]), "E085", "a stdlib-shaped layout with a fresh stem");
 }
 
-/// front.checker-budgets: the doubling chain and the Bool matrix with fresh
-/// names; each ends in its budget's code.
 #[test]
 fn novel_budget_shapes_with_fresh_names() {
     let v = novel::ident("t");
     let mut s = format!("effect fn main() -> Unit = {{\n  let {v}0 = 1\n");
-    // 12 doublings: 4096 nodes against the 256-node budget, cheap with or
-    // without it (so the control, the budget removed, fails fast).
     for i in 1..=12 {
         s.push_str(&format!("  let {v}{i} = ({v}{}, {v}{})\n", i - 1, i - 1));
     }
@@ -166,7 +144,6 @@ fn novel_budget_shapes_with_fresh_names() {
     refused_with(&run(&proj, &["check", "src/main.almd"]), "E111", "a fresh doubling chain");
 
     let f = novel::ident("f");
-    // 12 columns: 2^12 witness steps against the 400-step budget.
     let width = 12;
     let params: Vec<String> = (0..width).map(|i| format!("{v}{i}: Bool")).collect();
     let subject: Vec<String> = (0..width).map(|i| format!("{v}{i}")).collect();
@@ -188,9 +165,6 @@ fn novel_budget_shapes_with_fresh_names() {
     refused_with(&run(&proj2, &["check", "src/main.almd"]), "E113", "a fresh Bool matrix");
 }
 
-/// fsscope.beneath-walk: a rooted read through a fresh symlink, made inside
-/// a fresh root and pointing at a fresh directory outside it, is refused on
-/// both targets — the walk from the root's descriptor follows no link.
 #[cfg(unix)]
 #[test]
 fn novel_beneath_walk_through_a_fresh_symlink() {
@@ -211,8 +185,6 @@ fn novel_beneath_walk_through_a_fresh_symlink() {
     }
 }
 
-/// deps.cache-only: the MCP check route never fetches a dependency it has not
-/// seen — a fresh name at a fresh source is reported, nothing is cloned.
 #[test]
 fn novel_mcp_check_does_not_fetch_a_fresh_dependency() {
     let dep = novel::ident("dep");
@@ -251,9 +223,6 @@ fn novel_mcp_check_does_not_fetch_a_fresh_dependency() {
     assert!(std::fs::read_dir(&cache).map(|mut d| d.next().is_none()).unwrap_or(true), "almide_check wrote into the cache");
 }
 
-/// critical.profile-arming: a fresh profile name is refused on every check
-/// route, as is a fresh `--allow` name under `critical` and `--allow` without
-/// the profile; `--profile critical` itself checks.
 #[test]
 fn novel_a_fresh_profile_name_or_grant_is_refused() {
     let (_td, proj) = project(&[("src/main.almd", "fn main() -> Unit = println(\"hi\")\n".to_string())]);
@@ -275,8 +244,6 @@ fn novel_a_fresh_profile_name_or_grant_is_refused() {
     assert!(o.status.success(), "control: --profile critical did not check:\n{}", text(&o));
 }
 
-/// verify.e051-dialect-ahead: a stamp for a fresh epoch far above any this
-/// compiler speaks is E051, on the entry and on an imported module.
 #[test]
 fn novel_a_fresh_future_dialect_stamp_is_refused() {
     let epoch = novel::fs_op().to_string();
@@ -294,8 +261,6 @@ fn novel_a_fresh_future_dialect_stamp_is_refused() {
     assert!(run(&proj3, &["check", "src/main.almd"]).status.success(), "control: an unstamped file did not check");
 }
 
-/// deps.graph-budget: a chain of fresh path dependencies one deeper than the
-/// depth budget is refused before anything past the budget is read.
 #[test]
 fn novel_a_fresh_dependency_chain_past_the_depth_budget_is_refused() {
     let td = tempfile::TempDir::new().unwrap();
@@ -317,22 +282,14 @@ fn novel_a_fresh_dependency_chain_past_the_depth_budget_is_refused() {
         let t = text(&o);
         assert!(!o.status.success() && t.contains("dependency chain too deep") && t.contains(&names[63]), "`almide {}` took a chain past the depth budget:\n{t}", args.join(" "));
     }
-    // The count budget, lowered on the command line (the one place a budget
-    // is set, ADR-0030 D3), refuses the same fresh graph by its size.
     let o = run(&app, &["--budget", "dependency_count=3", "check", "src/main.almd"]);
     let t = text(&o);
     assert!(!o.status.success() && t.contains("too many dependencies"), "a graph past the count budget was taken:\n{t}");
-    // Control: the same chain cut to the budget resolves.
     write(td.path().join(&names[60]).join("almide.toml"), format!("[package]\nname = \"{}\"\nversion = \"0.1.0\"\n", names[60]));
     let o = run(&app, &["check", "src/main.almd"]);
     assert!(o.status.success(), "control: a chain within the budget did not check:\n{}", text(&o));
 }
 
-/// effect.e109-value-gate: a pure fn with a fresh name that runs a fresh
-/// effect fn of a fresh module only through a value (a record field `main`
-/// filled with a closure) is
-/// E109 on every route that judges the program, check --effects included
-/// (#4847); calling the same effect fn from an effect fn checks.
 #[test]
 fn novel_a_pure_fn_running_a_fresh_effect_fn_through_a_value_is_refused() {
     let (m, eff, pure) = (novel::module(), novel::ident("eff"), novel::ident("pure"));
@@ -351,10 +308,6 @@ fn novel_a_pure_fn_running_a_fresh_effect_fn_through_a_value_is_refused() {
     assert!(o.status.success(), "control: an effect fn running it through a value did not check:\n{}", text(&o));
 }
 
-/// verify.verify-command: `almide verify` pins its certificate to the module
-/// this build produces; a file of fresh bytes at the default output path of
-/// a fresh entry is refused as another module, never certified; with the
-/// file gone the bundle names no artifact (nothing is refused).
 #[test]
 fn novel_verify_refuses_a_fresh_file_that_is_not_the_built_module() {
     let stem = novel::module();
@@ -371,11 +324,6 @@ fn novel_verify_refuses_a_fresh_file_that_is_not_the_built_module() {
     assert!(!text(&o).contains("is not the module"), "control: with no file there is nothing to mismatch:\n{}", text(&o));
 }
 
-/// effect.e095-serve-closure (owner ruling 2026-11-24): the serve app's slot
-/// is the one its declaration marks `@instance_closed`, carried through a
-/// wrapper's inferred slot. A fresh module wraps `http.serve` under a fresh
-/// fn name, and the app its caller passes reads a fresh local: refused, on
-/// the route that runs nothing (check) and on the one that builds.
 #[test]
 fn novel_a_fresh_serve_wrapper_whose_app_reads_a_local_is_refused() {
     let m = novel::module();
@@ -397,10 +345,6 @@ fn novel_a_fresh_serve_wrapper_whose_app_reads_a_local_is_refused() {
     }
 }
 
-/// The declarations E095 and E008 read: every `@concurrent` /
-/// `@instance_closed` argument of a bundled stdlib fn names a parameter of
-/// it (an unknown name would silently declare no slot), and the serve app is
-/// one of the instance-closed slots.
 #[test]
 fn every_stdlib_slot_attribute_names_a_parameter() {
     let bad = almide_frontend::concurrent_reach::stdlib_slot_attributes_naming_no_parameter();
@@ -408,11 +352,6 @@ fn every_stdlib_slot_attribute_names_a_parameter() {
     assert_eq!(almide_frontend::concurrent_reach::stdlib_closed_slots("http", "serve"), vec![1], "http.serve's app is not instance-closed");
 }
 
-/// media.e116-header-write (owner ruling 2026-11-24): the response's header
-/// writer refuses an owned header name whatever its source. The name arrives
-/// at run time (argv), in a fresh mix of cases, held by a fresh local — no
-/// literal the check-time E116 could read — and both writers (`set_header`,
-/// `with_headers`) abort on both targets, with the C-275 message.
 #[test]
 fn novel_a_header_name_known_only_at_run_time_is_refused_by_the_writer() {
     let local = novel::ident("field");
@@ -435,12 +374,6 @@ fn novel_a_header_name_known_only_at_run_time_is_refused_by_the_writer() {
     }
 }
 
-/// scope.e033-opaque-outside-module: two fresh dependencies each declare a
-/// `mod type` record under one fresh name, so the bare spelling names two
-/// opaque types. A root fn reading a field through that bare name is refused
-/// (it is foreign here whichever one it names); building the value through
-/// the dependency's own fn checks. The ambiguous bare name used to resolve to
-/// no record at all, and the read was admitted.
 #[test]
 fn novel_a_bare_opaque_name_two_fresh_dependencies_share_is_refused() {
     let ty = format!("T{}", novel::ident("vault"));
@@ -477,12 +410,6 @@ fn novel_a_bare_opaque_name_two_fresh_dependencies_share_is_refused() {
     }
 }
 
-/// purity.host-ops-classify: a dotted call into a module outside the
-/// capability list is judged by what its serving body reaches, never by the
-/// module's list. Every host op the floor declares (`@prim_op(host)`, read
-/// from stdlib/prim.almd at run time, so an op added later is covered) that
-/// has no host-op row is uncounted; a fresh user module's call has no stdlib
-/// body and is not.
 #[test]
 fn novel_every_floor_host_op_without_a_row_is_an_uncounted_host_call() {
     let ops: Vec<String> = novel::stdlib_fns_declared("@prim_op(host)").into_iter().filter(|(m, _, _)| m == "prim").map(|(_, f, _)| format!("prim.{f}")).collect();
@@ -498,10 +425,6 @@ fn novel_every_floor_host_op_without_a_row_is_an_uncounted_host_call() {
     assert!(!almide_mir::host_ops::is_uncounted_host_call(&user), "{user}: a user module's call has no stdlib body");
 }
 
-/// witness.call-modes-skip: a callee outside the program under a FRESH name —
-/// a fresh `__` helper, a fresh `module.fn` — is in no set the render serves,
-/// so it gets the out-of-range row the checker rejects, whatever its
-/// spelling (almide_mir::certificate::render_served_callee, #4828).
 #[test]
 fn novel_a_fresh_out_of_program_callee_is_rejected_whatever_its_spelling() {
     use almide_mir::{CallArg, Init, MirFunction, Op, Repr, ValueId};
@@ -523,12 +446,6 @@ fn novel_a_fresh_out_of_program_callee_is_rejected_whatever_its_spelling() {
     }
 }
 
-/// verify.native-calls-hosts: every host op the table admits — of ANY
-/// capability module, enumerated from `host_ops::HOST_OPS` at run time, so a
-/// row added later is covered — is recorded as a host call in the native-calls
-/// witness the native build judges, and its id is one the verifier names; a
-/// call the named sets do not name (a fresh runtime symbol, in a class module
-/// or a fresh one) gets the out-of-range id, which the verifier rejects.
 #[test]
 fn novel_every_native_host_call_is_judged_and_a_fresh_one_rejected() {
     use almide_mir::host_ops::{native_host_call_count, native_host_id_of_call, HostOp, HOST_OPS};
@@ -547,9 +464,6 @@ fn novel_every_native_host_call_is_judged_and_a_fresh_one_rejected() {
         let hosts = header.rsplit('|').next().unwrap_or_default();
         let classed = almide_mir::host_ops::native_host_class(row.module).is_some();
         if hosts.trim().is_empty() && classed {
-            // A class call served through the runtime body its declaration
-            // names (a walker's typed twin) is recorded at that site, by the
-            // symbol it calls, not under this name.
             continue;
         }
         assert!(!hosts.trim().is_empty(), "`{call}`: a host call with no host id is not judged (witness header `{header}`)");
@@ -558,8 +472,6 @@ fn novel_every_native_host_call_is_judged_and_a_fresh_one_rejected() {
             assert!(verify(id), "`{call}`: its host id {id} is not one the verifier names");
             judged += 1;
         } else {
-            // Only a class call the floor does not serve may go unnamed (the
-            // render refuses it before any witness); a row call never does.
             assert!(classed && !almide_mir::native_floor::has_native_host_route(&call), "`{call}`: a served host call got the out-of-range id {id}");
             assert!(!verify(id));
         }
@@ -575,14 +487,6 @@ fn novel_every_native_host_call_is_judged_and_a_fresh_one_rejected() {
     }
 }
 
-/// witness.subset-gate: a NOVEL compiler arm — one the gate's arm table has
-/// never seen, taking a literal callback with neither a loop activation nor a
-/// closure value (`almide_wasm::test_novel_callback_arm`) — is refused by the
-/// module-call audit (`module-arm:unaudited`), whatever the table says about
-/// the call's name. The subjects are read from the stdlib declarations at run
-/// time: every `list` predicate HOF with a scalar result. Without the novel
-/// arm the same frame is certified (the positive case), so the refusal is the
-/// arm's, not the program's.
 #[test]
 fn novel_a_callback_arm_with_no_activation_is_refused_by_the_module_call_audit() {
     let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("stdlib/list.almd")).unwrap();
@@ -621,12 +525,6 @@ fn novel_a_callback_arm_with_no_activation_is_refused_by_the_module_call_audit()
     }
 }
 
-/// purity.effect-classification / pure.e092-reach (#4827, #4951): every
-/// stdlib fn the classification charges nothing — enumerated from the
-/// bundled sources at run time, so a fn added later is judged too — reaches
-/// no floor host op and no output builtin; and a FRESH fn added to a module
-/// whose fns are charged nothing, writing a file or stderr through a fresh
-/// helper, is refused, while the same fn declaring its leaf is not.
 #[test]
 fn novel_a_fresh_uncharged_stdlib_fn_reaching_a_category_is_refused() {
     use almide_ir::effect::uncharged_fns_reaching_a_category;
@@ -645,7 +543,6 @@ fn novel_a_fresh_uncharged_stdlib_fn_reaching_a_category_is_refused() {
         let (bad, _) = uncharged_fns_reaching_a_category(Some((module, prog)));
         assert!(bad.contains(&format!("{module}.{f}")), "{module}: a fresh fn reaching {leaf} through a fresh helper is admitted: {bad:?}");
         if module != "string" {
-            // A `Pure` module may declare no category; elsewhere the fn says it.
             let declared = format!("{real}\nfn {helper}(p: String) -> Int = {body}\n@category(\"{leaf}\")\nfn {f}(p: String) -> Int = {helper}(p)\n");
             let prog = almide_lang::parse_cached(Box::leak(declared.into_boxed_str())).expect("parses");
             let (bad, _) = uncharged_fns_reaching_a_category(Some((module, prog)));
@@ -654,11 +551,6 @@ fn novel_a_fresh_uncharged_stdlib_fn_reaching_a_category_is_refused() {
     }
 }
 
-/// #4951: a `@pure` fn may not call a testing assertion — each aborts and
-/// writes its report to stderr, so each is declared `@halts`.
-/// Every public `testing.assert_*` fn, enumerated from the module's source at
-/// run time, is refused E092 through a fresh `@pure` fn; the control is the
-/// same `@pure` fn calling a pure stdlib fn.
 #[test]
 fn a_pure_fn_calling_a_testing_assertion_is_refused_4951() {
     let src = almide_lang::stdlib_info::bundled_source("testing").expect("testing has a source");
@@ -688,9 +580,6 @@ fn a_pure_fn_calling_a_testing_assertion_is_refused_4951() {
             "src/main.almd",
             format!("import testing\n\n@pure\nfn {f}() -> Unit = {}\n\neffect fn main() -> Unit = {f}()\n", call(a)),
         )]);
-        // `assert_aborts` runs only as a direct call in a test block, so a
-        // `@pure` fn calling it is refused first by E099 (it declares the
-        // same leaves).
         let code = if a == "assert_aborts" { "E099" } else { "E092" };
         refused_with(&run(&proj, &["check", "src/main.almd"]), code, &format!("a @pure fn calling testing.{a}"));
     }
@@ -703,12 +592,6 @@ fn a_pure_fn_calling_a_testing_assertion_is_refused_4951() {
     assert!(o.status.success(), "the control is refused:\n{}", text(&o));
 }
 
-/// effect.flow-categories: a protocol requirement called through a type
-/// variable runs the conformer the instantiation picks, so the dispatch is
-/// charged with it. A fresh protocol, a fresh conforming type whose method
-/// writes a file and a fresh generic fn dispatching on it: `[permissions]`
-/// refuses the program for `FS.write`. The control is the same program whose
-/// conformer only computes.
 #[test]
 fn novel_a_dispatch_through_a_fresh_protocol_is_charged_with_its_conformer() {
     let proto = format!("P{}", novel::ident("roto"));
@@ -739,11 +622,6 @@ fn novel_a_dispatch_through_a_fresh_protocol_is_charged_with_its_conformer() {
     assert!(o.status.success(), "the computing conformer is refused:\n{}", text(&o));
 }
 
-/// effect.flow-categories: a call no rule answers for — a fresh name the
-/// program does not define and no stdlib source declares, a fresh runtime
-/// symbol whose head names no classified module — is unknown, and the fn
-/// that makes it is charged every category (⊤), never none. The control is
-/// the same program before its calls are renamed.
 #[test]
 fn novel_an_unknown_callee_is_charged_every_category() {
     use almide::codegen::pass::NanoPass;
@@ -801,11 +679,6 @@ fn novel_an_unknown_callee_is_charged_every_category() {
     }
 }
 
-/// purity.effect-classification: a call the classification cannot answer
-/// for is unknown and carries every category, never none — a fresh runtime
-/// symbol (its head names no module), a fresh fn of a classified module (no
-/// stdlib source declares it), a fresh module. The controls are a declared
-/// pure fn and a declared host fn, which carry what they declare.
 #[test]
 fn novel_an_unknown_stdlib_call_or_runtime_symbol_is_every_category() {
     use almide_ir::effect::{runtime_symbol_effect, stdlib_call_effect, Effect};

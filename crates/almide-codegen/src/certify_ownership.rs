@@ -1,48 +1,3 @@
-//! Native ownership certifier (#2231): re-derive what each variable
-//! occurrence DOES from the final IR and check it against the verdicts the
-//! ownership passes committed to — a param's borrow mode, a `Clone` node —
-//! independently of the passes that produced them.
-//!
-//! rustc is the linear-lifetime checker for every move and borrow the emitted
-//! Rust spells, and a wrong verdict in that direction is a loud build error.
-//! The direction rustc cannot see is the OTHER one: a value cloned where a
-//! borrow would do, a param owned that no occurrence ever consumes. Such a
-//! program builds, prints the right lines on both legs, and only allocates
-//! more than it should (the allocation ledger, #2228, pins six programs; this
-//! certifier checks every function of every build). roc's `arc_certify` and
-//! Swift's `SILOwnershipVerifier` are the references: the emitted schedule is
-//! re-checked against the ownership rules on every debug compile.
-//!
-//! The evidence is the one use-kind walk the passes themselves read
-//! ([`UseSites`], `ExplicitBorrows` oracle: after `BorrowInsertion` every
-//! borrow is a `Borrow` node, so a bare argument is consumed). Three checks:
-//!
-//! - **C1 borrowed-then-consumed**: a param rendered `&T` / `&str` / `&[T]`
-//!   has an occurrence that moves it (returned, concatenated, built into a
-//!   constructor, handed bare to a call slot, assigned, iterated by value)
-//!   outside any closure and not under a `Clone`. rustc refuses this too
-//!   (E0507); the certifier names the pass instead of the borrow checker.
-//! - **C3 clone-at-last-use**: a `Clone` of an owned local or owned param
-//!   outside every loop and closure, with no later occurrence of that
-//!   variable anywhere in the body. Ownership was available; the clone is a
-//!   copy for nothing. rustc is blind to it.
-//! - **C4 owned-never-consumed**: a heap-typed param rendered owned with no
-//!   occurrence that needs ownership — nothing moves it, mutates it, captures
-//!   it, or hands it on — so every caller pays a clone the body never uses.
-//!   rustc is blind to it.
-//! - **C5 closure-escape** (#2288): a fn-typed param rendered `&dyn Fn` whose
-//!   callable escapes the call (returned, stored, captured, handed to an
-//!   owned slot), or a closure literal boxed as `Rc<dyn Fn>` at a slot the
-//!   callee borrows — the allocation the borrowed slot exists to remove.
-//!
-//! Each check errs towards silence: an occurrence whose meaning depends on
-//! the callee (a method receiver, a match scrutinee, a computed callee, a
-//! capture) JUSTIFIES ownership for C4 and is NOT a consumption for C1, and
-//! C3 skips every variable the passes treat specially (shared cells, COW
-//! locals, always-clone vars, loop binders, TCO-owned params, globals,
-//! pattern binders). A violation is therefore a real defect or a rule the
-//! pass holds and this file does not yet state — never noise.
-
 use std::collections::{HashMap, HashSet};
 use almide_ir::*;
 use almide_ir::annotations::CodegenAnnotations;
@@ -60,10 +15,6 @@ pub fn certify(program: &IrProgram) -> Vec<String> {
     out
 }
 
-/// **C5 closure-escape, the call-site half** (#2288): a closure literal
-/// boxed as an `Rc<dyn Fn>` (`RcWrap`) handed to a slot the callee borrows
-/// (`&dyn Fn`) — the allocation the borrowed slot exists to remove. The
-/// body half (a borrowed fn param that escapes) is [`certify_param`]'s.
 fn certify_closure_sites(program: &IrProgram) -> Vec<String> {
     use almide_ir::visit::{walk_expr, IrVisitor};
     let sigs: HashMap<String, Vec<(ParamBorrow, bool)>> = program.functions.iter()
@@ -107,9 +58,6 @@ fn has_native_binding(f: &IrFunction) -> bool {
 /// the types the pass can borrow at all — an enum, tuple or matrix param has
 /// no borrowed form yet, so its `Own` is the only mode, not a wrong one.
 pub fn certify_fn(f: &IrFunction, vars: &VarTable, ann: &CodegenAnnotations, records: &HashSet<String>, variants: &HashSet<String>) -> Vec<String> {
-    // The native wrapper replaces this fallback body completely. Its typed
-    // host adapter and rustc own the ABI checks; applying the wrapper's borrow
-    // modes to a body that is never emitted produces false C1/C5 violations.
     if has_native_binding(f) { return Vec::new(); }
     let sites = UseSites::of_expr(&f.body, Site::Result, &ExplicitBorrows);
     let uses: Vec<&Use> = sites.iter().collect();
@@ -118,18 +66,8 @@ pub fn certify_fn(f: &IrFunction, vars: &VarTable, ann: &CodegenAnnotations, rec
     out
 }
 
-/// C1 / C4 for one param: `None` when its verdict holds.
 fn certify_param(f: &IrFunction, p: &IrParam, uses: &[&Use], sites: &UseSites, ann: &CodegenAnnotations, records: &HashSet<String>, variants: &HashSet<String>) -> Option<String> {
     let mine: Vec<&Use> = uses.iter().copied().filter(|u| u.var == p.var).collect();
-    // C5, the body half (#2288): a fn-typed param rendered `&dyn Fn` whose
-    // callable nevertheless escapes the call — the same predicate the
-    // verdict applied (`fn_param_escapes`), re-read on the final IR. Judged
-    // before the heap guard: a callable is not a heap value to C1/C4. A bare
-    // argument is the reference passing through (`BorrowLowering` strips the
-    // `&` of a param that already is one; an `Rc` slot would be rustc's
-    // type error), exactly as C1 reads it; a reassignment is the tail-call
-    // loop carrying the reference into its next iteration (`f = __tco_tmp_f`,
-    // spelled by `TailCallOpt` after the verdict).
     if p.borrow == ParamBorrow::Ref && matches!(p.ty, Ty::Fn { .. }) {
         let u = mine.iter().find(|u| {
             crate::pass_borrow_inference::fn_param_escapes(u) && !reference_passes_through(u) && u.site != Site::Reassign
@@ -142,19 +80,10 @@ fn certify_param(f: &IrFunction, p: &IrParam, uses: &[&Use], sites: &UseSites, a
     if !heap(&p.ty) || p.open_record.is_some() {
         return None;
     }
-    // A variant param whose matches only read their payloads is matched by
-    // reference (the borrow pass's rule, `scrutinee_binders_borrow_only`):
-    // its subject position justifies nothing.
     let subject_reads = crate::pass_borrow_inference::is_named_in(&p.ty, variants)
         && crate::pass_borrow_inference::scrutinee_binders_borrow_only(&f.body, p.var, sites, &ann.always_clone_vars);
     match p.borrow {
         ParamBorrow::Ref | ParamBorrow::RefStr | ParamBorrow::RefSlice => {
-            // A reference handed bare to a call slot, bound to a local, or
-            // iterated is the reference itself passing through (`g(v)`,
-            // `let w = v`, `for x in v.items` with `v: &T`), not a move of
-            // the value — those positions C1 does not count for a param
-            // that IS a reference; what remains is returning it, building
-            // it into a value, or concatenating it.
             let u = mine.iter().find(|u| definitely_consumes(u) && !reference_passes_through(u))?;
             Some(format!(
                 "[C1 borrowed-then-consumed] {}: param `{}: {:?}` is rendered {:?} but is consumed at a {:?} position (chain {:?}) — BorrowInsertion's verdict is wrong for this body",
@@ -162,10 +91,6 @@ fn certify_param(f: &IrFunction, p: &IrParam, uses: &[&Use], sites: &UseSites, a
             ))
         }
         ParamBorrow::Own if owned_verdict_is_checkable(f, p, ann) && (crate::pass_borrow_inference::is_borrow_eligible(&p.ty, records) || crate::pass_borrow_inference::is_named_in(&p.ty, variants)) => {
-            // A param whose every occurrence is a `Clone` (a capture
-            // materialised per closure) costs the same owned or borrowed —
-            // each clone would be a `to_owned()` — so its ownership is not
-            // a defect.
             let only_cloned = !mine.is_empty() && mine.iter().all(|u| u.site == Site::Clone && u.depth == 0);
             if only_cloned || mine.iter().any(|u| justifies_ownership(u) && !(subject_reads && u.site == Site::Scrutinee)) {
                 return None;
@@ -180,23 +105,9 @@ fn certify_param(f: &IrFunction, p: &IrParam, uses: &[&Use], sites: &UseSites, a
     }
 }
 
-/// C3 over the body: every `Clone` of an owned local or owned param that is
-/// the variable's last occurrence.
 fn certify_last_use_clones(f: &IrFunction, vars: &VarTable, ann: &CodegenAnnotations, uses: &[&Use]) -> Vec<String> {
     let owned_params: HashSet<VarId> = f.params.iter().filter(|p| p.borrow == ParamBorrow::Own && !p.is_mut).map(|p| p.var).collect();
     let let_bound = let_bound_by_value(&f.body);
-    // #2410: `in_loop` no longer abstains unconditionally. A FRESH binder is
-    // bound inside the loop body and rebound on every iteration, its scope
-    // ending with that iteration, so it cannot survive into the next one and
-    // its last occurrence in the body IS its dynamically last one — judgeable
-    // exactly as a non-loop clone is. The clone pass already decides this case
-    // the same way (`pass_clone.rs:551`:
-    // `… && (!ctx.in_loop || ctx.fresh.contains(&id))`), so abstaining here
-    // meant the certifier could not see the very case the pass was deciding —
-    // which is why #2316 (a local bound in a branch inside a loop, cloned at
-    // its last use) was invisible to the ledger before AND after its fix.
-    // A NON-fresh in-loop clone keeps abstaining: that variable outlives the
-    // iteration, so its lexically last occurrence is not its dynamically last.
     let loop_fresh = loop_fresh_union(&f.body);
     let mut out = Vec::new();
     for (i, u) in uses.iter().enumerate() {
@@ -209,14 +120,6 @@ fn certify_last_use_clones(f: &IrFunction, vars: &VarTable, ann: &CodegenAnnotat
         if !candidate || clone_is_special(v, ann) || is_closure_value(&vars.get(v).ty) {
             continue;
         }
-        // Another occurrence in the SAME outermost statement that holds a
-        // borrow of the var while this clone's consumer runs — a `&v`
-        // argument, a place read (`v.f`, `v[i]`), a bare interpolation part
-        // `format_args!` borrows — makes the clone necessary (the E0505 the
-        // clone pass's guards exist for, #809 / #866 / #1829). The OUTERMOST
-        // statement, not the innermost: a capture-clone binding sits in a
-        // block of its own in front of the closure, inside the interpolation
-        // that holds the borrow (`"${k} ${zip_with(.., (x, y) => k)}"`).
         let borrowed_in_stmt = uses.iter().any(|w| w.var == v && w.top_stmt == u.top_stmt && !std::ptr::eq(*w, *u) && matches!(
             w.site,
             Site::Borrow { .. } | Site::Arg(SlotMode::Borrow | SlotMode::Mut) | Site::Member | Site::TupleIndex
@@ -235,30 +138,21 @@ fn certify_last_use_clones(f: &IrFunction, vars: &VarTable, ann: &CodegenAnnotat
     out
 }
 
-/// A position that MOVES the value out of the variable, read at closure
-/// depth 0 and not under a `Clone` (a cloned operand records `Site::Clone`).
 fn definitely_consumes(u: &Use) -> bool {
     if u.depth > 0 {
         return false;
     }
-    // An interpolation part is formatted through `format_args!`, which
-    // borrows it for the call: not a move (the clone pass keeps a bare
-    // `String` part bare for the same reason).
     let moving = |s: &Site| matches!(
         s,
         Site::Result | Site::Concat | Site::Arg(SlotMode::Consume)
             | Site::Callback | Site::Iterable { consumed: true } | Site::FoldInit | Site::Assigned
     ) || matches!(s, Site::Construct(c) if *c != Ctor::Interp);
     match u.chain {
-        // `p.field` moved out of a borrowed `p` is the same defect (E0507).
         Some(c) => c.heap && moving(&c.top),
         None => moving(&u.site),
     }
 }
 
-/// The moving positions a REFERENCE flows through unchanged: a bare call
-/// argument, a bind, an iterable (the renderer iterates `&v.items`), and a
-/// projection chain ending in one of those.
 fn reference_passes_through(u: &Use) -> bool {
     let through = |s: &Site| matches!(s, Site::Arg(SlotMode::Consume) | Site::Assigned | Site::Iterable { .. });
     match u.chain {
@@ -267,12 +161,6 @@ fn reference_passes_through(u: &Use) -> bool {
     }
 }
 
-/// A position that NEEDS the variable owned, or whose need this file cannot
-/// decide and therefore grants: any capture, any write, any `&mut` reach, a
-/// receiver, a scrutinee, a computed callee, an iteration whose body
-/// consumes the elements, a `Mut` slot. An iteration whose body only READS
-/// its elements (`element_reads_only`, the walk's `Iterable::consumed`)
-/// justifies nothing: the source iterates from a borrow (#2287).
 fn justifies_ownership(u: &Use) -> bool {
     definitely_consumes(u)
         || u.depth > 0
@@ -283,15 +171,9 @@ fn justifies_ownership(u: &Use) -> bool {
             Site::Scrutinee | Site::Receiver | Site::Callee | Site::Iterable { consumed: true }
                 | Site::Arg(SlotMode::Mut) | Site::Borrow { mutable: true } | Site::Construct(Ctor::Interp)
         )
-        // A heap field moved straight off the param into a record literal:
-        // `CloneInsertion` moves it out of an owned final-use record
-        // (`pass_clone_record_fields`) — the borrow pass owns for it too.
         || matches!(u.chain, Some(c) if c.heap && matches!(c.top, Site::Scrutinee | Site::Receiver | Site::Callee | Site::Borrow { mutable: true } | Site::Construct(Ctor::Record)))
 }
 
-/// Is an `Own` verdict on `p` one this file can judge? Entry points, tests,
-/// attributed / extern / exported fns, `mut` params, defaulted params and
-/// the TCO-owned accumulators all own for reasons outside the body.
 fn owned_verdict_is_checkable(f: &IrFunction, p: &IrParam, ann: &CodegenAnnotations) -> bool {
     !p.is_mut
         && p.default.is_none()
@@ -304,9 +186,6 @@ fn owned_verdict_is_checkable(f: &IrFunction, p: &IrParam, ann: &CodegenAnnotati
         && !ann.tco_owned_params.contains(&p.var)
 }
 
-/// A variable whose `Clone` the passes place for a reason this file does not
-/// model: shared cells, COW locals, always-clone vars, loop binders, counting
-/// vars, TCO accumulators, module globals.
 fn clone_is_special(v: VarId, ann: &CodegenAnnotations) -> bool {
     ann.shared_mut_vars.contains(&v)
         || ann.needs_cow.contains(&v)
@@ -320,10 +199,6 @@ fn clone_is_special(v: VarId, ann: &CodegenAnnotations) -> bool {
         || ann.is_rc_cow(&v)
 }
 
-
-/// The variables `let` / `var`-bound BY VALUE in `body` — not a pattern
-/// binder (which may bind a reference into a borrowed scrutinee) and not a
-/// bind whose value is itself a `Borrow`.
 fn let_bound_by_value(body: &IrExpr) -> HashSet<VarId> {
     use almide_ir::visit::{IrVisitor, walk_expr, walk_stmt};
     struct Binds(HashSet<VarId>);
@@ -343,11 +218,6 @@ fn let_bound_by_value(body: &IrExpr) -> HashSet<VarId> {
     b.0
 }
 
-/// A closure value is an `Rc<dyn Fn>` handle on the native leg and
-/// `CloneInsertion` clones it at every consuming use by declared convention
-/// (`split_clone_ids`: `Ty::Fn` is always-clone). Its clone is a refcount
-/// increment, not an allocation — outside what C3 exists to catch — so it
-/// is not judged here.
 fn is_closure_value(ty: &almide_lang::types::Ty) -> bool {
     matches!(ty, almide_lang::types::Ty::Fn { .. })
 }
@@ -355,8 +225,6 @@ fn is_closure_value(ty: &almide_lang::types::Ty) -> bool {
 fn heap(ty: &almide_lang::types::Ty) -> bool {
     !almide_ir::top_let_storage::clone_free(ty) && !matches!(ty, almide_lang::types::Ty::Fn { .. })
 }
-
-// ── #2410 census: how much does C3's `in_loop` exclusion actually abstain from ──
 
 use crate::pass_clone_loops::loop_fresh_union;
 

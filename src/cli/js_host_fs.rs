@@ -1,11 +1,3 @@
-//! The JS host's in-memory filesystem (#4438): `init(source, { preopens })`
-//! hands the module folders the page holds, and the module's WASI p1 fs
-//! imports read and write them. The runtime (`js_host_fs.js`) and the fs
-//! variants of the shared shims ship only when the shipped module imports an
-//! fs op (#2276): a module without one keeps today's glue byte for byte.
-
-/// The imports that only a filesystem serves: one of them in the shipped
-/// module turns the in-memory filesystem on.
 pub(super) const FS_IMPORTS: &[&str] = &[
     "fd_prestat_get",
     "fd_prestat_dir_name",
@@ -19,21 +11,14 @@ pub(super) const FS_IMPORTS: &[&str] = &[
     "path_rename",
 ];
 
-/// Does the shipped module import an fs op?
 pub(super) fn active<'a>(mut wasi_imports: impl Iterator<Item = &'a str>) -> bool {
     wasi_imports.any(|n| FS_IMPORTS.contains(&n))
 }
 
-/// The runtime the fs shims call: the tree, the fd table, the walk.
 pub(super) const FS_RUNTIME_JS: &str = include_str!("js_host_fs.js");
 
-/// `fsReset` runs in `init()`, before instantiation: a bad tree is a
-/// `TypeError` from `init`, never a failure in the middle of `run()`.
 pub(super) const FS_INIT_JS: &str = "  fsReset(h.preopens);\n";
 
-/// The shims with a filesystem behind them. A name here that is also in the
-/// base table (`fd_write`, `fd_read`, `fd_close`, `fd_seek`) replaces the base
-/// body when the filesystem is on; the stdio behaviour is unchanged.
 pub(super) const FS_SHIMS: &[(&str, &str)] = &[
     ("fd_write", r#"  fd_write(fd, iovs, iovsLen, nwritten) {
     const fe = fsFds.get(fd);
@@ -219,12 +204,10 @@ pub(super) const FS_SHIMS: &[(&str, &str)] = &[
   }"#),
 ];
 
-/// The fs body for `name`, when the filesystem is on and serves it.
 pub(super) fn shim(name: &str) -> Option<&'static str> {
     FS_SHIMS.iter().find(|(n, _)| *n == name).map(|(_, b)| *b)
 }
 
-/// The `.d.ts` the filesystem adds: the tree a preopen takes and `files()`.
 pub(super) const FS_DTS_TYPES: &str = r#"/** A folder: names (a `/` nests) to bytes, a string (stored as UTF-8) or a sub-folder. */
 export type Tree =
   | Map<string, Uint8Array | ArrayBuffer | ArrayBufferView | string | Tree>
@@ -239,5 +222,4 @@ export function files(name: string): Map<string, Uint8Array>;
 
 "#;
 
-/// The `Hooks` member the filesystem adds.
 pub(super) const FS_DTS_HOOK: &str = "  /** The folders the module sees, in order (the first is fd 3); none when omitted. */\n  preopens?: Record<string, Preopen> | Map<string, Preopen>;\n";

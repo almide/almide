@@ -1,18 +1,5 @@
-//! A comparison read only as a branch condition renders as a Rust `bool` on
-//! the v1 native render (crates/almide-mir/src/render_native_cond.rs).
-//!
-//! The render spelled every comparison `let mut v: i64 = (a <= b) as i64;`
-//! and its branch `if v != 0 {`. At opt-level 1, LLVM optimised the
-//! one-level self-inlined `depth` of
-//! spec/wasm_cross/recursion_depth_within_limits.almd less well in that shape
-//! than in the standard codegen's `if n <= 0 {`: 1.31x the standard
-//! codegen's in-main work on scripts/check-native-v1-perf-small.sh. The pins
-//! below hold the emitted shape. A comparison with any other reader keeps the
-//! i64 spelling, and the programs answer the same on both legs.
-
 use std::process::Command;
 
-/// The perf fixture's recursion, self-inlined one level by the native legs.
 const DEPTH: &str = r#"fn depth(n: Int) -> Int = if n <= 0 then 0 else 1 + depth(n - 1)
 
 fn main() -> Unit = {
@@ -20,8 +7,6 @@ fn main() -> Unit = {
 }
 "#;
 
-/// A loop condition, a comparison that is also printed, one that is returned,
-/// one passed as an argument, and a float comparison in a branch.
 const MIXED: &str = r#"fn big(n: Int) -> Bool = n > 3
 
 fn pick(c: Bool, a: Int, b: Int) -> Int = if c then a else b
@@ -54,14 +39,12 @@ fn render(src: &str) -> String {
         .unwrap_or_else(|e| panic!("the v1 native render walled: {e:?}"))
 }
 
-/// The body of rendered fn `name`.
 fn body<'a>(rust: &'a str, name: &str) -> &'a str {
     let start = rust.find(&format!("fn {name}(")).unwrap_or_else(|| panic!("no fn {name}:\n{rust}"));
     let rest = &rust[start..];
     &rest[..rest.find("\n}\n").map_or(rest.len(), |e| e + 3)]
 }
 
-/// `(stdout, stderr)` of `almide run` on `target`, with the route note on.
 fn run(program: &str, target: &str) -> (String, String) {
     let dir = tempfile::tempdir().expect("tempdir");
     let source = dir.path().join("main.almd");
@@ -106,10 +89,8 @@ fn a_loop_exit_comparison_is_a_bool() {
 #[test]
 fn a_comparison_with_another_reader_stays_an_i64() {
     let rust = render(MIXED);
-    // Returned, so the caller reads it as the MIR's i64 0/1.
     let big = body(&rust, "almd_big");
     assert!(big.contains(") as i64;") && !big.contains(": bool = "), "a returned comparison became a bool:\n{big}");
-    // Printed, and passed as an argument.
     let main = body(&rust, "main");
     assert!(main.contains(") as i64;"), "a printed or passed comparison became a bool:\n{main}");
 }

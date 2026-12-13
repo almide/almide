@@ -1,22 +1,3 @@
-//! The self-hosted zlib decoders are linear in bytes on the wasm leg.
-//!
-//! The GCE counted judge measured the bytes `zlib.gunzip` / `zlib.inflate` /
-//! `zlib.decompress` move per call at n = 20000..320000 output bytes and no
-//! order class fit: the series jumped where the input (the wasm encoder's
-//! stored blocks, 65535 bytes each) gained a block. Each block went through a
-//! `mut out: Bytes` helper that answered a TUPLE (`(status, pos, buf, cnt)`),
-//! and the write-back of such a call leaves the returned tuple holding a
-//! credit on the buffer, so the next block's first push met the buffer shared
-//! and copied all of it: Σ over blocks of the output so far, quadratic in the
-//! block count.
-//!
-//! Measured here as the bytes requested per call under the canonical
-//! allocator (the meter's: no free-list reuse), as the marginal cost of two
-//! more calls so one-off setup cancels. A doubling output buffer requests at
-//! most its caps 16, 32, …, < 4n, plus the decoder's fixed tables — so five
-//! bytes per output byte at every size, and 4x the output must not take the
-//! bytes past 6x.
-
 mod harness;
 use harness::run_wasm;
 

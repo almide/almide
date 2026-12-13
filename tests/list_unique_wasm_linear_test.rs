@@ -1,11 +1,3 @@
-//! #3704 (wasm half): `list.unique` / `list.unique_by` walked the output
-//! built so far for every element — O(n²), 19.3 s for 320,000 elements on
-//! the inspection's c4 VM. An Int or String element (or key) now dedups
-//! through the key index while the output grows in place, and the output's
-//! side-table record is retired before it is returned as a List; every
-//! other element class keeps its equality scan, so its answers (Float
-//! `-0.0 == 0.0`, `NaN != NaN`, structural compound equality) are
-//! unchanged.
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -44,13 +36,6 @@ fn list_unique_is_linear_on_wasm_and_keeps_its_answers() {
     let native = Command::new(env!("CARGO_BIN_EXE_almide")).arg("run").arg(&file).output().expect("native run");
     assert!(native.status.success(), "{}", String::from_utf8_lossy(&native.stderr));
     assert_eq!(String::from_utf8_lossy(&native.stdout), EXPECTED, "native");
-    // The bound is RELATIVE, the way set_map_wasm_linear_test does it: the
-    // same program at a quarter of the sizes, timed interleaved on the same
-    // runner. Linear work grows ~4x, quadratic ~16x. An absolute bound (5 s)
-    // measured compile time as much as the run — the timed run armed
-    // ALMIDE_WASM_ALLOC_COUNT, which the build above had not, so it rebuilt —
-    // and missed at 6.4 s on a loaded runner with list.unique still linear
-    // (#4289). Each side is warmed first so only the run is timed.
     let run_wasm = |f: &std::path::Path, alloc_count: bool| {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_almide"));
         cmd.arg("run").arg(f).args(["--target", "wasm"]);
@@ -85,8 +70,6 @@ fn list_unique_is_linear_on_wasm_and_keeps_its_answers() {
     );
 }
 
-/// SOURCE with every large size divided by four (the small literal lists
-/// that check the answers stay as they are).
 fn quarter_source() -> String {
     SOURCE
         .replace("300000", "75000")

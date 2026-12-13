@@ -1,16 +1,3 @@
-//! A pure handler lambda that reaches an `HttpHandler` slot through a generic
-//! container builds and runs on both legs (#4768).
-//!
-//! `let v: Secret[HttpHandler] = secret.new((req) => …)` and the forms that
-//! carry it through `ok(..)`, `some(..)`, `result.unwrap_or(v, d)` and
-//! `result.unwrap_or_else(v, (e) => …)` were accepted by `almide check`, but
-//! the lambda kept its bare `HttpResponse` return: native failed with E0308
-//! and the wasm lane with E082 `ty-mismatch`. The effect-slot sweep now
-//! adapts a value at the effect slot a generic call's type variable names,
-//! reading the variable from the call's own slot or from its other arguments,
-//! and brings the arms of an `if` / `match` back to one adapted type.
-//! Found by the stdlib re-inspection's parity campaign for `http.mount`.
-
 use std::io::Write;
 use std::path::Path;
 use std::process::Command;

@@ -1,4 +1,3 @@
-// Included from native_hof.rs; a text move preserving function scope.
 fn derive_explained(impl_fn: &str) -> Result<Hof, String> {
     let call = registry_call(impl_fn).ok_or("no registry call")?;
     let target = crate::native_floor::specializes(&call).unwrap_or_else(|| call.to_string());
@@ -28,16 +27,11 @@ fn derive_explained(impl_fn: &str) -> Result<Hof, String> {
         generics.as_ref().and_then(|gs| gs.get(b.generic))
             .map(|g| (g.name.as_str().to_string(), b.cap)).ok_or("runtime bound has no declared generic")
     }).collect::<Result<Vec<_>, _>>()?;
-    // Keep the upstream rejection unless declaration-level specialization
-    // establishes a Float value adapter instead of comparing erased bits.
     let needs_float_comparison = !bounds.is_empty() && target != call
         && crate::native_floor::specialized_list_elem_holds_float(&call);
     let tps: BTreeSet<String> = generics.iter().flatten().map(|g| g.name.as_str().to_string()).collect();
     let dparams: Vec<DTy> = params.iter().map(|p| declared_dty(&p.ty, &tps, &program.decls)).collect::<Option<_>>().ok_or("a param type outside the map")?;
     let mut dret = declared_dty(ret, &tps, &program.decls).ok_or("a return type outside the map")?;
-    // Effectful callbacks require the same named host declaration and
-    // capability row as ordinary native host calls. Plain effect calls
-    // continue through their existing floor, rather than this adapter.
     if effect.unwrap_or(false) && !crate::host_ops::host_op(module, func).is_some_and(|o|
         o.symbol == symbol && o.intrinsic_fn == func && !o.caps.is_empty()
         && (crate::host_ops::is_native_fs_host_call(&symbol)
@@ -74,8 +68,6 @@ fn derive_explained(impl_fn: &str) -> Result<Hof, String> {
     if needs_float_comparison && !matches!(params.first(), Some((DTy::List(e), _)) if **e == DTy::Float) {
         return Err(format!("a Float specialization of `{target}` lacks a value comparison adapter"));
     }
-    // A combinator takes its closure statically (`static_twin`); a call with
-    // no function-typed param calls the runtime body as it is.
     if params.iter().zip(&generic_callbacks).all(|((d, _), generic)| !matches!(d, DTy::Fn(..)) || *generic) {
         return Ok(Hof { twin: symbol.clone(), symbol, params, mutable, matrix_ref_lists, ret: dret, items, bounds, owned: None, factory: None });
     }
@@ -85,11 +77,6 @@ fn derive_explained(impl_fn: &str) -> Result<Hof, String> {
     Ok(Hof { symbol, params, mutable, matrix_ref_lists, ret: dret, items, twin, bounds, owned, factory })
 }
 
-/// The declaration's `@instance_factory(<param>, "<stem>")`: the param's
-/// position and the stem, with the runtime's `<stem>_factory_scope` and what
-/// it reaches added to the items the call carries. A declaration that names
-/// no param, no stem or no such runtime fn is refused, not served without
-/// its factory.
 fn declared_factory(attrs: &[almide_lang::ast::Attribute], params: &[almide_lang::ast::Param], items: &mut Vec<&'static str>) -> Result<Option<(usize, String)>, String> {
     let Some(attr) = attrs.iter().find(|a| a.name.as_str() == "instance_factory") else { return Ok(None) };
     let at = attr.args.iter().find_map(|a| match &a.value {
@@ -109,11 +96,6 @@ fn declared_factory(attrs: &[almide_lang::ast::Attribute], params: &[almide_lang
     Ok(Some((at, stem)))
 }
 
-/// The static route of `symbol`'s `@reuse` owned twin: the reused param and
-/// the twin's static name, adding the twin's items when the borrowing body
-/// does not already forward to it. Only an update that returns the same
-/// container it borrows qualifies, as on the declared floor
-/// (`native_floor::takes_by_value`).
 fn reuse_route(symbol: &str, params: &[(DTy, bool)], ret: &DTy, items: &mut Vec<&'static str>) -> Option<(usize, String)> {
     let r = almide_lang::reuse::of_intrinsic(symbol)?;
     let t = r.owned_twin?;

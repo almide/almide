@@ -1,14 +1,5 @@
-//! A branch arm that projects a heap field or component off a call's result
-//! (`ok(ds) => check_all(k, ds).error`, `if loud then halves(s).0 else s`).
-//! The arm lowering borrowed a field only from a parameter or a local, so a
-//! projection off a fresh value had nothing to borrow from and the whole
-//! branch fell to "heap-result `match` outside the executable subset". The
-//! arm now binds the call's result and projects from that binding, as the
-//! block arm `{ let r = f(..); r.error }` always did.
 use std::process::Command;
 
-/// Record-field and tuple-component projections off a call, as match arms and
-/// as if arms, with a loop that runs the arms often enough to show a leak.
 const SHAPE: &str = r##"type Report = { count: Int, error: Option[String], names: List[String] }
 
 fn parse(src: String) -> Result[List[String], String] =
@@ -53,8 +44,6 @@ fn main() -> Unit = {
 
 const SHAPE_STDOUT: &str = "parse: empty\nempty\nfine\na+b\ntoo many: 3\na+b+c\nX-Y x-y\nx|y x-y\n28000\n";
 
-/// The projections the arm already handled: off a parameter, off a local,
-/// off a tuple parameter, and a scalar field off a call.
 const CONTROL: &str = r##"type Report = { count: Int, error: Option[String], names: List[String] }
 
 fn make(n: Int) -> Report =

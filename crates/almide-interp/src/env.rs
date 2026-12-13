@@ -1,13 +1,3 @@
-//! Variable environment.
-//!
-//! Variables are keyed by `VarId` (the IR's shadow-free identifier), so the
-//! environment is a flat `VarId -> Value` map per scope. Scopes are reference
-//! counted and shared so a closure can cheaply snapshot the environment it
-//! captures: cloning a `Scope` clones an `Rc`, and writes go through a
-//! `RefCell`. This reproduces native `RcCow` capture semantics — a captured
-//! variable observed *after* the closure was created reflects the value at
-//! capture time (we snapshot the frame chain by Rc).
-
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -24,9 +14,6 @@ pub struct Scope {
 
 struct ScopeInner {
     vars: RefCell<HashMap<VarId, Value>>,
-    /// The vars of THIS frame declared `Bytes` (#2899): the value model holds
-    /// a Bytes buffer as an Int list, so only the declaration says that an
-    /// index store must keep the low byte.
     bytes_vars: RefCell<std::collections::HashSet<VarId>>,
     parent: Option<Scope>,
 }

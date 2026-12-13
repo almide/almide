@@ -1,23 +1,3 @@
-//! The error channel of a fan arm (C-199, ADR-0024 D1, ADR-0021 D1):
-//! every arm runs, the lowest-index Err is the block's.
-//!
-//! - #3468: a block arm whose tail is a Result call, with the fan as a fn
-//!   tail or `let`-bound. Before: auto-try put the `?` into the block's tail,
-//!   so native joined a Result as a payload (rustc E0308) and wasm left the
-//!   frame at the first Err before the later arms ran.
-//! - #3467: an arm `f(x)!` (or a bare Result arm, or a block arm with an
-//!   inner `!`) over the enclosing fn's own TYPED error. Before: wasm read the
-//!   `!` as an exit from the frame, so a later arm never ran; native joined
-//!   into `Result<_, String>` and failed rustc E0277. An arm whose error
-//!   cannot become the fn's error type (a `String` one in a `-> Result[_,
-//!   Bad]` fn) is now E022 at check time, as the same `!` is (#2635).
-//! - #3464: a `!` in a `fan.settle { }` arm. Before: E022 claiming the `!` was
-//!   outside an effect fn. Now it is scoped to the arm, as in `fan { }`
-//!   (#3462) and the mapper form `fan.settle(xs, f)`: the arm's Err is its
-//!   slot.
-//!
-//! The pin, per cell: stdout, stderr and the exit code, equal on both legs.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -39,7 +19,6 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-/// (stdout, stderr, exit code) of `almide run` on one target.
 fn run(almd: &Path, target: &str) -> (String, String, i32) {
     let out = Command::new(almide_bin())
         .arg("run")
@@ -54,8 +33,6 @@ fn run(almd: &Path, target: &str) -> (String, String, i32) {
     )
 }
 
-/// `typed(n)` fails with a `Bad` above 3; `loud(n)` prints, then succeeds
-/// with the same error type; `num(n)` / `boom(n)` fail with a `String`.
 const HELPERS: &str = "\
 type Bad = | Bad(Int)
 
@@ -71,7 +48,6 @@ effect fn num(n: Int) -> Result[Int, String] = if n > 3 then err(\"big ${n}\") e
 effect fn boom(n: Int) -> Int = if n > 3 then err(\"boom ${n}\") else ok(n)
 ";
 
-/// Runs the program on both legs and asserts the expected observation on each.
 fn check(name: &str, body: &str, stdout: &str, stderr: &str, code: i32) {
     if !tool_available("rustc") || !tool_available("wasmtime") {
         return;
@@ -87,8 +63,6 @@ fn check(name: &str, body: &str, stdout: &str, stderr: &str, code: i32) {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
-
-// ── #3468: a block arm whose tail is a Result call ────────────────────
 
 #[test]
 fn the_reported_program() {
@@ -176,7 +150,6 @@ effect fn main() -> Unit = {
 ", "a\nb\n", "Error: big 5\n", 1);
 }
 
-/// `main` reports what `f` returned.
 const REPORT_F: &str = "\
 effect fn main() -> Unit = {
   match f(5) {
@@ -189,8 +162,6 @@ effect fn main() -> Unit = {
   }
 }
 ";
-
-// ── #3467: a typed error ──────────────────────────────────────────────
 
 #[test]
 fn a_typed_bang_arm_runs_every_arm_then_returns_its_err() {
@@ -256,10 +227,6 @@ effect fn main() -> Unit = {
 ", "loud 1\nerr Bad(5)\n", "", 0);
 }
 
-/// The reported program's shape, with the second arm failing with `String`
-/// in a `-> Result[_, Bad]` fn: the arm's Err leaves the fn as the block's
-/// Err, and nothing converts a `String` into a `Bad` — rejected at check
-/// time on both targets, as `loud(1)!` there already is (#2635).
 #[test]
 fn a_string_arm_in_a_typed_fn_is_a_check_error() {
     if !tool_available("rustc") || !tool_available("wasmtime") {
@@ -290,8 +257,6 @@ effect fn f(p: Int) -> Result[Int, Bad] = {{
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The threaded form joins into the fn's own error type: the emitted Rust
-/// compiles warning-free and still spawns its arms.
 #[test]
 fn the_typed_threaded_form_compiles_warning_free() {
     if !tool_available("rustc") {
@@ -327,8 +292,6 @@ effect fn f(p: Int) -> Result[Int, Bad] = {{
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// ── #3464: `!` in a `fan.settle { }` arm ──────────────────────────────
-
 #[test]
 fn the_settle_arm_bang_is_captured_in_its_slot() {
     check("settle-reported", "\
@@ -360,8 +323,6 @@ effect fn main() -> Unit = {
 ", "arm1 runs\nerr boom 7\nok 2\n", "", 0);
 }
 
-/// A typed `!` keeps its type in the slot, as the mapper form's callback
-/// channel does (ADR-0021 D1).
 #[test]
 fn a_typed_settle_arm_bang_keeps_its_error_type() {
     check("settle-typed", "\
@@ -376,7 +337,6 @@ effect fn main() -> Unit = {
 ", "loud 2\na bad 7\nb ok 2\n", "", 0);
 }
 
-/// The block form and the mapper form agree on the same callback.
 #[test]
 fn the_block_form_agrees_with_the_mapper_form() {
     check("settle-mapper", "\
@@ -389,7 +349,6 @@ effect fn main() -> Unit = {
 ", "[err(\"boom 5\"), ok(1)]\n[err(\"boom 5\"), ok(1)]\n", "", 0);
 }
 
-/// A settle arm without a `!` of its own is unchanged: its Result is its slot.
 #[test]
 fn a_settle_arm_without_a_bang_is_unchanged() {
     check("settle-plain", "\

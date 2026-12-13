@@ -1,18 +1,3 @@
-//! Two shapes the certified native render refused (#4640 walls):
-//!
-//! - a structural `==` over a recursive variant inside a LAMBDA
-//!   (`list.all(xs, (o) => o == Var(k))`). The synthesized eq helper is named
-//!   after the lambda and lived only in the lambda's lowering context, which
-//!   dropped it, so the lifted lambda called a function no module defined.
-//!   The parent now takes the lambda's helpers over with its lifted lambdas;
-//! - a `list.filter` whose callback runs a loop of its own (`list.find` inside
-//!   the callback). The filtered prefix's final length was refused because the
-//!   filter loop contained any nested loop. It is now admitted when the nested
-//!   loop rebinds neither counter nor the builder, and its breaks leave only it.
-//!
-//! Each program prints one fixed text on the native render (ownership
-//! certificate required, rendered by the certified render itself) and on wasm.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -26,7 +11,6 @@ fn scratch(tag: &str) -> PathBuf {
     dir
 }
 
-/// (stdout, stderr) of `almide run <src>` on `target`, the certificate required.
 fn run(src: &Path, target: Option<&str>) -> (String, String) {
     let mut cmd = Command::new(almide());
     cmd.arg("run").arg(src).env("ALMIDE_CERTIFY_OWNERSHIP", "fail");
@@ -37,8 +21,6 @@ fn run(src: &Path, target: Option<&str>) -> (String, String) {
     (String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
 }
 
-/// `source` prints `expected` on the native render and on wasm, and the
-/// native build is the certified render's own.
 fn prints(tag: &str, source: &str, expected: &str) {
     if let Err(e) = almide_mir::pipeline::try_render_rust_source(source) {
         panic!("{tag} left the certified render: {e:?}");

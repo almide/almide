@@ -1,18 +1,3 @@
-//! ADR-0035 D3 / D4 negative controls: a package is a tree of regular files,
-//! and the lock's tree sum is checked on every use.
-//!
-//! - D3: a fetched tree holding a symlink, a submodule, a `..` or other
-//!   out-of-grammar name, a bidi name, a case collision or an over-budget
-//!   file is refused as a package-format error naming the entry, and nothing
-//!   is written to the cache.
-//! - D3: a link planted in a cache entry afterwards is refused.
-//! - D4: a cached file changed after the fetch is refused (cache-only) or
-//!   fetched again (online), and the changed content is never built.
-//! - D4: a lock whose sum is not the content's is refused; `--locked`
-//!   refuses a lock written before sums.
-//!
-//! Repositories are served by `support/git_host.rs` (no network).
-
 #[path = "support/git_host.rs"]
 mod git_host;
 
@@ -55,9 +40,6 @@ fn trees(root: &Path) -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
-/// A valid package repository with `make` applied on top of its first
-/// commit, served at a fresh URL, tagged v0.1.0. `make` either changes the
-/// working tree (committed here) or makes its own commit (plumbing).
 fn served_with(host: &GitHost, root: &Path, name: &str, make: impl FnOnce(&Path)) -> String {
     let dir = root.join("repos").join(name);
     std::fs::create_dir_all(dir.join("src")).unwrap();
@@ -78,10 +60,6 @@ fn served_with(host: &GitHost, root: &Path, name: &str, make: impl FnOnce(&Path)
     url
 }
 
-/// A commit on top of HEAD whose tree adds `name` at the top level — a
-/// one-byte blob with `mode`, or for mode 160000 a submodule commit that
-/// does not exist — an entry git's porcelain will not create, written with
-/// plumbing (`mktree --missing`, `commit-tree`).
 fn plumb_entry(dir: &Path, mode: &str, name: &str) {
     use std::io::Write;
     let listing = git(dir, &["ls-tree", "HEAD"]);
@@ -108,8 +86,6 @@ fn plumb_entry(dir: &Path, mode: &str, name: &str) {
     git(dir, &["update-ref", "HEAD", &commit]);
 }
 
-/// D3: each refused tree is refused naming its entry, and the cache holds
-/// no tree afterwards.
 #[test]
 fn a_tree_that_is_not_regular_files_in_the_grammar_is_refused_naming_the_entry() {
     let root = scratch("d3");
@@ -141,9 +117,6 @@ fn a_tree_that_is_not_regular_files_in_the_grammar_is_refused_naming_the_entry()
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// D4 (and D3 for a planted link): a cache entry that no longer hashes to
-/// its sum is refused in cache-only mode, and fetched again online — the
-/// changed content is never what is built.
 #[test]
 fn a_changed_cache_entry_is_refused_and_never_built() {
     let root = scratch("d4");
@@ -178,7 +151,6 @@ fn a_changed_cache_entry_is_refused_and_never_built() {
         let o = run(&[]);
         assert!(o.status.success() && String::from_utf8_lossy(&o.stdout).trim() == "ok", "{what}: online use did not refetch:\n{}", text(&o));
         assert!(text(&o).contains("fetching it again") && host.requests() > before, "{what}:\n{}", text(&o));
-        // Back to a clean entry: a third use is a pure cache hit.
         let before = host.requests();
         let o = run(&[]);
         assert!(o.status.success() && host.requests() == before, "{what}: a clean entry was fetched again:\n{}", text(&o));
@@ -186,9 +158,6 @@ fn a_changed_cache_entry_is_refused_and_never_built() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// D4: the lock's sum is checked against fetched content (a remote that
-/// serves other content for the locked commit is refused), and `--locked`
-/// refuses a lock written before sums, while an unlocked build adds them.
 #[test]
 fn the_lock_sum_is_enforced_and_locked_needs_one() {
     let root = scratch("d4b");
@@ -203,7 +172,6 @@ fn the_lock_sum_is_enforced_and_locked_needs_one() {
     let sum_at = lock.find("sum = \"h1:").unwrap() + 10;
     let sum = &lock[sum_at..sum_at + 44];
 
-    // Another valid sum: the remote's (unchanged) content no longer matches.
     let other = if sum.starts_with('A') { format!("B{}", &sum[1..]) } else { format!("A{}", &sum[1..]) };
     let wrong = lock.replace(sum, &other);
     std::fs::write(dir.join("almide.lock"), &wrong).unwrap();
@@ -229,12 +197,6 @@ fn the_lock_sum_is_enforced_and_locked_needs_one() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// A lock written before tree sums is refused on every command with one
-/// command named, and `almide update --sums` upgrades it: it writes the sum
-/// of the tree the pinned commit names (fetched, not read from the cache) and
-/// moves nothing. A second run changes nothing; an entry that already has a
-/// sum is never rewritten; a pin the remote does not have is refused and the
-/// lock is not written.
 #[test]
 fn a_lock_written_before_sums_is_upgraded_by_one_command() {
     let root = scratch("sums");
@@ -253,13 +215,11 @@ fn a_lock_written_before_sums_is_upgraded_by_one_command() {
     let old = format!("{}{}", &lock[..sum_at], &lock[sum_end..]);
     assert!(!old.contains("sum =") && old.contains("commit = "), "{old}");
 
-    // Refused on a plain command, naming the one command; nothing written.
     std::fs::write(&lock_path, &old).unwrap();
     let o = run(&["check", "src/main.almd"]);
     assert!(!o.status.success() && text(&o).contains("has no `sum`") && text(&o).contains("almide update --sums"), "{}", text(&o));
     assert_eq!(std::fs::read_to_string(&lock_path).unwrap(), old, "check wrote the lock");
 
-    // A pin the remote does not have is refused, and the lock stays as it was.
     let commit_at = old.find("commit = \"").unwrap() + 10;
     let first = &old[commit_at..commit_at + 1];
     let tampered = format!("{}{}{}", &old[..commit_at], if first == "0" { "1" } else { "0" }, &old[commit_at + 1..]);
@@ -269,24 +229,19 @@ fn a_lock_written_before_sums_is_upgraded_by_one_command() {
     assert!(!o.status.success(), "a commit the remote does not have got a sum:\n{}", text(&o));
     assert_eq!(std::fs::read_to_string(&lock_path).unwrap(), tampered, "a refused upgrade wrote the lock");
 
-    // The upgrade writes exactly the lock a fresh resolve writes, from an empty cache.
     std::fs::write(&lock_path, &old).unwrap();
     let _ = std::fs::remove_dir_all(root.join("home/.almide/cache"));
     let o = run(&["update", "--sums"]);
     assert!(o.status.success(), "{}", text(&o));
     assert_eq!(std::fs::read_to_string(&lock_path).unwrap(), lock, "the upgraded lock is not the one with sums");
 
-    // Twice changes nothing.
     let o = run(&["update", "--sums"]);
     assert!(o.status.success() && text(&o).contains("Every almide.lock entry has its sum"), "{}", text(&o));
     assert_eq!(std::fs::read_to_string(&lock_path).unwrap(), lock, "a second run changed the lock");
 
-    // The upgraded lock is read, also under --locked.
     let o = run(&["run", "--locked", "src/main.almd", "--target", "wasm"]);
     assert!(o.status.success() && String::from_utf8_lossy(&o.stdout).trim() == "ok", "{}", text(&o));
 
-    // An entry with a sum is never rewritten, even when the sum is wrong: the
-    // command only adds sums, and the build still refuses the wrong one.
     let sum_val_at = lock.find("h1:").unwrap() + 3;
     let c = &lock[sum_val_at..sum_val_at + 1];
     let wrong = format!("{}{}{}", &lock[..sum_val_at], if c == "A" { "B" } else { "A" }, &lock[sum_val_at + 1..]);
@@ -300,8 +255,6 @@ fn a_lock_written_before_sums_is_upgraded_by_one_command() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// The fetch speaks git protocol v2 and falls back to v0 for a server that
-/// does not: both give the same commit and the same tree sum.
 #[test]
 fn a_protocol_v0_server_gives_the_same_tree() {
     let root = scratch("v0");

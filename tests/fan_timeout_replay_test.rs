@@ -1,8 +1,3 @@
-//! #3781: `ALMIDE_OMEGA` replay of a `fan.timeout` worked on native only —
-//! wasm never read it — and the replay test passed vacuously (its fixture
-//! prints `-1` for every cut). Here the body PRINTS its progress, so the cut
-//! point is observable: each ω must give byte-identical output on native and
-//! wasm, and different ωs must cut at different points.
 use std::process::Command;
 
 const SOURCE: &str = r#"fn loud(n: Int) -> Int = {
@@ -40,7 +35,6 @@ fn an_omega_replays_the_same_cut_on_native_and_wasm() {
     let dir = tempfile::tempdir().expect("scratch");
     let file = dir.path().join("replay.almd");
     std::fs::write(&file, SOURCE).expect("source");
-    // live: a 60 s deadline never fires
     let live = run(&file, false, None);
     assert!(live.ends_with("p=20\n"), "{live}");
     assert_eq!(run(&file, true, None), live, "live native vs wasm");

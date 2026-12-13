@@ -1,17 +1,3 @@
-//! E051: a `@dialect(N)` stamp naming a dialect this compiler does not speak.
-//!
-//! The stamp records which language dialect a file was last verified against
-//! (`proofs/dialect-epochs.toml`). Three of the four standings are silent:
-//! no stamp, a current stamp, and a STALE stamp all compile normally — a file
-//! written for an older dialect keeps working until it actually uses something
-//! that moved, and warning on every older file would make the stamp a tax
-//! instead of an instrument.
-//!
-//! The fourth is an error. A stamp AHEAD of this compiler says the file was
-//! verified against a language this binary has never seen, so compiling it
-//! successfully here would be luck, not evidence — exactly the case where a
-//! generator's output looks fine and is not.
-
 use almide_base::diagnostic::Diagnostic;
 use almide_lang::ast;
 use almide_lang::dialect::{standing, DialectStanding, CURRENT_DIALECT};
@@ -54,24 +40,12 @@ pub fn check_dialect_stamp_in(
     if let Some(m) = module {
         diag.file = Some(m.to_string());
     } else if let Some(s) = stamp.span {
-        // Span only for the file the user named: a module's span would be
-        // drawn against the main file's source text.
         diag.line = Some(s.line);
         diag.col = Some(s.col);
     }
     diagnostics.push(diag);
 }
 
-/// E120 (#4531): a `??` whose grouping changed at dialect 16.
-///
-/// Through dialect 15 `??` bound tighter than every binary operator, so
-/// `x ?? 0 - 1` meant `(x ?? 0) - 1`; since dialect 16 it is an infix level
-/// below `|>` and the arithmetic, and the same text means `x ?? (0 - 1)`.
-/// Both readings usually type-check, so a file written for the old grouping
-/// would change meaning without a word. The parser names every such site
-/// (`Program::regrouped`) for a file that is not stamped `@dialect(16)` or
-/// later, and each one is refused here until its parentheses say which
-/// reading is meant. `almide fix` adds the ones that keep the old reading.
 fn check_regrouped_coalesce(module: Option<&str>, program: &ast::Program, diagnostics: &mut Vec<Diagnostic>) {
     for site in &program.regrouped {
         let mut diag = Diagnostic::error(
@@ -121,9 +95,6 @@ mod tests {
         assert_eq!(d[0].code.as_deref(), Some("E051"));
     }
 
-    /// The three silent standings, asserted as silent. Without these the
-    /// check could tighten into a nag on every older file and no test would
-    /// notice.
     #[test]
     fn unstamped_current_and_stale_are_all_silent() {
         assert!(diags_for(None).is_empty(), "unstamped files must stay silent");

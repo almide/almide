@@ -1,17 +1,3 @@
-//! A user variant case spelled like a stdlib newtype's constructor (#4275).
-//!
-//! `value` declares `mod type Path = List[(Bool, String, Int)]`, whose
-//! constructor is `Path(..)`. A user's `type Arg = | Str(String) |
-//! Path(String)` (almide-shell's D-Bus args) broke the native build: the
-//! walker resolved a bare case name program-wide, so the stdlib's own
-//! `match p { Path(steps) => .. }` was spelled `Arg::Path(steps)` against a
-//! `Path` scrutinee (rustc E0308), and the user's `Path("/x")` was built as
-//! the stdlib's tuple struct. The wasm leg's newtype erasure keyed on the
-//! same bare name: it erased the user's `Path("/x")` and `Path(s)` to their
-//! payloads and refused the program (E082 `ty-mismatch`). On both legs the
-//! value's type now decides: a newtype's value is its own struct, an enum's
-//! value its own case.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 

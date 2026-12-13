@@ -1,17 +1,3 @@
-//! Emit-time wasm validation (the grain pattern, Survey 4 law 2): the CLI
-//! validates every assembled module with `wasmparser::validate` BEFORE
-//! writing or running it, so a renderer bug that types out becomes a named
-//! compiler wall ("emitted wasm failed validation — this is an Almide
-//! bug", with offset and function) instead of a wasmtime translation
-//! error at load.
-//!
-//! The probe program is almide#1431's minimal repro (bare `err(..)` match
-//! subject inside a non-main effect fn — invalid i32/i64 at render, as of
-//! 0.57.x). The assertion is deliberately fix-proof: EITHER the build
-//! fails with the named wall (today), OR it succeeds and the bytes on
-//! disk validate (after #1431 lands). What may never happen: invalid
-//! bytes reaching disk, or a failure that is not the named wall.
-
 use std::fs;
 use std::process::Command;
 
@@ -55,7 +41,6 @@ fn invalid_emitted_wasm_is_a_named_wall_never_bytes_on_disk() {
         .expect("run almide build --target wasm");
 
     if result.status.success() {
-        // #1431 has been fixed: the module must actually be valid.
         let bytes = fs::read(&out).expect("built wasm must exist on success");
         wasmparser::validate(&bytes)
             .expect("build succeeded but wrote invalid wasm — emit-time validation is not running");

@@ -1,37 +1,9 @@
-//! A remainder by a power of two compared against zero (#4610).
-//!
-//! `x % c == 0` for a literal `c = ±2^k` (k >= 1) needs no division and no
-//! signed fix-up: it is `x & (2^k - 1) == 0`. And a literal factor on the
-//! dividend divides out of the test: `(d * y) % 2^k == 0` is
-//! `y & ((2^k - 1) >> tz(d)) == 0`, so an odd `d` leaves `y & (2^k - 1)`.
-//!
-//! WHY IT HOLDS under Almide's Int (i64) semantics:
-//! - `%` is the truncating remainder (docs/specs/als/text-and-numbers.md,
-//!   C-003): `r = x - c * trunc(x / c)` with `|r| < |c|`, so `r == 0` iff `c`
-//!   divides `x` in Z, whatever the signs. For `c = ±2^k` that is `2^k | x`,
-//!   and because `2^k | 2^64` it is a fact about `x mod 2^64`, i.e. the low
-//!   `k` bits of the two's-complement register: `x & (2^k - 1) == 0`.
-//!   `i64::MIN` included (`MIN % 2 == 0`, and `x % MIN == 0` iff
-//!   `x & (2^63 - 1) == 0` iff x is 0 or MIN).
-//! - `*` WRAPS (C-056): the product is `d * y mod 2^64`, and again `2^k | 2^64`,
-//!   so `2^k` divides it iff `2^k | d * y` in Z. Write `d = 2^j * o` with `o`
-//!   odd: `o` is a unit mod `2^k`, so that holds iff `2^(k-j) | y` when
-//!   `j < k`, and always when `j >= k` (`d = 0` included) — the mask
-//!   `(2^k - 1) >> j`, zero once `j >= k`.
-//! - Nothing observable is dropped: `x % c` aborts only for `c` in {0, -1}
-//!   (C-001/C-002), both excluded here, and a wrapping product never aborts.
-//!   The non-literal operand is still evaluated, exactly once, in order.
-//!
-//! Only plain `Int` operands take it: a narrow width re-wraps and a UInt64
-//! reads its register unsigned, and neither is needed by the rule.
-
 use almide_ir::{BinOp, IrExpr, IrExprKind};
 use almide_types::types::Ty;
 
 use crate::emitter::Emitter;
 use crate::*;
 
-/// The literal value of a plain-`Int` literal.
 fn int_lit(e: &IrExpr) -> Option<i64> {
     match (&e.kind, &e.ty) {
         (IrExprKind::LitInt { value }, Ty::Int) => Some(*value),
@@ -39,9 +11,6 @@ fn int_lit(e: &IrExpr) -> Option<i64> {
     }
 }
 
-/// `x % c` with `c = ±2^k`, k >= 1, all plain Int: the operand whose low
-/// bits decide `== 0`, and the mask of those bits — after dividing out any
-/// literal factors of the operand.
 pub(crate) fn rem_zero_mask(e: &IrExpr) -> Option<(&IrExpr, u64)> {
     let IrExprKind::BinOp { op: BinOp::ModInt, left, right } = &e.kind else { return None };
     if !matches!(e.ty, Ty::Int) || !matches!(left.ty, Ty::Int) {
@@ -70,8 +39,6 @@ pub(crate) fn rem_zero_mask(e: &IrExpr) -> Option<(&IrExpr, u64)> {
 }
 
 impl Emitter<'_> {
-    /// `e % 2^k == 0` / `!= 0` (either side the zero): the low-bits test.
-    /// `Ok(None)` = not this shape; the general comparison runs.
     pub(crate) fn try_lower_rem_zero_test(
         &mut self,
         op: BinOp,
@@ -117,9 +84,6 @@ mod tests {
         rem_zero_mask(e).map(|(_, m)| m)
     }
 
-    /// The rule's one claim, checked by brute force: for every operand in a
-    /// window around zero and both ends, `(d * y) % c == 0` (truncating
-    /// remainder, wrapping product) agrees with `y & mask == 0`.
     #[test]
     fn the_mask_test_agrees_with_the_truncating_remainder() {
         let ys: Vec<i64> = (-300..300).chain([i64::MIN, i64::MIN + 1, i64::MAX, i64::MAX - 1, 1 << 62]).collect();
@@ -141,7 +105,6 @@ mod tests {
         for c in [0, 1, -1, 3, 6, -6, 12, i64::MAX] {
             assert_eq!(mask_of(&bin(BinOp::ModInt, var(), lit(c))), None, "c={c}");
         }
-        // A variable divisor is a runtime value: the guarded path keeps it.
         assert_eq!(mask_of(&bin(BinOp::ModInt, var(), var())), None);
     }
 

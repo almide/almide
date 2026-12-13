@@ -1,13 +1,5 @@
-//! `guard c else { …; err(e) }` in an effect fn that returns Unit, on the
-//! certified native render.
-//!
-//! Such a fn's body gets an `ok(())` value on every path that ends in Unit.
-//! The else block of the guard ends in the fn's own Result, and it was taken
-//! for a Unit path too: its `err(e)` became a discarded statement in front of
-//! `ok(())`, so the caller saw success and the run went on.
 use std::process::Command;
 
-/// The early exit seen by a caller that inspects it and by one that propagates.
 const ELSE_BLOCK: &str = r##"effect fn work(n: Int) -> Unit = {
   println("before")
   guard n > 0 else {

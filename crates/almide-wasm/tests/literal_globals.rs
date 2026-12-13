@@ -66,8 +66,6 @@ fn exported_division_keeps_preinitialization_abort_and_postinitialization_value(
     let rem = inst
         .get_typed_func::<i64, i64>(&mut store, "remainder")
         .expect("the export has the expected signature");
-    // Before main the global is zero: each operation must still abort,
-    // reaching the deliberately unbound diagnostic import here.
     assert!(div.call(&mut store, 17).is_err());
     assert!(rem.call(&mut store, 17).is_err());
     inst.get_typed_func::<(), ()>(&mut store, "main")
@@ -80,8 +78,6 @@ fn exported_division_keeps_preinitialization_abort_and_postinitialization_value(
     }
 }
 
-/// The dividends every divisor is tried against: the extremes, zero, the
-/// sign boundary, and the divisor's own neighbourhood.
 fn dividends(c: i64) -> Vec<i64> {
     let mut xs = vec![i64::MIN, i64::MIN + 1, -2147483649, -17, -2, -1, 0, 1, 2, 17, 2147483649, i64::MAX - 1, i64::MAX];
     for d in [-1i64, 0, 1] {
@@ -100,10 +96,6 @@ fn division_program(binding: &str, c: i64) -> String {
     )
 }
 
-/// Differential: a division by a literal immutable global answers what the
-/// same program answers with the global declared `var` (the guarded runtime
-/// division, which this lowering never touches), and both answer the
-/// truncating quotient and remainder computed here.
 #[test]
 fn literal_global_divisors_agree_with_the_runtime_division() {
     let divisors = [
@@ -121,17 +113,9 @@ fn literal_global_divisors_agree_with_the_runtime_division() {
     }
 }
 
-/// The lowering fires on exactly the literal immutable Int global: the same
-/// program with the divisor as a literal global and as a `var` must emit
-/// different code (the control that the differential above compares two
-/// lowerings, not one with itself), while a parameter shadowing the global
-/// and a `var` global must emit what they emitted before any global was a
-/// known divisor — the runtime division with both guards.
 #[test]
 fn only_a_literal_immutable_global_divides_as_its_literal() {
     let count_runtime_rem = |bytes: &[u8]| {
-        // `i64.rem_s` whose divisor is not an `i64.const` right before it:
-        // the guarded runtime remainder ends in `local.get r; i64.rem_s`.
         let mut n = 0;
         for w in bytes.windows(3) {
             if w[0] == 0x20 && w[2] == 0x81 {
@@ -149,9 +133,6 @@ fn only_a_literal_immutable_global_divides_as_its_literal() {
     assert!(known.len() < mutable.len(), "the literal lowering must not be larger than the runtime division");
 }
 
-/// Before main has stored it the global is zero whatever its literal: every
-/// division by it still aborts, for a divisor that is not a power of two
-/// and for 1 (whose quotient needs no instruction at all) alike.
 #[test]
 fn every_known_divisor_keeps_the_preinitialization_abort() {
     for c in [1i64, 3, 5000, -7, 2147483648] {
@@ -180,8 +161,6 @@ fn every_known_divisor_keeps_the_preinitialization_abort() {
     }
 }
 
-/// The dividend is evaluated, effects and all, before the divisor is
-/// looked at — the order the runtime division has.
 #[test]
 fn the_dividend_runs_before_the_known_divisor_is_tested() {
     let r = run(r#"let divisor = 5000

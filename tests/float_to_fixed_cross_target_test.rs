@@ -1,15 +1,3 @@
-//! Lock for `float.to_fixed` (WASM Dragon4 fixed-precision formatter).
-//!
-//! Drain PR-C Phase B: the wasm `__float_to_fixed` (rt_dragon.rs) reproduces the
-//! native oracle `format!("{:.N}", x)` byte-for-byte — exact binary value, round-
-//! half-to-EVEN, no 10^N i64 overflow. Two locks:
-//!   1. CROSS-TARGET: print to_fixed of many (value, N) on native AND wasm and
-//!      assert byte-identical stdout.
-//!   2. NATIVE-vs-ORACLE: the native output must equal Rust `format!("{:.N}")`
-//!      for the same inputs (the cross-target lock then carries it to wasm).
-//!
-//! Skips cleanly when the `almide` binary or a WASM runtime is unavailable.
-
 use std::path::Path;
 use std::process::Command;
 
@@ -113,7 +101,6 @@ fn lit(x: f64) -> String {
     }
 }
 
-/// Build a program that prints to_fixed(value, n) for each finite case.
 fn build_program(cases: &[(f64, usize)]) -> String {
     let mut body = String::new();
     body.push_str("fn p(v: Float, n: Int) -> Unit = println(float.to_fixed(v, n))\n");
@@ -128,7 +115,6 @@ fn build_program(cases: &[(f64, usize)]) -> String {
     body
 }
 
-/// The Rust oracle: `format!("{:.N}", x)` per case (one line each).
 fn oracle(cases: &[(f64, usize)]) -> String {
     let mut out = String::new();
     for &(x, n) in cases {
@@ -154,21 +140,14 @@ impl Rng {
 
 fn boundary_cases() -> Vec<(f64, usize)> {
     vec![
-        // round-half-to-even on the exact binary value
         (0.5, 0), (1.5, 0), (2.5, 0), (3.5, 0), (255.5, 0), (256.5, 0), (99.5, 0),
-        // exact truncation/rounding
         (0.125, 2), (0.125, 3), (0.0625, 3), (0.0625, 4),
         (2.675, 2), (1.005, 2), (0.045, 2), (0.35, 1), (0.05, 1),
         (9.995, 2), (0.999999, 2),
-        // trailing zeros + plain
         (8.0, 3), (0.0, 2), (-0.0, 2), (2.0, 0), (123.456, 2), (123.456, 0), (-123.456, 2),
-        // huge magnitudes
         (1e20, 0), (1e20, 3), (123456789.98765433, 5), (1e100, 0), (1e300, 2),
-        // large N: exact binary expansion (old impl trapped at N>=19)
         (0.1, 17), (0.1, 19), (0.1, 20), (0.1, 25), (0.1, 40), (1.0 / 3.0, 25),
-        // tiny values -> zeros (and the round-up edge near 0.5*10^-N)
         (0.0001, 5), (0.000001, 5), (1e-10, 5), (4.9e-3, 2), (5.1e-3, 2),
-        // sign on zero-magnitude
         (-0.4, 0), (-0.05, 1),
     ]
 }
@@ -200,7 +179,6 @@ fn to_fixed_cross_target_boundary() {
     let native = run_native(&build_program(&cases), dir.path());
     let wasm = run_wasm(&build_program(&cases), dir.path());
     assert_eq!(native, wasm, "to_fixed cross-target mismatch on boundary cases");
-    // and both equal the oracle
     assert_eq!(native, oracle(&cases), "to_fixed native != Rust format! oracle");
 }
 
@@ -229,7 +207,6 @@ fn to_fixed_cross_target_random_fuzz() {
         let dir = tempfile::tempdir().unwrap();
         let native = run_native(&build_program(&cases), dir.path());
         let wasm = run_wasm(&build_program(&cases), dir.path());
-        // Localize the first diff if any.
         if native != wasm || native != oracle(&cases) {
             let nl: Vec<&str> = native.lines().collect();
             let wl: Vec<&str> = wasm.lines().collect();

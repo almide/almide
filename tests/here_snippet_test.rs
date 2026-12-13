@@ -1,10 +1,3 @@
-//! Here/Try/Hint three-part format — Phase 1 MVP
-//! (roadmap: diagnostics-here-try-hint).
-//!
-//! Phase 1 delivers only the `Diagnostic.here_snippet` field + builder
-//! + auto-population from source during `display_with_source`. Full
-//! migration, harness, and CI gate are deferred to Phase 2-5.
-
 use almide::diagnostic::Diagnostic;
 use almide::diagnostic_render::{display, display_with_source};
 

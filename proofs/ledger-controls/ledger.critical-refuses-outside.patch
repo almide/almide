@@ -3,7 +3,7 @@
 diff --git a/src/cli/mod.rs b/src/cli/mod.rs
 --- a/src/cli/mod.rs
 +++ b/src/cli/mod.rs
-@@ -227,7 +227,7 @@ pub fn proc_grant_of_every_command(proj: &crate::project::Project) -> Result<(),
+@@ -218,7 +218,7 @@ pub fn proc_grant_of_every_command(proj: &crate::project::Project) -> Result<(),
  
  pub fn unchecked_dependencies(proj: &crate::project::Project) -> Result<(), String> {
      let found = crate::project_fetch::unvouched_deps(proj).inspect_err(|e| err(e))?;

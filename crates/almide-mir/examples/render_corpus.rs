@@ -1,17 +1,3 @@
-//! Render a list of programs on the verified native renderer, in one process
-//! (scripts/check-native-v1-perf-shapes.sh, #4006).
-//!
-//! Usage: render_corpus < paths — one `.almd` path per line on stdin; prints
-//! `<path>\tOK` or `<path>\tWALL` per program. The shapes gate builds this
-//! example with coverage instrumentation and reads which render paths the
-//! perf gate's corpus reaches; the verdicts let it confirm the corpus it
-//! meant to run actually rendered.
-//! A program governed by an `almide.toml` with `[permissions] fs` renders
-//! under those roots — the build's own lookup (`project::permissions_project_for`),
-//! so a scoped shape bench reaches the same scoped render the perf gate builds.
-//! `--reasons` appends the full refusal reason to WALL rows, for planning
-//! coverage work without grouping distinct unsupported shapes together.
-
 use std::io::{BufRead, Write};
 
 fn main() {

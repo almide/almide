@@ -1,6 +1,3 @@
-//! Type questions the concurrent-var-reach analysis asks: is this value a fn
-//! (or a container of fns) that could run in a concurrent slot?
-
 use crate::types::{Ty, TypeEnv};
 use almide_lang::ast;
 use almide_lang::types::constructor::TypeConstructorId;

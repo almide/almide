@@ -1,30 +1,5 @@
-//! The embedded host's Unix-domain sockets and shared-memory files (#3620):
-//! INTERIM ops 104..=116, served with the SAME core native runs
-//! (`almide_rt_core::net_unix_core`, which runtime/rs/src/net.rs includes
-//! verbatim), so the bytes, the descriptors received and every err text
-//! agree with native by construction. The guest receives the host's raw OS
-//! descriptor numbers, as native returns them; the run's table holds every
-//! descriptor the guest was given and refuses any other number, so a guest
-//! cannot reach (or close) a descriptor of the host's own.
-//!
-//! RETIREMENT COMMITMENT: these ops exist only while the embedded lane runs
-//! the p1 core module. When ADR-0023 step 7 runs the embedded lane as the
-//! WASI 0.3 component, ops 104..=116 are removed, with their guest leaves
-//! (crates/almide-wasm/src/net_call.rs, stdlib/net_wasm.almd), and the family
-//! is served through Almide's own interface in the component world or not at
-//! all on wasm — docs/roadmap/active/net-unix-shm-embedded.md. WASI has
-//! neither Unix-domain sockets nor shared memory, so a stock artifact never
-//! carries these ops: `almide build --target wasm` refuses them (E081).
-//!
-//! Operands are stdlib/net_wasm.almd's decimal text: the path, descriptor or
-//! size in `a`; the max, milliseconds or size in `b`; a descriptor list one
-//! number per line; `unix_send`'s `a` is the socket then each descriptor to
-//! send, its `b` the raw bytes; `shm_write`'s `a` is `<fd>\n<offset>`, its
-//! `b` the raw bytes; `shm_read`'s `b` is `<offset>\n<len>`.
-
 use almide_rt_core::net_unix_core::AlmideUnixTables;
 
-/// The first and last unix-socket / shm op.
 pub(crate) const OP_FIRST: i32 = *almide_wasm::host_ops::UNIX_SHM.start();
 pub(crate) const OP_LAST: i32 = *almide_wasm::host_ops::UNIX_SHM.end();
 
@@ -59,7 +34,6 @@ fn send(t: &mut AlmideUnixTables, a: &str, b: &[u8]) -> Result<Vec<u8>, String> 
     unit(t.unix_send(*sock, b, riders))
 }
 
-/// One op on the run's table; the answer bytes or the err text.
 pub(crate) fn call(t: &mut AlmideUnixTables, op: i32, a: &str, b: &[u8]) -> Result<Vec<u8>, String> {
     let bs = || String::from_utf8_lossy(b).into_owned();
     match op {

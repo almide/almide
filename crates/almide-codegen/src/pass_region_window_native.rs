@@ -1,21 +1,3 @@
-//! The region window on the CERTIFIED native render (#4006 C2).
-//!
-//! The standard codegen runs a discovered `consume(produce(scalars))` window
-//! in its arena (`pass_region_window.rs`): the pair's callee closure is cloned
-//! as `__rgn_` twins over `Copy` twin enums whose recursive fields are arena
-//! handles, and the site becomes `almide_region_window(|| …)`. The v1 render
-//! lowers IR to MIR instead of rendering it, so it takes the same recogniser
-//! and the same twin synthesis, and spells the site as a call to a fn of its
-//! own — `__rgn_window_<k>(scalars) = __rgn_consume(.., __rgn_produce(..), ..)`,
-//! scalar params, scalar result, marked [`REGION_WINDOW_ATTR`]. The MIR of a
-//! marked fn is bracketed by the arena mark's save and restore
-//! (`almide_mir::pipeline_native_render`), so the window is an object of the
-//! ownership certificate: acquired once at entry, released once at the end.
-//!
-//! The call site evaluates the window's scalar arguments OUTSIDE the window,
-//! in source order, and passes them in: nothing the caller evaluates is
-//! allocated in the arena.
-
 use std::collections::HashSet;
 
 use almide_base::intern::{sym, Sym};
@@ -43,11 +25,6 @@ pub fn native_region_windows(program: &mut IrProgram) -> bool {
     }
     let mut fns: HashSet<Sym> = HashSet::new();
     let mut enums: HashSet<Sym> = HashSet::new();
-    // The DECLARED windows (`scoped { … }` entries, #1997), as the standard
-    // codegen honours them: an entry over scalar params with a scalar result
-    // whose callee closure twins and is region-pure throughout runs on its
-    // twins inside a window fn. Any other entry runs on ownership, as before.
-    // A declared region is an obligation, so the A/B knob leaves it on.
     let mut declared: HashSet<Sym> = HashSet::new();
     for f in resolved.functions.iter().filter(|f| f.is_scoped_block_entry()) {
         if !f.params.iter().all(|p| is_scalar_ty(&p.ty)) || !is_scalar_ty(&f.ret_ty) {
@@ -86,7 +63,6 @@ pub fn native_region_windows(program: &mut IrProgram) -> bool {
     changed
 }
 
-/// Replace each admitted site by a call to a fresh window fn.
 struct WindowRewriter<'a> {
     admitted: &'a HashSet<(Sym, Sym)>,
     declared: &'a HashSet<Sym>,
@@ -107,8 +83,6 @@ impl IrMutVisitor for WindowRewriter<'_> {
 }
 
 impl WindowRewriter<'_> {
-    /// The call to a new window fn standing for the admitted site `e`, or
-    /// `None` when `e` is not one.
     fn window_call(&mut self, e: &IrExpr) -> Option<IrExpr> {
         let IrExprKind::Call { target: CallTarget::Named { name: consume }, args, type_args } = &e.kind else {
             return None;
@@ -121,8 +95,6 @@ impl WindowRewriter<'_> {
         if !self.admitted.contains(&(*consume, *produce)) || !is_scalar_ty(&e.ty) {
             return None;
         }
-        // The caller's scalar arguments, in source order: consume's before the
-        // heap one, produce's own, then consume's after it.
         let mut outer: Vec<IrExpr> = Vec::new();
         let mut params: Vec<IrParam> = Vec::new();
         let mut param = |a: &IrExpr, vt: &mut VarTable| -> IrExpr {
@@ -173,8 +145,6 @@ impl WindowRewriter<'_> {
         Some(self.window_fn(params, body, outer, e))
     }
 
-    /// A call to a declared entry (all its args scalar, its result scalar):
-    /// a window fn over the entry's twin.
     fn declared_call(&mut self, e: &IrExpr) -> Option<IrExpr> {
         let IrExprKind::Call { target: CallTarget::Named { name }, args, type_args } = &e.kind else {
             return None;
@@ -212,8 +182,6 @@ impl WindowRewriter<'_> {
         Some(self.window_fn(params, body, outer, e))
     }
 
-    /// Push the window fn `__rgn_window_<k>(params) = body`, marked
-    /// [`REGION_WINDOW_ATTR`], and return the site's call to it.
     fn window_fn(&mut self, params: Vec<IrParam>, body: IrExpr, outer: Vec<IrExpr>, e: &IrExpr) -> IrExpr {
         let name = sym(&format!("__rgn_window_{}", self.windows.len()));
         self.windows.push(IrFunction {

@@ -1,10 +1,10 @@
 diff --git a/crates/almide-wasm/src/rc_ownership.rs b/crates/almide-wasm/src/rc_ownership.rs
-index a71559d630..ba1dcfe291 100644
+index 8b10fa9..8611685 100644
 --- a/crates/almide-wasm/src/rc_ownership.rs
 +++ b/crates/almide-wasm/src/rc_ownership.rs
-@@ -123,6 +123,9 @@ impl Emitter<'_> {
-             // container's drop freed the global's block while the global
-             // still named it, and the next allocation reused it.
+@@ -74,6 +74,9 @@ impl Emitter<'_> {
+         match &e.kind {
+             almide_ir::IrExprKind::Var { .. } if self.owned_call_marks.is_moving(e) => {}
              almide_ir::IrExprKind::Var { id } => {
 +                if self.cells.contains(id) {
 +                    return;
@@ -13,10 +13,10 @@ index a71559d630..ba1dcfe291 100644
                      Some(&(_, vt)) => vt,
                      None => match self.globals.get(&(self.var_space, *id)) {
 diff --git a/crates/almide-wasm/src/witness_hooks.rs b/crates/almide-wasm/src/witness_hooks.rs
-index 28c5c59db5..71ca47ee2d 100644
+index 1642357..68179a1 100644
 --- a/crates/almide-wasm/src/witness_hooks.rs
 +++ b/crates/almide-wasm/src/witness_hooks.rs
-@@ -328,6 +328,9 @@ impl Emitter<'_> {
+@@ -221,6 +221,9 @@ impl Emitter<'_> {
      fn witness_retain_var(&mut self, e: &almide_ir::IrExpr, position: &str) {
          let almide_ir::IrExprKind::Var { id } = &e.kind else { return };
          let is_cell = self.cells.contains(id);
@@ -24,5 +24,5 @@ index 28c5c59db5..71ca47ee2d 100644
 +            return;
 +        }
          let Some(&(l, vt)) = self.locals.get(id) else {
-             // A global's block: `rc_share_guard` shares a handle, a view's
-             // share moved into the holder (`am`).
+             match self.witness_top_let_ty(e) {
+                 Some(gt) if self.elem_is_handle(gt) => {

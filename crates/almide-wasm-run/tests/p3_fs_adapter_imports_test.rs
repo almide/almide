@@ -1,17 +1,6 @@
-//! The p3 component's fs service is the p1 fs service
-//! (`crates/almide-wasi/src/fs_service.wat`) with its preview-1 import lines
-//! replaced by the adapter (`src/p3_fs_adapter.wat`). A preview-1 function
-//! the service imports and the adapter does not define leaves the spliced
-//! text naming a function nothing declares, and every p3 component carrying
-//! the fs service fails to build — #5132's `fd_datasync` did exactly that,
-//! seen only by a counted inspection. This holds the two texts together, so
-//! the next fs op that reaches a new preview-1 import cannot break the p3
-//! leg silently.
-
 use std::collections::BTreeSet;
 use std::path::Path;
 
-/// `$name` of every `(import "wasi_snapshot_preview1" "<field>" (func $name ...`.
 fn preview1_imports(wat: &str) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     for line in wat.lines() {
@@ -27,8 +16,6 @@ fn preview1_imports(wat: &str) -> BTreeSet<String> {
     out
 }
 
-/// `$name` of every `(func $name` the text defines (an import's inner
-/// `(func $name` is not a definition: those lines start with `(import`).
 fn defined_funcs(wat: &str) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     for line in wat.lines() {

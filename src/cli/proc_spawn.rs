@@ -1,16 +1,3 @@
-//! Which bundled stdlib fns start a child process, and which argument names
-//! the command (#4817) — read off what each fn REACHES, never a list of names.
-//!
-//! A runtime leaf that starts a child is declared `@spawns_process(<param>)`,
-//! naming the parameter that carries the command. Every other bundled fn
-//! spawns when its body calls one that spawns; its command is then the
-//! argument it hands to that call's command position — one of its own
-//! parameters, or a field of one (`run(c)` hands `c.cmd` to `__os_run`). A fn
-//! that reaches a spawn but hands over anything else has no traceable command:
-//! it is recorded as such, `[permissions] proc` refuses every call to it, and
-//! `every_spawning_stdlib_fn_names_its_command` fails the build's tests, so a
-//! new leaf can never be silently uncharged.
-
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
@@ -121,8 +108,6 @@ pub fn marked_of(sources: &[(&str, String)], mark_name: &str, index: usize) -> S
     let mut fns: Vec<((String, String), FnInfo)> = Vec::new();
     for (module, text) in sources {
         let tokens = crate::lexer::Lexer::tokenize(text);
-        // A module that does not parse cannot be read for spawns: refuse
-        // rather than leave its fns uncharged.
         let Ok(Program { decls, .. }) = crate::parser::Parser::new(tokens).parse() else {
             panic!("bundled stdlib module `{module}` does not parse; its process spawns cannot be read")
         };
@@ -164,15 +149,8 @@ pub fn marked_of(sources: &[(&str, String)], mark_name: &str, index: usize) -> S
     }
 }
 
-/// When `body` (of a fn in `module` with `params`) calls a fn the table
-/// knows to spawn: the command position it hands over, `None` if it cannot
-/// be traced (or two such calls disagree). `Option::None` outside: no spawn
-/// reached (yet).
 fn reached(module: &str, params: &[String], body: &Expr, table: &SpawnTable) -> Option<Option<CommandAt>> {
     let mut found: Option<Option<CommandAt>> = None;
-    // Every mention of a spawning fn, and how many of them are the callee of
-    // a call: a mention that is not called (the fn passed as a value) hands
-    // its command over where it cannot be traced.
     let mut mentions = 0usize;
     let mut called = 0usize;
     almide_lang::ast::visit_expr(body, &mut |e| {
@@ -195,7 +173,6 @@ fn reached(module: &str, params: &[String], body: &Expr, table: &SpawnTable) -> 
     found
 }
 
-/// The table's entry for the fn `e` names (`f` in `module`, or `m.f`).
 fn spawn_target<'t>(module: &str, e: &Expr, table: &'t SpawnTable) -> Option<&'t Option<CommandAt>> {
     let key = match &e.kind {
         ExprKind::Ident { name } => (module.to_string(), name.as_str().to_string()),
@@ -208,7 +185,6 @@ fn spawn_target<'t>(module: &str, e: &Expr, table: &'t SpawnTable) -> Option<&'t
     table.get(&key)
 }
 
-/// The caller's command position, from the argument it passes at `at`.
 fn handed(params: &[String], args: &[Expr], at: &CommandAt) -> Option<CommandAt> {
     let param = |e: &Expr| match &e.kind {
         ExprKind::Ident { name } => params.iter().position(|p| p == name.as_str()),
@@ -233,7 +209,6 @@ fn handed(params: &[String], args: &[Expr], at: &CommandAt) -> Option<CommandAt>
 mod tests {
     use super::*;
 
-    /// The gate: every bundled fn that reaches a spawn names its command.
     #[test]
     fn every_spawning_stdlib_fn_names_its_command() {
         let t = spawning();
@@ -245,9 +220,6 @@ mod tests {
         assert!(!t.contains_key(&("process".to_string(), "wait".to_string())));
     }
 
-    /// The negative control: a new leaf with an odd signature is charged by
-    /// its mark, a wrapper reaching it through a record field too, and a
-    /// wrapper that computes the command is flagged untraceable.
     #[test]
     fn a_new_leaf_with_an_odd_signature_is_charged() {
         let src = "type Job = { exe: String, n: Int }\n\

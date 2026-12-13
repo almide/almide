@@ -1,22 +1,3 @@
-//! `almide fix`'s dialect-16 migration (#4531): keep what a file meant when
-//! `??` stopped binding tighter than every binary operator.
-//!
-//! The file is read with the PRE-16 grammar (`parser::regroup::parse_legacy`,
-//! with the ADR-0005 D6 re-association that grammar's checker applied), the
-//! parentheses under which the current grammar reads the same tree are added
-//! (`parser::regroup::parenthesize_for_current`), and the tree is printed. The
-//! printed text is kept only if the current grammar parses it to exactly the
-//! pre-16 tree (parentheses aside) with no `??` left that the two grammars
-//! read apart — so the rewrite is the identity on the program's meaning by
-//! construction, and anything this cannot prove is refused, never applied.
-//!
-//! The edit is surgical where it can be: the added parentheses are located
-//! by aligning the printed tree with the source's own tokens and spliced
-//! into the source text, so the rest of the file keeps its layout. When the
-//! alignment fails (a file the formatter would change, a hole inside an
-//! interpolated string), the whole file is printed instead. Either text is
-//! held to the same proof.
-
 use almide_lang::lexer::Lexer;
 use almide_lang::parser::regroup::{grouping_value, parenthesize_for_current, parse_legacy_tokens};
 use almide_lang::parser::Parser;
@@ -62,17 +43,11 @@ pub fn migrate_precedence(source: &str) -> Migration {
     }
 }
 
-/// `grouping_value` with the type spellings the formatter canonicalizes
-/// (`Option[T]` / `T?`, `T!String` / `T!`) made one, as its own verifier
-/// does: a reprint may respell a type, never group an operator differently.
 fn sugar_free(mut v: serde_json::Value) -> serde_json::Value {
     crate::fmt::normalize_type_sugar(&mut v);
     v
 }
 
-/// The rewrite's proof: `text` parses cleanly under the current grammar, to
-/// `reference` (the pre-16 tree, parentheses aside), with no `??` the two
-/// grammars read apart.
 fn proves(text: &str, reference: &serde_json::Value) -> Result<(), String> {
     let mut check = Parser::new(Lexer::tokenize(text));
     let reparsed = match check.parse() {
@@ -88,7 +63,6 @@ fn proves(text: &str, reference: &serde_json::Value) -> Result<(), String> {
     Ok(())
 }
 
-/// The tokens that carry the program: no newlines, comments or EOF.
 fn significant(source: &str) -> Vec<almide_lang::lexer::Token> {
     use almide_lang::lexer::TokenType;
     Lexer::tokenize(source)
@@ -97,10 +71,6 @@ fn significant(source: &str) -> Vec<almide_lang::lexer::Token> {
         .collect()
 }
 
-/// Splice the parentheses `parened` has over `plain` (the same tree printed
-/// without them) into `source`, which `plain` is a reprint of. `None` when
-/// the source's tokens do not line up with the reprint's (commas aside), or
-/// a closing parenthesis would follow a token that spans lines.
 fn splice_parens(source: &str, plain: &str, parened: &str) -> Option<String> {
     use almide_lang::lexer::TokenType;
     let same = |a: &almide_lang::lexer::Token, b: &almide_lang::lexer::Token| {
@@ -109,12 +79,6 @@ fn splice_parens(source: &str, plain: &str, parened: &str) -> Option<String> {
     let s = significant(source);
     let p = significant(plain);
     let q = significant(parened);
-    // `plain` index → `source` index. The reprint may respell a few tokens
-    // (`Option[T]` as `T?`, a trailing comma, `!x` as `not x`): a mismatch
-    // re-synchronises on the nearest pair of positions, a few tokens ahead
-    // on each side, where three tokens agree again. The tokens in between
-    // stay unmapped, and a parenthesis that would land on one refuses the
-    // splice.
     const WINDOW: usize = 8;
     let agree = |i: usize, j: usize| (0..3).all(|k| match (s.get(i + k), p.get(j + k)) {
         (Some(a), Some(b)) => same(a, b),
@@ -138,9 +102,6 @@ fn splice_parens(source: &str, plain: &str, parened: &str) -> Option<String> {
         i += a;
         j += b;
     }
-    // Walk `parened` against `plain`: every token `plain` lacks is an added
-    // parenthesis, before `plain[j]` (an opener) or after `plain[j - 1]`.
-    // (line, col, text), 1-based char columns as the lexer counts them.
     let mut inserts: Vec<(usize, usize, &str)> = Vec::new();
     let mut j = 0;
     for t in &q {
@@ -168,9 +129,6 @@ fn splice_parens(source: &str, plain: &str, parened: &str) -> Option<String> {
         return None;
     }
     let mut lines: Vec<Vec<char>> = source.split('\n').map(|l| l.chars().collect()).collect();
-    // Right to left, so an insertion never shifts one still to come. At one
-    // position the `(` goes in first, so the `)` inserted after it lands in
-    // front of it (`a)(b`); marks of one kind at one position are alike.
     inserts.sort_by(|a, b| (b.0, b.1).cmp(&(a.0, a.1)).then((a.2 == ")").cmp(&(b.2 == ")"))));
     for (line, col, text) in inserts {
         let row = lines.get_mut(line.checked_sub(1)?)?;
@@ -230,8 +188,6 @@ mod tests {
         }
     }
 
-    /// The splice keeps the rest of the file as written, including the type
-    /// spellings and the layout the formatter would change.
     #[test]
     fn the_rest_of_the_file_keeps_its_spelling() {
         let src = "fn dec(x: Option[Int]) -> Int =\n    x ?? 0 - 1\n\nfn keep(xs: List[Int]) -> Int = list.len(xs)\n";

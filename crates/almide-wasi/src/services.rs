@@ -1,6 +1,3 @@
-//! The optional p1 services a stock-runtime artifact carries (#1841),
-//! selected from the module's emitted op set.
-
 use crate::fs_service;
 use crate::proc_service::wants_proc;
 

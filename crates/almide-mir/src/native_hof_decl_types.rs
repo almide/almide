@@ -1,4 +1,3 @@
-// Declaration types shared by native runtime callback adapters.
 fn dty_of(t: &TypeExpr, tps: &BTreeSet<String>) -> Option<DTy> {
     Some(match t {
         TypeExpr::Simple { name } => simple_dty(name.as_str(), tps)?,
@@ -12,7 +11,6 @@ fn dty_of(t: &TypeExpr, tps: &BTreeSet<String>) -> Option<DTy> {
     })
 }
 
-/// [`dty_of`] for a bare type name: a primitive or a declared type parameter.
 fn simple_dty(name: &str, tps: &BTreeSet<String>) -> Option<DTy> {
     Some(match name {
         "Unit" => DTy::Unit,
@@ -28,7 +26,6 @@ fn simple_dty(name: &str, tps: &BTreeSet<String>) -> Option<DTy> {
     })
 }
 
-/// [`dty_of`] for an applied generic: the one- and two-argument containers.
 fn generic_dty(name: &str, args: &[TypeExpr], tps: &BTreeSet<String>) -> Option<DTy> {
     Some(match (name, args.len()) {
         ("List", 1) => DTy::List(Box::new(dty_of(&args[0], tps)?)),
@@ -47,8 +44,6 @@ fn effect_return(ret: DTy, effect: bool) -> DTy {
     } else { ret }
 }
 
-// Resolve non-generic aliases from this declaration's module, including
-// effect callback aliases. Cycles and generic aliases are not guessed.
 fn declared_dty(t: &TypeExpr, tps: &BTreeSet<String>, decls: &[Decl]) -> Option<DTy> {
     fn expand(t: &TypeExpr, tps: &BTreeSet<String>, decls: &[Decl], seen: &mut BTreeSet<String>) -> Option<TypeExpr> {
         Some(match t {

@@ -1,14 +1,6 @@
-//! #3267: a `guard … else err(…)` in a can-err effect fn with a `mut` param
-//! lowers to a heap-result `if`. The then arm's field write rebinds the param
-//! to a copy-on-write clone, and the else arm (the err path, which carries the
-//! buffer back) read that clone, a value only the then arm defines. Each arm
-//! now starts from the bindings that dominate the `if`, so the err path writes
-//! back the unmodified param, and `verify_ownership` accepts every function.
-
 use almide_mir::{Op, ValueId};
 use std::collections::BTreeSet;
 
-/// Values defined by an op (the destinations a later op may name).
 fn defined(op: &Op) -> Option<ValueId> {
     match op {
         Op::Prim { dst, .. }
@@ -22,7 +14,6 @@ fn defined(op: &Op) -> Option<ValueId> {
     }
 }
 
-/// The `Else` that closes the then arm of the `IfThen` at `open`.
 fn matching_else(ops: &[Op], open: usize) -> Option<usize> {
     let mut depth = 0usize;
     for (i, op) in ops.iter().enumerate().skip(open + 1) {
@@ -46,7 +37,6 @@ fn a_guard_err_arm_names_only_values_that_dominate_it() {
     for name in names {
         let f = fns.iter().find(|f| f.name == name).unwrap_or_else(|| panic!("`{name}` must lower"));
         assert_eq!(almide_mir::verify_ownership(f), Ok(()), "`{name}`");
-        // No `Dup` in the guard's else arm names a value its then arm defined.
         let open = f.ops.iter().position(|o| matches!(o, Op::IfThen { .. }));
         let open = open.unwrap_or_else(|| panic!("`{name}` must lower its guard to an if"));
         let els = matching_else(&f.ops, open).unwrap_or_else(|| panic!("`{name}`: the guard has no else"));

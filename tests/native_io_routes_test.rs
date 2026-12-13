@@ -1,4 +1,3 @@
-//! Native host I/O preserves bytes, flush points and fan output timelines.
 use std::io::Write;
 use std::process::{Command, Output, Stdio};
 

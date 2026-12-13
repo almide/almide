@@ -1,16 +1,5 @@
-//! The runtime routines the anchor file names (proved.rs), from outside the
-//! crate. The bytes `--proved-bytes` hands to the proof script's shipped-form
-//! decoder are the module's own, role by role; and the whole check refuses a
-//! named routine that is not the proof script's list, and holds none when the
-//! file names none. A routine that IS held, and where it differs from its
-//! list, is the subject of proved.rs's own unit tests, which can read the
-//! lists.
-
 use almide_anchor_check::{check, shipped_routines, Differences};
 
-/// Functions, as a `call` names them: 0 the imported `proc_exit`, 1 `$alloc`,
-/// 2 `$inc`, 3 the flat release, 4 the free routine. None is the proof's
-/// routine: the bodies only have to be told apart.
 const MODULE: &str = r#"(module
   (import "wasi_snapshot_preview1" "proc_exit" (func $exit (param i32)))
   (memory 1)
@@ -19,7 +8,6 @@ const MODULE: &str = r#"(module
   (func $dec (param i32) (local i32 i64) local.get 0 drop)
   (func $free (param i32) local.get 0 call $exit))"#;
 
-/// An anchor file with no event: its `alloc` line, and `rest` after `bounds`.
 fn anchors(alloc: &str, rest: &str) -> String {
     format!("almide-anchors 1\nalloc {alloc}\ninit\nbounds\n{rest}")
 }
@@ -34,7 +22,6 @@ fn each_named_routine_is_handed_over_as_the_modules_own_bytes() -> Result<(), St
     let want: Vec<(&'static str, u32, Vec<u8>)> = vec![
         ("alloc", 1, vec![0x41, 0x07, 0x0b]),
         ("inc", 2, vec![0x01, 0x0b]),
-        // the locals vector is not part of a body's instructions
         ("dec", 3, vec![0x20, 0x00, 0x1a, 0x0b]),
         ("free", 4, vec![0x20, 0x00, 0x10, 0x00, 0x0b]),
     ];
@@ -68,8 +55,6 @@ fn a_module_without_the_exit_import_names_none() -> Result<(), String> {
     Ok(())
 }
 
-/// A role named as a function the module does not define: past the last one,
-/// or an import, which has no body to hand over.
 #[test]
 fn a_named_index_with_no_body_is_refused() {
     for alloc in ["9", "0"] {
@@ -78,9 +63,6 @@ fn a_named_index_with_no_body_is_refused() {
     }
 }
 
-/// A bundle that hands over its three program records (empty) and
-/// certifies no function: the whole check requires them (decision row
-/// anchor.check).
 const BUNDLE: &[u8] = b"bundle\nwitness init 0 (program)\n\nwitness bounds 0 (program)\n\nwitness fields 0 (program)\n\n";
 
 #[test]

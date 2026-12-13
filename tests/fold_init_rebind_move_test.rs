@@ -1,36 +1,9 @@
-//! native: `x = list.fold(xs, x, f)` MOVES the dying accumulator into the
-//! fold's `init` instead of copying it.
-//!
-//! The stdlib inspection (String instantiation) measured `list.fold` moving
-//! O(n) bytes per call on native and O(1) on wasm: the inline chain lowering
-//! rendered `x = (xs).into_iter().fold(x.clone(), …)`. The statement
-//! overwrites `x`, so that read is its last one — the reassignment move
-//! (#3404) applies to it exactly as it does to `x = f(x)`, `x = map.fold(m,
-//! x, …)` and the tail-call accumulator. It missed the fold because the
-//! use walk flags every occurrence inside an iterator chain node, and the
-//! reassignment rule refused any flagged read; but a chain's `init` (like
-//! its source) runs once, before the iteration — only the step / collector
-//! lambdas run per element, and those are already excluded as loop bodies.
-//!
-//! The positive cells cover the inline fold over an owned and a borrowed
-//! source, a fused `map |> fold`, and pin the accumulator siblings that
-//! already moved (`map.fold`, `set.fold`, `list.scan`, the self tail call)
-//! and the same rule on a chain SOURCE (`ys = ys |> list.map(f)` iterates
-//! the dying list by value instead of `iter().cloned()`).
-//! The negative cells keep the copy where `x` is read again: inside the
-//! callback, a second time in the same right side, and a non-rebind whose
-//! source is read afterwards. The differential runs the program on both
-//! legs and byte-compares stdout.
-
 use std::process::Command;
 
 fn almide() -> &'static str {
     env!("CARGO_BIN_EXE_almide")
 }
 
-/// A directory of the calling test's own: the tests run in parallel and
-/// several emit the same program, so a shared directory let one test read a
-/// file another was rewriting.
 fn scratch(name: &str) -> tempfile::TempDir {
     tempfile::Builder::new().prefix(&format!("almd_fold_init_rebind_{name}_")).tempdir().unwrap()
 }
@@ -135,7 +108,6 @@ fn emit_rust() -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
-/// The body of `pub fn {name}` in the emitted Rust.
 fn body<'a>(rust: &'a str, name: &str) -> &'a str {
     let start = rust.find(&format!("pub fn {name}(")).unwrap_or_else(|| panic!("fn {name} is emitted"));
     let rest = &rust[start..];

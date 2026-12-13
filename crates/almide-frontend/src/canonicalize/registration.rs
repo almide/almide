@@ -1,9 +1,3 @@
-//! Declaration registration: collecting function signatures, type declarations,
-//! protocol declarations, and protocol validation into the type environment.
-//!
-//! These are free functions operating on `&mut TypeEnv` + `&mut Vec<Diagnostic>`,
-//! extracted from the former `Checker` methods in `check/registration.rs`.
-
 use std::collections::HashMap;
 use almide_lang::ast;
 use almide_base::diagnostic::Diagnostic;
@@ -14,23 +8,12 @@ use super::resolve::resolve_type_expr;
 fn err(msg: impl Into<String>, hint: impl Into<String>, ctx: impl Into<String>) -> Diagnostic {
     Diagnostic::error(msg, hint, ctx)
 }
-/// Resolve an AST type expression using the current type environment.
 fn resolve(env: &TypeEnv, te: &ast::TypeExpr) -> Ty {
     resolve_type_expr(te, Some(&env.types))
 }
-/// Like `resolve`, but pins a user module's own-type references to the qualified canonical name `mod.Type` (#433). `cur_mod` is the module being registered.
 fn resolve_in(env: &TypeEnv, te: &ast::TypeExpr, cur_mod: Option<&str>) -> Ty {
     crate::canonicalize::resolve::resolve_type_expr_in(te, Some(&env.types), cur_mod)
 }
-/// The module a TYPE reference should be resolved against.
-///
-/// `infer_module` re-registers a module's declarations with `prefix: None` on
-/// purpose — the KEYS must be bare so the module's own bodies resolve their own
-/// names. But the TYPES still have to pin to `mod.Type`: with `cur_mod` unset,
-/// a bare `Span` declared in two modules has no unique owner, so it stayed
-/// bare and the #433 name-pin gate refused the build (#1087). That pass marks
-/// itself with `alias_owner_module`, which names the module the bare keys
-/// really belong to.
 fn type_cur_mod<'a>(env: &TypeEnv, prefix: Option<&'a str>) -> Option<&'a str>
 where
     'static: 'a,
@@ -72,7 +55,6 @@ pub fn infer_literal_scalar(expr: &ast::Expr) -> Option<Ty> {
         ast::ExprKind::Bool { .. } => Ty::Bool,
         ast::ExprKind::Unit => Ty::Unit,
         ast::ExprKind::Paren { expr } => infer_literal_type(expr),
-        // A signed literal is a literal: `let MARGIN_AUTO = -2.0` must seed Float, not Unknown (#784 — the Unknown seed leaked into every cross-module reader of the constant). `-` keeps the operand's numeric type; `not` is Bool.
         ast::ExprKind::Unary { op, operand } => match op.as_str() {
             "-" => infer_literal_type(operand),
             "not" | "!" => Ty::Bool,
@@ -152,59 +134,18 @@ pub fn type_decl_prefix(env: &TypeEnv, prefix: Option<&str>, name: &str) -> Opti
     }
 }
 
-/// Is this a USER declaration shadowing a stdlib-owned type name — one whose
-/// canonical key is `prefix.name` while the bare `name` stays the stdlib's?
-/// False for the stdlib's own bundled registration of the same name (that
-/// registration is what WRITES the bare key).
 fn shadows_stdlib_type(prefix: Option<&str>, name: &str) -> bool {
     prefix.is_some_and(|p| !almide_lang::stdlib_info::is_bundled_module(p))
         && almide_lang::stdlib_info::stdlib_owned_type_owner(name).is_some()
 }
 
-/// The `env.functions` key for a convention method (`encode`, `repr`, …) on
-/// `type_name`, or `None` when the type has no such method.
-///
-/// The two producers disagree on shape and both are load-bearing: an EXPLICIT
-/// `fn Color.repr` inside module `lib` is registered prefixed
-/// (`lib.Color.repr`), while a DERIVED method is registered bare
-/// (`P.encode`) because that bare name is what lowering emits and what the
-/// backend resolves via `module_origin`. A checked expression carries the
-/// canonical `lib.P` either way, so the qualified spelling is tried first and
-/// the bare one is the fallback. Consumers must use the key this RETURNS —
-/// guessing one shape is exactly how `p.encode()`, `json.encode(p)` and
-/// `[T: Codec]` came to fail across an import (#1087, #1089).
-/// #1726 (the #1591 ruling): a convention method defined on the SAME type in
-/// MORE than one module is a check-time error. Open extension is ratified —
-/// a caller module extending a foreign type with a FRESH method name is
-/// deliberate surface — but a duplicate had no defined winner: native answered
-/// the defining module's body and wasm the caller's (an I-divergence). No
-/// precedence rule is worth that class of drift; the duplicate is refused
-/// with both sites named.
-///
-/// Identity is the SELF parameter's canonical type (#433 gives user-module
-/// types their qualified spelling), so two DIFFERENT types that share a bare
-/// name (`modA.Box` vs `modB.Box`) each keep their own method set, and only a
-/// true same-type duplicate collides. Derived methods are not in
-/// `explicit_convention_fns`, so a custom override of a derived `repr`/`eq`
-/// stays legal (#1087).
 fn validate_convention_method_conflicts(env: &TypeEnv, diagnostics: &mut Vec<Diagnostic>) {
-    // The TYPE a convention key targets, as a collision identity:
-    //   - "P.Type.method" where P declares Type       -> "P.Type" (its own)
-    //   - "Type.method" where the root declares Type  -> "Type"
-    //   - a FOREIGN extension (the #1591 surface)     -> the sole declaring
-    //     module's "M.Type" when exactly one module declares that bare name;
-    //     with several same-named candidates the identity falls back to the
-    //     key itself — self-unique, so ambiguity NEVER produces a false
-    //     conflict (modA.Box and modB.Box each keep their own method set).
     let conv_target_id = |key: &str| -> Option<(String, String)> {
         let (head, method) = key.rsplit_once('.')?;
         let (prefix, type_seg) = match head.rsplit_once('.') {
             Some((p, t)) => (Some(p), t),
             _ => (Option::None, head),
         };
-        // A convention key's middle segment is a TYPE name (uppercase, or
-        // caseless — #1456); a dotted PLAIN fn ("mod.helper") is not a
-        // convention target.
         if !almide_base::names::is_type_side_name(type_seg) {
             return Option::None;
         }
@@ -212,7 +153,7 @@ fn validate_convention_method_conflicts(env: &TypeEnv, diagnostics: &mut Vec<Dia
             Some(p) => {
                 let qualified = format!("{}.{}", p, type_seg);
                 if env.types.contains_key(&sym(&qualified)) {
-                    qualified // the module's own type
+                    qualified
                 } else {
                     foreign_owner_id(env, type_seg).unwrap_or_else(|| key.to_string())
                 }
@@ -221,7 +162,7 @@ fn validate_convention_method_conflicts(env: &TypeEnv, diagnostics: &mut Vec<Dia
                 if env.types.contains_key(&sym(type_seg))
                     && !env.prefixed_bare_aliases.contains(&sym(type_seg))
                 {
-                    type_seg.to_string() // the root program's own type
+                    type_seg.to_string()
                 } else {
                     foreign_owner_id(env, type_seg).unwrap_or_else(|| key.to_string())
                 }
@@ -242,8 +183,6 @@ fn validate_convention_method_conflicts(env: &TypeEnv, diagnostics: &mut Vec<Dia
         keys.dedup();
         if keys.len() < 2 { continue; }
         let msg = format!("convention method '{}.{}' is defined in more than one module", ty, method);
-        // Registration validation can run more than once over one env — an
-        // identical conflict must not stack.
         if diagnostics.iter().any(|d| d.message == msg) { continue; }
         diagnostics.push(err(
             msg,
@@ -258,8 +197,6 @@ fn validate_convention_method_conflicts(env: &TypeEnv, diagnostics: &mut Vec<Dia
     }
 }
 
-/// The single module that declares bare type `type_seg`, as "M.Type" — or
-/// None when zero or several modules do (ambiguity never flags; see caller).
 fn foreign_owner_id(env: &TypeEnv, type_seg: &str) -> Option<String> {
     let suffix = format!(".{}", type_seg);
     let mut owner: Option<String> = Option::None;
@@ -283,13 +220,7 @@ pub fn convention_fn_key(env: &TypeEnv, type_name: &str, method: &str) -> Option
     if env.functions.contains_key(&k) {
         return Some(k);
     }
-    // A bundled module's own type keeps its BARE name (`Secret`), while the
-    // module's explicit method registers under the module prefix
-    // (`secret.Secret.repr`, #4107): the owner module names the key.
     let owner = almide_lang::stdlib_info::stdlib_owned_type_owner(bare_type_name(type_name))?;
-    // A user type of the same bare name (`ir.Secret`) is not the bundled
-    // module's: its qualifier names another module (#4441 — a program that
-    // reached both called `secret.Secret.repr` on an `ir.Secret`).
     if type_name.rsplit_once('.').is_some_and(|(module, _)| module != owner) {
         return None;
     }
@@ -320,26 +251,14 @@ fn bare_type_name(type_name: &str) -> &str {
 /// definition called `almide_rt_lib_Color_repr` (#1087).
 pub fn convention_emit_key(env: &TypeEnv, type_name: &str, method: &str) -> Option<Sym> {
     convention_fn_key(env, type_name, method).map(|held| {
-        // A bundled module's method (`secret.Secret.repr`, #4107) links under
-        // the key it was found by: there is one owner and no bare spelling.
         if almide_lang::stdlib_info::stdlib_owned_type_owner(bare_type_name(type_name))
             .is_some_and(|m| held.as_str() == format!("{}.{}.{}", m, bare_type_name(type_name), method))
         {
             return held;
         }
-        // A receiver whose canonical type is module-qualified (`moda.Box`)
-        // emits the QUALIFIED method name ONLY when the bare spelling is
-        // AMBIGUOUS — two modules each registered `<mod>.Box.tag`, so the
-        // bare `Box.tag` is one key at symbol re-attachment and dispatched
-        // to whichever module registered last (#1728). A single owner keeps
-        // the bare form: that is the spelling BOTH backends' re-attachment
-        // machinery links (#1087), and qualifying it walled the wasm leg
-        // (the #1087 fixture fell off the fallback ratchet).
         if let Some((_, bare)) = type_name.rsplit_once('.') {
             let qualified = format!("{}.{}", type_name, method);
             let suffix = format!(".{}.{}", bare, method);
-            // Only an EXPLICIT method links under the qualified spelling; a
-            // derived one's canonical key (#4886) is a checker key only.
             if env.functions.contains_key(&sym(&qualified))
                 && env.explicit_convention_fns.contains(&sym(&qualified))
                 && env
@@ -349,10 +268,6 @@ pub fn convention_emit_key(env: &TypeEnv, type_name: &str, method: &str) -> Opti
             {
                 return sym(&qualified);
             }
-            // #4886: the bare slot is held by ANOTHER type's method (the
-            // entry program's own same-named type takes it back), so the bare
-            // spelling would link that method against this module's value.
-            // The receiver's own method links under the qualified spelling.
             let held_by_other = env.functions.get(&sym(&format!("{}.{}", bare, method))).is_some_and(|s| {
                 let mut own = |t: &Ty| matches!(t, Ty::Named(n, _) if n.as_str() == type_name);
                 !(s.params.iter().any(|(_, t)| t.any_node(&mut own)) || s.ret.any_node(&mut own))
@@ -364,14 +279,12 @@ pub fn convention_emit_key(env: &TypeEnv, type_name: &str, method: &str) -> Opti
         sym(&format!("{}.{}", bare_type_name(type_name), method))
     })
 }
-/// Substitute `Self` → concrete type in a protocol method type.
 fn substitute_self(ty: &Ty, replacement: &Ty) -> Ty {
     match ty {
         Ty::TypeVar(name) if name == "Self" => replacement.clone(),
         _ => ty.map_children(&|child| substitute_self(child, replacement)),
     }
 }
-/// Strip module qualification from every `Named` type anywhere in the tree (`m.Pigment` → `Pigment`), so a protocol-satisfaction signature check doesn't false-positive on a cross-module type that's spelled bare on one side and qualified on the other. Mirrors `leaf_satisfies`'s bare-name leniency, generalized to nested/compound types via `map_children`.
 fn strip_module_qualifier(ty: &Ty) -> Ty {
     match ty {
         Ty::Named(name, args) => {
@@ -431,7 +344,6 @@ pub fn collect_const_params(generics: &Option<Vec<ast::GenericParam>>) -> HashMa
     let gs = match generics { Some(gs) => gs, None => return cp };
     for g in gs {
         if let Some(bounds) = &g.bounds {
-            // A single scalar-type-name bound makes this a const param.
             if let [only] = bounds.as_slice() {
                 if let Some(ty) = scalar_ty_by_name(only) {
                     cp.insert(sym(&g.name), ty);
@@ -448,7 +360,6 @@ pub fn collect_protocol_bounds(generics: &Option<Vec<ast::GenericParam>>) -> Has
     for g in gs {
         if let Some(bounds) = &g.bounds {
             if !bounds.is_empty() {
-                // Skip if this is a const param (single scalar type bound)
                 if bounds.len() == 1 && SCALAR_TYPE_NAMES.contains(&bounds[0].as_str()) {
                     continue;
                 }
@@ -500,12 +411,6 @@ pub fn register_fn_sig(env: &mut TypeEnv, decl: &FnSigToRegister<'_>) {
     let sb = collect_structural_bounds(env, generics);
     let pb = collect_protocol_bounds(generics);
     let const_params = collect_const_params(generics);
-    // A generic letter SHADOWS an existing type binding for the duration of
-    // this one signature — it must never destroy it. The remove-without-
-    // restore form deleted a user type's bare binding whenever any later-
-    // registered fn (a stdlib module's, another user module's) used that
-    // letter as a generic, making the stdlib's generic letters an invisible
-    // reserved set (#1574).
     let shadowed: Vec<(Sym, Option<Ty>)> = gnames.iter().map(|gn| {
         let prev = if let Some(scalar_ty) = const_params.get(gn) {
             env.types.insert(*gn, Ty::ConstParam { name: *gn, ty: Box::new(scalar_ty.clone()) })
@@ -514,11 +419,6 @@ pub fn register_fn_sig(env: &mut TypeEnv, decl: &FnSigToRegister<'_>) {
         };
         (*gn, prev)
     }).collect();
-    // A bare `self` first parameter is sugar for `self: Self` (the parser always types it `TypeExpr::Simple { name: "Self" }`). Inside a `protocol { ... }` declaration `Self` is a legitimate unresolved placeholder, but on a real convention method (`fn Type.method(self, ...)`) it must resolve to the enclosing type, the same way `Self` in a protocol's own signature gets substituted when checked against one.
-    // The synthesized receiver resolves through the SAME canonicalizer as a
-    // written type reference: with TWO modules owning the bare name, a bare
-    // `Ty::Named` here typed the method's self as the ambiguous bare name
-    // while the checked receiver carried the canonical `mod.Type` (#1728).
     let tcm = type_cur_mod(env, prefix);
     let receiver_ty = name
         .split_once('.')
@@ -533,8 +433,6 @@ pub fn register_fn_sig(env: &mut TypeEnv, decl: &FnSigToRegister<'_>) {
         }
         (sym(&p.name), resolve_in(env, &p.ty, tcm))
     }).collect();
-    // `mut p` plus `@mutating` / `@mutating(p)` — one reading shared with
-    // lowering (#2948), so E032 sees every position codegen borrows mutably (#3966).
     let mut_params = almide_ir::mut_args::declared_mut_positions(params, attrs);
     let ret = resolve_in(env, return_type, tcm);
     let pba = collect_protocol_bound_args(env, generics, tcm);
@@ -547,8 +445,6 @@ pub fn register_fn_sig(env: &mut TypeEnv, decl: &FnSigToRegister<'_>) {
     let is_effect = effect.unwrap_or(false);
     let key = prefixed_key(prefix, name);
     let min_p = params.iter().take_while(|p| p.default.is_none()).count();
-    // `@input_sink` (row 22, C-436): the `Decode`-bounded type parameters
-    // are input types at every call — read off the declaration, never a name.
     if attrs.iter().any(|a| a.name.as_str() == crate::request_flow::INPUT_SINK_ATTR) {
         let mut tvs: Vec<Sym> = pb.iter()
             .filter(|(_, ps)| ps.iter().any(|p| super::protocols::protocol_closure(p.as_str()).contains(&super::protocols::DECODE_PROTOCOL)))
@@ -557,8 +453,6 @@ pub fn register_fn_sig(env: &mut TypeEnv, decl: &FnSigToRegister<'_>) {
         tvs.sort_by_key(|t| t.as_str());
         env.input_sinks.insert(sym(&key), tvs);
     }
-    // `@caller_package("<sibling>")` (ADR-0040 D2): a call is lowered to the
-    // sibling with the calling package first.
     let sibling = attrs.iter().find(|a| a.name.as_str() == "caller_package").and_then(|a| {
         a.args.iter().find_map(|x| match &x.value {
             ast::AttrValue::String { value } => Some(sym(value)),
@@ -568,8 +462,6 @@ pub fn register_fn_sig(env: &mut TypeEnv, decl: &FnSigToRegister<'_>) {
     if let Some(sibling) = sibling {
         env.caller_package_fns.insert(sym(&key), sibling);
     }
-    // `@spread_record(<param>, "<sibling>")` (ADR-0020 §5.7): a call is
-    // lowered to the sibling with that record param's fields in its place.
     let spread = attrs.iter().find(|a| a.name.as_str() == "spread_record").and_then(|a| {
         let at = a.args.iter().find_map(|x| match &x.value {
             ast::AttrValue::Ident { name } => params.iter().position(|p| p.name == *name),
@@ -584,8 +476,6 @@ pub fn register_fn_sig(env: &mut TypeEnv, decl: &FnSigToRegister<'_>) {
     if let Some(spread) = spread {
         env.spread_record_fns.insert(sym(&key), spread);
     }
-    // The store rules (E123, E124) read their attributes off the fns a
-    // program loaded; a program that loaded none skips the walk.
     if attrs.iter().any(|a| crate::check::STORE_RULE_ATTRS.contains(&a.name.as_str())) {
         env.has_store_rule_fns = true;
     }
@@ -594,11 +484,6 @@ pub fn register_fn_sig(env: &mut TypeEnv, decl: &FnSigToRegister<'_>) {
         Ok(Some(dep)) => { env.deprecations.insert(sym(&key), dep); }
         Ok(None) => {}
         Err(e) => {
-            // #1518: a malformed `@deprecated` was silently dropped here (the
-            // Err discarded), so the deprecation never registered while the
-            // author believed the marker was live — exactly what the error
-            // type's own doc forbids. Same E053 attribute family, but an
-            // ERROR: an unreadable deprecation is worse than none.
             let mut diag = almide_base::diagnostic::Diagnostic::error(
                 e.message(), e.hint(), format!("fn {}", key)).with_code("E053");
             if let Some(s) = attrs.iter().find(|a| a.name.as_str() == "deprecated")
@@ -609,25 +494,16 @@ pub fn register_fn_sig(env: &mut TypeEnv, decl: &FnSigToRegister<'_>) {
             env.attr_diagnostics.push(diag);
         }
     }
-    // An attribute nobody reads is dropped, so a typo silently does nothing.
-    // Collected here rather than at the parser because the vocabulary is a
-    // front-end fact, not a grammar one.
     crate::attr_vocab::check_attrs(attrs, &mut env.attr_diagnostics);
-    // Record visibility so `resolve_module_call` can reject cross-module access to `mod fn` / `local fn`. Only non-Public entries need to be stored — the lookup in the checker treats "missing" as Public (stdlib, impl methods, derived stubs).
     if !matches!(visibility, ast::Visibility::Public) {
         env.fn_visibility.insert(sym(&key), visibility);
     }
     if let Some(s) = span {
-        // The declaring module is the file the position is relative to: the
-        // prefixed pass names it, `infer_module`'s unprefixed one runs under
-        // `alias_owner_module` (#4271).
         let module = prefix.map(sym).or(env.alias_owner_module);
         env.fn_decl_spans.insert(sym(&key), crate::type_env::FnDeclSite { line: s.line, col: s.col, module });
     }
     if min_p < params.len() {
         env.fn_min_params.insert(sym(&key), min_p);
-        // Keyed by the prefixed name so a caller in another module can fill
-        // these in — lowering's per-file map never sees an imported program.
         env.fn_defaults.insert(
             sym(&key),
             params.iter().map(|p| p.default.as_ref().map(|d| (**d).clone())).collect(),
@@ -649,7 +525,6 @@ pub fn validate_protocols(env: &TypeEnv, diagnostics: &mut Vec<Diagnostic>, deri
     }
 }
 pub fn register_derive_sigs(env: &mut TypeEnv, derives: &[Sym], type_name: &str, prefix: Option<&str>) {
-    // #433: the VALUE type in derived signatures must carry the canonical qualified name for a user module's type — `Pigment.decode`'s `Result[Pigment, String]` with a bare name leaked into callers' var tables (found by the NameResolutionTotal gate). The fn KEYS stay as they were (separate resolution system).
     let canonical = match prefix {
         Some(m) if !almide_lang::stdlib_info::is_bundled_module(m) => format!("{}.{}", m, type_name),
         _ => type_name.to_string(),
@@ -658,23 +533,6 @@ pub fn register_derive_sigs(env: &mut TypeEnv, derives: &[Sym], type_name: &str,
     let value_ty = Ty::Named(sym("Value"), Default::default());
     let empty_sb: HashMap<Sym, Ty> = HashMap::new();
     let empty_pb: HashMap<Sym, Vec<Sym>> = HashMap::new();
-    // The VALUE type is canonical (#433); the KEYS stay BARE. Consumers that
-    // hold a qualified `Ty::Named("lib.P")` reach these through
-    // `convention_fn_key`, which falls back to the bare spelling — registering
-    // the qualified key here instead would change the name LOWERING emits, and
-    // the backend resolves a derived method by its bare name plus
-    // `module_origin` (#1087).
-    //
-    // #4886: that bare key is one slot shared by every type of the bare name.
-    // Modules register before the entry program, so a module's `User.decode`
-    // held the slot and the entry's own `User.decode(..)` was typed as the
-    // module's `acct.User`. So a module's type ALSO keys its derived methods
-    // under its canonical name (`acct.User.decode`), which `convention_fn_key`
-    // tries first and a module-local `User.decode(..)` call reads
-    // (`resolve_call_sig_and_import`). The entry program's own registration
-    // takes the bare slot back from a module's DERIVED sig. An explicit `fn
-    // User.decode` keeps the slot, as before, and so does a stdlib-owned
-    // name's (#1828: its bare slot is the bundled module's).
     let entry_own = prefix.is_none()
         && env.alias_owner_module.is_none()
         && almide_lang::stdlib_info::stdlib_owned_type_owner(type_name).is_none();
@@ -688,13 +546,8 @@ pub fn register_derive_sigs(env: &mut TypeEnv, derives: &[Sym], type_name: &str,
             env.functions.entry(sym(&format!("{}.{}", canonical, method))).or_insert(sig);
         }
     };
-    // C-435: the codec directions come from the protocol table — `Encode`
-    // derives `encode`, `Decode` derives `decode` and `decode_strict`, and
-    // `Codec` is both.
     let (wants_encode, wants_decode) = super::protocols::codec_directions(derives);
     if wants_encode || wants_decode {
-        // #4107 (R-secret-04): a type holding a Secret derives `decode`
-        // only; its `encode` does not exist (E023 at the reference).
         let holds = env.types.get(&sym(&canonical)).or_else(|| env.types.get(&sym(type_name)))
             .is_some_and(|t| crate::secret_type::holds_secret(env, t));
         if wants_encode && !holds {
@@ -702,8 +555,6 @@ pub fn register_derive_sigs(env: &mut TypeEnv, derives: &[Sym], type_name: &str,
         }
         if wants_decode {
             register(env, "decode", FnSig { params: vec![("v".into(), value_ty.clone())], ret: Ty::result(type_ty.clone(), Ty::String), is_effect: false, generics: vec![], structural_bounds: empty_sb.clone(), protocol_bounds: empty_pb.clone(), protocol_bound_args: HashMap::new(), mut_params: vec![] });
-            // #4108 / C-436: the strict sibling — refuses a key outside the
-            // type at every depth, for a record and a variant alike.
             register(env, super::protocols::STRICT_DECODE_METHOD, FnSig { params: vec![("v".into(), value_ty.clone())], ret: Ty::result(type_ty.clone(), Ty::String), is_effect: false, generics: vec![], structural_bounds: empty_sb.clone(), protocol_bounds: empty_pb.clone(), protocol_bound_args: HashMap::new(), mut_params: vec![] });
         }
     }
@@ -721,10 +572,6 @@ pub fn register_protocol_decl(env: &mut TypeEnv, name: &str, generics: &Option<V
         .map(|gs| gs.iter().map(|g| sym(&g.name)).collect())
         .unwrap_or_default();
 
-    // Temporarily register `Self` as a TypeVar so resolve_type_expr handles
-    // it. Shadow-and-restore, not insert-and-remove: a protocol's generic
-    // letter must not destroy a coexisting type binding of the same name
-    // (#1574 — same rule as register_fn_sig).
     let mut shadowed: Vec<(Sym, Option<Ty>)> = Vec::new();
     shadowed.push((sym("Self"), env.types.insert(sym("Self"), Ty::TypeVar(sym("Self")))));
     for gn in &gnames {
@@ -752,9 +599,6 @@ pub fn register_protocol_decl(env: &mut TypeEnv, name: &str, generics: &Option<V
         }
     }
 
-    // The origin is a definition-time identity: the prefixed registration
-    // sets it, and `infer_module`'s unprefixed re-registration of the same
-    // declarations must not erase it (the same rule as opaque-alias owners).
     let origin = prefix.map(sym)
         .or_else(|| env.protocols.get(&sym(name)).and_then(|p| p.origin));
     env.protocols.insert(sym(name), ProtocolDef {
@@ -773,10 +617,6 @@ include!("registration_validate.rs");
 mod scalar_name_tests {
     use super::*;
 
-    /// Every name the const-generic bound syntax accepts must resolve to a type.
-    /// A name in the list with no `scalar_ty_by_name` arm silently downgrades
-    /// `[N: T]` to an ordinary generic, which then fails in codegen rather than
-    /// at the annotation.
     #[test]
     fn scalar_type_names_all_resolve() {
         let unresolved: Vec<&str> = SCALAR_TYPE_NAMES.iter().copied()

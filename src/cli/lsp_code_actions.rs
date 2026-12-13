@@ -1,10 +1,3 @@
-
-// ══════════════════════════════════════════════════════════════
-// Code Actions
-// ══════════════════════════════════════════════════════════════
-
-/// `compute_code_actions`'s E003 (unknown module) quickfix: suggest an
-/// `import X` insertion after the last existing import. Extracted verbatim.
 fn code_action_for_e003(diag: &Diagnostic, lines: &[&str], uri: &Uri) -> Option<CodeActionOrCommand> {
     let module = extract_quoted_name(&diag.message)?;
     let known = ["io", "json", "env", "fs", "http", "regex", "random", "testing", "datetime", "bytes", "html", "path", "channel"];
@@ -29,13 +22,6 @@ fn code_action_for_e003(diag: &Diagnostic, lines: &[&str], uri: &Uri) -> Option<
     }))
 }
 
-/// `compute_code_actions`'s E006 (non-effect fn) quickfix: mark the nearest
-/// enclosing `fn` (scanning backward from the diagnostic) as `effect fn`.
-/// Extracted verbatim — the backward scan + nested checks were also the
-/// max-depth-7 nesting site; isolating it into its own function resets
-/// that count. Once the first `fn `-without-`effect fn` line is found the
-/// scan always stops there (action-or-not), matching the original's
-/// unconditional `break` on that condition.
 fn code_action_for_e006(diag: &Diagnostic, lines: &[&str], uri: &Uri) -> Option<CodeActionOrCommand> {
     for i in (0..=diag.range.start.line as usize).rev() {
         let lt = lines.get(i)?;
@@ -60,13 +46,6 @@ fn code_action_for_e006(diag: &Diagnostic, lines: &[&str], uri: &Uri) -> Option<
     None
 }
 
-/// Materialize the diagnostic's `repair` (#2149) — `primary` first, then
-/// each of `alternatives` — as quickfix edits, round-tripped through the
-/// diagnostic's `data` field (see `diag_from_almide`). A machine-applicable
-/// primary is marked preferred, which is what an editor's "fix all" / "apply
-/// preferred fix" binds to; everything else is offered, never preferred.
-/// The stored columns are the compiler's 1-indexed char offsets; they convert
-/// to UTF-16 here, where the line text is at hand.
 fn code_actions_for_repair(diag: &Diagnostic, lines: &[&str], uri: &Uri) -> Vec<CodeActionOrCommand> {
     let Some(edits) = diag.data.as_ref().and_then(|d| d.get("repair")).and_then(|r| r.as_array()) else {
         return Vec::new();
@@ -129,13 +108,6 @@ fn extract_quoted_name(msg: &str) -> Option<String> {
     Some(rest[..e].to_string())
 }
 
-// ══════════════════════════════════════════════════════════════
-// Workspace Symbols
-// ══════════════════════════════════════════════════════════════
-
-/// `compute_workspace_symbols`'s per-file body: parse one `.almd` file and
-/// append every decl whose name matches `query`/`query_lower` to `results`.
-/// Extracted verbatim.
 fn collect_workspace_symbols_from_file(file_path: &std::path::Path, query: &str, query_lower: &str, results: &mut Vec<SymbolInformation>) {
     let source = match std::fs::read_to_string(file_path) { Ok(s) => s, Err(_) => return };
     let tokens = crate::lexer::Lexer::tokenize(&source);
@@ -175,14 +147,10 @@ fn compute_workspace_symbols(query: &str, workspace_root: &Option<std::path::Pat
     results
 }
 
-/// The workspace index's sweep. The skip rule applies to the directories it
-/// FINDS, not to the root it was given: a workspace that itself lives in a
-/// dot-directory (a temp dir, `~/.config/x`) is still indexed (#4186).
 fn collect_almd_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
     if let Ok(entries) = std::fs::read_dir(dir) {
         for entry in entries.filter_map(|e| e.ok()) {
             let p = entry.path();
-            // Symlinks are neither followed nor collected (#4140).
             let Ok(kind) = entry.file_type() else { continue };
             if kind.is_dir() {
                 if !super::project_scope::is_skipped_dir(&entry.file_name().to_string_lossy()) { collect_almd_files(&p, out); }
@@ -192,20 +160,9 @@ fn collect_almd_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) 
     }
 }
 
-// ══════════════════════════════════════════════════════════════
-// Helpers
-// ══════════════════════════════════════════════════════════════
-
-/// `file://` URI → filesystem path, in the three shapes real clients send:
-/// `file:///tmp/x` (POSIX), `file:///C:/x`, and percent-encoded
-/// `file:///c%3A/x` (VS Code on Windows encodes the drive colon). The old
-/// bare `strip_prefix` left the leading slash and the `%3A` intact, so every
-/// real-editor path on Windows failed to resolve (#1008) — the manifest was
-/// never found and per-project analysis silently degraded.
 fn uri_to_path(uri: &Uri) -> Option<String> {
     let rest = uri.as_str().strip_prefix("file://")?;
     let decoded = percent_decode(rest);
-    // `/C:/…` — a POSIX-form absolute path naming a Windows drive → `C:/…`.
     let b = decoded.as_bytes();
     if b.len() >= 3 && b[0] == b'/' && b[1].is_ascii_alphabetic() && b[2] == b':' {
         return Some(decoded[1..].to_string());
@@ -213,14 +170,6 @@ fn uri_to_path(uri: &Uri) -> Option<String> {
     Some(decoded)
 }
 
-/// Filesystem path → `file://` URI, the inverse of [`uri_to_path`]. A
-/// Windows path keeps forward slashes and gets the third slash before its
-/// drive letter; the `\\?\` prefix `canonicalize` adds on Windows is dropped
-/// (`\\?\UNC\srv\share` becomes `//srv/share`); every byte outside the
-/// unreserved set, `/` and `:` is percent-encoded. The old inline
-/// `format!("file://{}", path.display())` built `file://\\?\C:\…` from the
-/// canonical workspace root, the URI parse failed, and the workspace index
-/// silently returned no symbol on Windows.
 fn path_to_uri(path: &std::path::Path) -> Option<Uri> {
     let raw = path.display().to_string();
     let s = if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
@@ -247,10 +196,6 @@ fn path_to_uri(path: &std::path::Path) -> Option<Uri> {
     Uri::from_str(&uri).ok()
 }
 
-/// Minimal RFC 3986 percent-decoding (multi-byte UTF-8 sequences decode
-/// byte-wise, then re-validate as a string). Invalid escapes pass through
-/// literally rather than erroring — a path lookup on the raw text then fails
-/// visibly downstream instead of the URI being dropped here.
 fn percent_decode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
@@ -291,7 +236,6 @@ mod uri_to_path_tests {
 
     #[test]
     fn windows_drive_percent_encoded_colon() {
-        // The exact shape VS Code sends on Windows.
         assert_eq!(conv("file:///c%3A/Users/x.almd").as_deref(), Some("c:/Users/x.almd"));
     }
 
@@ -313,8 +257,6 @@ mod uri_to_path_tests {
     fn path_to_uri_shapes() {
         assert_eq!(to_uri("/tmp/x.almd"), "file:///tmp/x.almd");
         assert_eq!(to_uri("/tmp/a b/あ.almd"), "file:///tmp/a%20b/%E3%81%82.almd");
-        // The Windows shapes are plain strings, so they are checked on every
-        // host: `Path::display` passes the backslashes through unchanged.
         assert_eq!(to_uri(r"C:\Users\x.almd"), "file:///C:/Users/x.almd");
         assert_eq!(to_uri(r"\\?\C:\Users\x.almd"), "file:///C:/Users/x.almd");
         assert_eq!(to_uri(r"\\?\UNC\srv\share\x.almd"), "file://srv/share/x.almd");
@@ -331,20 +273,11 @@ mod uri_to_path_tests {
 
 fn publish_diagnostics(connection: &Connection, uri: &Uri, diags: &[Diagnostic]) {
     let params = PublishDiagnosticsParams { uri: uri.clone(), diagnostics: diags.to_vec(), version: None };
-    // Plain data with string keys: serializing it cannot fail.
     let Ok(params) = serde_json::to_value(params) else { return };
     let notif = Notification { method: "textDocument/publishDiagnostics".to_string(), params };
     connection.sender.send(Message::Notification(notif)).ok();
 }
 
-/// Compiler diagnostic → LSP diagnostic. The compiler's line/col are
-/// 1-indexed char offsets; LSP wants 0-based lines and UTF-16 columns, so the
-/// conversion needs the source line text. The span-exact edits of the
-/// diagnostic's `repair` (#2149: `primary`, then `alternatives`) ride along
-/// in the `data` field — the client echoes `data` back on
-/// `textDocument/codeAction`, where `code_actions_for_repair` materializes
-/// them as quickfix edits. Before #927 the already-computed fix-its were
-/// dropped here and never reached the client.
 fn diag_from_almide(d: &crate::diagnostic::Diagnostic, lines: &[&str]) -> Diagnostic {
     let line = d.line.unwrap_or(1).saturating_sub(1) as u32;
     let line_text = lines.get(line as usize).copied().unwrap_or("");
@@ -364,9 +297,6 @@ fn diag_from_almide(d: &crate::diagnostic::Diagnostic, lines: &[&str]) -> Diagno
         severity: Some(if d.level == crate::diagnostic::Level::Error { DiagnosticSeverity::ERROR } else { DiagnosticSeverity::WARNING }),
         code: d.code.as_ref().map(|c| NumberOrString::String(c.to_string())),
         source: Some("almide".to_string()),
-        // #4879: the text an editor renders goes through C-418's escaper, as
-        // every other diagnostic sink does (#4819) — a raw bidi control the
-        // message quotes would reorder what the reader sees.
         message: almide_base::err_text::escape_hidden(
             &if d.hint.is_empty() { d.message.clone() } else { format!("{}\nhint: {}", d.message, d.hint) },
         )
@@ -376,16 +306,10 @@ fn diag_from_almide(d: &crate::diagnostic::Diagnostic, lines: &[&str]) -> Diagno
     }
 }
 
-/// The almide.toml governing `file_path`: the one lookup every command
-/// makes (`project::manifest_for_entry`, #4846).
 fn find_project_toml(file_path: &str) -> Option<std::path::PathBuf> {
     crate::project::manifest_for_entry(file_path)
 }
 
-/// Why the project governing `file_path` refuses this compiler (#4846): its
-/// manifest does not read (#4829), or it pins a newer `almide`. The editor
-/// cannot exit as a command does, so it reports this as an error on the
-/// document; `None` when there is no manifest or nothing to refuse.
 fn project_refusal_for(file_path: Option<&str>) -> Option<Diagnostic> {
     let toml = file_path.and_then(find_project_toml)?;
     let why = match crate::project::read_governing_manifest(&toml) {
@@ -401,7 +325,6 @@ fn project_refusal_for(file_path: Option<&str>) -> Option<Diagnostic> {
     })
 }
 
-/// [`project_refusal_for`]'s diagnostic, added in front of `doc`'s own.
 fn with_project_refusal(mut diags: Vec<Diagnostic>, file_path: Option<&str>) -> Vec<Diagnostic> {
     if let Some(d) = project_refusal_for(file_path) {
         diags.insert(0, d);
@@ -409,25 +332,6 @@ fn with_project_refusal(mut diags: Vec<Diagnostic>, file_path: Option<&str>) -> 
     diags
 }
 
-/// Dependency source dirs for the project owning `file_path`, cached per
-/// almide.toml. The server NEVER fetches: dependencies resolve from what is
-/// already on disk (`resolve_cached_deps`: path dependencies and checkouts
-/// already in the cache), with no `git` run and no almide.lock write.
-/// Opening a file of an untrusted project is not consent to contact the
-/// hosts its manifest names or to write into its tree (#4128); `almide
-/// build` is the command that fetches. `allow_fetch` (true on didOpen)
-/// now only means "resolve on a cache miss"; with it false a miss resolves
-/// to no deps. A failed resolve caches the empty list, so one broken
-/// manifest cannot re-trigger resolve storms (#927).
-///
-/// An entry is keyed on the CONTENT of `almide.toml` and `almide.lock`
-/// (#3097): it used to be kept for the life of the server, so adding,
-/// removing or retargeting a dependency, or `almide update`, changed nothing
-/// until a restart. A stale entry is re-resolved even from a keystroke —
-/// that runs once per distinct manifest + lock, not once per keystroke,
-/// which is what #927 guards against. The fingerprint is taken AFTER the
-/// fetch, so the lock the fetch itself writes does not make the new entry
-/// stale again.
 fn project_deps_for(file_path: Option<&str>, cache: &mut DepCache, allow_fetch: bool) -> Vec<(crate::project::PkgId, std::path::PathBuf)> {
     let Some(toml) = file_path.and_then(find_project_toml) else { return Vec::new() };
     match cache.get(&toml) {
@@ -436,9 +340,6 @@ fn project_deps_for(file_path: Option<&str>, cache: &mut DepCache, allow_fetch: 
         None if !allow_fetch => return Vec::new(),
         None => {}
     }
-    // The same reader as every command (#4846): a manifest it refuses, or
-    // one pinning a newer compiler, resolves no dependencies; the refusal is
-    // on the document ([`project_refusal_for`]).
     let deps: Vec<(crate::project::PkgId, std::path::PathBuf)> = crate::project::read_governing_manifest(&toml).ok()
         .filter(|proj| crate::project::check_compiler_version(proj).is_ok())
         .and_then(|proj| crate::project_fetch::resolve_cached_deps(&proj).ok())
@@ -448,8 +349,6 @@ fn project_deps_for(file_path: Option<&str>, cache: &mut DepCache, allow_fetch: 
     deps
 }
 
-/// A digest of `almide.toml` and the `almide.lock` beside it (an absent file
-/// hashes as absent, not as empty).
 fn manifest_fingerprint(toml: &std::path::Path) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -473,8 +372,6 @@ mod dep_cache_tests {
         n
     }
 
-    /// #3097: a manifest edit reaches the next analysis, including one run
-    /// from a keystroke (`allow_fetch == false`), without a server restart.
     #[test]
     fn a_manifest_edit_is_seen_without_a_restart() {
         let td = tempfile::tempdir().unwrap();
@@ -491,7 +388,6 @@ mod dep_cache_tests {
 
         let mut cache = DepCache::new();
         assert_eq!(names(&project_deps_for(Some(main), &mut cache, true)), ["one"]);
-        // Unchanged manifest: served from the cache.
         assert_eq!(names(&project_deps_for(Some(main), &mut cache, false)), ["one"]);
 
         write(app_toml, "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\none = { path = \"../one\" }\ntwo = { path = \"../two\" }\n");
@@ -502,9 +398,6 @@ mod dep_cache_tests {
         );
     }
 
-    /// #4846: the editor reads the pin through the same lookup as every
-    /// command, and reports a pin this compiler cannot satisfy (and a manifest
-    /// that does not read) on the document; a satisfied pin reports nothing.
     #[test]
     fn a_pin_this_compiler_cannot_satisfy_is_an_error_on_the_document() {
         let td = tempfile::tempdir().unwrap();
@@ -523,21 +416,11 @@ mod dep_cache_tests {
     }
 }
 
-/// The imported modules, or the refusal when their resolution failed (the
-/// program is then checked alone, and no import may be judged unused, #4589).
-/// The resolution is the module loader every CLI route runs
-/// (`resolve_imports_with_deps`), so the editor refuses what `check` refuses.
 fn resolve_imports_cached(file_path: &str, program: &crate::ast::Program, deps: &[(crate::project::PkgId, std::path::PathBuf)]) -> Result<Vec<(String, crate::ast::Program, bool)>, String> {
     crate::resolve::resolve_imports_with_deps(file_path, program, deps)
         .map(|r| r.modules.into_iter().map(|(n, p, _, s)| (n, p, s)).collect())
 }
 
-/// #4869: the loader's refusal as a diagnostic on the importing file, at each
-/// import that the loader refuses when it is resolved on its own. The loader
-/// reports a refusal as text with no position, so the import it belongs to is
-/// found by resolving each import alone, never by reading names out of the
-/// message. When no single import is refused alone (a refusal that needs two
-/// imports together), the diagnostic sits on the first import.
 fn import_refusal_diagnostics(file_path: &str, program: &crate::ast::Program, deps: &[(crate::project::PkgId, std::path::PathBuf)], refusal: &str) -> Vec<crate::diagnostic::Diagnostic> {
     let at = |span: Option<crate::ast::Span>, message: &str| {
         let mut d = crate::diagnostic::Diagnostic::error(message.to_string(), "", "import resolution");
@@ -582,7 +465,6 @@ fn type_to_module(type_name: &str) -> Option<String> {
 
 fn find_stdlib_path(module: &str) -> Option<std::path::PathBuf> {
     let filename = format!("{}.almd", module);
-    // Walk up from the almide binary to find stdlib/
     if let Ok(exe) = std::env::current_exe() {
         let mut dir = exe.parent();
         for _ in 0..6 {
@@ -592,7 +474,6 @@ fn find_stdlib_path(module: &str) -> Option<std::path::PathBuf> {
             dir = d.parent();
         }
     }
-    // Fallback: check known install locations
     let home = std::env::var("HOME").ok()?;
     let candidates = [
         format!("{}/.local/almide/stdlib/{}.almd", home, module),

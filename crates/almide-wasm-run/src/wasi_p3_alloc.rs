@@ -1,15 +1,3 @@
-// `include!`d part of wasi_p3.rs: the allocator's exit report of an ARMED
-// module (#2407, `ALMIDE_WASM_ALLOC_COUNT`) on the p3 component.
-//
-// The core-module host reads the five counter globals an armed build exports
-// after the run and the CLI prints them. A component keeps its core module's
-// globals to itself, so on the component route (ADR-0023 step 7) the shim
-// writes the same line to stderr: once `main` returns, and in `exit` before
-// the code leaves (a trap reaches `exit` too), the moments the core host's
-// reading covers. An unarmed module exports no counters and gets none of
-// this: a shipped artifact is unchanged.
-
-/// The armed module's counters and heap watermarks, by global index.
 #[derive(Clone, Copy)]
 struct AllocGlobals {
     allocs: u32,
@@ -22,8 +10,6 @@ struct AllocGlobals {
 }
 
 impl AllocGlobals {
-    /// `Some` exactly when the module exports all five counters (the
-    /// all-or-none rule the core host reads them by).
     fn find(exports: &[(String, ExportKind, u32)], heap: u32) -> Option<Self> {
         let global = |name: &str| exports.iter().find(|(n, k, _)| n == name && *k == ExportKind::Global).map(|(_, _, i)| *i);
         Some(AllocGlobals {
@@ -38,9 +24,6 @@ impl AllocGlobals {
     }
 }
 
-/// Where the report is written, and how it leaves: the park's staging area
-/// (nothing is staged once the program is ending), the park span the heap
-/// was moved up by, and the stderr line shim.
 #[derive(Clone, Copy)]
 struct AllocReportAt {
     buf: u64,
@@ -48,17 +31,12 @@ struct AllocReportAt {
     f_eprintln: u32,
 }
 
-// Locals of the report function.
 const AR_POS: u32 = 0;
 const AR_V: u32 = 1;
 const AR_LO: u32 = 2;
 const AR_HI: u32 = 3;
 const AR_TMP: u32 = 4;
 
-/// `() -> ()`: `__ALMD_WASM_ALLOC allocs=… reused=… bytes=… frees=…
-/// reclaimed=… live=… heap_end=…` on stderr — the core host's line, with
-/// `live = allocs − frees − reclaimed` and the heap end measured from the
-/// module's own heap base (the park span taken off).
 fn shim_alloc_report(a: AllocGlobals, at: AllocReportAt) -> Function {
     let mut f = Function::new([(1, ValType::I32), (1, ValType::I64), (3, ValType::I32)]);
     let mut i = f.instructions();
@@ -91,11 +69,8 @@ fn shim_alloc_report(a: AllocGlobals, at: AllocReportAt) -> Function {
     f
 }
 
-/// The heap end as an i64: the higher of `__heap` and `__heap_high` (a
-/// region window rewinds `__heap`), less the park span.
 fn heap_end(i: &mut wasm_encoder::InstructionSink<'_>, a: AllocGlobals, span: u64) {
     match a.heap_high {
-        // `select` answers its first operand when the condition holds.
         Some(hi) => {
             i.global_get(hi).global_get(a.heap).global_get(hi).global_get(a.heap).i32_gt_u().select();
         }
@@ -106,7 +81,6 @@ fn heap_end(i: &mut wasm_encoder::InstructionSink<'_>, a: AllocGlobals, span: u6
     i.i32_const(span as i32).i32_sub().i64_extend_i32_u();
 }
 
-/// Store `text` at `pos` and advance it.
 fn report_text(i: &mut wasm_encoder::InstructionSink<'_>, text: &str) {
     for (k, b) in text.bytes().enumerate() {
         i.local_get(AR_POS).i32_const(i32::from(b)).i32_store8(mem8(k as u64));
@@ -114,8 +88,6 @@ fn report_text(i: &mut wasm_encoder::InstructionSink<'_>, text: &str) {
     i.local_get(AR_POS).i32_const(text.len() as i32).i32_add().local_set(AR_POS);
 }
 
-/// The i64 on the stack in decimal at `pos` (a `-` first when negative),
-/// advancing `pos`: digits least significant first, then reversed in place.
 fn report_decimal(i: &mut wasm_encoder::InstructionSink<'_>) {
     i.local_set(AR_V);
     i.local_get(AR_V).i64_const(0).i64_lt_s();

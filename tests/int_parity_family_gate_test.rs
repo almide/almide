@@ -1,10 +1,3 @@
-//! #1923 family gate: the parity predicate PAIR (`is_even` / `is_odd`)
-//! exists on scalar `int` and, since R-sized-10 made it an Integer
-//! requirement, on every sized-int module (int8..uint64) too — both halves on
-//! each, never one. Losing a half anywhere, or a sized module carrying any
-//! other `is_*` predicate, fails here — the family rule stays
-//! machine-enforced (CLAUDE.md: extended by matrix, never point-wise).
-
 fn stdlib(name: &str) -> String {
     let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("stdlib").join(name);
     std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("read {}: {e}", p.display()))

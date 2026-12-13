@@ -1,14 +1,5 @@
-//! A self-recursive parser that carries a variant value through a pure call
-//! in its tail call (`calls(ts, p1, list.fold(args, f, ..))`, `f` a variant).
-//! The loop conversion classed the carry with the accumulators and started
-//! its slot as `f + []`, a copy only a list or a String has; at a variant
-//! type the bind refused ("BinOp heap bind cannot be faithfully
-//! materialized"). A carry of any other type starts as a `var` bound to the
-//! parameter, as an owned-only carry of that type already did.
 use std::process::Command;
 
-/// A variant grown by a fold in two tail calls, with the propagating
-/// destructures between them, on the ok path, the err path, and in a loop.
 const SHAPE: &str = r##"type Raw = | RVar(String) | RApp(Raw, Raw) | RField(Raw, String)
 
 fn is_sym(ts: List[String], p: Int, s: String) -> Bool = (list.get(ts, p) ?? "") == s
@@ -61,7 +52,6 @@ fn main() -> Unit = {
 
 const SHAPE_STDOUT: &str = "f(a)(b).x.y(c) 10\nexpected )\nf 0\n408890\n";
 
-/// Carries that keep the copy: a list accumulator and a String accumulator.
 const CONTROL: &str = r##"fn is_sym(ts: List[String], p: Int, s: String) -> Bool = (list.get(ts, p) ?? "") == s
 
 fn gather(ts: List[String], p: Int, acc: List[String]) -> (List[String], Int) =

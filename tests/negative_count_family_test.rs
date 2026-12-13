@@ -1,24 +1,3 @@
-//! The negative-count rule (#4147), held over its whole family by
-//! proofs/negative-count-family.toml.
-//!
-//! A negative count used to mean "everything" in `list.take` / `string.take`
-//! (the `n as usize` cast) and "nothing" in `drop` / `slice`, while
-//! `bytes.take` aborted, so `rows |> list.take(limit)` with `?limit=-1`
-//! returned every row. One rule now holds for every count-taking function of
-//! the sequence modules: a negative count is 0, a range bound clamps into
-//! [0, len], and a size (chunk, window) aborts at 0 and below.
-//!
-//! Two checks:
-//! 1. The population — every `Int` parameter of every public fn of list,
-//!    string, bytes and matrix, read from `almide query interface <m> --json` — equals
-//!    the ledger's rows, so a new count-taking function cannot escape the rule
-//!    and a stale row cannot linger.
-//! 2. Every `[[cell]]` runs with N = 0, -1 and i64::MIN on native, on the
-//!    embedded wasm host and (when wasmtime is on PATH) on a stock run of the
-//!    built artifact: a count or bound cell prints the same line for every N
-//!    on every leg; a size cell aborts with exit 1 and "must be positive" on
-//!    every leg for every N.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -99,8 +78,6 @@ fn ledger() -> (Vec<Cell>, BTreeMap<String, String>) {
     (cells, outside)
 }
 
-/// Every (module.fn.param) whose parameter type is `Int`, from the compiler's
-/// own module interface.
 fn population() -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     for m in MODULES {
@@ -166,7 +143,6 @@ fn stock(file: &Path, dir: &Path) -> (Option<i32>, String, String) {
     (o.status.code(), String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned())
 }
 
-/// The line each (slot, N) printed, from one leg's stdout.
 fn lines_of(out: &str) -> BTreeMap<(String, String), String> {
     out.lines()
         .filter_map(|l| {

@@ -1,63 +1,11 @@
-//! The `--release` link with std's backtrace printer precompiled (#4459).
-//!
-//! A `--release` native build runs rustc's fat LTO over the program, the
-//! runtime and std in one module. Measured on fib (c4-standard-8, rustc
-//! 1.99.1), three quarters of what that module still holds after LTO is the
-//! code that prints a panic's backtrace under `RUST_BACKTRACE`: the DWARF
-//! reader (gimli, addr2line, object, miniz_oxide), the symbol demangler and
-//! the frame printer — 50K of the 66K instructions LTO optimizes and
-//! code-generates on every build. No program calls into it: it is reached
-//! only from std's default panic hook, through one function,
-//! `<BacktraceLock::print::DisplayBacktrace as Display>::fmt`, and the
-//! symbolizer's cache, `Cache::with_global::<resolve::{closure}>`.
-//!
-//! The split takes those two functions out of the LTO module and links them
-//! precompiled, once per toolchain:
-//!
-//! * a sysroot whose libstd carries the two functions as declarations in its
-//!   bitcode (every other rlib is a symlink, and libstd's machine code and
-//!   metadata are untouched), so the LTO module no longer reaches the
-//!   printer, and
-//! * one object, `backtrace.o`, holding the same two functions compiled from
-//!   the same std bitcode with everything they reach as private copies —
-//!   except the per-thread panic count, which it references in the program's
-//!   std ([`SHARED_TLS`]), so the thread-local block is today's byte for byte.
-//!   Its definitions are weak: in a link without LTO (a build script of a
-//!   cargo dependency) std's own definition wins.
-//!
-//! What the program's own functions see is unchanged: the printer is not in
-//! any of their call graphs, and their machine code compares equal function by
-//! function, thread-local offsets included, with
-//! the same instruction count to within 0.003% (cachegrind, fib, strbuild,
-//! regexcycle, decode). What moves is the layout: `.text` starts elsewhere and
-//! the std functions after the program's are packed differently. On the
-//! layout-sensitive perf rows that alone reads as -16%..+9% for ONE layout,
-//! and the plain profile itself spans 10-13% on those rows when only its
-//! function order is shuffled (lld `--shuffle-sections`). Over 16 shuffled
-//! layouts of each profile the rows are equal (c4-standard-8, #4459).
-//!
-//! A panic prints the same text under every `RUST_BACKTRACE` setting, and that
-//! is checked, not assumed: the cache is only marked ready after a probe
-//! program built both ways printed the same panic output under unset, `0`,
-//! `1` and `full` (thread ids and addresses normalized).
-//!
-//! The transform needs the `llvm-tools` rustup component (`opt`, `llc`,
-//! `llvm-dis`, `llvm-as`, `llvm-objcopy`, `llvm-ar`). Without it, on any
-//! host but Linux, for a cross build, when either function is not found in
-//! std's bitcode, or when any step or the probe fails, the build uses the
-//! plain fat-LTO profile — slower, never different. `ALMIDE_RELEASE_STD_UNSPLIT=1`
-//! forces that profile (the negative control of the build-time ratchet).
-
 use std::path::{Path, PathBuf};
 
-/// A ready split for this toolchain: pass `--sysroot <sysroot>` and link `object`.
 pub(super) struct StdSplit {
     pub sysroot: PathBuf,
     pub object: PathBuf,
 }
 
 impl StdSplit {
-    /// The rustc arguments a fat-LTO `--release` link adds.
     pub(super) fn rustc_args(&self) -> Vec<String> {
         vec![
             "--sysroot".to_string(),
@@ -68,23 +16,12 @@ impl StdSplit {
     }
 }
 
-/// Bumped whenever what the cache holds changes shape.
 const SPLIT_FORMAT: u32 = 1;
 
-/// The LLVM tools the transform runs, from the toolchain's own `llvm-tools`.
 const TOOLS: [&str; 6] = ["llvm-ar", "llvm-objcopy", "llvm-dis", "llvm-as", "opt", "llc"];
 
-/// The one thread-local the printer shares with the rest of std: the
-/// per-thread panic count (`std::panicking::panic_count::LOCAL_PANIC_COUNT`).
-/// `backtrace.o` references the LTO module's copy instead of carrying its own,
-/// so the program's thread-local block keeps today's layout byte for byte and
-/// a panic inside the printer sees the count the panic it prints raised. The
-/// split libstd lists it in `@llvm.used` with hidden linkage, which keeps it a
-/// symbol through LTO's internalization.
 const SHARED_TLS: &[&str] = &["9panicking11panic_count17LOCAL_PANIC_COUNT", "RUST_STD_INTERNAL_VAL"];
 
-/// One function taken out of the LTO module, found by the v0-mangled path
-/// segments its symbol must contain (the crate hash differs per toolchain).
 struct Cut {
     what: &'static str,
     segments: &'static [&'static str],
@@ -101,8 +38,6 @@ const CUTS: [Cut; 2] = [
     },
 ];
 
-/// The split for this process's toolchain, built on first use and cached on
-/// disk; `None` means "link with the plain profile".
 pub(super) fn release_std_split() -> Option<&'static StdSplit> {
     static SPLIT: std::sync::OnceLock<Option<StdSplit>> = std::sync::OnceLock::new();
     SPLIT
@@ -126,7 +61,6 @@ pub(super) fn release_std_split() -> Option<&'static StdSplit> {
         .as_ref()
 }
 
-/// The toolchain's sysroot, host triple and the directory its `llvm-tools` live in.
 struct Toolchain {
     sysroot: PathBuf,
     host: String,
@@ -175,8 +109,6 @@ fn ensure_split() -> Result<Option<StdSplit>, String> {
                 .as_bytes()
         )
     );
-    // Under the rtlib prefix, so the weekly sweep of unused runtime caches
-    // (#2504) empties a split no build has linked for a week.
     let dir = super::build_dir::cache_base().join(format!("{}stdsplit-{key}", super::build_dir::RTLIB_DIR_PREFIX));
     let ready = dir.join("READY");
     let failed = dir.join("FAILED");
@@ -206,9 +138,6 @@ fn ensure_split() -> Result<Option<StdSplit>, String> {
             Ok(Some(split()))
         }
         Err(e) => {
-            // A failure is a property of this toolchain (a std whose printer
-            // moved, a probe that printed differently): recorded, so every
-            // later build takes the plain profile without retrying.
             let _ = std::fs::write(&failed, e.as_bytes());
             let _ = std::fs::remove_dir_all(dir.join("work"));
             Err(e)
@@ -251,10 +180,6 @@ fn build_split(tc: &Toolchain, std_rlib: &Path, dir: &Path) -> Result<(), String
     probe(tc, dir, &work)
 }
 
-/// The split sysroot: every entry of the toolchain's target dir linked, libstd
-/// rewritten with the cut functions declared instead of defined in its
-/// bitcode and the panic count kept a symbol. Returns the cut symbols, in
-/// [`CUTS`] order, and the panic count's.
 fn build_sysroot(tc: &Toolchain, std_rlib: &Path, dir: &Path, work: &Path) -> Result<(Vec<String>, String), String> {
     let target = dir.join("sysroot").join("lib").join("rustlib").join(&tc.host);
     let lib = target.join("lib");
@@ -270,8 +195,6 @@ fn build_sysroot(tc: &Toolchain, std_rlib: &Path, dir: &Path, work: &Path) -> Re
         }
     }
 
-    // The rlib's members in order; the object members carry std's bitcode
-    // in their `.llvmbc` section.
     let rlib_dir = work.join("rlib");
     std::fs::create_dir_all(&rlib_dir).map_err(|e| format!("{}: {e}", rlib_dir.display()))?;
     let listed = run(std::process::Command::new(tc.tool("llvm-ar")).arg("t").arg(std_rlib))?;
@@ -335,10 +258,6 @@ fn symlink(_from: &Path, to: &Path) -> Result<(), String> {
     Err(format!("no symlinks on this host ({})", to.display()))
 }
 
-/// `backtrace.o`: the cut functions from the merged LTO input of a probe
-/// build (std, its dependencies and rustc's allocator shim), everything they
-/// reach internalized into private copies, the cut functions themselves weak
-/// and hidden.
 fn build_object(tc: &Toolchain, work: &Path, names: &[String], shared: &str, out: &Path) -> Result<(), String> {
     let src = work.join("seed.rs");
     std::fs::write(&src, "fn main() { println!(\"{}\", std::env::args().count()); }\n").map_err(|e| format!("{e}"))?;
@@ -379,8 +298,6 @@ fn build_object(tc: &Toolchain, work: &Path, names: &[String], shared: &str, out
             kept.push_str(&format!("define weak hidden {}", strip_linkage(line)));
             exported[i] = true;
         } else if line.starts_with("attributes #") && line.contains("\"target-cpu\"") {
-            // Function attribute groups: size over speed, the printer runs
-            // once per panic.
             kept.push_str(&line.replacen("= { ", "= { optsize ", 1));
         } else {
             kept.push_str(line);
@@ -408,9 +325,6 @@ fn build_object(tc: &Toolchain, work: &Path, names: &[String], shared: &str, out
     Ok(())
 }
 
-/// Build a panicking probe with the plain sysroot and with the split one,
-/// and require the same panic output from both under every `RUST_BACKTRACE`
-/// setting. Thread ids and addresses differ run to run and are normalized.
 fn probe(_tc: &Toolchain, dir: &Path, work: &Path) -> Result<(), String> {
     let src = work.join("probe.rs");
     std::fs::write(
@@ -424,7 +338,6 @@ fn probe(_tc: &Toolchain, dir: &Path, work: &Path) -> Result<(), String> {
     let build = |out: &Path, extra: &[String]| {
         run(std::process::Command::new(crate::find_rustc())
             .arg(&src)
-            // The host's generic CPU: the probe runs here, whatever `--target-cpu` the builds ask for.
             .args(["--edition", "2021", "-C", "opt-level=3", "-C", "lto=fat", "-C", "codegen-units=1", "-C", "strip=debuginfo"])
             .args(extra)
             .arg("-o")
@@ -458,7 +371,6 @@ fn panic_output(bin: &Path, setting: Option<&str>) -> Result<String, String> {
     ))
 }
 
-/// Thread ids (`thread 'main' (1234) panicked`) and hex addresses vary per run.
 fn normalize_panic_text(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
@@ -479,7 +391,6 @@ fn normalize_panic_text(s: &str) -> String {
         .join("\n")
 }
 
-/// The name of a global variable's definition line (`@name = …`), if it is one.
 fn global_name(line: &str) -> Option<&str> {
     let rest = line.strip_prefix('@')?;
     let end = rest.find(" = ")?;
@@ -488,7 +399,6 @@ fn global_name(line: &str) -> Option<&str> {
     (tail.contains(" global ") || tail.starts_with("global ")).then_some(name.trim_matches('"'))
 }
 
-/// The one thread-local definition whose name carries every segment; two is an error.
 fn find_global(text: &str, segments: &[&str]) -> Result<Option<String>, String> {
     let mut hits = text
         .lines()
@@ -502,8 +412,6 @@ fn find_global(text: &str, segments: &[&str]) -> Result<Option<String>, String> 
     Ok(first)
 }
 
-/// Give the definition of `name` hidden external linkage and list it in
-/// `@llvm.used`, so LTO keeps it a symbol another object can reference.
 fn keep_global(text: &str, name: &str) -> Result<String, String> {
     let mut out = String::with_capacity(text.len() + 128);
     let (mut defined, mut listed) = (false, false);
@@ -540,8 +448,6 @@ fn keep_global(text: &str, name: &str) -> Result<String, String> {
     Ok(out)
 }
 
-/// A thread-local definition as a hidden external declaration of the same
-/// type, thread-local model and alignment.
 fn external_global(line: &str) -> Result<String, String> {
     let (head, tail) = line.split_once(" = ").ok_or("malformed global")?;
     let tls = tail.split(' ').find(|w| w.starts_with("thread_local")).ok_or("not a thread-local")?;
@@ -555,8 +461,6 @@ fn external_global(line: &str) -> Result<String, String> {
     Ok(format!("{head} = external hidden {tls} global {ty}{align}"))
 }
 
-/// The type an IR value starts with: a bracketed aggregate (`<{ … }>`,
-/// `{ … }`, `[ … ]`) or one word.
 fn leading_type(s: &str) -> Option<&str> {
     let mut depth = 0i32;
     for (i, c) in s.char_indices() {
@@ -575,7 +479,6 @@ fn leading_type(s: &str) -> Option<&str> {
     None
 }
 
-/// The function name of a `define` line, if it is one.
 fn define_name(line: &str) -> Option<&str> {
     if !line.starts_with("define ") {
         return None;
@@ -591,7 +494,6 @@ fn defines(line: &str, name: &str) -> bool {
     define_name(line) == Some(name)
 }
 
-/// The one `define` whose symbol carries every segment of `cut`; two is an error.
 fn find_define(text: &str, cut: &Cut) -> Result<Option<String>, String> {
     let mut hits = text
         .lines()
@@ -604,8 +506,6 @@ fn find_define(text: &str, cut: &Cut) -> Result<Option<String>, String> {
     Ok(first)
 }
 
-/// `define <linkage…> rest` → `rest`: the leading linkage, preemption and
-/// visibility words a definition may carry.
 fn strip_linkage(line: &str) -> &str {
     let mut rest = line.strip_prefix("define ").unwrap_or(line);
     loop {
@@ -622,7 +522,6 @@ fn strip_linkage(line: &str) -> &str {
     }
 }
 
-/// Replace the definition of `name` with a hidden external declaration.
 fn declare_instead(text: &str, name: &str) -> Result<String, String> {
     let mut out = String::with_capacity(text.len());
     let mut lines = text.lines();
@@ -648,8 +547,6 @@ fn declare_instead(text: &str, name: &str) -> Result<String, String> {
     if done { Ok(out) } else { Err(format!("{name} has no definition to declare")) }
 }
 
-/// A definition's head as a declaration's: no metadata attachments
-/// (`!dbg !12`, `!guid !3`), no personality and no comdat.
 fn declaration_head(head: &str) -> String {
     let words: Vec<&str> = head.split(' ').collect();
     let mut kept = Vec::with_capacity(words.len());

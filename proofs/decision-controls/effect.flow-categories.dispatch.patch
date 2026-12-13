@@ -3,7 +3,7 @@
 diff --git a/crates/almide-codegen/src/effect_flow/scan.rs b/crates/almide-codegen/src/effect_flow/scan.rs
 --- a/crates/almide-codegen/src/effect_flow/scan.rs
 +++ b/crates/almide-codegen/src/effect_flow/scan.rs
-@@ -313,7 +313,7 @@ impl Scan<'_, '_> {
+@@ -261,7 +261,7 @@ impl Scan<'_, '_> {
          let mut rets = Vec::new();
          let mut by_type = Vec::new();
          let performer = self.performer;

@@ -55,28 +55,15 @@ use wasmparser::{Parser, Payload};
 /// (an unserved op = a runtime refusal on a runtime the developer never
 /// ran — the env.set lesson): extend the shim and this list TOGETHER.
 pub const P1_SERVED_OPS: &[i32] = &[
-    // 17 and 18 (fs.file_size / fs.modified_at) are retired: the fs service
-    // no longer carries their bodies (62 is fold_lines_chunked's size probe).
     1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28,
     29, 30, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 51, 52, 60, 61, 62, 63, 64, 73,
-    // fs.append_bytes (#4382): the fs service's append under its own name.
     66,
-    // fs.append_text_synced (#5132): the fs service's append, then fd_datasync.
     164,
-    // `env.vars`' environ frames (#3908): the args shim over the environ pair.
     77,
-    // The instance-parallel fan offer (#3003): answered "not served" (0), so
-    // the guest's sequential path runs — byte-identical to the embedded host.
     74,
-    // A deliberate exit's mark (#4203): answered 0, nothing to do here.
     76,
-    // The subprocess family (#2589, ADR-0025): forwarded to the private
-    // `almide:process/spawn` import, which a stock runtime refuses at load.
     80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90,
-    // The `process.start` child (#4308): the same import, cases 11..=16.
     146, 147, 148, 149, 150, 151,
-    // The rooted fs family by descriptor (#4084): the fs service's segment
-    // walk from the root, lookupflags 0 at every step.
     120, 121, 122, 123, 124, 125,
 ];
 
@@ -103,8 +90,7 @@ pub const OOM_MSG: &[u8] = b"Error: out of memory\n";
 pub const EXIT_WALL_MSG: &[u8] = b"Error: a WASI preview-1 build cannot exit with a code in 126..=255\n";
 /// The first code the wall refuses.
 pub const EXIT_WALL_FROM: i32 = 126;
-// Park-page layout (offsets from park base).
-pub const IOV: u64 = 0; // two iovec entries (16 bytes)
+pub const IOV: u64 = 0;
 pub const NREAD: u64 = 16;
 pub const NL: u64 = 24;
 pub const MSG: u64 = 64;
@@ -115,16 +101,13 @@ pub const MSG3: u64 = 384;
 /// The fourth: the exit shim's preview-1 wall line.
 pub const MSG4: u64 = 512;
 const _: () = assert!(MSG3 + OOM_MSG.len() as u64 <= MSG4 && MSG4 + EXIT_WALL_MSG.len() as u64 <= DATA);
-pub const DATA: u64 = 1024; // stdin/entropy bytes + op result staging
+pub const DATA: u64 = 1024;
 /// The env.set overlay log's first buffer (#1716, `env_overlay.rs`):
 /// [klen u32][vlen u32][key][val] entries, one per name. Its page sits above
 /// the staging span the other ops use; a log that outgrows it moves to the
 /// heap.
 pub const OVL: u64 = 4 * 65536;
-/// The staging room the emitter refuses to overrun (#2118) and this layout
-/// provides: one number, checked here rather than trusted.
 const _: () = assert!((OVL - DATA) as i64 == almide_wasm::WASI_STAGING_ROOM);
-/// The log's first buffer fills the park's last page exactly.
 const _: () = assert!(OVL + env_overlay::OVERLAY_BYTES == PARK_SPAN);
 /// The park span: five pages carved out at the original heap base — four
 /// for iovecs/messages/stdin, one for the env overlay log.
@@ -196,8 +179,6 @@ pub struct Parsed<'a> {
     pub bodies: Vec<wasmparser::FunctionBody<'a>>,
 }
 
-/// One global's type and const-init operands (i32/i64/f64 — the only forms
-/// the emitter produces).
 fn parse_global(
     g: wasmparser::Global<'_>,
 ) -> anyhow::Result<(GlobalType, Option<i32>, Option<i64>, Option<u64>)> {
@@ -221,7 +202,6 @@ fn parse_global(
     Ok((gt, init_i32, init_i64, init_f64))
 }
 
-/// One export row, noting the two the transform anchors on (`main`, `__heap`).
 fn parse_export(e: wasmparser::Export<'_>, p: &mut Parsed<'_>) -> anyhow::Result<()> {
     let kind = match e.kind {
         wasmparser::ExternalKind::Func => {
@@ -332,20 +312,11 @@ pub fn parse_module(bytes: &[u8]) -> anyhow::Result<Parsed<'_>> {
     Ok(p)
 }
 
-/// Rewrite an emitted almide module into a stock-runtime p1 command.
-/// `host_ops` is the emitter's op set for the module (the second half of
-/// `almide_wasm::emit_program_with_ops`): the env/args services ship only
-/// for the ops it names (#1841).
-/// Whether any call to the original `almide.exit` import (function index 2)
-/// can pass a code the preview-1 `proc_exit` does not deliver: every call not
-/// immediately preceded by a constant in 0..=125 — an `i32.const`, or the
-/// emitter's `i64.const` + `i32.wrap_i64` form of one.
 fn exit_can_exceed_preview1(bodies: &[wasmparser::FunctionBody<'_>]) -> anyhow::Result<bool> {
     use wasmparser::Operator as Op;
     const ALMIDE_EXIT: u32 = 2;
     let in_range = |c: i64| (0..i64::from(EXIT_WALL_FROM)).contains(&c);
     for b in bodies {
-        // The constant on top of the stack, and whether it is still an i64.
         let mut top: Option<(i64, bool)> = None;
         for op in b.get_operators_reader()? {
             top = match op? {
@@ -396,35 +367,17 @@ pub fn to_wasi_mapped(bytes: &[u8], host_ops: &[i32]) -> anyhow::Result<(Vec<u8>
     } = parsed;
     let main_index = main_index.ok_or_else(|| anyhow::anyhow!("no main export"))?;
     let heap_global = heap_global.ok_or_else(|| anyhow::anyhow!("no __heap export"))?;
-    // The base five WASI imports replace the five almide.* ones; the
-    // environ/args pairs (#1716) are appended only for the services the
-    // op set reaches (#1841), so every non-import index shifts by the
-    // number of pairs shipped (0, 2 or 4). The program's own imports
-    // (#2275) follow the WASI ones in their original order, so they move
-    // by the same delta as every defined function.
-    // The park CANNOT live past the current memory end — the bump heap
-    // grows there. It takes over the ORIGINAL heap base instead, and
-    // the heap's initial pointer moves up by the span: nothing else
-    // reads that global's init, and the rc heap-floor guards only ever
-    // see block handles.
     let heap_init = parsed_globals[heap_global as usize]
         .1
         .ok_or_else(|| anyhow::anyhow!("__heap init not i32"))? as u32 as u64;
     let park: u64 = heap_init;
-    // The fs service (#2742): its page sits right past the park, so the heap
-    // moves up by one more page when it ships.
     let fs = fs_service::FsSplice::plan(host_ops, (park + PARK_SPAN) as u32, services.environ())?;
     let fs_span: u64 = fs.as_ref().map_or(0, |_| fs_service::FS_PAGE);
     let shift: u32 = services.extra_imports() + fs.as_ref().map_or(0, fs_service::FsSplice::fresh_imports);
     let imports_count: u32 = 5 + shift + foreign_imports.len() as u32;
     let shim_base = imports_count + func_types.len() as u32;
     let g_plen = global_count;
-    // g_ppos exists only for the services that can stage outside the park
-    // (#2120); a module without them keeps the fixed source and its bytes.
-    // stdin take-n (op 35) stages a read larger than the park above the heap.
     let g_ppos = (services.stages_outside_park() || host_ops.contains(&35)).then_some(global_count + 1);
-    // The overlay log's globals (length, base, capacity) exist only when an
-    // env service ships — nothing else reads or writes the log.
     let g_ovl = (services.env_get || services.env_set || services.env_vars).then(|| {
         let g = global_count + 1 + u32::from(g_ppos.is_some());
         env_overlay::OverlayLog { g_len: g, g_base: g + 1, g_cap: g + 2 }
@@ -443,7 +396,6 @@ pub fn to_wasi_mapped(bytes: &[u8], host_ops: &[i32]) -> anyhow::Result<(Vec<u8>
         globals.global(*gt, &init);
     }
 
-    // WASI import types.
     let t_fd_rw = type_index(
         &mut types,
         &[ValType::I32, ValType::I32, ValType::I32, ValType::I32],
@@ -453,7 +405,6 @@ pub fn to_wasi_mapped(bytes: &[u8], host_ops: &[i32]) -> anyhow::Result<(Vec<u8>
     let t_random = type_index(&mut types, &[ValType::I32, ValType::I32], &[ValType::I32]);
     let t_clock =
         type_index(&mut types, &[ValType::I32, ValType::I64, ValType::I32], &[ValType::I32]);
-    // Shim types mirror the almide.* signatures.
     let t_print = type_index(&mut types, &[ValType::I32, ValType::I32], &[]);
     let t_fs = type_index(&mut types, &[ValType::I32; 5], &[ValType::I64]);
     let t_read = type_index(&mut types, &[ValType::I32], &[]);
@@ -468,15 +419,11 @@ pub fn to_wasi_mapped(bytes: &[u8], host_ops: &[i32]) -> anyhow::Result<(Vec<u8>
 
     let mut imports = ImportSection::new();
     const W: &str = "wasi_snapshot_preview1";
-    imports.import(W, "fd_write", EntityType::Function(t_fd_rw)); // 0
-    imports.import(W, "proc_exit", EntityType::Function(t_exit)); // 1
-    imports.import(W, "random_get", EntityType::Function(t_random)); // 2
-    imports.import(W, "clock_time_get", EntityType::Function(t_clock)); // 3
-    imports.import(W, "fd_read", EntityType::Function(t_fd_rw)); // 4
-    // The environ/args pairs (#1716) — all share the (ptr, ptr) -> errno
-    // shape. Appended AFTER the base five so the shim bodies' literal
-    // import indices 0..4 stay put; each pair is present only when its
-    // service ships (#1841), and its shim takes the indices it landed on.
+    imports.import(W, "fd_write", EntityType::Function(t_fd_rw));
+    imports.import(W, "proc_exit", EntityType::Function(t_exit));
+    imports.import(W, "random_get", EntityType::Function(t_random));
+    imports.import(W, "clock_time_get", EntityType::Function(t_clock));
+    imports.import(W, "fd_read", EntityType::Function(t_fd_rw));
     let mut next_import = 5u32;
     let environ_imports = services.environ().then(|| {
         imports.import(W, "environ_sizes_get", EntityType::Function(t_random));
@@ -490,9 +437,7 @@ pub fn to_wasi_mapped(bytes: &[u8], host_ops: &[i32]) -> anyhow::Result<(Vec<u8>
         next_import += 2;
         (next_import - 2, next_import - 1)
     });
-    // The fs service's WASI imports the artifact did not already have.
     let fs_import_at = fs.as_ref().zip(fs_types.as_ref()).map(|(f, t)| f.import(&mut imports, t, &mut next_import, environ_imports));
-    // The private subprocess import (#2589): only when a process op ships.
     let proc_import = t_proc.map(|t_call| {
         imports.import("almide:process/spawn", "call", EntityType::Function(t_call));
         next_import += 1;
@@ -511,8 +456,6 @@ pub fn to_wasi_mapped(bytes: &[u8], host_ops: &[i32]) -> anyhow::Result<(Vec<u8>
     for ti in [t_print, t_print, t_exit, t_fs, t_read] {
         functions.function(ti);
     }
-    // The optional service shims, in order behind the base five: their
-    // function indices are handed to shim_fs_call's forwarding arms.
     let mut next_shim = shim_base + 5;
     let mut service_slot = |present: bool| {
         present.then(|| {
@@ -526,17 +469,13 @@ pub fn to_wasi_mapped(bytes: &[u8], host_ops: &[i32]) -> anyhow::Result<(Vec<u8>
     let f_args = service_slot(services.args);
     let f_env_vars = service_slot(services.env_vars);
     let f_proc = service_slot(services.proc);
-    // `cabi_realloc` (another type, so not a service slot) sits right after.
     let f_realloc = t_realloc.map(|t_realloc| {
         functions.function(t_realloc);
         next_shim += 1;
         next_shim - 1
     });
-    // The fs service's shipped functions follow the service shims; the
-    // dispatcher among them is what shim_fs_call forwards the fs ops to.
     let fs_first = next_shim;
     let f_fs = fs.as_ref().zip(fs_types.as_ref()).map(|(f, t)| f.declare(&mut functions, t, fs_first));
-    // shim_fs_call's forwarding rows: the env/args services, then the fs ops.
     let forward: Vec<(i32, u32)> = [(26, f_env_get), (37, f_env_set), (29, f_args), (77, f_env_vars)]
         .into_iter()
         .filter_map(|(c, t)| t.map(|t| (c, t)))
@@ -547,9 +486,6 @@ pub fn to_wasi_mapped(bytes: &[u8], host_ops: &[i32]) -> anyhow::Result<(Vec<u8>
     let mut memories = MemorySection::new();
     memories.memory(MemoryType {
         minimum: old_mem_min + (PARK_SPAN + fs_span) / 65536,
-        // Preserve the heap-cap maximum (#1729), shifted by the same span
-        // the minimum gained — dropping it silently un-capped every
-        // `--heap-cap` structural artifact.
         maximum: old_mem_max.map(|m| m.max(old_mem_min) + (PARK_SPAN + fs_span) / 65536),
         memory64: false,
         shared: false,
@@ -560,22 +496,17 @@ pub fn to_wasi_mapped(bytes: &[u8], host_ops: &[i32]) -> anyhow::Result<(Vec<u8>
         GlobalType { val_type: ValType::I32, mutable: true, shared: false },
         &ConstExpr::i32_const(0),
     );
-    // g_ppos: where host_read copies FROM (#2120). The staging page is the
-    // default; a service whose result outgrows it stages above the heap and
-    // points this at those bytes instead of answering a wrong value.
     if g_ppos.is_some() {
         globals.global(
             GlobalType { val_type: ValType::I32, mutable: true, shared: false },
             &ConstExpr::i32_const((park + DATA) as i32),
         );
     }
-    // The env overlay log: no bytes yet, in the park's last page.
     if g_ovl.is_some() {
         for init in [0, (park + OVL) as i32, env_overlay::OVERLAY_BYTES as i32] {
             globals.global(GlobalType { val_type: ValType::I32, mutable: true, shared: false }, &ConstExpr::i32_const(init));
         }
     }
-    // The fs service's own globals come last.
     let fs_first_global = global_count + 1 + u32::from(g_ppos.is_some()) + 3 * u32::from(g_ovl.is_some());
     fs.iter().for_each(|f| f.emit_globals(&mut globals));
 
@@ -591,25 +522,13 @@ pub fn to_wasi_mapped(bytes: &[u8], host_ops: &[i32]) -> anyhow::Result<(Vec<u8>
 
     let mut code = CodeSection::new();
     let mut remap = Remap { shim_base, shift };
-    // C-350's wall ships only when some `almide.exit` call can carry a code
-    // outside 0..=125 (#2780); a module whose exits are all in-range
-    // constants — the abort tails, most programs — keeps its old bytes.
     let exit_wall = exit_can_exceed_preview1(&bodies)?;
     for b in bodies {
         code.function(&reencode_body(&b, &mut remap, 1)?);
     }
-    // Shims (their own calls target the NEW imports — no remap). Order:
-    // println, eprintln, exit, fs_call, host_read, then whichever of
-    // env_get, env_set, args the op set reached.
     code.function(&shim_print(1, park));
     code.function(&shim_print(2, park));
     code.function(&shim_exit(park, exit_wall));
-    // #1962: a module whose emitted op set is EMPTY never calls `fs_call`
-    // (and `host_read` only copies an op's result out), so both shims ship
-    // as index-stable `unreachable` stubs — the fs_call dispatcher alone is
-    // ~460 B, a quarter of a hello-world artifact. The op set is the same
-    // audited one the build path routes on, so a stub is never reached, and
-    // the final prune drops it (#3136) — this only skips building the bodies.
     if host_ops.is_empty() {
         let mut stub = Function::new([]);
         stub.instructions().unreachable().end();
@@ -660,13 +579,9 @@ pub fn to_wasi_mapped(bytes: &[u8], host_ops: &[i32]) -> anyhow::Result<(Vec<u8>
             .map_err(|e| anyhow::anyhow!("element reencode: {e:?}"))?;
     }
 
-    // The refusal line is read only by `shim_fs_call`, which ships only for a
-    // non-empty op set (#3114: hello carried it unreferenced).
     if !host_ops.is_empty() {
         data.active(0, &ConstExpr::i32_const((park + MSG) as i32), UNSUPPORTED_MSG.iter().copied());
     }
-    // The high-staging services, the overlay log's growth and stdin take-n's
-    // arena are the only shim-side callers of memory.grow.
     if f_env_get.is_some() || f_env_set.is_some() || f_args.is_some() || f_env_vars.is_some() || host_ops.contains(&35) {
         data.active(0, &ConstExpr::i32_const((park + MSG3) as i32), OOM_MSG.iter().copied());
     }
@@ -686,10 +601,6 @@ pub fn to_wasi_mapped(bytes: &[u8], host_ops: &[i32]) -> anyhow::Result<(Vec<u8>
         .section(&element_sec)
         .section(&code)
         .section(&data);
-    // Last: drop the functions no export reaches, and the imports, globals
-    // and types nothing live names (#3114, #3136) — the emitter's helper
-    // slots and the base five WASI imports keep fixed indices above so the
-    // shims are written once, and most programs reach few of them.
     let (out, fmap) = prune::prune_mapped(&m.finish())?;
     wasmparser::validate(&out)?;
     let kept_imports = fmap.as_ref().map_or(imports_count, |m| m[..imports_count as usize].iter().flatten().count() as u32);
@@ -721,8 +632,6 @@ pub fn reencode_body(b: &wasmparser::FunctionBody<'_>, remap: &mut Remap, exit_f
     for op in b.get_operators_reader()? {
         let op = op?;
         if matches!(op, wasmparser::Operator::Unreachable) {
-            // A trap becomes the DEFINED failure exit (p1: proc_exit(1);
-            // p2: wasi:cli/exit exit(err)) — both spell "exit code 1".
             f.instructions().i32_const(1).call(exit_fn);
         }
         let inst = remap.instruction(op).expect("instruction reencode");
@@ -731,5 +640,4 @@ pub fn reencode_body(b: &wasmparser::FunctionBody<'_>, remap: &mut Remap, exit_f
     Ok(f)
 }
 
-// The p1 shims (print / exit / fs_call / host_read / env / args): wasi_shims.rs.
 include!("wasi_shims.rs");

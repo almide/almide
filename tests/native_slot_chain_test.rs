@@ -1,11 +1,3 @@
-//! #4661: consecutive writes of a module-level buffer keep it in a local
-//! between them (`native_slot_chain`): each write went through the slot's
-//! thread-local cell twice, where a local buffer is written in place.
-//!
-//! The program prints the same text on the native render (the ownership
-//! certificate required) and on wasm, and the rendered function touches the
-//! slot once per run of writes, not once per write. No wall-clock assertion.
-
 use std::process::Command;
 
 const BUFFER: &str = r#"var buf = bytes.zeros(64)
@@ -73,8 +65,6 @@ fn a_run_of_writes_touches_the_slot_once() {
         let end = rust[at..].find("\n}\n").expect("the fn's end");
         rust[at..at + end].to_string()
     };
-    // `fill`: one take and one store for its six writes.
     assert_eq!(body("fill").matches("ALMD_HSLOT_").count(), 2, "{}", body("fill"));
-    // `split`: the read between its two writes keeps both runs.
     assert!(body("split").matches("ALMD_HSLOT_").count() >= 4, "{}", body("split"));
 }

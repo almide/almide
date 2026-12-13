@@ -1,13 +1,3 @@
-//! The `almide` command line as clap reads it: the top-level flags, every
-//! subcommand and its options, and the `query` / `tool` subcommands.
-//!
-//! The command set (#4590): one verb per job, daily work flat, rare work under
-//! a group noun, internal tools hidden. `--help` lists the visible commands in
-//! four groups ([`HELP_TEMPLATE`]); a unit test below keeps that list and the
-//! enum in step. A retired spelling (`survive`, `ide`, `self-update`,
-//! `install`, `dep-path`, `check --explain`, `compile --json`) is kept only as
-//! a hidden catch-all whose one job is the error naming the new spelling.
-
 use clap::{Parser, Subcommand};
 
 /// What `almide --version` prints: the version number AND which kind of build

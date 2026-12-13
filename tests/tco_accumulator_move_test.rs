@@ -1,22 +1,3 @@
-//! The TCO accumulator MOVES instead of cloning (native O(n²) fix).
-//!
-//! CloneInsertion's blanket inside-a-loop-always-clone rule used to clone a
-//! tail-recursive accumulator on every iteration: `build(n - 1, acc + [x])`
-//! emitted `concat(acc.clone(), …)` — O(len) per pass, O(n²) for the loop —
-//! while the wasm renderer's in-place reuse ran O(n). The nightly fuzzer
-//! caught it as a Hang divergence (seed 1785824938231857375 index 303:
-//! `build(1000000)` — 787s native vs 0.01s wasm). TailCallOptPass now owns
-//! the clone/move decisions for its loop params (`tco_owned_params`): the
-//! provably-final read moves, everything else clones explicitly, and rustc's
-//! borrow checker re-proves every move.
-//!
-//! These tests pin the emitted Rust: the accumulator loop must contain no
-//! `.clone()` of the accumulator param. If one reappears, the quadratic
-//! regression is back — fix the pass, don't relax the assertion.
-//!
-//! Skips cleanly when the `almide` binary is unavailable (CI builds it in
-//! the build step; locally run `cargo build --release` first).
-
 use std::path::Path;
 use std::process::Command;
 
@@ -35,8 +16,6 @@ fn tool_available() -> bool {
     Command::new(almide_bin()).arg("--version").output().is_ok()
 }
 
-/// Emit Rust for `source` and return the body of `fn <name>` (from its
-/// `pub fn <name>` line to the first column-zero `}`).
 fn emitted_fn(source: &str, name: &str, tag: &str) -> String {
     let dir = std::env::temp_dir().join(format!("almide-tco-move-{}-{}", tag, std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -110,9 +89,6 @@ fn string_accumulator_loop_moves_instead_of_cloning() {
         !body.contains(".clone()"),
         "the string accumulator loop clones again (O(n²) regression):\n{body}"
     );
-    // The String concat must also route through AlmideConcat (push_str, keeps
-    // capacity) — a format!("{}{}") reallocates every step and stays O(n²)
-    // even with the move.
     assert!(
         body.contains("AlmideConcat::concat(acc,"),
         "expected the string accumulator to MOVE into an in-place concat:\n{body}"

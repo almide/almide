@@ -1,17 +1,3 @@
-//! #3283: two modules that each declare a record type with the same field set
-//! (`a.Size` and `b.Extent`, both `{ w: Float, h: Float }`). The checker types
-//! an anonymous record literal structurally, and the native leg named it by a
-//! program-wide shape lookup, so every literal in `b` was built as `a`'s struct
-//! (`almide_rt_a_Size { .. }` in a fn returning `almide_rt_b_Extent`, rustc
-//! E0308) while the wasm leg, structural, ran. `spec/integration/
-//! same_shape_records` holds every slot a literal fills (return, `if` arms,
-//! list element, `some` / `none`, annotated `let` / `var`, same-module and
-//! cross-module argument, record field, variant payload, lambda body, top-level
-//! `let`); `spec/integration/modules/same_shape_records_test.almd` holds the
-//! two-library shape, which the dependency-shaped leg re-homes as two path
-//! dependencies. `almide test` runs one leg, so this net runs both on both
-//! legs and demands one output.
-
 use std::path::PathBuf;
 use std::process::Command;
 

@@ -1,32 +1,3 @@
-//! List-rest and as-patterns on the MIR rung (#3058 class 2, #1461).
-//!
-//! A top-level as-arm `x @ P => A` becomes `P => A[x := subject]` first (the
-//! binder names the whole subject), so the as-arms of any match — a variant
-//! match included — reach the lowering's own pattern machinery.
-//!
-//! `match xs { [h, ..t] => A, .. }` relaxes the length test to `>=` and binds
-//! the tail past the prefix as a fresh list of the subject's type. The MIR
-//! bind lowering has no tail-slice machinery, so [`desugar_list_rest_matches`]
-//! rewrites a `match` over a list subject that has a rest arm into the chain
-//! the lowering already runs — a length test, element reads under it, and the
-//! tail as `list.drop(xs, k)`:
-//!
-//! ```text
-//! { let s = xs; let n = list.len(s);
-//!   if n == 0 then 0
-//!   else if n >= 1 then { let h = s[0]; let t = list.drop(s, 1); A }
-//!   else <unreachable: the checker proved the match exhaustive> }
-//! ```
-//!
-//! Only arms whose pattern is a Bind / Wildcard, or a list pattern whose
-//! elements are Bind / Wildcard / Literal with a Bind / Wildcard rest, are
-//! admitted; any other shape leaves the match to the lowering's honest wall.
-//! An arm with a guard binds, then tests the guard, and falls through to the
-//! rest of the chain when it fails — the chain after a guarded arm is emitted
-//! once per guard, so at most two guarded arms are admitted. The last arm
-//! needs no test when unguarded: the match is exhaustive, so it is the one
-//! that matches whenever it is reached.
-
 use almide_ir::visit_mut::{walk_expr_mut, IrMutVisitor};
 use almide_ir::{BinOp, CallTarget, IrExpr, IrExprKind, IrMatchArm, IrPattern, IrStmt, IrStmtKind, Mutability, VarId, VarTable};
 use almide_lang::intern::sym;
@@ -66,8 +37,6 @@ fn block(stmts: Vec<IrStmt>, tail: IrExpr) -> IrExpr {
     node(IrExprKind::Block { stmts, expr: Some(Box::new(tail)) }, ty)
 }
 
-/// The list pattern of an arm as (prefix elements, rest), or `None` for a
-/// Bind / Wildcard arm. `Err(())` rejects the whole match.
 #[allow(clippy::type_complexity)]
 fn arm_shape(p: &IrPattern) -> Result<Option<(&[IrPattern], Option<&IrPattern>)>, ()> {
     match p {
@@ -103,7 +72,6 @@ impl Desugar<'_> {
         self.vt.alloc(sym(name), ty.clone(), Mutability::Let, None)
     }
 
-    /// The test, binds, and guard of one arm against subject `s` of length `n`.
     fn arm_parts(&mut self, arm: &IrMatchArm, s: &IrExpr, n: &IrExpr, elem_ty: &Ty) -> (Option<IrExpr>, Vec<IrStmt>) {
         let mut binds = Vec::new();
         let Some((elements, rest)) = arm_shape(&arm.pattern).ok().flatten() else {
@@ -120,7 +88,6 @@ impl Desugar<'_> {
             match e {
                 IrPattern::Bind { var, ty } => binds.push(bind(*var, ty, read)),
                 IrPattern::Literal { expr } => {
-                    // The element read sits under the length test (`and` short-circuits).
                     test = binop(BinOp::And, test, binop(BinOp::Eq, read, expr.clone()));
                 }
                 _ => {}
@@ -132,9 +99,7 @@ impl Desugar<'_> {
         (Some(test), binds)
     }
 
-    /// The if-chain for `arms[i..]`.
     fn chain(&mut self, arms: &[IrMatchArm], s: &IrExpr, n: &IrExpr, elem_ty: &Ty, out_ty: &Ty) -> IrExpr {
-        // `admits` requires an unguarded last arm, which ends every chain.
         let (arm, rest) = arms.split_first().expect("a chain ends at its unguarded last arm");
         let (test, binds) = self.arm_parts(arm, s, n, elem_ty);
         let last = rest.is_empty();
@@ -186,10 +151,6 @@ impl Desugar<'_> {
 }
 
 impl Desugar<'_> {
-    /// `x @ P => A` at an arm's top level → `P => A[x := s]`: the as-binder
-    /// names the whole subject, so every use of it reads the subject itself (a
-    /// non-Var subject is bound to a fresh var first, so it evaluates once).
-    /// Returns the match node to go on with (inside the new block, if any).
     fn strip_as_arms<'e>(&mut self, expr: &'e mut IrExpr) -> &'e mut IrExpr {
         let IrExprKind::Match { subject, arms } = &mut expr.kind else { return expr };
         if !arms.iter().any(|a| matches!(a.pattern, IrPattern::As { .. })) {

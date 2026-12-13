@@ -1,17 +1,11 @@
-// Included by render_native_rec: the shared typed closure environment.
 thread_local! {
     static CAPTURE_KINDS: RefCell<Vec<NTy>> = const { RefCell::new(Vec::new()) };
-    /// Some closure of the render holds more words than the inline four, or
-    /// a number known only at run time.
     static WIDE_CLOSURES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// The payload kinds closures borrow (native_capture_borrow): variant
-    /// `R{i}` holds the borrow, `O{i}` the copy an escaping clone takes.
     static BORROW_KINDS: RefCell<Vec<NTy>> = const { RefCell::new(Vec::new()) };
 }
 
 pub(crate) fn reset_capture_kinds() { CAPTURE_KINDS.with(|k| k.borrow_mut().clear()); WIDE_CLOSURES.with(|w| w.set(false)); BORROW_KINDS.with(|k| k.borrow_mut().clear()); }
 
-/// The variant index of a borrowed capture of payload kind `t`.
 pub(crate) fn borrow_variant(t: NTy) -> Option<usize> {
     crate::native_capture_borrow::ref_kind(t, "")?;
     Some(BORROW_KINDS.with(|ks| {
@@ -20,10 +14,6 @@ pub(crate) fn borrow_variant(t: NTy) -> Option<usize> {
     }))
 }
 
-/// The closure construction of `words` (render_native_env_slots): `n` words
-/// padded to at least the inline four, so the array's length `m` picks the
-/// storage at compile time (`__AlmdWords::of`): inline where the words fit,
-/// built in place.
 pub(crate) fn closure_words(words: &[String]) -> String {
     let (n, m) = (words.len(), words.len().max(4));
     WIDE_CLOSURES.with(|w| w.set(w.get() | (m > 4)));
@@ -31,12 +21,8 @@ pub(crate) fn closure_words(words: &[String]) -> String {
     format!("__AlmdWords::of::<{n}, {m}>([{}])", padded.collect::<Vec<_>>().join(", "))
 }
 
-/// A closure whose length is known only at run time was built.
 pub(crate) fn note_wide_closure() { WIDE_CLOSURES.with(|w| w.set(true)); }
 
-/// The closure environment of a render whose every closure keeps its words
-/// inline and captures no heap value: nothing in it to release, so a call
-/// that builds one can still end in a tail call.
 const LEAN_CLOSURE_ENV: &str = "#[derive(Clone, Default)]\nstruct __AlmdClosure { words: __AlmdWords, heaps: Option<__AlmdCapture> }\n#[derive(Clone)]\nenum __AlmdWords { Inline(u8, [i64; 4]) }\nimpl Default for __AlmdWords { fn default() -> Self { __AlmdWords::Inline(0, [0; 4]) } }\nimpl __AlmdWords { #[inline(always)] fn of<const N: usize, const M: usize>(w: [i64; 4]) -> Self { __AlmdWords::Inline(N as u8, w) } fn zeroed(n: usize) -> Self { __AlmdWords::Inline(n as u8, [0; 4]) } }\nimpl std::ops::Deref for __AlmdWords { type Target = [i64]; #[inline] fn deref(&self) -> &[i64] { match self { __AlmdWords::Inline(n, a) => &a[..*n as usize] } } }\nimpl std::ops::DerefMut for __AlmdWords { #[inline] fn deref_mut(&mut self) -> &mut [i64] { match self { __AlmdWords::Inline(n, a) => &mut a[..*n as usize] } } }\nimpl __AlmdClosure { fn new(n: usize) -> Self { Self { words: __AlmdWords::zeroed(n), heaps: None } } }\ntrait __AlmdEnv { fn words(&self) -> &[i64]; fn len(&self) -> usize { self.words().len() } fn heap(&self, _: usize) -> Option<&__AlmdCapture> { None } }\nimpl __AlmdEnv for __AlmdClosure { fn words(&self) -> &[i64] { &*self.words } fn heap(&self, _: usize) -> Option<&__AlmdCapture> { self.heaps.as_ref() } }\nimpl<T: __AlmdEnv + ?Sized> __AlmdEnv for &T { fn words(&self) -> &[i64] { (**self).words() } fn heap(&self, k: usize) -> Option<&__AlmdCapture> { (**self).heap(k) } }\nimpl<const N: usize> __AlmdEnv for [i64; N] { fn words(&self) -> &[i64] { self } }\n#[derive(Clone)]\nenum __AlmdCapture {\n}\n\n";
 
 pub(crate) fn closure_sig(i: u16) -> Option<(Vec<NTy>, Option<NTy>)> {
@@ -47,8 +33,6 @@ pub(crate) fn is_closure(t: NTy) -> bool {
     matches!(t, NTy::Rec(i) | NTy::RecRef(i) if closure_sig(i).is_some())
 }
 
-/// Resolve an already checked source type against this render's declarations.
-/// This does not infer a type from a raw address or a stored integer.
 pub(crate) fn checked_kind(t: &almide_lang::types::Ty) -> Option<NTy> {
     INPUTS.with(|i| {
         let i = i.borrow();
@@ -103,10 +87,6 @@ pub(crate) fn closure_env_defs() -> String {
     lifetime_env(out)
 }
 
-/// The environment of a render whose closures borrow captures: the closure
-/// carries the borrow's lifetime, a borrowed capture `R{i}` has an owned twin
-/// `O{i}`, and a closure copied out of a borrowed one (`.clone()`, the only
-/// way one leaves its frame) owns every capture: `__AlmdClosure<'static>`.
 fn lifetime_env(out: String) -> String {
     let mut out = out
         .replace("struct __AlmdClosure {", "struct __AlmdClosure<'a> {")
@@ -145,9 +125,6 @@ fn lifetime_env(out: String) -> String {
     out
 }
 
-/// The closure aliases a render borrowing captures spells by reference as
-/// `&__AlmdClosure<'_>`: a borrowed closure parameter accepts a closure of
-/// any lifetime, while an owned one stays `'static`.
 pub(crate) fn closure_ref_names() -> Vec<String> {
     RECS.with(|r| r.borrow().iter().enumerate().filter(|(_, d)| d.closure_of.is_some()).map(|(i, _)| struct_name(i as u16)).collect())
 }
@@ -168,8 +145,6 @@ pub(crate) fn cell_inner(i: u16) -> Option<NTy> {
     RECS.with(|r| r.borrow().get(i as usize).and_then(|d| d.cell_of))
 }
 
-/// Install checked cell payloads after ordinary source types are fixed. No
-/// existing type index moves, and the mutable slot is not a value-copy tuple.
 pub(crate) fn install_cell_types() {
     for t in crate::lambda_sigs::cell_types() {
         let key = crate::lambda_sigs::cell_key(&t);

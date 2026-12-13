@@ -1,9 +1,3 @@
-// Included by native_hof: the receivers a call lends its callback.
-/// The receiver a call lends its one callback: an element Option held as
-/// the lent element, handed to a combinator whose callback only takes its
-/// payload ([`lent_var`]); or else a list receiver whose elements reach the
-/// callback through the twin that hands each by reference
-/// ([`elem_lent_twin`]).
 #[allow(clippy::type_complexity)]
 fn lent_receivers<'h>(args: &[CallArg], hof: &'h Hof, env: &Env) -> (Option<(usize, ValueId, &'h str)>, Option<(&'h str, &'static str, &'static str)>) {
     let lent = args.iter().enumerate().find_map(|(k, a)| match a {
@@ -14,10 +8,6 @@ fn lent_receivers<'h>(args: &[CallArg], hof: &'h Hof, env: &Env) -> (Option<(usi
     (lent, elem)
 }
 
-/// The twin a call names once its callback took the lent element: the
-/// element twin (its text joins the shims) when no other route chose one.
-/// Or the lent-string twin ([`str_lent_route`]) once the callback took its
-/// strings by reference — offered only to a call no other route renames.
 fn elem_twin_taken(twin: &'static str, hof: &Hof, elem: Option<&(&str, &'static str, &'static str)>, side: &mut FnArgOut) -> &'static str {
     match elem {
         Some((_, name, item)) if side.lent && twin == hof.twin => {
@@ -39,12 +29,6 @@ thread_local! {
     static STR_LENT: std::cell::RefCell<BTreeMap<String, Option<(&'static str, &'static [&'static str])>>> = const { std::cell::RefCell::new(BTreeMap::new()) };
 }
 
-/// The twin a call names when its one callback takes each string it is
-/// handed by reference (#4741), and the twin's items: the runtime body's
-/// lent-string twin (`native_floor::str_lent_twin`) in the form `h` names its
-/// body — the body itself (a generic `F: Fn` callback) or its static twin.
-/// `fs.fold_lines` copied every line into an owned string for a step that
-/// only reads it; the twin lends the read buffer instead.
 fn str_lent_route(h: &Hof) -> Option<(&'static str, &'static [&'static str])> {
     let callbacks = h.params.iter().filter(|(d, _)| matches!(d, DTy::Fn(..))).count();
     if callbacks != 1 || h.owned.is_some() || h.mutable.contains(&true) {
@@ -57,7 +41,6 @@ fn str_lent_route(h: &Hof) -> Option<(&'static str, &'static [&'static str])> {
                 items.push(text);
                 lent
             } else if h.twin == format!("{}_static", h.symbol) {
-                // The twin's static form, as the body's own static twin.
                 let (name, root) = static_twin(&lent, text)?;
                 items.push(Box::leak(root.into_boxed_str()));
                 name
@@ -73,14 +56,6 @@ thread_local! {
     static ELEM_LENT: std::cell::RefCell<BTreeMap<String, Option<(&'static str, &'static str)>>> = const { std::cell::RefCell::new(BTreeMap::new()) };
 }
 
-/// The element type param `A` of `h`'s borrowed `List[A]` receiver, its
-/// twin's name and text, when the twin hands every element to the one
-/// callback by reference: the static body reads `f(x.clone())` once, its
-/// callback is `impl Fn(A)`, and `A` (a heap kind in `env`) reaches nothing
-/// else — not the result, another argument or what the callback returns.
-/// The twin reads `f(x)` over `impl Fn(&A)`: the same elements in the same
-/// order, none copied (`list.any(xs, (s) => …)` copied each element for a
-/// callback that only reads it).
 fn elem_lent_twin<'h>(h: &'h Hof, env: &Env) -> Option<(&'h str, &'static str, &'static str)> {
     let k = h.params.iter().position(|(d, by_ref)| *by_ref && matches!(d, DTy::List(e) if matches!(&**e, DTy::Var(_))))?;
     let DTy::List(e) = &h.params[k].0 else { return None };
@@ -102,7 +77,6 @@ fn elem_lent_twin<'h>(h: &'h Hof, env: &Env) -> Option<(&'h str, &'static str, &
         m.borrow_mut().entry(h.twin.clone()).or_insert_with(|| {
             let head = format!("fn {}", h.twin);
             let text = h.items.iter().find(|i| i.matches("fn ").count() == 1 && i.contains(&format!("{head}<")))?;
-            // The runtime spells the element param under its own name.
             let (_, rest) = text.split_once("impl Fn(")?;
             let (param, _) = rest.split_once(") ->")?;
             let callback = format!("impl Fn({param}) ->");
@@ -120,9 +94,6 @@ fn elem_lent_twin<'h>(h: &'h Hof, env: &Env) -> Option<(&'h str, &'static str, &
     Some((t.as_str(), name, item))
 }
 
-/// The type param `B` the one callback of `h` returns when the runtime only
-/// orders it: bounded `Ord`, and named by nothing else — not the result,
-/// another argument or a callback param (`list.sort_by`'s key).
 fn key_only_var(h: &Hof) -> Option<&str> {
     let mut callbacks = h.params.iter().filter(|(d, _)| matches!(d, DTy::Fn(..)));
     let (Some((DTy::Fn(ps, r), _)), None) = (callbacks.next(), callbacks.next()) else { return None };
@@ -134,11 +105,6 @@ fn key_only_var(h: &Hof) -> Option<&str> {
     (ordered && alone).then_some(b.as_str())
 }
 
-/// The callback `closure` (returning the tuple record `i`) returning the
-/// same fields as a Rust tuple: a tuple orders as the derived record order
-/// does, field by field, and std's sort runs its cheaper comparison on it.
-/// `None` unless the record derives that order and the closure spells its
-/// return type as expected.
 fn tuple_key(closure: &str, i: u16) -> Option<String> {
     let fields = rec::tuple_fields(i)?;
     let boxed = fields.iter().any(|f| rec::enum_field_boxed(i, *f));

@@ -1,35 +1,3 @@
-//! C-066, the exits the corpus cannot carry (#3374, #3377).
-//!
-//! A `break` / `continue` out of a match arm that binds a named list rest
-//! `[h, ..t]`, an enclosing arm that keeps its rest across an inner loop's
-//! `break`, and a `break` or guard return out of a `for (k, v) in m` walk must
-//! each release the rest block / the walk's hold on the map exactly once on
-//! the structural wasm leg. The fixtures `spec/wasm_cross/leak_free_list_rest_exit.almd`
-//! and `spec/wasm_cross/leak_free_map_walk_exit.almd` carry every other exit
-//! shape (`!`, guard return out of an arm, recursive tail call, `continue`);
-//! these four live here because the incumbent native MIR brick walls them (it
-//! has no break / early-return control flow, #2739), and a corpus fixture
-//! would have added rows to the shrink-only `proofs/walled-real-baseline.txt`.
-//!
-//! Each program is judged three ways, in ONE test (the witness sink is
-//! process-global):
-//!   1. the NATIVE binary (`almide build --target rust`) and the in-process
-//!      structural wasm leg print the same stdout with the same exit code,
-//!      and that stdout is the recorded one;
-//!   2. the wasm module, emitted with the allocation counters armed, ends
-//!      with `allocs == frees` and no block live (`allocs − frees −
-//!      region_reclaimed == 0`) after a loop that drives the exit many times —
-//!      a leak of one block per exit would read as a non-zero live count;
-//!   3. every frame of the shipped emission pass carries a witness
-//!      certificate the portable checker (almide-verify) accepts, and the
-//!      exit function's certificate is the pinned one (the release on the
-//!      jump / return edge).
-//!
-//! What it does NOT prove: native's own heap balance (Rust's drops are not
-//! counted), and the wasm counters see only blocks the structural allocator
-//! hands out — a host-side buffer is out of their view, as it is for the
-//! corpus alloc ledger.
-
 use std::process::Command;
 
 struct Probe {
@@ -182,7 +150,6 @@ effect fn main() -> Unit = {
     },
 ];
 
-/// The native leg: build with the CLI this package ships and run the binary.
 fn native(p: &Probe) -> (String, i32) {
     let dir = tempfile::tempdir().expect("tempdir");
     let source = dir.path().join("main.almd");
@@ -201,7 +168,6 @@ fn ir_of(p: &Probe) -> almide::ir::IrProgram {
     almide::wasm_leg::lower_to_ir("leak_free_exit.almd", p.src).unwrap_or_else(|e| panic!("{}: front: {e}", p.label))
 }
 
-/// The wasm leg, in process, with the allocation counters armed.
 fn wasm_counted(p: &Probe) -> (String, i32, almide_wasm_run::AllocCount) {
     let ir = ir_of(p);
     let bytes = {
@@ -213,7 +179,6 @@ fn wasm_counted(p: &Probe) -> (String, i32, almide_wasm_run::AllocCount) {
     (r.stdout, r.exit, c)
 }
 
-/// The shipped emission pass's frames, `(function name, certificate)`.
 fn shipped_frames(p: &Probe) -> Vec<(String, String)> {
     let ir = ir_of(p);
     almide_wasm::witness::start_collecting();
@@ -223,7 +188,6 @@ fn shipped_frames(p: &Probe) -> Vec<(String, String)> {
     shipped.unwrap_or_else(|| panic!("{}: a pass shipped", p.label)).1
 }
 
-/// Every finding for one probe; empty when it holds.
 fn judge(p: &Probe) -> Vec<String> {
     let mut bad = Vec::new();
     let (n_out, n_exit) = native(p);
@@ -234,7 +198,6 @@ fn judge(p: &Probe) -> Vec<String> {
     if (w_out.as_str(), w_exit) != (n_out.as_str(), n_exit) {
         bad.push(format!("wasm leg differs from native: exit {w_exit} vs {n_exit}, {w_out:?} vs {n_out:?}"));
     }
-    // The probe drives the exit through allocating calls many times over.
     if c.allocs <= 50 {
         bad.push(format!("too few allocations to judge: {c}"));
     }

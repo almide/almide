@@ -1,10 +1,3 @@
-//! A one-byte `io.read(io.stdin()!, 1)` leaves no heap block live on wasm. The
-//! structural arm of its predecessor `io.read_byte` read the byte into a
-//! one-byte staging block and never released it: one block per byte read.
-//! The inspection campaign's effect catalogue (#3627) put the byte read into
-//! programs for every function under test, so this one
-//! leak failed the parity criterion across about a hundred unrelated
-//! functions.
 use std::io::Write;
 use std::process::{Command, Stdio};
 
@@ -29,7 +22,6 @@ fn a_one_byte_read_releases_its_staging_block_on_wasm() {
     let out = child.wait_with_output().expect("wait");
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{err}");
-    // two bytes, then EOF.
     assert_eq!(String::from_utf8_lossy(&out.stdout), "97 98 -1\n");
     let line = err.lines().find(|l| l.contains("__ALMD_WASM_ALLOC")).expect("the alloc count line");
     assert!(line.contains(" live=0 "), "read_byte left blocks live: {line}");

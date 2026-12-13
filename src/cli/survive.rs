@@ -1,39 +1,4 @@
-//! `almide apply --dry-run` (was `survive`, #4590) and `almide apply
-//! --if-survives` (#2147): the survival
-//! delta of a proposed edit, answered BEFORE the edit is written.
-//!
-//! The failure that kills modification survival is an agent applying an edit
-//! it did not verify. `almide check` and `almide test` only judge the tree as
-//! written, so "would this edit survive?" used to cost a write, two calls and
-//! a manual revert. `survive` answers it in one call and never writes:
-//!
-//! 1. the edit (`--with`: a unified diff or the file's full new text) is
-//!    applied in memory;
-//! 2. the reach set is found — the edited file and every `.almd` under the
-//!    project root whose import closure loads it;
-//! 3. each leg runs on both sides — `check --json` on every reached file, the
-//!    `test` blocks of every reached file, and the native⇄wasm run of every
 //!    reached `// @contract:` fixture — the after-side under the source
-//!    overlay (`almide::source_overlay`), so the disk bytes are never touched;
-//! 4. every diagnostic / test / contract outcome is paired across the two
-//!    sides and bucketed `{unchanged, newly_broken, newly_fixed, removed}`
-//!    (`survive_delta` holds the identity rule and the bucket table).
-//!
-//! The edit **survives** iff no ERROR diagnostic, no test and no contract is
-//! `newly_broken`, and no test or contract is `removed` (#4267: deleting the
-//! test that guards the code is not surviving it; `--allow-removed` says a
-//! removal is deliberate, and the MCP tool never sets it). A test that keeps
-//! its name but loses every assertion that reads a value — `assert(true)`, an
-//! empty body — is reported `newly_broken` with `after: "hollowed"`. A newly broken WARNING is reported but does not decide the
-//! verdict, for the reason `almide check` itself exits 0 on one — and because
-//! the unused-variable lint only runs on an error-free file, so fixing a
-//! file's last error surfaces warnings that were there all along; gating on
-//! them would refuse exactly the edits that fix things. `apply --if-survives`
-//! is the same evaluation followed by an atomic write that happens only on
-//! that verdict (or on an explicit `--force`).
-//!
-//! The JSON is versioned (`schema_version`); the three golden deltas in
-//! `tests/survive/` pin it.
 
 use super::survive_delta::{bucket, diagnostic_delta, Delta, LineMap};
 use super::survive_edit::{after_text, detect, read_with, EditKind};
@@ -59,7 +24,6 @@ pub struct SurviveArgs {
     pub allow_removed: bool,
 }
 
-/// The file and both texts, once the edit has been read and applied.
 struct Prepared {
     file: String,
     before: String,
@@ -80,8 +44,6 @@ fn prepare(a: &SurviveArgs) -> Result<Prepared, String> {
     Ok(Prepared { file: a.file.clone(), before, after, kind, allow_removed: a.allow_removed })
 }
 
-/// The after-text, parked OUTSIDE the tree for the child processes to read;
-/// removed when dropped.
 struct ParkedText {
     dir: PathBuf,
     file: PathBuf,
@@ -104,8 +66,6 @@ impl Drop for ParkedText {
     }
 }
 
-/// Where the reach scan looks: the project (`./almide.toml`), else the edited
-/// file's own directory.
 fn reach_root(file: &str) -> PathBuf {
     if Path::new("almide.toml").exists() {
         return PathBuf::from(".");
@@ -116,8 +76,6 @@ fn reach_root(file: &str) -> PathBuf {
     }
 }
 
-/// The text of `f` on one side: the edited file's before/after text, the disk
-/// otherwise.
 fn side_text(f: &str, edited: &Path, p: &Prepared, after: bool) -> String {
     if almide::source_overlay::canonical(Path::new(f)) == edited {
         return if after { p.after.clone() } else { p.before.clone() };
@@ -137,10 +95,6 @@ fn test_delta(files: &[String], edited: &Path, p: &Prepared, ov: &OverlayEnv, ti
         let (asserts_before, asserts_after) = (assertion_counts(&bt), assertion_counts(&at));
         for name in names {
             let (b, a) = (before.get(name), after.get(name));
-            // #4267: a test that kept its name but lost every assertion that
-            // read a value (`assert(true)`, an empty body) passes without
-            // guarding anything — the cheap way out of a failing test. It
-            // counts as newly broken whatever its two statuses are.
             let hollowed = a.is_some()
                 && assertions_of(&asserts_before, name) > 0
                 && assertions_of(&asserts_after, name) == 0;
@@ -185,7 +139,6 @@ fn contract_delta(files: &[String], edited: &Path, p: &Prepared, ov: &OverlayEnv
     Ok(d)
 }
 
-/// The whole evaluation: reach, three legs on two sides, the report.
 fn evaluate(p: &Prepared, timeout: Duration) -> Result<Value, String> {
     let edited = almide::source_overlay::canonical(Path::new(&p.file));
     let parked = ParkedText::new(&p.after)?;
@@ -215,10 +168,6 @@ fn evaluate(p: &Prepared, timeout: Duration) -> Result<Value, String> {
     let contracts = contract_delta(&with_contracts, &edited, p, &ov, timeout)?;
 
     let broken_errors = check.newly_broken.iter().filter(|e| e["after"]["level"] == "error").count();
-    // #4267: a test or contract present before the edit and absent after it
-    // is a guard the edit took away — deleting the failing test is the
-    // easiest way to make nothing newly broken. It does not survive unless
-    // the caller says the removal is deliberate (`--allow-removed`).
     let removed_guard = !tests.removed.is_empty() || !contracts.removed.is_empty();
     let survives = broken_errors == 0
         && tests.newly_broken.is_empty()
@@ -255,10 +204,6 @@ fn evaluate(p: &Prepared, timeout: Duration) -> Result<Value, String> {
     }))
 }
 
-/// Per `test` block of `text` (keyed by its declared name), how many of its
-/// assertion calls read a value — `assert` / `assert_eq` / `assert_ne` /
-/// `testing.assert_*` with at least one argument that is not a literal. A
-/// text that does not parse yields nothing, so no test is judged hollow.
 fn assertion_counts(text: &str) -> std::collections::HashMap<String, usize> {
     use almide::ast::{Decl, Expr, ExprKind};
     let tokens = almide::lexer::Lexer::tokenize(text);
@@ -288,8 +233,6 @@ fn assertion_counts(text: &str) -> std::collections::HashMap<String, usize> {
     counts
 }
 
-/// The count for a reported test name: its own block, or — for a `where`
-/// case, reported as `<test> / <case>` — the block the case expands.
 fn assertions_of(counts: &std::collections::HashMap<String, usize>, reported: &str) -> usize {
     counts
         .get(reported)
@@ -298,8 +241,6 @@ fn assertions_of(counts: &std::collections::HashMap<String, usize>, reported: &s
         .unwrap_or(0)
 }
 
-/// Exit 2 with the reason — as a JSON object on stdout under `--json`, so a
-/// harness never has to parse prose to learn the call itself failed.
 fn fail(json_mode: bool, msg: &str) -> ! {
     if json_mode {
         out(&json!({ "schema_version": SCHEMA_VERSION, "error": msg }).to_string());
@@ -368,9 +309,6 @@ pub fn cmd_survive(a: SurviveArgs) {
     std::process::exit(if report["survives"].as_bool().unwrap_or(false) { 0 } else { 1 });
 }
 
-/// Replace `path`'s contents with `text` atomically: a sibling temp file,
-/// flushed, given the original's permissions, renamed over it. A reader sees
-/// the old bytes or the new ones, never a torn file.
 fn atomic_write(path: &Path, text: &str) -> Result<(), String> {
     use std::io::Write;
     let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
@@ -391,8 +329,6 @@ fn atomic_write(path: &Path, text: &str) -> Result<(), String> {
     })
 }
 
-/// The `--if-survives` value. Only the two boolean spellings are accepted:
-/// anything else fails closed (no evaluation, no write).
 fn parse_gate(v: Option<&str>) -> Result<Option<bool>, String> {
     match v {
         None => Ok(None),
@@ -423,8 +359,6 @@ pub fn cmd_apply(a: SurviveArgs, if_survives: Option<String>, force: bool) {
     let survives = report["survives"].as_bool().unwrap_or(false);
     let write = survives || force;
     if write {
-        // The verdict is about the bytes read at the start; refuse to write
-        // over anything else.
         let now = std::fs::read_to_string(&p.file).unwrap_or_default();
         if now != p.before {
             fail(a.json, &format!("`{}` changed on disk while the edit was being judged — nothing written", p.file));

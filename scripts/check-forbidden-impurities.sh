@@ -14,7 +14,7 @@ PATTERN='std::time|Instant::now|SystemTime|thread::spawn|::spawn_blocking|thread
 hits=$(grep -rnE "$PATTERN" $SCOPE \
   | grep -vE '/generated/|/runtime/|rust_runtime\.rs|rt_datetime' \
   | grep -vE '^\s*[^:]+:[0-9]+:\s*//' \
-  | grep -vE '//.*(forbidden|sanctioned|shim|ProfileTimer|wasm-safe|playground)' )
+  | grep -vE '// sanctioned: [a-z]' )
 
 if [ -n "$hits" ]; then
   echo "::error::forbidden impurity in the compile path — std::time/threads panic on wasm32-unknown-unknown (the playground) and break determinism. Route timing through almide_base::profile::ProfileTimer."

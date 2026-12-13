@@ -1,15 +1,3 @@
-//! #4661: two reads the native render copied where v0 lends.
-//!
-//! - `list.get(xs, i) ?? value.null()` over a local list of Values, in a loop
-//!   that reads the list every round: the element is lent and the fallback is
-//!   held in a slot declared before the join (`native_held_list.rs`,
-//!   `borrow_join::default_arm`), where each read copied a whole Value tree.
-//! - `list.sort_by` with a tuple key: the key goes to the runtime as a Rust
-//!   tuple (`native_hof_lent.rs` `tuple_key`), which orders as the record
-//!   does, field by field.
-//!
-//! Both print the same on the native render (ownership certificate required)
-//! and on wasm.
 use std::process::Command;
 
 fn almide() -> String {

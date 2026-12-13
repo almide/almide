@@ -1,18 +1,3 @@
-//! The witness producer's own entry (`pipeline::program_witnesses`), on the
-//! three paths the CLI sweep used to drive before `almide verify --mir` moved
-//! to the native route's own certificates (#4909): a manifest that bounds the
-//! caps witness, a function that walls while its siblings certify, and a
-//! whole-program wall.
-//!
-//! - manifest: `almide.toml [permissions].allow` becomes each effect fn's
-//!   declared bound, so `allow = []` leaves the effect fn nothing allowed
-//!   while it still uses IO (the rejecting witness), `allow = ["IO"]` allows
-//!   it, and a pure fn keeps the same witness either way.
-//! - a per-function wall lands in `walled` with its reason; the functions that
-//!   lower still get their witnesses and the call-modes witness.
-//! - an unresolved import is a whole-program `Err`: nothing to certify.
-//! - a top-level `let` reaches the lowering as a global.
-
 use almide_mir::pipeline::{program_witnesses, ProgramWitnesses};
 
 fn witnesses(src: &str, allow: Option<&[String]>) -> ProgramWitnesses {
@@ -56,14 +41,11 @@ fn a_manifest_bounds_the_effect_fns_caps_witness_and_leaves_a_pure_fn_alone() {
         "allow = [\"IO\"] covers every capability main uses: `{main_io}`"
     );
 
-    // Control: a pure fn's witness is the same under every manifest.
     let add = caps_of(&none, "add");
     assert_eq!(caps_of(&empty, "add"), add);
     assert_eq!(caps_of(&io, "add"), add);
 }
 
-/// A variant field the native release does not cover (a list of lists) walls
-/// the functions that build or take it apart; the rest of the program lowers.
 const ONE_WALL: &str = "type Raw =\n  | RName(String)\n  | RNest(List[List[String]])\n\n\
                         fn show(r: Raw) -> String =\n  match r {\n    RName(s) => s,\n    RNest(xs) => int.to_string(list.len(xs)),\n  }\n\n\
                         fn mk(n: Int) -> Raw = if n > 0 then RNest([[\"a\"], [\"b\"]]) else RName(\"none\")\n\n\
@@ -84,7 +66,6 @@ fn a_walled_function_lands_in_walled_while_its_siblings_certify() {
     assert!(w.functions.iter().any(|f| f.name == "add"), "the pure sibling still certifies: {:?}", w.walled);
     assert!(w.call_modes.is_some(), "the lowered functions still get a call-modes witness");
 
-    // Control: without the list-of-lists field nothing walls.
     let clean = ONE_WALL
         .replace("RNest(List[List[String]])", "RNest(List[String])")
         .replace("RNest([[\"a\"], [\"b\"]])", "RNest([\"a\", \"b\"])");
@@ -105,8 +86,6 @@ fn an_unresolved_import_is_a_whole_program_wall() {
     assert!(e.contains("somepkg"), "the wall names the import: {e}");
 }
 
-/// A top-level `let` is threaded into every lowering entry as a global, and a
-/// function reading it lowers and certifies.
 #[test]
 fn a_function_reading_a_top_level_let_lowers_with_the_global_threaded_in() {
     let src = "let LIMIT = 41\n\n\

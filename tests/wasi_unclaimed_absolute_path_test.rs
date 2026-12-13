@@ -1,12 +1,3 @@
-//! An absolute path no preopen claims fails on the stock-p1 artifact, as it
-//! does under wasi-libc: it is never put inside the first preopen (#5115).
-//! Before, `$resolve` stripped the leading '/' of an unclaimed path and
-//! handed it to fd 3, so `fs.write_text("/x.txt", ..)` with one directory
-//! mounted at `/m` wrote `x.txt` into that directory. A path that is a
-//! preopen's own name (`/m`) resolves to that preopen.
-//!
-//! The guest runs under every stock WASI host the machine has: node's
-//! `node:wasi` (preopens `{ "/m": dir }`), and `wasmtime run --dir dir::/m`.
 use std::path::Path;
 use std::process::Command;
 
@@ -51,7 +42,6 @@ fn build(dir: &Path) -> std::path::PathBuf {
     wasm
 }
 
-/// The mounted directory holds exactly what the guest wrote under `/m`.
 fn check(host: &str, out: &std::process::Output, mounted: &Path) {
     assert!(out.status.success(), "{host}: {}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(String::from_utf8_lossy(&out.stdout), EXPECTED, "{host}");

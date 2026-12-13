@@ -1,23 +1,3 @@
-//! LoopAppendersPass: which lists a loop only appends to (#4906; ADR-0037
-//! implementation notes: appends in loops).
-//!
-//! Target: Rust only. Runs last, on the final IR the walker renders.
-//!
-//! A loop whose only use of a list is appending to it is rendered with an
-//! appender that keeps the list's length in a local
-//! (`walker/loop_appender.rs`). This pass publishes, per loop, the list vars
-//! its append statements target — the runtime call `almide_rt_list_push(xs, x)`
-//! or the method `xs.push(x)` of the `xs = xs + [x]` rewrite, on a `List` var —
-//! with the number of append statements each, in order of first append. Nested
-//! loops count toward the enclosing one. A loop that holds a closure (a lambda
-//! or a fan) publishes nothing: a push inside a closure is not a push of the
-//! loop's pass. The walker checks the rest — that the append statements are
-//! every mention of the list in the rendered loop — and spells the appender.
-//!
-//! The facts are keyed by the loop head's address (`CodegenAnnotations::loop_key`),
-//! which is why this pass is a barrier at the very end: no rewrite after it
-//! may rebuild a loop.
-
 use std::collections::HashMap;
 use almide_ir::annotations::{CodegenAnnotations, LoopKey};
 use almide_ir::visit::{walk_expr, walk_stmt, IrVisitor};
@@ -31,8 +11,6 @@ pub struct LoopAppendersPass;
 impl NanoPass for LoopAppendersPass {
     fn name(&self) -> &str { "LoopAppenders" }
     fn targets(&self) -> Option<Vec<Target>> { Some(vec![Target::Rust]) }
-    /// Keys its facts by the address of each loop head in the final IR, so
-    /// every pass declared before it stays before it, the shuffle included.
     fn barrier(&self) -> bool { true }
 
     fn run(&self, mut program: IrProgram, _target: Target) -> PassResult {
@@ -60,7 +38,6 @@ impl NanoPass for LoopAppendersPass {
     }
 }
 
-/// Every loop of the program, nested ones included.
 #[derive(Default)]
 struct Loops {
     out: HashMap<LoopKey, Vec<(VarId, usize)>>,
@@ -107,8 +84,6 @@ impl IrVisitor for Loops {
     }
 }
 
-/// The append statements of one loop (one entry per statement, by target) and
-/// whether it holds a closure.
 struct Scan {
     pushes: Vec<VarId>,
     closure: bool,
@@ -132,9 +107,6 @@ impl IrVisitor for Scan {
     }
 }
 
-/// The list var a `push` statement appends one element to: the runtime call
-/// `almide_rt_list_push(xs, x)` or the method `xs.push(x)` of the `xs = xs + [x]`
-/// rewrite, on a `List` var.
 fn push_target(e: &IrExpr) -> Option<VarId> {
     let target = match &e.kind {
         IrExprKind::RuntimeCall { symbol, args } if symbol.as_str() == "almide_rt_list_push" && args.len() == 2 => &args[0],

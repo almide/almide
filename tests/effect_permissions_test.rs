@@ -1,7 +1,3 @@
-//! Before: `random` was never `Rand`, `io` was nothing, `path` / `url` were
-//! `IO` / `Net`, and a plain-fn `@extern` counted as pure — so a project that
-//! denied `Rand` used randomness freely, and a foreign call reached the host
-//! with no category at all.
 use std::path::Path;
 use std::process::Command;
 
@@ -21,7 +17,6 @@ fn project(dir: &Path, allow: &[&str], native: Option<&[&str]>, main: &str) {
     std::fs::write(dir.join("src/main.almd"), main).unwrap();
 }
 
-/// `almide check` from the project root: `(passed, stderr+stdout)`.
 fn check(allow: &[&str], main: &str, extra: &[&str]) -> (bool, String) {
     check_native(allow, None, main, extra)
 }

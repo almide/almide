@@ -1,12 +1,3 @@
-//! #5013 — a call control never comes back from is followed by
-//! `unreachable` in the bytes (src/diverge.rs, `witness_diverged`).
-//!
-//! The mark changes no behaviour: the callee aborts either way. It is there
-//! for the engine, which keeps a block that ends in a trap out of the hot
-//! path's register allocation — so the claim tested is the mark's PLACE
-//! (after the diverging call, and after no other), and that both ways
-//! through the program still do what the interpreter does.
-
 mod harness;
 use harness::run_wasm;
 
@@ -35,12 +26,8 @@ fn emit(input: &str) -> Vec<u8> {
     almide_wasm::emit_program(&ir).expect("emits")
 }
 
-/// One function's calls in order: the callee's index, and whether
-/// `unreachable` is the instruction after the call.
 type Calls = Vec<(u32, bool)>;
 
-/// The exported function indices by name, and the calls of every function
-/// by its index.
 fn calls(bytes: &[u8]) -> (std::collections::HashMap<String, u32>, Vec<Calls>) {
     use wasmparser::{Operator, Parser, Payload, TypeRef};
     let (mut exports, mut bodies, mut imported) = (std::collections::HashMap::new(), Vec::new(), 0usize);
@@ -80,8 +67,6 @@ fn calls(bytes: &[u8]) -> (std::collections::HashMap<String, u32>, Vec<Calls>) {
     (exports, all)
 }
 
-/// `checked` calls `refuse`, which never comes back: the mark follows. `total`
-/// calls `checked`, which does: no mark.
 #[test]
 fn the_mark_follows_a_diverging_call_and_no_other() {
     let (exports, bodies) = calls(&emit("[1, 2, 3]"));
@@ -93,8 +78,6 @@ fn the_mark_follows_a_diverging_call_and_no_other() {
     assert_eq!(to(total, checked), [false], "`total` calls `checked` once, and goes on");
 }
 
-/// Both ways through: the sum when nothing is refused, and the abort with
-/// its message when something is — the same exit code as the interpreter's.
 #[test]
 fn the_program_runs_and_aborts_as_before() {
     let run = run_wasm(&emit("[1, 2, 3]")).expect("runs");

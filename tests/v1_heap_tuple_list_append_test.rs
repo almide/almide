@@ -1,15 +1,5 @@
-//! A list whose elements are tuples holding a variant, a map or an Option
-//! grows in a loop on the certified native render (#4640): `list.push` in a
-//! `while` body, a `for` body and an `if` arm inside a loop, `xs = xs + [t]`,
-//! and a tuple that comes from a `let` or from a `!`. The list is then folded,
-//! iterated or measured.
-//!
-//! Each program runs on the native leg under the ownership certificate with no
-//! fallback to the standard codegen, and on wasm.
 use std::process::Command;
 
-/// The program on the native leg under the ownership certificate with no
-/// fallback to the standard codegen, and on wasm: both print `expected`.
 fn renders_and_agrees(name: &str, source: &str, expected: &str) {
     let dir = tempfile::tempdir().expect("scratch");
     let file = dir.path().join(format!("{name}.almd"));
@@ -25,7 +15,6 @@ fn renders_and_agrees(name: &str, source: &str, expected: &str) {
     }
 }
 
-/// A `List[(variant, Int)]`: `list.push` in a `while` body.
 const PUSH_WHILE_TREE_INT: &str = r##"type Tree =
   | Leaf(Int)
   | Node(Tree, Tree)
@@ -71,7 +60,6 @@ effect fn main() -> Unit = {
 }
 "##;
 
-/// A `List[(variant, variant)]`: `list.push` in a `for` body.
 const PUSH_FOR_TREE_TREE: &str = r##"type Tree =
   | Leaf(Int)
   | Node(Tree, Tree)
@@ -118,7 +106,6 @@ effect fn main() -> Unit = {
 }
 "##;
 
-/// A `List[(Map[String, Int], String)]`: `list.push` in an `if` arm inside a loop.
 const PUSH_IF_MAP_STR: &str = r##"type Tree =
   | Leaf(Int)
   | Node(Tree, Tree)
@@ -164,7 +151,6 @@ effect fn main() -> Unit = {
 }
 "##;
 
-/// A `List[(Option[String], Int)]`: `xs = xs + [t]` in a `while` body.
 const CONCAT_WHILE_OPT_INT: &str = r##"type Tree =
   | Leaf(Int)
   | Node(Tree, Tree)
@@ -213,7 +199,6 @@ effect fn main() -> Unit = {
 }
 "##;
 
-/// A `List[(variant, Int)]`: a tuple bound to a `let` and then pushed.
 const PUSH_LET_TREE_INT: &str = r##"type Tree =
   | Leaf(Int)
   | Node(Tree, Tree)
@@ -258,7 +243,6 @@ effect fn main() -> Unit = {
 }
 "##;
 
-/// A `List[(variant, variant)]`: a tuple taken from a `!` in the loop body and then pushed.
 const PUSH_BANG_TREE_TREE: &str = r##"type Tree =
   | Leaf(Int)
   | Node(Tree, Tree)

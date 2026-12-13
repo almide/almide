@@ -1,4 +1,3 @@
-//! Temporary module aliases must not become new convention definitions.
 use almide_frontend::{canonicalize, check::Checker};
 
 fn parse(source: &str) -> almide_lang::ast::Program {

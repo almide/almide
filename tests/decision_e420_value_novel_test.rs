@@ -1,9 +1,3 @@
-//! scope.e420-local-fn (#4904): a `local fn` is reachable only from its own
-//! file, by every route that resolves it — a call `m.f(x)`, the fn named as a
-//! value (`let g = m.f`, `list.map(xs, m.f)`), and a `local fn Type.method`
-//! called as a method from another module. The module, the fns and the type
-//! are fresh names, so no list in the compiler can know them. The control is
-//! the same project with the fns public: every program checks and runs.
 use std::path::Path;
 use std::process::{Command, Output};
 
@@ -18,13 +12,10 @@ struct Names {
 }
 
 fn names() -> Names {
-    // `Box<hex>`: a fresh UpperCamel type name.
     let ty = format!("Box{}", novel::ident("t").trim_start_matches("t_"));
     Names { m: novel::module(), f: novel::ident("secret"), ty, meth: novel::ident("peek") }
 }
 
-/// A project whose module `m` declares `f` and `Type.meth` with `vis`
-/// (`local` or empty) and whose entry has `body` as `main`.
 fn project(dir: &Path, n: &Names, vis: &str, body: &str) {
     std::fs::create_dir_all(dir.join("src")).expect("mkdir src");
     std::fs::write(dir.join("almide.toml"), "[package]\nname = \"p\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n").expect("toml");
@@ -47,7 +38,6 @@ fn text(o: &Output) -> String {
     format!("exit={:?}\nstdout:\n{}\nstderr:\n{}", o.status.code(), String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
 }
 
-/// Each route that names the fns from the entry module, with what it prints.
 fn bodies(n: &Names) -> Vec<(String, &'static str)> {
     let (m, f, meth) = (&n.m, &n.f, &n.meth);
     vec![

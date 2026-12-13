@@ -1,21 +1,3 @@
-//! `Bytes?/Matrix? ?? fallback` inline in a call argument must compile (#1210).
-//!
-//! On released 0.56.0 this emitted INVALID Rust: the `??` lowers to a `match`
-//! whose arms are RcCow-typed (the Bytes/Matrix value convention, #617), and
-//! when that match is borrowed directly as a raw-runtime call argument
-//! (`almide_rt_bytes_len(&match …)`), rustc propagates the expected `&Vec<u8>`
-//! into the arms — deref coercion never gets a chance — and the build dies with
-//! E0308 "expected `Vec<u8>`, found `RcCow<Vec<u8>>`". A let-bound `??` and an
-//! explicit `match` compiled fine, and List/String/Map fallbacks were
-//! unaffected, which is why nothing caught it: the trap is exactly
-//! (RcCow-valued type) × (type-propagating rvalue) × (call-arg borrow).
-//!
-//! The fix renders those borrows as `&*(…)` — the explicit spelling of the
-//! deref layer coercion strips from a plain `&var`. Lives at the compiler
-//! level (not spec/) because the wasm leg walls honestly on heap-result `??`
-//! over an Option, so a corpus file would fall off the wasm leg and grow the
-//! fallback ratchet to assert a RUST-target property.
-
 use std::io::Write;
 use std::path::Path;
 use std::process::Command;
@@ -31,7 +13,6 @@ fn almide_bin() -> String {
     "almide".to_string()
 }
 
-/// Compile + run `src` on the Rust target; assert it prints `expected`.
 fn run_prints(name: &str, src: &str, expected: &str) {
     let dir = std::env::temp_dir().join(format!("almd_1210_{name}_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -67,8 +48,6 @@ fn main() -> Unit = println("${bytes.len(pick(false) ?? bytes.zeros(0))}")
 
 #[test]
 fn bytes_coalesce_taken_side_still_unwraps() {
-    // The fix must not break the Some side: `&*(match …)` derefs the SAME
-    // RcCow layer either arm produces.
     run_prints(
         "bytes_some",
         r#"import bytes

@@ -1,18 +1,3 @@
-//! An E006 on a FALLIBLE effect callee is one defect with one repair (#3515).
-//!
-//! `fn body() -> String = fs.read_text("x")` drew E006 ("mark the caller
-//! `effect fn`") plus an E001 on the same expression (`expected String but got
-//! Result[String, String]`, "fix the expression type"). Following the E006
-//! hint alone led to E041 — the missing `!` — a second repair round, and the
-//! E001 pointed away from both steps.
-//!
-//! The E006 hint now names both steps, and the E001 that is only that call's
-//! `Result` met where its `ok` type was wanted is not reported separately. The
-//! suppression is cut to that shape: an unrelated E001 in the same fn, a
-//! mismatch the `!` would not fix, and the near misses whose `Result` is
-//! already consumed (`!`, `match`, `??`) are asserted here alongside it, so a
-//! fix that silenced too much would fail this file.
-
 use std::process::Command;
 
 fn check(dir: &std::path::Path, source: &str) -> String {
@@ -30,7 +15,6 @@ fn count(haystack: &str, needle: &str) -> usize {
     haystack.matches(needle).count()
 }
 
-/// The `hint:` line of the first E006 in `out`.
 fn e006_hint(out: &str) -> String {
     out.split("error[E006]").nth(1)
         .and_then(|rest| rest.lines().find(|l| l.trim_start().starts_with("hint:")))
@@ -40,7 +24,6 @@ fn e006_hint(out: &str) -> String {
 
 const BANG_STEP: &str = "propagate the call's error with `!`";
 
-/// The issue's probe: one defect, one error, and a hint naming both steps.
 #[test]
 fn a_fallible_call_in_a_pure_fn_reports_one_error_naming_both_steps() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -56,8 +39,6 @@ fn a_fallible_call_in_a_pure_fn_reports_one_error_naming_both_steps() {
     assert!(hint.contains("effect fn") && hint.contains("`fs.read_text(..)!`"), "{hint}");
 }
 
-/// The annotated-`let` spelling of the same cascade, and the argv reader whose
-/// hint already named `!` (`args.has_flag` is `Result[Bool, String]`).
 #[test]
 fn the_let_and_argv_reader_cascades_are_dropped_too() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -77,8 +58,6 @@ fn the_let_and_argv_reader_cascades_are_dropped_too() {
     assert!(out.contains("`args.has_flag(..)!`"), "the argv hint keeps naming `!`:\n{out}");
 }
 
-/// The other direction: an unrelated E001 in the same fn is still reported,
-/// and so is a mismatch the `!` does not fix (`Int` wanted, `String` inside).
 #[test]
 fn an_unrelated_or_unfixed_mismatch_is_still_reported() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -98,8 +77,6 @@ fn an_unrelated_or_unfixed_mismatch_is_still_reported() {
     assert_eq!(count(&out, "error[E001]"), 2, "{out}");
 }
 
-/// Near misses: a call whose `Result` something already consumes keeps the
-/// plain hint — `!` there is either present already or wrong.
 #[test]
 fn a_consumed_result_keeps_the_plain_hint() {
     for body in [
@@ -119,9 +96,6 @@ fn a_consumed_result_keeps_the_plain_hint() {
     }
 }
 
-/// An infallible effect callee has no `!` step, and a lambda keeps its own
-/// hint (its `!` would also need one on the higher-order call — not a single
-/// edit, so the lambda branch does not claim one).
 #[test]
 fn infallible_and_lambda_callees_keep_their_hints() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -138,8 +112,6 @@ fn infallible_and_lambda_callees_keep_their_hints() {
     assert!(out.contains("A lambda inherits its context's effect capability"), "{out}");
 }
 
-/// A top-level `let` has no fn to mark and no body for a `!` to propagate
-/// from, so its E006 does not claim the two-step repair.
 #[test]
 fn a_top_level_let_keeps_the_plain_hint() {
     let dir = tempfile::tempdir().expect("tempdir");

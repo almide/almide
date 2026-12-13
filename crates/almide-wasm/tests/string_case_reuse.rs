@@ -65,7 +65,6 @@ fn pooled_literals_are_immutable_across_calls_and_case_operations() {
       println(string.capitalize(literal()))
       println(literal())
     }"#);
-    // The oracle lives outside the guest's deduplicated literal pool.
     assert_eq!(r.stdout, "HELLO\nhello\nhello\nolleh\nHello\nhello\n");
     let c = r.alloc_count.expect("the harness counts allocations");
     assert_eq!(c.allocs, c.frees);

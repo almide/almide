@@ -1,4 +1,3 @@
-//! Explicit Result returns from main must retain entry-wrapper observations.
 use std::process::Command;
 
 #[test]

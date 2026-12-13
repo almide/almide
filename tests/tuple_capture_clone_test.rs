@@ -1,23 +1,3 @@
-//! A TUPLE with a heap element captured by a `move` closure and used AFTER it
-//! must compile on the native target.
-//!
-//! `capture_clone_wrap` (the capture projection of the copy-ness classifier,
-//! `almide_ir::top_let_storage`) excluded tuples — "the capture path moves
-//! tuples whole", with widening deferred as "a reviewed future delta". The
-//! fuzzer delivered the review: `list.fold(…, (acc, b) => r4)` followed by
-//! `println("${r4}")` over a `(Bool, String)` passed `almide check` and then
-//! failed rustc with E0382 (borrow of moved value) — a check-vs-build
-//! acceptance gap on the native leg (differential fuzz, seed
-//! 1785015406589852000 index 746). The cell now agrees with `clone_free`'s:
-//! a tuple with any non-clone-free element clone-wraps; an all-Copy tuple
-//! (`(Int, Int)` is Copy in Rust) still skips the wrap.
-//!
-//! Pinned as a cargo gate rather than a spec test because the fix lives in the
-//! RUST-target pass pipeline (`CaptureClonePass` runs for `Target::Rust`
-//! only); the capturing-fold shape walls on the wasm leg, and parking a
-//! walling file in spec/ would trade away a wasm-covered spec file for a
-//! native-only assertion this harness makes directly.
-
 use std::process::Command;
 
 fn almide() -> &'static str {

@@ -1,10 +1,3 @@
-//! A position read of a `fan { }` block (`(fan { a(), b() }).0`) reads one
-//! element of the tuple the block builds and consumes nothing. The wasm leg
-//! named a call result or a tuple literal read this way so the frame released
-//! it, but not a fan block: the tuple and its other elements stayed live at
-//! exit — with plain arms, with fallible arms, and inside an inlined
-//! `fan.map` callback, on the success path and on the first-err path alike.
-//! Native drops them; the two legs print the same.
 use std::process::Command;
 
 const PLAIN: &str = r#"fn tag(n: Int) -> String = "v" + int.to_string(n)

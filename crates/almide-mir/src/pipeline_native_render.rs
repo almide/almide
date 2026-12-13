@@ -1,19 +1,7 @@
-// The native render body (`render_native_parts`) and its phases —
-// include!-spliced into `pipeline.rs` through pipeline_native_rungs.rs,
-// sharing that module's imports. A pure code move out of its parent (the
-// 800-line ceiling the codopsy gate holds this crate to), with the one long
-// function split into named phase helpers in their original order; there is
-// no boundary of meaning here.
-
-/// One rendered function's certificate: `(property, function, witness)`.
 type NativeCert = (String, String, String);
 
-/// What [`render_native_parts`] returns: the native Rust source, the
-/// certificates of the MIR it rendered from, and that MIR.
 type NativeRenderParts = (String, Vec<NativeCert>, Vec<crate::MirFunction>);
 
-/// Debug aid: ALMIDE_DUMP_MIR=1 prints every lowered fn's op stream (the
-/// same view `debug_dump_mir` builds) before the native render runs.
 fn dump_native_mir_if_requested(source: &str) {
     use std::io::Write;
     if !almide_base::env::flag("ALMIDE_DUMP_MIR") {
@@ -24,9 +12,6 @@ fn dump_native_mir_if_requested(source: &str) {
     }
 }
 
-/// #4006 A5: the tuples the generated record structs are derived for — every
-/// tuple a signature, a record field or a variant payload names, then the
-/// all-scalar tuples locals hold.
 fn native_struct_tuples(
     ir: &almide_ir::IrProgram,
     record_layouts: &crate::lower::RecordLayouts,
@@ -51,13 +36,7 @@ fn native_struct_tuples(
     ts
 }
 
-/// Local containers use their checked type even when no function signature
-/// mentions it. This includes empty lists and nested Option/Result values.
 fn collect_local_native_types(ir: &almide_ir::IrProgram, ts: &mut Vec<almide_lang::types::Ty>) {
-    // The shared frontend's table also contains locals of library functions
-    // removed by linking. Those dead entries must not pull closure/container
-    // representations into a program that never uses them. Keep declaration
-    // types for all retained locals, including empty carriers without stores.
     let empty = std::collections::HashSet::new();
     let mut live: std::collections::HashSet<_> = ir.functions.iter()
         .flat_map(|f| f.params.iter().map(|p| p.var))
@@ -71,15 +50,11 @@ fn collect_local_native_types(ir: &almide_ir::IrProgram, ts: &mut Vec<almide_lan
         let mut found = Vec::new();
         crate::render_native_rec::collect_tuples(&info.ty, &mut found);
         for t in found {
-            // Locals and signatures share the same declared representations,
-            // including an empty nested carrier with no stores to infer from.
             if !ts.contains(&t) {
                 ts.push(t);
             }
         }
     }
-    // A computed call argument may never enter var_table. Its checked
-    // expression type still owns a native representation (some(some(xs))).
     for f in &ir.functions { collect_expr_native_types(&f.body, ts); }
     for t in &ir.top_lets { collect_expr_native_types(&t.value, ts); }
 }
@@ -90,10 +65,6 @@ fn collect_expr_native_types(expr: &almide_ir::IrExpr, ts: &mut Vec<almide_lang:
     impl IrVisitor for Types<'_> {
         fn visit_expr(&mut self, expr: &almide_ir::IrExpr) {
             crate::render_native_rec::collect_tuples(&expr.ty, self.0);
-            // Map literals lower to from_list over checked (key, value)
-            // pairs. Register those introduced container types before MIR
-            // lowering, so an empty Option element cannot erase the list's
-            // identity when the renderer sees only its uniform slots.
             if matches!(expr.kind, almide_ir::IrExprKind::MapLiteral { .. }) {
                 if let almide_lang::types::Ty::Applied(almide_lang::types::constructor::TypeConstructorId::Map, args) = &expr.ty {
                     if args.len() == 2 {
@@ -108,24 +79,7 @@ fn collect_expr_native_types(expr: &almide_ir::IrExpr, ts: &mut Vec<almide_lang:
     Types(ts).visit_expr(expr);
 }
 
-/// #4006 family I: top-level state lives in storage slots initialised
-/// before `main`. A mutable `var` already has a slot (the lowering routes
-/// its reads and writes through `mg_slot_addr`). An immutable `let` whose
-/// initializer can fail or calls must run EAGERLY, at program start
-/// (top_let_div_eager: an unused `let X = 1 / 0` aborts), so it gets a slot
-/// too and is evaluated once, in declaration order, by the synthesized
-/// `__mg_init` that `main` calls first. A total, call-free initializer
-/// (literals, other top-level lets, operators that cannot abort) stays
-/// materialized at each use: it can neither fail nor be observed.
 fn prepare_native_top_lets(ir: &mut almide_ir::IrProgram) {
-    // The shared accumulator tail-recursion rewrite (#2577), from the same
-    // preconditions the wasm leg and the standard codegen apply it: one
-    // recursive call per non-leaf instead of two. Skipped, as there, when the
-    // program brackets a budget/timeout region (its loop head would be a
-    // charge the meter sees).
-    // Before it, the native legs' one-level self-recursive inlining (#4456):
-    // a pure scalar recursion it rewrites keeps its calls for LLVM to merge
-    // (no longer the accumulator's shape); one it declines still gets the loop.
     if !almide_ir::meter_plan::program_has_regions(ir) {
         let self_inline = !almide_base::env::flag("ALMIDE_SELF_INLINE_OFF");
         for f in ir.functions.iter_mut() {
@@ -134,9 +88,6 @@ fn prepare_native_top_lets(ir: &mut almide_ir::IrProgram) {
             }
         }
     }
-    // An immutable alias of a stateful/eager global is a snapshot, not a
-    // constant expression to re-evaluate at every read. Close the safe set
-    // over dependencies before assigning storage to any declaration.
     let mut top_vars: std::collections::HashSet<_> = ir.top_lets.iter()
         .filter(|tl| !tl.mutable).map(|tl| tl.var).collect();
     loop {
@@ -165,9 +116,6 @@ fn prepare_native_top_lets(ir: &mut almide_ir::IrProgram) {
     }
 }
 
-/// Lower every non-test function of the program. ALL-OR-NOTHING: any
-/// unlowerable fn walls the program (the native rungs have no per-fn
-/// fallback — a partial native binary cannot call into v0).
 fn lower_native_functions(
     ir: &almide_ir::IrProgram,
     record_layouts: &crate::lower::RecordLayouts,
@@ -182,8 +130,6 @@ fn lower_native_functions(
             continue;
         }
         native_sig_subset_check(func, record_layouts, variant_layouts)?;
-        // ALL-OR-NOTHING: any unlowerable fn walls the program (the native rungs
-        // have no per-fn fallback — a partial native binary cannot call into v0).
         let all = crate::lower::lower_function_all_with_globals(
             func,
             &globals,
@@ -199,9 +145,6 @@ fn lower_native_functions(
     Ok(functions)
 }
 
-/// The MIR rewrites between the link and the signature table: the heap
-/// tail-call wall, the Result/Option window rewrites, the slot and narrow
-/// rewrites, and the `__mg_init` call at `main`'s head.
 fn rewrite_native_linked_mir(
     ir: &almide_ir::IrProgram,
     linked: &[LinkedSelfHost],
@@ -215,8 +158,6 @@ fn rewrite_native_linked_mir(
             f.name
         )));
     }
-    // A closure block only its direct calls named, all of them inlined, is
-    // never built (no copy of what it captures).
     for f in functions.iter_mut() {
         crate::native_unread_closure::elide(f);
     }
@@ -228,7 +169,6 @@ fn rewrite_native_linked_mir(
     rewrite_native_result_str_windows_over(ir.functions.iter().chain(linked.iter().flat_map(|l| l.ir.functions.iter())), functions);
     rewrite_native_option_windows(ir, linked, functions);
     crate::native_slot_rewrite::rewrite_slot_ops(functions, crate::lower::mutable_global_slot_count());
-    // Narrow-width arithmetic computes in its declared integer type (#4006).
     for f in functions.iter_mut() {
         crate::native_narrow_rewrite::rewrite_narrow_ops(f)?;
         crate::render_native_addr::sink_guarded_payload_reads(f);
@@ -242,10 +182,6 @@ fn rewrite_native_linked_mir(
     Ok(())
 }
 
-/// The storage slots holding a heap value whose declared type has a native
-/// kind (`native_slot_rewrite::heap_slot`). Non-default carriers use vacant
-/// cells until initialized or republished. A threaded fan may coexist only
-/// when its transitive callees and closure references cannot reach them.
 fn native_heap_slots(
     functions: &[crate::MirFunction],
     record_layouts: &crate::lower::RecordLayouts,
@@ -265,7 +201,6 @@ fn native_heap_slots(
         .collect()
 }
 
-/// When the program synthesized `__mg_init`, `main` calls it first.
 fn call_slot_init_from_main(functions: &mut [crate::MirFunction]) {
     if !functions.iter().any(|f| f.name == SLOT_INIT) {
         return;
@@ -278,8 +213,6 @@ fn call_slot_init_from_main(functions: &mut [crate::MirFunction]) {
     }
 }
 
-/// The program's SIG-KIND table, plus each linked source's entries for the
-/// linked functions the program kept.
 fn native_sigs_with_linked(
     ir: &almide_ir::IrProgram,
     functions: &[crate::MirFunction],
@@ -290,8 +223,6 @@ fn native_sigs_with_linked(
     crate::render_native_rec::extend_with(&crate::lambda_sigs::declared_types());
     crate::render_native_rec::install_cell_types();
     let mut sigs = build_native_sig_table(ir, functions, record_layouts, variant_layouts, &|_| true)?;
-    // A linked source's sibling the program never calls is not read: its
-    // signature would put types no rendered fn carries in the table (#4514).
     let rendered = |name: &str| functions.iter().any(|f| f.name == name);
     for l in linked {
         for (name, sig) in build_native_sig_table(&l.ir, &[], &l.record_layouts, &l.variant_layouts, &rendered)? {
@@ -301,13 +232,6 @@ fn native_sigs_with_linked(
     Ok(sigs)
 }
 
-/// Stage 1 probe: same insertion point in pass order as the wasm leg.
-/// T1-2 metered clones carry their base fn's declared signature — copy the
-/// sig entry so a call to `__fuel__heavy` types exactly like `heavy` (without
-/// this the repr fallback typed a Result-returning clone as String). The
-/// clone→base pairs come from the pass that made the clones, never from a
-/// name's spelling: a `__fuel` suffix test gave a user fn `heavy__fuel`
-/// `heavy`'s signature (#3491).
 fn insert_native_probe_charges(
     ir: &almide_ir::IrProgram,
     functions: &mut Vec<crate::MirFunction>,
@@ -321,8 +245,6 @@ fn insert_native_probe_charges(
     }
 }
 
-/// The ownership certificate of every function, then the program's
-/// `native-calls` witness.
 fn native_ownership_certs(
     functions: &[crate::MirFunction],
     runtime_sites: &std::collections::BTreeMap<(String, usize), String>,
@@ -339,12 +261,6 @@ fn native_ownership_certs(
     certs
 }
 
-/// The native render of `program`, with the calls `crate::native_hof` serves
-/// through their runtime body: when it served any, the linked bodies those
-/// calls left unreached are dropped and the program rendered again, so the
-/// render and the certificates speak of the same functions; and the closure
-/// blocks only those calls read are not built (their slots reach the call
-/// as a stack env).
 fn render_native_with_runtime_hofs(
     program: &mut MirProgram,
     sigs: &crate::render_native::NativeSigs,
@@ -353,9 +269,6 @@ fn render_native_with_runtime_hofs(
 ) -> Result<String, LowerError> {
     let first = render_native_hof_pass(program, sigs, linked, runtime);
     if first.is_ok() { return first; }
-    // A body can lower successfully yet refuse native representation (e.g.
-    // set slots). Apply the same declared boundary graph as a lowering refusal.
-    // User roots and function references still cannot be routed away.
     let mut runtime = runtime.clone();
     runtime.extend(linked.iter().filter(|n| !program.functions.iter().any(|f| f.name == **n)).cloned());
     let recs = crate::render_native_rec::snapshot();
@@ -396,8 +309,6 @@ fn render_native_hof_pass(
     crate::render_native::try_render_native_program(program, sigs)
 }
 
-/// The body of [`try_render_rust_source_certified`]: the native render, the
-/// certificates of the MIR it rendered from, and that MIR.
 fn render_native_parts(source: &str) -> Result<NativeRenderParts, LowerError> {
     dump_native_mir_if_requested(source);
     render_native_parts_with(|| program_to_ir_mode(parse_or_wall(source)?, &[], true))
@@ -471,19 +382,13 @@ fn render_native_parts_for(prepare: impl FnOnce() -> Result<almide_ir::IrProgram
     crate::option_blocks::clear();
     let _strict = crate::lower::StrictValuesGuard::set(true);
     let _declared_routes = crate::lower::registry_sig::DeclaredRouteGuard::set(|name| crate::native_floor::declared(name).is_some() || crate::native_hof::declared_call(name) || crate::native_parallel_maps::declared_call(name));
-    // The native render loop-converts a self tail call over any heap carry
-    // (#4006 class A, #3550): `lower::owned_tco_slots`.
     let _owned_tco = crate::lower::OwnedTcoSlotsGuard::set(true);
     let ir = {
         let _slots = SlotHeldGlobalsGuard::set(true);
         prepare()?
     };
     crate::charge_probe::note_program_regions(almide_ir::meter_plan::program_has_regions(&ir));
-    // #4447: an `@export(c)` signature outside the scalar rows the native
-    // rungs adapt walls — before the fan lift.
     crate::native_foreign::check_exports(&ir)?;
-    // #4006 C2: a discovered region window runs in the arena on this render
-    // too — the `__rgn_` twins and a window fn the MIR brackets below.
     let mut ir = native_bundled::lower_list_patterns(ir);
     crate::native_fn_aliases::expand(&mut ir);
     crate::native_never::expand(&mut ir);
@@ -509,16 +414,12 @@ fn render_native_parts_for(prepare: impl FnOnce() -> Result<almide_ir::IrProgram
             "native: metered region fn `{f}` hands a callback on, which the v1 meter does not charge as the meter plan does"
         )));
     }
-    // Rung-5 records slab: the layout registries the wasm leg threads — without
-    // them a record literal lowers as an Opaque skeleton and every field read
-    // strict-walls (the probe_native trap recorded in the trust-spine ledger).
     let record_layouts = crate::lower::build_record_layouts(&ir.type_decls);
     let variant_layouts = crate::lower::build_variant_layouts(&ir.type_decls);
     crate::native_display::expand(&mut ir, &record_layouts, &variant_layouts);
     crate::native_patterns::expand(&mut ir, &variant_layouts);
     crate::native_eq_helpers::expand(&mut ir, &record_layouts, &variant_layouts);
     crate::native_map_eq::expand(&mut ir);
-    // #4006 A5: the generated record structs, derived from the declared layouts.
     let _order = crate::render_native_rec::install_declared_order(&ir.type_decls);
     let _records = crate::render_native_rec::install_derived(
         &record_layouts,
@@ -539,32 +440,18 @@ fn render_native_parts_for(prepare: impl FnOnce() -> Result<almide_ir::IrProgram
     let _decode_slots = crate::native_decode_hint::Scope::enter(&ir);
     let mut functions = lower_native_functions(&ir, &record_layouts, &variant_layouts)?;
     let own: std::collections::BTreeSet<String> = functions.iter().map(|f| f.name.clone()).collect();
-    // #4006: the registry bodies the program calls, linked as certified MIR.
     let (linked, runtime, host_results) = link_native_self_host(&mut functions, &ir)?;
     let linked_names: std::collections::BTreeSet<String> =
         functions.iter().filter(|f| !own.contains(&f.name)).map(|f| f.name.clone()).collect();
-    // The lowered lambdas' tuple and list types re-derive the record table,
-    // which may move indices: settle it before the heap-slot kinds record one
-    // (a slot read as `Rec(i)` of the old table named another type at render).
     crate::render_native_rec::extend_with(&crate::lambda_sigs::declared_types());
     crate::native_slot_rewrite::set_heap_slots(native_heap_slots(&functions, &record_layouts, &variant_layouts));
-    // No function is known to leave the heap slots alone until this program's are read.
     crate::native_slot_takes::set_quiet(&[]);
-    // A call of a function that only returns its parameter, whose result is
-    // only lent, is a copy of the argument (an erased newtype's accessor).
     crate::native_identity_calls::inline(&mut functions);
     rewrite_native_linked_mir(&ir, &linked, &mut functions, &host_results, test_harness)?;
     let mut sigs = native_sigs_with_linked(&ir, &functions, &linked, &record_layouts, &variant_layouts)?;
     insert_native_probe_charges(&ir, &mut functions, &mut sigs);
-    // #824: see the wasm leg's call above — `Op::MakeUnique` already renders to
-    // nothing on native (render_native.rs's `Op::Consume | Op::Borrow |
-    // Op::MakeUnique => {}`), so this is a no-op cleanup here, kept only so both
-    // legs run the identical target-agnostic MIR pass list.
     crate::alias_safety::elide_unaliased_make_unique(&mut functions);
-    // A loop slot that only re-points at its own payloads borrows the param.
     crate::native_borrowed_slots::rewrite(&mut functions, &sigs);
-    // #4006 class P: a heap param its body takes over becomes a move param,
-    // and every call hands the argument over at the call.
     let before_modes = functions.clone();
     crate::native_move_params::rewrite(&mut functions, &own, &sigs);
     crate::native_region_window::bracket_windows(&mut functions, &windows)?;
@@ -573,7 +460,6 @@ fn render_native_parts_for(prepare: impl FnOnce() -> Result<almide_ir::IrProgram
     let mut program = MirProgram {
         functions,
         exports: Vec::new(),
-        // Rung 1 walls every top-let above, so there are no mutable-global slots.
         mutable_global_count: 0,
     };
     crate::native_closure_decl::set(
@@ -582,14 +468,8 @@ fn render_native_parts_for(prepare: impl FnOnce() -> Result<almide_ir::IrProgram
     );
     let _entry = crate::native_entry::EntryGuard::set(ir.functions.iter().any(|f| f.name.as_str() == "main" && f.is_effect));
     let initial_records = crate::render_native_rec::snapshot();
-    // The render lends by the lowered fns' own in-out params.
     crate::native_inout::register_lowered(&program.functions);
     let mut rust = render_native_with_runtime_hofs(&mut program, &sigs, &linked_names, &runtime)?;
-    // Runtime adapters can make linked indirect callers unreachable. Such
-    // callers must not keep pinning the surviving callbacks to borrowing:
-    // a fold would then clone its growing accumulator on every iteration.
-    // Start from pristine MIR: repeating move insertion on already rewritten
-    // functions would duplicate transfers and invalidate their call witnesses.
     if program.functions.len() < before_modes.len() {
         let retained: std::collections::BTreeSet<_> = program.functions.iter().map(|f| f.name.clone()).collect();
         let mut fresh: Vec<_> = before_modes.into_iter().filter(|f| retained.contains(&f.name)).collect();
@@ -607,8 +487,6 @@ fn render_native_parts_for(prepare: impl FnOnce() -> Result<almide_ir::IrProgram
     rust.push_str(&callbacks);
     rust.push_str(&crate::native_foreign::render_exports(&ir, &sigs, &program.functions)?);
     let mut certs = native_ownership_certs(&program.functions, &crate::native_hof::sites());
-    // Row 4: each function's bounds witness, recorded as the render wrote its
-    // element accesses (render_native_bounds).
     for (name, w) in crate::render_native_bounds::take() {
         certs.push(("bounds".to_string(), name, w));
     }
@@ -624,9 +502,6 @@ mod reachable_callback_modes_tests {
     #[test]
     fn a_runtime_fold_takes_its_accumulator_after_unreachable_callers_are_pruned() {
         std::thread::Builder::new().stack_size(512 << 20).spawn(|| {
-            // The two folds of spec/wasm_cross/json_set_path_depth_bound.almd,
-            // spelled here: a shipped source reads nothing outside its
-            // package (#3361).
             let source = r#"import json
 
 fn path_of(d: Int) -> value.Path = list.range(0, d) |> list.fold(

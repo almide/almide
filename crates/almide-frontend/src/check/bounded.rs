@@ -115,12 +115,7 @@ fn memory_unsafe_err(msg: &str, fn_name: &str, span: Option<BSpan>) -> Diagnosti
     d
 }
 
-/// `--allow` capability names → the modules a grant un-denies (#567). Kept
-/// beside the denied set so a grant cannot name a module the profile never
-/// denies. The vocabulary is the effect-inference capability set minus `Fan`:
-/// `fan.*` scheduling stays outside the critical profile until the
-/// component-model async mapping gives its arms a bounded-cost story (#1628).
-pub const CAPABILITY_GRANTS: &[(&str, &[&str])] = &[
+pub(crate) const CAPABILITY_GRANTS: &[(&str, &[&str])] = &[
     ("IO", &["io", "fs"]),
     ("Net", &["http", "net", "unix"]),
     ("Env", &["env", "args"]),

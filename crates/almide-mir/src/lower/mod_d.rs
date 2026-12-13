@@ -1,10 +1,3 @@
-// ── tail of mod.rs, include!-spliced back at module level ──
-//
-// A pure code move: this file continues its parent verbatim. The split exists
-// only so the parent stays under the 800-line ceiling the codopsy gate holds
-// this crate to; there is no boundary of meaning here, and `include!` at module
-// level is the one splice Rust allows (an impl-item position rejects it).
-
 /// A sized-int WIDENING conversion call (`int.__to_int64(x)` over any sized int)
 /// whose runtime is the IDENTITY on the canonical-i64 slot value: every integer width
 /// lives sign-/zero-extended in one i64 (the `Ty` docs + `extern_wasm_abi` pin this),
@@ -68,9 +61,6 @@ pub fn is_float_from_int_prim(module: &str, func: &str, args: &[IrExpr]) -> bool
     module == "float" && func == "__from_int" && args.len() == 1 && matches!(args[0].ty, Ty::Int)
 }
 
-/// The `@extern(wasm, module, name)` attribute on a function, iff present (the
-/// browser-import case — a `rust`/`rs` target keeps walling: there is no wasm host
-/// for it, so emitting an import would be a hollow lie). Returns `(module, name)`.
 fn extern_wasm_target(func: &IrFunction) -> Option<(String, String)> {
     func.extern_attrs.iter().find_map(|a| {
         if a.target.as_str() == "wasm" {
@@ -84,38 +74,25 @@ fn extern_wasm_target(func: &IrFunction) -> Option<(String, String)> {
     })
 }
 
-/// Lower the selected extern declaration to a borrowed import body. Native
-/// mode prefers its Rust/C target; the wasm leg uses only the wasm attribute.
-/// Unsupported declared ABI types are refused before emitting an import.
 fn try_lower_extern_wasm(func: &IrFunction) -> Result<Option<MirFunction>, LowerError> {
     let native = crate::lower::owned_tco_slots().then(|| crate::native_foreign::selected(func)).flatten();
     let (target, module, name) = if let Some((kind, attr)) = native {
         crate::native_foreign::check_decl(func, kind)?;
         (crate::ImportTarget::Native { kind, is_effect: func.is_effect }, attr.module.to_string(), attr.function.to_string())
     } else if crate::native_test_harness::active() {
-        // A native test build has no wasm host (#4640): the declaration is
-        // the typed hole its body is, an abort only a call that runs reaches.
         return Ok(None);
     } else if let Some((module, name)) = extern_wasm_target(func) {
         (crate::ImportTarget::Wasm, module, name)
     } else {
         return Ok(None);
     };
-    // Bind params to fresh MIR values (the borrow-by-default convention) — a heap param
-    // is a borrowed i32 pointer, a scalar an i64 local; both are read into the call.
     let mut ctx = LowerCtx {
         fn_name: func.name.as_str().to_string(),
         ..Default::default()
     };
     let params = ctx.bind_params(&func.params)?;
-    // The import-call args + their per-arg valtypes, parallel to the params. A heap param
-    // is BORROWED (a `Handle` — the caller owns it, no refcount change here); a scalar is
-    // passed by value (`Scalar`). The ABI of each comes from the DECLARED param type.
     let mut args: Vec<crate::CallArg> = Vec::new();
     let mut abi: Vec<crate::WasmAbi> = Vec::new();
-    // Native carries Unit and a `Handle` (its exposed address) in a scalar
-    // MIR slot; the typed adapter reconstructs `()` / the `*mut u8`. Wasm's
-    // external ABI remains unchanged.
     let native_lane = |t: &Ty| matches!(target, crate::ImportTarget::Native { .. }) && matches!(t, Ty::Unit | Ty::RawPtr);
     for (p, ip) in params.iter().zip(func.params.iter()) {
         let value_abi = if native_lane(&ip.ty) {
@@ -134,9 +111,6 @@ fn try_lower_extern_wasm(func: &IrFunction) -> Result<Option<MirFunction>, Lower
             crate::CallArg::Scalar(p.value)
         });
     }
-    // The result: `Unit` → a void import (no MIR result); else map the return type to its
-    // valtype + a fresh dst the call binds. A heap return is a FRESH OWNED pointer the host
-    // returns (the caller now owns it — moved out as `ret`, like an `Alloc` result).
     let (dst, result, result_abi, ret) = if matches!(func.ret_ty, Ty::Unit) {
         (None, None, None, None)
     } else {
@@ -164,10 +138,6 @@ fn try_lower_extern_wasm(func: &IrFunction) -> Result<Option<MirFunction>, Lower
         name: func.name.as_str().to_string(),
         params,
         ops: ctx.ops,
-        // A wasm import reaches a BROWSER host capability (dom/fetch/timer/console), which is
-        // OUTSIDE the v1 WASI-floor cap vocabulary (Stdout/Entropy/CliArgs/FsRead). So it
-        // declares no MODELED cap here; the `CallImport` reaches no modeled WASI cap either,
-        // so `used ⊆ declared` holds vacuously — honest (it is not claimed to reach a WASI cap).
         ret,
         declared_caps: crate::native_foreign::import_caps(target),
         heap_slot_masks: Default::default(),
@@ -227,12 +197,6 @@ impl Drop for StrictValuesGuard {
     }
 }
 
-/// OWNED TCO SLOTS (#4006 class A, #3550): on the certified NATIVE render, a
-/// self tail call may carry ANY heap argument — not only an append accumulator
-/// — as an owned loop-carried `var` slot: copied in from the borrowed param
-/// once, then rebound to each self call's value (the same owned rebinding of
-/// a `var` the certificate already follows round a `while`). Off everywhere
-/// else, so the wasm leg's lowering — and every ledger over it — is unchanged.
 pub(crate) fn owned_tco_slots() -> bool {
     OWNED_TCO_SLOTS.with(|c| c.get())
 }
@@ -259,53 +223,23 @@ impl Drop for OwnedTcoSlotsGuard {
 thread_local! {
     static OWNED_TCO_SLOTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static STRICT_VALUES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// The DESUGAR VAR BAND cursor — see [`desugar_var_seed`].
     static DESUGAR_VAR_CURSOR: std::cell::Cell<u32> = const { std::cell::Cell::new(DESUGAR_VAR_BAND) };
 }
 
-/// The floor of the synthetic-variable band the desugar/lowering rewrites mint
-/// from. Frontend `VarId`s are dense from 0 and never approach this;
-/// `fresh_synth_var` counts DOWN from `u32::MAX` (the other reserved band).
 pub(crate) const DESUGAR_VAR_BAND: u32 = 0x4000_0000;
 
-/// Reset the band cursor — called once per function at the desugar-chain entry
-/// (`apply_pre_lower_desugars`), so every desugar of the same body is
-/// DETERMINISTIC (the counting pass and the lowering pass re-derive identical
-/// trees — the desugar-before-both discipline) and the band is per-function
-/// bounded.
 pub(crate) fn reset_desugar_var_band() {
     DESUGAR_VAR_CURSOR.with(|c| c.set(DESUGAR_VAR_BAND));
 }
 
-/// The `Op::Return` readiness probe (return-op-eradication R2, the #1418
-/// recipe): `ALMIDE_BANG_RETURN=1` turns OFF the per-position `!` desugars in
-/// BOTH the counted tree and the lowering (the desugar-before-both discipline
-/// holds — an un-desugared `Unwrap` adds no calls), so every `!` reaches the
-/// bind-position rule or WALLS loudly. The walls are the decline matrix; the
-/// deletion (R3) fires when it is empty.
 pub(crate) fn bang_return_probe() -> bool {
     static PROBE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *PROBE.get_or_init(|| almide_base::env::flag("ALMIDE_BANG_RETURN"))
 }
 
-/// Reserve a fresh 4096-id chunk in the synthetic band and return its first id.
-///
-/// THE fresh-variable discipline for every IR→IR rewrite (the reference-compiler
-/// rule: fresh ids come from a MONOTONIC allocator owned by the context — never
-/// from scanning a subtree for `max + 1`). The `max_var_id(subtree) + k` scheme
-/// this replaces minted from whatever ids the measured SUBTREE happened to
-/// contain, so a pass that introduced pattern binds ABOVE another pass's subtree
-/// made the two mint the SAME id for two different-typed variables — one render
-/// local, two types, invalid wasm (`Ok(p1: Int)` colliding with a nested
-/// `err(e1: String)` bind, found via the ?? → match desugar experiment,
-/// 2026-08-15). Chunks are disjoint by construction, so call order never
-/// matters; passes that allocate sequentially keep doing `seed, seed+1, …`
-/// inside their own chunk.
 pub(crate) fn desugar_var_seed() -> u32 {
     DESUGAR_VAR_CURSOR.with(|c| {
         let seed = c.get();
-        // Well below fresh_synth_var's descending band even if a pathological
-        // function burns thousands of chunks.
         debug_assert!(seed < u32::MAX / 2, "desugar var band exhausted");
         c.set(seed + 4096);
         seed
@@ -326,9 +260,6 @@ pub fn lower_function(
     func: &IrFunction,
     globals: &HashMap<VarId, Ty>,
 ) -> Result<MirFunction, LowerError> {
-    // The main function only; any lambda-lifted auxiliaries are dropped (callers that
-    // need them — render/verify paths — use `lower_function_all`). Sound while no lambda
-    // lifting is wired (lifted is empty); when it is, those paths verify the auxiliaries.
     let mut all = lower_function_all(func, globals)?;
     Ok(all.remove(0))
 }
@@ -344,8 +275,6 @@ pub fn lower_function_all(
     lower_function_all_with_types(func, globals, &RecordLayouts::new())
 }
 
-/// Substitute every `Var { id: from }` in `e` with `Var { id: to }` — the binder rebind
-/// the defunc match-arm transforms use (`some(b) => X` becomes `X[b := payload_var]`).
 pub(crate) fn subst_var_ir(e: &almide_ir::IrExpr, from: VarId, to: VarId) -> almide_ir::IrExpr {
     fn walk(e: almide_ir::IrExpr, from: VarId, to: VarId) -> almide_ir::IrExpr {
         let mut e = e.map_children(&mut |c| walk(c, from, to));
@@ -359,20 +288,10 @@ pub(crate) fn subst_var_ir(e: &almide_ir::IrExpr, from: VarId, to: VarId) -> alm
     walk(e.clone(), from, to)
 }
 
-/// Resolve a TYPE NAME against the record registry, accepting the BARE spelling of a
-/// cross-module type when it is UNAMBIGUOUS: the frontend qualifies an imported DECL
-/// (`types_mod.Lin`) but leaves some USE-site `Ty::Named`s bare (`Lin` — the alias-typed
-/// annotation `tm.Lin` resolves to the decl's own Sym), so an exact miss falls back to
-/// the unique `".{name}"`-suffixed key. Two modules exporting the same bare name stay
-/// unresolved (`None`) — the caller walls, never a wrong-layout guess. Returns the
-/// CANONICAL registry key, which is also the drop-fn identity (`$__drop_<canonical>`),
-/// so lowering-side routing and the decl-side generators can never disagree on a name.
 pub(crate) fn canonical_record_key<'a>(layouts: &'a RecordLayouts, name: &str) -> Option<&'a str> {
     if let Some((k, _)) = layouts.get_key_value(name) {
         return Some(k.as_str());
     }
-    // A stdlib record spelled through its module (`process.ProcessCommand`)
-    // whose decl the bundled module registers under its bare name.
     let key = almide_lang::stdlib_info::stdlib_owned_type_key(name);
     if key != name {
         if let Some((k, _)) = layouts.get_key_value(key) {
@@ -384,7 +303,7 @@ pub(crate) fn canonical_record_key<'a>(layouts: &'a RecordLayouts, name: &str) -
     for k in layouts.keys() {
         if k.ends_with(&suffix) && !bare_is_stdlib_own_identity(name, k) {
             if found.is_some() {
-                return None; // ambiguous bare name — walled, never a guess
+                return None;
             }
             found = Some(k.as_str());
         }
@@ -392,16 +311,6 @@ pub(crate) fn canonical_record_key<'a>(layouts: &'a RecordLayouts, name: &str) -
     found
 }
 
-/// The bare spelling of a STDLIB-OWNED type name (`Value`, `IpAddr`, `Url`, …)
-/// is that stdlib type's own canonical identity — the `Ty::Named("Value")`
-/// every linked registry body carries — and a user scope's declaration of the
-/// same name (`self.Value`, `m.Value`; #1828) is a different type that merely
-/// spells alike. The unique-suffix fallback must not bridge the two (#2567):
-/// it did, and `json.parse`'s `List[Value]` accumulator lowered against the
-/// user's `{ n: Int }` layout — its drops walked an Int as a handle, and the
-/// incumbent leg of `stdlib_type_shadow.almd` never terminated. A BUNDLED
-/// module's own qualified key (`net.IpAddr`) is still reachable by its bare
-/// name, exactly as before.
 fn bare_is_stdlib_own_identity(bare: &str, qualified: &str) -> bool {
     almide_lang::stdlib_info::stdlib_type_vs_user_shadow(bare, qualified)
 }

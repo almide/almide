@@ -1,22 +1,3 @@
-//! ListPatternLowering: desugar list patterns in match arms to if/else chains.
-//!
-//! Rewrites match arms containing `IrPattern::List` into length checks + indexing.
-//! This runs on ALL targets before other match-related passes.
-//!
-//! Example:
-//!   match xs {
-//!     []     => "empty"
-//!     [x]    => f(x)
-//!     [a, b] => g(a, b)
-//!     _      => "other"
-//!   }
-//!
-//! Becomes (at IR level):
-//!   if list.is_empty(xs) then "empty"
-//!   else if list.len(xs) == 1 then { let x = xs[0]; f(x) }
-//!   else if list.len(xs) == 2 then { let a = xs[0]; let b = xs[1]; g(a, b) }
-//!   else "other"
-
 use almide_ir::*;
 use almide_lang::types::{Ty, TypeConstructorId};
 use almide_base::intern::sym;
@@ -30,7 +11,6 @@ impl NanoPass for ListPatternLoweringPass {
     fn name(&self) -> &str { "ListPatternLowering" }
     fn targets(&self) -> Option<Vec<Target>> { None }
 
-    /// Desugared before any pass reads a pattern: type resolution sees the if/else shape.
     fn run_before(&self) -> Vec<&'static str> { vec!["LambdaTypeResolve", "ConcretizeTypes"] }
     fn postconditions(&self) -> Vec<super::pass::Postcondition> {
         vec![super::pass::Postcondition::NoPatternKind("List")]
@@ -54,7 +34,6 @@ impl NanoPass for ListPatternLoweringPass {
     }
 }
 
-/// Check if a match has any list pattern arms (recursively checks nested patterns).
 fn has_list_patterns(arms: &[IrMatchArm]) -> bool {
     arms.iter().any(|arm| pattern_contains_list(&arm.pattern))
 }
@@ -72,7 +51,6 @@ pub(crate) fn pattern_contains_list(pat: &IrPattern) -> bool {
     }
 }
 
-/// Recursively rewrite expressions, desugaring match with list patterns.
 pub(crate) fn rewrite_expr(expr: IrExpr, vt: &mut Cx<'_>) -> (IrExpr, bool) {
     let mut changed = false;
     let kind = match expr.kind {
@@ -86,9 +64,6 @@ pub(crate) fn rewrite_expr(expr: IrExpr, vt: &mut Cx<'_>) -> (IrExpr, bool) {
                 IrMatchArm { pattern: arm.pattern, guard, body }
             }).collect();
             changed = true;
-            // A list only below a constructor / option / result / record
-            // position (#3413): the match stays one match, its list arms
-            // rewritten in place.
             if arms.iter().any(|a| is_list_at_top(&a.pattern)) {
                 lower_list_match(subject, arms, &expr.ty, vt)
             } else {
@@ -136,8 +111,6 @@ pub(crate) fn rewrite_expr(expr: IrExpr, vt: &mut Cx<'_>) -> (IrExpr, bool) {
             IrExprKind::While { cond: Box::new(c), body }
         }
         other => {
-            // Any other kind: recurse into every child so a list-pattern Match
-            // nested in a not-yet-listed node is still desugared (total).
             let mapped = IrExpr { kind: other, ty: expr.ty, span: expr.span, def_id: None }
                 .map_children(&mut |e| { let (r, c) = rewrite_expr(e, vt); changed |= c; r });
             return (mapped, changed);
@@ -173,16 +146,11 @@ fn rewrite_stmts(stmts: Vec<IrStmt>, vt: &mut Cx<'_>, changed: &mut bool) -> Vec
     }).collect()
 }
 
-/// Lower a match with list patterns to an if/else chain.
-/// Evaluate a computed subject once before the length tests and projections.
 fn lower_list_match(subject: IrExpr, arms: Vec<IrMatchArm>, result_ty: &Ty, _vt: &mut Cx<'_>) -> IrExprKind {
     super::pass_list_pattern_nested::with_subject(subject, _vt,
         |s, vt| build_list_if_chain(&s, &arms, result_ty, vt, 0, usize::MAX)).kind
 }
 
-/// `IrPattern::List` case of `build_list_if_chain`, extracted verbatim
-/// (cog>30 decomposition, pattern 2: uniform match arms, mirrors the
-/// `lower_expr`/`infer_expr_inner` extraction shape).
 fn build_list_if_chain_list_pattern(
     subject: &IrExpr,
     arm: &IrMatchArm,
@@ -197,12 +165,6 @@ fn build_list_if_chain_list_pattern(
     };
     let elements: &[IrPattern] = elements;
     let rest_pat: Option<&IrPattern> = rest_slot.as_deref();
-    // Length-coverage ladder (#1461): guard-free arms with irrefutable
-    // elements cover their length (exact) or every length >= their prefix
-    // (rest). The uncovered region is {covered_below .. rest_from-1}; an
-    // arm whose coverage swallows it is TERMINAL — emitted as the chain's
-    // else instead of a length test over a fall-off the type system
-    // rejects (the else-Unit hole).
     let irrefutable_elems = elements.iter().all(elem_is_irrefutable);
     let advances = arm.guard.is_none() && irrefutable_elems;
     let covered_next = if advances && rest_pat.is_none() && elements.len() == covered_below {
@@ -215,8 +177,6 @@ fn build_list_if_chain_list_pattern(
     } else {
         rest_from
     };
-    // Terminal rest arm: uncovered starts at covered_below >= prefix.
-    // Terminal exact arm: the uncovered region is exactly its length.
     let terminal = advances
         && ((rest_pat.is_some() && elements.len() <= covered_below)
             || (rest_pat.is_none()
@@ -235,9 +195,6 @@ fn build_list_if_chain_list_pattern(
             }
         };
     }
-    // Build condition: list.len(subject) == N — or >= N for the rest
-    // form (#1461), whose tail past the prefix is what the rest
-    // sub-pattern binds.
             let len_call = IrExpr {
                 kind: IrExprKind::Call {
                     target: CallTarget::Module { module: sym("list"), func: sym("len"), def_id: None },
@@ -262,7 +219,6 @@ fn build_list_if_chain_list_pattern(
                 span: None, def_id: None,
             };
 
-            // Build body: let bindings for each element + original body
             let elem_ty = match &subject.ty {
                 Ty::Applied(TypeConstructorId::List, args) if !args.is_empty() => args[0].clone(),
                 _ => Ty::Unknown,
@@ -304,7 +260,6 @@ fn build_list_if_chain_list_pattern(
                         bind_irrefutable_elem(p, index_expr, &elem_ty, &mut stmts);
                     }
                     IrPattern::Literal { expr: lit_expr } => {
-                        // Add equality check: subject[i] == literal
                         extra_conds.push(IrExpr {
                             kind: IrExprKind::BinOp {
                                 op: BinOp::Eq,
@@ -315,17 +270,10 @@ fn build_list_if_chain_list_pattern(
                             span: None, def_id: None,
                         });
                     }
-                    // A refutable element (`some(a)`, a ctor, a tuple holding a
-                    // literal, a nested list) was read as a wildcard here: the
-                    // arm matched every list of the right length and its
-                    // binders were never bound (#2600's class scan). It is
-                    // tested by a residual match after the length test.
                     p => residual.push(index_expr, p.clone()),
                 }
             }
 
-            // #1461 list-rest: a NAMED tail binds to list.drop(subject, N)
-            // — the >=-length cond above already admits every longer list.
             if let Some(IrPattern::Bind { var, .. }) = rest_pat {
                 let drop_call = IrExpr {
                     kind: IrExprKind::Call {
@@ -354,7 +302,6 @@ fn build_list_if_chain_list_pattern(
                 });
             }
 
-            // Combine length check with element literal checks
             let mut combined_cond = cond;
             for ec in extra_conds {
                 combined_cond = IrExpr {
@@ -368,7 +315,6 @@ fn build_list_if_chain_list_pattern(
                 };
             }
 
-            // Apply guard if present — guard must be evaluated AFTER let bindings
             let then_body = if !residual.is_empty() {
                 let fallthrough = build_list_if_chain(subject, rest, result_ty, vt, covered_next, rest_from_next);
                 let tested = residual.into_match(arm, fallthrough, result_ty, vt);
@@ -383,7 +329,6 @@ fn build_list_if_chain_list_pattern(
                 }
             } else if let Some(ref guard) = arm.guard {
                 let else_body = build_list_if_chain(subject, rest, result_ty, vt, covered_next, rest_from_next);
-                // { let bindings; if guard then body else fallthrough }
                 let guarded = IrExpr {
                     kind: IrExprKind::If {
                         cond: Box::new(guard.clone()),
@@ -430,16 +375,6 @@ fn build_list_if_chain_list_pattern(
     }
 }
 
-/// `IrPattern::Tuple { .. }` (containing a list pattern) case of
-/// `build_list_if_chain`, extracted verbatim. Extract conditions for list
-/// elements within the tuple.
-/// `build_list_if_chain_tuple_pattern` per-element loop body: for tuple
-/// element `i` matched against `elem_pat`, push a length-check condition
-/// (and inner-element binds) onto `conds`/`stmts` for a `List` sub-pattern,
-/// or a single bind for a `Bind` sub-pattern. `conds`/`stmts` are
-/// write-only accumulators shared across all elements — extracted verbatim
-/// (cog>20 decomposition, same safety class as `check_needs_ownership`'s
-/// `needs`).
 fn process_tuple_element_pattern(
     subject: &IrExpr,
     elem_pat: &IrPattern,
@@ -459,7 +394,6 @@ fn process_tuple_element_pattern(
     };
     match elem_pat {
         IrPattern::List { elements: list_elems, rest: rest_pat } => {
-            // Length check (>= for the #1461 rest form)
             let len_call = IrExpr {
                 kind: IrExprKind::Call {
                     target: CallTarget::Module { module: sym("list"), func: sym("len"), def_id: None },
@@ -482,7 +416,6 @@ fn process_tuple_element_pattern(
                 ty: Ty::Bool,
                 span: None, def_id: None,
             });
-            // Bind list elements
             let inner_elem_ty = match tuple_tys.get(i) {
                 Some(Ty::Applied(TypeConstructorId::List, args)) if !args.is_empty() => args[0].clone(),
                 _ => Ty::Unknown,
@@ -500,17 +433,12 @@ fn process_tuple_element_pattern(
                     ty: inner_elem_ty.clone(),
                     span: None, def_id: None,
                 };
-                // Only a plain bind was handled here: every other element
-                // pattern — a literal, `some(a)`, a tuple — was read as a
-                // wildcard (#2600's class scan).
                 if elem_is_irrefutable(lp) {
                     bind_irrefutable_elem(lp, item, &inner_elem_ty, stmts);
                 } else {
                     residual.push(item, lp.clone());
                 }
             }
-            // #1461 list-rest inside a tuple position: same drop bind as
-            // the top-level form.
             if let Some(r) = rest_pat
                 && let IrPattern::Bind { var, .. } = r.as_ref()
             {
@@ -552,18 +480,10 @@ fn process_tuple_element_pattern(
             });
         }
         IrPattern::Wildcard => {}
-        // Any other tuple component (`some(x)`, a literal, a ctor, a nested
-        // tuple) was read as a wildcard (#2600's class scan): it is tested by
-        // the residual match.
         other => residual.push(elem_access, other.clone()),
     }
 }
 
-/// The sub-patterns of a desugared arm that the length tests and binds cannot
-/// express: refutable element patterns (`some(a)`, a literal inside a tuple,
-/// a ctor, a nested list). The arm's body runs under a MATCH on them, with the
-/// arm's guard on that match's arm, and anything they reject falls through to
-/// the remaining arms.
 #[derive(Default)]
 struct Residual {
     exprs: Vec<IrExpr>,
@@ -580,8 +500,6 @@ impl Residual {
         self.exprs.is_empty()
     }
 
-    /// `match (e1, .., en) { (p1, .., pn) [if guard] => body, _ => fallthrough }`,
-    /// itself desugared again when a residual pattern holds a list.
     fn into_match(mut self, arm: &IrMatchArm, fallthrough: IrExpr, result_ty: &Ty, vt: &mut Cx<'_>) -> IrExpr {
         let (subject, pattern) = if self.exprs.len() == 1 {
             (self.exprs.remove(0), self.pats.remove(0))
@@ -629,7 +547,6 @@ fn build_list_if_chain_tuple_pattern(
                 process_tuple_element_pattern(subject, elem_pat, i, &tuple_tys, &mut conds, &mut stmts, &mut residual);
             }
 
-            // Combine conditions
             let combined_cond = if conds.is_empty() {
                 IrExpr { kind: IrExprKind::LitBool { value: true }, ty: Ty::Bool, span: None, def_id: None }
             } else {
@@ -641,11 +558,6 @@ fn build_list_if_chain_tuple_pattern(
             };
 
     let else_body = build_list_if_chain(subject, rest, result_ty, vt, covered_next, rest_from_next);
-            // A guard runs AFTER the binds and falls through to the remaining
-            // arms, exactly as on the plain-list path. It used to be dropped
-            // here: `([x, ..], _) if x > 5 => 1` matched every non-empty
-            // first list on native while the wasm leg honoured the guard
-            // (#2600's class scan).
             let guarded_body = match &arm.guard {
                 _ if !residual.is_empty() => residual.into_match(arm, else_body.clone(), result_ty, vt),
                 Some(guard) => IrExpr {
@@ -680,9 +592,6 @@ fn build_list_if_chain_tuple_pattern(
     }
 }
 
-/// The element + rest binds of a TERMINAL rest arm (its length test is
-/// proven by the coverage ladder): index binds for the prefix, list.drop
-/// for a named tail.
 fn terminal_rest_binds(
     subject: &IrExpr,
     elements: &[IrPattern],
@@ -748,8 +657,6 @@ fn build_list_if_chain(subject: &IrExpr, arms: &[IrMatchArm], result_ty: &Ty, vt
 
     match &arm.pattern {
         IrPattern::List { .. } => build_list_if_chain_list_pattern(subject, arm, rest, result_ty, vt, covered_below, rest_from),
-        // As over a list pattern (#1461): bind the WHOLE subject, then
-        // desugar the inner list arm exactly as if it stood alone.
         IrPattern::As { var, ty, inner } if matches!(inner.as_ref(), IrPattern::List { .. }) => {
             let inner_arm = IrMatchArm {
                 pattern: (**inner).clone(),
@@ -774,10 +681,8 @@ fn build_list_if_chain(subject: &IrExpr, arms: &[IrMatchArm], result_ty: &Ty, vt
                 span: None, def_id: None,
             }
         }
-        // Tuple containing list patterns: extract list checks from tuple elements
         IrPattern::Tuple { elements } if elements.iter().any(pattern_contains_list) =>
             build_list_if_chain_tuple_pattern(subject, elements, arm, rest, result_ty, vt, (covered_below, rest_from)),
-        // Non-list patterns: re-wrap into a match with remaining arms
         IrPattern::Wildcard if arm.guard.is_none() => arm.body.clone(),
         IrPattern::Bind { var, .. } if arm.guard.is_none() => {
             let bind_stmt = IrStmt {
@@ -799,10 +704,6 @@ fn build_list_if_chain(subject: &IrExpr, arms: &[IrMatchArm], result_ty: &Ty, vt
             }
         }
         _ => {
-            // A non-list arm (a guarded binder, a literal, a constructor
-            // holding a list): the rest of the match stays a match. Its later
-            // list arms are rewritten in place — they used to be DROPPED here,
-            // so `_ if c => .., [x] => ..` never reached `[x]`.
             let remaining_arms: Vec<IrMatchArm> = std::iter::once(arm.clone())
                 .chain(rest.iter().cloned())
                 .collect();
@@ -816,19 +717,10 @@ fn build_list_if_chain(subject: &IrExpr, arms: &[IrMatchArm], result_ty: &Ty, vt
     }
 }
 
-/// The value of a desugared chain past its last arm. The checker proves every
-/// list match exhaustive (#2600), so this is reached only when the last arm's
-/// length test is one the chain cannot see is always true — a tuple of lists
-/// whose rows cover every length together. A `Unit` there was ill-typed for
-/// any non-`Unit` match (rustc E0308 on an exhaustive program); an abort is
-/// the honest value of a branch no input takes.
 pub(crate) fn fell_through_every_arm(result_ty: &Ty) -> IrExpr {
     if matches!(result_ty, Ty::Unit) {
         return IrExpr { kind: IrExprKind::Unit, ty: Ty::Unit, span: None, def_id: None };
     }
-    // This is an impossible branch of an exhaustive match, not a source
-    // `todo`. The typed panic builtin is lowered by both native backends;
-    // the proof pipeline turns it into the existing terminating Die rule.
     let message = IrExpr {
         kind: IrExprKind::LitStr { value: "internal: a list match fell through every arm".into() },
         ty: Ty::String, span: None, def_id: None,
@@ -841,9 +733,6 @@ pub(crate) fn fell_through_every_arm(result_ty: &Ty) -> IrExpr {
     }
 }
 
-/// An element sub-pattern that can never fail: a bind, a wildcard, or a
-/// tuple of those (recursively). Only these advance the length-coverage
-/// ladder and bind without a condition.
 fn elem_is_irrefutable(p: &IrPattern) -> bool {
     match p {
         IrPattern::Bind { .. } | IrPattern::Wildcard => true,
@@ -853,12 +742,6 @@ fn elem_is_irrefutable(p: &IrPattern) -> bool {
     }
 }
 
-/// Bind an IRREFUTABLE element sub-pattern to `value` (#1934): a bind takes
-/// the value, a tuple pattern binds each of its elements through
-/// `TupleIndex` (recursively), a wildcard binds nothing. Before, only a
-/// plain bind was handled here, so `[(name, n), ..rest]` emitted no
-/// binding for `name` / `n` at all — rustc E0425 behind a green check on
-/// the native leg (the structural leg lowered it).
 fn bind_irrefutable_elem(pat: &IrPattern, value: IrExpr, ty: &Ty, stmts: &mut Vec<IrStmt>) {
     match pat {
         IrPattern::Bind { var, .. } => {

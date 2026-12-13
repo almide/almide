@@ -1,29 +1,9 @@
-//! The full-response http client (`get_response` and `send`, #1791) on the
-//! stock WASI 0.3 component (ADR-0023 step 4): every method must answer what
-//! native answers through the response accessors — the status, `header`,
-//! every value of a repeated field in order (`header_values`), the lowercased
-//! set of `headers`' names and the body — for a 200, a 404 and
-//! an unfollowed 302, and the same err text for a closed port. A body that is
-//! not UTF-8 reads back byte for byte through `body_bytes`, and `body` is its
-//! lossy decoding, on every lane. That is C-328's
-//! p3 comparison: the header SET, since wasi:http fields need not keep the
-//! order across names. The names are read as `headers` hands them over, not
-//! lowercased by the program: every lane names a fetched field in lowercase
-//! (C-455, #4766), where native used to keep the server's spelling. The set leaves out the
-//! fields the client manages (C-370's nine): a stock wasi:http host withholds
-//! them from a response from wasmtime 49 on, so every lane drops them, and the
-//! `/ok` reply carries `Keep-Alive` beside `Connection` to show it.
-//!
-//! The server is a loopback listener with canned replies, so no network is
-//! needed. The embedded lane gets the family at ADR-0023 step 7.
-
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-/// Read one request: the head, then a Content-Length body.
 fn read_request(s: &mut TcpStream) -> (String, String, String) {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
@@ -75,7 +55,6 @@ fn reply(first: &str, body: &str, x_echo: &str) -> Vec<u8> {
     format!("HTTP/1.1 {status}\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{payload}", payload.len()).into_bytes()
 }
 
-/// Serve canned replies on a loopback port until the test ends.
 fn serve() -> u16 {
     let l = TcpListener::bind("127.0.0.1:0").expect("bind");
     let port = l.local_addr().expect("addr").port();
@@ -92,7 +71,6 @@ fn serve() -> u16 {
     port
 }
 
-/// A port nothing listens on.
 fn closed_port() -> u16 {
     let l = TcpListener::bind("127.0.0.1:0").expect("bind");
     l.local_addr().expect("addr").port()
@@ -155,7 +133,6 @@ fn native(file: &Path) -> (String, String, Option<i32>) {
     observe(Command::new(binary))
 }
 
-/// Build `file` as a WASI 0.3 component and run it on stock wasmtime.
 fn p3(file: &Path, scratch: &Path) -> (String, String, Option<i32>) {
     let wasm = scratch.join("http_response.wasm");
     let built = Command::new(env!("CARGO_BIN_EXE_almide"))
@@ -169,7 +146,6 @@ fn p3(file: &Path, scratch: &Path) -> (String, String, Option<i32>) {
     observe(c)
 }
 
-/// wasmtime runs p3 components from 46 on (the pin policy's floor).
 fn wasmtime_runs_p3() -> bool {
     let Ok(o) = Command::new("wasmtime").arg("--version").output() else {
         assert!(std::env::var_os("ALMIDE_EXPECT_TOOLS").is_none(), "ALMIDE_EXPECT_TOOLS: wasmtime is not on PATH");
@@ -197,8 +173,6 @@ fn the_full_response_family_reads_the_same_on_native_and_the_p3_component() {
     std::fs::write(&file, program(port, dead)).expect("write");
     let native = native(&file);
     assert_eq!(native.2, Some(0), "native failed: {}", native.1);
-    // The native answer is the reference; pin its shape so a native change
-    // cannot pass by moving both legs.
     assert!(native.0.contains("get 200 a=1 loc=- cookies=a=1,b=2 keys=content-length,set-cookie,x-a,x-multi "), "{}", native.0);
     assert!(native.0.contains("redir 302 a=- loc=/ok "), "{}", native.0);
     assert!(native.0.contains("request 200 ") && native.0.contains("body=[OPTIONS|r-body|λ v]"), "{}", native.0);
@@ -210,10 +184,6 @@ fn the_full_response_family_reads_the_same_on_native_and_the_p3_component() {
     assert_eq!((&p3.0, p3.2), (&native.0, native.2), "the p3 component diverged: {}", p3.1);
 }
 
-/// ADR-0023 step 7: `almide run --target wasm` runs the program's WASI 0.3
-/// component on the embedded host, whose wasi:http transport is the rt-core
-/// client native runs — so the embedded lane answers the full-response
-/// family exactly as native does, with no host-served op for it.
 #[test]
 fn the_full_response_family_reads_the_same_on_native_and_the_embedded_lane() {
     let port = serve();
@@ -231,10 +201,6 @@ fn the_full_response_family_reads_the_same_on_native_and_the_embedded_lane() {
     assert_eq!((&embedded.0, embedded.2), (&native.0, native.2), "the embedded lane diverged: {}", embedded.1);
 }
 
-/// C-350 on the component route: `process.exit(code)` exits with `code` on
-/// native and on the embedded lane, which runs a full-response program as its
-/// p3 component — so the component's exit carries the whole byte
-/// (`wasi:cli/exit.exit-with-code`), on stock wasmtime as on the embedded host.
 #[test]
 fn an_exit_code_crosses_the_component_route() {
     let dead = closed_port();
@@ -256,12 +222,6 @@ fn an_exit_code_crosses_the_component_route() {
     }
 }
 
-/// `ALMIDE_WASM_ALLOC_COUNT` on the component route (#2407's measurement):
-/// the armed component writes the allocator's exit report itself, in the
-/// core-module host's line form, so a full-response call is measured on the
-/// embedded lane like every other call — after a normal exit and after
-/// `process.exit` alike — and a full-response round trip that returns
-/// normally leaves no block live.
 #[test]
 fn the_component_route_reports_the_allocation_counters() {
     let port = serve();
@@ -280,8 +240,6 @@ fn the_component_route_reports_the_allocation_counters() {
         for field in ["reused=", "bytes=", "frees=", "reclaimed=", "heap_end="] {
             assert!(report.contains(field), "{name}: {report}");
         }
-        // `process.exit` leaves `main`'s blocks unreleased on the core host
-        // too, so only a normal exit is held to live=0.
         if name == "normal" {
             assert!(report.contains(" live=0 "), "{name}: a full-response round trip left blocks live: {report}");
         }

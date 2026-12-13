@@ -1,13 +1,3 @@
-//! #4180: the native build caches live under a private per-user base,
-//! `<temp>/almide-<euid>`, and a cached binary runs only while its bytes match
-//! the digest recorded when it was built.
-//!
-//! The caches used to sit at fixed names directly in the temp dir, created
-//! with `create_dir_all`, and a hit was "the file exists". On Linux the temp
-//! dir is the shared `/tmp`, so another local user could create the dir
-//! first, plant a binary under its predictable name, and have it run as you.
-//!
-//! Each refusal has its control: the same run on an untouched cache is a hit.
 #![cfg(unix)]
 
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
@@ -51,16 +41,12 @@ fn setup() -> (tempfile::TempDir, PathBuf) {
     (td, program)
 }
 
-/// A shell script that leaves a marker and prints a line, standing in for a
-/// planted binary.
 fn plant(path: &Path, marker: &Path) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, format!("#!/bin/sh\ntouch '{}'\necho PLANTED\n", marker.display())).unwrap();
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
-/// The cached binaries anywhere under the base: files named
-/// `almide-<16 hex digits>` (the content-keyed name, without the digest).
 fn cached_binaries(base: &Path) -> Vec<PathBuf> {
     fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
         let Ok(rd) = std::fs::read_dir(dir) else { return };
@@ -84,10 +70,6 @@ fn cached_binaries(base: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// The recorded digest is the binary's BLAKE3, in a `.blake3` sidecar (#4682).
-/// The suffix names the algorithm, so a pre-#4682 `.sha256` sidecar is never
-/// compared against a BLAKE3 digest: its binary is a miss and is rebuilt
-/// (`a_pre_blake3_cache_entry_is_rebuilt_not_run`).
 fn assert_recorded_digest(bin: &Path) {
     let expected = blake3::hash(&std::fs::read(bin).unwrap()).to_hex().to_string();
     let recorded = bin.with_file_name(format!("{}.blake3", bin.file_name().unwrap().to_string_lossy()));
@@ -101,8 +83,6 @@ fn a_base_others_can_write_is_refused_and_nothing_in_it_runs() {
     let base = base(&tmp);
     std::fs::DirBuilder::new().mode(0o777).create(&base).unwrap();
     std::fs::set_permissions(&base, std::fs::Permissions::from_mode(0o777)).unwrap();
-    // Plant a binary under every name a build of this program could look up:
-    // the name is unknown here, so plant the directory a hit would read.
     let marker = td.path().join("planted-ran");
     plant(&base.join("run/target/debug/almide-planted"), &marker);
     let o = run(td.path(), &program);
@@ -130,7 +110,6 @@ fn a_base_that_is_a_symlink_is_refused() {
 fn a_cached_binary_that_no_longer_matches_its_digest_is_rebuilt_not_run() {
     let (td, program) = setup();
     let tmp = td.path().join("tmp");
-    // A first run builds and caches the program.
     let o = run(td.path(), &program);
     assert!(String::from_utf8_lossy(&o.stdout).contains("hello from the source"), "{}", text(&o));
     let base = base(&tmp);
@@ -140,11 +119,9 @@ fn a_cached_binary_that_no_longer_matches_its_digest_is_rebuilt_not_run() {
     assert_eq!(bins.len(), 1, "one cached binary under the base: {bins:?}");
     assert_recorded_digest(&bins[0]);
 
-    // Control: an untouched cache is a hit and prints the program's output.
     let o = run(td.path(), &program);
     assert!(String::from_utf8_lossy(&o.stdout).contains("hello from the source"), "{}", text(&o));
 
-    // Replace the cached binary's bytes: the digest no longer matches.
     let marker = td.path().join("planted-ran");
     plant(&bins[0], &marker);
     let o = run(td.path(), &program);
@@ -162,8 +139,6 @@ fn a_pre_blake3_cache_entry_is_rebuilt_not_run() {
     assert!(String::from_utf8_lossy(&o.stdout).contains("hello from the source"), "{}", text(&o));
     let bins = cached_binaries(&base(&tmp));
     assert_eq!(bins.len(), 1, "one cached binary under the base: {bins:?}");
-    // Turn the entry into what a pre-#4682 compiler left: a planted binary
-    // with a `.sha256` sidecar that matches it, and no `.blake3` sidecar.
     let marker = td.path().join("planted-ran");
     plant(&bins[0], &marker);
     let name = bins[0].file_name().unwrap().to_string_lossy().into_owned();

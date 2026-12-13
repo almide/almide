@@ -1,9 +1,3 @@
-//! #4242 (C-046): a record spread with no override, `{ ...a }`, is a copy of
-//! its base. Native rendered the update form with an empty field list,
-//! `A { , ..a }` — invalid Rust, so the build failed while wasm printed. The
-//! program below runs on native, the embedded wasm host and the
-//! interpreter, and every leg prints the same bytes.
-
 #![allow(dead_code)]
 
 include!("wasm_runtime_test_parts/interp_leg.rs");
@@ -71,11 +65,9 @@ fn a_spread_with_no_override_copies_its_base_on_every_leg() {
         assert_eq!(run(&["--target", "wasm"]), OUT, "wasm");
     }
     match run_interp_capture(SRC) {
-        // The interp leg's capture is trimmed, as every interp comparison reads it.
         InterpLeg::Ran(_, o, _) => assert_eq!(o, OUT.trim_end(), "interp"),
         InterpLeg::Skip(why) => panic!("the interpreter must vote: {why}"),
     }
-    // The emitted Rust carries no empty update.
     let o = Command::new(almide()).arg(&file).args(["--target", "rust"]).output().expect("almide emits");
     let rust = String::from_utf8_lossy(&o.stdout);
     assert!(o.status.success() && !rust.contains("{ ,"), "the emitted Rust holds an empty update:\n{rust}");

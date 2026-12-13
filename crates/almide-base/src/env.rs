@@ -1,27 +1,3 @@
-//! The `ALMIDE_*` environment switches — ONE registry (#2205).
-//!
-//! The tree reads behaviour switches from the environment: which wasm leg
-//! renders, whether a gate is bypassed, which pass is ablated, which trace
-//! channel prints. Each used to be its own `std::env::var("…")` somewhere,
-//! so the set of switches existed only as a grep, two sites could disagree on
-//! what "set" means (`ALMIDE_FUEL_PROBE=0` forced a leg at one site and armed
-//! nothing at another), and a run could produce its verdict under a forced
-//! route without the log saying so.
-//!
-//! [`SWITCHES`] is the roster: every name the compiler, the runtime, the test
-//! harness, the scripts and the workflows read, with what it does. The
-//! compiler-proper crates read ONLY through [`flag`] / [`var`], which give every
-//! switch one boolean semantics and print one stderr line the first time a
-//! route-forcing or gate-bypassing switch is found ON. `scripts/check-env-
-//! switches.sh` refuses an unregistered name anywhere in the tree, a direct
-//! `std::env::var("ALMIDE_…")` outside the crates that cannot depend on this one
-//! (`runtime/rs`, `almide-rt-core`), and drift between this table and the one
-//! rendered into `docs/specs/cli.md` (`almide switches --md`).
-//!
-//! The NAMES are a compatibility surface — they are what someone debugging
-//! types on the command line — so a rename is a documented change, never a
-//! refactor.
-
 /// How a switch's value is read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -77,7 +53,6 @@ const fn sw(name: &'static str, kind: Kind, scope: Scope, doc: &'static str) -> 
 }
 
 use Kind::{Flag, Value};
-// `Debug` as a bare name would shadow the derive macro; the rows say `Dbg`.
 use Scope::{Ablation, Ci, Debug as Dbg, Gate, Harness, Instrument, Route, Runtime, Tool, Trap};
 
 /// Every `ALMIDE_*` switch the tree reads. Sorted by name; the gate proves the
@@ -329,17 +304,8 @@ pub fn var(name: &str) -> Option<String> {
     Some(v)
 }
 
-/// The switch lock (#4129). An environment the developer does not control (a
-/// CI job's env, a repository's `.envrc`, a devcontainer, an editor task) must
-/// not make a shipped compiler build something other than the reviewed source
-/// or skip a check. So once [`lock`] runs — the release binary does it first
-/// thing, and `--lock-switches` does it in any build — an INHERITED switch
-/// whose scope [`Scope::changes_the_build`] is read as unset, unless the
-/// command line names it with `--allow-switch NAME`. A switch the tool arms on
-/// itself ([`arm`]) is its own decision and stays honoured.
 static LOCK: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
 
-/// Switches the tool armed on itself (see [`arm`]).
 static ARMED: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
 
 /// Lock the build-changing switches; `allowed` are the names the command line
@@ -418,7 +384,6 @@ fn was_armed(name: &str) -> bool {
     ARMED.lock().unwrap_or_else(|e| e.into_inner()).contains(&name)
 }
 
-/// Does the lock let `sw` through? Says so once on stderr when it does not.
 fn honoured(sw: &'static Switch) -> bool {
     let Some(allowed) = LOCK.get() else { return true };
     if !sw.scope.changes_the_build() || !was_inherited(sw.name) || was_armed(sw.name) {
@@ -448,11 +413,6 @@ fn registered(name: &str) -> &'static Switch {
     }
 }
 
-/// The `ALMIDE_*` names the process INHERITED from its environment, recorded by
-/// [`inherit`] at process start. A switch the tool sets on itself later
-/// (`almide test` arms `ALMIDE_NO_RTLIB` for its harness build, `--time-report`
-/// arms `ALMIDE_FUEL_PROBE`) is the tool's own decision, not a forced route the
-/// log has to disclose — only an inherited one is announced.
 static INHERITED: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
 
 /// Record which switches the process was started with. Call once, first thing
@@ -466,7 +426,6 @@ pub fn inherit() {
     let _ = INHERITED.set(names);
 }
 
-/// The once-per-process stderr line for a Route / Gate switch that is on.
 fn announce(sw: &'static Switch) {
     use std::sync::Mutex;
     static SAID: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
@@ -572,8 +531,6 @@ mod tests {
 
     #[test]
     fn every_scope_that_changes_the_artifact_is_one_the_lock_holds() {
-        // The lock's set is derived from the scope, so a scope whose doc says
-        // it changes what is emitted or checked must answer yes here.
         for s in [Scope::Route, Scope::Gate, Scope::Ablation, Scope::Trap, Scope::Instrument] {
             assert!(s.changes_the_build(), "{} must be held by the lock", s.label());
         }

@@ -1,4 +1,3 @@
-//! Runtime registry generation must not silently omit unreadable source.
 #[path = "../crates/almide-codegen/buildscript/runtime_registry.rs"]
 mod registry;
 #[path = "../crates/almide-codegen/buildscript/in_checkout.rs"]
@@ -18,9 +17,6 @@ fn missing_included_source_reports_its_path() {
     assert!(!out.join("rust_runtime.rs").exists());
 }
 
-/// #2511: a runtime module whose test block never closes must FAIL the build, not be
-/// embedded with its tail deleted. The runtime text is embedded unstripped and stripped
-/// at emit, so the build script is the earliest place the defect can be caught.
 #[test]
 fn a_runtime_module_with_an_unterminated_test_block_fails_the_build() {
     let root = tempfile::tempdir().expect("tempdir");
@@ -39,8 +35,6 @@ fn a_runtime_module_with_an_unterminated_test_block_fails_the_build() {
     assert!(!out.join("rust_runtime.rs").exists(), "a truncated registry was written anyway");
 }
 
-/// The kernel half of the same rule: `build_kernel_inline` strips the kernel's test
-/// blocks at build time, and losing one's end must fail rather than truncate the module.
 #[test]
 fn a_kernel_module_with_an_unterminated_test_block_fails_the_build() {
     let root = tempfile::tempdir().expect("tempdir");
@@ -75,9 +69,6 @@ fn missing_declared_kernel_module_is_not_silently_skipped() {
     assert!(!out.join("rust_runtime.rs").exists());
 }
 
-/// The build script runs once per configuration of almide-codegen in one build. A run
-/// that rewrites a table it did not change makes the crate compiled before it stale, and
-/// the next cargo command compiles it and everything above it again.
 #[test]
 fn generating_the_same_tables_again_leaves_the_files_alone() {
     let root = tempfile::tempdir().expect("tempdir");

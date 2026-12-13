@@ -1,10 +1,3 @@
-//! The interpreter (REQ-VM-5..7). Every buffer an instance uses — linear
-//! memory up to its cap, the operand/local stack, the frame stack — is
-//! allocated when the instance is built; running allocates nothing. A call
-//! checks the callee's whole stack need (locals + its validated maximum
-//! operand height) before it enters, so no instruction inside a body can
-//! overflow; every instruction spends one unit of fuel.
-
 use std::collections::HashMap;
 
 use crate::error::{LoadError, Trap};
@@ -42,7 +35,6 @@ pub enum Outcome {
     Trapped(Trap),
 }
 
-/// What a call needs to know about a function, imports included.
 #[derive(Clone, Copy)]
 struct Shape {
     params: u32,
@@ -51,7 +43,6 @@ struct Shape {
     max_height: u32,
 }
 
-/// A caller's saved registers.
 #[derive(Clone, Copy)]
 struct Frame {
     func: u32,
@@ -60,8 +51,6 @@ struct Frame {
     ob: u32,
 }
 
-/// The running frame's registers: its function, the next instruction, the
-/// frame pointer (its first local), the operand base and the stack top.
 struct Regs {
     func: u32,
     pc: usize,
@@ -148,9 +137,6 @@ impl<'m> Instance<'m> {
         }
     }
 
-    /// Make room for a defined function whose arguments are the top `params`
-    /// cells: zero its declared locals and check its whole stack need.
-    /// Returns (frame pointer, operand base).
     fn enter(&mut self, f: u32, sp: usize) -> Result<(usize, usize), Trap> {
         let s = self.shapes[f as usize];
         let fp = sp - s.params as usize;
@@ -162,7 +148,6 @@ impl<'m> Instance<'m> {
         Ok((fp, ob))
     }
 
-    /// The function an indirect call reaches, with its signature checked.
     fn resolve(&self, index: u64, ty: u32) -> Result<u32, Trap> {
         let slot = *self.table.get(index as u32 as usize).ok_or(Trap::IndirectCallOutOfTable)?;
         let f = slot.ok_or(Trap::IndirectCallToNull)?;
@@ -173,7 +158,6 @@ impl<'m> Instance<'m> {
         Ok(f)
     }
 
-    /// A host call whose arguments are the top cells; returns the new `sp`.
     fn host(&mut self, f: u32, sp: usize, io: &mut Io) -> Result<usize, Stop> {
         let s = self.shapes[f as usize];
         let base = sp - s.params as usize;
@@ -202,8 +186,6 @@ impl<'m> Instance<'m> {
             self.host(m.entry, 0, io)?;
             return Ok(());
         }
-        // The running frame's registers live in locals, so the hot loop keeps
-        // them in machine registers; a transfer packs them into `Regs`.
         let (mut fp, mut ob) = self.enter(m.entry, 0)?;
         let (mut func, mut pc, mut sp) = (m.entry, 0usize, ob);
         let mut code: &[Instr] = &m.bodies[(func - nimp) as usize].code;
@@ -214,8 +196,6 @@ impl<'m> Instance<'m> {
             self.fuel -= 1;
             let instr = code[pc];
             pc += 1;
-            // ONE match over the flat form (see `Instr`): the dispatch is the
-            // interpreter's cost, so it stays a single branch per instruction.
             match instr {
                 Instr::LocalGet(i) => {
                     self.stack[sp] = self.stack[fp + i as usize];
@@ -306,7 +286,6 @@ impl<'m> Instance<'m> {
         }
     }
 
-    /// `load`: the address is the top cell, which the value replaces.
     #[inline(always)]
     fn load(&mut self, op: u8, offset: u32, sp: usize) -> Result<(), Trap> {
         let o = &LOADS[op as usize];
@@ -318,7 +297,6 @@ impl<'m> Instance<'m> {
         Ok(())
     }
 
-    /// `store`: the address and the value are the two cells at `sp`, already popped.
     #[inline(always)]
     fn store(&mut self, op: u8, offset: u32, sp: usize) -> Result<(), Trap> {
         let n = usize::from(STORES[op as usize].bytes);
@@ -328,9 +306,6 @@ impl<'m> Instance<'m> {
         Ok(())
     }
 
-    /// `v128.load`: the address is the top cell. The vector's low half
-    /// replaces it and the high half takes the cell above, which the
-    /// validator counted into the body's maximum height.
     fn load_vector(&mut self, offset: u32, sp: usize) -> Result<(), Trap> {
         let at = self.memory_range(self.stack[sp - 1], offset, u64::from(VECTOR_BYTES))?;
         let mut raw = [0u8; VECTOR_BYTES as usize];
@@ -342,8 +317,6 @@ impl<'m> Instance<'m> {
         Ok(())
     }
 
-    /// `v128.store`: the address and the vector's two halves are the three
-    /// cells at `sp`, already popped.
     fn store_vector(&mut self, offset: u32, sp: usize) -> Result<(), Trap> {
         let (addr, low, high) = (self.stack[sp], self.stack[sp + 1], self.stack[sp + 2]);
         let at = self.memory_range(addr, offset, u64::from(VECTOR_BYTES))?;
@@ -352,7 +325,6 @@ impl<'m> Instance<'m> {
         Ok(())
     }
 
-    /// `memory.copy`: (dst, src, n) are the three cells at `sp`, already popped.
     fn copy(&mut self, sp: usize) -> Result<(), Trap> {
         let (dst, src, n) = (self.stack[sp], self.stack[sp + 1], self.stack[sp + 2] as u32);
         let d = self.memory_range(dst, 0, u64::from(n))?;
@@ -361,7 +333,6 @@ impl<'m> Instance<'m> {
         Ok(())
     }
 
-    /// `memory.fill`: (dst, value, n) are the three cells at `sp`, already popped.
     fn fill(&mut self, sp: usize) -> Result<(), Trap> {
         let (dst, value, n) = (self.stack[sp], self.stack[sp + 1] as u8, self.stack[sp + 2] as u32);
         let d = self.memory_range(dst, 0, u64::from(n))?;
@@ -369,9 +340,6 @@ impl<'m> Instance<'m> {
         Ok(())
     }
 
-    /// A call, a return or a tail call. `Ok(false)` when the entry frame has
-    /// returned and the run is over; the caller reloads the code after any
-    /// transfer.
     fn transfer(&mut self, op: Call, r: &mut Regs, io: &mut Io) -> Result<bool, Stop> {
         match op {
             Call::Return => {
@@ -396,7 +364,6 @@ impl<'m> Instance<'m> {
         self.resolve(self.stack[r.sp], ty)
     }
 
-    /// Pop the caller's frame into the registers; `false` when there is none.
     fn resume_caller(&mut self, r: &mut Regs) -> bool {
         match self.frames.pop() {
             None => false,
@@ -421,15 +388,11 @@ impl<'m> Instance<'m> {
         Ok(())
     }
 
-    /// The callee's arguments take the place of this frame, and the callee
-    /// runs in it. A host callee returns straight to this frame's caller.
     fn tail_call(&mut self, callee: u32, r: &mut Regs, io: &mut Io) -> Result<bool, Stop> {
         let n = self.shapes[callee as usize].params as usize;
         self.stack.copy_within(r.sp - n..r.sp, r.fp);
         r.sp = r.fp + n;
         if (callee as usize) < self.module.imports.len() {
-            // the host's result lands at the frame pointer, which is where
-            // this frame returns it
             r.sp = self.host(callee, r.sp, io)?;
             return Ok(self.resume_caller(r));
         }
@@ -438,8 +401,6 @@ impl<'m> Instance<'m> {
         Ok(true)
     }
 
-    /// `memory.grow`: the old size in pages, or -1 past the cap. The bytes
-    /// it adds are zero already — nothing writes past the current size.
     fn grow(&mut self, delta: u32) -> u64 {
         let grown = u64::from(self.pages) + u64::from(delta);
         if grown > u64::from(self.max_pages) {
@@ -450,8 +411,6 @@ impl<'m> Instance<'m> {
         u64::from(old)
     }
 
-    /// Leave the current frame: its result (if any) moves to the frame
-    /// pointer, which becomes the caller's new stack top.
     fn leave(&mut self, func: u32, sp: usize, fp: usize) -> usize {
         if self.shapes[func as usize].result {
             self.stack[fp] = self.stack[sp - 1];
@@ -462,7 +421,6 @@ impl<'m> Instance<'m> {
     }
 }
 
-/// Cut the operand stack back to `to`, keeping the top value when `keep`.
 #[inline(always)]
 fn cut(stack: &mut [u64], sp: usize, to: usize, keep: bool) -> usize {
     if keep {

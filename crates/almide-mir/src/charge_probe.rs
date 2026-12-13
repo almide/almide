@@ -1,22 +1,5 @@
-//! Stage 1 charge-probe insertion (ALMIDE_FUEL_PROBE builds only).
-//!
-//! Inserts [`crate::Op::Charge`] at every function entry and after every
-//! `LoopStart` — the W1 placement (every cycle and every call passes a charge
-//! site). Runs on the SHARED user-function MIR, immediately after lowering and
-//! BEFORE any leg-specific pass, on BOTH the wasm and the native leg. From that
-//! point on, every downstream pass and both renderers are REQUIRED to preserve
-//! the charges; the probe run compares (consumed, trace) across targets and a
-//! divergence falsifies the charge-trace-preservation property.
-//!
-//! Site ids are a function of the FUNCTION NAME and the in-function charge
-//! index — never of function ORDER — because the two legs link different
-//! function sets (wasm links self-hosted runtime fns as MIR; native calls
-//! intrinsics) and only the user functions are common ground.
-
 use crate::{MirFunction, Op};
 
-/// FNV-1a over the function name, folded to 24 bits so `site` stays readable
-/// in traces; the low byte carries the in-function index.
 fn site_id(fn_name: &str, idx: u32) -> u32 {
     let mut h: u32 = 0x811c_9dc5;
     for b in fn_name.bytes() {
@@ -89,8 +72,6 @@ pub fn charges_wanted() -> bool {
 }
 
 thread_local! {
-    /// Set by the pipelines from the IR before any fn lowers; reset with the
-    /// budget flags.
     static PROGRAM_HAS_REGIONS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -131,8 +112,6 @@ pub fn region_reaching_callback(ir: &almide_ir::IrProgram) -> Option<String> {
             walk_expr(self, e);
         }
     }
-    // The probe meters every fn by this pass on purpose (its trace is the
-    // measurement), so it keeps the v1 render.
     if probe_enabled() {
         return None;
     }
@@ -161,25 +140,18 @@ pub fn region_reaching_callback(ir: &almide_ir::IrProgram) -> Option<String> {
     None
 }
 
-/// Drop the lowering's concat charges from a fn that is not metered.
 fn strip_dyn_charges(f: &mut MirFunction) {
     f.ops.retain(|op| !matches!(op, Op::ChargeDyn { .. }));
 }
 
-/// The fn the meter plan names for a metered clone or a plain fn.
 fn base_name(name: &str) -> &str {
     name.strip_prefix("__fuel__").unwrap_or(name)
 }
 
-/// The name of `base`'s metered clone. It sits in the compiler's `__` fn-name
-/// space, which a user fn never occupies (#3483 escapes one spelled there), so
-/// no user fn can share it — a `<base>__fuel` suffix could (#3491).
 fn metered_clone_name(base: &str) -> String {
     format!("__fuel__{base}")
 }
 
-/// Entry + loop-head charges for one fn, in place (the W1 placement), and
-/// the site numbers of the concat charges the lowering placed.
 fn charge_fn(f: &mut MirFunction, exempt: &std::collections::HashSet<String>) {
     let mut idx: u32 = 0;
     let mut out: Vec<Op> = Vec::with_capacity(f.ops.len() + 4);
@@ -193,8 +165,6 @@ fn charge_fn(f: &mut MirFunction, exempt: &std::collections::HashSet<String>) {
     for op in f.ops.drain(..) {
         let is_loop_start = matches!(op, Op::LoopStart);
         match op {
-            // T3-5: the dyn charge reads the result AFTER the concat, so the
-            // lowering put it right behind the call; only its site is open.
             Op::ChargeDyn { src, .. } => {
                 out.push(Op::ChargeDyn {
                     site: site_id(&f.name, idx),
@@ -215,12 +185,6 @@ fn charge_fn(f: &mut MirFunction, exempt: &std::collections::HashSet<String>) {
     f.ops = out;
 }
 
-/// T1-2: clone the region-reachable call graph into `__fuel__` variants and
-/// meter ONLY those (plus the region fns themselves). Lifted lambdas cannot
-/// be cloned (table dispatch indexes by name-sorted position), so when a
-/// region reaches a `FuncRef` every `__lambda_*` fn stays metered globally —
-/// the one documented remainder of "zero metering outside regions".
-/// Returns the clones as `(clone, base)`.
 fn specialize_metered_clones(functions: &mut Vec<MirFunction>, exempt: &std::collections::HashSet<String>) -> Vec<(String, String)> {
     use std::collections::{BTreeMap, BTreeSet, VecDeque};
     let names: BTreeSet<String> = functions
@@ -234,9 +198,6 @@ fn specialize_metered_clones(functions: &mut Vec<MirFunction>, exempt: &std::col
         .collect();
     let is_root = almide_ir::runtime_use::is_metered_region;
 
-    // Transitive CallFn closure from the region roots (user fns only), plus
-    // whether any region-reachable fn takes a FuncRef (a table-dispatched
-    // lambda the clone map cannot retarget).
     let mut reachable: BTreeSet<String> = BTreeSet::new();
     let mut uses_funcref = false;
     let mut queue: VecDeque<String> = names.iter().filter(|n| is_root(n)).cloned().collect();
@@ -260,8 +221,6 @@ fn specialize_metered_clones(functions: &mut Vec<MirFunction>, exempt: &std::col
         }
     }
 
-    // Clone each reachable fn as `__fuel__<name>`, retargeting region-internal
-    // calls to the clone family (recursion included).
     let retarget = |f: &mut MirFunction, reachable: &BTreeSet<String>| {
         for op in f.ops.iter_mut() {
             if let Op::CallFn { name, .. } = op {
@@ -296,8 +255,6 @@ fn specialize_metered_clones(functions: &mut Vec<MirFunction>, exempt: &std::col
     functions.extend(clones);
     clone_of
 }
-
-// ───────────────────── charge certificate (static preservation) ─────────────────────
 
 /// Extract the charge-site sequence from rendered native Rust source, in TEXT
 /// order, via the `__almd_charge(site, cost)` shim calls.
@@ -335,8 +292,6 @@ mod cert_tests {
         assert_eq!(native_charge_sites(rs), vec![42, 7]);
     }
 
-    /// The CLI names the probe's channel by [`PROBE_OUT_ENV`]; the shim that
-    /// writes to it spells the variable as a literal (#3489).
     #[test]
     fn the_probe_shim_reads_the_channel_the_cli_sets() {
         assert!(crate::render_native_shims::CHARGE_SHIM.contains(&format!("\"{PROBE_OUT_ENV}\"")));
@@ -350,10 +305,8 @@ mod cert_tests {
 
     #[test]
     fn insertion_is_noop_without_env() {
-        // Deliberately does NOT set the env var: the default path must not
-        // insert charges (normal builds are byte-identical to pre-probe).
         if almide_base::env::flag("ALMIDE_FUEL_PROBE") {
-            return; // an outer harness set it; this test's claim is vacuous there
+            return;
         }
         let mut fns: Vec<crate::MirFunction> = Vec::new();
         insert_probe_charges(&mut fns, &std::collections::HashSet::new());
@@ -361,13 +314,7 @@ mod cert_tests {
     }
 }
 
-// ───────────────────── budget activation (Stage 2) ─────────────────────
-
 thread_local! {
-    /// Set during MIR lowering when a `fan.bounded` budget intrinsic lowers on
-    /// this thread; read by the charge-insertion gate and the wasm preamble so
-    /// budget machinery (fuel globals + charges) exists exactly when a program
-    /// uses `fan.bounded` — and never otherwise (normal builds byte-identical).
     static BUDGET_USED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -389,8 +336,6 @@ pub fn reset_budget_used() {
 }
 
 thread_local! {
-    /// Set when a `fan.timeout` prim lowers on this thread (T5-1) — drives
-    /// the wall-check emission at charge sites and the clone pass.
     static TIMEOUT_USED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 

@@ -1,23 +1,3 @@
-//! The standalone wasm test harness classifies per CAUSE (#957).
-//!
-//! A SKIP means "the program is correct but outside the verified renderer's
-//! subset" — an honest wall. A compile error is neither: the file is broken
-//! on EVERY target. Before this lock, `almide test broken.almd --target wasm`
-//! reported `0 passed, 0 failed, 1 skipped` and exited 0 — a wasm-leg suite
-//! ran green over files that did not even type-check, and a typo'd module fn
-//! read as "wall brick not yet supported" instead of "your test is wrong".
-//!
-//! The locks:
-//!   1. a type error in the entry file    → FAIL, exit 1, never a skip
-//!   2. a type error in an imported module → FAIL, exit 1, never a skip
-//!   3. `// wasm:skip` (a genuine skip)    → SKIP; exit 0 beside a test that
-//!      ran, exit 5 when the skip was all the run did (#4325)
-//!
-//! Skips cleanly when the `almide` binary is unavailable (the release binary
-//! is built by CI's build step; locally run `make install` / `cargo build
-//! --release` first). wasmtime is NOT required: every case here resolves
-//! before execution.
-
 use std::path::Path;
 use std::process::Command;
 
@@ -36,8 +16,6 @@ fn tool_available() -> bool {
     Command::new(almide_bin()).arg("--version").output().is_ok()
 }
 
-/// (stderr, exit_code) of `almide test <file> --target wasm` — the harness
-/// reports on stderr.
 fn wasm_test(file: &Path) -> (String, i32) {
     let output = Command::new(almide_bin())
         .args(["test", file.to_str().unwrap(), "--target", "wasm"])
@@ -98,12 +76,10 @@ fn wasm_skip_marker_stays_a_green_skip() {
     let file = dir.join("marked_test.almd");
     std::fs::write(&file, "// wasm:skip\ntest \"marked skip\" {\n  assert_eq(1, 1)\n}\n").unwrap();
 
-    // Alone, the skip is all the run did: nothing ran, the zero verdict (#4325).
     let (stderr, code) = wasm_test(&file);
     assert_eq!(code, 5, "a run that only skipped ran no test, got exit {}: {}", code, stderr);
     assert!(stderr.contains("SKIP"), "verdict must be SKIP: {}", stderr);
     assert!(stderr.contains("1 skipped"), "the skip must be counted: {}", stderr);
-    // Beside a test that ran, a genuine skip stays green.
     std::fs::write(dir.join("runs_test.almd"), "test \"runs\" {\n  assert_eq(1, 1)\n}\n").unwrap();
     let (stderr, code) = wasm_test(&dir);
     assert_eq!(code, 0, "a genuine skip beside a test that ran must stay green, got exit {}: {}", code, stderr);

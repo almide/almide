@@ -1,12 +1,3 @@
-//! #3891: a `mut` param a fused chain's lambda writes is a unique reborrow of
-//! the caller's place, not a write-back cell. The chain's step / collector
-//! lambdas render as non-`move` scopes the chain borrows for its own
-//! duration, so a fold over `marks` that calls `draw_glyph(r, …)` needs no
-//! copy of `r` in and out per call — that copy was most of a frame's time in
-//! a 40-field renderer. A chain that would hold two borrows of the param at
-//! once (two lambdas, or the source reading it) keeps the cell. Every shape
-//! prints the same bytes on native and wasm.
-
 use std::path::Path;
 use std::process::Command;
 
@@ -61,7 +52,6 @@ fn run(dir: &Path, wasm: bool) -> (i32, String, String) {
     )
 }
 
-/// The emitted Rust of `pub fn <name>(` up to the next top-level fn.
 fn rust_fn<'a>(rust: &'a str, name: &str) -> &'a str {
     let head = format!("pub fn {name}(");
     let start = rust.find(&head).unwrap_or_else(|| panic!("no `{head}` in the emitted Rust"));
@@ -96,7 +86,5 @@ fn a_chain_lambda_writing_a_mut_param_copies_nothing() {
         assert!(!f.contains("AlmideWriteBack(") && !f.contains("AlmideSharedMut::new("),
             "`{name}`'s chain lambda is a scope; its `mut` param needs no cell:\n{f}");
     }
-    // The source reads the param while the lambda writes it: two borrows at
-    // once, so this one keeps its cell.
     assert!(rust_fn(&rust, "from_own").contains("AlmideWriteBack("), "from_own lost its cell");
 }

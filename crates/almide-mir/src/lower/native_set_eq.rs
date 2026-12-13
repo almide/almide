@@ -1,6 +1,3 @@
-// Set equality uses the same declared runtime operations as the typed
-// stdlib body: equal cardinality and containment. The source-type admission
-// excludes float lanes and other representations with different equality.
 impl LowerCtx {
     fn native_set_content_eq(&mut self, left: ValueId, right: ValueId) -> Option<ValueId> {
         let mut lengths = Vec::new();

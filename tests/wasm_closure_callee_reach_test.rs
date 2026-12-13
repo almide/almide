@@ -1,18 +1,3 @@
-//! #3296: a fn called only from a closure was dropped from the wasm module
-//! (E082 `call:<fn>`) when a declared `@extern(wasm)` import sat earlier in
-//! the program's fn order — typically in a dependency package (snaidhm's
-//! `gpu` externs ahead of ceangal's editor closures).
-//!
-//! The emitter records, per program fn, the range of lambdas its body lifted
-//! (`fn_lambdas[i]`), and a lambda is reachable only through its owner. The
-//! import arm of the per-fn loop left without recording a range, so every fn
-//! after the import read its neighbour's range: the closure-building fn got
-//! none, its closures' callees were never reached, pass 2 dropped them, and
-//! the closure walled. Small scalar callees hid it (they inline), so the
-//! callees here recurse and build strings.
-//!
-//! Pinned: the extern in another dependency package, and in a sibling module
-//! of the same package — wasm output identical to native.
 use std::path::Path;
 use std::process::Command;
 
@@ -39,9 +24,6 @@ fn run(app: &Path, wasm: bool) -> (bool, String, String) {
     )
 }
 
-/// The closure-building module: `handlers` returns a record of closures
-/// whose bodies call `label` / `shout`, which nothing else calls; `fire`
-/// invokes them through a module `var`.
 const HANDLERS: &str = r#"type Handlers = { on_a: (Int) -> String, on_b: (Int) -> String }
 
 fn label(x: Int) -> String = if x <= 0 then "zero" else "n" + int.to_string(x) + label(x - 1)
@@ -84,8 +66,6 @@ fn closure_callees_survive_an_extern_in_another_dependency_package() {
         &app.join("almide.toml"),
         "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nlib = { path = \"../lib\" }\n\n[permissions]\nallow = [\"IO.stdout\"]\n",
     );
-    // `make` is a NAMED fn (the issue's `root`): the closures are built
-    // inside the dependency, reached only through it.
     write(
         &app.join("src/main.almd"),
         "import lib\nfn make() -> lib.Handlers = lib.handlers(1)\neffect fn main() -> Unit = {\n  lib.install(make())\n  println(lib.fire(3))\n}\n",

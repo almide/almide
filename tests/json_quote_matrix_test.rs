@@ -1,35 +1,9 @@
-//! #2802: JSON string quoting is ONE rule on every leg — the family matrix.
-//!
-//! The rule (RFC 8259 §7; C-095): `\` → `\\`, `"` → `\"`, U+000A / U+000D /
-//! U+0009 → `\n` / `\r` / `\t`, every OTHER U+0000..U+001F → `\u00xx`
-//! (lowercase hex, no `\b` / `\f` short forms), everything else raw UTF-8 —
-//! U+007F included.
-//!
-//! The rule has separate copies that cannot share code: the native runtime
-//! (`runtime/rs/src/value.rs` `almide_rt_value_json_escape_into`, used by the
-//! compact stringify for values and keys, json.rs's pretty printer and the SSE
-//! builder), the structural wasm helper `$vjson_quote`
-//! (`crates/almide-wasm/src/json_helpers.rs`), the self-hosted `__json_quote`
-//! the incumbent wasm leg links (`stdlib/value_core.almd`), and the interp's
-//! `DynNode::to_json` (unit-tested in its own crate; the run-parity gate votes
-//! it on the `json_stringify_control_chars` fixture). Before #2802 the first
-//! three escaped only five characters and wrote the rest of the control range
-//! raw — invalid JSON a strict parser refuses.
-//!
-//! The matrix: every one of the 32 control characters plus `"`, `\` and
-//! U+007F, as a VALUE and as a KEY, through `json.stringify` and
-//! `json.stringify_pretty`, on native and the wasm leg — each cell must equal the rule's bytes, computed here
-//! independently of every implementation.
-
 use std::process::Command;
 
-/// The cells: the whole control range, the two characters JSON always
-/// escapes, and DEL (which it does not).
 fn codes() -> Vec<u32> {
     (0u32..32).chain([34, 92, 127]).collect()
 }
 
-/// The rule, written from RFC 8259 §7 — not from any implementation.
 fn rule(c: u32) -> String {
     match c {
         0x5c => "\\\\".to_string(),
@@ -42,9 +16,6 @@ fn rule(c: u32) -> String {
     }
 }
 
-/// One line per cell: `code|value|key|pretty value|pretty key`, the pretty
-/// forms with their structural newlines folded to `/` (an escaped string
-/// holds no raw newline, so the fold cannot collide with the payload).
 const PROGRAM: &str = r#"
 import json
 
@@ -83,7 +54,6 @@ fn wasmtime_available() -> bool {
     Command::new("wasmtime").arg("--version").output().is_ok_and(|o| o.status.success())
 }
 
-/// Build and run PROGRAM on one leg; the stdout.
 fn run_leg(target: &str) -> String {
     let dir = tempfile::tempdir().expect("tempdir");
     let source = dir.path().join("main.almd");
@@ -106,7 +76,6 @@ fn run_leg(target: &str) -> String {
     String::from_utf8(out.stdout).expect("utf-8 stdout")
 }
 
-/// Compare line by line so a failure names the code point and the leg.
 fn assert_cells(leg: &str, got: &str, want: &str) {
     let got_lines: Vec<&str> = got.lines().collect();
     let want_lines: Vec<&str> = want.lines().collect();
@@ -118,7 +87,6 @@ fn assert_cells(leg: &str, got: &str, want: &str) {
 
 #[test]
 fn the_rule_table_is_the_rfc_one() {
-    // The oracle itself, pinned at the cells the issue named and the edges.
     assert_eq!(rule(0x1b), "\\u001b");
     assert_eq!(rule(0x01), "\\u0001");
     assert_eq!(rule(0x00), "\\u0000");

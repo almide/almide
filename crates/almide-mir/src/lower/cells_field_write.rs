@@ -1,23 +1,3 @@
-// A FIELD write through a native shared cell (`h.xs = …`, the `list.push(h.xs, v)`
-// rebind, a captured record's `h.n = h.n + 1`). The general path reads the
-// payload twice (once for the value, once as the spread's base), each read a
-// whole-record copy, then takes and drops the old payload. When the written
-// value cannot run program code and cannot leave early, nothing can look at
-// the cell while the write is under way: the payload is taken out of the cell
-// FIRST, the field write lands on that owned record exactly as it does on a
-// plain local (the field moves, an append extends in place), and the record is
-// stored back.
-//
-// "Cannot run program code": a cell is reachable only from its own function
-// and the closures that capture it, so only a call that is handed a closure,
-// or that calls one, can look at it. The value admits literals, var and member
-// reads, operators, constructors, and module calls whose every argument is
-// plain data (no closure anywhere in its type). "Cannot leave early": no `!`,
-// `?`, `return`, `break`, block or match — every path of the value reaches the
-// store back.
-
-/// `ty` holds no closure anywhere (a named record's fields resolved through
-/// the registry; a type that does not resolve is not plain).
 fn cell_plain_ty(ctx: &LowerCtx, ty: &Ty, depth: u32) -> bool {
     if depth > 8 {
         return false;
@@ -35,7 +15,6 @@ fn cell_plain_ty(ctx: &LowerCtx, ty: &Ty, depth: u32) -> bool {
     }
 }
 
-/// `e` runs no program code and reaches its end on every path (see above).
 fn cell_write_value_inert(ctx: &LowerCtx, e: &IrExpr) -> bool {
     let inert = |x: &IrExpr| cell_write_value_inert(ctx, x);
     match &e.kind {
@@ -64,8 +43,6 @@ fn cell_write_value_inert(ctx: &LowerCtx, e: &IrExpr) -> bool {
 }
 
 impl LowerCtx {
-    /// The take-first field write (module docs). `Ok(false)` leaves the write
-    /// to the general cell rebind.
     pub(crate) fn try_lower_cell_field_assign(
         &mut self,
         target: VarId,
@@ -95,8 +72,6 @@ impl LowerCtx {
         self.materialized_call_arg(old, repr, &ty);
         self.materialized_aggregates.insert(old);
         self.materialized_lists.insert(old);
-        // The taken payload is an ordinary owned local the new record is
-        // built from (`{ ...local, field: value }`), then released.
         let local = self.fresh_synth_var();
         self.value_of.insert(local, old);
         self.var_decl_tys.insert(local, ty.clone());

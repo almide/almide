@@ -1,5 +1,3 @@
-//! #2098: scalar enumerate/fold optimization agrees with native, including
-//! empty inputs and tuple-escaping callbacks that must retain ordinary lowering.
 use std::process::Command;
 
 #[test]

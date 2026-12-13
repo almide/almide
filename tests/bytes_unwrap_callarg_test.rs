@@ -1,11 +1,3 @@
-//! #1296: a native-runtime call returning `Result[Bytes, String]` unwrapped
-//! with `!` directly in another call's ARGUMENT position emitted invalid Rust
-//! (the #617 RcCow glue wrapped the Ok side BEFORE `?`, so rustc back-inferred
-//! the `?` source from the consuming `&Vec<u8>` parameter and E0308'd). The
-//! unwrap now emits raw-call → `?` → glue, concretely typed end to end. Both
-//! measured family members (zlib and fs) are pinned end-to-end; the bind-first
-//! spelling stays the control.
-
 use std::process::Command;
 
 fn almide() -> &'static str {

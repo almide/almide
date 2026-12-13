@@ -1,12 +1,7 @@
-/// Nanopass unit tests: verify each pass transforms IR correctly.
-/// Tests construct minimal IrPrograms, run one pass, and assert the output.
-
 use almide::ir::*;
 use almide::types::Ty;
 use almide::codegen::pass::*;
 use almide_base::intern::sym;
-
-// ── Helpers ─────────────────────────────────────────────────────
 
 fn mk_expr(kind: IrExprKind, ty: Ty) -> IrExpr {
     IrExpr { kind, ty, span: None, def_id: None }
@@ -56,15 +51,12 @@ fn run_pass_changed<P: NanoPass>(pass: &P, program: IrProgram, target: Target) -
     (result.program, result.changed)
 }
 
-// ── TailCallOptPass ─────────────────────────────────────────────
-
 mod tco {
     use super::*;
     use almide::codegen::pass_tco::TailCallOptPass;
 
     #[test]
     fn recursive_tail_call_becomes_loop() {
-        // fn countdown(n: Int) -> Int = if n <= 0 then 0 else countdown(n - 1)
         let mut vt = VarTable::new();
         let p_n = mk_param(&mut vt, "n", Ty::Int);
         let var_n = p_n.var;
@@ -91,7 +83,6 @@ mod tco {
         let program = mk_program(vec![func], vt);
         let result = run_pass(&TailCallOptPass, program, Target::Rust);
 
-        // The body should now contain a While loop instead of recursive call
         let body = &result.functions[0].body;
         assert!(contains_while(body), "TCO should convert tail recursion to while loop");
         assert!(!contains_self_call(body, "countdown"), "TCO should eliminate recursive call");
@@ -99,8 +90,6 @@ mod tco {
 
     #[test]
     fn non_tail_call_unchanged() {
-        // fn factorial(n: Int) -> Int = if n <= 1 then 1 else n * factorial(n - 1)
-        // The recursive call is NOT in tail position (it's inside n * ...)
         let mut vt = VarTable::new();
         let p_n = mk_param(&mut vt, "n", Ty::Int);
         let var_n = p_n.var;
@@ -131,7 +120,6 @@ mod tco {
         let program = mk_program(vec![func], vt);
         let result = run_pass(&TailCallOptPass, program, Target::Rust);
 
-        // Non-tail recursive call should be preserved
         assert!(contains_self_call(&result.functions[0].body, "factorial"),
             "Non-tail recursion should not be transformed");
     }
@@ -178,8 +166,6 @@ mod tco {
     }
 }
 
-// ── ResultPropagationPass ───────────────────────────────────────
-
 mod result_propagation {
     use super::*;
     use almide::codegen::pass_result_propagation::ResultPropagationPass;
@@ -188,13 +174,12 @@ mod result_propagation {
     fn effect_fn_gets_result_return_type() {
         let vt = VarTable::new();
         let body = mk_expr(IrExprKind::LitInt { value: 42 }, Ty::Int);
-        let func = mk_fn("do_io", vec![], Ty::Int, body, true); // is_effect = true
+        let func = mk_fn("do_io", vec![], Ty::Int, body, true);
 
         let mut program = mk_program(vec![func], vt);
         program.effect_fn_names.insert(sym("do_io"));
         let result = run_pass(&ResultPropagationPass, program, Target::Rust);
 
-        // Return type should be wrapped in Result
         assert!(result.functions[0].ret_ty.is_result(),
             "Effect fn return type should be wrapped in Result, got {:?}", result.functions[0].ret_ty);
     }
@@ -222,13 +207,10 @@ mod result_propagation {
         program.effect_fn_names.insert(sym("greet"));
         let result = run_pass(&ResultPropagationPass, program, Target::Rust);
 
-        // Body should be wrapped in Ok(...)
         assert!(matches!(&result.functions[0].body.kind, IrExprKind::ResultOk { .. }),
             "Effect fn body should be wrapped in Ok, got {:?}", result.functions[0].body.kind);
     }
 }
-
-// ── EffectInferencePass ─────────────────────────────────────────
 
 mod effect_inference {
     use super::*;
@@ -236,7 +218,6 @@ mod effect_inference {
 
     #[test]
     fn module_call_detected() {
-        // fn read() -> String = fs.read_text("file.txt")
         let vt = VarTable::new();
         let body = mk_expr(IrExprKind::Call {
             target: CallTarget::Module { module: sym("fs"), func: sym("read_text"), def_id: None },
@@ -248,21 +229,16 @@ mod effect_inference {
         let program = mk_program(vec![func], vt);
         let result = run_pass(&EffectInferencePass, program, Target::Rust);
 
-        // effect_map should have an entry for "read"
         assert!(!result.effect_map.functions.is_empty(),
             "EffectInference should populate effect_map");
     }
 }
 
-// ── FanLoweringPass ─────────────────────────────────────────────
-
 mod fan_lowering {
     use super::*;
-    // FanLoweringPass is in almide::codegen::pass (not pass_fan_lowering)
 
     #[test]
     fn try_inside_fan_stripped() {
-        // fan { try_expr? }
         let vt = VarTable::new();
         let inner = mk_expr(IrExprKind::LitInt { value: 1 }, Ty::Int);
         let try_expr = mk_expr(IrExprKind::Try {
@@ -277,7 +253,6 @@ mod fan_lowering {
         program.effect_fn_names.insert(sym("test_fan"));
         let result = run_pass(&FanLoweringPass, program, Target::Rust);
 
-        // Try should be stripped from inside Fan
         let body = &result.functions[0].body;
         assert!(!contains_try_in_fan(body), "Try should be stripped from fan expressions");
     }
@@ -289,8 +264,6 @@ mod fan_lowering {
         false
     }
 }
-
-// ── PeepholePass ────────────────────────────────────────────────
 
 mod peephole {
     use super::*;
@@ -305,7 +278,6 @@ mod peephole {
 
     #[test]
     fn simple_function_unchanged() {
-        // A function with no peephole patterns should pass through unchanged
         let vt = VarTable::new();
         let body = mk_expr(IrExprKind::LitInt { value: 42 }, Ty::Int);
         let func = mk_fn("simple", vec![], Ty::Int, body, false);
@@ -318,17 +290,11 @@ mod peephole {
     }
 }
 
-// ── BorrowInsertionPass ─────────────────────────────────────────
-
 mod borrow_insertion {
     use super::*;
-    // BorrowInsertionPass is in almide::codegen::pass
 
     #[test]
     fn string_param_borrowed_when_only_compared() {
-        // fn check(s: String) -> Bool = s == "hello"
-        // The String param is only used in comparison (BinOp::Eq), not passed to a call
-        // or returned → should be RefStr
         let mut vt = VarTable::new();
         let p = mk_param(&mut vt, "s", Ty::String);
         let var_id = p.var;
@@ -349,8 +315,6 @@ mod borrow_insertion {
 
     #[test]
     fn string_param_own_when_passed_to_call() {
-        // fn len(name: String) -> Int = string.len(name)
-        // Conservative: passing to any call requires ownership
         let mut vt = VarTable::new();
         let p = mk_param(&mut vt, "name", Ty::String);
         let var_id = p.var;
@@ -370,8 +334,6 @@ mod borrow_insertion {
 
     #[test]
     fn string_param_own_when_returned() {
-        // fn identity(name: String) -> String = name
-        // Directly returning the param requires ownership
         let mut vt = VarTable::new();
         let p = mk_param(&mut vt, "name", Ty::String);
         let var_id = p.var;
@@ -401,11 +363,6 @@ mod borrow_insertion {
 
     #[test]
     fn record_param_reffed_when_only_field_read() {
-        // type Tok = { kind: String, value: Int }
-        // fn score(t: Tok) -> Int = t.value
-        // The record param is only field-read, never consumed → &Tok (Ref).
-        // Locks the #647 perf win: record-typed leaf readers borrow instead of
-        // deep-cloning the whole record on every call.
         let mut vt = VarTable::new();
         let tok = Ty::Named(sym("Tok"), Default::default());
         let p = mk_param(&mut vt, "t", tok.clone());
@@ -427,14 +384,6 @@ mod borrow_insertion {
 
     #[test]
     fn derived_fn_record_param_stays_own() {
-        // @derived fn encode(p: Tok) -> Int = p.value
-        // Auto-derived convention fns are excluded from borrow inference: their
-        // call sites (often cross-module, where the borrow signature can't be
-        // looked up) pass OWNED values, so a Ref param would mismatch (E0308).
-        // Identification is structural — the `@derived` attribute the generator
-        // stamps — NOT the method name. So a derived fn that field-reads a record
-        // must keep Own even though plain inference would make it Ref (see
-        // record_param_reffed_when_only_field_read).
         let mut vt = VarTable::new();
         let tok = Ty::Named(sym("Tok"), Default::default());
         let p = mk_param(&mut vt, "p", tok.clone());
@@ -456,16 +405,12 @@ mod borrow_insertion {
     }
 }
 
-// ── CloneInsertionPass ──────────────────────────────────────────
-
 mod clone_insertion {
     use super::*;
     use almide::codegen::pass_clone::CloneInsertionPass;
 
     #[test]
     fn multi_use_local_string_triggers_pass() {
-        // let s = "hello"
-        // s + s  — s is a local let binding used twice in concat
         let mut vt = VarTable::new();
         let v_s = vt.alloc(sym("s"), Ty::String, Mutability::Let, None);
 
@@ -491,8 +436,6 @@ mod clone_insertion {
         program = run_pass(&BorrowInsertionPass, program, Target::Rust);
         let (result, changed) = run_pass_changed(&CloneInsertionPass, program, Target::Rust);
 
-        // CloneInsertion should have processed this program (changed = true)
-        // and the String var used twice should be cloned somewhere in the output
         assert!(changed, "CloneInsertion should report changes for multi-use String var");
         assert!(contains_clone(&result.functions[0].body),
             "multi-use String var should be wrapped in a Clone node, got {:?}", result.functions[0].body.kind);
@@ -531,15 +474,12 @@ mod clone_insertion {
     }
 }
 
-// ── MatchSubjectPass ────────────────────────────────────────────
-
 mod match_subject {
     use super::*;
     use almide::codegen::pass_match_subject::MatchSubjectPass;
 
     #[test]
     fn string_match_annotated() {
-        // match s { "a" => 1, _ => 0 }
         let mut vt = VarTable::new();
         let p = mk_param(&mut vt, "s", Ty::String);
         let var_id = p.var;
@@ -564,13 +504,9 @@ mod match_subject {
         let program = mk_program(vec![func], vt);
         let result = run_pass(&MatchSubjectPass, program, Target::Rust);
 
-        // Match subject should have .as_str() annotation or be wrapped
-        // The pass sets codegen_annotations or transforms the subject
         assert_eq!(result.functions.len(), 1);
     }
 }
-
-// ── StdlibLoweringPass ──────────────────────────────────────────
 
 mod stdlib_lowering {
     use super::*;
@@ -578,15 +514,6 @@ mod stdlib_lowering {
 
     #[test]
     fn module_call_passes_through_stdlib_lowering() {
-        // Post Stdlib-Unification completion, every bundled stdlib fn
-        // routes through either `@intrinsic` (→ `IntrinsicLoweringPass`
-        // produces `RuntimeCall`) or a TOML-dispatcher. `StdlibLowering`
-        // now sees neither — any residual `CallTarget::Module` at this
-        // stage is a test-synthesized fragment with no pass-level
-        // rewriting to apply, so the pass leaves it untouched. This test
-        // pins that "left untouched" contract so a future regression
-        // that unintentionally re-introduces `@inline_rust` → InlineRust
-        // dispatch for stdlib shows up here.
         let mut vt = VarTable::new();
         let p = mk_param(&mut vt, "s", Ty::String);
         let var_id = p.var;
@@ -605,9 +532,6 @@ mod stdlib_lowering {
         let program = mk_program(vec![func], vt);
         let result = run_pass(&StdlibLoweringPass, program, Target::Rust);
 
-        // StdlibLowering leaves the Module call intact — the real
-        // lowering happens in IntrinsicLoweringPass which runs before it
-        // in the full pipeline.
         match &result.functions[0].body.kind {
             IrExprKind::Call { target: CallTarget::Module { module, func, .. }, .. } => {
                 assert_eq!(module.as_str(), "string");
@@ -618,15 +542,12 @@ mod stdlib_lowering {
     }
 }
 
-// ── BuiltinLoweringPass ─────────────────────────────────────────
-
 mod builtin_lowering {
     use super::*;
     use almide::codegen::pass_builtin_lowering::BuiltinLoweringPass;
 
     #[test]
     fn assert_eq_becomes_macro() {
-        // assert_eq(1, 1)
         let vt = VarTable::new();
         let body = mk_expr(IrExprKind::Call {
             target: CallTarget::Named { name: sym("assert_eq") },
@@ -647,7 +568,6 @@ mod builtin_lowering {
 
     #[test]
     fn println_becomes_macro() {
-        // println("hello")
         let vt = VarTable::new();
         let body = mk_expr(IrExprKind::Call {
             target: CallTarget::Named { name: sym("println") },
@@ -663,12 +583,6 @@ mod builtin_lowering {
             "println should be lowered to RustMacro");
     }
 }
-
-// ClosureConversionPass was wasm-pipeline-only and was deleted with the dead
-// wasm pipeline in #930 — closure lifting on the live path is exercised by the
-// almide-mir lowering tests and the spec/wasm_cross fixtures.
-
-// ── LICMPass ────────────────────────────────────────────────────
 
 mod licm {
     use super::*;
@@ -695,12 +609,6 @@ mod licm {
     }
 }
 
-// ── EggSaturationPass ───────────────────────────────────────────
-// Replaces the retired StreamFusionPass / MatrixFusionPass. The
-// equality-saturation driver doesn't see plain IntLit / empty
-// programs (is_saturation_target filters to list + matrix calls),
-// so the same smoke-level pass-identity tests apply.
-
 mod egg_saturation {
     use super::*;
     use almide::codegen::pass_egg_saturation::EggSaturationPass;
@@ -725,8 +633,6 @@ mod egg_saturation {
     }
 }
 
-// ── CaptureClonePass ────────────────────────────────────────────
-
 mod capture_clone {
     use super::*;
     use almide::codegen::pass_capture_clone::CaptureClonePass;
@@ -738,8 +644,6 @@ mod capture_clone {
         assert!(result.functions.is_empty());
     }
 }
-
-// ── BoxDerefPass ────────────────────────────────────────────────
 
 mod box_deref {
     use super::*;
@@ -766,8 +670,6 @@ mod box_deref {
     }
 }
 
-// ── RegionWindowPass (#1991) ─────────────────────────────────────
-
 mod region_window {
     use super::*;
     use almide::codegen::pass_region_window::RegionWindowPass;
@@ -782,7 +684,6 @@ mod region_window {
 
     fn lit(v: i64) -> IrExpr { mk_expr(IrExprKind::LitInt { value: v }, Ty::Int) }
 
-    /// `type Tree = Leaf | Node(<payload>...)` with `Tree, Tree` after `extra`.
     fn tree_decl(extra: Vec<Ty>) -> IrTypeDecl {
         let mut fields = extra;
         fields.extend([tree_ty(), tree_ty()]);
@@ -805,7 +706,6 @@ mod region_window {
         }
     }
 
-    /// `fn make(d) = if d == 0 then Leaf else Node(<extra>, make(d - 1), make(d - 1))`.
     fn make_fn(vt: &mut VarTable, extra: Vec<IrExpr>) -> IrFunction {
         let d = mk_param(vt, "depth", Ty::Int);
         let dv = d.var;
@@ -820,7 +720,6 @@ mod region_window {
         mk_fn("make", vec![d], tree_ty(), body, false)
     }
 
-    /// `fn check(t) = match t { Leaf => 1, Node(<wild>..., l, r) => check(l) + check(r) + 1 }`.
     fn check_fn(vt: &mut VarTable, extra_wild: usize) -> IrFunction {
         let t = mk_param(vt, "tree", tree_ty());
         let tv = t.var;
@@ -875,7 +774,6 @@ mod region_window {
         assert!(out.codegen_annotations.region_enums.contains("__rgn_Tree"));
         let run = out.functions.iter().find(|f| f.name.as_str() == "run").unwrap();
         assert!(has_window(&run.body), "the site was not rewritten: {:?}", run.body.kind);
-        // The originals are untouched: `make` still constructs `Node`.
         let make = out.functions.iter().find(|f| f.name.as_str() == "make").unwrap();
         assert!(!has_window(&make.body));
     }
@@ -894,10 +792,7 @@ mod region_window {
         let IrTypeDeclKind::Variant { cases, .. } = &twin.kind else { panic!("twin is a variant") };
         assert_eq!(cases.iter().map(|c| c.name.to_string()).collect::<Vec<_>>(), vec!["__rgn_Leaf", "__rgn_Node"]);
         let IrVariantKind::Tuple { fields } = &cases[1].kind else { panic!("Node is a tuple case") };
-        // Every payload is the twin itself: the walker renders it as a
-        // `Copy` `AlmideRgn` handle and the enum gets `impl Copy`.
         assert!(fields.iter().all(|f| matches!(f, Ty::Named(n, _) if n.as_str() == "__rgn_Tree")), "{fields:?}");
-        // The twin fn's param carries the twin type and a FRESH VarId.
         let check = out.functions.iter().find(|f| f.name.as_str() == "check").unwrap();
         let twin_check = out.functions.iter().find(|f| f.name.as_str() == "__rgn_check").unwrap();
         assert_eq!(twin_check.params[0].ty, Ty::Named(sym("__rgn_Tree"), Default::default()));
@@ -923,9 +818,6 @@ mod region_window {
         assert!(out.type_decls.len() == 1);
     }
 
-    /// v1 is root-module only: a dependency module declaring a SAME-NAMED
-    /// `Tree` / `make` / `check` (#1955's collision shape) is neither
-    /// scanned for sites nor twinned, and the root twins are the root's.
     #[test]
     fn same_named_dependency_module_fns_and_types_are_left_alone() {
         let mut vt = VarTable::new();
@@ -978,13 +870,10 @@ mod region_window {
     }
 }
 
-// ── RustLowering: fan parallel routing (#2044) ─────────────────
-
 mod fan_parallel_routing {
     use super::*;
     use almide::codegen::pass_rust_lowering_fan::route_fan_parallel;
 
-    /// The routing step alone (RustLoweringPass calls it first).
     fn route(mut program: IrProgram) -> IrProgram {
         route_fan_parallel(&mut program);
         program
@@ -1002,7 +891,6 @@ mod fan_parallel_routing {
     pub(super) fn list_ty(t: Ty) -> Ty { Ty::Applied(TC::List, vec![t].into()) }
     fn result_ty(t: Ty) -> Ty { Ty::Applied(TC::Result, vec![t, Ty::String].into()) }
 
-    /// `(x) => ok(<body>)` with `x: Int`; `body` is built from the param var.
     pub(super) fn ok_lambda(vt: &mut VarTable, body: impl FnOnce(VarId) -> IrExpr) -> IrExpr {
         let x = vt.alloc(sym("x"), Ty::Int, Mutability::Let, None);
         let inner = body(x);
@@ -1039,7 +927,6 @@ mod fan_parallel_routing {
 
     #[test]
     fn fan_map_pure_scalar_lambda_goes_parallel() {
-        // fan.map([1], (x) => ok(x)) — Int in, Int out, no captures.
         let mut vt = VarTable::new();
         let lambda = ok_lambda(&mut vt, |x| mk_expr(IrExprKind::Var { id: x }, Ty::Int));
         let program = mk_program(vec![mk_fn("main", vec![], Ty::Unit, fan_map(lambda), true)], vt);
@@ -1049,8 +936,6 @@ mod fan_parallel_routing {
 
     #[test]
     fn fan_map_string_result_goes_parallel() {
-        // fan.map([1], (x) => ok("s")) — the native String is a Rust `String`,
-        // which is Send: parallel (#2044).
         let mut vt = VarTable::new();
         let lambda = ok_lambda(&mut vt, |_| mk_expr(IrExprKind::LitStr { value: "s".into() }, Ty::String));
         let program = mk_program(vec![mk_fn("main", vec![], Ty::Unit, fan_map(lambda), true)], vt);
@@ -1058,7 +943,6 @@ mod fan_parallel_routing {
         assert_eq!(fan_func_name(&out), "map_par");
     }
 
-    /// `(x) => ok({ <cap>; x })`: a pure lambda whose body reads `cap`.
     fn reads_capture(vt: &mut VarTable, name: &str, ty: Ty) -> IrExpr {
         let cap = vt.alloc(sym(name), ty.clone(), Mutability::Let, None);
         ok_lambda(vt, |x| mk_expr(
@@ -1072,7 +956,6 @@ mod fan_parallel_routing {
 
     #[test]
     fn fan_map_list_capture_goes_parallel() {
-        // A List[Int] capture is a `Vec<i64>` on native, which is Send (#2044).
         let mut vt = VarTable::new();
         let lambda = reads_capture(&mut vt, "ls", list_ty(Ty::Int));
         let program = mk_program(vec![mk_fn("main", vec![], Ty::Unit, fan_map(lambda), true)], vt);
@@ -1082,8 +965,6 @@ mod fan_parallel_routing {
 
     #[test]
     fn fan_map_rc_shaped_capture_stays_sequential() {
-        // Bytes and Matrix are `AlmideRcCow` (an `Rc`) on native, not Send:
-        // a capture of either is declined even though the lambda is pure.
         for ty in [Ty::Bytes, Ty::Matrix, list_ty(Ty::Bytes)] {
             let mut vt = VarTable::new();
             let lambda = reads_capture(&mut vt, "b", ty.clone());
@@ -1095,7 +976,6 @@ mod fan_parallel_routing {
 
     #[test]
     fn fan_map_rc_shaped_result_stays_sequential() {
-        // fan.map([1], (x) => ok(b)) with `b: Bytes` — an Rc result is declined.
         let mut vt = VarTable::new();
         let b = vt.alloc(sym("b"), Ty::Bytes, Mutability::Let, None);
         let lambda = ok_lambda(&mut vt, |_| mk_expr(IrExprKind::Var { id: b }, Ty::Bytes));
@@ -1106,10 +986,6 @@ mod fan_parallel_routing {
 
     #[test]
     fn fan_map_effect_callback_stays_sequential() {
-        // fan.map([1], (x) => ok(probe(x))) with `probe` an effect fn that
-        // reads the clock. (An effect fn whose body proves pure, or only fans
-        // out over proven work, routes parallel: #2594,
-        // tests/fan_nested_effect_parallel_test.rs.)
         let mut vt = VarTable::new();
         let lambda = ok_lambda(&mut vt, |x| mk_expr(
             IrExprKind::Call {
@@ -1132,7 +1008,6 @@ mod fan_parallel_routing {
 
     #[test]
     fn fan_map_plain_effect_helper_stays_sequential() {
-        // A plain function can reach an effect even without an effect declaration.
         let mut vt = VarTable::new();
         let lambda = ok_lambda(&mut vt, |x| mk_expr(
             IrExprKind::Call {
@@ -1203,21 +1078,11 @@ mod fan_parallel_routing {
     }
 }
 
-// ── RustLowering: closure boxing INSIDE a fan callback (#2059) ──────
-//
-// A `fan.map` callback used to exempt its WHOLE subtree from closure boxing,
-// so a `list.map((x) => …)` nested in the callback handed a raw closure to
-// `almide_rt_list_map` (an `Rc<dyn Fn>` parameter) and rustc had nothing to
-// infer `x` from (E0282). The full RustLoweringPass must now leave the nested
-// combinator's lambda boxed with its cast type, on BOTH fan.map routes: the
-// sequential twin (callback boxed as `Rc<dyn Fn>`) and the parallel twin
-// (callback un-boxed back to the raw `impl Fn` its `F: Fn` bound wants).
 mod fan_nested_closure_boxing {
     use super::*;
     use super::fan_parallel_routing::{fan_map, int_list, list_ty, ok_lambda};
     use almide::codegen::pass_rust_lowering::RustLoweringPass;
 
-    /// `almide_rt_list_map([1], (y) => y)` — the nested combinator call.
     fn nested_list_map(vt: &mut VarTable) -> IrExpr {
         let y = vt.alloc(sym("y"), Ty::Int, Mutability::Let, None);
         let lambda = mk_expr(
@@ -1231,7 +1096,6 @@ mod fan_nested_closure_boxing {
         run_pass(&RustLoweringPass, program, Target::Rust)
     }
 
-    /// (func name, the mapper arg) of the `fan.map` call that is `main`'s body.
     fn fan_call(program: &IrProgram) -> (String, &IrExpr) {
         match &program.functions[0].body.kind {
             IrExprKind::Call { target: CallTarget::Module { func, .. }, args, .. } => (func.to_string(), &args[1]),
@@ -1239,7 +1103,6 @@ mod fan_nested_closure_boxing {
         }
     }
 
-    /// The `almide_rt_list_map` call's lambda arg, found anywhere under `e`.
     fn nested_list_map_lambda(e: &IrExpr) -> Option<IrExpr> {
         use almide::ir::visit::{IrVisitor, walk_expr};
         struct Find(Option<IrExpr>);
@@ -1270,8 +1133,6 @@ mod fan_nested_closure_boxing {
 
     #[test]
     fn nested_combinator_closure_is_boxed_under_sequential_fan_map() {
-        // fan.map([1], (x) => ok({ list.map([1], (y) => y); b })) with
-        // `b: Bytes` — an Rc-shaped (not Send) result: sequential twin.
         let mut vt = VarTable::new();
         let inner = nested_list_map(&mut vt);
         let b = vt.alloc(sym("b"), Ty::Bytes, Mutability::Let, None);
@@ -1292,7 +1153,6 @@ mod fan_nested_closure_boxing {
 
     #[test]
     fn nested_combinator_closure_is_boxed_under_parallel_fan_map() {
-        // fan.map([1], (x) => ok({ list.map([1], (y) => y); x })) — Int result, pure: parallel twin.
         let mut vt = VarTable::new();
         let inner = nested_list_map(&mut vt);
         let lambda = ok_lambda(&mut vt, |x| mk_expr(

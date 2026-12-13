@@ -1,17 +1,3 @@
-//! #4287 — a generic fn that reaches itself at a growing type is E114 at
-//! check time, on the default route and on the wasm build route, instead of
-//! an E082 wall or a rustc E0308 after `check` accepted it.
-//!
-//! The other half: recursion at the SAME type, a cycle that only swaps type
-//! parameters, mutual recursion at one type and acyclic growth are all
-//! accepted, and run with the same output on the native and the wasm leg. A
-//! self-call that swaps or rotates type arguments is a different instance of
-//! the fn: monomorphization used to point it at the caller's own instance, an
-//! ill-typed call both backends refused after `check` accepted.
-//!
-//! Skips cleanly when the `almide` binary is unavailable; the wasm leg also
-//! needs wasmtime.
-
 use std::path::Path;
 use std::process::Command;
 
@@ -34,8 +20,6 @@ fn wasmtime_available() -> bool {
     Command::new("wasmtime").arg("--version").output().is_ok_and(|o| o.status.success())
 }
 
-/// Write `src` to a fresh file and run `almide <args..> <file>`;
-/// (success, stdout, stderr).
 fn run(name: &str, src: &str, args: &[&str]) -> (bool, String, String) {
     let dir = std::env::temp_dir().join(format!("almide-polyrec-{}-{}", std::process::id(), name));
     std::fs::create_dir_all(&dir).unwrap();
@@ -160,8 +144,6 @@ fn bounded_recursion_runs_alike_on_both_legs() {
     }
 }
 
-/// The same two shapes inside a package module: the growing one is E114 in
-/// the module's file, the swapping one runs alike on both legs.
 #[test]
 fn module_fns_are_judged_the_same() {
     if !tool_available() {

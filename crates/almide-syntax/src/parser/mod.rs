@@ -1,10 +1,3 @@
-/// Almide parser: Token stream → AST.
-///
-/// Input:    Vec<Token>
-/// Output:   Program (decls, imports)
-/// Owns:     syntax validation, operator precedence, ExprId assignment, depth limiting
-/// Does NOT: type checking, name resolution, semantic validation
-
 mod braceless_body;
 pub mod caseless;
 mod collections;
@@ -109,9 +102,6 @@ pub struct Parser {
     pub(crate) legacy_grouping: bool,
 }
 
-/// A comment collected from a continuation gap (#1326): the Newline/Comment
-/// run between an operand and the infix operator, `|>`, or `.` chain link
-/// that continues the expression on a later line.
 #[derive(Debug, Clone)]
 pub(crate) struct GapComment {
     pub text: String,
@@ -121,20 +111,14 @@ pub(crate) struct GapComment {
     pub own_line: bool,
 }
 
-/// Which side of a node a removed comment binds to (#1404's ruling).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum CommentSide {
-    /// Written before the following node — travels with it.
     Leading,
-    /// Written after the preceding node — stays with it, never crosses a
-    /// separator onto the next one.
     Trailing,
 }
 
 impl Parser {
     pub fn new(tokens: Vec<Token>) -> Self {
-        // E101 (#4092): scanned BEFORE inline comments leave the stream, so a
-        // bidi control in `f(1 /* … */, 2)` is seen like any other.
         let hidden_chars = Self::collect_hidden_chars(&tokens);
         let idents = if tokens.iter().all(|t| t.value.is_ascii() && t.raw.as_deref().is_none_or(str::is_ascii)) { Vec::new() } else { Self::collect_idents(&tokens) };
         let (mut tokens, inline_comments) = Self::drop_inline_comments(tokens);
@@ -143,11 +127,6 @@ impl Parser {
         Parser { caseless_type_names, tokens, pos: 0, inline_comments, expr_comments: std::collections::HashMap::new(), pending_gap: None, errors: Vec::new(), file: None, next_expr_id: 0, depth: 0, peak: 0, failed_fn_names: std::collections::HashSet::new(), delim_depth: 0, block_head_depth: None, last_fn_body: None, preceding_expr_fn: None, hidden_chars, idents, legacy_grouping: false }
     }
 
-    /// #4092 / #4266: every raw E101 character in the tokens' verbatim text
-    /// (`raw` for the string family, `value` for comments and stray
-    /// characters), located in the source as `(char, line, col)`. Whitespace
-    /// outside tokens is only ` `, TAB, CR and LF, so every other character of
-    /// the file is in some token's text.
     fn collect_hidden_chars(tokens: &[Token]) -> Vec<(char, usize, usize)> {
         let mut out = Vec::new();
         for tok in tokens {
@@ -161,8 +140,6 @@ impl Parser {
         out
     }
 
-    /// #4266: each distinct identifier spelling (an `Ident` or `TypeName`
-    /// token's NFC value) with its first position, in source order.
     fn collect_idents(tokens: &[Token]) -> Vec<(String, usize, usize)> {
         let mut seen = std::collections::HashSet::new();
         let mut out = Vec::new();
@@ -174,22 +151,12 @@ impl Parser {
         out
     }
 
-    /// Drop Comment tokens sitting INLINE mid-expression (`f(1 /* x */, 2)`) so the
-    /// grammar never sees them — exactly the positions the old lexer-level skip made
-    /// legal (#1318). Kept: own-line comments (preceded by a Newline or file start,
-    /// or by another kept comment) and end-of-line comments (followed by Newline/EOF)
-    /// — the two positions the comment_map machinery can collect and fmt can reprint.
-    /// A dropped comment is still COUNTED by fmt's conservation verifier (it counts
-    /// lexer tokens), so an inline comment makes fmt refuse loudly instead of
-    /// deleting it silently.
     fn drop_inline_comments(
         tokens: Vec<Token>,
     ) -> (Vec<Token>, std::collections::HashMap<usize, Vec<(String, CommentSide)>>) {
         let mut kept: Vec<Token> = Vec::with_capacity(tokens.len());
         let mut inline: std::collections::HashMap<usize, Vec<(String, CommentSide)>> =
             std::collections::HashMap::new();
-        // The stream is consumed, never cloned (#4458): a token's type is all
-        // the lookahead reads.
         let mut tokens = tokens.into_iter().peekable();
         while let Some(tok) = tokens.next() {
             let next_ty = tokens.peek().map(|t| t.token_type);
@@ -203,16 +170,6 @@ impl Parser {
                     None | Some(TokenType::Newline) | Some(TokenType::EOF)
                 );
                 if !own_line && !end_of_line {
-                    // #1404: removed from the stream so the grammar never sees
-                    // it, but RECORDED against the position it was written at,
-                    // so fmt can put it back. The side follows the ruling: a
-                    // comment whose next token CLOSES or SEPARATES something,
-                    // or is an INFIX OPERATOR (`1 /* x */ + 2` — nothing an
-                    // operator can be a leading comment of), or is another
-                    // comment, was written after the node it follows and
-                    // stays with it; otherwise it introduces the node that
-                    // comes next. `-` is excluded from the operator set: it
-                    // may open the next operand (`f(a, /* c */ -1)`).
                     let side = match next_ty {
                         Some(TokenType::Comma)
                         | Some(TokenType::RParen)
@@ -254,7 +211,6 @@ impl Parser {
 
     pub(crate) fn reach(&mut self, level: usize) -> Result<(), String> {
         self.peak = self.peak.max(level);
-        // The `nesting` row of the compile-cost budget table (ADR-0030).
         let max = almide_base::budget::limit(almide_base::budget::BudgetId::Nesting);
         almide_base::budget::observe(almide_base::budget::BudgetId::Nesting, level as u64);
         if level as u64 > max {
@@ -288,8 +244,6 @@ impl Parser {
         p
     }
 
-    /// Apply an enclosing module's caseless type-side names (#1456) to this
-    /// parser's tokens — for a sub-parse that cannot see the declarations.
     pub(crate) fn with_caseless_type_names(mut self, names: &std::collections::HashSet<String>) -> Self {
         caseless::reclassify(&mut self.tokens, names);
         self.caseless_type_names.extend(names.iter().cloned());

@@ -1,5 +1,3 @@
-//! Stage-2 investment probe: where do the 4.42 ms of a per-file check go?
-//! Replicates check_file_json's phases with timers. Measurement only.
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -47,8 +45,6 @@ fn main() {
                 checker.env.self_module_name = Some(almide::intern::sym(&pid.name));
             }
             let before = checker.diagnostics.len();
-            // A module with no source entry is the bundled stdlib: mark its origin
-            // so E085 does not judge its `@intrinsic`s against the entry file's path.
             checker.in_bundled_module = !sources.contains_key(name);
             checker.infer_module(mod_prog, name);
             checker.in_bundled_module = false;

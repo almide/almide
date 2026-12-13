@@ -1,10 +1,3 @@
-//! #3753: a small-shape matrix product `a * b` (literal dims <= 8,
-//! unrolled by `MatrixShapeSpec` into an `InlineRust` block) used as the
-//! argument of another matrix runtime call failed the native build with
-//! rustc E0308 (`expected AlmideMatrix, found AlmideRcCow<AlmideMatrix>`):
-//! the block rendered as `&{ ..; AlmideRcCow::from(..) }`, and rustc checks a
-//! block tail against the raw type the `&AlmideMatrix` param expects. Wasm
-//! ran it. Each line below is one argument position of the shape class.
 use std::process::Command;
 
 const SRC: &str = r#"fn main() -> Unit = {

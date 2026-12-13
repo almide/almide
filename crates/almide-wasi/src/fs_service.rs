@@ -1,25 +1,3 @@
-//! The p1 fs service (#2742): the `fs.*` host ops (and `env.os` /
-//! `fs.temp_dir` / `env.cwd`, which answer from the same environment) over
-//! WASI preview 1, for a stock-runtime artifact.
-//!
-//! Before this, the p1 shim served none of them, so the build path's op
-//! audit rerouted every fs program to the incumbent emitter — 25 programs of
-//! the #2739 census. The service is written as WAT (`fs_service.wat`) and
-//! SPLICED into the artifact by `to_wasi`:
-//!
-//!   - it ships only when the emitted op set reaches one of [`FS_SERVICE_OPS`]
-//!     (the #1841 gate: a hello-world artifact keeps its five imports), and
-//!     only the functions and imports reachable from the ops present;
-//!   - its `wasi_snapshot_preview1` imports reuse the artifact's own where the
-//!     name matches and append the rest;
-//!   - it answers through the same `g_ppos` / `g_plen` staging `host_read`
-//!     copies from, and takes the guest's free heap as its per-call arena.
-//!
-//! The reference is the embedded host's `fs_dispatch` (almide-wasm-run),
-//! which answers what native `std::fs` answers; the error texts come from
-//! `almide_base::fs_errno`, the table every leg spells from (its Display and
-//! its classified rows alike).
-
 use wasm_encoder::reencode::{Reencode, RoundtripReencoder};
 use wasm_encoder::{CodeSection, ConstExpr, DataSection, GlobalSection, ValType};
 use wasmparser::{Parser, Payload};
@@ -61,23 +39,12 @@ pub const FS_SERVICE_OPS: &[(i32, &str, i32)] = &[
     (42, "op_nop", 42),
     (51, "op_read_lines", 51),
     (52, "op_read_lines", 52),
-    // 61: fold_lines_range (and fold_lines_chunked's worker read) — the raw
-    // bytes reader under the range's name; the guest walks the bytes and
-    // validates UTF-8 only in what it reads (#2744, #3758).
-    // 62: fold_lines_chunked's size probe — the file-size body under its name.
     (61, "op_read_bytes", 61),
     (62, "op_file_size", 62),
-    // 63/64: the Bytes-typed readers `fs.read_bytes` / `_if_exists`, ops
-    // 14/25's bodies under their own op (#2890).
     (63, "op_read_bytes", 63),
     (64, "op_read_bytes_if_exists", 64),
-    // 66: fs.append_bytes, op 16's append (fdflags APPEND) under its own
-    // name (#4382).
     (66, "op_append", 66),
-    // 164: fs.append_text_synced, op 16's append then fd_datasync (#5132).
     (164, "op_append_synced", 164),
-    // 120..=125: the rooted family by descriptor (#4084) — a walk from the
-    // root that follows no symlink, then the plain call's body.
     (120, "op_root_read", 120),
     (121, "op_root_read", 121),
     (122, "op_root_list", 122),
@@ -86,9 +53,6 @@ pub const FS_SERVICE_OPS: &[(i32, &str, i32)] = &[
     (125, "op_root_remove", 125),
 ];
 
-/// The ops whose bodies read a directory with `fd_readdir` (`$names_at`):
-/// list_dir, remove_all, walk, glob and the rooted list / remove. A stock
-/// runtime can refuse such a read with `ilseq` (#4391).
 const READS_DIRECTORIES: &[i32] = &[9, 11, 23, 39, 122, 125];
 
 /// Whether the fs service answers `op`.
@@ -96,9 +60,6 @@ pub fn serves(op: i32) -> bool {
     FS_SERVICE_OPS.iter().any(|(o, _, _)| *o == op)
 }
 
-/// The Almide call an fs op came from, so an error names what the WRITER
-/// wrote rather than the host primitive that served it (#2090). The embedded
-/// host spells its messages from this table too.
 const FS_OP_NAMES: &[(i32, &str)] = &[
     (1, "fs.read_text"),
     (2, "fs.write_text"),
@@ -127,9 +88,6 @@ const FS_OP_NAMES: &[(i32, &str)] = &[
     (62, "fs.fold_lines_chunked"),
     (63, "fs.read_bytes"),
     (64, "fs.read_bytes_if_exists"),
-    // 120..=125: the rooted family's descriptor ops (#4084), each under the
-    // PLAIN call whose answer it gives on `<root>/<segments>` (123, exists,
-    // answers no io error, so it needs no name).
     (120, "fs.read_text"),
     (121, "fs.read_bytes"),
     (122, "fs.list_dir"),
@@ -139,11 +97,9 @@ const FS_OP_NAMES: &[(i32, &str)] = &[
 
 /// The call name of an fs op (`"fs"` for one without its own row).
 pub fn fs_op_name(op: i32) -> &'static str {
-    // fs.append_bytes (#4382) declares its name beside its op family, and
     if almide_wasm::host_ops::FS_APPEND_BYTES.contains(&op) {
         return almide_wasm::host_ops::FS_APPEND_BYTES_CALL;
     }
-    // fs.append_text_synced (#5132) the same way.
     if almide_wasm::host_ops::FS_APPEND_SYNCED.contains(&op) {
         return almide_wasm::host_ops::FS_APPEND_SYNCED_CALL;
     }
@@ -151,11 +107,9 @@ pub fn fs_op_name(op: i32) -> &'static str {
 }
 
 const TEMPLATE: &str = include_str!("fs_service.wat");
-/// The statics' offset within the fs page (the layout in fs_service.wat).
 const STATICS: u32 = 1024;
 const STATICS_END: u32 = 8192;
 
-/// The WAT of the service for the ops in `ops`, its page at `fsp`.
 fn service_wat(fsp: u32, ops: &[i32]) -> String {
     service_wat_ext(fsp, ops, "")
 }
@@ -192,18 +146,12 @@ pub fn service_wat_ext(fsp: u32, ops: &[i32], extra_arms: &str) -> String {
         tail.push_str(&format!("  (func $s_{name} (result i32 i32) (i32.const {at}) (i32.const {len}))\n"));
     }
     tail.push_str("  (func $errno_text (param $e i32) (result i32 i32)\n");
-    // Both kinds of row (C-273): the Display rows and the classified ones.
     for (wasi, text) in almide_base::fs_errno::wasi_texts() {
         let (at, len) = place(text.as_bytes());
         tail.push_str(&format!(
             "    (if (i32.eq (local.get $e) (i32.const {wasi})) (then (return (i32.const {at}) (i32.const {len}))))\n"
         ));
     }
-    // The bounded reader's two refusals (#4201) under pseudo-errnos past
-    // every WASI code: `$read_fd` answers them, the texts are almide-base's.
-    // The host-limitation row (#4391): a stock runtime's `ilseq` refusal of
-    // a name that is not UTF-8, classified instead of `wasi errno 25`. Only
-    // a module that reads a directory carries it.
     let ilseq = ops.iter().any(|op| READS_DIRECTORIES.contains(op));
     let host_rows = ilseq.then_some((u32::from(almide_base::fs_errno::FS_HOST_ILSEQ_WASI), almide_base::fs_errno::FS_HOST_ILSEQ_TEXT));
     for (code, text) in [
@@ -233,8 +181,6 @@ pub fn service_wat_ext(fsp: u32, ops: &[i32], extra_arms: &str) -> String {
     tail.push_str(&format!("    (i32.const {at}) (i32.const {len}))\n"));
     assert!(STATICS + blob.len() as u32 <= STATICS_END, "fs service statics overflow their span");
 
-    // The dispatcher: one arm per op the module reaches, so everything else
-    // in the template stays unreachable and is not spliced.
     tail.push_str(
         "  (func $fs (export \"fs\") (param $op i32) (param $a i32) (param $al i32) (param $b i32) (param $bl i32) (result i64)\n    (call $prologue)\n",
     );
@@ -255,21 +201,15 @@ pub fn service_wat_ext(fsp: u32, ops: &[i32], extra_arms: &str) -> String {
 /// The bytes the fs service's page takes past the park.
 pub const FS_PAGE: u64 = 65536;
 
-/// The WASI imports of the artifact the service can share by name: the base
-/// five, at their fixed indices.
 const BASE_IMPORTS: [&str; 5] = ["fd_write", "proc_exit", "random_get", "clock_time_get", "fd_read"];
 
-/// The parsed service module, before any splice decision.
 #[derive(Default)]
 struct Parsed {
     types: Vec<(Vec<ValType>, Vec<ValType>)>,
-    /// (module, name, type index) of each function import, in index order.
     imports: Vec<(String, String, u32)>,
-    /// The `shim.*` global imports by name, in index order.
     global_imports: Vec<String>,
     globals: Vec<(wasm_encoder::GlobalType, ConstExpr)>,
     func_types: Vec<u32>,
-    /// The direct callees of each defined function.
     calls: Vec<Vec<u32>>,
     entry: Option<u32>,
 }
@@ -328,8 +268,6 @@ impl Parsed {
         }
     }
 
-    /// Every function index reachable from `entry` over direct calls (the
-    /// service has no tables, so a call is the only edge).
     fn reachable(&self, entry: u32) -> Vec<bool> {
         let n_imp = self.imports.len() as u32;
         let mut reached = vec![false; self.imports.len() + self.func_types.len()];

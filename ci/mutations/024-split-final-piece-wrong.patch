@@ -1,12 +1,12 @@
 diff --git a/crates/almide-wasm/src/value_helpers.rs b/crates/almide-wasm/src/value_helpers.rs
-index 20fe6bb3a..d8f4e798a 100644
+index 6dd6dbc..72f8d89 100644
 --- a/crates/almide-wasm/src/value_helpers.rs
 +++ b/crates/almide-wasm/src/value_helpers.rs
-@@ -271,6 +271,7 @@ pub(crate) fn emit_string_split_helper() -> Function {
+@@ -236,6 +236,7 @@ pub(crate) fn emit_string_split_helper() -> Function {
+     i.end();
      i.end();
      kmp.emit_free(&mut i);
-     // final piece [start, slen)
-+    i.i32_const(0).local_set(start); // [MUTANT]
++    i.i32_const(0).local_set(start);
      i.local_get(slen).local_get(start).i32_sub().call(F_ALLOC).local_set(piece);
      i.local_get(piece).i32_const(pay).i32_add();
      i.local_get(sb).i32_const(pay).i32_add().local_get(start).i32_add();

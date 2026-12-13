@@ -1,24 +1,9 @@
-//! #2345 / #2348: a local binding wins over a module of the same name in the
-//! member path, as it already does for a bare identifier.
-//!
-//! These cells are the WHOLE of the evidence for the rule. No program in the
-//! corpus binds a module's name and then calls through it — a scan of 1903
-//! `.almd` files across stdlib, spec, tools, examples and research finds zero,
-//! confirmed independently by two detectors each proven to fire on the shapes
-//! below. So every gate stays green whether the rule is right or wrong, and a
-//! green suite says nothing about it. The exposure is in USER code, where
-//! `let list = [...]`, `let string = "..."` and `let map = {...}` are exactly
-//! what gets written when a variable holds that type.
 use std::process::Command;
 
 fn bin() -> String {
     std::env::var("ALMIDE_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_almide").to_string())
 }
 
-/// Returns (accepted, json). NOTE the accepted flag comes from a PLAIN check,
-/// not from the `--json` run: `check --json` exits 0 even when it emitted
-/// errors (#2350), so its status cannot be used as the verdict. Two runs is
-/// the price of not asserting on a status that is always success.
 fn check(program: &str) -> (bool, String) {
     let directory = tempfile::tempdir().unwrap();
     let source = directory.path().join("shadow.almd");
@@ -43,9 +28,6 @@ fn check(program: &str) -> (bool, String) {
     (accepted, text)
 }
 
-/// The `secondary` arrays of every diagnostic row in a `check --json` run's
-/// output — the `diagnostics` array of its one envelope line (#4590). Read
-/// structurally, so the assertions below do not depend on key order.
 fn secondaries(text: &str) -> Vec<serde_json::Value> {
     text.lines()
         .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
@@ -54,14 +36,10 @@ fn secondaries(text: &str) -> Vec<serde_json::Value> {
         .collect()
 }
 
-/// Whether some diagnostic carries a secondary span whose first entry is on `line`.
 fn has_secondary_on_line(text: &str, line: u64) -> bool {
     secondaries(text).iter().any(|s| s[0]["line"].as_u64() == Some(line))
 }
 
-/// The shape that reached codegen: both readings are well typed at one
-/// argument, so nothing objected and rustc got invalid Rust. `almide 0.62.0`
-/// answers "No errors found" for both of these.
 #[test]
 fn a_shadowed_module_call_is_rejected_at_check_time() {
     for program in [
@@ -77,12 +55,6 @@ fn a_shadowed_module_call_is_rejected_at_check_time() {
     }
 }
 
-/// #4254: the PIPE spelling of the same call. `xs |> list.len` is the call
-/// `list.len(xs)`, and with a local `list` that call goes through the local —
-/// the lowering already read it so, but the pipe's own module resolution ran
-/// ahead of the local and `check` passed a program both legs then refused
-/// (rustc E0061 natively, E082 on wasm). The pipe now takes the written call's
-/// route, so check refuses with the same arity error and the shadow hint.
 #[test]
 fn a_shadowed_module_pipe_is_rejected_at_check_time() {
     for program in [
@@ -97,8 +69,6 @@ fn a_shadowed_module_pipe_is_rejected_at_check_time() {
     }
 }
 
-/// The negative control of the pipe cell: without a local, the same pipes are
-/// module calls and check clean.
 #[test]
 fn an_unshadowed_module_pipe_still_checks() {
     let (ok, text) = check(
@@ -107,17 +77,11 @@ fn an_unshadowed_module_pipe_still_checks() {
     assert!(ok, "{text}");
 }
 
-/// The receiver is the local, so the count the author reads is off by one.
-/// Without this note the message asks them to recount arguments they counted
-/// correctly (#2349) — the mistake is at the binding, usually lines above.
 #[test]
 fn the_arity_error_explains_the_receiver_and_points_at_the_binding() {
     let (_, text) = check(
         "fn main() -> Unit = {\n  let list = [3, 1, 2]\n  println(int.to_string(list.len(list)))\n}\n",
     );
-    // The format has no `note` field — the explanation rides in `hint`, and
-    // the binding site is a `secondary` span (the shape E006 uses for
-    // "declared as effect fn here").
     assert!(
         text.contains("local binding"),
         "the hint must say the receiver is the local:\n{text}"
@@ -132,9 +96,6 @@ fn the_arity_error_explains_the_receiver_and_points_at_the_binding() {
     );
 }
 
-/// An explicitly imported module loses to a local of the same name, and the
-/// import is then genuinely dead — E060 says so. E006 must NOT fire: the call
-/// is the local's field, not the stdlib effect fn (#2345).
 #[test]
 fn an_explicit_import_loses_to_a_local_of_the_same_name() {
     let (_, text) = check(
@@ -150,11 +111,6 @@ fn an_explicit_import_loses_to_a_local_of_the_same_name() {
     );
 }
 
-/// An AUTO-imported module already loses to a local today — this is the cell
-/// that makes the old behaviour self-inconsistent rather than a chosen rule,
-/// and it must not change. Note there is no import statement here, so nothing
-/// surfaces the shadow: for `list`/`string`/`map`/`set` the shadow is silent,
-/// and that silent case is the common one.
 #[test]
 fn an_auto_imported_module_still_loses_to_a_local() {
     let directory = tempfile::tempdir().unwrap();
@@ -173,10 +129,6 @@ fn an_auto_imported_module_still_loses_to_a_local() {
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "x");
 }
 
-/// The escape cells: the local's type does not satisfy the module fn's first
-/// parameter, so these never reached codegen even before the fix. They still
-/// must be rejected, and they are now rejected as what they are — a method on
-/// the local — rather than as a module call that no longer happens.
 #[test]
 fn a_shadowing_binding_of_the_wrong_type_is_still_rejected() {
     let (ok, text) = check(
@@ -192,12 +144,6 @@ fn a_shadowing_binding_of_the_wrong_type_is_still_rejected() {
     assert!(text.contains("E004"), "expected the arity error:\n{text}");
 }
 
-/// The two shapes real downstream packages are actually built from, neither of
-/// which occurs anywhere in this repo — an EXPLICITLY IMPORTED stdlib module
-/// (`path` is stdlib but not auto-imported) and a USER module. Found by the
-/// downstream session scanning 4,172 `.almd` files of real code; both answer
-/// `No errors found` on 0.62.0 and then emit invalid Rust, the second as
-/// `label(store, store.clone())` with the qualifier dropped entirely.
 #[test]
 fn an_imported_stdlib_module_and_a_user_module_are_both_covered() {
     let (accepted, text) = check(
@@ -237,11 +183,6 @@ fn an_imported_stdlib_module_and_a_user_module_are_both_covered() {
     );
 }
 
-/// A PARAMETER named after a module is a local binding too, and it is the
-/// shape with no `let` to point at — the secondary span is omitted rather
-/// than guessed. The downstream scan covers six binding forms (`let`/`var`,
-/// tuple destructuring, `for`, fn param, lambda param, match binder); this is
-/// the one the earlier matrix missed.
 #[test]
 fn a_parameter_named_after_a_module_is_a_local_too() {
     let (accepted, text) = check(
@@ -259,9 +200,6 @@ fn a_parameter_named_after_a_module_is_a_local_too() {
     );
 }
 
-/// The control the whole change rests on: an UNSHADOWED module call is
-/// untouched. If this ever fails, the guard is firing on module calls rather
-/// than on shadowed ones.
 #[test]
 fn an_unshadowed_module_call_is_unaffected() {
     for program in [
@@ -274,14 +212,6 @@ fn an_unshadowed_module_call_is_unaffected() {
     }
 }
 
-/// #2366: when the shadow lands on E002 instead of E004, the explanation must
-/// come too. Which of the two fires turns on whether the local's type happens
-/// to carry a method of that name — invisible from the source — so without
-/// this the same mistake is explained or not by accident.
-///
-/// The old hint was worse than silence: `Almide doesn't use method-call
-/// syntax. Write `string.<fn>(x)`` instructed the author to write the shape
-/// they had already written, on a module that is not the one they meant.
 #[test]
 fn an_e002_under_a_shadow_names_the_shadow_and_not_the_receiver_type() {
     let (accepted, text) = check(
@@ -303,9 +233,6 @@ fn an_e002_under_a_shadow_names_the_shadow_and_not_the_receiver_type() {
     );
 }
 
-/// The control the fix rests on: an unshadowed receiver keeps the generic
-/// method-syntax hint AND its rewrite. Over-correcting into "never suggest
-/// `module.fn(x)`" would break the common case to fix the rare one.
 #[test]
 fn an_unshadowed_typo_keeps_the_method_syntax_hint_and_its_rewrite() {
     let (accepted, text) = check(

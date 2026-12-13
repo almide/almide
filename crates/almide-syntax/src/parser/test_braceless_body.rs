@@ -1,7 +1,3 @@
-//! #3370: an indented line after a braceless `fn … =` body names the cause
-//! and shows the braced rewrite; every other stray top-level token keeps the
-//! generic "Expected top-level declaration".
-
 #[cfg(test)]
 mod tests {
     use crate::diagnostic::Diagnostic;
@@ -63,7 +59,6 @@ mod tests {
 
     #[test]
     fn same_line_trailing_token_is_not_this_shape() {
-        // `2` does not open its own line, so indentation says nothing about it.
         let mut parser = Parser::new(Lexer::tokenize("fn main() -> Int = 1 2\n"));
         let _ = parser.parse();
         assert!(!parser.errors.iter().any(is_braces_diag));

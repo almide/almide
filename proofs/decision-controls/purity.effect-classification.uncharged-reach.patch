@@ -3,7 +3,7 @@
 diff --git a/crates/almide-ir/src/effect.rs b/crates/almide-ir/src/effect.rs
 --- a/crates/almide-ir/src/effect.rs
 +++ b/crates/almide-ir/src/effect.rs
-@@ -487,7 +487,7 @@ pub fn uncharged_fns_reaching_a_category(extra: Option<(&str, &'static almide_la
+@@ -467,7 +467,7 @@ pub fn uncharged_fns_reaching_a_category(extra: Option<(&str, &'static almide_la
              let at_the_conformer = fn_is_effect(d)
                  && declared_categories(d).is_some_and(|c| c.is_empty())
                  && !crate::host_reach::stdlib_fn_reaches_category_but_dispatch(m, fn_name(d));

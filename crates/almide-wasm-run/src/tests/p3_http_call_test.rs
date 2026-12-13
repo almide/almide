@@ -1,8 +1,3 @@
-//! The http call shim's helpers against what native runs: Rust's
-//! `String::from_utf8_lossy`, the call core's
-//! `http_stream_incomplete_utf8_tail`, i64 formatting — the helpers
-//! instantiated alone on wasmtime and fed a corpus of valid, broken and
-//! random UTF-8 — and the call texts against the call core's own answers.
 use super::*;
 use wasm_encoder::{ExportSection, Module, TypeSection};
 
@@ -17,7 +12,6 @@ struct H {
     tail: wasmtime::TypedFunc<(i32, i32), i32>,
 }
 
-/// `lossy`, `dec` and a wrapper around the inline tail check, alone.
 fn harness() -> H {
     use ValType::{I32, I64};
     let mut types: Vec<(Vec<ValType>, Vec<ValType>)> = Vec::new();
@@ -97,8 +91,6 @@ impl Lcg {
     }
 }
 
-/// Valid text, every malformation class from_utf8_lossy distinguishes,
-/// and random bytes biased toward the lead and continuation ranges.
 fn corpus() -> Vec<Vec<u8>> {
     let mut out: Vec<Vec<u8>> = [
         "", "a", "café", "日本語", "🎉x", "a\u{10FFFF}b", "\u{7FF}\u{800}\u{FFFF}\u{10000}",
@@ -166,14 +158,12 @@ fn numbers_render_as_rust_renders_them() {
     }
 }
 
-/// A loopback listener that accepts (the backlog does) and never answers.
 fn silent() -> (std::net::TcpListener, String) {
     let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
     let url = format!("http://127.0.0.1:{}/", l.local_addr().expect("addr").port());
     (l, url)
 }
 
-/// The texts the shim lays out are the ones native's call core answers.
 #[test]
 fn the_texts_are_the_call_cores() {
     use almide_rt_core::http_client_core as core;
@@ -187,7 +177,6 @@ fn the_texts_are_the_call_cores() {
     assert_eq!(core::http_call_wait(&total).err(), Some(format!("{}50{}", HC_TEXT_TOTAL[0], HC_TEXT_TOTAL[1])));
     let idle = core::http_call_spawn("GET", &url, "", Vec::new(), 0, 50).expect("start");
     assert_eq!(core::http_call_wait(&idle).err(), Some(format!("{}50{}", HC_TEXT_IDLE[0], HC_TEXT_IDLE[1])));
-    // The embedded host's text for an id it never issued.
     let calls = std::sync::Mutex::new(crate::http_call_host::HttpCalls::default());
     let (packed, bytes) = crate::http_call_host::by_id(&calls, OP_HC_STATE, 7);
     assert_eq!(packed >> 32, 1);

@@ -1,20 +1,3 @@
-//! #4955: the dojo task-bank shapes of a `!` whose operand is not a bound
-//! carrier or a call, each refused on wasm as an INCOMPLETE certificate
-//! (C-462) where v0.69.1 ran them:
-//!
-//! - a fallible callback ending in a written `ok(v)!`: the fallible-tail lift
-//!   wraps the List-typed tail, so the frame returns `ok(ok(acc + [n])!)`;
-//! - a callback ending in `match .. { some(o) => err(..), none => ok(..) }!`;
-//! - `seats = apply(seats, parse(p)!, no)!`, which arg_temps.rs makes a block
-//!   carrier `{ let t = parse(p)!; apply(seats, t, no) }!`;
-//! - `some(v)!` in an Option fn.
-//!
-//! The witness gate admitted only `err(m)!` among them (`payload:Unwrap`,
-//! `assign:Unwrap`). Each is an owned carrier born at the site (every value
-//! leaf a constructor or a program call), the route `err(m)!` takes; the
-//! program is now certified and runs the same on both targets without
-//! `--allow-incomplete-verification`.
-
 use std::process::Command;
 
 fn run(src: &std::path::Path, target: Option<&str>) -> (bool, String, String) {

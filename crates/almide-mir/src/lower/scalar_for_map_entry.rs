@@ -1,6 +1,3 @@
-// C-013: an undestructured map loop binds the whole entry, not its key.
-// Build that checked tuple from the same key/value reads used by `(k, v)`.
-// A tuple escaping the loop owns its fields through the usual MIR copies.
 impl LowerCtx {
     fn native_map_entry_binding(&mut self, var: VarId, iterable: &IrExpr, body: &[IrStmt])
         -> Option<(Vec<VarId>, Vec<IrStmt>)> {

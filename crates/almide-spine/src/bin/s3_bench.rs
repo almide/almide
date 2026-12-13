@@ -1,16 +1,3 @@
-//! Gate (g) harness — unit 4 stage 1 (ARCHITECTURE.md §6.5):
-//! warm full-loop (front end + REAL check) vs the batch equivalent.
-//!   cargo run --release -p almide-spine --bin s3_bench
-//!
-//! Batch model: what per-file compiles pay today (`almide check` / the test
-//! runner) — every invocation re-runs the whole front end + check for its
-//! file, stdlib inference included. One batch round = that, over every
-//! qualifying file, on a FRESH database (no memoization). Warm model: one
-//! persistent database; each round edits one file and re-derives everything.
-//!
-//! Purity contract: only stdlib-only-import files qualify (s3.rs); the rest
-//! are counted and reported as excluded, never silently dropped.
-
 use almide_spine::s3::{check_file_json_v3 as check_file_json, stdlib_only, FILE_CHECK_EXECUTIONS};
 use almide_spine::{SourceFile, SpineDb};
 use salsa::Setter;
@@ -40,7 +27,6 @@ fn main() {
     walk(&root.join("spec"), &mut files);
     files.sort();
 
-    // Prefilter: parseable + stdlib-only imports (purity contract).
     let mut sources: Vec<(String, String)> = Vec::new();
     let mut excluded = 0usize;
     for p in &files {
@@ -57,7 +43,6 @@ fn main() {
     println!("corpus: {} qualifying files ({} lines), {} excluded (non-stdlib imports or parse failure)",
         sources.len(), total_lines, excluded);
 
-    // ── batch: fresh db per round = per-file compiles with no reuse ─────────
     let mut batch_ms = Vec::new();
     let mut total_diags = 0usize;
     for _ in 0..3 {
@@ -75,14 +60,12 @@ fn main() {
     let batch = median(batch_ms);
     println!("batch full check (fresh per round): {batch:.0} ms; {total_diags} diagnostics");
 
-    // ── warm: persistent db, one-file edits ─────────────────────────────────
     let mut db = SpineDb::default();
     let inputs: Vec<SourceFile> = sources.iter()
         .map(|(p, t)| SourceFile::new(&db, p.clone(), t.clone())).collect();
     for f in &inputs {
         std::hint::black_box(check_file_json(&db, *f));
     }
-    // Memo sanity: a no-edit sweep must run zero checks.
     FILE_CHECK_EXECUTIONS.store(0, Ordering::Relaxed);
     for f in &inputs {
         std::hint::black_box(check_file_json(&db, *f));

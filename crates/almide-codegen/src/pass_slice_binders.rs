@@ -1,33 +1,3 @@
-//! SliceBindersPass: a `match` over `string.split_once` / `strip_prefix` /
-//! `strip_suffix` whose payload binders are only READ binds them as `&str`
-//! slices of the subject instead of fresh `String`s.
-//!
-//! Target: Rust only. Runs after BorrowLowering, on the final IR.
-//!
-//! `string.split_once(line, ";")` returns `(String, String)?`, and the native
-//! runtime builds both halves as owned copies — two allocations and two frees
-//! per call, and a parse loop that splits every line (`station;12.3` then
-//! `12` / `3`) pays four or five of them where hand-written Rust pays none:
-//! `str::split_once` hands back two slices of the line. Nothing in Almide can
-//! observe the difference between a `String` and a `&str` with the same bytes
-//! — what a binder is used FOR decides whether the copy was ever needed.
-//!
-//! The match switches to the runtime's `_ref` twin (`Option<(&str, &str)>`)
-//! when every occurrence of every payload binder is one of:
-//!   - a `&str` read (`Borrow { as_str }`, rendered `&*b`) — unchanged;
-//!   - a consumed value (a call argument, a constructor field or element, a
-//!     `let` initializer, a branch result) or an explicit `Clone` — rewritten
-//!     to `b.to_string()`, so the one allocation the consumer needs happens
-//!     where it is consumed (the `String` the runtime built was that same
-//!     allocation, made earlier);
-//! and the subject borrows a variable (or a literal) that the arms never
-//! write or hand on — the slices point into it for as long as the arms run.
-//! Any other use (a comparison, an interpolation part, a method receiver, a
-//! capture) keeps the owned twin: those render against a `String` today and
-//! are not re-proved here. The pass never adds an allocation: a binder with no
-//! consumed use saves its copy, one with `k` consumed uses costs the `k` it
-//! already cost (the move was the runtime's copy, the clones were the rest).
-
 use std::collections::HashSet;
 use almide_base::intern::sym;
 use almide_ir::*;
@@ -37,12 +7,11 @@ use almide_lang::types::Ty;
 use super::pass::{NanoPass, PassResult, Target};
 
 #[derive(Debug)]
-pub struct SliceBindersPass;
+pub(crate) struct SliceBindersPass;
 
 impl NanoPass for SliceBindersPass {
     fn name(&self) -> &str { "SliceBinders" }
     fn targets(&self) -> Option<Vec<Target>> { Some(vec![Target::Rust]) }
-    /// Reads the FINAL spelling of every borrow and clone.
     fn depends_on(&self) -> Vec<&'static str> { vec!["BorrowLowering"] }
 
     fn run(&self, mut program: IrProgram, _target: Target) -> PassResult {
@@ -65,7 +34,6 @@ impl NanoPass for SliceBindersPass {
     }
 }
 
-/// The borrowing twin of a substring-returning runtime fn.
 fn slice_twin(symbol: &str) -> Option<&'static str> {
     match symbol {
         "almide_rt_string_split_once" => Some("almide_rt_string_split_once_ref"),
@@ -82,8 +50,6 @@ fn var_id(e: &IrExpr) -> Option<VarId> {
     }
 }
 
-/// A subject argument the slices may point into: a borrowed variable (the
-/// variable is returned, to be checked against the arms) or a literal.
 fn borrowed_source(arg: &IrExpr) -> Result<Option<VarId>, ()> {
     match &arg.kind {
         IrExprKind::LitStr { .. } => Ok(None),
@@ -96,8 +62,6 @@ fn borrowed_source(arg: &IrExpr) -> Result<Option<VarId>, ()> {
     }
 }
 
-/// The payload binders of `some(b)` / `some((a, b))` arms, or `None` when a
-/// pattern has any other shape (a literal, a nested constructor).
 fn payload_binders(arms: &[IrMatchArm]) -> Option<HashSet<VarId>> {
     let mut out = HashSet::new();
     let leaf = |p: &IrPattern, out: &mut HashSet<VarId>| match p {
@@ -119,8 +83,6 @@ fn payload_binders(arms: &[IrMatchArm]) -> Option<HashSet<VarId>> {
     Some(out)
 }
 
-/// Does every occurrence of `binders` and `sources` in the arms keep to the
-/// shapes the module doc lists?
 struct Audit<'a> {
     binders: &'a HashSet<VarId>,
     sources: &'a HashSet<VarId>,
@@ -132,7 +94,6 @@ impl Audit<'_> {
         var_id(e).is_some_and(|id| self.binders.contains(&id))
     }
 
-    /// `e` sits where its value is consumed: a bare binder there is an owned use.
     fn value(&mut self, e: &IrExpr) {
         if !self.is_binder(e) {
             self.visit_expr(e);
@@ -144,7 +105,6 @@ impl Audit<'_> {
         self.value(&arm.body);
     }
 
-    /// The kinds whose children are consumed values; `false` = not one.
     fn value_children(&mut self, e: &IrExpr) -> bool {
         match &e.kind {
             IrExprKind::Call { target, args, .. } | IrExprKind::TailCall { target, args } => {
@@ -188,19 +148,13 @@ impl IrVisitor for Audit<'_> {
     fn visit_expr(&mut self, e: &IrExpr) {
         if !self.ok { return; }
         match &e.kind {
-            // A read through a shared borrow: `&*b` is a `&str` either way,
-            // and `&*src` / `&src` leave the source in place.
             IrExprKind::Borrow { expr, mutable: false, as_str } => match var_id(expr) {
                 Some(id) if self.sources.contains(&id) => {}
                 Some(id) if self.binders.contains(&id) => self.ok = *as_str,
                 _ => self.visit_expr(expr),
             },
             IrExprKind::Clone { expr } if self.is_binder(expr) => {}
-            // Anything else reaching a binder or the source bare: a use the
-            // `&str` spelling is not proved for (a move of the source, a
-            // comparison, an interpolation part, a receiver).
             IrExprKind::Var { id } if self.binders.contains(id) || self.sources.contains(id) => self.ok = false,
-            // A closure would capture the slice past the match.
             IrExprKind::Lambda { .. } => {
                 let free = almide_ir::free_vars::free_vars(e, &HashSet::new());
                 if free.iter().any(|id| self.binders.contains(id) || self.sources.contains(id)) {
@@ -234,7 +188,6 @@ impl IrVisitor for Audit<'_> {
     }
 }
 
-/// Rewrites every remaining owned read of a binder to `b.to_string()`.
 struct OwnReads<'a> {
     binders: &'a HashSet<VarId>,
 }

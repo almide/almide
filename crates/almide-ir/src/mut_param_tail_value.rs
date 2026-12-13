@@ -1,45 +1,3 @@
-//! Phase 3b of the C-132 move-mode rewrite (#3662, #3664): fold the
-//! write-back of a tail call that forwards the `mut` params into the tail
-//! leaves. A fn with one `mut` param and a non-Unit return was rewritten to
-//!
-//!   fn go(s, i) -> (T, Buf) = {
-//!     let __mp_ret = if i == 0 then s
-//!                    else { …; { let (__mp_res, __mp_buf) = go(s, i - 1); s = __mp_buf; __mp_res } };
-//!     (__mp_ret, s)
-//!   }
-//!
-//! so the recursive call is followed by its write-back and the final pairing:
-//! it is not a tail call, and deep recursion keeps one frame per level on
-//! wasm (native's TCO loop does not). Folding pushes the pairing into every
-//! leaf of the tail `if` / `match` tree:
-//!
-//!   fn go(s, i) -> (T, Buf) = if i == 0 then (s, s) else { …; go(s, i - 1) }
-//!
-//! A write-back leaf whose callee returns the SAME tuple becomes the bare
-//! call — the call's tuple is exactly the fn's own after the write-back — and
-//! any other leaf `x` becomes the tail the rewrite built with `x` in the
-//! value slot (`(x, s)`), the order the old `let __mp_ret = x; (__mp_ret, s)`
-//! evaluated in. The call is then in tail position with the fn's own return
-//! type, so the emitter takes its self-loop / `return_call` route (C-178).
-//!
-//! The same fold covers every move-mode form (#3664):
-//! * several `mut` params — the tuple holds every buffer, `(ret, b1, …, bN)`,
-//!   and the write-back assigns each in order;
-//! * a was-Unit fn — the tail holds the buffers only (`{ <body>; (b1, …) }`,
-//!   or `{ <body>; b }` for one param when phase 3 did not fold it), a leaf
-//!   `x` becomes `{ x; (b1, …) }`;
-//! * a never-err effect fn — the call is `f(..)!`, which propagates exactly
-//!   as the folded tail `f(..)!` does;
-//! * a can-err effect fn that carries its buffers on the err arm
-//!   (`mut_param_err_carry`) — the tail is `ok(<tuple>)`, and the write-back
-//!   is the arm-wise `match f(..) { ok(..) => { <wb>; r }, err((e, ..)) =>
-//!   { <wb>; err((e, p..))! } }`, which yields exactly the callee's Result.
-//!
-//! NARROW by construction: only a body that is the exact block phase 1 built,
-//! and only write-back leaves the call-site rewriter built for these same
-//! params, in order, with a callee of the same tuple (and carrier). Anything
-//! else is left untouched.
-
 use crate::mut_param::{mut_call_spelling, scope_key, MutFns};
 use crate::*;
 use almide_lang::types::Ty;
@@ -56,9 +14,6 @@ pub(crate) fn fold_value_tail_writebacks(program: &mut IrProgram, mut_fns: &MutF
     }
 }
 
-/// What a leaf fold needs: the fn's buffers (in slot order), its value type
-/// (None = was-Unit), the tuple it pairs them in, and the err-carrying
-/// carrier when it has one.
 struct Shape<'a> {
     bufs: Vec<(VarId, Ty)>,
     orig: Option<Ty>,
@@ -69,13 +24,10 @@ struct Shape<'a> {
 }
 
 impl Shape<'_> {
-    /// The fn's return type: the carrier, or the bare tuple.
     fn ret(&self) -> &Ty {
         self.carrier.as_ref().unwrap_or(&self.pair)
     }
 
-    /// The tail phase 1 built around the value `x`: `(x, b1, …)`, the bare
-    /// buffer for a was-Unit single param, under `ok(..)` for a carrier.
     fn pack(&self, x: Option<IrExpr>) -> IrExpr {
         let mut elements: Vec<IrExpr> = x.into_iter().collect();
         elements.extend(self.bufs.iter().map(|(v, t)| var(*v, t.clone())));
@@ -90,7 +42,6 @@ impl Shape<'_> {
         }
     }
 
-    /// Is `e` the tail [`Self::pack`] builds around `ret`?
     fn is_pack(&self, e: &IrExpr, ret: Option<VarId>) -> bool {
         let e = match (&self.carrier, &e.kind) {
             (Some(_), IrExprKind::ResultOk { expr }) => &**expr,
@@ -105,8 +56,6 @@ impl Shape<'_> {
         }
     }
 
-    /// Does the call `target(args)` forward exactly these buffers, in slot
-    /// order, to a move-mode fn of the same shape?
     fn forwards(&self, target: &CallTarget, args: &[IrExpr]) -> bool {
         let Some(name) = mut_call_spelling(target) else { return false };
         let Some((idx, buf_ty, was_unit, orig, extra)) =
@@ -127,8 +76,6 @@ impl Shape<'_> {
 
 fn fold_one_fn(func: &mut IrFunction, scope: &str, mut_fns: &MutFns) {
     let Some(shape) = shape_of(func, scope, mut_fns) else { return };
-    // The phase-1 body: `{ let __mp_ret = E; <pack(__mp_ret)> }`, or
-    // `{ E; <pack()> }` for a was-Unit fn.
     let IrExprKind::Block { stmts, expr: Some(tail) } = &func.body.kind else { return };
     let (value, ret_var) = match (stmts.as_slice(), &shape.orig) {
         ([IrStmt { kind: IrStmtKind::Bind { var, value, .. }, .. }], Some(_)) => (value, Some(*var)),
@@ -146,8 +93,6 @@ fn fold_one_fn(func: &mut IrFunction, scope: &str, mut_fns: &MutFns) {
     func.body = folded;
 }
 
-/// The fold's view of `func`, when it is a rewritten move-mode fn whose
-/// return is the plain tuple or the err-carrying carrier.
 fn shape_of<'a>(func: &IrFunction, scope: &'a str, mut_fns: &'a MutFns) -> Option<Shape<'a>> {
     let (idx, buf, was_unit, orig, extra) = mut_fns.get(&scope_key(scope, func.name.as_str()))?;
     let mut bufs = vec![(func.params.get(*idx)?.var, buf.clone())];
@@ -158,7 +103,6 @@ fn shape_of<'a>(func: &IrFunction, scope: &'a str, mut_fns: &'a MutFns) -> Optio
     let elems: Vec<Ty> = orig.iter().cloned().chain(bufs.iter().map(|(_, t)| t.clone())).collect();
     let pair = if elems.len() == 1 { elems[0].clone() } else { Ty::Tuple(elems.into()) };
     let buf_tys: Vec<Ty> = bufs.iter().map(|(_, t)| t.clone()).collect();
-    // The channel's err type is the first half of the carrier's err tuple.
     let chan = match func.ret_ty.result_err_ty() {
         Some(Ty::Tuple(es)) => es.first().cloned().unwrap_or(Ty::String),
         _ => Ty::String,
@@ -174,8 +118,6 @@ fn shape_of<'a>(func: &IrFunction, scope: &'a str, mut_fns: &'a MutFns) -> Optio
     Some(Shape { bufs, orig, pair, carrier, scope, mut_fns })
 }
 
-/// Fold one tail position. `calls` counts the write-back leaves turned into
-/// tail calls; a fold that finds none is dropped by the caller.
 fn fold_leaf(e: &mut IrExpr, s: &Shape<'_>, calls: &mut usize) -> bool {
     if let Some(call) = carried_writeback_call(e, s) {
         *e = call;
@@ -201,7 +143,6 @@ fn fold_leaf(e: &mut IrExpr, s: &Shape<'_>, calls: &mut usize) -> bool {
                 return false;
             }
         }
-        // A diverging leaf never reaches the pairing.
         _ if matches!(e.ty, Ty::Never) => return true,
         _ => {
             let span = e.span;
@@ -215,8 +156,6 @@ fn fold_leaf(e: &mut IrExpr, s: &Shape<'_>, calls: &mut usize) -> bool {
     true
 }
 
-/// A non-call leaf: the value takes the value slot; a was-Unit leaf runs
-/// first, then the buffers are read.
 fn pack_leaf(leaf: IrExpr, s: &Shape<'_>) -> IrExpr {
     if s.orig.is_some() {
         return s.pack(Some(leaf));
@@ -243,7 +182,6 @@ fn vars_are(elements: &[IrExpr], want: &[VarId]) -> bool {
         && elements.iter().zip(want).all(|(e, w)| matches!(e.kind, IrExprKind::Var { id } if id == *w))
 }
 
-/// The binders a write-back binds the callee's tuple to: `[r?, b1, …, bN]`.
 fn binders(pattern: &IrPattern) -> Option<Vec<VarId>> {
     match pattern {
         IrPattern::Bind { var, .. } => Some(vec![*var]),
@@ -258,7 +196,6 @@ fn binders(pattern: &IrPattern) -> Option<Vec<VarId>> {
     }
 }
 
-/// Do `stmts` assign each buffer from its binder, in order (`p1 = b1; …`)?
 fn assigns_back(stmts: &[IrStmt], s: &Shape<'_>, from: &[VarId]) -> bool {
     stmts.len() == s.bufs.len()
         && stmts.iter().zip(s.bufs.iter().zip(from)).all(|(st, ((p, _), b))| {
@@ -267,7 +204,6 @@ fn assigns_back(stmts: &[IrStmt], s: &Shape<'_>, from: &[VarId]) -> bool {
         })
 }
 
-/// Is `tail` the value a write-back block yields: `r`, or `()` was-Unit?
 fn yields(tail: &IrExpr, res: Option<VarId>) -> bool {
     match res {
         Some(r) => matches!(tail.kind, IrExprKind::Var { id } if id == r),
@@ -275,7 +211,6 @@ fn yields(tail: &IrExpr, res: Option<VarId>) -> bool {
     }
 }
 
-/// Split `[r?, b1, …]` into the value binder and the buffer binders.
 fn split_binders(all: Vec<VarId>, s: &Shape<'_>) -> Option<(Option<VarId>, Vec<VarId>)> {
     let has_res = s.orig.is_some();
     if all.len() != s.bufs.len() + usize::from(has_res) {
@@ -285,10 +220,6 @@ fn split_binders(all: Vec<VarId>, s: &Shape<'_>) -> Option<(Option<VarId>, Vec<V
     Some((res, all[usize::from(has_res)..].to_vec()))
 }
 
-/// A plain block ending in the call-site rewriter's write-back of these
-/// buffers — `…; let (r?, b1, …) = f(..)[!]; p1 = b1; …; r | ()` with `f` of
-/// the same tuple forwarding them — pops the binding and the assignments and
-/// returns the call (under its `!`, which propagates as the tail does).
 fn take_writeback_call(stmts: &mut Vec<IrStmt>, tail: &IrExpr, s: &Shape<'_>) -> Option<IrExpr> {
     if s.carrier.is_some() {
         return None;
@@ -323,13 +254,6 @@ fn take_writeback_call(stmts: &mut Vec<IrStmt>, tail: &IrExpr, s: &Shape<'_>) ->
     Some(value)
 }
 
-/// A carrier fn's arm-wise write-back of these buffers (#2917):
-///
-///   match f(p1, …) { ok((r?, b1, …)) => { p1 = b1; …; r | () },
-///                    err((e, c1, …)) => { p1 = c1; …; err((e, p1, …))! } }
-///
-/// Both arms rebuild exactly the Result `f` returned, so the match is the
-/// call itself.
 fn carried_writeback_call(e: &IrExpr, s: &Shape<'_>) -> Option<IrExpr> {
     let carrier = s.carrier.as_ref()?;
     let IrExprKind::Match { subject, arms } = &e.kind else { return None };
@@ -356,7 +280,6 @@ fn err_arm_writes_back(arm: &IrMatchArm, s: &Shape<'_>) -> bool {
     if bufs.len() != s.bufs.len() || !assigns_back(stmts, s, bufs) {
         return false;
     }
-    // The raise re-pairs the message with the buffers just written back.
     let IrExprKind::Unwrap { expr } = &tail.kind else { return false };
     let IrExprKind::ResultErr { expr: payload } = &expr.kind else { return false };
     let IrExprKind::Tuple { elements } = &payload.kind else { return false };

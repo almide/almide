@@ -1,15 +1,5 @@
-//! `let (b, q) = if c then { let (h, r) = f(x)!; (h, r) } else (d, p)` — a
-//! destructuring bind of a branch whose arm propagates, and the same with the
-//! arm itself an unwrap (`if c then f(x)! else (d, p)`). Every lift of a `!`
-//! out of a bound branch reads a plain `let v = <branch>`, so the destructuring
-//! spelling kept its `!` inside the arm and the function was refused
-//! ("heap-result `match` outside the executable subset"). The branch is now
-//! bound whole and destructured as the next statement.
 use std::process::Command;
 
-/// A destructuring bind of a branch with a propagating block arm, with an
-/// unwrap arm, and with one nested in the other; each on the taken arm, the
-/// other arm and the err path, and in a hot loop.
 const SHAPE: &str = r##"type Token = { kind: String, text: String }
 
 fn tok(ts: List[Token], p: Int) -> Token = list.get(ts, p) ?? { kind: "eof", text: "" }
@@ -74,8 +64,6 @@ fn main() -> Unit = {
 
 const SHAPE_STDOUT: &str = "a:b! 3\na=b 3\na:b:Eq 3\na! 1\na=Eq 1\na 1\nexpected a name\nexpected a name\nexpected a name\nexpected a name\nexpected a name\nexpected a name\na:b! 3\na=b 3\na:b:c 5\n733336\n";
 
-/// The spellings that never met the refusal: the branch bound whole before its
-/// destructure, and a destructured branch with no propagation in it.
 const CONTROL: &str = r##"type Token = { kind: String, text: String }
 
 fn tok(ts: List[Token], p: Int) -> Token = list.get(ts, p) ?? { kind: "eof", text: "" }

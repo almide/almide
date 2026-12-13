@@ -3,7 +3,7 @@
 diff --git a/crates/almide-wasm-run/src/host_fs_scope.rs b/crates/almide-wasm-run/src/host_fs_scope.rs
 --- a/crates/almide-wasm-run/src/host_fs_scope.rs
 +++ b/crates/almide-wasm-run/src/host_fs_scope.rs
-@@ -86,7 +86,7 @@
+@@ -66,7 +66,7 @@ pub(crate) fn refused_by_call(op: i32, a: &str, b: &[u8], answer: (i64, Vec<u8>)
  /// roots, or — with no `fs` key — the working directory and the temp dir
  /// (no longer the whole host filesystem at `/`).
  pub fn preopens() -> Result<Vec<Preopen>, String> {

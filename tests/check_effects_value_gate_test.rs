@@ -1,9 +1,3 @@
-//! `almide check --effects` runs the value gate `almide check` runs (#4847):
-//! every E109 and E110 fixture (E110 hand decodes are the value
-//! flow's refusal) is refused there too, and its `fixed.almd` passes.
-//! The fixtures are read from `tests/diagnostics/`, so a new one is covered
-//! without editing this file. `ALMIDE_CONTROL_BIN` runs an older binary.
-
 use std::path::Path;
 use std::process::Command;
 

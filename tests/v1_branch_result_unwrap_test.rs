@@ -1,17 +1,5 @@
-//! `(if c then f(x) else ok(d))!` — a propagating unwrap whose operand is a
-//! branch of Results. Once the `!` is a match, the branch is the match subject:
-//! a merge of two owned Results, read by the arms and released once by the drop
-//! of its type. Two things refused it. The ownership certificate counted a
-//! merge as holding a reference only under four of the drop ops, so a merge of
-//! any other Result type failed verification on a correct lowering; and inside
-//! a loop (a tail call turned into one) the statement match refused the branch
-//! as a subject no arm dispatch can read. The certificate now counts every
-//! drop of the family, and the branch subject is bound to a `let` first.
 use std::process::Command;
 
-/// The unwrap of a branch of Results: destructured in a self tail call with a
-/// list accumulator, destructured in a plain body, as a call argument over a
-/// Result of a JSON value, and in a loop.
 const SHAPE: &str = r##"import json
 
 fn is_sym(ts: List[String], p: Int, s: String) -> Bool = (list.get(ts, p) ?? "") == s
@@ -66,8 +54,6 @@ fn main() -> Unit = {
 
 const SHAPE_STDOUT: &str = "s 5\nexpected )\ns+z 102\nexpected )\nz 100\nhello\nmissing field 'result'\nnot an object\n1000000\n";
 
-/// The spellings that never met either refusal: the branch bound to a `let`
-/// before its unwrap, and the unwrap of a plain call.
 const CONTROL: &str = r##"fn is_sym(ts: List[String], p: Int, s: String) -> Bool = (list.get(ts, p) ?? "") == s
 
 fn subs_of(ts: List[String], p: Int) -> Result[(List[String], Int), String] =

@@ -1,32 +1,6 @@
-//! Generate `src/generated/decl_index.rs`: for every stdlib source, the names
-//! of its top-level functions and the lines of its type declarations (#4458).
-//!
-//! The front end needs two things from EVERY bundled module, reached or not:
-//! the names it declares (an auto-imported module is reached when a program
-//! spells one of them, `bundled_reach`) and its type declarations (registered
-//! for every program, `bundled_sigs::register_bundled_types`). Both used to
-//! parse each module whole — about 600 KB of stdlib on every compile, most of
-//! a small program's compile time. With this index a module is parsed whole
-//! only once something reaches it; its types are parsed from a view of the
-//! source that keeps only the type declarations' lines (every other line
-//! blanked, so each span still points where it did).
-//!
-//! A text scan over the embedded (comment-blanked) source, as the other
-//! tables here are. A top-level item starts on a line with no indentation; a
-//! `type` item runs, with the `///` and `@` lines directly above it, up to the
-//! next line that starts an item. A type declaration that holds an expression
-//! (a record field's default) keeps the whole source as its view when an item
-//! the view blanks comes before it: its expressions would number differently
-//! in a view. Declared above every such item (only `import` lines before it),
-//! its expressions number the same in both, and the view serves. The scan is held to the
-//! parser by `crates/almide-frontend/tests/decl_index_test.rs`, which parses
-//! every source both ways and refuses any difference.
-
 use std::fmt::Write as _;
 use std::path::Path;
 
-/// The function a top-level line declares, if any:
-/// `[pub |local |mod ]*[effect ]fn NAME` (NAME may be `Type.method`).
 fn fn_name(line: &str) -> Option<&str> {
     let mut t = line;
     loop {
@@ -42,7 +16,6 @@ fn fn_name(line: &str) -> Option<&str> {
     (!name.is_empty()).then_some(name)
 }
 
-/// Does a top-level line start a `type` declaration?
 fn is_type_start(line: &str) -> bool {
     let mut t = line;
     while let Some(rest) = ["pub ", "local ", "mod "].iter().find_map(|p| t.strip_prefix(p)) {
@@ -51,7 +24,6 @@ fn is_type_start(line: &str) -> bool {
     t.starts_with("type ")
 }
 
-/// Does `line` start a top-level item (or the doc / attribute lines of one)?
 fn starts_item(line: &str) -> bool {
     const STARTS: &[&str] = &[
         "fn ", "effect ", "local ", "mod ", "pub ", "type ", "import ", "test ", "protocol ", "let ", "var ", "@", "///",
@@ -59,8 +31,6 @@ fn starts_item(line: &str) -> bool {
     STARTS.iter().any(|s| line.starts_with(s))
 }
 
-/// More than one assignment `=` in a declaration: a field default (an
-/// expression) besides the declaration's own `=`.
 fn holds_expression(text: &str) -> bool {
     let b = text.as_bytes();
     let mut n = 0;
@@ -78,17 +48,12 @@ fn holds_expression(text: &str) -> bool {
     n > 1
 }
 
-/// One source's index: its functions, its type lines (1-based, inclusive),
-/// and whether its types need the whole source.
 fn index(text: &str) -> (Vec<String>, Vec<(usize, usize)>, bool) {
     let lines: Vec<&str> = text.split('\n').collect();
     let top = |l: &str| !l.is_empty() && !l.starts_with(' ') && !l.starts_with('\t');
     let mut fns = Vec::new();
     let mut ranges: Vec<(usize, usize)> = Vec::new();
     let mut whole = false;
-    // A blanked item (anything but a type, an import, or the doc and attribute
-    // lines above an item) has been read: a later field default would number
-    // differently in the view.
     let mut blanked_before = false;
     for (i, line) in lines.iter().enumerate() {
         if !top(line) {

@@ -1,6 +1,3 @@
-//! Representation compatibility at native value joins and field boundaries.
-//! Generated aliases keep their declaration identity; compatibility follows
-//! their Rust value representation, never a function's name or a slot's bytes.
 use crate::render_native::{owned_nty, NTy};
 use crate::render_native_rec as rec;
 
@@ -65,8 +62,6 @@ pub(crate) fn same_owned(a: NTy, b: NTy) -> bool {
     same(a, b, &mut Vec::new())
 }
 
-/// MIR's i64 Float bits and an actual native f64 denote the same checked
-/// scalar at a join. These are bit casts, never numeric conversions.
 pub(crate) fn scalar_recode(code: &str, from: NTy, to: NTy) -> Option<String> {
     match (from, to) {
         (NTy::I64, NTy::F32) => Some(format!("f32::from_bits({code} as u32)")),
@@ -79,12 +74,6 @@ pub(crate) fn scalar_recode(code: &str, from: NTy, to: NTy) -> Option<String> {
     }
 }
 
-/// Runtime tuples choose a structural identity from their native field kinds.
-/// Several checked tuples can share those kinds (Float and Int use i64 lanes)
-/// while still having distinct Rust structs. Rebuild the requested struct;
-/// never declare those structs interchangeable. Checked structural records
-/// also rebuild by field name, including conversion to or from a named record;
-/// two distinct nominal records are never implicitly converted.
 pub(crate) fn tuple_copy(code: &str, from: NTy, to: NTy) -> Option<String> {
     fn copy(code: &str, from: NTy, to: NTy, seen: &mut Vec<(u16, u16)>) -> Option<String> {
         if same_owned(from, to) { return Some(format!("({code}).clone()")); }
@@ -117,9 +106,6 @@ pub(crate) fn tuple_copy(code: &str, from: NTy, to: NTy) -> Option<String> {
         } else if let (Some((ak, av)), Some((bk, bv))) = (rec::map_kinds(i), rec::map_kinds(j)) {
             let key = copy("*__key", ak, bk, seen)?;
             let value = copy("*__value", av, bv, seen)?;
-            // AlmideMap's iterator and FromIterator preserve insertion order.
-            // Structural values are rebuilt under the same field-label checks
-            // as a direct argument; neither source map nor aliases are moved.
             Some(format!("({code}).iter().map(|(__key, __value)| ({key}, {value})).collect::<{}>()", rec::struct_name(j)))
         } else { None };
         seen.pop();
@@ -132,15 +118,10 @@ pub(crate) fn tuple_copy(code: &str, from: NTy, to: NTy) -> Option<String> {
         let value = if rec::enum_field_boxed(j, to) { format!("Box::new({value})") } else { value };
         Some(format!("f{dst}: {value}"))
     }
-    // Identical values use the caller's existing move/borrow rule. This
-    // adapter rebuilds checked structural aggregates and their owning containers.
     if same_owned(from, to) { return None; }
     copy(code, from, to, &mut Vec::new())
 }
 
-/// A value used ONLY on the unobserved side of a hoisted carrier read.
-/// The caller must prove every use is under the opposite tag arm. This
-/// does not give Result a Default or permit uninitialized container cells.
 pub(crate) fn unused_payload(t: NTy) -> Option<String> {
     fn value(t: NTy, seen: &mut Vec<u16>) -> Option<String> {
         if rec::has_default(t) {
@@ -188,9 +169,6 @@ mod tests {
             assert!(tuple_copy("value", NTy::Rec(0), NTy::Rec(target)).is_none());
         }
         assert!(!same_owned(NTy::Rec(0), NTy::Rec(1)));
-        // Assignment uses the same checked structural adapter. Distinct
-        // nominal records, missing labels/types and borrowed destinations
-        // remain errors; a local's representation never changes at the join.
         for (target, source, accepted) in [
             (NTy::Rec(0), NTy::Rec(1), true),
             (NTy::Rec(1), NTy::Rec(0), true),

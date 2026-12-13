@@ -1,22 +1,7 @@
-//! Undo journal for the speculation snapshot (`LowerCtx::speculate`).
-//!
-//! A speculative lowering attempt must leave no trace when it declines. The
-//! snapshot used to clone every tracking map at entry. A large fn reaches
-//! tens of thousands of attempts over maps of tens of thousands of entries,
-//! so the copies dominated its compile time. A `Journaled` map instead
-//! records, while a speculation is open, the prior state of every key it
-//! writes. A declined attempt replays those records backwards, which
-//! restores the same contents the clone restored. With no speculation open
-//! a write records nothing.
-//!
-//! Reads go through `Deref` to the inner collection. Writes go through the
-//! methods below, so no write can skip the journal; there is no `DerefMut`.
-
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::Hash;
 use std::ops::Deref;
 
-/// A collection whose single-key prior state can be read and put back.
 pub(crate) trait Undo {
     type Key: Clone;
     type Prior;
@@ -67,15 +52,12 @@ impl<K: Clone + Eq + Hash> Undo for HashSet<K> {
     }
 }
 
-/// Where a speculation opened one map's journal: whether an outer
-/// speculation already had it open, and the journal length at entry.
 #[derive(Clone, Copy)]
 pub(crate) struct Mark {
     nested: bool,
     len: usize,
 }
 
-/// A tracking collection with an undo journal (see the module doc).
 pub(crate) struct Journaled<M: Undo> {
     inner: M,
     log: Option<Vec<(M::Key, M::Prior)>>,
@@ -95,7 +77,6 @@ impl<M: Undo> Deref for Journaled<M> {
 }
 
 impl<M: Undo> Journaled<M> {
-    /// Open the journal for one speculation (nesting allowed).
     pub(crate) fn open(&mut self) -> Mark {
         match &self.log {
             Some(log) => Mark { nested: true, len: log.len() },
@@ -106,9 +87,6 @@ impl<M: Undo> Journaled<M> {
         }
     }
 
-    /// Close the speculation opened at `mark`: on `keep == false` undo every
-    /// write made since, newest first. The outermost close drops the journal;
-    /// a nested one leaves its kept records for the enclosing speculation.
     pub(crate) fn close(&mut self, mark: Mark, keep: bool) {
         if let Some(log) = self.log.as_mut() {
             if !keep {
@@ -123,15 +101,12 @@ impl<M: Undo> Journaled<M> {
         }
     }
 
-    /// Record `k`'s prior state when a speculation is open.
     fn note(&mut self, k: &M::Key) {
         if let Some(log) = self.log.as_mut() {
             log.push((k.clone(), self.inner.prior(k)));
         }
     }
 
-    /// The inner collection, moved out (a finished fn hands its blocks to
-    /// its `MirFunction`). Only outside any speculation.
     pub(crate) fn take_inner(&mut self) -> M
     where
         M: Default,
@@ -180,8 +155,6 @@ impl<K: Clone + Eq + Hash> Journaled<HashSet<K>> {
         self.note(k);
         self.inner.remove(k)
     }
-    /// Make the set equal `to`, journaling each key that changes (a local
-    /// save-and-restore of the whole set).
     pub(crate) fn restore_to(&mut self, to: HashSet<K>) {
         let gone: Vec<K> = self.inner.difference(&to).cloned().collect();
         for k in gone {

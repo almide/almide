@@ -1,10 +1,3 @@
-//! The host side: the WASI preview-1 calls a shipped artifact makes
-//! (REQ-VM-4). `fd_write` to stdout or stderr, `fd_read` from stdin and
-//! `proc_exit` are served. `random_get` and `clock_time_get` exist only
-//! because every artifact declares them: calling one traps naming it, and a
-//! Critical-profile program, which is granted no Rand or Time capability,
-//! never does.
-
 use std::io::{Read, Write};
 
 use crate::error::Trap;
@@ -57,13 +50,11 @@ pub fn call(host: HostFn, args: &[u64], memory: &mut [u8], io: &mut Io) -> Resul
     }
 }
 
-/// The range `[at, at + len)` of memory, when it lies inside it.
 fn range(memory: &[u8], at: u64, len: u64) -> Result<(usize, usize), Trap> {
     let end = at.checked_add(len).filter(|&e| e <= memory.len() as u64).ok_or(Trap::HostPointerOutOfBounds)?;
     Ok((at as usize, end as usize))
 }
 
-/// A 4-byte-aligned pointer to a u32 inside memory.
 fn word(memory: &[u8], at: u64) -> Result<usize, Trap> {
     if !at.is_multiple_of(4) {
         return Err(Trap::HostPointerMisaligned);
@@ -75,7 +66,6 @@ fn read_u32(memory: &[u8], at: usize) -> u32 {
     u32::from_le_bytes([memory[at], memory[at + 1], memory[at + 2], memory[at + 3]])
 }
 
-/// The buffer the `k`th iovec of the array at `iovs` names.
 fn iovec(memory: &[u8], iovs: u32, k: u32) -> Result<(usize, usize), Trap> {
     let at = u64::from(iovs) + 8 * u64::from(k);
     let ptr = read_u32(memory, word(memory, at)?);
@@ -83,9 +73,6 @@ fn iovec(memory: &[u8], iovs: u32, k: u32) -> Result<(usize, usize), Trap> {
     range(memory, u64::from(ptr), u64::from(len))
 }
 
-/// `fd_write(fd, iovs, iovs_len, nwritten) -> errno`. Every iovec and the
-/// `nwritten` pointer are checked before any byte is written, so a bad one
-/// writes nothing.
 fn fd_write(args: &[u64], memory: &mut [u8], io: &mut Io) -> Result<u64, Trap> {
     let (fd, iovs, count, nwritten) = (args[0] as u32, args[1] as u32, args[2] as u32, args[3] as u32);
     if fd != 1 && fd != 2 {
@@ -99,8 +86,6 @@ fn fd_write(args: &[u64], memory: &mut [u8], io: &mut Io) -> Result<u64, Trap> {
     let at = word(memory, u64::from(nwritten))?;
     let Ok(total) = u32::try_from(total) else { return Ok(EINVAL) };
     for k in 0..count {
-        // writing to a stream does not touch guest memory, so every iovec
-        // still reads as it did in the check above
         let (ptr, end) = iovec(memory, iovs, k)?;
         let bytes = &memory[ptr..end];
         let sink: &mut dyn Write = if fd == 1 { io.out } else { io.err };
@@ -115,11 +100,6 @@ fn fd_write(args: &[u64], memory: &mut [u8], io: &mut Io) -> Result<u64, Trap> {
     Ok(ESUCCESS)
 }
 
-/// `fd_read(fd, iovs, iovs_len, nread) -> errno` on stdin. As the stock
-/// runtime does, one read fills the FIRST non-empty buffer only; a caller
-/// that wants more calls again, as the read-to-end shim does. The iovec array
-/// is read once, before the read, so a buffer that overlaps it cannot change
-/// which buffer is filled.
 fn fd_read(args: &[u64], memory: &mut [u8], io: &mut Io) -> Result<u64, Trap> {
     let (fd, iovs, count, nread) = (args[0] as u32, args[1] as u32, args[2] as u32, args[3] as u32);
     if fd != 0 {
@@ -264,8 +244,6 @@ mod tests {
 
     #[test]
     fn fd_read_into_its_own_iovec_array_cannot_redirect_the_read() {
-        // iov[0] covers the iovec array itself; the read rewrites iov[1]
-        // with a pointer far outside memory — which must not matter
         let mut m = vec![0u8; 256];
         m[0..8].copy_from_slice(&[0, 0, 0, 0, 16, 0, 0, 0]);
         m[8..16].copy_from_slice(&[100, 0, 0, 0, 4, 0, 0, 0]);

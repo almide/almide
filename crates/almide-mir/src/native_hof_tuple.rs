@@ -1,10 +1,3 @@
-// Explicit tuple positions in a runtime callback use Rust tuples. The MIR
-// lambda uses its checked aggregate declaration. Adapt values at that boundary;
-// a nominal record with coincidentally equal fields is never a tuple.
-
-// The shared entry-split pass spreads explicit tuple parameters for the
-// registered self-hosted callback ABI. Reassemble that boundary from the
-// declaration and the lifted signature's arity, never from a function name.
 fn callback_layout(dps: &[DTy], arity: usize) -> Option<Vec<(DTy, String)>> {
     if dps.len() == arity {
         return Some(dps.iter().enumerate().map(|(i, d)| (d.clone(), format!("__p{i}"))).collect());
@@ -30,11 +23,7 @@ fn bind_callback_shape(env: &mut Env, d: &DTy, got: NTy) -> Option<()> {
         if has_runtime_tuple(d) { return None; }
         let runtime = kind_of(env, d);
         if got == NTy::I64 && runtime == Some(NTy::F64) { return Some(()); }
-        // A Set[Bool]'s element is the runtime's `bool`; the lambda takes its
-        // i64 lane, converted at the boundary (#4797).
         if got == NTy::I64 && runtime == Some(NTy::Bool) { return Some(()); }
-        // Generic containers retain MIR's Float bits, while a checked lambda
-        // takes a Float as f64. Concrete Int declarations never use this arm.
         if matches!(d, DTy::Var(_)) && got == NTy::F64 && runtime == Some(NTy::I64) { return Some(()); }
         return bind_param(env, d, got);
     }
@@ -56,10 +45,6 @@ fn bind_callback_shape(env: &mut Env, d: &DTy, got: NTy) -> Option<()> {
     }
 }
 
-// A runtime callback is the standard render's closure, which holds a `Bytes`
-// as `AlmideRcCow<AlmideList<u8>>` (#5138); a runtime
-// fn's own params and results hold it as the list this render does. Set only
-// while `tuple_callback_adapter` spells a callback.
 thread_local! {
     static CALLBACK_BYTES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -68,7 +53,6 @@ fn callback_bytes() -> bool {
     CALLBACK_BYTES.with(|c| c.get())
 }
 
-/// Whether `d` holds a `Bytes` a callback's runtime spelling converts.
 fn mentions_bytes(d: &DTy) -> bool {
     match d {
         DTy::Bytes => true,
@@ -96,8 +80,6 @@ fn runtime_type(env: &Env, d: &DTy) -> Option<String> {
     })
 }
 
-/// A value that is no container: a scalar recoded, Bytes as the standard
-/// closure's wrapper, or a value whose two forms are one.
 fn convert_callback_leaf(env: &Env, d: &DTy, native: NTy, code: &str, into_native: bool) -> Option<String> {
     if has_runtime_tuple(d) { return None; }
     match d {
@@ -120,8 +102,6 @@ fn convert_callback_leaf(env: &Env, d: &DTy, native: NTy, code: &str, into_nativ
     }
 }
 
-/// `into_native` selects the direction. Every expression is evaluated once,
-/// and owned fields move through the adapter instead of escaping as references.
 fn convert_callback_value(env: &Env, d: &DTy, native: NTy, code: &str, into_native: bool) -> Option<String> {
     if !matches!(d, DTy::Tuple(_) | DTy::List(_) | DTy::Opt(_) | DTy::Result(_, _)) {
         return convert_callback_leaf(env, d, native, code, into_native);
@@ -145,14 +125,7 @@ fn convert_callback_value(env: &Env, d: &DTy, native: NTy, code: &str, into_nati
         }
         DTy::List(e) => {
             let value = convert_callback_value(env, e, list_elem(native)?, "__item", into_native)?;
-            // Elements that convert to themselves: the list is the list
-            // (#4661 — a copy here doubled a sixteen-million-element result).
             if value == "__item" { return Some(code.into()); }
-            // The copy is a list as long as its source: it reserves the way
-            // every list this render builds does (C-197's abort), never
-            // through a sized `collect`'s capacity panic. The fill is counted
-            // by the source's length (`extend_indexed`), so no element store
-            // is checked against the room.
             let reserved = crate::render_native_addr::reserved_vec("(__list.len() as i64)");
             format!("{{ let __list = {code}; let mut __copy = {reserved}; __copy.extend_indexed(__list, |_, __item| {value}); __copy }}")
         }
@@ -164,13 +137,10 @@ fn convert_callback_value(env: &Env, d: &DTy, native: NTy, code: &str, into_nati
                 convert_callback_value(env, a, x, "__item", into_native)?,
                 convert_callback_value(env, b, y, "__item", into_native)?)
         }
-        // Hashing/ordering containers need their own declared semantics.
         _ => return None,
     })
 }
 
-/// `lent`: the one param arrives by reference (a list receiver's element,
-/// `elem_lent_twin`); only an element that converts to itself is taken so.
 fn tuple_callback_adapter(env: &Env, lambda: Option<&str>, captured: &str, (dps, dret): (&[DTy], &DTy),
     (ps, moved): (&[NativeSigKind], &[bool]), (ret, lent): (Option<NativeSigKind>, bool)) -> Option<String> {
     let outer = CALLBACK_BYTES.with(|c| c.replace(true));
@@ -194,7 +164,6 @@ fn spell_callback_adapter(env: &Env, lambda: Option<&str>, captured: &str, (dps,
         let heap = matches!(ty, NTy::Str | NTy::Vec | NTy::VecStr | NTy::Rec(_));
         if lent && (value != *code || !heap) { return None; }
         setup.push(format!("let __a{i} = {value};"));
-        // A param the lambda takes over gets the converted value itself.
         let taken = moved.get(i).copied().unwrap_or(false);
         let borrow = heap && !taken;
         args.push(match (lent, taken) {
@@ -258,7 +227,6 @@ mod tuple_callback_tests {
         let bytes = NTy::Rec(rec::bytes_index());
         let answer = DTy::Result(Box::new(DTy::Bytes), Box::new(DTy::Str));
         assert!(mentions_bytes(&answer) && !mentions_bytes(&DTy::Var("A".into())));
-        // A runtime fn's own Bytes stays the list this render holds.
         assert_eq!(convert_callback_value(&env, &DTy::Bytes, bytes, "b", true).as_deref(), Some("b"));
         assert_ne!(runtime_type(&env, &DTy::Bytes).as_deref(), Some("AlmideRcCow<AlmideList<u8>>"));
         let outer = CALLBACK_BYTES.with(|c| c.replace(true));

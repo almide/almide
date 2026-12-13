@@ -1,42 +1,3 @@
-//! `almide build app.almd --target wasm --host js` (#2265): the JS host the
-//! module needs to run in a page or under node, written by the compiler
-//! itself next to the `.wasm` — `<mod>.js` (a dependency-free ES module) and
-//! `<mod>.d.ts` — so the artifact is page-runnable without a hand-written
-//! WASI stub, import object or String marshalling.
-//!
-//! What the host does:
-//! - the `wasi_snapshot_preview1` imports the SHIPPED module names get a
-//!   shim (`fd_write` → stdout/stderr, `proc_exit` → an [`AlmideExit`]
-//!   throw, the clock/random/read floor); nothing else is linked, so nothing
-//!   else is emitted (#2276) — the host is derived from the bytes after
-//!   `--wasm-opt`, never from the pre-opt module;
-//! - every `@extern(wasm, "js", "name")` import is wired to
-//!   `init(source, { js: { name } })`, with `String` args decoded from the
-//!   block header before the user function runs and its return encoded;
-//! - every `pub fn` becomes a wrapper (the glue binding `$<name>`, exported
-//!   as `<name>`: no source name is ever a binding of the glue, #4943)
-//!   marshalling `Int` ↔ `number` (range
-//!   checked at ±2^53), `Float`, `Bool`, `String`, `Unit`, and the block
-//!   shapes `Bytes`, `List[T]`, `Option[T]` and records (#3354, planned in
-//!   `js_host_exports.rs` from the layout the emitter records); any other
-//!   type is a compile-time refusal naming the function and the type;
-//! - an `effect fn` (or a declared `Result[T, String]`) returns a Result
-//!   block: its wrapper unwraps ok into `T` and throws `AlmideError` with the
-//!   err message (#3352). The wrapper follows the return ABI the emitter
-//!   records per export (`host_exports::export_rets`), and a record that
-//!   disagrees with the source type is a refusal, never a misread;
-//! - `main` is exposed as `run()`; `_start` is not called by `init`.
-//!
-//! The marshalling reads the module's OWN signatures (the wasm type section)
-//! for the valtype of each slot, and the block layout `almide-layout` owns
-//! (rc @0, len @4, cap @8, payload @12). `String` blocks the
-//! host builds go through the module's exported allocator, and blocks the
-//! host takes out are released through its exported release, so the
-//! guest's free lists see every block they own. Those two exports and the
-//! glue's string helpers ship only when some signature carries a `String`
-//! (#2276): a scalar-only surface leaves the `.wasm` byte-identical to a
-//! build without `--host js`.
-
 use std::collections::BTreeMap;
 use almide_ir::IrProgram;
 use almide_lang::types::Ty;
@@ -53,7 +14,6 @@ mod fan;
 #[path = "js_host_fs.rs"]
 mod fs;
 
-/// One function on the host boundary: an exported `pub fn` or an extern.
 #[derive(Debug, Clone)]
 pub(crate) struct HostFn {
     pub name: String,
@@ -66,7 +26,6 @@ pub(crate) struct HostFn {
     pub declared: bool,
 }
 
-/// One `@extern(wasm, module, name)` import.
 #[derive(Debug, Clone)]
 pub(crate) struct HostExtern {
     pub module: String,
@@ -74,7 +33,6 @@ pub(crate) struct HostExtern {
     pub sig: HostFn,
 }
 
-/// The host-visible surface of a program, read from the IR before routing.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct HostSurface {
     pub exports: Vec<HostFn>,
@@ -92,21 +50,11 @@ pub(crate) struct HostSurface {
 }
 
 impl HostSurface {
-    /// Does any marshalled signature carry a `String` (#2276)? Only then does
-    /// the host build or take a block, so only then do the module's
-    /// allocator/release exports and the glue's string helpers ship.
     pub(crate) fn needs_string_abi(&self) -> bool {
-        // A fallible import (#3356) answers with a Result block, and its err
-        // carries a String.
         let externs_string = self.externs.iter().any(|e| {
             returns_result(&e.sig) || e.sig.params.iter().map(|(_, t)| t).chain(std::iter::once(&e.sig.ret)).any(|t| matches!(t, Ty::String))
         });
-        // An export builds or takes a block for anything but a scalar: a
-        // String, Bytes, List, Option or record (#3354), or an unwrapped
-        // Result (#3352), whose err message is a String.
         let exports_block = self.exports.iter().any(|f| {
-            // A Region return (#4354) is the adapter's two numbers, and a
-            // declared scalar effect fn's (#4376) the ok value: no block.
             let region = almide_lang::types::extern_abi::is_region(&f.ret);
             (!region && !ok_value_export(f) && (returns_result(f) || !exports::scalar_only(visible_ret(f))))
                 || f.params.iter().any(|(_, t)| !exports::scalar_only(t))
@@ -117,7 +65,6 @@ impl HostSurface {
     pub(crate) fn of(program: &IrProgram) -> Self {
         let mut s = HostSurface::default();
         for f in &program.functions {
-            // The source spelling: an entry fn's IR name may be escaped (#3483).
             let name = almide_ir::user_fn_source_name(f.name.as_str());
             let sig = || HostFn {
                 name: name.to_string(),
@@ -139,10 +86,6 @@ impl HostSurface {
                 s.has_main = true;
                 continue;
             }
-            // The same set the structural emitter exports (#457, #3490): a
-            // declared export whatever the fn is spelled, else entry-program
-            // pub fns not synthesized by the compiler and not named into the
-            // toolchain's own export space; monomorphic, not tests.
             let declared = f.export_attrs.iter().find(|a| a.target.as_str() == "wasm");
             let public = matches!(f.visibility, almide_ir::IrVisibility::Public) && !almide_ir::is_synthesized_entry_fn(f.name.as_str());
             let reserved = almide_wasm::host_exports::is_reserved_export(name);
@@ -156,8 +99,6 @@ impl HostSurface {
                 }
                 continue;
             }
-            // `@export(wasm, "sym")` (#2752) renames the module's export,
-            // and the wrapper is the host's name for it.
             let mut exported = sig();
             if let Some(a) = declared {
                 exported.name = a.symbol.to_string();
@@ -165,11 +106,6 @@ impl HostSurface {
             }
             s.exports.push(exported);
         }
-        // An extern declared in another module of the program is the same
-        // host binding (#2876): the structural leg imports it wherever it is
-        // declared, so the host serves it wherever it is declared. A module
-        // fn exports only by declaring `@export(wasm, "sym")` (#3281), the
-        // same set the structural emitter exports.
         for f in program.modules.iter().flat_map(|m| &m.functions) {
             if let Some(a) = f.export_attrs.iter().find(|a| a.target.as_str() == "wasm")
                 && !f.is_test
@@ -201,8 +137,6 @@ impl HostSurface {
         s
     }
 
-    /// `returns: promise` (#3371): the parser admits it only on
-    /// `@extern(wasm, "js", ...)`, so its import is a JS hook to suspend on.
     fn mark_async(&mut self, a: &almide_lang::ast::ExternAttr) {
         let import = a.function.as_str();
         if a.returns_promise && !self.async_imports.iter().any(|n| n == import) {
@@ -211,10 +145,6 @@ impl HostSurface {
     }
 }
 
-/// A fn's parameters as the host sees them. A `Region` crosses an import as
-/// two numbers, its base and its length (ADR-0031 D3; the structural leg's
-/// `extern_region` split), and an `@export(wasm)` fn takes one as the same
-/// two numbers (#4354), so the expansion is the same for both.
 fn import_params(f: &almide_ir::IrFunction) -> Vec<(String, Ty)> {
     f.params
         .iter()
@@ -229,7 +159,6 @@ fn import_params(f: &almide_ir::IrFunction) -> Vec<(String, Ty)> {
         .collect()
 }
 
-/// The marshalled kinds — the five the host converts today.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Marshal {
     Int,
@@ -250,7 +179,6 @@ fn marshal_of(ty: &Ty) -> Option<Marshal> {
     }
 }
 
-/// `Result[T, String]` → `T`'s type, for a declared-Result return.
 fn result_ok_ty(ty: &Ty) -> Option<&Ty> {
     match ty {
         Ty::Applied(c, args) if *c == almide_lang::types::constructor::TypeConstructorId::Result && args.len() == 2 && matches!(args[1], Ty::String) => Some(&args[0]),
@@ -258,21 +186,14 @@ fn result_ok_ty(ty: &Ty) -> Option<&Ty> {
     }
 }
 
-/// Does the export's module function return a `Result` block the wrapper
-/// unwraps (#3352): an `effect fn` (always), or a declared `Result[T, String]`?
 fn returns_result(f: &HostFn) -> bool {
     f.is_effect || result_ok_ty(&f.ret).is_some()
 }
 
-/// #4376: a declared `@export(wasm)` effect fn whose declared return is a
-/// scalar (`Int`, `Float`, `Bool`, `Unit`) crosses as the ok value itself —
-/// the emitter's adapter traps on `err` — so its wrapper reads no block.
-/// The emitter records it as `ExportRet::OkValue`, which the plan checks.
 fn ok_value_export(f: &HostFn) -> bool {
     f.declared && f.is_effect && result_ok_ty(&f.ret).is_none() && exports::scalar_only(&f.ret)
 }
 
-/// The JS-visible return type of an export: `T` of an unwrapped Result.
 fn visible_ret(f: &HostFn) -> &Ty {
     result_ok_ty(&f.ret).unwrap_or(&f.ret)
 }
@@ -286,7 +207,6 @@ fn ts_of(m: Marshal) -> &'static str {
     }
 }
 
-/// A wasm valtype the boundary can carry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Val {
     I32,
@@ -299,8 +219,6 @@ struct WasmSig {
     results: Vec<Val>,
 }
 
-/// Function signatures of the emitted module: its function imports (by
-/// module and name) and its function exports (by name).
 struct WasmSigs {
     imports: Vec<(String, String, WasmSig)>,
     exports: BTreeMap<String, WasmSig>,
@@ -315,8 +233,6 @@ fn val_of(v: wasmparser::ValType) -> Result<Val, String> {
     }
 }
 
-/// The function type a type-section entry declares (a non-function entry
-/// keeps the index space aligned with an empty signature).
 fn func_sig_of(sub: &wasmparser::SubType) -> Result<WasmSig, String> {
     match &sub.composite_type.inner {
         wasmparser::CompositeInnerType::Func(ft) => Ok(WasmSig {
@@ -327,11 +243,9 @@ fn func_sig_of(sub: &wasmparser::SubType) -> Result<WasmSig, String> {
     }
 }
 
-/// The raw sections a signature table is built from.
 #[derive(Default)]
 struct Sections {
     types: Vec<WasmSig>,
-    /// The type index of every function in index order (imports first).
     func_types: Vec<u32>,
     imports: Vec<(String, String, u32)>,
     exports: Vec<(String, u32)>,
@@ -391,14 +305,9 @@ fn wasm_sigs(bytes: &[u8]) -> Result<WasmSigs, String> {
     Ok(WasmSigs { imports, exports })
 }
 
-/// What an extern's signature may carry.
 const EXTERN_SET: &str = "an @extern(wasm, ...) import carries Int, Float, Bool, String and Unit (#2265), and an `effect fn` (or `Result[T, String]`) one of those returns a hook's throw as an err (#3356)";
-/// What an export's signature may carry (#3354).
 const EXPORT_SET: &str = "an export carries Int, Float, Bool, String, Unit, Bytes, List[T], Option[T] and records (#3354); variants, maps, sets, tuples and functions are not marshalled";
 
-/// The refusal for a type the host cannot marshal. The type is printed as
-/// it is spelled in source. An unmarked `fn` is public, so the fix for a
-/// helper is `local fn`, not dropping a `pub` it may not have (#3360).
 fn refuse(fn_name: &str, what: &str, ty: &Ty, set: &str) -> String {
     let ty = ty.display();
     let hint = if set == EXTERN_SET {
@@ -409,12 +318,9 @@ fn refuse(fn_name: &str, what: &str, ty: &Ty, set: &str) -> String {
     format!("error: --host js cannot marshal {what} of `{fn_name}`: `{ty}` — {set}\n  hint: {hint}")
 }
 
-/// The JS expression converting `expr` (a JS value) into the wasm slot `v`
-/// for marshal kind `m`.
 fn to_wasm(m: Marshal, v: Val, expr: &str, what: &str) -> String {
     match (m, v) {
         (Marshal::Int, Val::I64) => format!("toI64({expr}, \"{what}\")"),
-        // An address or length in a 32-bit memory's width (#4354).
         (Marshal::Int, Val::I32) => format!("Number({expr})"),
         (Marshal::Float, Val::F64) => format!("Number({expr})"),
         (Marshal::Bool, Val::I32) => format!("({expr} ? 1 : 0)"),
@@ -424,8 +330,6 @@ fn to_wasm(m: Marshal, v: Val, expr: &str, what: &str) -> String {
     }
 }
 
-/// The JS expression converting the wasm slot value `expr` of valtype `v`
-/// into the JS value for marshal kind `m`. `take` releases a String block.
 fn from_wasm(m: Marshal, v: Val, expr: &str, what: &str, take: bool) -> String {
     match (m, v) {
         (Marshal::Int, Val::I64) => format!("fromI64({expr}, \"{what}\")"),
@@ -438,9 +342,6 @@ fn from_wasm(m: Marshal, v: Val, expr: &str, what: &str, take: bool) -> String {
     }
 }
 
-/// The WASI shims the host knows, by import name. Only the ones the shipped
-/// module names are emitted (#2276); an import outside this table is a
-/// build-time refusal rather than a `LinkError` in the page.
 const WASI_SHIMS: &[(&str, &str)] = &[
     ("fd_write", r#"  fd_write(fd, iovs, iovsLen, nwritten) {
     const v = view();
@@ -464,8 +365,6 @@ const WASI_SHIMS: &[(&str, &str)] = &[
     ("fd_read", r#"  fd_read(fd, iovs, iovsLen, nread) { view().setUint32(nread, 0, true); return 0; }"#),
     ("random_get", r#"  random_get(ptr, len) { globalThis.crypto.getRandomValues(bytes().subarray(ptr, ptr + len)); return 0; }"#),
     ("clock_time_get", r#"  clock_time_get(id, precision, out) { view().setBigUint64(out, BigInt(Date.now()) * 1000000n, true); return 0; }"#),
-    // `init(source, { args, env })` (#4438): argv as given (argv[0] included),
-    // the environment as `K=V`; both empty when omitted. Sizes count UTF-8 bytes.
     ("args_sizes_get", r#"  args_sizes_get(argc, bufSize) {
     const a = (hooks.args ?? []).map((s) => encoder.encode(String(s)));
     const v = view();
@@ -522,9 +421,6 @@ const WASI_SHIMS: &[(&str, &str)] = &[
   poll_oneoff() { return 52; }"#),
 ];
 
-/// Every type on the boundary is marshallable, or the build refuses: an
-/// extern's by the scalar-and-String set, an export's by the wider set its
-/// wrapper carries (#3354) — the module's record then decides the layout.
 fn check_marshallable(surface: &HostSurface) -> Result<(), String> {
     for e in &surface.externs {
         let f = &e.sig;
@@ -533,7 +429,6 @@ fn check_marshallable(surface: &HostSurface) -> Result<(), String> {
                 return Err(refuse(&f.name, &format!("parameter `{p}`"), ty, EXTERN_SET));
             }
         }
-        // A fallible extern (#3356) returns its `T` to the hook's caller.
         if marshal_of(visible_ret(f)).is_none() {
             return Err(refuse(&f.name, "the return type", &f.ret, EXTERN_SET));
         }
@@ -551,11 +446,8 @@ fn check_marshallable(surface: &HostSurface) -> Result<(), String> {
     Ok(())
 }
 
-/// The `wasi` object: one shim per `wasi_snapshot_preview1` import the
-/// shipped module names, in table order, and nothing for the rest (#2276).
 fn wasi_object_js(sigs: &WasmSigs, fs_on: bool) -> String {
     let mut js = String::from("const wasi = {\n");
-    // The base table's order, then the names only the filesystem serves.
     let fs_only = fs::FS_SHIMS.iter().filter(|(n, _)| !WASI_SHIMS.iter().any(|(b, _)| b == n));
     for (name, body) in WASI_SHIMS.iter().chain(fs_only) {
         if sigs.imports.iter().any(|(m, n, _)| m == "wasi_snapshot_preview1" && n == name) {
@@ -568,26 +460,10 @@ fn wasi_object_js(sigs: &WasmSigs, fs_on: bool) -> String {
     js
 }
 
-/// The glue's own binding for the wrapper of the `pub fn` `name` (#4943):
-/// `$` + the name. An Almide identifier never contains `$` — the lexer's
-/// `is_ident_start_char` / `is_ident_continue_char` (crates/almide-syntax/
-/// src/lexer.rs, UAX #31 XID plus ASCII `_`; a backticked name takes the same
-/// character set) admit no `$` — so no source name is ever spelled like a
-/// wrapper, and no source name is ever a binding of the glue's module scope:
-/// the module exports the wrapper under the source name
-/// (`export { $process as process }`), where neither the glue's helpers
-/// (`init`, `view`, `memory`, ...) nor the platform's globals (`process`,
-/// `fetch`) can be shadowed or redeclared by it.
 pub(crate) fn glue_binding(name: &str) -> String {
     format!("${name}")
 }
 
-/// The words ECMAScript reserves in module (strict) code, where a binding
-/// cannot take them: the `.d.ts` cannot declare a function or a parameter by
-/// one (a JS export NAME may be any of them, so the `.js` needs no table).
-/// Almide allows each as a name (`fn delete`, a param `default`, a
-/// backticked `let`), so the typings spell those through [`glue_binding`] /
-/// [`ts_param`] instead of emitting a declaration TypeScript rejects (#4943).
 const JS_RESERVED: &[&str] = &[
     "arguments", "await", "break", "case", "catch", "class", "const", "continue", "debugger", "default", "delete", "do",
     "else", "enum", "eval", "export", "extends", "false", "finally", "for", "function", "if", "implements", "import", "in",
@@ -599,18 +475,10 @@ pub(crate) fn js_reserved(name: &str) -> bool {
     JS_RESERVED.contains(&name)
 }
 
-/// A parameter's name in the `.d.ts`: the source name, or the source name
-/// and a `$` when module code reserves it (`default$`). The `$` keeps it
-/// distinct from every other source name (none contains `$`).
 pub(crate) fn ts_param(name: &str) -> String {
     if js_reserved(name) { format!("{name}$") } else { name.to_string() }
 }
 
-/// The names the glue itself exports — its entry points and classes, read
-/// off the generated text (`export function` / `export async function` /
-/// `export class`), so the list is the glue's actual surface for this build
-/// (`run` only with a `main`, `memoryBytes` only with the value helpers,
-/// `files` only with the filesystem, ...), never a hand-kept one.
 fn glue_exports(js: &str) -> std::collections::BTreeSet<&str> {
     js.lines()
         .filter_map(|l| l.strip_prefix("export "))
@@ -622,9 +490,6 @@ fn glue_exports(js: &str) -> std::collections::BTreeSet<&str> {
         .collect()
 }
 
-/// A `pub fn` whose name the glue already exports cannot be exported beside
-/// it: an ES module has one export per name. Refused by name, with the
-/// glue's surface for this build (#4943).
 fn check_export_names(glue: &str, wrapped: &[&str]) -> Result<(), String> {
     let taken = glue_exports(glue);
     match wrapped.iter().find(|n| taken.contains(**n)) {
@@ -639,12 +504,10 @@ fn check_export_names(glue: &str, wrapped: &[&str]) -> Result<(), String> {
     }
 }
 
-/// The `wasi_snapshot_preview1` names the shipped module imports.
 fn wasi_imports(sigs: &WasmSigs) -> impl Iterator<Item = &str> {
     sigs.imports.iter().filter(|(m, _, _)| m == "wasi_snapshot_preview1").map(|(_, n, _)| n.as_str())
 }
 
-/// Every import the module names has a shim or a declared extern.
 fn check_imports_served(sigs: &WasmSigs, surface: &HostSurface) -> Result<(), String> {
     for (module, name, _) in &sigs.imports {
         let known = (module == "wasi_snapshot_preview1" && (WASI_SHIMS.iter().any(|(n, _)| n == name) || fs::shim(name).is_some()))
@@ -657,15 +520,11 @@ fn check_imports_served(sigs: &WasmSigs, surface: &HostSurface) -> Result<(), St
     Ok(())
 }
 
-/// The `imports()` function: the WASI shims the module names and one
-/// marshalling closure per extern import.
-
 fn signature_dts(f: &HostFn) -> String {
     let params: Vec<String> = f.params.iter().map(|(p, ty)| format!("{}: {}", ts_param(p), ts_of(marshal_of(ty).expect("checked")))).collect();
     format!("({}) => {}", params.join(", "), ts_of(marshal_of(visible_ret(f)).expect("checked")))
 }
 
-/// The `Hooks` interface's `js` member: one entry per extern import.
 fn hooks_dts(surface: &HostSurface) -> String {
     if surface.externs.is_empty() {
         return "  /** The program declares no `@extern(wasm, ...)` import. */\n  js?: Record<string, never>;\n}\n\n".to_string();
@@ -675,7 +534,6 @@ fn hooks_dts(surface: &HostSurface) -> String {
         .iter()
         .map(|e| {
             let sig = signature_dts(&e.sig);
-            // An async import's hook may return the value or a Promise of it (#3353).
             let sig = match sig.rsplit_once(" => ") {
                 Some((params, ret)) if surface.async_imports.contains(&e.import) => format!("{params} => {ret} | Promise<{ret}>"),
                 _ => sig,
@@ -686,23 +544,13 @@ fn hooks_dts(surface: &HostSurface) -> String {
     format!("  /** The `@extern(wasm, \"js\", ...)` imports the program declares. */\n  js: {{\n{}\n  }};\n}}\n\n", rows.join("\n"))
 }
 
-/// `regionRelease(ptr)`: the module's `__region_release` (#4354). Each
-/// address a Region export handed out holds one share of its block until it
-/// is given back here; a second release of an address, or one the module
-/// never handed out, traps. Releasing 0 (an empty Region) is a no-op.
 const REGION_RELEASE_JS: &str = "\n/** Give back the share a Region export handed out with `ptr`. */\nexport function regionRelease(ptr) {\n  ready();\n  instance.exports.__region_release(ptr);\n}\n";
 const REGION_RELEASE_DTS: &str = "/** Give back the share a Region export handed out with `ptr`; a second release traps. */\nexport function regionRelease(ptr: number): void;\n";
 
-/// The top-level lets are set up in `init()` (#5027), so an export reads them
-/// before `run()`, and in a module with no `main`. Shipped only when the
-/// module exports the initialiser (it has a top-level `let`).
 const TOP_LETS_INIT_JS: &str = "  try {\n    instance.exports.__almide_init();\n  } finally {\n    flush();\n  }\n";
 
 const RUN_JS: &str ="\n/** Run `main` (the module's `_start`); a non-zero exit throws AlmideExit. */\nexport function run() {\n  ready();\n  try {\n    instance.exports._start();\n  } catch (e) {\n    if (e instanceof AlmideExit && e.code === 0) return;\n    throw e;\n  } finally {\n    flush();\n  }\n}\n";
 
-/// What the emitter recorded about each export (#2265, #3352, #3354), keyed
-/// by export name: which params the callee owns, and the boundary layout of
-/// its params and return.
 pub(crate) struct ExportNotes {
     pub owned: BTreeMap<String, Vec<bool>>,
     pub params: BTreeMap<String, Vec<AbiShape>>,
@@ -713,7 +561,6 @@ pub(crate) struct ExportNotes {
 
 pub(crate) type ImportRets = BTreeMap<(String, String), ExportRet>;
 
-/// The generated host: `(js, d_ts)`.
 pub(crate) fn generate(
     wasm_name: &str,
     source_file: &str,
@@ -739,16 +586,12 @@ pub(crate) fn generate(
 
     let mut js = banner.clone();
     js.push_str(&format!("const WASM_URL = new URL(\"./{wasm_name}\", import.meta.url);\n"));
-    // Every wrapper is planned first: whether the value helpers ship
-    // depends on whether any wrapper calls them.
     let mut wrappers = String::new();
     let mut export_dts = String::new();
     let mut needs_values = false;
     let mut region_release = false;
     let mut wrapped: Vec<&str> = Vec::new();
     for f in &surface.exports {
-        // The structural leg exports a pub fn only when its whole call
-        // closure lowers; a fn the module does not export gets no wrapper.
         let Some(sig) = sigs.exports.get(&f.name) else { continue };
         let owned = export_param_owned.get(&f.name).map(Vec::as_slice).unwrap_or(&[]);
         let plan = exports::plan_export(f, export_params.get(&f.name).map(Vec::as_slice), export_rets.get(&f.name))?;
@@ -759,13 +602,10 @@ pub(crate) fn generate(
         wrapped.push(&f.name);
         export_dts.push_str(&exports::export_dts(f, &plan, entry));
     }
-    // A Region export (ADR-0031 amendment A1, #4354) hands the host one share
-    // of the block per address; this gives it back.
     if region_release {
         wrappers.push_str(REGION_RELEASE_JS);
         export_dts.push_str(REGION_RELEASE_DTS);
     }
-    // A fallible import (#3356) builds its Result block with the value helpers.
     needs_values |= surface.externs.iter().any(|e| returns_result(&e.sig));
     let mut string_helpers = if surface.needs_string_abi() { JS_STRING_HELPERS.replace("{ALLOC_BODY}", alloc_body) } else { String::new() };
     if !surface.externs.is_empty() {
@@ -780,7 +620,6 @@ pub(crate) fn generate(
     if suspension.active() {
         string_helpers.push_str(jspi::JS_ASYNC_RUNTIME);
     }
-    // The in-memory filesystem (#4438), for a module that imports an fs op.
     let fs_on = fs::active(wasi_imports(&sigs));
     if fs_on {
         string_helpers.push_str(fs::FS_RUNTIME_JS);
@@ -799,7 +638,6 @@ pub(crate) fn generate(
     if fs_on {
         dts.push_str(fs::FS_DTS_TYPES);
     }
-    // Top-level declarations go before DTS_RUNTIME, which opens `Hooks`.
     if needs_values {
         dts.push_str(DTS_VALUES);
     }
@@ -821,8 +659,6 @@ pub(crate) fn generate(
             js.push_str(jspi::RUN_ASYNC_JS);
             dts.push_str("/** Run `main`, which awaits async imports; a non-zero exit code rejects with `AlmideExit`. */\nexport function run(): Promise<void>;\n");
         } else {
-            // With async imports present, a synchronous entry refuses while
-            // an async call is suspended (#3353).
             let guard = if suspension.active() { "  ready();\n  idle(\"run\");\n" } else { "  ready();\n" };
             js.push_str(&RUN_JS.replacen("  ready();\n", guard, 1));
             dts.push_str("/** Run `main`; a non-zero exit code throws `AlmideExit`. */\nexport function run(): void;\n");
@@ -830,8 +666,6 @@ pub(crate) fn generate(
     }
     js.push_str(&wrappers);
     check_export_names(&js, &wrapped)?;
-    // Every wrapper is a `$` binding (see `glue_binding`), exported under
-    // its source name — any IdentifierName, reserved words included.
     if !wrapped.is_empty() {
         let rows: Vec<String> = wrapped.iter().map(|n| format!("{} as {n}", glue_binding(n))).collect();
         js.push_str(&format!("export {{ {} }};\n", rows.join(", ")));
@@ -933,8 +767,6 @@ export async function init(source, h = {}) {
 {JSPI_PROMISED}{TOP_LETS_INIT}}
 "#;
 
-/// The String marshalling helpers: shipped only for a surface that
-/// marshals a String (#2276).
 const JS_STRING_HELPERS: &str = r#"const PAYLOAD = 12;
 function readString(h) {
   const len = view().getUint32(h + 4, true);
@@ -953,12 +785,6 @@ function allocString(s) {
 }
 "#;
 
-/// A throw out of an infallible hook (#3356): the instance is abandoned —
-/// its unwound frames kept their blocks, so no later call may run on it —
-/// and the thrown error names the import and the fix. Shipped when the
-/// program declares an extern.
-///
-/// `UnmarkedPromise` is the refusal [`JS_SYNC`] throws, passed through here.
 const JS_ABANDON: &str = r#"class UnmarkedPromise extends Error {}
 function abandon(module, name, e) {
   if (e instanceof UnmarkedPromise) return e;
@@ -967,13 +793,6 @@ function abandon(module, name, e) {
 }
 "#;
 
-/// `sync()` (#3371): the one check a SYNC hook's answer goes through. A
-/// thenable means the hook is async but its @extern is not marked
-/// `returns: promise`, so the call cannot wait for it. The refusal names the
-/// fix and abandons the instance (the throw unwinds the module's frames as
-/// any hook throw does); the dropped promise gets a no-op rejection handler
-/// so its own failure is not a second, unhandled one. Shipped when some
-/// extern is unmarked.
 const JS_SYNC: &str = r#"function sync(module, name, r) {
   if (typeof r?.then !== "function") return r;
   Promise.resolve(r).catch(() => {});
@@ -982,9 +801,6 @@ const JS_SYNC: &str = r#"function sync(module, name, r) {
 }
 "#;
 
-/// The boundary value helpers (#3352, #3354): `AlmideError`, the Result
-/// unwrapping, and the block readers/builders every non-scalar export shape
-/// goes through. Shipped only when some wrapper calls them.
 const JS_VALUE_HELPERS: &str = include_str!("js_host_values.js");
 
 const DTS_VALUES: &str = r#"/** Thrown by an exported effect fn that returned err: `message` is its error. */

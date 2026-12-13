@@ -1,24 +1,15 @@
 diff --git a/crates/almide-wasm/src/list_fuse.rs b/crates/almide-wasm/src/list_fuse.rs
-index b95275ba93..44be683843 100644
+index 070c900..3b05ae0 100644
 --- a/crates/almide-wasm/src/list_fuse.rs
 +++ b/crates/almide-wasm/src/list_fuse.rs
-@@ -446,19 +446,6 @@ impl Emitter<'_> {
+@@ -354,10 +354,6 @@ impl Emitter<'_> {
          owners.extend(pending.take().map(|t| (item, t)));
          if let (Some(cb), Some((_, fold_body))) = (cb, fold) {
              self.lower_fold_body(cb, fold_body, acc_ty)?;
--            // The accumulator OWNS one credit on every step, exactly as the
--            // staged `lower_list_fold` has since 10fed0494: a borrowed body
--            // result — the element itself (`(n, y) => y`), a captured var —
--            // takes its share, and the previous accumulator is released
--            // before the rebind. This fused copy was written before that
--            // rule and never received it, so `fold(filter(xs), …)` returned
--            // an element the list's own release then freed: a wrong byte on
--            // wasm, no trap, only through a chain that fuses (#2397). A
--            // fresh body result already carries its credit and takes no +1.
 -            self.rc_share_guard(fold_body, acc_ty);
 -            if let Some(dec) = self.elem_is_handle(acc_ty).then(|| self.dec_fn_of(acc_ty)) {
 -                self.f.instructions().local_get(acc).call(dec);
 -            }
              self.witness_fold_step(fold_body, acc, acc_ty);
          } else {
-             // Do not reassociate Float or swap the operands (NaNs and
+             let mut i = self.f.instructions();

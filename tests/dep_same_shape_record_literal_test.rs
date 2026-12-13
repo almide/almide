@@ -1,14 +1,3 @@
-//! A record literal keeps the struct of the type it was checked against when a
-//! dependency package and the depending package declare record types with the
-//! same fields (#3473).
-//!
-//! On 0.66.0 the native leg emitted such a literal as the other package's
-//! struct, in both directions: the dependency's `{ r: v, g: v }` came out as
-//! the app's `Swatch`, and the app's literals as `almide_rt_dep_Color`. rustc
-//! rejected the generated code with E0308 while `--target wasm` ran correctly.
-//! Develop resolves both; this pins the cross-package case that the in-package
-//! fixes (#3189, #3283) do not cover, on both targets.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 

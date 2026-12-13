@@ -1,31 +1,3 @@
-//! A subtracting reduction gives the same value at every build level (#4674).
-//!
-//! `almide run` printed `-1` on arm64 macOS for
-//! `list.range(0, 1000) |> list.map((x) => x / 2) |> list.fold(1, (acc, x) => acc - x)`
-//! where `almide build --release` and wasm printed `-249499`. The program's
-//! Rust was the same at both levels; the loop unroller of the backend the
-//! toolchain ships (LLVM 22) split the reduction over four accumulators and
-//! joined them with subtractions, and at opt-level 1 no other loop pass takes
-//! the loop first. The split is on by default only for the arm64 macOS CPU,
-//! so the fix is an option every native build passes at every level
-//! (`NATIVE_LLVM_ARGS`, src/cli/native_target.rs).
-//!
-//! What this test holds, for every length 0..=2048 and nine reducers (the
-//! issue's, a fold without the map, `for` and `while` loops over a `var`, a
-//! multiplying and a remainder body, a materialized list, a float, and an
-//! adding control):
-//! - the default level (`almide run`), `--release`, `almide test` and wasm
-//!   print the value computed here;
-//! - the same on the cargo route with the unroller's split FORCED ON by an
-//!   inherited `RUSTFLAGS` — the leg that fails without the fix on every
-//!   architecture, x86-64 included: Almide's option comes after the inherited
-//!   ones and overrides them.
-//!
-//! The oracle sums with additions only and subtracts once, so a build of this
-//! test file with the same defect still computes the right expectation.
-//!
-//! The wasm leg skips when wasmtime is not installed.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -77,8 +49,6 @@ fn program() -> String {
     format!("{REDUCERS}\nfn main() -> Unit = {{\n  for n in 0..<{} {{\n    println(row(n))\n  }}\n}}\n", MAX_LEN + 1)
 }
 
-/// The rows the program prints. Every sum is accumulated with `+` and
-/// subtracted from the start value once.
 fn oracle() -> String {
     let mut out = String::new();
     for n in 0..=MAX_LEN {
@@ -89,7 +59,6 @@ fn oracle() -> String {
             rems += x % 7;
             squares += x * x;
         }
-        // Every partial float sum is a multiple of 0.5 below 2^53: exact.
         let float_bits = (1.0f64 - halves_exact(n)).to_bits() as i64;
         out.push_str(&format!(
             "{n} {} {} {} {} {} {} {} {float_bits} {}\n",
@@ -106,7 +75,6 @@ fn oracle() -> String {
     out
 }
 
-/// 0/2 + 1/2 + … + (n-1)/2 in floats: n(n-1)/4.
 fn halves_exact(n: i64) -> f64 {
     (n * (n - 1)) as f64 / 4.0
 }
@@ -128,7 +96,6 @@ fn write_program(dir: &Path) -> PathBuf {
     src
 }
 
-/// The first row where `got` and the oracle differ, for a readable failure.
 fn assert_rows(leg: &str, got: &str) {
     let want = oracle();
     if got == want {
@@ -173,8 +140,6 @@ fn wasm_subtracts_like_native() {
     assert_rows("almide run --target wasm", &stdout_of("almide run --target wasm", almide().args(["run", src.to_str().unwrap(), "--target", "wasm"])));
 }
 
-/// `almide test` builds at its own level (the test body unoptimized against
-/// the runtime at opt-level 1, or the whole crate at opt-level 1).
 #[test]
 fn a_test_run_subtracts_like_the_release_level() {
     let dir = scratch("test");
@@ -196,10 +161,6 @@ fn a_test_run_subtracts_like_the_release_level() {
     );
 }
 
-/// The leg every architecture fails without the fix: the cargo route reads
-/// `RUSTFLAGS`, and these turn the unroller's split on (with the runtime
-/// unrolling and the count the arm64 macOS tuning picks). Almide's own option
-/// is appended after them, so the loop keeps one accumulator.
 #[test]
 fn an_inherited_flag_cannot_turn_the_split_back_on() {
     let dir = scratch("forced");
@@ -215,7 +176,6 @@ fn an_inherited_flag_cannot_turn_the_split_back_on() {
             .env("RUSTFLAGS", forced)
             .env("TMPDIR", &tmp),
     );
-    // The cargo route was taken: only it reads the inherited flags.
     let through_cargo = std::fs::read_dir(&tmp)
         .expect("tmp")
         .filter_map(|e| e.ok())

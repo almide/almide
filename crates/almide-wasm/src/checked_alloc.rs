@@ -1,41 +1,3 @@
-//! The checked-allocator switch (#4009 item 2): the structural wasm leg's
-//! answer to running native code under ASan.
-//!
-//! A wasm out-of-bounds or use-after-free write inside linear memory is not
-//! a trap — the module keeps running on corrupted data and can exit 0. Under
-//! the switch:
-//!
-//! - `$free` fills a size-class block's payload past the free-list link with
-//!   the poison byte 0xA5 after filing it;
-//! - `$alloc`, before handing a filed block back out, checks every poisoned
-//!   word is still 0xA5A5A5A5 and, when one is not, prints [`TEXT`] and
-//!   exits [`EXIT`] — a
-//!   write landed in the block while it was free (a use-after-free write, or
-//!   an out-of-bounds write from a neighbour);
-//! - a read after free sees poison instead of the old value, which the
-//!   differential run (scripts/wasm-checked-alloc.sh: checked build against
-//!   the ordinary build) shows as a changed output.
-//!
-//! - every block `$alloc` hands out is [`CANARY`] bytes larger than the
-//!   request, its header's `cap` stops short of them, and they hold the
-//!   canary word; `$free` checks the canary before filing the block and,
-//!   when it is broken, prints [`OVERRUN_TEXT`] and exits [`EXIT`] — a
-//!   write ran past the end of the block's usable capacity (a heap
-//!   overflow).
-//!
-//! Not covered: poison in blocks above the class ceiling (the large list
-//! keeps its own links in the payload) and in blocks too small to file; an
-//! overrun of a block that is never freed (a top-level value, a region the
-//! window discards wholesale) or one that skips the canary and lands
-//! further on; and an out-of-bounds write INSIDE the usable capacity — its
-//! corruption is only seen if it changes the output. Inside a region-pure
-//! fn the inline allocation arm (alloc_inline.rs) is off under the switch,
-//! so every block takes `$alloc`. The shipped module never carries this code: OFF (the default) the
-//! module is byte-identical to a build without the switch, so the decoded
-//! `$alloc` / `$free` bytes the proofs read (StructuralDecode.v) are
-//! unchanged. The CLI arms it from `ALMIDE_WASM_CHECKED_ALLOC`; a test arms
-//! it on its own thread with the guard, as with `canonical_alloc`.
-
 use std::cell::Cell;
 
 use wasm_encoder::{BlockType, InstructionSink, MemArg};
@@ -56,13 +18,10 @@ pub const TEXT: &str = "Error: heap check: a freed block was written (a use afte
 /// The broken canary's message.
 pub const OVERRUN_TEXT: &str = "Error: heap check: a write ran past the end of a block (a heap overflow)";
 
-/// Record the pooled address of [`TEXT`] for `$alloc` (assembly.rs interns
-/// it only while armed, so the shipped data segment is unchanged).
 pub(crate) fn set_message(addr: u32) {
     MESSAGE.with(|c| c.set(addr));
 }
 
-/// Record the pooled address of [`OVERRUN_TEXT`] for `$free`.
 pub(crate) fn set_overrun_message(addr: u32) {
     OVERRUN_MESSAGE.with(|c| c.set(addr));
 }
@@ -99,11 +58,8 @@ impl Drop for CheckedGuard {
     }
 }
 
-/// The first poisoned byte: past the header and the free-list link.
 const FIRST: i32 = almide_layout::PAYLOAD as i32 + 4;
 
-/// `$free`, after filing `block` (whose total size is in local `total`):
-/// poison `[block + FIRST, block + total)`. Nothing when the switch is off.
 pub(crate) fn emit_poison(i: &mut InstructionSink<'_>, block: u32, total: u32) {
     if !armed() {
         return;
@@ -114,13 +70,8 @@ pub(crate) fn emit_poison(i: &mut InstructionSink<'_>, block: u32, total: u32) {
     i.memory_fill(0);
 }
 
-/// `$alloc`, about to pop `head` off a class list (its header still the
-/// freed block's): trap unless every word of `[head + FIRST, head + total)`
-/// is poison, `total` re-derived from the header's `cap` exactly as `$free`
-/// derived it. `p` and `end` are two scratch i32 locals.
 pub(crate) fn emit_poison_check(i: &mut InstructionSink<'_>, head: u32, p: u32, end: u32) {
     let word = |offset: u32| MemArg { offset: u64::from(offset), align: 2, target: wasm_encoder::MemArgTarget::Memory(0), ordering: None };
-    // end = head + ((cap + PAYLOAD + 3) & !3)
     i.local_get(head)
         .local_get(head)
         .i32_load(word(almide_layout::CAP.offset))
@@ -146,23 +97,16 @@ fn word(offset: u32) -> MemArg {
     MemArg { offset: u64::from(offset), align: 2, target: wasm_encoder::MemArgTarget::Memory(0), ordering: None }
 }
 
-/// `$alloc`, on entry: size the block [`CANARY`] bytes past the request
-/// (`len` is the request parameter). Nothing when the switch is off.
 pub(crate) fn emit_canary_reserve(i: &mut InstructionSink<'_>, len: u32) {
     if !armed() {
         return;
     }
-    // Saturated (#4396): a len within CANARY of 2^32 must stay a request
-    // `$alloc`'s wrap guard refuses, not wrap to a tiny one.
     i.i32_const(-1);
     i.local_get(len).i32_const(CANARY).i32_add();
     i.local_get(len).i32_const(-1 - CANARY).i32_gt_u();
     i.select().local_set(len);
 }
 
-/// `$alloc`, at each return with the block in `b`: the header's `len` back
-/// to the request, `cap` short of the canary, and the canary written right
-/// after the usable capacity. Nothing when the switch is off.
 pub(crate) fn emit_canary_set(i: &mut InstructionSink<'_>, b: u32, len: u32) {
     if !armed() {
         return;
@@ -176,9 +120,6 @@ pub(crate) fn emit_canary_set(i: &mut InstructionSink<'_>, b: u32, len: u32) {
     }
 }
 
-/// `$free`, on entry: trap unless the canary after the usable capacity is
-/// intact, then hand the block its full capacity back so the filing below
-/// derives the class `$alloc` took it from. Nothing when the switch is off.
 pub(crate) fn emit_canary_check(i: &mut InstructionSink<'_>, block: u32) {
     if !armed() {
         return;

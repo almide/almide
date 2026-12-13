@@ -1,29 +1,6 @@
-//! NATIVE-ONLY narrow integer arithmetic (#4006).
-//!
-//! The MIR carries every integer in one i64 lane, so the lowering re-wraps a
-//! narrow result after each `+`/`-`/`*` at its declared width
-//! (`wrap_to_declared_width`): a signed width `w` as `shr(shl(x, 64-w),
-//! 64-w)`, an unsigned one as `and(x, 2^w-1)` (#889). Rendered as written,
-//! an `Int32` recurrence sign-extends twice per step on its dependency chain,
-//! where the standard codegen computes in real `i32` (0.26s against 0.19s).
-//!
-//! A ring op whose ONLY reader is such a re-wrap is fused with it into
-//! `PrimKind::NativeNarrowBin`: the op computed in the narrow type itself
-//! (`(a as i32).wrapping_mul(b as i32) as i64`), whose widening back to the
-//! lane is exactly the re-wrap's value — the low `w` bits of a two's-complement
-//! ring result depend only on the low `w` bits of its operands, which `as i32`
-//! keeps, and `as i64` sign-extends (an unsigned type zero-extends) the way the
-//! re-wrap does. The re-wrap itself becomes the identity `x | x`.
-//!
-//! The width and signedness are read off the re-wrap's own constants — the
-//! lowering's encoding of the declared width — never off a type or a name.
-//! Integer ops carry no ownership, so the certificate taken after this pass
-//! is the one it would have been. The wasm leg never sees this pass.
-
 use crate::{IntOp, MirFunction, Op, PrimKind, ValueId};
 use std::collections::BTreeMap;
 
-/// The narrow widths the native render spells as real Rust integer types.
 fn native_width(bits: u32) -> Option<u8> {
     matches!(bits, 8 | 16 | 32).then_some(bits as u8)
 }
@@ -46,8 +23,6 @@ pub fn rewrite_narrow_ops(f: &mut MirFunction) -> Result<(), crate::lower::Lower
     Ok(())
 }
 
-/// Every integer constant of a function, and the op indices that read each
-/// value (`usize::MAX` marks the function's return).
 struct UseIndex {
     consts: BTreeMap<ValueId, i64>,
     uses: BTreeMap<ValueId, Vec<usize>>,
@@ -80,7 +55,6 @@ impl UseIndex {
         }
     }
 
-    /// The narrow re-wrap `t`'s only reader starts, if any: (bits, signed).
     fn rewrap_of(&self, ops: &[Op], t: ValueId) -> Option<(u32, bool)> {
         let j = self.only_use(t)?;
         match &ops[j] {
@@ -99,8 +73,6 @@ impl UseIndex {
     }
 }
 
-/// The wall on a narrow re-wrap of an i64-lane runtime shim's result (see
-/// `rewrite_narrow_ops`).
 fn wall_lane_shim_rewraps(f: &MirFunction, idx: &UseIndex) -> Result<(), crate::lower::LowerError> {
     for op in &f.ops {
         let Op::CallFn { dst: Some(t), name, .. } = op else { continue };
@@ -116,7 +88,6 @@ fn wall_lane_shim_rewraps(f: &MirFunction, idx: &UseIndex) -> Result<(), crate::
     Ok(())
 }
 
-/// One fusion: (ring op index, re-wrap op indices to make the identity, bits, signed).
 type Fusion = (usize, Vec<usize>, u8, bool);
 
 fn collect_fusions(f: &MirFunction, idx: &UseIndex) -> Vec<Fusion> {
@@ -131,18 +102,14 @@ fn collect_fusions(f: &MirFunction, idx: &UseIndex) -> Vec<Fusion> {
     fuse
 }
 
-/// The fusion of ring op `i` (result `t`) with its only reader `j`, if that
-/// reader is a native-width re-wrap.
 fn fusion_at(f: &MirFunction, idx: &UseIndex, i: usize, t: ValueId, j: usize) -> Option<Fusion> {
     let t = &t;
     match &f.ops[j] {
-        // and(t, 2^w - 1): an unsigned re-wrap.
         Op::IntBinOp { op: IntOp::And, a, b, .. } => {
             let m = if a == t { idx.consts.get(b) } else if b == t { idx.consts.get(a) } else { None };
             let &m = m.filter(|m| **m > 0 && (**m & (**m + 1)) == 0)?;
             native_width(64 - m.leading_zeros()).map(|bits| (i, vec![j], bits, false))
         }
-        // shr(shl(t, c), c): a signed re-wrap.
         Op::IntBinOp { dst: s, op: IntOp::Shl, a, b: c1 } if a == t => {
             let k = idx.only_use(*s)?;
             let Op::IntBinOp { op: IntOp::Shr, a: s2, b: c2, .. } = &f.ops[k] else { return None };
@@ -168,9 +135,6 @@ fn apply_fusions(f: &mut MirFunction, fuse: Vec<Fusion>) {
     }
 }
 
-/// Exponentiation has the same ring reduction property as multiplication.
-/// Preserve the complete exponent and its negative-domain abort; only the
-/// base and accumulator arithmetic become narrow. No u32 exponent cast.
 fn fuse_narrow_powers(f: &mut MirFunction, idx: &UseIndex) {
     for i in 0..f.ops.len() {
         let Op::CallFn { dst: Some(dst), name, args, .. } = &f.ops[i] else { continue };

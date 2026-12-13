@@ -32,15 +32,10 @@ pub fn discard_effect_main_payload(program: &mut almide_ir::IrProgram) {
             &mut f.body,
             IrExpr { kind: IrExprKind::Unit, ty: Ty::Unit, span, def_id: None },
         );
-        // The body's own statements stay at the fn-body level, where the
-        // main-only desugars (a `let x = f()!` die line) recognise them; only
-        // the tail becomes a statement.
         let (mut stmts, tail) = match body.kind {
             IrExprKind::Block { stmts, expr } => (stmts, expr.map(|t| *t)),
             kind => (Vec::new(), Some(IrExpr { kind, ty: body.ty, span: body.span, def_id: body.def_id })),
         };
-        // Bound, not a bare statement: this leg lowers an expression
-        // statement only when it is a call.
         if let Some(tail) = tail {
             let tail_span = tail.span;
             let var = var_table.alloc(almide_base::intern::sym("__main_payload"), tail.ty.clone(), Mutability::Let, tail_span);

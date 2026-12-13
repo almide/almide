@@ -1,20 +1,5 @@
-//! #1908 (C-197): the structural leg's bump head is an i32. A request
-//! whose end lies past 4 GiB used to WRAP the frontier below its base;
-//! the grow guard then saw a small in-range frontier and the header store
-//! landed past the end of memory as a raw `out of bounds memory access`
-//! trap — every other unsatisfiable allocation dies `Error: out of
-//! memory` + exit 1. A 2 GiB buffer's append growth (copy-grow into a
-//! second block) is the natural way to reach it. Native satisfies the
-//! same program from host memory: that is C-197's contracted divergence
-//! (the threshold is structural per leg), so this pins the wasm leg's
-//! FORM alone — the defined abort, never a trap.
-
 use std::process::Command;
 
-// The second append is what wraps: after the first copy-grow the bump
-// head sits past 2 GiB, and the next 2 GiB block's end lies past 4 GiB.
-// (One append fits — wasmtime grows the memory to 4 GiB — and answers
-// identically on both legs.) Native answers 2143289356 from host memory.
 const PROBE: &str = r#"fn main() -> Unit = {
   println("before")
   var b = bytes.zeros(2143289344)

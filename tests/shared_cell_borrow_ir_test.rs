@@ -1,12 +1,3 @@
-//! #2186 step 1, island (b): `SharedCellBorrowPass` marks a captured-cell
-//! read `Borrow { Deref { Var cell } }` when its statement proves every use
-//! is a shared call-arg read; the walker renders the marker as
-//! `&*cell.borrow_proven("<name>")`. A wrong proof is a `RefCell` panic at
-//! run time that rustc cannot see — so the panic now names the pass and the
-//! Almide variable (`tests/shared_cell_borrow_test.rs` pins the spelling),
-//! and this file pins the verdict on hand-built IR: the shape the pass
-//! accepts, and the shapes it must decline.
-
 use almide::codegen::pass::{NanoPass, Target};
 use almide::codegen::pass_shared_cell_borrow::SharedCellBorrowPass;
 use almide::ir::visit::{walk_expr, IrVisitor};
@@ -38,9 +29,6 @@ fn bind(var: VarId, ty: Ty, value: IrExpr) -> IrStmt {
     IrStmt { kind: IrStmtKind::Bind { var, mutability: Mutability::Let, ty, value }, span: None }
 }
 
-/// A program with one closure-body fn `bump(k)` whose body is `stmts`, and
-/// one captured cell `stats: Map[String, Int]` (a free var of the fn, as the
-/// closure-conversion leaves it).
 struct Shape {
     program: IrProgram,
     stats: VarId,
@@ -74,7 +62,6 @@ fn shape(body: impl FnOnce(&mut VarTable, VarId, VarId) -> Vec<IrStmt>) -> Shape
     Shape { program, stats }
 }
 
-/// Every `Borrow { Deref { Var id } }` marker in the program, by var.
 fn markers(program: &IrProgram) -> Vec<VarId> {
     struct Find(Vec<VarId>);
     impl IrVisitor for Find {
@@ -103,7 +90,6 @@ fn run(s: Shape) -> (Vec<VarId>, VarId, bool) {
 
 #[test]
 fn accepts_a_statement_whose_only_uses_are_shared_call_arg_reads() {
-    // let cur = map_get(&stats, k)
     let s = shape(|vt, stats, k| {
         let cur = vt.alloc(sym("cur"), Ty::Int, Mutability::Let, None);
         vec![bind(cur, Ty::Int, call("map_get", vec![borrow(stats, map_ty(), false), var(k, Ty::String)], Ty::Int))]
@@ -115,7 +101,6 @@ fn accepts_a_statement_whose_only_uses_are_shared_call_arg_reads() {
 
 #[test]
 fn accepts_two_shared_reads_in_one_statement() {
-    // let cur = add(map_get(&stats, k), map_len(&stats))
     let s = shape(|vt, stats, k| {
         let cur = vt.alloc(sym("cur"), Ty::Int, Mutability::Let, None);
         let a = call("map_get", vec![borrow(stats, map_ty(), false), var(k, Ty::String)], Ty::Int);
@@ -128,8 +113,6 @@ fn accepts_two_shared_reads_in_one_statement() {
 
 #[test]
 fn declines_a_statement_holding_a_lambda() {
-    // let cur = f(&stats, (x) => x): a closure aliasing the cell could run
-    // (and take a mut borrow) while the guard is live.
     let s = shape(|vt, stats, _k| {
         let cur = vt.alloc(sym("cur"), Ty::Int, Mutability::Let, None);
         let x = vt.alloc(sym("x"), Ty::Int, Mutability::Let, None);
@@ -142,7 +125,6 @@ fn declines_a_statement_holding_a_lambda() {
 
 #[test]
 fn declines_a_statement_with_a_use_outside_call_arg_position() {
-    // let cur = f(&stats, stats): the bare read is not a shared call-arg borrow.
     let s = shape(|vt, stats, _k| {
         let cur = vt.alloc(sym("cur"), Ty::Int, Mutability::Let, None);
         vec![bind(cur, Ty::Int, call("f", vec![borrow(stats, map_ty(), false), var(stats, map_ty())], Ty::Int))]
@@ -153,7 +135,6 @@ fn declines_a_statement_with_a_use_outside_call_arg_position() {
 
 #[test]
 fn declines_a_mutable_borrow() {
-    // insert(&mut stats, k): a mut guard is not a shared read.
     let s = shape(|_vt, stats, k| {
         vec![IrStmt { kind: IrStmtKind::Expr { expr: call("insert", vec![borrow(stats, map_ty(), true), var(k, Ty::String)], Ty::Unit) }, span: None }]
     });
@@ -163,7 +144,6 @@ fn declines_a_mutable_borrow() {
 
 #[test]
 fn declines_a_statement_that_writes_the_cell() {
-    // stats = g(&stats): the write ends the statement's shared-only story.
     let s = shape(|_vt, stats, _k| {
         vec![IrStmt { kind: IrStmtKind::Assign { var: stats, value: call("g", vec![borrow(stats, map_ty(), false)], map_ty()) }, span: None }]
     });
@@ -173,8 +153,6 @@ fn declines_a_statement_that_writes_the_cell() {
 
 #[test]
 fn declines_a_for_loop_head_read() {
-    // for x in keys(&stats) { insert(&mut stats, x) }: the head's temporaries
-    // live for the whole loop, across the body's mut borrow.
     let s = shape(|vt, stats, _k| {
         let x = vt.alloc(sym("x"), Ty::String, Mutability::Let, None);
         let body = vec![IrStmt {

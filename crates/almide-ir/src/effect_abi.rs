@@ -1,28 +1,3 @@
-//! The compiled ABI of every user fn, derived from the typed IR (#3058).
-//!
-//! An `effect fn f(..) -> T` is called through `Result[T, String]`, but what the
-//! body returns depends on whether it can ever take its err exit:
-//!
-//! - **never-err lifted**: effect, declared return not Result, and no exit
-//!   through the err channel (the greatest fixpoint in
-//!   [`crate::mut_param_unpropagated::never_err_effect_fn_keys_among`], shared with
-//!   the C-132 move-mode rewrite). The body returns the raw `T` — a declared
-//!   `Option[T]` included, whose Option is then the whole return.
-//! - **auto-wrap**: effect, not `main`, declared return neither Result nor
-//!   Unit, and CAN err. The body's true carrier is `Result[T, String]` on every
-//!   exit (a declared Option: `Result[Option[T], String]`).
-//! - **mut params**: which positions a PURE fn writes back into (an effect
-//!   callee's argument already holds its own credit).
-//!
-//! [`effect_abi_facts`] is one pure function of the program, so every consumer
-//! — the MIR lowering on each product path and the corpus classifier — reads
-//! the same facts. [`settle_never_err_calls`] then makes every call site of a
-//! never-err lifted fn agree with its raw return: a `!` / `?` over it is the
-//! identity, a `match` over it binds the Ok payload, and any other use that
-//! still wants the carrier gets `ok(<raw call>)`, exact because it never errs.
-//! Together they replace the registries the deleted incumbent passes filled
-//! (#2950, #3000).
-
 use std::collections::{HashMap, HashSet};
 
 use almide_base::intern::sym;
@@ -51,11 +26,6 @@ fn declares(f: &IrFunction, ctor: TypeConstructorId) -> bool {
     matches!(&f.ret_ty, Ty::Applied(c, _) if *c == ctor)
 }
 
-/// Every fn of the program with the spellings a call site may use for it: a
-/// main-scope fn by its bare name and its scope key; a module fn by its
-/// mangled, dotted and scoped keys, and its bare name only when it is a
-/// uniquely spelled `Type.method` (the `never_err_effect_fn_keys_among` rule — an
-/// ambiguous bare name must not make a raising call look quiet).
 fn fns_with_spellings(program: &IrProgram) -> Vec<(Option<&str>, &IrFunction, Vec<String>)> {
     let mut spelled: HashMap<&str, usize> = HashMap::new();
     for f in program.functions.iter().chain(program.modules.iter().flat_map(|m| m.functions.iter())) {
@@ -81,11 +51,6 @@ fn fns_with_spellings(program: &IrProgram) -> Vec<(Option<&str>, &IrFunction, Ve
 
 /// Derive [`EffectAbiFacts`] from `program`.
 pub fn effect_abi_facts(program: &IrProgram) -> EffectAbiFacts {
-    // A declared-Result effect fn returns its Result as written, never raw,
-    // so a `!` over its call is a real unwrap even when its body cannot err:
-    // a caller whose only quiet callee is one would be lifted raw with a
-    // propagation arm it cannot express (#3121, the `let v = f()!; v` tail).
-    // Its own quietness never mattered to the ABI (`!result` below).
     let never_err = crate::mut_param_unpropagated::never_err_effect_fn_keys_among(program, &|f| {
         !declares(f, TypeConstructorId::Result)
     });
@@ -118,8 +83,6 @@ pub fn effect_abi_facts(program: &IrProgram) -> EffectAbiFacts {
     facts
 }
 
-/// The scope a body's calls are resolved in: the module it belongs to (`""`
-/// for the entry program) and the names that module defines.
 #[derive(Default)]
 struct CallScope {
     module: String,
@@ -134,10 +97,6 @@ impl CallScope {
         }
     }
 
-    /// Does `set` hold the fn a call spelled `name` denotes from this scope?
-    /// A module body's bare call of a fn its own module defines is THAT fn,
-    /// by definition (#3831): only its scoped key answers, never the bare key
-    /// an entry-program fn of the same spelling carries.
     fn names_member(&self, set: &HashSet<String>, name: &str) -> bool {
         let scoped = set.contains(&crate::mut_param::scope_key(&self.module, name));
         if !self.module.is_empty() && self.own.contains(name) {
@@ -147,8 +106,6 @@ impl CallScope {
     }
 }
 
-/// The raw return `T` of a call to a never-err lifted fn still typed with its
-/// lifted `Result[T, String]` carrier, if `e` is one.
 fn raw_never_err_call(e: &IrExpr, facts: &EffectAbiFacts, scope: &CallScope) -> Option<Ty> {
     let IrExprKind::Call { target, .. } = &e.kind else { return None };
     let name = crate::mut_param::call_spelling(target)?;
@@ -174,10 +131,6 @@ impl Settler<'_> {
         raw_never_err_call(e, self.facts, &self.scope)
     }
 
-    /// `e` is a call to a never-err lifted fn that an earlier rewrite already
-    /// typed with its raw return `ty` (the C-132 move-mode rewrite types a
-    /// `mut`-param call as its `(result, buffer)` tuple), so a `!` over it is
-    /// the identity.
     fn already_raw(&self, e: &IrExpr, ty: &Ty) -> bool {
         let IrExprKind::Call { target, .. } = &e.kind else { return false };
         let Some(name) = crate::mut_param::call_spelling(target) else { return false };
@@ -186,8 +139,6 @@ impl Settler<'_> {
             && !matches!(&e.ty, Ty::Applied(TypeConstructorId::Result | TypeConstructorId::Option, _) | Ty::Unknown)
     }
 
-    /// `match <never-err call> { ok(x) => A, .. }` (no guard on the Ok arm)
-    /// → `{ let x = <raw call>; A }`: the err arm is dead.
     fn settle_match(&mut self, expr: &mut IrExpr) -> bool {
         let IrExprKind::Match { subject, arms } = &expr.kind else { return false };
         let Some(raw_ty) = self.raw(subject) else { return false };
@@ -213,8 +164,6 @@ impl Settler<'_> {
         true
     }
 
-    /// A match over a never-err call it could not settle keeps that subject:
-    /// the lowering refuses the raw-value match cleanly. Its parts still settle.
     fn visit_kept_match(&mut self, expr: &mut IrExpr) -> bool {
         let IrExprKind::Match { subject, arms } = &mut expr.kind else { return false };
         if self.raw(subject).is_none() {
@@ -232,8 +181,6 @@ impl Settler<'_> {
         true
     }
 
-    /// `f(..)!` / `f(..)?` over a never-err call is the identity; so is
-    /// `f(..) ?? d` with a fallback that has no effect of its own.
     fn strip_identity(&mut self, expr: &mut IrExpr) -> bool {
         let strip = match &expr.kind {
             IrExprKind::Unwrap { expr: inner } | IrExprKind::Try { expr: inner } => {
@@ -270,7 +217,6 @@ impl IrMutVisitor for Settler<'_> {
             return;
         }
         walk_expr_mut(self, expr);
-        // Any other use reads the carrier: `ok(<raw call>)`.
         if let Some(raw_ty) = self.raw(expr) {
             let carrier = expr.ty.clone();
             let call = IrExpr { ty: raw_ty, ..std::mem::take(expr) };
@@ -284,7 +230,6 @@ impl IrMutVisitor for Settler<'_> {
     }
 }
 
-/// A `??` fallback evaluating which has no observable effect.
 fn effect_free(e: &IrExpr) -> bool {
     match &e.kind {
         IrExprKind::LitInt { .. }
@@ -299,8 +244,6 @@ fn effect_free(e: &IrExpr) -> bool {
     }
 }
 
-/// The value exits of a never-err lifted fn's own body return its raw `T`, so
-/// a never-err call there passes its raw value through instead of a carrier.
 fn retype_raw_tails(e: &mut IrExpr, facts: &EffectAbiFacts, scope: &CallScope) {
     match &mut e.kind {
         IrExprKind::Block { expr: Some(tail), .. } => retype_raw_tails(tail, facts, scope),
@@ -364,8 +307,6 @@ pub fn settle_never_err_calls(program: &mut IrProgram, facts: &EffectAbiFacts) {
 mod tests {
     use super::*;
 
-    /// A module body's bare `step` is the module's own `step`: an entry fn
-    /// `step` in the set (its bare key) does not answer for it (#3831).
     #[test]
     fn a_module_bare_call_of_its_own_fn_is_not_answered_by_an_entry_namesake() {
         let entry_step: HashSet<String> = ["step".to_string(), crate::mut_param::scope_key("", "step")].into();
@@ -373,8 +314,6 @@ mod tests {
         assert!(!walker.names_member(&entry_step, "step"));
         let own_step: HashSet<String> = [crate::mut_param::scope_key("walker", "step")].into();
         assert!(walker.names_member(&own_step, "step"));
-        // The entry program's own call, and a module call of a name its
-        // module does not define, still reach the entry fn's key.
         assert!(CallScope::default().names_member(&entry_step, "step"));
         let other = CallScope { module: "other".into(), own: HashSet::new() };
         assert!(other.names_member(&entry_step, "step"));

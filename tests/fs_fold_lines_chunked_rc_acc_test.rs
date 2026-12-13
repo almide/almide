@@ -1,19 +1,3 @@
-//! `fs.fold_lines_chunked[A]` with an accumulator or callback that holds an
-//! `Rc` on the native leg (#3649, C-220).
-//!
-//! The stdlib signature bounds nothing, so the checker admits a Matrix or Bytes
-//! accumulator, a callback that captures a Bytes, and a callback held in a
-//! `let` (a closure value). Native ran each chunk on a scoped thread under
-//! `A: Send` and `F: Send + Sync`, so all four were rustc E0277 while wasm ran
-//! them. C-220's observable is the partials, one per chunk in chunk order, and
-//! they must not depend on whether the chunks ran on threads. The List, Map,
-//! Value and Int shapes keep the threaded form and are pinned beside them.
-//!
-//! A differential test rather than a spec/wasm_cross fixture: the reference
-//! interpreters every wasm_cross fixture also runs through cannot evaluate a
-//! chunked fold over these accumulators, and their skip counts are shrink-only.
-//! The program makes its own temp dir, so it runs on both legs unchanged.
-
 use std::process::Command;
 
 fn almide_bin() -> String {
@@ -77,7 +61,6 @@ int [10, 5]
 empty 0
 "#;
 
-/// (stdout, stderr, exit code) of `almide run` on one target.
 fn run(target: &str) -> (String, String, i32) {
     let dir = std::env::temp_dir().join(format!("almide-3649-{}-{target}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("mkdir");
@@ -123,7 +106,5 @@ fn only_the_rc_holding_calls_leave_the_threaded_form() {
     let rust = String::from_utf8_lossy(&out.stdout);
     let seq = rust.matches("almide_rt_fs_fold_lines_chunked_seq(").count();
     let threaded = rust.matches("almide_rt_fs_fold_lines_chunked(").count();
-    // Matrix ×2, Bytes ×2 (the empty-file call included), the Bytes capture,
-    // the closure value: sequential. List, Map, Value, Int: threaded.
     assert_eq!((seq, threaded), (6, 4), "sequential vs threaded call sites");
 }

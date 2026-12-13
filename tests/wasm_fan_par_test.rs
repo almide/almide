@@ -1,13 +1,3 @@
-//! #3003 stage 1 (ADR-0011 §D2a): a pure scalar `fan` chunk map runs on
-//! separate instances of the module on the embedded host, and on every
-//! other host exactly as before (sequentially in its own instance). The
-//! observation never depends on which happened.
-//!
-//! Each program runs natively, on the embedded host (`almide run --target
-//! wasm`), and — when wasmtime is on PATH — as the stock artifact `almide
-//! build --target wasm` writes; all three must print the same bytes and exit
-//! the same way. `ALMIDE_DBG_FAN` names the route the embedded host took, so
-//! the test also pins WHICH programs are offered and served.
 use std::process::Command;
 
 fn almide() -> String {
@@ -24,8 +14,6 @@ fn run(dir: &std::path::Path, extra: &[&str], dbg: bool) -> Run {
     let mut cmd = Command::new(almide());
     cmd.current_dir(dir).args(["run", "m.almd"]).args(extra);
     if dbg {
-        // the parallel route is what these tests pin: the cost model (#3341)
-        // would keep their small chunks sequential
         cmd.env("ALMIDE_DBG_FAN", "1").env("ALMIDE_FAN_COST_OFF", "1");
     }
     let out = cmd.output().expect("spawn almide");
@@ -36,8 +24,6 @@ fn run(dir: &std::path::Path, extra: &[&str], dbg: bool) -> Run {
     }
 }
 
-/// Native, embedded wasm and the stock artifact agree; returns the
-/// embedded run's debug stderr (the route it took).
 fn same_on_every_leg(src: &str) -> String {
     let dir = tempfile::tempdir().expect("tempdir");
     std::fs::write(dir.path().join("m.almd"), src).expect("write");
@@ -104,8 +90,6 @@ fn a_scalar_chunk_map_with_float_and_bool_captures_is_served() {
 
 #[test]
 fn a_chunk_that_aborts_falls_back_and_aborts_like_native() {
-    // Element 5 indexes past the end: the child traps, the host answers
-    // "not served", and the sequential run aborts exactly as native does.
     let src = r#"fn pick(i: Int) -> Int = {
   let xs = [10, 20, 30, 40, 50]
   xs[i]
@@ -125,8 +109,6 @@ effect fn main() -> Unit = {
 
 #[test]
 fn an_effectful_chunk_is_not_offered() {
-    // A chunk that prints keeps its side effects in list order: it is never
-    // moved to another instance.
     let src = r#"effect fn main() -> Unit = {
   let rs = fan {
     list.map(list.range(0, 4), (i) => {
@@ -143,7 +125,6 @@ fn an_effectful_chunk_is_not_offered() {
 
 #[test]
 fn a_chunk_reading_a_top_level_let_is_not_offered() {
-    // A child instance never runs `main`, so a top-level let is unset there.
     let src = r#"let BASE = 100
 
 effect fn main() -> Unit = {
@@ -230,8 +211,6 @@ effect fn main() -> Unit = {
 
 #[test]
 fn pooled_workers_serve_every_site_and_every_call() {
-    // Two sites, three calls each, and between them an offer whose every
-    // chunk succeeds: the same pooled workers serve all seven offers.
     let route = same_on_every_leg(REUSE_SRC);
     assert_eq!(route.matches("served on separate instances").count(), 7, "{route}");
 }
@@ -258,10 +237,6 @@ fn the_worker_cap_changes_nothing_observable_on_either_leg() {
 
 #[test]
 fn a_failed_offer_after_a_served_one_falls_back_like_native() {
-    // The first offer's element 3 traps: its workers are dropped and the map
-    // aborts sequentially, like native. Nothing is offered after the abort,
-    // so this pins the abort path with workers in the pool from an earlier
-    // offer.
     let src = r#"fn sq(i: Int) -> Int = i * i
 
 fn pick(i: Int) -> Int = {
@@ -285,9 +260,6 @@ effect fn main() -> Unit = {
     assert!(route.contains("not served (a chunk failed), sequential"), "{route}");
 }
 
-/// The route the cost model picks on its own (no ablation): the embedded
-/// run's debug stderr, after checking native and wasm agree with and
-/// without `ALMIDE_FAN_COST_OFF`. `env` is set on every run.
 fn route_by_cost_model(src: &str, args: &[&str], env: &[(&str, &str)]) -> String {
     let dir = tempfile::tempdir().expect("tempdir");
     std::fs::write(dir.path().join("m.almd"), src).expect("write");
@@ -337,21 +309,10 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// What every later offer of the cheap site is planned from: the cost a
-/// ~10-iteration body measures warm on a CI runner (1_803 and 2_350 ns per
-/// element in run 44922622737), far below the 8-element break-even of
-/// 8_334 ns (host_fan.rs `decide`, whose unit tests pin the verdict on fixed
-/// costs).
 const CHEAP_ESTIMATE_NS: &str = "2000";
 
 #[test]
 fn the_cost_model_keeps_a_cheap_chunk_map_sequential() {
-    // ~10 iterations per element: far below the break-even. The site's
-    // first offer goes parallel (no measurement yet); the next two know
-    // better. What a runner MEASURES depends on the runner (a cold worker on
-    // a loaded shared runner read 14_133 ns per element, #4910), so the
-    // estimate they are planned from is injected: the verdict is asserted
-    // on every run, never conditioned on the machine's speed.
     let route = route_by_cost_model(COST_SRC, &["10"], &[("ALMIDE_DBG_FAN_ESTIMATE_NS", CHEAP_ESTIMATE_NS)]);
     let planned: Vec<&str> = route.lines().filter(|l| l.contains("__fan_site_0: planned ")).collect();
     let lines: Vec<&str> = route.lines().filter(|l| l.contains("__fan_site_0: served")).collect();
@@ -365,8 +326,6 @@ fn the_cost_model_keeps_a_cheap_chunk_map_sequential() {
 
 #[test]
 fn the_cost_model_runs_an_expensive_chunk_map_in_parallel() {
-    // ~3M iterations per element (milliseconds): far above the break-even,
-    // on any machine that has two cores.
     if std::thread::available_parallelism().map_or(1, |p| p.get()) < 2 {
         return;
     }
@@ -374,10 +333,6 @@ fn the_cost_model_runs_an_expensive_chunk_map_in_parallel() {
     assert_eq!(route.matches("served on separate instances (8 elements").count(), 3, "{route}");
 }
 
-/// #3331: a chunk that reads a captured LIST of scalars — spectralnorm's row
-/// kernel — is served. The host copies each list into every worker once per
-/// offer; scalar and list captures mix, an empty list travels, and repeated
-/// offers reuse the pooled workers.
 #[test]
 fn a_chunk_reading_captured_scalar_lists_is_served() {
     let src = r#"fn row(v: List[Float], w: List[Int], n: Int, i: Int) -> Float = {
@@ -406,9 +361,6 @@ effect fn main() -> Unit = {
     assert_eq!(route.matches("served on separate instances (40 elements").count(), 3, "{route}");
 }
 
-/// A chunk that writes to its captured list writes to a COPY: the block the
-/// host built is pinned shared, so the write copies first and every element
-/// sees the original values — as each sees the caller's list natively.
 #[test]
 fn a_chunk_writing_its_captured_list_copies_it_first() {
     let src = r#"fn bump(v: List[Int], i: Int) -> Int = {

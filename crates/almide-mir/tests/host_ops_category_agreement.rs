@@ -1,29 +1,13 @@
-//! #4916: the native certificate's host-op capabilities and the checker's
-//! categories are two declarations of what one stdlib call reaches. The
-//! checker admits a call under `[permissions].allow` by its categories
-//! (`almide_ir::effect::stdlib_call_effect`: the fn's `@category`, else its
-//! module's row); the certificate counts `HostOp::caps` at the call site. When
-//! they differ, a program the checker admits can carry a capability witness
-//! that names a different authority (fs.temp_dir and unix.shm_create did, until
-//! both tables were edited by hand). This gate reads every row of `HOST_OPS` —
-//! the rows themselves, no list kept here — and holds the two declarations to
-//! one map from category leaf to capability.
-
 use almide_ir::effect::{stdlib_call_effect, Effect};
 use almide_mir::host_ops::HOST_OPS;
 use almide_mir::Capability;
 use std::collections::BTreeSet;
 
-/// The capabilities the checker's categories for `module.func` stand for:
-/// what a manifest granting exactly those leaves declares on the certificate
-/// (`certificate::manifest_caps`), so a grant of exactly what a call reaches
-/// is a grant its certificate accepts.
 fn checker_caps(module: &str, func: &str) -> BTreeSet<Capability> {
     let leaves: Vec<String> = stdlib_call_effect(module, func).into_iter().map(|e: Effect| e.name().to_string()).collect();
     almide_mir::certificate::manifest_caps(&leaves).into_iter().collect()
 }
 
-/// Every disagreement between the two tables, one line each.
 fn disagreements(rows: &[(&str, &str, BTreeSet<Capability>)]) -> Vec<String> {
     rows.iter()
         .filter_map(|(m, f, caps)| {
@@ -37,9 +21,6 @@ fn host_op_rows() -> Vec<(&'static str, &'static str, BTreeSet<Capability>)> {
     HOST_OPS.iter().filter(|r| r.runner.is_none()).map(|r| (r.module, r.func, r.caps.iter().copied().collect())).collect()
 }
 
-/// A test runner's own op (ADR-0041 review) counts its capabilities on the
-/// certificate and is charged to no table: its declaration names no category,
-/// its row carries the written reason, and it is a `testing` op.
 #[test]
 fn a_runner_op_declares_no_category_and_carries_its_reason() {
     let runners: Vec<_> = HOST_OPS.iter().filter(|r| r.runner.is_some()).collect();
@@ -60,9 +41,6 @@ fn every_host_op_counts_the_capabilities_its_categories_name() {
     assert!(bad.is_empty(), "host op capabilities disagree with the checker's categories (#4916):\n{}", bad.join("\n"));
 }
 
-/// A capability an op touches without charging it is declared on its row
-/// with a written reason (#4916), and is not also among the row's charged
-/// capabilities.
 #[test]
 fn every_subsumed_capability_carries_a_reason_and_is_not_charged() {
     let subsumed: Vec<_> = HOST_OPS.iter().flat_map(|r| r.subsumed.iter().map(move |s| (r, s))).collect();
@@ -73,8 +51,6 @@ fn every_subsumed_capability_carries_a_reason_and_is_not_charged() {
     }
 }
 
-/// The control: one row's capability set moved by one leaf — for every row,
-/// both directions (a capability dropped, an unrelated one added) — is caught.
 #[test]
 fn a_row_whose_capabilities_drift_from_its_categories_is_caught() {
     let rows = host_op_rows();

@@ -1,17 +1,3 @@
-//! The heap-cap knob for the STRUCTURAL leg (#1729, the twin of
-//! `almide_mir::heap_cap`): a harness-set ceiling on linear memory, baked
-//! into the emitted module as the memory's declared MAXIMUM. Growth past it
-//! makes `memory.grow` answer -1, which the allocator turns into the DEFINED
-//! C-197 "Error: out of memory" + exit 1 — the same observable the incumbent
-//! leg's frontier ceiling produces. 0 (the default) means no ceiling and the
-//! memory section is byte-identical to a build without the knob.
-//!
-//! Before this knob existed the structural leg silently IGNORED
-//! `--heap-cap`; the static-memory gate's glutton still aborted, but only
-//! because the assign leak (#1729) burned the 4 GiB address space — the cap
-//! was never what stopped it. THREAD-LOCAL with a scoped guard, for the
-//! same cross-test hygiene the mir twin documents.
-
 thread_local! {
     static HEAP_CAP: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }

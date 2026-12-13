@@ -1,6 +1,3 @@
-// Compiles a module with cranelift, instantiates it and calls it, then builds
-// a WASI context: the JIT, the runtime's signal handling and the WASI crate
-// are all linked into the static musl binary and exercised once.
 fn run() -> wasmtime::Result<i32> {
     let engine = wasmtime::Engine::default();
     let module = wasmtime::Module::new(

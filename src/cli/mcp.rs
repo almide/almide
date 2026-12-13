@@ -1,34 +1,10 @@
-//! `almide mcp` — a Model Context Protocol server over stdio.
-//!
-//! The compiler's answers reach an agent as typed calls with JSON results
-//! instead of a shell command whose human-formatted output has to be re-parsed
-//! by the model. That parsing step is where accuracy leaks, and this repo is
-//! scored on one metric: how accurately an LLM writes and modifies Almide.
-//!
-//! Transport: newline-delimited JSON-RPC 2.0 on stdin/stdout (the MCP stdio
-//! transport — no `Content-Length` framing; that is LSP, which `almide lsp`
-//! speaks). Nothing but protocol messages may be written to stdout, so every
-//! tool runs the compiler in a SUBPROCESS and captures its streams
-//! ([`super::mcp_tools`]); the in-process `out()`/`err()` writers are never
-//! used on this path.
-//!
-//! Implemented methods: `initialize`, `tools/list`, `tools/call`, `ping`.
-//! Capabilities advertise `tools` only, so an unknown method is answered with
-//! JSON-RPC `-32601` rather than a guess.
-
 use serde_json::{json, Value};
 use std::io::BufRead;
 
-/// MCP revision this server implements. A client that asks for a different one
-/// gets its own version echoed back when we can serve it — the tool surface is
-/// identical across the revisions that have `tools/*` — and this one otherwise.
 const PROTOCOL_VERSION: &str = "2025-06-18";
 
-/// Revisions whose `tools/*` shape this server satisfies as-is.
 const SUPPORTED_VERSIONS: &[&str] = &["2024-11-05", "2025-03-26", "2025-06-18"];
 
-/// What the model is told about this server up front. Short on purpose: the
-/// per-tool descriptions carry the detail.
 const INSTRUCTIONS: &str = "\
 Almide compiler tools. Prefer these over shelling out to `almide`: they return \
 structured results, so nothing has to be parsed out of rendered text.
@@ -68,8 +44,6 @@ pub fn run_mcp() {
     }
 }
 
-/// One inbound message → an optional response line. Notifications (no `id`)
-/// are answered with `None`, as JSON-RPC requires.
 fn handle_message(text: &str) -> Option<String> {
     let msg: Value = match serde_json::from_str(text) {
         Ok(v) => v,
@@ -77,9 +51,6 @@ fn handle_message(text: &str) -> Option<String> {
     };
     let id = msg.get("id").cloned();
     let method = msg.get("method").and_then(|m| m.as_str()).unwrap_or("");
-    // A notification carries no id and must never be answered — not even with
-    // an error, or a client that sends `notifications/initialized` sees a
-    // spurious failure.
     let id = id.filter(|v| !v.is_null())?;
     if method.is_empty() {
         return Some(error_response(id, -32600, "invalid request: no method"));
@@ -127,9 +98,6 @@ fn initialize_result(params: &Value) -> Value {
     })
 }
 
-/// `tools/call`: a failing TOOL is a successful RPC carrying `isError: true`
-/// (the agent is meant to read it and react); only a malformed request is a
-/// JSON-RPC error.
 fn tools_call(params: &Value) -> Result<Value, RpcError> {
     let name = params.get("name").and_then(|n| n.as_str()).ok_or(RpcError {
         code: -32602,
@@ -150,7 +118,6 @@ fn text_result(text: &str, is_error: bool) -> Value {
 }
 
 fn success_response(id: Value, result: Value) -> String {
-    // #4819: `almide mcp` hands its text to an agent; no hidden character raw.
     super::envelope::escape_hidden_json(&json!({ "jsonrpc": "2.0", "id": id, "result": result }).to_string())
 }
 

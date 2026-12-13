@@ -1,30 +1,8 @@
-//! The runtime's namespace in the generated Rust crate (#4345).
-//!
-//! The native runtime is spliced into the user's crate as source. Spliced
-//! flat, every helper it defines — `mk` in matrix.rs, `sha256`, `request`,
-//! `json_quote`, the `FsBeneathError` of a shared core — sat at the crate
-//! root beside the user's items: a user `fn mk` in a program that reached
-//! `matrix` was rustc E0428 after a green `almide check`. Renaming helpers one
-//! by one (#1821, #3487, #4282) never closes that, because the next helper
-//! reopens it.
-//!
-//! So the runtime modules' bodies live in ONE private module,
-//! [`RUNTIME_MODULE`], which sees the crate root through `use super::*` —
-//! inside it everything resolves exactly as it did flat (the runtime's own
-//! items shadow anything the glob brings in) — and the crate root gets back
-//! only the items whose names lie in the runtime's namespace,
-//! `almide_ir::is_runtime_item_name`: one `pub use` each. A helper outside
-//! that namespace is unreachable from user code, and no user item can collide
-//! with what the root does hold. The guard test below holds the WHOLE
-//! crate-root preamble (prelude, re-exports, the kernel) to the same
-//! predicate, so a new prelude item cannot reopen the class either.
-
 use crate::rust_idents;
 
 /// The private module the spliced runtime modules' bodies live in.
 pub const RUNTIME_MODULE: &str = "almide_runtime";
 
-/// An item's declared visibility, as far as a re-export cares.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Vis {
     Private,
@@ -32,7 +10,6 @@ pub(crate) enum Vis {
     Pub,
 }
 
-/// A name a top-level item (or a top-level `use`) binds in its module.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TopItem {
     pub name: String,
@@ -44,20 +21,12 @@ pub(crate) struct TopItem {
 
 type Tok<'a> = (usize, &'a str);
 
-/// The names Rust source `src` binds at its top level: items (also those of
-/// an `extern { … }` block and the statics of a `thread_local!`), the names
-/// a `use` binds, and the public items a `use local_mod::*` glob brings in.
-/// Impl blocks and other macro invocations bind nothing here.
 pub(crate) fn top_level_items(src: &str) -> Vec<TopItem> {
     let mut lexer = rust_idents::tokens(src);
     let toks: Vec<Tok> = std::iter::from_fn(|| lexer.next_token()).collect();
     Scan { src, toks: &toks }.items(0, toks.len())
 }
 
-/// The re-exports that give the crate root back the runtime-namespace items
-/// of `bodies` (the spliced module bodies, which live in [`RUNTIME_MODULE`]).
-/// Private items cannot be re-exported and are not: nothing outside the
-/// runtime names them.
 pub(crate) fn runtime_reexports(bodies: &str) -> String {
     let mut seen = std::collections::HashSet::new();
     let mut out = String::new();
@@ -79,21 +48,15 @@ pub(crate) fn runtime_reexports(bodies: &str) -> String {
     out
 }
 
-/// What a scan of one module level collects.
 #[derive(Default)]
 struct Acc {
     out: Vec<TopItem>,
-    /// Each local `mod`'s items, for a `use m::*` glob.
     mods: Vec<(String, Vec<TopItem>)>,
     globs: Vec<(String, Vis, Vec<String>)>,
-    /// Each local `macro_rules!`: [`Scan::macro_items`].
     macros: Vec<(String, Vec<(usize, Vis)>)>,
-    /// Top-level invocations of a macro that is not local.
     unresolved: Vec<String>,
 }
 
-/// The macros invoked at the top level of `src` whose items the scanner
-/// cannot see (not a local `macro_rules!`, not `thread_local!`).
 #[cfg(test)]
 pub(crate) fn unresolved_top_level_macros(src: &str) -> Vec<String> {
     let mut lexer = rust_idents::tokens(src);
@@ -101,8 +64,6 @@ pub(crate) fn unresolved_top_level_macros(src: &str) -> Vec<String> {
     Scan { src, toks: &toks }.scan(0, toks.len()).unresolved
 }
 
-/// The `macro_rules!` macros `src` defines at its top level, each with the
-/// number of items its transcriber declares from a `$name` argument.
 #[cfg(test)]
 pub(crate) fn top_level_macros(src: &str) -> Vec<(String, usize)> {
     let mut lexer = rust_idents::tokens(src);
@@ -124,7 +85,6 @@ impl<'s> Scan<'s, '_> {
         self.tok(i).starts_with(|c: char| c == '_' || c.is_alphabetic())
     }
 
-    /// The index just past the group opened at `open` (`(`, `[` or `{`).
     fn group_end(&self, open: usize, end: usize) -> usize {
         let mut depth = 0usize;
         for i in open..end {
@@ -142,8 +102,6 @@ impl<'s> Scan<'s, '_> {
         end
     }
 
-    /// The index just past the item starting at `from`: its `;` at depth 0,
-    /// or the close of its first top-level brace block.
     fn item_end(&self, from: usize, end: usize) -> usize {
         let mut i = from;
         while i < end {
@@ -157,7 +115,6 @@ impl<'s> Scan<'s, '_> {
         end
     }
 
-    /// The first `{` at depth 0 in `from..end`.
     fn body_open(&self, from: usize, end: usize) -> Option<usize> {
         let mut i = from;
         while i < end {
@@ -171,7 +128,6 @@ impl<'s> Scan<'s, '_> {
         None
     }
 
-    /// `pub`, `pub(crate)`, `pub(super)`, `pub(in …)` or nothing at `i`.
     fn visibility(&self, i: usize, end: usize) -> (Vis, usize) {
         if self.tok(i) != "pub" {
             return (Vis::Private, i);
@@ -182,9 +138,6 @@ impl<'s> Scan<'s, '_> {
         (Vis::Pub, i + 1)
     }
 
-    /// Skip the qualifiers between a visibility and the item keyword
-    /// (`unsafe`, `async`, `const fn`, `extern "C" fn`; the ABI string is not
-    /// a token).
     fn qualifiers(&self, mut j: usize) -> usize {
         loop {
             match (self.tok(j), self.tok(j + 1)) {
@@ -236,7 +189,6 @@ impl<'s> Scan<'s, '_> {
         acc
     }
 
-    /// Record what the item at `j` binds; the index past it.
     fn item(&self, j: usize, end: usize, vis: Vis, cfgs: &[String], acc: &mut Acc) -> usize {
         let item_end = self.item_end(j, end);
         match (self.tok(j), self.tok(j + 1)) {
@@ -293,10 +245,6 @@ impl<'s> Scan<'s, '_> {
         close
     }
 
-    /// A local `macro_rules!` body (`from..end`): for each item its
-    /// transcriber declares under a `$param` name (`pub fn $name(…)`), the
-    /// position of that `ident` fragment among the matcher's fragments, and
-    /// the item's visibility.
     fn macro_items(&self, from: usize, end: usize) -> Vec<(usize, Vis)> {
         let mut params: Vec<&str> = Vec::new();
         let mut out = Vec::new();
@@ -316,10 +264,6 @@ impl<'s> Scan<'s, '_> {
         out
     }
 
-    /// A top-level invocation of macro `name` whose arguments are
-    /// `from..end`: the items a local `macro_rules!` declares from them. An
-    /// invocation of any other macro is recorded as unresolved, so the guard
-    /// test can refuse an item the scanner cannot see.
     fn macro_call(&self, name: &str, from: usize, end: usize, cfgs: &[String], acc: &mut Acc) {
         let Some((_, def)) = acc.macros.iter().find(|(m, _)| m == name) else {
             acc.unresolved.push(name.to_string());
@@ -357,9 +301,6 @@ impl<'s> Scan<'s, '_> {
         acc.out.extend(found);
     }
 
-    /// The names the use tree in `from..end` (up to its `;`) binds: each
-    /// leaf's last segment or its `as` name; a `path::*` glob is resolved
-    /// against this module's own `mod`s once they are all known.
     fn use_names(
         &self,
         from: usize,
@@ -405,7 +346,6 @@ impl<'s> Scan<'s, '_> {
 }
 
 impl Vis {
-    /// A visibility no wider than `pub(crate)`.
     fn min_crate(self) -> Vis {
         match self {
             Vis::Pub | Vis::Crate => Vis::Crate,
@@ -466,12 +406,6 @@ mod tests {
         );
     }
 
-    /// THE guard (#4345): every name the generated crate's root holds before
-    /// the user's code — the prelude, the hoisted `use`s, the runtime module,
-    /// its re-exports, the kernel — lies in the runtime's namespace
-    /// (`almide_ir::is_runtime_item_name`), so no user item can share it. Both
-    /// renders: the inline one (every runtime module, the private prelude) and
-    /// the rlib one (`emit_runtime_crate`, the `pub` prelude).
     #[test]
     fn no_crate_root_runtime_name_is_a_user_spelling() {
         let all: std::collections::HashSet<&str> =
@@ -492,9 +426,6 @@ mod tests {
         }
     }
 
-    /// Every top-level macro invocation in the runtime and the prelude is one
-    /// the scanner can read (a local `macro_rules!`, `thread_local!`), so no
-    /// item reaches the crate root, or misses its re-export, unseen.
     #[test]
     fn every_top_level_macro_is_one_the_scanner_reads() {
         let all: std::collections::HashSet<&str> =
@@ -502,8 +433,6 @@ mod tests {
         let mut bodies = crate::rust_runtime_modules(&all);
         let open = bodies.find("use super::*;").expect("runtime module");
         bodies = bodies[open..].to_string();
-        // A prelude macro the runtime invokes is readable when it declares no
-        // item (`almide_into_str_leaf!` writes impls only).
         let prelude = crate::rust_runtime_prelude(false);
         let itemless: Vec<String> =
             top_level_macros(&prelude).into_iter().filter(|(_, n)| *n == 0).map(|(m, _)| m).collect();
@@ -522,8 +451,6 @@ mod tests {
         assert_eq!(unresolved_top_level_macros("other!(x);\n"), vec!["other".to_string()]);
     }
 
-    /// The helpers that collided (#4345) stay inside the runtime module, and
-    /// the runtime's API is back at the root.
     #[test]
     fn helpers_stay_private_and_the_api_is_reexported() {
         let all: std::collections::HashSet<&str> =

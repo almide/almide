@@ -1,6 +1,3 @@
-//! Shared filesystem permission guards for both native code generators.
-//! The scoped host implementation is trusted runtime code; caller ownership
-//! witnesses retain the original named host-operation identities.
 mod fs_scope_twin;
 
 pub const SCOPE_MARKER: &str = "// __ALMIDE_FS_SCOPE_INSTALLED__";
@@ -57,15 +54,10 @@ impl FsScope {
     }
 }
 
-/// process.spawn_detached opens its log outside the fs runtime, so no twin
-/// reaches it: a program that calls it hands the shared core the scoped open.
 const LOG_OPENED_BY: &str = "almide_rt_process___os_spawn_detached";
 const LOG_OPENER: &str = "
         __ALMIDE_RT::almide_proc_log_opener(|log| __ALMIDE_RT::almide_sfs::OpenOptions::new().create(true).append(true).open(log));";
 
-/// The guard macros and the scope cell `inject_fs_scope` splices in. The
-/// scope's own items (`fs_scope_*`, `fs_scoped_*`, `almide_sfs`) are the
-/// runtime's: fs.rs includes them through almide-rt-core fs_beneath_core.rs.
 const FS_SCOPE_GUARDS: &str = r#"static __ALMIDE_FS_SCOPE: std::sync::OnceLock<()> = std::sync::OnceLock::new();
 fn __almide_fs_scope_check(path: &str) -> Result<(), String> {
     __ALMIDE_FS_SCOPE.get_or_init(|| {
@@ -86,24 +78,10 @@ macro_rules! __almide_fs_temp { ($f:expr, $p:expr $(,)?) => {{ let __almide_p = 
 macro_rules! __almide_fs_shm_dir { ($f:expr $(, $a:expr)* $(,)?) => {{ let __almide_s = __ALMIDE_RT::almide_shm_dir().to_string_lossy().into_owned(); match __almide_fs_scope_check(&__almide_s) { Ok(()) => ($f)($($a),*), Err(e) => Err(e.into()) } }}; }
 "#;
 
-/// The fs runtime module's embedded source (includes inlined).
 pub(crate) fn fs_runtime_source() -> &'static str {
     crate::generated::rust_runtime::RUST_RUNTIME_MODULES.iter().find(|(m, _)| *m == "fs").map_or("", |(_, s)| *s)
 }
 
-/// The guard macro of each runtime symbol that takes a path, read off the
-/// bundled stdlib's declarations (#4825): an `@intrinsic` fn marked
-/// `@fs_path(p)` (a path the call touches; `@fs_path(src, dst)` two),
-/// `@fs_glob(p)` (a pattern, judged by its literal base), `@fs_temp(p)` (a
-/// call that creates in the temp dir), `@fs_root(p)` (a rooted call's
-/// root) or `@fs_shm_dir` (no path: a call judged by the directory a
-/// shared-memory region's file is made in, `almide_shm_dir`). The marked
-/// parameters lead the signature in that order — a guard takes the path
-/// first. A runtime helper's `Send`-free twin
-/// (`runtime_fn_modes::send_free_twin`, where the lowering routes a
-/// non-`Send` value) takes its helper's guard. A malformed mark panics
-/// (`fs_runtime_guards_from` says why): a mark that cannot be read guards
-/// nothing, so it must not build.
 pub(crate) fn fs_runtime_guards() -> std::collections::HashMap<String, &'static str> {
     static GUARDS: std::sync::OnceLock<std::collections::HashMap<String, &'static str>> = std::sync::OnceLock::new();
     GUARDS
@@ -117,7 +95,6 @@ pub(crate) fn fs_runtime_guards() -> std::collections::HashMap<String, &'static 
         .clone()
 }
 
-/// The path marks [`fs_runtime_guards`] reads.
 pub(crate) const FS_PATH_MARKS: &[&str] = &["fs_path", "fs_glob", "fs_temp", "fs_root", "fs_shm_dir"];
 
 /// [`fs_runtime_guards`] over `sources` (`(module, text)`).
@@ -154,7 +131,6 @@ pub fn fs_runtime_guards_from(sources: &[(&str, &str)]) -> Result<std::collectio
                 })
                 .collect::<Result<_, _>>()?;
             let leading: Vec<&str> = params.iter().take(named.len()).map(|p| p.name.as_str()).collect();
-            // `@fs_shm_dir` names no parameter: its directory is the runtime's.
             let pathless = mark.name.as_str() == "fs_shm_dir";
             if named.is_empty() != pathless || !named.iter().map(String::as_str).eq(leading.iter().copied()) {
                 return Err(at(&format!("names {named:?}, but a guard takes the leading parameters {leading:?}")));
@@ -182,8 +158,6 @@ pub fn fs_runtime_guards_from(sources: &[(&str, &str)]) -> Result<std::collectio
     Ok(out)
 }
 
-/// Every runtime symbol a bundled declaration names with `@intrinsic`, with
-/// each one's `Send`-free twin.
 fn intrinsic_symbols() -> std::collections::HashSet<String> {
     static SYMS: std::sync::OnceLock<std::collections::HashSet<String>> = std::sync::OnceLock::new();
     SYMS.get_or_init(|| {
@@ -208,19 +182,12 @@ fn intrinsic_symbols() -> std::collections::HashSet<String> {
     }).clone()
 }
 
-/// The calls `reached` makes that the scope must judge and `guards` leaves
-/// unguarded, sorted.
 fn unguarded(reached: &std::collections::HashSet<&str>, guards: &std::collections::HashMap<String, &'static str>) -> Vec<String> {
     let mut out: Vec<String> = fs_judged_symbols().into_iter().filter(|f| reached.contains(f.as_str()) && !guards.contains_key(f)).collect();
     out.sort();
     out
 }
 
-/// The runtime calls `[permissions] fs` must judge: every runtime symbol
-/// whose declaration carries an `FS` leaf ([`fs_category_symbols_from`],
-/// C-460), and every string-taking fn of the fs runtime
-/// ([`fs_runtime_str_fns`]). A reached one with no path mark refuses the
-/// scope.
 fn fs_judged_symbols() -> std::collections::HashSet<String> {
     static JUDGED: std::sync::OnceLock<std::collections::HashSet<String>> = std::sync::OnceLock::new();
     JUDGED
@@ -232,7 +199,6 @@ fn fs_judged_symbols() -> std::collections::HashSet<String> {
         .clone()
 }
 
-/// The bundled stdlib sources, `(module, text)`.
 fn bundled_sources() -> Vec<(&'static str, &'static str)> {
     almide_lang::stdlib_info::BUNDLED_MODULES
         .iter()
@@ -296,12 +262,6 @@ pub fn fs_scope_refusals(sources: &[(&str, &str)], reached: &std::collections::H
     Ok(out)
 }
 
-/// The fns of the fs runtime module a program reaches as host calls — the
-/// symbols a bundled declaration names with `@intrinsic`, and their
-/// `Send`-free twins — that take a string operand (`&str`):
-/// `every_string_taking_fs_runtime_fn_is_guarded` holds each to a guard, so a
-/// new one cannot run unscoped (#4825). The runtime's own helpers (the scope
-/// itself, the walks) are not host calls.
 pub(crate) fn fs_runtime_str_fns() -> Vec<String> {
     let entries = intrinsic_symbols();
     let mut out = Vec::new();
@@ -312,7 +272,6 @@ pub(crate) fn fs_runtime_str_fns() -> Vec<String> {
             continue;
         }
         let tail = &rest[name.len()..];
-        // The parameter list: from the first `(` at generic depth 0.
         let mut depth = 0i32;
         let mut params = None;
         for (i, c) in tail.char_indices() {
@@ -344,22 +303,14 @@ pub(crate) fn fs_runtime_str_fns() -> Vec<String> {
     out
 }
 
-/// `code` with every call `almide_rt_fs_<f>[::<..>](` whose fn has a guard
-/// rewritten to `<guard>!(almide_rt_fs_<f>[::<..>], ` — the twin's
-/// `__almide_scoped_fs::almide_rt_fs_<f>` when `twinned` holds it. A
-/// guarded name in any other position than a call or its own definition is
-/// `Err` (fail closed: it would reach the host unguarded).
 fn wrap_fs_calls(code: &str, guards: &std::collections::HashMap<String, &'static str>, twinned: &std::collections::BTreeSet<String>) -> Result<String, String> {
     let mut out = String::with_capacity(code.len() + 256);
     let mut copied = 0;
-    // Literal/comment contents are not calls, even when they spell a host
-    // symbol followed by `(`. Reuse the runtime-reference token scanner.
     for ident in crate::rust_idents::identifiers(code).filter(|id| guards.contains_key(*id)) {
         let i = ident.as_ptr() as usize - code.as_ptr() as usize;
         let before = &code[copied..i];
         let after = &code[i..];
         let ident_len = ident.len();
-        // An optional turbofish, then the call's `(`.
         let mut j = ident_len;
         if after[j..].starts_with("::<") {
             let mut depth = 0i32;
@@ -418,9 +369,6 @@ almide_rt_fs_write(x, y)
             + "__almide_fs_path!(almide_rt_fs_write, x, y)\n");
     }
 
-    /// #4825: the guard comes from the mark on the declaration, whatever the
-    /// parameter is called (the runtime-name rule left `file`, `from`/`to`
-    /// and `p` unguarded).
     #[test]
     fn a_path_parameter_is_guarded_by_its_mark_not_its_name() {
         let src = "@intrinsic(\"almide_rt_fs_novel\")\n@fs_path(file)\neffect fn novel(file: String, n: Int) -> Result[Unit, String] = _\n\n\
@@ -434,8 +382,6 @@ almide_rt_fs_write(x, y)
         assert_eq!(g.get("almide_rt_fs_novel_g"), Some(&"__almide_fs_glob"));
     }
 
-    /// A mark that cannot say how the path is judged is refused, never read
-    /// as "no path".
     #[test]
     fn a_mark_that_cannot_be_read_is_refused() {
         for src in [
@@ -451,8 +397,6 @@ almide_rt_fs_write(x, y)
         }
     }
 
-    /// Every fs runtime fn that takes a string is guarded through some
-    /// declaration's mark (the fail-closed rule's other half).
     #[test]
     fn every_string_taking_fs_runtime_fn_is_guarded() {
         let guards = fs_runtime_guards();
@@ -462,7 +406,6 @@ almide_rt_fs_write(x, y)
         assert!(missing.is_empty(), "fs runtime fns no declaration marks with its path: {missing:?}");
     }
 
-    /// #4832: the unix socket leaves are bounded by their path.
     #[test]
     fn the_unix_socket_paths_are_guarded() {
         let guards = fs_runtime_guards();
@@ -471,8 +414,6 @@ almide_rt_fs_write(x, y)
         }
     }
 
-    /// C-393: `unix.shm_create` names no path; its leaf is guarded by the
-    /// directory its region's file is made in, and the guard keeps the size.
     #[test]
     fn the_shm_create_leaf_is_guarded_by_its_directory() {
         let guards = fs_runtime_guards();
@@ -481,8 +422,6 @@ almide_rt_fs_write(x, y)
         assert_eq!(wrapped, "let fd = __almide_fs_shm_dir!(almide_rt_unix___os_shm_create, n)?;");
     }
 
-    /// The negative control: a reached string-taking fs runtime fn the
-    /// guards miss refuses the scope (it used to be called unguarded).
     #[test]
     fn an_unguarded_fs_runtime_fn_refuses_the_scope() {
         let mut guards = fs_runtime_guards();
@@ -492,8 +431,6 @@ almide_rt_fs_write(x, y)
         assert!(unguarded(&reached, &fs_runtime_guards()).is_empty());
     }
 
-    /// Every stdlib call that carries an `FS` leaf has a path mark, so a
-    /// scoped build never meets one it must refuse.
     #[test]
     fn every_fs_category_call_has_a_path_mark() {
         let guards = fs_runtime_guards();
@@ -502,19 +439,12 @@ almide_rt_fs_write(x, y)
         let mut missing: Vec<_> = syms.iter().filter(|s| !guards.contains_key(*s)).collect();
         missing.sort();
         assert!(missing.is_empty(), "FS-category calls no declaration marks with its path: {missing:?}");
-        // And the scope refuses such a call when one is reached.
         let reached: std::collections::HashSet<&str> = ["almide_rt_unix___os_shm_create"].into_iter().collect();
         let mut g = guards.clone();
         g.remove("almide_rt_unix___os_shm_create");
         assert_eq!(unguarded(&reached, &g), vec!["almide_rt_unix___os_shm_create".to_string()]);
     }
 
-    /// The runtime calls that touch a filesystem entry by name, read off the
-    /// embedded runtime source: what each runtime fn's body calls — a
-    /// `std::fs` path fn, an open, a socket bind / connect, the scoped fs
-    /// facade, a child's working directory — followed through the fns its
-    /// own module defines. Over-approximate by construction: a helper name
-    /// several fns share is all of them.
     fn file_touching_fns<'a>(modules: &[(&'a str, &str)]) -> std::collections::BTreeMap<String, &'a str> {
         const TOUCH: &[&str] = &[
             "std::fs::read(", "std::fs::read_to_string(", "std::fs::write(", "std::fs::metadata(", "std::fs::symlink_metadata(",
@@ -527,19 +457,12 @@ almide_rt_fs_write(x, y)
         crate::runtime_reach::reaching_fns(modules, TOUCH)
     }
 
-    /// C-460, the gate: every runtime fn that touches a filesystem entry and
-    /// is an `@intrinsic` some declaration names carries an `FS` leaf — or
-    /// is `Proc` (a child's program and working directory are bounded by
-    /// `[permissions] proc`, not `fs`). Enumerated from the runtime source,
-    /// so a new file-touching runtime fn whose declaration forgot its
-    /// category fails here; calibrated by finding every guarded call.
     #[test]
     fn every_file_touching_runtime_fn_declares_an_fs_category() {
         use almide_ir::effect::{runtime_symbol_effect, Effect};
         let touching = file_touching_fns(crate::generated::rust_runtime::RUST_RUNTIME_MODULES);
         let intrinsics = intrinsic_symbols();
         let fs_syms = fs_category_symbols_from(&bundled_sources()).unwrap();
-        // Calibration: the scan finds every call a path mark guards.
         let mut unseen: Vec<_> = fs_runtime_guards().into_keys().filter(|g| intrinsics.contains(g) && !touching.contains_key(g)
             && crate::generated::rust_runtime::RUST_RUNTIME_MODULES.iter().any(|(_, t)| t.contains(&format!("fn {g}(")))).collect();
         unseen.sort();
@@ -558,12 +481,8 @@ almide_rt_fs_write(x, y)
         assert!(undeclared.is_empty(), "runtime fns that touch files but whose declaration carries no FS leaf: {undeclared:?}");
     }
 
-    /// The gate's negative control: a runtime fn that touches a file is
-    /// found through a helper of its module, and one that does not is not.
     #[test]
     fn the_runtime_scan_follows_helpers_and_admits_pure_fns() {
-        // Each piece opens with its quote, so no source line here starts with
-        // `pub fn`: the text is test input, not this crate's items.
         let text = concat!(
             "pub fn almide_rt_x_a(p: &str) -> u8 { helper(p) }\nfn helper(p: &str) -> u8 { let _ = std::fs::metadata(p); 0 }\n",
             "pub fn almide_rt_x_b(n: i64) -> i64 { n + 1 }\npub fn almide_rt_x_c(d: &str) { std::process::Command::new(\"ls\").current_dir(d); }\n",

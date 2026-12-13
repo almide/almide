@@ -1,26 +1,3 @@
-//! Requests in flight at once (#2665, ADR-0020 §5.5, C-474). The server
-//! fixture `spec/serve_cross/http_serve_concurrent.almd` never exits, so no
-//! generic runner executes it: this driver starts it natively and on the
-//! embedded lane (`almide run --target wasm`), waits for its "ready" line and
-//! sends requests, several at once.
-//!
-//! - natively the handler runs for the requests in flight at once, each on a
-//!   worker thread with an app instance of its own: a `/fast` sent while a
-//!   `/slow` sleeps is answered first. On the embedded lane one instance
-//!   runs one request at a time; the answers are the same;
-//! - what requests share is what a `kv` store keeps: 64 `/hit` in flight
-//!   together, each adding one, leave 64 on both lanes and answer 1..=64;
-//! - stdout is one buffer for the process: no line a request prints is split
-//!   by another request's, each request's lines keep their order, and every
-//!   line is in the file by the time the server has stopped;
-//! - two workers do not draw the same random stream.
-//!
-//! The fixture renders on the certified native route (`server_command`
-//! asserts it). The standard route writes the worker's app factory in its own
-//! way (crates/almide-codegen pass_instance_factory.rs), so the shapes only it
-//! serves — a fn that serves its parameter, a router held in a top-level
-//! `let` — are started here too.
-
 #![cfg(unix)]
 #![allow(dead_code)]
 
@@ -30,8 +7,6 @@ fn fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("spec/serve_cross/http_serve_concurrent.almd")
 }
 
-/// When `/fast`, sent 300 ms after `/slow`, and `/slow` itself were answered,
-/// counted from the moment `/slow` was sent.
 fn slow_then_fast(port: u16) -> (Duration, Duration) {
     let start = Instant::now();
     let slow = std::thread::spawn(move || {
@@ -56,8 +31,6 @@ fn a_fast_request_sent_during_a_slow_one_is_answered_first_natively() {
     assert!(fast_at < Duration::from_millis(1500), "/fast waited for the sleeping /slow: answered at {fast_at:?}");
     assert!(slow_at >= Duration::from_millis(2000), "/slow sleeps 2 s, answered at {slow_at:?}");
     assert_eq!(native.stop().0, Some(0));
-    // The embedded lane answers the same; when is not promised there (one
-    // instance, one request at a time).
     let lane = run_fixture(&fixture(), true, &[]);
     slow_then_fast(lane.port);
     assert_eq!(lane.stop().0, Some(0));
@@ -80,7 +53,6 @@ fn sixty_four_requests_in_flight_together_each_adding_one_leave_sixty_four_on_na
             })
             .collect();
         counts.sort_unstable();
-        // Each add is atomic: no two requests read the same count.
         assert_eq!(counts, (1..=64).collect::<Vec<i64>>(), "wasm={wasm}");
         assert_eq!(get_text(port, "/count"), (200, "64".to_string()), "wasm={wasm}");
         assert_eq!(server.stop().0, Some(0), "wasm={wasm}");
@@ -100,7 +72,6 @@ fn lines_printed_by_requests_in_flight_together_are_never_split_and_keep_each_re
         }
         let (code, out, _) = server.stop();
         assert_eq!(code, Some(0), "wasm={wasm}");
-        // Every line is one request's whole line, and the file ends at a line end.
         assert!(out.ends_with('\n'), "wasm={wasm}: stdout stops inside a line");
         let mut next = std::collections::BTreeMap::new();
         for line in out.lines() {
@@ -111,7 +82,6 @@ fn lines_printed_by_requests_in_flight_together_are_never_split_and_keep_each_re
             assert_eq!(i.parse::<usize>().ok(), Some(*expected), "wasm={wasm}: `{tag}` lines out of order at {line:?}");
             *expected += 1;
         }
-        // Nothing was lost: 40 lines of each of the 8 requests.
         assert_eq!(next.len(), TAGS.len(), "wasm={wasm}: {next:?}");
         assert!(next.values().all(|n| *n == 40), "wasm={wasm}: {next:?}");
     }
@@ -120,8 +90,6 @@ fn lines_printed_by_requests_in_flight_together_are_never_split_and_keep_each_re
 #[cfg_attr(debug_assertions, ignore = "serve net is release-only (CI: release-shape job)")]
 #[test]
 fn two_workers_draw_different_random_streams() {
-    // The first two requests of a fresh server, in flight together (each
-    // sleeps 300 ms first): two workers, each drawing from its own start.
     let server = run_fixture(&fixture(), false, &[]);
     let port = server.port;
     let clients: Vec<_> = (0..2).map(|_| std::thread::spawn(move || get_text(port, "/rand"))).collect();
@@ -131,8 +99,6 @@ fn two_workers_draw_different_random_streams() {
     assert_eq!(server.stop().0, Some(0));
 }
 
-/// A serve program the certified route does not render, built as written:
-/// the standard route's own factory lowering serves it.
 fn standard_route_server(source: &str) -> Running {
     let dir = tempfile::tempdir().expect("program directory");
     let program = dir.path().join("app.almd");
@@ -142,8 +108,6 @@ fn standard_route_server(source: &str) -> Running {
         .env("ALMIDE_VERIFIED_DEBUG", "1").output().expect("almide runs");
     let log = String::from_utf8_lossy(&built.stderr).into_owned();
     assert!(built.status.success(), "{log}");
-    // The shape is here to exercise the standard route: one the certified
-    // route starts rendering belongs in the fixture instead.
     assert!(!log.contains("native: v1 trust-spine render"), "the certified route rendered this program:\n{source}");
     let port = free_port();
     let streams = tempfile::tempdir().expect("stream directory");
@@ -172,10 +136,6 @@ effect fn handle(req: HttpRequest) -> HttpResponse = match http.path(req) {
 }
 "#;
 
-/// The serve call's app is a parameter (`serve_on`, twice removed in
-/// `through`), the fn held as a value, or a router in a top-level `let`: the
-/// factory is offered where the served expression stands and found by the
-/// serve call that is handed that very app.
 #[cfg_attr(debug_assertions, ignore = "serve net is release-only (CI: release-shape job)")]
 #[test]
 fn a_fn_that_serves_its_parameter_runs_handlers_at_once_on_the_standard_route() {

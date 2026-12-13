@@ -1,11 +1,3 @@
-//! The per-pass IR verifier runs in the profile that ships: the RELEASE
-//! binary (`ALMIDE_BIN`, `target/release/almide`) refuses a program whose IR
-//! is broken after a named pass, naming that pass. Until now the walk was
-//! debug / `ALMIDE_VERIFY_IR` only, so nothing checked the release
-//! pipeline's intermediate IR at all. `ALMIDE_IR_FAULT=<pass>` injects the
-//! `verify_binder_ownership` violation (one function's locals bound in a
-//! second function) right after the pass, so the gate can be watched
-//! turning red from outside — a negative control, never a user feature.
 use std::process::Command;
 
 const PROGRAM: &str = "fn twice(n: Int) -> Int = n * 2\nfn main() -> Unit = println(int.to_string(twice(21)))\n";

@@ -60,7 +60,6 @@ fn byte_words_preserve_endianness_bits_and_reject_invalid_ranges() {
             _ => -81985529216486896,
         };
         source.push_str(&format!("assert_eq!({}, {expected}i64); assert_eq!(&{}[{} as usize..{} as usize + {width}], &(-81985529216486896i64).to_le_bytes()[..{width}]); }}\n", var(dst), var(base), var(index), var(index)));
-        // UTF-8 is read by byte offset, including inside a multibyte codepoint.
         tys.insert(base, NTy::StrRef);
         source.push_str(&format!("{{ let {}: &str = \"éabcdEFGH\";\n", var(base)));
         assert!(render(&load, &mut st, &mut tys, &mut source, 0)

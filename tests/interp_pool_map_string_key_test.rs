@@ -1,19 +1,8 @@
-//! A self-hosted body the interp's pool tier runs builds a `Map[String, _]`
-//! the way user code does — `seen[k] = v` with a repeated key — and
-//! must keep ONE entry per key, as both backends do. The body that first
-//! exposed it was `http.query_params`'s old `__qp_fill`, which handed the third
-//! oracle `["q": "a", "q": "c"]` for `?q=a&q=c`. That decoder is gone
-//! (`http.query_params` is `url.parse_query`, C-404); the same pool-tier path
-//! now runs in `value.object`'s fold of a repeated key (C-401, first position,
-//! last value) and in `json.parse`'s duplicate-key check.
-
 fn run(source: &str) -> almide_interp::RunOutcome {
     let ir = almide::wasm_leg::lower_to_ir("spec/wasm_cross/probe.almd", source).expect("front failed");
     almide_interp::Interpreter::new(&ir).run_main()
 }
 
-/// The interp either answers what both backends answer or abstains; a
-/// wrong value is the one outcome it may not give.
 fn assert_agrees_or_abstains(source: &str, expected: &str) {
     let out = run(source);
     match out.status {

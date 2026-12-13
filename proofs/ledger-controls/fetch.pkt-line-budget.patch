@@ -3,7 +3,7 @@
 diff --git a/src/fetch/pktline.rs b/src/fetch/pktline.rs
 --- a/src/fetch/pktline.rs
 +++ b/src/fetch/pktline.rs
-@@ -44,7 +44,7 @@ impl<R: Read> PktReader<R> {
+@@ -40,7 +40,7 @@ impl<R: Read> PktReader<R> {
              1 => Ok(Some(Pkt::Delim)),
              2 => Ok(Some(Pkt::ResponseEnd)),
              3 => Err("the remote sent a packet of length 3".to_string()),

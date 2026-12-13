@@ -1,22 +1,6 @@
-//! #2839: a module that declares its own type (or protocol) named like a
-//! builtin — `type Map` in a repo-map module — must not take the builtin
-//! spelling away from the files that do not import it.
-//!
-//! The #2715 visibility check listed every user module declaring a bare name
-//! and reported E029 when none of them was imported, without first asking
-//! whether the spelling resolves to a builtin (`Map[K, V]`, `List[T]`, ...)
-//! before any module is consulted. It hid inside a single package only by
-//! accident: a module there named `map` has the key `map`, which the check
-//! skipped as a stdlib module name. Loaded as a dependency the same module is
-//! `dep.map`, and every file of the dependency spelling the builtin `Map`
-//! failed (gramide-cli). So the cells run the module both as a dependency and
-//! under a non-stdlib name inside one package.
-
 use std::path::Path;
 use std::process::Command;
 
-/// `ALMIDE_BIN` lets the cells run against another build (an A/B against the
-/// release that regressed); the default is this workspace's binary.
 fn almide() -> String {
     std::env::var("ALMIDE_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_almide").to_string())
 }
@@ -31,7 +15,6 @@ fn run(dir: &Path) -> (bool, String) {
     (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
 }
 
-/// `(builtin type, module declaring a same-named type, a use of the builtin)`.
 const CELLS: &[(&str, &str, &str)] = &[
     ("Map", "map", "fn use_it(x: Map[String, Int]) -> Int = map.len(x)\nfn go() -> Int = use_it([\"a\": 1])\n"),
     ("List", "list", "fn use_it(x: List[Int]) -> Int = list.len(x)\nfn go() -> Int = use_it([1])\n"),
@@ -44,8 +27,6 @@ fn shadow_module(ty: &str) -> String {
     format!("type {ty} = {{ text: String }}\n\nfn build(t: String) -> {ty} = {ty} {{ text: t }}\n")
 }
 
-/// The module declaring `type <T>` is a DEPENDENCY's module named after the
-/// builtin — the gramide-cli shape.
 #[test]
 fn a_dependency_module_named_after_a_builtin_type_does_not_hide_the_builtin() {
     for (ty, module, user) in CELLS {
@@ -66,8 +47,6 @@ fn a_dependency_module_named_after_a_builtin_type_does_not_hide_the_builtin() {
     }
 }
 
-/// The same shape inside one package, under a module name the stdlib does not
-/// own (a stdlib-named module used to be skipped by accident).
 #[test]
 fn a_package_module_declaring_a_builtin_named_type_does_not_hide_the_builtin() {
     for (ty, _, user) in CELLS {
@@ -85,9 +64,6 @@ fn a_package_module_declaring_a_builtin_named_type_does_not_hide_the_builtin() {
     }
 }
 
-/// A dependency `dep` whose module `proto` declares `protocol <name>` with a
-/// `ping` method, and whose module `user` conforms a type to the built-in
-/// `<builtin>` and compares two values.
 fn protocol_project(root: &Path, name: &str, builtin: &str) -> std::path::PathBuf {
     let dep = root.join("dep");
     let app = root.join("app");
@@ -103,12 +79,6 @@ fn protocol_project(root: &Path, name: &str, builtin: &str) -> std::path::PathBu
     app
 }
 
-/// Built-in protocol names are reserved in every module (#4190). Protocols
-/// are keyed by bare name, so a dependency module's `protocol Eq` (or
-/// `Integer`) replaced the built-in's requirements for every module: another
-/// module's `type C: Eq` was then checked against the redeclaration's
-/// `ping`. The declaration is refused by name, in a dependency module as in
-/// the entry file (tests/diagnostics/builtin-protocol-redeclared).
 #[test]
 fn a_dependency_module_redeclaring_a_builtin_protocol_is_refused() {
     for proto in ["Eq", "Repr", "Ord", "Hash", "Codec", "Numeric", "Integer", "Text"] {
@@ -122,8 +92,6 @@ fn a_dependency_module_redeclaring_a_builtin_protocol_is_refused() {
     }
 }
 
-/// The control: the same dependency with its protocol under its own name
-/// runs, and the sibling module's built-in conformance is untouched.
 #[test]
 fn a_dependency_module_protocol_under_its_own_name_leaves_the_builtin_conformance() {
     for builtin in ["Eq", "Repr", "Ord", "Hash", "Codec"] {
@@ -134,8 +102,6 @@ fn a_dependency_module_protocol_under_its_own_name_leaves_the_builtin_conformanc
     }
 }
 
-/// The control: a name only an unimported module declares, and no builtin
-/// owns, is still E029 — the exemption is the builtin spelling, nothing wider.
 #[test]
 fn a_non_builtin_name_only_an_unimported_module_declares_is_still_e029() {
     let root = tempfile::tempdir().expect("tempdir");

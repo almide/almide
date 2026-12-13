@@ -152,13 +152,6 @@ verdict = "NOT_SUM_READ"
 why = "List length@4 + element at 12+i*8 bounded by i<len; writes (not reads) the fresh Option result block."
 
 [[arm]]
-file = "defunc_find.rs"
-fn = "append_owned_sub_to_acc"
-loads = 1
-verdict = "NOT_SUM_READ"
-why = "Enumeration false positive: emits concat/drop/SetLocal only — no Load op."
-
-[[arm]]
 file = "defunc_fold.rs"
 fn = "lower_cond_acc_then_value"
 loads = 1
@@ -429,13 +422,6 @@ fn = "result_eq_general_from_handles"
 loads = 6
 verdict = "TAG_DISPATCHED"
 why = "Ok payloads read inside IfThen(both_ok), Err payloads inside IfThen(both_err) — per its own doc: a payload slot is only read inside the branch that knows both sides carry that variant."
-
-[[arm]]
-file = "control_p3_c.rs"
-fn = "handle_of"
-loads = 1
-verdict = "NOT_SUM_READ"
-why = "Enumeration false positive: emits Prim{Handle} only (address computation), no memory read."
 
 [[arm]]
 file = "control_p3_c.rs"

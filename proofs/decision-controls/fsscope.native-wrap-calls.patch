@@ -3,7 +3,7 @@
 diff --git a/crates/almide-codegen/src/fs_scope.rs b/crates/almide-codegen/src/fs_scope.rs
 --- a/crates/almide-codegen/src/fs_scope.rs
 +++ b/crates/almide-codegen/src/fs_scope.rs
-@@ -360,7 +360,7 @@
+@@ -335,7 +335,7 @@ fn wrap_fs_calls(code: &str, guards: &std::collections::HashMap<String, &'static
                  out.push_str(&format!("{g}!({twin}{}, ", &after[..j]));
                  copied = i + j + 1;
              }

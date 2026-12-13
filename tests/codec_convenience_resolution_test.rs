@@ -1,26 +1,5 @@
-//! The json Codec convenience is decided by RESOLUTION, not spelling (#3493).
-//!
-//! `json.encode(x)` lowers to `json.stringify(T.encode(x))` and
-//! `json.decode[T](s)` to `T.decode(json.parse(s)?)`. Both rewrites matched the
-//! member name alone, so they fired for `<any ident>.encode(..)`:
-//!
-//! - a user module's own `encode` was rewritten to that module's `stringify`
-//!   (`fmtx.encode(p)` printed `HIJACKED`), or to an unknown fn (IR-verify ICE);
-//! - `util.decode[Int](xs)` became `Int.decode(util.parse(xs)?)` (ICE);
-//! - a record value's `encode` field, a user type's UFCS `encode`, and a local
-//!   binding that shadows `json` were rewritten to `<local>.stringify` (invalid
-//!   Rust natively, a wall or a silently wrong answer on wasm);
-//! - `import json as j` then `j.encode(x)` named a module `j` that does not exist.
-//!
-//! The convenience now applies only when the receiver is not a local and the
-//! import table resolves it to the stdlib `json`. Each program runs on both
-//! legs and against a twin whose user names are neutral (`enkode`/`dekode`),
-//! so a hijack shows as a divergence.
-
 use std::process::Command;
 
-/// A user module with its own `encode`/`decode`, and the `stringify`/`parse`
-/// the rewrite used to call in their place.
 const MODULE: &str = r#"
 type P: Codec = { x: Int }
 
@@ -64,7 +43,6 @@ effect fn main() -> Unit = {
 
 const MAIN_EXPECTED: &str = "custom:7\n3\nrec:9\nufcs:3:4\nlocal:2\n{\"y\":5}\n";
 
-/// The convenience through an alias of the stdlib json.
 const ALIASED: &str = r#"
 import json as j
 
@@ -89,7 +67,6 @@ fn log(out: &std::process::Output) -> String {
     format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
 }
 
-/// Build and run `main` (beside the optional `fmtx` module) on one leg; the stdout.
 fn run(main: &str, module: Option<&str>, target: &str) -> String {
     let dir = tempfile::tempdir().expect("tempdir");
     let source = dir.path().join("main.almd");

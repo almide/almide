@@ -1,6 +1,3 @@
-//! A fresh list builder may commit its filtered prefix after a bounded loop.
-//! Recognize the counter argument structurally, never by a stdlib function name.
-//! Arbitrary header writes, growth and aliases are outside this rule.
 use crate::{Init, IntOp, MirFunction, Op, PrimKind, ValueId};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -107,9 +104,6 @@ impl Facts {
             .copied()
     }
 
-    /// A builder slot rebound only AFTER its commitment (`list.push` onto
-    /// the filtered prefix) is still the fresh block at the commitment, as
-    /// long as no address taken from the old block is read once it moved.
     fn rebound_after(&self, ops: &[Op], store: usize, base: ValueId) -> bool {
         let rebinds = |op: &Op| matches!(op, Op::SetLocal { local, .. } if *local == base);
         let Some(first) = ops.iter().position(rebinds) else { return true };
@@ -128,7 +122,6 @@ impl Facts {
         })
     }
 
-    /// The block an address is derived from: its handle, moved by sums.
     fn block_of(&self, address: ValueId, fuel: u8) -> Option<ValueId> {
         if self.mutable.contains(&address) || fuel == 0 {
             return None;
@@ -147,7 +140,6 @@ impl Facts {
         if !self.rebound_after(ops, store, base) {
             return false;
         }
-        // Only address construction may separate the loop exit and commitment.
         let Some(end) = (alloc + 1..store).rev().find(|&i| {
             !matches!(
                 ops[i],
@@ -167,8 +159,6 @@ impl Facts {
         let Some(start) = Self::matching_loop_start(ops, alloc, end) else {
             return false;
         };
-        // A rebound builder: no loop may start between the block's birth and
-        // the filter loop (an enclosing one would carry the rebound slot back).
         if self.mutable.contains(&base) && ops[alloc + 1..start].iter().any(|op| matches!(op, Op::LoopStart | Op::LoopEnd)) {
             return false;
         }
@@ -204,7 +194,6 @@ impl Facts {
         {
             return false;
         }
-        // The fresh result cannot escape or acquire aliases before commitment.
         for op in &ops[alloc + 1..store] {
             let mut reads = Vec::new();
             crate::mir_ops::op_reads(op, &mut reads);
@@ -220,7 +209,6 @@ impl Facts {
                 return false;
             }
         }
-        // A second length write could expose values a Rust truncate dropped.
         ops.iter()
             .filter(|op| {
                 matches!(op,
@@ -231,8 +219,6 @@ impl Facts {
             == 1
     }
 
-    /// The `LoopStart` that the `LoopEnd` at `end` closes (an inner loop's pair is
-    /// skipped), strictly after `alloc`.
     fn matching_loop_start(ops: &[Op], alloc: usize, end: usize) -> Option<usize> {
         let mut inner = 0usize;
         for i in (alloc + 1..end).rev() {
@@ -246,9 +232,6 @@ impl Facts {
         None
     }
 
-    /// The filter loop's own exit: its first `LoopBreakUnless` outside any `if`
-    /// and outside any loop nested in it. A nested loop's breaks leave only that
-    /// loop; a second outer break, or a `return` anywhere, refuses.
     fn outer_exit(ops: &[Op], start: usize, end: usize) -> Option<(usize, ValueId)> {
         let (mut depth, mut loops) = (0i32, 0i32);
         let mut exit = None;
@@ -267,9 +250,6 @@ impl Facts {
         exit
     }
 
-    /// Does a loop nested in the filter body rebind one of `values`? Its body runs
-    /// any number of times per outer iteration, so a counter (or the builder)
-    /// rebound there would no longer advance at most once per iteration.
     fn nested_rebinds(body: &[Op], values: &[ValueId]) -> bool {
         let mut loops = 0i32;
         body.iter().any(|op| {
@@ -327,9 +307,6 @@ impl Facts {
         if unconditional { updates == 1 } else { Self::max_updates(&ops[start + 1..end], value) == Some(1) }
     }
 
-    /// Alternative filter arms may each increment the write cursor. Count
-    /// along execution paths: mutually exclusive arms take their maximum,
-    /// while successive conditions add. More than one increment still refuses.
     fn max_updates(ops: &[Op], value: ValueId) -> Option<usize> {
         let mut current = 0;
         let mut stack = Vec::new();

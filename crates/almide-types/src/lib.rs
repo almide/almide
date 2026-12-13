@@ -42,7 +42,6 @@ pub mod time_units;
 pub mod fallible_hofs;
 pub mod callback_params;
 
-// Re-export almide-base for convenience
 pub use almide_base;
 pub use almide_base::intern;
 

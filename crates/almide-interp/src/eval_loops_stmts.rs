@@ -1,35 +1,21 @@
-/// A `for-in`'s binding form: one variable, or a tuple destructure.
-/// Bundled so the lazy-Range loop takes 4 parameters instead of 8 — the shape
-/// and the range are two independent facts, not six loose scalars.
 struct ForInBinder<'v> {
     var: VarId,
     var_tuple: Option<&'v [VarId]>,
 }
 
-/// The half-open or inclusive integer range a lazy `for-in` walks.
 struct RangeSpec {
     start: i64,
     end: i64,
     inclusive: bool,
 }
 
-/// What one iteration of a loop body decided.
 enum LoopStep {
-    /// Ran to completion (or hit `continue`) — keep looping.
     Next,
-    /// `break` — the loop's value is Unit.
     Break,
-    /// A signal that leaves the loop entirely (return / abort / fuel).
     Signal(Flow),
 }
 
 impl<'a> Interpreter<'a> {
-    // ── Loops ───────────────────────────────────────────────────
-
-    /// Run one loop body. All three loops (`for-in`, its lazy Range twin, and
-    /// `while`) made the same break/continue/propagate decision inline; sharing it
-    /// is what keeps their own bodies at the binder logic. `continue` ends this
-    /// iteration only, which is why it maps to `Next` rather than a signal.
     fn run_loop_body(&mut self, body: &[IrStmt], frame: &Scope) -> LoopStep {
         for stmt in body {
             match self.exec_stmt(stmt, frame) {
@@ -42,9 +28,6 @@ impl<'a> Interpreter<'a> {
         LoopStep::Next
     }
 
-    /// Bind a for-in element into `frame`: either the single binder, or the
-    /// tuple-destructure form `for (a, b) in …` (shape-checked). Extracted from
-    /// both for-in paths, which had the same nested match.
     fn bind_for_in_item(
         frame: &Scope,
         var: VarId,
@@ -77,12 +60,6 @@ impl<'a> Interpreter<'a> {
         scope: &Scope,
     ) -> Flow {
         let iter_v = val!(self.eval_expr(iterable, scope));
-        // #561: a Range iterates LAZILY — never materialized into a Vec. The
-        // eager materialization in `as_iter_items` allocated the entire range
-        // up front with no fuel accounting, so `for i in 0..2_000_000_000`
-        // OOM-ABORTED the process (uncatchable by the fuzzer oracle) before a
-        // single fuel check. Generating each value on demand keeps the loop
-        // fuel-bounded: it stops at `Flow::Fuel`, never allocating the range.
         let items: Vec<Value> = match &iter_v {
             Value::Range { start, end, inclusive } => {
                 return self.eval_for_in_range(
@@ -106,8 +83,6 @@ impl<'a> Interpreter<'a> {
             if let Err(f) = self.step() {
                 return f;
             }
-            // Deterministic meter: one loop-head charge per iteration entry,
-            // plus the final exit check below (n iterations = n+1 checks).
             self.det_charge();
             if self.det_cut() {
                 return Flow::Return(Value::Int(0));
@@ -126,11 +101,6 @@ impl<'a> Interpreter<'a> {
         Flow::val(Value::Unit)
     }
 
-    /// #561: lazy `for i in start..end` — generates each Int on demand and
-    /// charges fuel per iteration, so an adversarially huge range terminates
-    /// as `Flow::Fuel` instead of materializing (and OOM-aborting) the whole
-    /// range. A tuple binder over a Range is shape-invalid (Ints aren't
-    /// tuples), matching the eager path's mismatch abort.
     fn eval_for_in_range(
         &mut self,
         binder: ForInBinder<'_>,
@@ -140,8 +110,6 @@ impl<'a> Interpreter<'a> {
     ) -> Flow {
         let ForInBinder { var, var_tuple } = binder;
         let RangeSpec { start, end, inclusive } = range;
-        // `None` = the empty range; stepping stops AT `last` rather than past
-        // it, so a range ending at i64::MAX never increments out of range.
         let Some(last) = crate::value::range_last(start, end, inclusive) else {
             self.det_charge();
             return Flow::val(Value::Unit);
@@ -151,8 +119,6 @@ impl<'a> Interpreter<'a> {
             if let Err(f) = self.step() {
                 return f;
             }
-            // Deterministic meter: per-iteration loop-head charge (the +1 exit
-            // check is charged after the loop).
             self.det_charge();
             if self.det_cut() {
                 return Flow::Return(Value::Int(0));
@@ -183,8 +149,6 @@ impl<'a> Interpreter<'a> {
             if let Err(f) = self.step() {
                 return f;
             }
-            // Deterministic meter: one loop-head charge per condition CHECK
-            // (n iterations = n+1 checks), mirroring the MIR LoopStart charge.
             self.det_charge();
             if self.det_cut() {
                 return Flow::Return(Value::Int(0));
@@ -208,8 +172,6 @@ impl<'a> Interpreter<'a> {
             }
         }
     }
-
-    // ── Statements ──────────────────────────────────────────────
 
     fn exec_stmt(&mut self, stmt: &IrStmt, scope: &Scope) -> Result<(), Flow> {
         if let Err(f) = self.step() {
@@ -245,10 +207,6 @@ impl<'a> Interpreter<'a> {
             }
             IrStmtKind::Comment { .. } => Ok(()),
 
-            // ── Codegen-inserted statement kinds ──
-            // RcInc/RcDec are pure refcount bookkeeping (Perceus, post-cut) —
-            // semantic no-ops for values. Degrade to no-op (belt-and-braces) so
-            // a future post-Perceus run doesn't panic.
             IrStmtKind::RcInc { .. } | IrStmtKind::RcDec { .. } => Ok(()),
             IrStmtKind::ListSwap { .. }
             | IrStmtKind::ListReverse { .. }
@@ -259,9 +217,6 @@ impl<'a> Interpreter<'a> {
         }
     }
 
-    /// Evaluate `expr` for its VALUE. Any other `Flow` (a return, a loop
-    /// signal, an abort, an abstain) is what the enclosing statement list
-    /// propagates, so it leaves as `Err`.
     pub(crate) fn eval_value(&mut self, expr: &IrExpr, scope: &Scope) -> Result<Value, Flow> {
         match self.eval_expr(expr, scope) {
             Flow::Value(v) => Ok(v),
@@ -269,8 +224,6 @@ impl<'a> Interpreter<'a> {
         }
     }
 
-    /// `let <pattern> = value` — the pattern is irrefutable by construction
-    /// (the checker rejects a refutable one), so a failed match is an ICE.
     fn exec_stmt_destructure(
         &mut self,
         pattern: &almide_ir::IrPattern,
@@ -288,7 +241,6 @@ impl<'a> Interpreter<'a> {
         Ok(())
     }
 
-    /// `var = value` — the binding must already exist in an enclosing scope.
     fn exec_stmt_assign(
         &mut self,
         var: almide_ir::VarId,
@@ -305,11 +257,6 @@ impl<'a> Interpreter<'a> {
         Ok(())
     }
 
-    /// `guard cond else E` — the early-return form. A false condition evaluates
-    /// `E` and returns its value from the ENCLOSING function, so the else branch
-    /// leaves as `Flow::Return`, not as a value. Extracted from `exec_stmt`: this
-    /// one arm carried three nested matches, which was most of that function's
-    /// complexity.
     fn exec_stmt_guard(&mut self, cond: &IrExpr, else_: &IrExpr, scope: &Scope) -> Result<(), Flow> {
         match self.eval_value(cond, scope)? {
             Value::Bool(true) => Ok(()),
@@ -323,8 +270,6 @@ impl<'a> Interpreter<'a> {
             ))),
         }
     }
-
-    // ── exec_stmt's assign-family arms ─────────────────────────
 
     fn exec_stmt_index_assign(
         &mut self,
@@ -341,21 +286,12 @@ impl<'a> Interpreter<'a> {
             Flow::Value(v) => v,
             other => return Err(other),
         };
-        // Mutate through the binding's own slot (not get → assign): `get`
-        // hands back a clone, so the Rc is never sole-owned and every
-        // `xs[i] = v` copies the whole list — a fill loop turns quadratic.
-        // `Rc::make_mut` copies only when an alias exists (C-033 COW).
         let Value::Int(i) = iv else {
             return Err(Flow::Abort(format!(
                 "internal: malformed index-assign (index is {})",
                 iv.type_name()
             )));
         };
-        // Address-model target (#1700): inside the pool tier a `list.repeat`
-        // resolves to the registry's prim-based impl, so the binding holds a
-        // raw BLOCK ADDRESS, not a Value::List. Write through the slice-2
-        // layout the impl built: len header (bytes) at +4, 8-byte Int slots
-        // from +12 — the exact store the backends compile this statement to.
         let addr_write = scope.with_slot(target, |slot| match slot {
             Value::Int(a) => Some(*a),
             _ => None,
@@ -368,8 +304,6 @@ impl<'a> Interpreter<'a> {
             };
             let base = u32::try_from(addr)
                 .map_err(|_| Flow::Abort("index-assign outside this heap's arena".into()))?;
-            // Slot blocks carry their ELEMENT COUNT in the len header
-            // (heap.rs `alloc_slots`), not a byte length.
             let count = self
                 .heap
                 .load(base + almide_layout::LEN.offset, 4)
@@ -389,8 +323,6 @@ impl<'a> Interpreter<'a> {
                     if i < 0 || (i as usize) >= xs.len() {
                         return Err(Flow::Abort("index out of bounds".into()));
                     }
-                    // A Bytes element is a byte (#2899): native stores `v as u8`
-                    // (300 → 44, -1 → 255), and so do both wasm legs.
                     let vv = match vv {
                         Value::Int(n) if is_bytes => Value::Int(n & 0xFF),
                         other => other,
@@ -422,7 +354,6 @@ impl<'a> Interpreter<'a> {
             Flow::Value(v) => v,
             other => return Err(other),
         };
-        // Slot mutation, not get → assign: see exec_stmt_index_assign.
         scope
             .with_slot(target, |slot| match slot {
                 Value::Map(entries) => {
@@ -445,7 +376,6 @@ impl<'a> Interpreter<'a> {
             Flow::Value(v) => v,
             other => return Err(other),
         };
-        // Slot mutation, not get → assign: see exec_stmt_index_assign.
         scope
             .with_slot(target, |slot| match slot {
                 Value::Record { fields, .. } => {

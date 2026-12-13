@@ -1,32 +1,3 @@
-//! Which native target `almide build` produces a binary for (#2772).
-//!
-//! The native leg used to have exactly one answer, "the host", and located
-//! cargo's output at the fixed `target/<profile>/almide-out`. Cargo writes to
-//! `target/<triple>/<profile>/` as soon as it is given a target — by `--target`,
-//! by `CARGO_BUILD_TARGET`, or by `build.target` in a cargo config — so an
-//! inherited `CARGO_BUILD_TARGET=aarch64-unknown-linux-musl` either copied out
-//! the PREVIOUS glibc binary still sitting at the fixed path ("Built
-//! hello-musl", byte-identical to the glibc build) or failed with "expected
-//! binary not found".
-//!
-//! The rule now: the requested target is resolved HERE, once, into
-//! `Option<triple>` (`None` = host), and every cargo invocation states it
-//! explicitly — `--target <triple>` for a cross build, and
-//! `CARGO_BUILD_TARGET` removed from the child's environment either way, so
-//! nothing but this resolution decides where the artifact lands.
-//! `artifact_dir` is the one place that turns the decision into a path.
-//!
-//! Sources, highest precedence first:
-//! 1. `almide build --target <t>`: `rust`/`native` (host), `linux-musl`
-//!    (`<host arch>-unknown-linux-musl`), or a full rustc target triple.
-//! 2. `CARGO_BUILD_TARGET` in the environment — cargo's own spelling of the
-//!    same request, honoured rather than silently ignored.
-//!
-//! The resolved triple is scoped to the build by [`CrossTargetGuard`] (the CLI
-//! runs sequentially on one worker thread, the same scoping the `--heap-cap`
-//! guard uses), so `almide run` / `almide test` — whose binaries must execute
-//! on this machine — never see it and always build for the host.
-
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
@@ -34,8 +5,6 @@ thread_local! {
     static CROSS_TARGET: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
-/// Scope a resolved cross target to the current build. Restores the previous
-/// value on drop.
 pub(crate) struct CrossTargetGuard(Option<String>);
 
 impl CrossTargetGuard {
@@ -51,21 +20,14 @@ impl Drop for CrossTargetGuard {
     }
 }
 
-/// The cross target the current build was asked for; `None` = the host.
 pub(crate) fn cross_target() -> Option<String> {
     CROSS_TARGET.with(|c| c.borrow().clone())
 }
 
-/// The operating system the current native build is for, as
-/// `std::env::consts::OS` spells it: the cross target's, else this host's.
 pub(crate) fn target_os() -> String {
     cross_target().map_or_else(|| std::env::consts::OS.to_string(), |t| os_of_triple(&t))
 }
 
-/// The operating system a target triple names: `x86_64-unknown-linux-musl` is
-/// `linux`, `aarch64-linux-android` is `android`, `aarch64-apple-darwin` is
-/// `macos`. A triple this does not know answers its own system part, which no
-/// `@targets` word names.
 fn os_of_triple(triple: &str) -> String {
     let parts: Vec<&str> = triple.split('-').skip(1).collect();
     for part in &parts {
@@ -83,8 +45,6 @@ thread_local! {
     static TARGET_CPU: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
-/// Scope `almide build --target-cpu <cpu>` to the current build, the same way
-/// [`CrossTargetGuard`] scopes the triple. Restores the previous value on drop.
 pub(crate) struct TargetCpuGuard(Option<String>);
 
 impl TargetCpuGuard {
@@ -100,25 +60,6 @@ impl Drop for TargetCpuGuard {
     }
 }
 
-/// The `-C target-cpu` a `--release` build passes (#3604), or `None` for
-/// rustc's generic default.
-///
-/// The default is a named BASELINE for the target's architecture, not
-/// `native`: an x86_64 target gets `x86-64-v3` (AVX2 and FMA — Intel since
-/// Haswell, 2013; AMD since Zen, 2017), any other target the generic CPU.
-/// Measured 2026-10-15, spectralnorm with a runtime `n`, ms (generic → v3 →
-/// native): AMD EPYC 7B13 (Zen3, the GitHub x86 runner's class) imperative
-/// 87.8 → 67.2 → 109.8, enumerate 88.4 → 69.5 → 108.4; Intel Xeon 8581C
-/// 57.1 → 45.4 → 47.1. `native` lost 25% on Zen3 (LLVM's znver3 cost model
-/// vectorizes `eval_a` badly), and it shipped as the default once (#3727,
-/// reverted): a default must win on every CPU class measured, and only the
-/// v3 baseline did. aarch64 stays generic: on Neoverse-V2 native helped the
-/// idiomatic spellings but cost the imperative one 5%, and no named
-/// baseline was measured to win both.
-///
-/// `--target-cpu portable` asks for the generic CPU (a binary for a machine
-/// without AVX2); any other value is passed to rustc as is (`native`,
-/// `x86-64-v4`, `neoverse-n1`, …).
 pub(crate) fn release_target_cpu() -> Option<String> {
     match TARGET_CPU.with(|c| c.borrow().clone()) {
         Some(cpu) => (cpu != "portable").then_some(cpu),
@@ -129,83 +70,32 @@ pub(crate) fn release_target_cpu() -> Option<String> {
     }
 }
 
-/// The LLVM options every `--release` native build passes, on every target
-/// and CPU (#3604): the release profile itself, like `opt-level=3`.
-///
-/// `-force-ordered-reductions=false` keeps the loop vectorizer off loops
-/// whose only reduction is an IN-ORDER float sum. Almide's `Float` `+` is
-/// strict IEEE (no reassociation), so a vectorized `fold(0.0, (a, x) => a +
-/// f(x))` still adds lane by lane in order: the vector body only adds the
-/// lane shuffles around a scalar chain. x86's cost model never vectorizes
-/// such a loop; AArch64's opts in (`enableOrderedReductions`), and its
-/// generic tuning then splits spectralnorm's `eval_a` i64 multiply (NEON has
-/// no 64-bit vector multiply) across lanes. Measured 2026-10-19, GCE
-/// Neoverse-V2, n=1200, release: imperative 77.0 → 53.6 ms, enumerate
-/// 77.0 → 54.2 ms; on x86 the option is what the cost model already does.
-/// Integer reductions and loops without a reduction vectorize as before;
-/// this is not `-vectorize-loops=false`, which cost enumerate 9 ms more.
 pub(crate) const RELEASE_LLVM_ARGS: &[&str] = &["-force-ordered-reductions=false"];
 
-/// [`RELEASE_LLVM_ARGS`] as rustc arguments (`-C llvm-args=…` each).
 pub(crate) fn release_llvm_rustc_args() -> Vec<String> {
     RELEASE_LLVM_ARGS.iter().flat_map(|a| ["-C".to_string(), format!("llvm-args={a}")]).collect()
 }
 
-/// The LLVM options every native build passes at EVERY optimization level,
-/// on every target, for the program crate and the runtime alike (#4674).
-/// These are correctness options, not tuning.
-///
-/// `-unroll-add-parallel-reductions=false` keeps the loop unroller from
-/// splitting a reduction over several accumulators. LLVM 22 (rustc 1.97)
-/// joins the accumulators of a SUBTRACTING reduction (`acc = acc - f(x)`)
-/// with subtractions where the partial results must be added, so the loop
-/// returns a wrong value. The backend's tuning for the arm64 macOS default
-/// CPU turns the split on, and the unroller is the only loop pass that runs
-/// at opt-level 1 (at 3 the vectorizer usually takes the loop first), so
-/// `almide run` printed `-1` for `list.range(0, 1000) |> list.map((x) => x /
-/// 2) |> list.fold(1, (acc, x) => acc - x)` where the release build and wasm
-/// printed `-249499`: wrong for every length whose unrolled loop runs at
-/// least once. The defect is in the target-independent pass (x86-64 shows it
-/// with `-unroll-runtime -unroll-count=4` and the split forced on), so the
-/// option is passed everywhere rather than keyed on a target or CPU name;
-/// where the split was already off it changes nothing. A later occurrence of
-/// an LLVM option overrides an earlier one, and these are appended after any
-/// inherited `RUSTFLAGS`.
 pub(crate) const NATIVE_LLVM_ARGS: &[&str] = &["-unroll-add-parallel-reductions=false"];
 
-/// [`NATIVE_LLVM_ARGS`] as rustc arguments (`-C llvm-args=…` each).
 pub(crate) fn native_llvm_rustc_args() -> Vec<String> {
     NATIVE_LLVM_ARGS.iter().flat_map(|a| ["-C".to_string(), format!("llvm-args={a}")]).collect()
 }
 
-/// The LLVM options the runtime is compiled with: [`NATIVE_LLVM_ARGS`], then
-/// [`RELEASE_LLVM_ARGS`] in a `--release` build.
 pub(crate) fn runtime_llvm_args(release: bool) -> Vec<&'static str> {
     let release_args: &[&str] = if release { RELEASE_LLVM_ARGS } else { &[] };
     NATIVE_LLVM_ARGS.iter().chain(release_args).copied().collect()
 }
 
-/// Every codegen flag a `--release` native build adds on top of the release
-/// profile (opt-level=3, fat LTO, one codegen unit), as rustc arguments: the
-/// `-C target-cpu` of [`release_target_cpu`], if any, then
-/// [`release_llvm_rustc_args`], then [`native_llvm_rustc_args`]. The one list
-/// both build paths pass, and what `almide build --print-release-rustflags`
-/// prints, so a benchmark can compile its hand-written Rust reference with
-/// the same flags instead of copying this decision.
 pub(crate) fn release_codegen_rustc_args() -> Vec<String> {
     let cpu = release_target_cpu().map(|cpu| ["-C".to_string(), format!("target-cpu={cpu}")]);
     cpu.into_iter().flatten().chain(release_llvm_rustc_args()).chain(native_llvm_rustc_args()).collect()
 }
 
-/// The codegen flags a native build of either level passes to every crate:
-/// [`release_codegen_rustc_args`] for `--release`, [`native_llvm_rustc_args`]
-/// otherwise.
 pub(crate) fn codegen_rustc_args(release: bool) -> Vec<String> {
     if release { release_codegen_rustc_args() } else { native_llvm_rustc_args() }
 }
 
-/// `--target-cpu native` on a cross build would tune for this machine's CPU,
-/// which the target may not have.
 pub(crate) fn validate_target_cpu(cpu: Option<&str>, triple: Option<&str>) -> Result<(), String> {
     match (cpu, triple) {
         (Some("native"), Some(t)) => Err(format!(
@@ -216,10 +106,6 @@ pub(crate) fn validate_target_cpu(cpu: Option<&str>, triple: Option<&str>) -> Re
     }
 }
 
-/// Resolve `almide build --target <flag>` (already known not to be a wasm
-/// target) plus the inherited `CARGO_BUILD_TARGET` into the triple to build
-/// for, `None` meaning the host. `host_arch` is `std::env::consts::ARCH`,
-/// passed in so the `linux-musl` shorthand is testable for every arch.
 pub(crate) fn resolve_native_target(
     flag: Option<&str>,
     cargo_build_target: Option<&str>,
@@ -263,8 +149,6 @@ fn validate_triple(t: &str, source: &str) -> Result<Option<String>, String> {
     Ok(Some(t.to_string()))
 }
 
-/// Where cargo puts a `profile` build's artifacts for `triple`:
-/// `target/<profile>` for the host, `target/<triple>/<profile>` otherwise.
 pub(crate) fn artifact_dir(project_dir: &Path, triple: Option<&str>, profile: &str) -> PathBuf {
     let target = project_dir.join("target");
     match triple {
@@ -273,9 +157,6 @@ pub(crate) fn artifact_dir(project_dir: &Path, triple: Option<&str>, profile: &s
     }
 }
 
-/// Pin a cargo invocation to `triple` (`None` = host): pass `--target` for a
-/// cross build and drop any inherited `CARGO_BUILD_TARGET`, so the artifact
-/// lands where [`artifact_dir`] says.
 pub(crate) fn pin_cargo_target(cmd: &mut std::process::Command, triple: Option<&str>) {
     cmd.env_remove("CARGO_BUILD_TARGET");
     if let Some(t) = triple {
@@ -283,8 +164,6 @@ pub(crate) fn pin_cargo_target(cmd: &mut std::process::Command, triple: Option<&
     }
 }
 
-/// A shared-library file name for `triple` (`None` = host): `lib<name>.so`,
-/// `lib<name>.dylib`, or `<name>.dll`.
 pub(crate) fn cdylib_file_name(lib_name: &str, triple: Option<&str>) -> String {
     let (windows, apple) = match triple {
         Some(t) => (t.contains("windows"), t.contains("apple")),
@@ -295,7 +174,6 @@ pub(crate) fn cdylib_file_name(lib_name: &str, triple: Option<&str>) -> String {
     format!("{prefix}{lib_name}.{ext}")
 }
 
-/// An executable file name for `triple` (`None` = host).
 pub(crate) fn exe_file_name(stem: &str, triple: Option<&str>) -> String {
     let windows = match triple {
         Some(t) => t.contains("windows"),
@@ -304,17 +182,9 @@ pub(crate) fn exe_file_name(stem: &str, triple: Option<&str>) -> String {
     if windows { format!("{stem}.exe") } else { stem.to_string() }
 }
 
-/// A cross build that failed because the TOOLCHAIN lacks the target — the
-/// target's standard library is not installed, or no linker or C compiler for it — is the
-/// user's setup, not an Almide codegen bug, and must not be reported under the
-/// "codegen produced invalid Rust" banner (E0463 carries a rustc code, which
-/// is what that banner keys on). Returns the actionable message, or `None`
-/// when the failure is something else.
 pub(crate) fn cross_toolchain_error(stderr: &str, triple: &str) -> Option<String> {
     let missing_std = stderr.contains("E0463") && stderr.contains("can't find crate for `std`");
     let link_failed = stderr.contains("error: linking with") || stderr.contains("linker `");
-    // The `cc` crate's words for a C compiler that is not there: a crate with C
-    // sources (`[build] allocator = "mimalloc"` brings one) needs the target's.
     let missing_cc = stderr.contains("failed to find tool");
     let hint = if missing_std {
         format!("the standard library for `{triple}` is not installed\n  hint: `rustup target add {triple}`")
@@ -389,8 +259,6 @@ mod tests {
         );
     }
 
-    /// The #2772 shape: the env var is a request, honoured — never dropped
-    /// while the fixed host path hands back a stale binary.
     #[test]
     fn cargo_build_target_is_honoured_when_no_flag_is_given() {
         assert_eq!(
@@ -411,7 +279,6 @@ mod tests {
         );
     }
 
-    /// An unknown `--target` used to fall through to a host build silently.
     #[test]
     fn unknown_or_wasm_targets_are_refused_loudly() {
         let e = resolve_native_target(Some("cuda"), None, "x86_64").unwrap_err();
@@ -479,8 +346,6 @@ mod tests {
         assert_eq!(cross_target(), None);
     }
 
-    /// #3604: a release build never vectorizes an in-order float reduction,
-    /// on any target — whatever `--target-cpu` says.
     #[test]
     fn a_release_keeps_in_order_float_reductions_scalar() {
         assert!(RELEASE_LLVM_ARGS.contains(&"-force-ordered-reductions=false"), "{RELEASE_LLVM_ARGS:?}");
@@ -514,8 +379,6 @@ mod tests {
         assert!(validate_target_cpu(Some("x86-64-v3"), Some("x86_64-unknown-linux-musl")).is_ok());
     }
 
-    /// The printed flag list is the CPU decision plus the LLVM options, in
-    /// that order, and follows the target and `--target-cpu` like the build.
     #[test]
     fn the_release_codegen_args_are_the_cpu_then_the_llvm_options() {
         let mut llvm = release_llvm_rustc_args();
@@ -534,10 +397,6 @@ mod tests {
         }
     }
 
-    /// #4674: no native build of any level, on any target, lets the loop
-    /// unroller split a reduction over several accumulators — the program
-    /// crate and the runtime alike, and last in the list so it overrides an
-    /// earlier occurrence.
     #[test]
     fn every_level_keeps_the_unroller_to_one_accumulator() {
         let off = "llvm-args=-unroll-add-parallel-reductions=false".to_string();

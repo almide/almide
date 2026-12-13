@@ -1,10 +1,3 @@
-//! #4184: `almide tool install` builds the package as the root project, so its own
-//! native code (`native/` Rust, `[native-deps]` crates, `@extern(rust|c)`)
-//! would run with the user's rights at build time. `[permissions] native`
-//! gates only dependencies, so install refuses such a package unless
-//! `--allow-native` is given, and names the code. Control: a pure-Almide
-//! package installs with no flag.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -101,9 +94,6 @@ fn native_install_uses_checked_v1_modules_and_filesystem_scope() {
     assert!(output.stderr.is_empty(), "{}", text(&output));
 }
 
-/// #4864: a spec spelled as a source is remote even when the working
-/// directory holds a directory by that name — the trust check refuses it and
-/// the planted project is never built.
 #[test]
 fn a_planted_directory_named_like_a_source_is_not_installed() {
     let td = tempfile::tempdir().unwrap();
@@ -121,7 +111,6 @@ fn a_planted_directory_named_like_a_source_is_not_installed() {
     assert_eq!(o.status.code(), Some(1), "{}", text(&o));
     assert!(text(&o).contains("its owner is not trusted"), "the planted directory was read as the source:\n{}", text(&o));
     assert!(!td.path().join("bin/tool").exists(), "the planted project was installed");
-    // The control: the same directory spelled as a path installs.
     let o = Command::new(env!("CARGO_BIN_EXE_almide"))
         .args(["tool", "install", "./github.com/someone-untrusted/tool", "--bin-dir", td.path().join("bin").to_str().unwrap(), "--target", "wasm"])
         .current_dir(td.path())

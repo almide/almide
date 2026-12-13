@@ -1,29 +1,3 @@
-//! User fns and compiler-synthesized fns live in disjoint IR name spaces
-//! (#3483).
-//!
-//! The compiler names the fns it synthesizes — and the stdlib its internal
-//! helpers — in the `__` space (`__lambda_*`, `__almd_scoped_N`,
-//! `__almd_lift_N`, `__encode_list_*`, `__test_almd_*`, …) and recognises them
-//! there. A user fn could spell any of those names, so it either collided with
-//! the synthesized fn or was taken for one:
-//!
-//! - a user `__lambda_main_0`, `__almd_scoped_1`, `branch_lift_synth_0` or
-//!   `optional_chain_synth_0` was a second definition of the helper's name
-//!   (rustc E0428 natively), and wasm dispatched a user call to the helper
-//!   (`__almd_scoped_1(1)` printed 2);
-//! - a user `__encode_list_int` / `__encode_list_Inner` hijacked the Codec
-//!   derive's call on wasm (`{"b":"user"}`) and suppressed the derived helper;
-//! - a user `__encode_twice` was rewritten to the runtime `almide_rt___encode_twice`;
-//! - a user `__fallible__apply1` was replaced, in the checker, by the generated
-//!   fallible twin of `apply1`, and a valid program was refused;
-//! - a user `__test_almd_foo` collided with `test "foo"` natively.
-//!
-//! Lowering now escapes an entry fn spelled in the `__` space (or in the escape
-//! space itself) to `almide_fn_<name>`, the synthesizers that used plain names
-//! moved into `__almd_*`, and the fallible twin is spelled with a `:` no
-//! identifier contains. Each program runs on both legs and against a twin
-//! whose user fn names are neutral, so a collision shows as a divergence.
-
 use std::process::Command;
 
 const COLLIDING: &str = r#"
@@ -90,8 +64,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// The user fn spellings above and their neutral twins (longest first, so no
-/// replacement rewrites part of another).
 const RENAMES: &[(&str, &str)] = &[
     ("optional_chain_synth_0", "u_optchain"),
     ("__encode_list_Inner", "u_enc_inner"),
@@ -108,7 +80,6 @@ const RENAMES: &[(&str, &str)] = &[
 
 const EXPECTED: &str = "4 2000\n{\"a\":1,\"b\":[2,3]}\n{\"xs\":[{\"n\":1}]}\n\"user\" 42\n42 1001\na!emptyb! 2001 3001\n5 4001 5001\n12 6000 7001\n";
 
-/// A user fn spelling a test block's IR name (`__test_almd_<label>`).
 const TEST_COLLIDING: &str = r#"
 fn __test_almd_foo() -> Int = 7
 
@@ -135,7 +106,6 @@ fn log(out: &std::process::Output) -> String {
     format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
 }
 
-/// Build and run `program` on one leg; the stdout.
 fn run(program: &str, target: &str) -> String {
     let dir = tempfile::tempdir().expect("tempdir");
     let source = write(dir.path(), program);
@@ -159,7 +129,6 @@ fn run(program: &str, target: &str) -> String {
     String::from_utf8_lossy(&out.stdout).to_string()
 }
 
-/// `almide test` on one leg passes.
 fn test_passes(program: &str, target: &str) {
     let dir = tempfile::tempdir().expect("tempdir");
     let source = dir.path().join("main_test.almd");
@@ -193,9 +162,6 @@ fn user_fns_spelling_synthesized_names_answer_like_their_neutral_twin_on_wasm() 
     test_passes(TEST_COLLIDING, "wasm");
 }
 
-/// The closed-by-construction property on the emitted Rust: every user fn in
-/// the `__` space is defined and called under its escaped name, and each
-/// synthesized helper keeps its own name — one definition each.
 #[test]
 fn a_user_fn_cannot_spell_a_synthesized_one() {
     let dir = tempfile::tempdir().expect("tempdir");

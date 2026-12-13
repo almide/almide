@@ -1,15 +1,3 @@
-//! wasm `list.take_while` builds its prefix with ONE allocation and one
-//! `memory.copy`, the way `list.take` does. It used to push element by
-//! element, regrowing the result by doubling: for a 900-element prefix that
-//! was 9 allocations and up to twice the prefix's bytes copied, and how much
-//! of that the allocator could extend in place depended on the heap. The
-//! stdlib inspection's bytes-moved meter read that as a different constant at
-//! each size (c4-standard-4, n=20000 one doubling step short of the larger
-//! sizes), so the function could not be stamped.
-//!
-//! The outputs pin both legs to the same answer, including handle elements
-//! (each prefix element is shared, never moved: the source stays whole) and
-//! a rebind that takes the prefix of itself.
 use std::process::Command;
 
 const SOURCE: &str = r#"fn main() -> Unit = {
@@ -47,8 +35,6 @@ const EXPECTED: &str = r#"[1, 2, 3]
 ["x", "y"]
 "#;
 
-/// 1000 Ints in, a 900-element prefix out: the range's block (8000 bytes)
-/// and the prefix's (7200), nothing else.
 const SIZED: &str = r#"fn main() -> Unit = {
   let xs = list.range(0, 1000)
   let p = list.take_while(xs, (x) => x < 900)

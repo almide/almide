@@ -1,19 +1,3 @@
-//! A span inside `${…}` must measure the same as the same span outside it (#2095).
-//!
-//! `parse_interpolation_expr_part` sub-lexes the interpolation body and remaps the
-//! sub-lexer's coordinates into the parent source. It used to remap only `col`,
-//! leaving every token with a parent-space start next to a sub-string-space end —
-//! a number smaller than its own beginning, which downstream reads as "no end".
-//!
-//! Two things ride on a measurable end, so both are asserted here: a fix-it needs
-//! a range to replace, and the caret is drawn from the span's width. The same
-//! typo therefore underlined nine columns and offered a rename outside a string,
-//! and underlined one column and offered nothing inside one.
-//!
-//! The assertions compare the two POSITIONS against each other rather than
-//! against a literal width. A test that pinned "9 carets" would keep passing if
-//! both sides regressed together, which is exactly the failure this guards.
-
 use std::process::Command;
 
 fn almide() -> &'static str {
@@ -30,13 +14,11 @@ struct Diag {
 }
 
 impl Diag {
-    /// `None` when the diagnostic carries no end — the shape this issue is about.
     fn width(&self) -> Option<usize> {
         self.end_col.map(|e| e.saturating_sub(self.col))
     }
 }
 
-/// Run `almide check --json` and return one record per diagnostic, in order.
 fn diagnostics(dir: &std::path::Path, source: &str) -> Vec<Diag> {
     let file = dir.join("interp.almd");
     std::fs::write(&file, source).expect("write fixture");
@@ -44,7 +26,6 @@ fn diagnostics(dir: &std::path::Path, source: &str) -> Vec<Diag> {
         .args(["check", file.to_str().unwrap(), "--json"])
         .output()
         .expect("run almide check --json");
-    // #4590: one envelope line on stdout; the rows are its `diagnostics` array.
     let envelope = serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap_or_default();
     envelope["diagnostics"]
         .as_array()
@@ -66,7 +47,6 @@ fn diagnostics(dir: &std::path::Path, source: &str) -> Vec<Diag> {
         .collect()
 }
 
-/// The same call, once as a plain expression and once inside an interpolation.
 const BOTH_POSITIONS: &str = "fn main() -> Unit = {\n\
 \x20 let a = list.nope([1])\n\
 \x20 println(\"${list.nope([1])}\")\n\
@@ -110,10 +90,6 @@ fn an_interpolated_call_still_gets_its_fix_it() {
     );
 }
 
-/// The remap runs per interpolation, and `col_offset` advances by a different
-/// rule across a nested string literal (`scan_nested_string_literal`). An
-/// off-by-N would hide in exactly these two shapes, so each is measured against
-/// the plain baseline rather than trusted.
 #[test]
 fn nesting_does_not_shift_the_end() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -121,12 +97,8 @@ fn nesting_does_not_shift_the_end() {
         .width()
         .expect("the plain position measures");
 
-    // (source, which diagnostic carries the nested call)
     let cases = [
-        // A second interpolation that follows one containing a string literal:
-        // the literal advances col_offset through the nested-scan path.
         "fn main() -> Unit = {\n  println(\"a ${string.len(\"x\")} b ${list.nope([1])} c\")\n}\n",
-        // An interpolation inside a string literal inside an interpolation.
         "fn main() -> Unit = {\n  println(\"${\"inner ${list.nope([1])}\"}\")\n}\n",
     ];
     for source in cases {

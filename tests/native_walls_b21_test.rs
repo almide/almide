@@ -1,7 +1,3 @@
-//! v1 walls, round 21 (family B): shapes the native render refused, now
-//! rendered, each checked against its expected output on the native render
-//! and on wasm.
-
 fn render(src: &str) -> Result<String, String> {
     let src = src.to_string();
     std::thread::Builder::new()
@@ -34,8 +30,6 @@ fn both(src: &str, want: &str) {
     assert_eq!(run(src, Some("wasm")), want);
 }
 
-// A list of string pairs held in a cell (a closure captures the var) and read
-// in place: its typed release ends the borrow, the cell frees the list.
 const CELL_PAIR_LIST: &str = r#"
 fn absorb(ts: List[String]) -> String = {
   var dvs: List[(String, String)] = []

@@ -1,27 +1,3 @@
-//! Lock for `float.to_string`, the `${x}` form and `float.to_fixed` (the self-hosted
-//! printers in stdlib/float_to_string.almd) against native Rust `format!` — C-023 /
-//! C-011 / C-025.
-//!
-//! The wasm leg prints every value of a deterministic set in all three forms
-//! (`to_fixed` at precision `bits & 7`, plus 40 for the exponent sweep and the
-//! specials) and the output must be byte-identical to the oracle computed here in
-//! Rust; the native leg is run over the same program as the cross-target half. The
-//! set is generated INSIDE the program (the same xorshift64 stream and exponent sweep
-//! are replayed here), so the source stays small while the sweep is large:
-//!
-//!   * every biased exponent (0..=2047) with significands {0, 1, 2, 3, mid, max-1, max},
-//!     each with the sign bit clear and set — 28,672 values: every power of two, every
-//!     subnormal boundary, MIN/MAX, +-0, +-inf, quiet/signalling NaN;
-//!   * the decimal specials pinned by the printer's history: 0.1-style values, 1/3,
-//!     2^53 +- 1, the 1e15..1e23 anchors, the 1669760939663944.25 tie (rounds UP, not to
-//!     even), 20 * 2^-1074 (the one-digit "1e-322" whose shorter candidate Java skips);
-//!   * `to_fixed` at the long precisions: MIN_VALUE's full 1074-digit expansion and past
-//!     it, the 1200-digit differential-fuzz finding, the 4096 domain ceiling;
-//!   * ALMIDE_FLOAT_SWEEP_N (default 100,000) xorshift64 bit patterns over the whole
-//!     64-bit space — mostly huge and tiny magnitudes, the expensive end for a printer.
-//!
-//! Skips cleanly when the `almide` binary or a WASM runtime is unavailable.
-
 use std::path::Path;
 use std::process::Command;
 
@@ -91,8 +67,6 @@ fn run_wasm(source: &str, dir: &Path) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
-/// The native `float.to_string`: Rust Display plus the `.0` suffix on whole values
-/// (runtime/rs/src/float.rs `almide_rt_float_to_string`).
 fn oracle_to_string(x: f64) -> String {
     let s = format!("{}", x);
     if x.fract() == 0.0 && !s.contains('.') && !s.contains("inf") && !s.contains("NaN") {
@@ -102,7 +76,6 @@ fn oracle_to_string(x: f64) -> String {
     }
 }
 
-/// The `${x}` form (C-011): Rust Display as is — a whole value has no `.0`.
 fn oracle_compound(x: f64) -> String {
     format!("{}", x)
 }
@@ -117,8 +90,6 @@ fn xorshift(x: u64) -> u64 {
     b ^ (b << 17)
 }
 
-/// The decimal specials, as source literals (parsed by the SAME correctly-rounded
-/// parser on both legs) paired with the f64 the oracle formats.
 fn specials() -> Vec<(&'static str, f64)> {
     vec![
         ("0.1", 0.1),
@@ -157,9 +128,6 @@ fn specials() -> Vec<(&'static str, f64)> {
     ]
 }
 
-/// `to_fixed` at the precisions the fixed path has been wrong at before: the whole 1074-digit
-/// exact expansion of MIN_VALUE, a precision past it (trailing zeros), the 1200-digit case of
-/// the differential-fuzz finding (seed 1784965210163815000), and the 4096 domain ceiling.
 fn long_fixed() -> Vec<(&'static str, usize)> {
     vec![
         ("float.from_bits(1)", 1074),
@@ -191,8 +159,6 @@ fn sweep_n() -> u64 {
         .unwrap_or(100_000)
 }
 
-/// The program: `show` prints both forms of one bit pattern; the exponent sweep, the
-/// specials (each with both signs) and the xorshift stream, in that order.
 fn build_program(n: u64) -> String {
     let mut src = String::new();
     src.push_str("fn show(b: Int) -> Unit = {\n");
@@ -219,7 +185,6 @@ fn build_program(n: u64) -> String {
     for (lit, _) in specials() {
         src.push_str(&format!("  both(float.to_bits({}))\n", lit));
     }
-    // SEED has the sign bit set; spell it as a subtraction (no signed literal needed).
     src.push_str(&format!("  var x = 0 - {}\n", (SEED as i64).unsigned_abs()));
     src.push_str(&format!("  for _ in 0..<{} {{\n", n));
     src.push_str("    let a = int.bxor(x, int.bshl(x, 13))\n");
@@ -231,7 +196,6 @@ fn build_program(n: u64) -> String {
     src
 }
 
-/// The oracle output for the same program, one line per printed form.
 fn oracle(n: u64) -> String {
     fn show(out: &mut String, bits: u64) {
         let x = f64::from_bits(bits);

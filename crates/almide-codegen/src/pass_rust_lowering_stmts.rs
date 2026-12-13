@@ -1,22 +1,18 @@
-//! Rust statement rewrites: list pushes, borrow-index lifting, and stored closures.
 use std::collections::HashSet;
 use almide_ir::*;
 use almide_base::intern::sym;
 use super::pass_rust_lowering::box_closure_value;
 
-/// Element type of `List[E]`.
 fn list_elem_ty(ty: &almide_lang::types::Ty) -> Option<&almide_lang::types::Ty> {
     use almide_lang::types::{Ty, TypeConstructorId};
     if let Ty::Applied(TypeConstructorId::List, args) = ty { args.first() } else { None }
 }
 
-/// Value type of `Map[K, V]`.
 fn map_value_ty(ty: &almide_lang::types::Ty) -> Option<&almide_lang::types::Ty> {
     use almide_lang::types::{Ty, TypeConstructorId};
     if let Ty::Applied(TypeConstructorId::Map, args) = ty { args.get(1) } else { None }
 }
 
-/// Walk all stmts in expressions recursively (Rust push/index peepholes).
 pub(super) fn rewrite_stmts_in_expr(expr: &mut IrExpr, vt: &mut VarTable, shared: &HashSet<VarId>) -> bool {
     match &mut expr.kind {
         IrExprKind::Block { stmts, expr: tail } => rewrite_stmts_in_block(stmts, tail, vt, shared),
@@ -26,8 +22,6 @@ pub(super) fn rewrite_stmts_in_expr(expr: &mut IrExpr, vt: &mut VarTable, shared
         IrExprKind::While { cond, body } => rewrite_stmts_in_while(cond, body, vt, shared),
         IrExprKind::Lambda { body, .. } => rewrite_stmts_in_expr(body, vt, shared),
         IrExprKind::RuntimeCall { args, .. } => rewrite_stmts_in_runtime_call_args(args, vt, shared),
-        // No nested statements to rewrite — listed explicitly so a new
-        // statement-bearing IrExprKind is a compile error, not a silent miss.
         IrExprKind::LitInt { .. } | IrExprKind::LitFloat { .. } | IrExprKind::LitStr { .. }
         | IrExprKind::LitBool { .. } | IrExprKind::Unit | IrExprKind::Var { .. }
         | IrExprKind::FnRef { .. } | IrExprKind::BinOp { .. } | IrExprKind::UnOp { .. }
@@ -48,7 +42,6 @@ pub(super) fn rewrite_stmts_in_expr(expr: &mut IrExpr, vt: &mut VarTable, shared
     }
 }
 
-/// `Block { stmts, expr: tail }` arm of [`rewrite_stmts_in_expr`].
 fn rewrite_stmts_in_block(stmts: &mut [IrStmt], tail: &mut Option<Box<IrExpr>>, vt: &mut VarTable, shared: &HashSet<VarId>) -> bool {
     let mut changed = false;
     for s in stmts.iter_mut() {
@@ -59,7 +52,6 @@ fn rewrite_stmts_in_block(stmts: &mut [IrStmt], tail: &mut Option<Box<IrExpr>>, 
     changed
 }
 
-/// `If { cond, then, else_ }` arm of [`rewrite_stmts_in_expr`].
 fn rewrite_stmts_in_if(cond: &mut IrExpr, then: &mut IrExpr, else_: &mut IrExpr, vt: &mut VarTable, shared: &HashSet<VarId>) -> bool {
     let mut changed = false;
     if rewrite_stmts_in_expr(cond, vt, shared) { changed = true; }
@@ -68,7 +60,6 @@ fn rewrite_stmts_in_if(cond: &mut IrExpr, then: &mut IrExpr, else_: &mut IrExpr,
     changed
 }
 
-/// `Match { subject, arms }` arm of [`rewrite_stmts_in_expr`].
 fn rewrite_stmts_in_match(subject: &mut IrExpr, arms: &mut [IrMatchArm], vt: &mut VarTable, shared: &HashSet<VarId>) -> bool {
     let mut changed = false;
     if rewrite_stmts_in_expr(subject, vt, shared) { changed = true; }
@@ -79,7 +70,6 @@ fn rewrite_stmts_in_match(subject: &mut IrExpr, arms: &mut [IrMatchArm], vt: &mu
     changed
 }
 
-/// `ForIn { iterable, body, .. }` arm of [`rewrite_stmts_in_expr`].
 fn rewrite_stmts_in_for_in(iterable: &mut IrExpr, body: &mut [IrStmt], vt: &mut VarTable, shared: &HashSet<VarId>) -> bool {
     let mut changed = false;
     if rewrite_stmts_in_expr(iterable, vt, shared) { changed = true; }
@@ -90,7 +80,6 @@ fn rewrite_stmts_in_for_in(iterable: &mut IrExpr, body: &mut [IrStmt], vt: &mut 
     changed
 }
 
-/// `While { cond, body }` arm of [`rewrite_stmts_in_expr`].
 fn rewrite_stmts_in_while(cond: &mut IrExpr, body: &mut [IrStmt], vt: &mut VarTable, shared: &HashSet<VarId>) -> bool {
     let mut changed = false;
     if rewrite_stmts_in_expr(cond, vt, shared) { changed = true; }
@@ -101,16 +90,12 @@ fn rewrite_stmts_in_while(cond: &mut IrExpr, body: &mut [IrStmt], vt: &mut VarTa
     changed
 }
 
-/// `RuntimeCall { args, .. }` arm of [`rewrite_stmts_in_expr`].
 fn rewrite_stmts_in_runtime_call_args(args: &mut [IrExpr], vt: &mut VarTable, shared: &HashSet<VarId>) -> bool {
     let mut changed = false;
     for a in args.iter_mut() { if rewrite_stmts_in_expr(a, vt, shared) { changed = true; } }
     changed
 }
 
-/// `IndexAssign { index, value, target }` arm of [`rewrite_stmts_in_stmt`]:
-/// `xs[i] = closure` into a `List[Fn]` boxes the stored closure (the
-/// expr-level boxing pass can't reach a statement value).
 fn rewrite_stmts_in_index_assign(index: &mut IrExpr, value: &mut IrExpr, target: VarId, vt: &mut VarTable, shared: &HashSet<VarId>, changed: &mut bool) {
     if rewrite_stmts_in_expr(index, vt, shared) { *changed = true; }
     if rewrite_stmts_in_expr(value, vt, shared) { *changed = true; }
@@ -120,10 +105,6 @@ fn rewrite_stmts_in_index_assign(index: &mut IrExpr, value: &mut IrExpr, target:
     }
 }
 
-/// `MapInsert { key, value, target }` arm of [`rewrite_stmts_in_stmt`]:
-/// `m[k] = closure` / `m = map.set(m,k,closure)` (lowered to MapInsert)
-/// into a closure-valued map boxes the stored closure, same reasoning as
-/// [`rewrite_stmts_in_index_assign`].
 fn rewrite_stmts_in_map_insert(key: &mut IrExpr, value: &mut IrExpr, target: VarId, vt: &mut VarTable, shared: &HashSet<VarId>, changed: &mut bool) {
     if rewrite_stmts_in_expr(key, vt, shared) { *changed = true; }
     if rewrite_stmts_in_expr(value, vt, shared) { *changed = true; }
@@ -148,25 +129,20 @@ fn rewrite_stmts_in_stmt(stmt: &mut IrStmt, vt: &mut VarTable, shared: &HashSet<
         IrStmtKind::Expr { expr } => {
             if rewrite_stmts_in_expr(expr, vt, shared) { *changed = true; }
         }
-        // No statement value to descend — listed explicitly so a new
-        // expr-bearing IrStmtKind is a compile error, not a silent miss.
         IrStmtKind::Comment { .. } | IrStmtKind::RcDec { .. } | IrStmtKind::RcInc { .. }
         | IrStmtKind::ListCopySlice { .. } | IrStmtKind::ListReverse { .. }
         | IrStmtKind::ListRotateLeft { .. } | IrStmtKind::ListSwap { .. } => {}
     }
 }
 
-/// Try to rewrite a single statement.
 fn rewrite_stmt(stmt: &mut IrStmt, vt: &mut VarTable, shared: &HashSet<VarId>) -> bool {
     let span = stmt.span;
-    // (1) xs = xs + [v] → xs.push(v) — but not for a shared cell (see run()).
     if let IrStmtKind::Assign { var, value } = &stmt.kind {
         if let Some(push_stmt) = try_rewrite_push(*var, value, span, shared) {
             *stmt = push_stmt;
             return true;
         }
     }
-    // (2) xs[f(xs)] = v → { let __idx = f(xs); xs[__idx] = v; }
     if let IrStmtKind::IndexAssign { target, index, value } = &stmt.kind {
         if expr_references_var(index, *target) {
             let idx_var = vt.alloc(sym("__idx"), almide_lang::types::Ty::Int, Mutability::Let, None);
@@ -192,7 +168,6 @@ fn rewrite_stmt(stmt: &mut IrStmt, vt: &mut VarTable, shared: &HashSet<VarId>) -
                 },
                 span,
             };
-            // Wrap in a Block statement
             stmt.kind = IrStmtKind::Expr {
                 expr: IrExpr {
                     kind: IrExprKind::Block {
@@ -209,10 +184,7 @@ fn rewrite_stmt(stmt: &mut IrStmt, vt: &mut VarTable, shared: &HashSet<VarId>) -
     false
 }
 
-/// Rewrite `xs = xs + [v]` → `Expr(Call(xs.push, [v]))`.
 fn try_rewrite_push(var: VarId, value: &IrExpr, span: Option<almide_base::Span>, shared: &HashSet<VarId>) -> Option<IrStmt> {
-    // A shared-cell var keeps its `Assign` so the walker writes through the cell
-    // (`xs.set(…)`); rewriting to `xs.push(v)` would push onto a discarded clone.
     if shared.contains(&var) { return None; }
     let IrExprKind::BinOp { op: BinOp::ConcatList, left, right } = &value.kind else { return None; };
     let IrExprKind::List { elements } = &right.kind else { return None; };
@@ -245,7 +217,6 @@ fn try_rewrite_push(var: VarId, value: &IrExpr, span: Option<almide_base::Span>,
     })
 }
 
-/// Check if expr references the given variable (for borrow conflict detection).
 fn expr_references_var(expr: &IrExpr, var: VarId) -> bool {
     almide_ir::free_vars::free_vars(expr, &HashSet::new()).contains(&var)
 }

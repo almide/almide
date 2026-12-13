@@ -1,7 +1,3 @@
-//! JSON carries expression structure, but no compiler-local expression ids.
-//! Reconstruct an id for every deserialized node, including expressions in
-//! record defaults and patterns that a body-only AST traversal would miss.
-
 use super::{Expr, ExprId, ExprKind};
 use serde::{Deserialize, Deserializer};
 use std::sync::atomic::{AtomicU32, Ordering};

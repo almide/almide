@@ -1,18 +1,3 @@
-//! Affine-shaped functions (#4236).
-//!
-//! A lowered function is AFFINE-SHAPED when its body creates no second
-//! reference to any heap object: it contains no [`Op::Dup`]. [`Op::Dup`] is the
-//! single +1 that aliases a still-live value (the only other +1, [`Op::Alloc`],
-//! mints a fresh object with one owner), so a Dup-free body gives every heap
-//! object it touches exactly one owner at a time — the property an affine type
-//! system proves statically, here observed on the ownership Perceus-style
-//! lowering already decided. Nothing is asked of the writer: the shape is read
-//! off the MIR, never declared in source.
-//!
-//! The definition lives here and only here. A consumer (the census, a later
-//! counter-free rendering, a GPU leg's eligibility rule) calls [`affine_shape`]
-//! instead of re-deciding it.
-
 use crate::{MirFunction, Op, ValueId};
 
 /// Where a function's `Dup`s come from — the reason it is not affine-shaped.
@@ -59,8 +44,6 @@ pub fn affine_shape(func: &MirFunction) -> AffineShape {
     shape
 }
 
-/// The +1 sources besides `Dup` — the same set
-/// [`crate::certificate::plus_one_events_backed`] counts as `i` events.
 fn mints_heap_object(op: &Op) -> bool {
     match op {
         Op::Alloc { .. } | Op::ListLit { .. } => true,

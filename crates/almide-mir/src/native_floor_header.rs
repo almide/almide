@@ -1,8 +1,3 @@
-/// The runtime items the native header itself defines for a floor body: the
-/// §13 abort (`Error: <msg>` on stderr, exit 1), the v0 prelude's
-/// `almide_abort` / `almide_abort_oom`, shared host lifecycle state, and the
-/// render's stdout (std's line-buffered handle). Ordinary exits stop live
-/// children before flushing; a contained abort unwinds to its handler.
 pub(crate) const FLOOR_IO_HEADER: &str = include_str!("native_io_header.rs");
 pub(crate) fn floor_header() -> &'static str {
     static HEADER: OnceLock<String> = OnceLock::new();

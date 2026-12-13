@@ -1,9 +1,3 @@
-//! #1115: an interpolation segment whose type keeps an undecidable slot must
-//! be a CHECK-time E025 — uniformly. Before the fix the five shapes below
-//! split into three failure modes (rustc E0282 after check passed, the
-//! AllTypesConcrete gate ICE, and silent E-concretization against the
-//! never-silently-defaulted doctrine). Probes are the 2026-08-05 matrix cells.
-
 use std::io::Write;
 use std::process::Command;
 
@@ -12,7 +6,6 @@ static PROBE_SEQ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::n
 fn check_output(source: &str) -> (bool, String) {
     let dir = std::env::temp_dir().join(format!("almide-interp-gate-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    // Unique file per probe — the two #[test] fns run in parallel threads.
     let seq = PROBE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let file = dir.join(format!("probe{seq}.almd"));
     let mut f = std::fs::File::create(&file).unwrap();
@@ -52,9 +45,6 @@ fn undecidable_interpolation_segments_are_e025() {
 #[test]
 fn concrete_interpolation_segments_stay_clean() {
     let probes = [
-        // Annotated bindings pin every slot — interpolation stays legal
-        // (the Result form keeps its existing debug-form warning, which is
-        // not an error).
         r#"fn main() -> Unit = { let o: Option[Int] = none
   println("${o}") }"#,
         r#"fn main() -> Unit = { let r: Result[Int, String] = ok(1)

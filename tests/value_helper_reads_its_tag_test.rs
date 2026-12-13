@@ -1,62 +1,11 @@
-//! A function that LOADS the Value payload slot must first read the TAG (#2395).
-//!
-//! A wasm Value is a fixed 16-byte block `[rc][len][cap][tag @SUM_TAG][pad]
-//! [payload:8B @SUM_FIELD]`. What the payload slot MEANS is decided entirely by
-//! the tag — a pairs-list handle under Object, an i64 under Int, a string
-//! handle under Str — and under Null it means nothing at all, because
-//! `emit_value_box(tag, None)` allocates the block, stores the tag and returns
-//! without writing the slot, so it holds whatever the reused block last held.
-//!
-//! `emit_value_keys_helper` loaded the slot with no tag test and walked it as a
-//! block: an Int's payload as an address, a Str's payload as a pairs list,
-//! Null's stale word as either. Native answers `[]` for every non-object, so
-//! the wasm leg either trapped or returned a wrong list depending on what was
-//! in memory.
-//!
-//! ## What this gate is, and three ways it could have been built wrong
-//!
-//! Found by almide-ee's sweep of the whole crate, each one verified here:
-//!
-//! 1. **Keying on `i32_load(slot_memarg(..SUM_FIELD))` finds ONE site, and it
-//!    is not the bug.** The real code binds the memarg to a local first
-//!    (`let m_pay = slot_memarg(..SUM_FIELD); … .i32_load(m_pay)`), so the
-//!    direct form is invisible. This gate follows the binding, and
-//!    `the_gate_fires_on_the_pre_fix_body` holds it to the pre-fix source.
-//! 2. **`SUM_TAG` is 0, and `slot_memarg(0)` is all over the crate for
-//!    slot-0 reads that are NOT tags** (list elements, closure envs, pair
-//!    slots — `emit_value_keys_helper`'s own key read is one). Accepting a
-//!    bare `0` as a tag read would have exonerated the very function this
-//!    gate exists for. So only the named constant counts, and the two real
-//!    tag reads that were spelled `slot_memarg(0)` (`lower_json_to_map`) were
-//!    normalised to `slot_memarg(almide_layout::SUM_TAG)` — byte-identical
-//!    output, and a guard a tool can see. A guard spelled as a magic number
-//!    is the same defect class one level up.
-//! 3. **Regex function boundaries invent members.** A doc comment belongs to
-//!    the function BELOW it; a line-regex segmenter sweeps it into the one
-//!    above and reports a phantom. This splits by brace depth from the `fn`
-//!    line, so a doc comment falls outside both.
-//!
-//! This is a SOURCE-shape gate: it cannot tell a real guard from a mention of
-//! the constant, and a function that computes the offset numerically
-//! (`slot_memarg(8)`) is invisible to it — a real gap, not a clean bill. The
-//! behavioural half is `spec/wasm_cross/value_keys_non_object.almd`, which runs
-//! every `value.*` reader over every tag on both legs. Neither is sufficient
-//! alone: the fixture cannot see a helper no program reaches, and this cannot
-//! see a tag read that guards the wrong thing.
-
 use std::path::PathBuf;
 
-/// Functions that load the payload slot under a guarantee their CALLER
-/// establishes rather than their own body. Empty today. A name added here is a
-/// claim that the call sites are exhaustive and were checked — say which.
 const CALLER_GUARANTEED: &[&str] = &[];
 
 fn wasm_src_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("crates/almide-wasm/src")
 }
 
-/// Strip `//` comments and string literals so brace counting cannot be thrown
-/// by a `{` inside either.
 fn code_only(line: &str) -> String {
     let mut out = String::with_capacity(line.len());
     let mut in_str = false;
@@ -82,10 +31,6 @@ fn code_only(line: &str) -> String {
     out
 }
 
-/// Split a Rust source file into `(fn name, body)` by brace depth from each
-/// top-level `fn` line. Anything between one function's close and the next
-/// function's `fn` line — doc comments, `const`s, blank lines — belongs to
-/// neither.
 fn functions(src: &str) -> Vec<(String, String)> {
     let lines: Vec<&str> = src.lines().collect();
     let mut out = Vec::new();
@@ -135,8 +80,6 @@ fn functions(src: &str) -> Vec<(String, String)> {
     out
 }
 
-/// Does this body LOAD from the Value payload slot — directly, or through a
-/// local the body bound to that memarg?
 fn loads_the_payload_slot(body: &str) -> bool {
     let direct = ["i32_load", "i64_load", "f64_load", "i32_load8_u"]
         .iter()
@@ -147,7 +90,6 @@ fn loads_the_payload_slot(body: &str) -> bool {
     if direct {
         return true;
     }
-    // `let m_pay = slot_memarg(almide_layout::SUM_FIELD);` … `.i32_load(m_pay)`
     for line in body.lines() {
         let code = code_only(line);
         let Some(rest) = code.trim_start().strip_prefix("let ") else {
@@ -189,10 +131,6 @@ fn offenders(src: &str) -> Vec<String> {
         .collect()
 }
 
-/// The pre-fix opening of `emit_value_keys_helper`, verbatim. If a change to
-/// this gate stops flagging THIS, the gate has stopped measuring the defect it
-/// was built for — which is how the first version of it was written, and how
-/// ee's first scanner behaved.
 const PRE_FIX_BODY: &str = r#"
 pub(crate) fn emit_value_keys_helper() -> Function {
     let (v, p, end, dst, cur) = (0u32, 1u32, 2u32, 3u32, 4u32);
@@ -234,8 +172,6 @@ fn the_gate_clears_a_guarded_body() {
 
 #[test]
 fn a_doc_comment_belongs_to_the_function_below_it() {
-    // ee's phantom: a line-regex segmenter sweeps the NEXT function's doc
-    // comment backwards into the previous body, inventing a member.
     let src = "\
 fn clean() -> u32 {
     let m_pay = slot_memarg(almide_layout::SUM_FIELD);
@@ -287,8 +223,6 @@ fn every_payload_slot_load_in_the_wasm_crate_reads_the_tag() {
     }
 
     assert!(checked > 10, "only {checked} files scanned — wrong directory?");
-    // Non-vacuity: if SUM_FIELD is renamed or the emitter restructured, this
-    // fires instead of going quietly green on an empty candidate set.
     assert!(
         readers.len() >= 4,
         "only {} payload-slot loaders found ({readers:?}) — has SUM_FIELD been \

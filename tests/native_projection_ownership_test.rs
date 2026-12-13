@@ -1,4 +1,3 @@
-//! #2067/#2069/#2070: read projections borrow; owned rebuilds transfer fields.
 use std::process::Command;
 
 const SOURCE: &str = r#"type Hit = { kids: List[Int], pos: Int }
@@ -116,9 +115,6 @@ fn global_index_snapshot_survives_argument_and_field_reads() {
     }
 }
 
-/// #3453: the sibling head reads of `match list.get` — `??` read through a
-/// field or bound to a read-only `let`, `list.first`, a list-pattern head and
-/// `option.map` — borrow the element and clone only what escapes.
 const HEAD_SOURCE: &str = r#"type Big = { id: Int, data: List[Int], name: String }
 fn dflt() -> Big = Big { id: -1, data: [], name: "d" }
 fn show(b: Big) -> Int = b.id * 2
@@ -194,7 +190,6 @@ fn fn_body<'a>(rust: &'a str, name: &str) -> &'a str {
 fn head_reads_borrow_the_element_and_clone_only_what_escapes() {
     let rust = emit_fn_bodies(HEAD_SOURCE);
     let body = |name| fn_body(&rust, name);
-    // Every read-only shape borrows in place and copies nothing.
     for name in ["coalesce_field", "coalesce_let", "first_field", "first_match", "map_head", "map_first", "borrowed_len", "borrowed_arg", "param_field", "param_let", "param_borrowed"] {
         assert!(body(name).contains("almide_list_get_ref!"), "{name} must borrow the head: {}", body(name));
         assert!(!body(name).contains(".clone()"), "{name} must not copy the element: {}", body(name));
@@ -202,12 +197,6 @@ fn head_reads_borrow_the_element_and_clone_only_what_escapes() {
         assert!(!body(name).contains("almide_rt_option_map"), "{name}: {}", body(name));
     }
     assert!(body("pattern_head").contains("almide_index_ref!") && !body("pattern_head").contains(".clone()"), "{}", body("pattern_head"));
-    // An escaping head is copied exactly once: the runtime read owns it, or
-    // the one `.clone()` the pattern binder takes; a projected field that
-    // escapes clones that field, never the element.
-    // An owned param as the fallback stays consumed — moved into a local the
-    // `none` side reads — so the settled signature keeps a consumer (the
-    // certifier's C4).
     for name in ["param_field", "param_let", "param_borrowed"] {
         assert!(body(name).contains("= d;"), "{name} must still move `d`: {}", body(name));
     }
@@ -216,8 +205,6 @@ fn head_reads_borrow_the_element_and_clone_only_what_escapes() {
         assert_eq!(body(name).matches(".clone()").count(), usize::from(name == "escape_moved"), "{name}: {}", body(name));
     }
     assert!(body("escape_moved").contains("b.data.clone()"), "{}", body("escape_moved"));
-    // The pattern binder's one copy is `almide_index!` itself (it returns an
-    // owned element); a `.clone()` after it would be a second copy.
     assert_eq!(body("escape_pattern").matches(".clone()").count(), 0, "{}", body("escape_pattern"));
     assert!(body("escape_pattern").contains("almide_index!(xs, 0i64)"), "{}", body("escape_pattern"));
     assert_eq!(body("escape_field").matches(".clone()").count(), 1, "{}", body("escape_field"));
@@ -233,10 +220,6 @@ fn head_reads_borrow_the_element_and_clone_only_what_escapes() {
     }
 }
 
-/// #3520: inside a loop the clone walk counts every read as one of many, so
-/// a borrowed head match whose `some` binder it took for an owned value got
-/// `Some(h) => h.clone()` beside `None => &d` — an owned and a borrowed arm,
-/// rustc E0308 (v0.67.0; O6lvl4/hew and O6lvl4/ctxgate stopped building).
 const LOOP_HEAD_SOURCE: &str = r#"type Tok = { kind: Int, start: Int }
 fn resumes(opener: Tok) -> Bool = opener.start > 0
 fn for_arg(ks: List[Int]) -> Int = {
@@ -303,11 +286,6 @@ fn head_reads_in_a_loop_borrow_both_arms() {
     }
 }
 
-/// #5105: a head read whose `??` fallback is `panic(..)`. The `none` arm of
-/// the borrowed match is the panic itself, never a field read on it
-/// (`panic!(..).f` is E0282). `almide emit` is the standard codegen, which
-/// `almide run` ships only when the verified render walls, so its Rust is
-/// built here directly and compared with wasm, the panicking call included.
 #[test]
 fn head_read_with_a_panic_fallback_builds_on_the_standard_codegen() {
     const PANIC_HEAD: &str = r#"type Inner = { tags: List[String] }
@@ -349,10 +327,6 @@ fn main() -> Unit = {
     }
 }
 
-/// #3453 perf cell: 20k head reads per shape. With the element borrowed the
-/// time does not grow with the element; before, every read copied it, so a
-/// 16x larger element took several times longer. One release binary, two
-/// element sizes from argv, best of three; the bound is generous.
 #[test]
 fn head_read_time_does_not_scale_with_element_size() {
     const PERF: &str = r#"import env

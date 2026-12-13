@@ -1,4 +1,3 @@
-// The 3.14-style literals are arbitrary float fixtures, not math consts.
 #![allow(clippy::approx_constant)]
 use almide::lexer::Lexer;
 use almide::parser::Parser;
@@ -17,8 +16,6 @@ fn lower(input: &str) -> IrProgram {
     checker.infer_program(&mut prog);
     lower_program(&prog, &checker.env, &checker.type_map)
 }
-
-// ---- Basic function lowering ----
 
 #[test]
 fn lower_simple_fn() {
@@ -43,14 +40,10 @@ fn lower_test_block() {
     let ir = lower("test \"basic\" {\n  assert(true)\n}");
     assert_eq!(ir.functions.len(), 1);
     assert!(ir.functions[0].is_test);
-    // Test names carry TEST_NAME_PREFIX upstream; display_name() strips it.
     assert_eq!(ir.functions[0].name, "__test_almd_0000_basic");
     assert_eq!(ir.functions[0].display_name(), "basic");
 }
 
-/// #3488: the test fns lowering emits are exactly `test_fn_names`' list —
-/// the enumeration the native report maps libtest's names back from — and
-/// labels that sanitize alike get distinct identifiers.
 #[test]
 fn lowered_test_names_are_the_shared_enumeration_and_injective() {
     let src = "test \"a b\" {\n  assert(true)\n}\n\n\
@@ -77,8 +70,6 @@ fn lower_multiple_functions() {
     let ir = lower("fn a() -> Int = 1\nfn b() -> Int = 2\nfn c() -> Int = 3");
     assert_eq!(ir.functions.len(), 3);
 }
-
-// ---- Literals ----
 
 #[test]
 fn lower_int_literal() {
@@ -113,8 +104,6 @@ fn lower_unit_literal() {
     let ir = lower("fn f() -> Unit = ()");
     assert!(matches!(ir.functions[0].body.kind, IrExprKind::Unit));
 }
-
-// ---- Operators ----
 
 #[test]
 fn lower_int_addition() {
@@ -218,8 +207,6 @@ fn lower_not_operator() {
     assert!(matches!(ir.functions[0].body.kind, IrExprKind::UnOp { op: UnOp::Not, .. }));
 }
 
-// ---- Control flow ----
-
 #[test]
 fn lower_if_expr() {
     let ir = lower("fn f(x: Int) -> Int = if x > 0 then x else 0 - x");
@@ -235,8 +222,6 @@ fn lower_match_expr() {
         panic!("expected Match expression");
     }
 }
-
-// ---- Collections ----
 
 #[test]
 fn lower_list_literal() {
@@ -270,8 +255,6 @@ fn lower_range_inclusive() {
     assert!(matches!(ir.functions[0].body.kind, IrExprKind::Range { inclusive: true, .. }));
 }
 
-// ---- Result/Option ----
-
 #[test]
 fn lower_ok() {
     let ir = lower("fn f() -> Result[Int, String] = ok(42)");
@@ -296,15 +279,11 @@ fn lower_none() {
     assert!(matches!(ir.functions[0].body.kind, IrExprKind::OptionNone));
 }
 
-// ---- Block with let ----
-
 #[test]
 fn lower_block_with_let() {
     let ir = lower("fn f() -> Int = {\n  let x = 1\n  x + 2\n}");
     assert!(matches!(ir.functions[0].body.kind, IrExprKind::Block { .. }));
 }
-
-// ---- Lambda ----
 
 #[test]
 fn lower_lambda() {
@@ -312,12 +291,9 @@ fn lower_lambda() {
     assert!(matches!(ir.functions[0].body.kind, IrExprKind::Lambda { .. }));
 }
 
-// ---- For-in ----
-
 #[test]
 fn lower_for_in() {
     let ir = lower("effect fn main() -> Result[Unit, String] = {\n  for x in [1, 2, 3] {\n    println(int.to_string(x))\n  }\n  ok(())\n}");
-    // Body should be a block containing ForIn
     if let IrExprKind::Block { stmts, .. } = &ir.functions[0].body.kind {
         let has_for = stmts.iter().any(|s| matches!(s.kind, IrStmtKind::Expr { ref expr } if matches!(expr.kind, IrExprKind::ForIn { .. })));
         assert!(has_for, "should contain ForIn statement");
@@ -325,8 +301,6 @@ fn lower_for_in() {
         panic!("expected Block");
     }
 }
-
-// ---- Module calls ----
 
 #[test]
 fn lower_stdlib_call() {
@@ -339,16 +313,11 @@ fn lower_stdlib_call() {
     }
 }
 
-// ---- Pipe desugaring ----
-
 #[test]
 fn lower_pipe_desugars_to_call() {
     let ir = lower("fn f(xs: List[Int]) -> List[Int] = xs |> list.filter((x) => x > 0)");
-    // Pipe should be desugared into a call
     assert!(matches!(ir.functions[0].body.kind, IrExprKind::Call { .. }));
 }
-
-// ---- Top-level let ----
 
 #[test]
 fn lower_top_level_let() {
@@ -356,15 +325,11 @@ fn lower_top_level_let() {
     assert_eq!(ir.top_lets.len(), 1);
 }
 
-// ---- String interpolation ----
-
 #[test]
 fn lower_string_interpolation() {
     let ir = lower("fn greet(name: String) -> String = \"hello ${name}\"");
     assert!(matches!(ir.functions[0].body.kind, IrExprKind::StringInterp { .. }));
 }
-
-// ---- VarTable ----
 
 #[test]
 fn lower_var_table_populated() {
@@ -372,17 +337,12 @@ fn lower_var_table_populated() {
     assert!(ir.var_table.len() > 0, "var table should contain at least the parameter");
 }
 
-// ---- Variant type ----
-
 #[test]
 fn lower_variant_constructor() {
     let ir = lower("type Color =\n  | Red\n  | Green\nfn f() -> Color = Red");
     let body = &ir.functions[0].body;
-    // Should lower to a call or constructor expression
     assert!(matches!(body.kind, IrExprKind::Call { target: CallTarget::Named { .. }, .. }));
 }
-
-// ---- While loop ----
 
 #[test]
 fn lower_while() {
@@ -393,15 +353,11 @@ fn lower_while() {
     }
 }
 
-// ---- Record literal ----
-
 #[test]
 fn lower_record_literal() {
     let ir = lower("type Point = { x: Int, y: Int }\nfn f() -> Point = { x: 1, y: 2 }");
     assert!(matches!(ir.functions[0].body.kind, IrExprKind::Record { .. }));
 }
-
-// ---- Todo ----
 
 #[test]
 fn lower_todo() {
@@ -409,15 +365,11 @@ fn lower_todo() {
     assert!(matches!(ir.functions[0].body.kind, IrExprKind::Todo { .. }));
 }
 
-// ---- Member access ----
-
 #[test]
 fn lower_member_access() {
     let ir = lower("type Point = { x: Int, y: Int }\nfn f(p: Point) -> Int = p.x");
     assert!(matches!(ir.functions[0].body.kind, IrExprKind::Member { .. }));
 }
-
-// ---- Tuple index ----
 
 #[test]
 fn lower_tuple_index() {
@@ -425,15 +377,11 @@ fn lower_tuple_index() {
     assert!(matches!(ir.functions[0].body.kind, IrExprKind::TupleIndex { index: 0, .. }));
 }
 
-// ---- Index access ----
-
 #[test]
 fn lower_index_access() {
     let ir = lower("fn f(xs: List[Int]) -> Int = xs[0]");
     assert!(matches!(ir.functions[0].body.kind, IrExprKind::IndexAccess { .. }));
 }
-
-// ---- Spread record ----
 
 #[test]
 fn lower_spread_record() {
@@ -441,22 +389,16 @@ fn lower_spread_record() {
     assert!(matches!(ir.functions[0].body.kind, IrExprKind::SpreadRecord { .. }));
 }
 
-// ---- Var binding (mutable) ----
-
 #[test]
 fn lower_var_binding() {
     let ir = lower("fn f() -> Int = {\n  var x = 0\n  x = 1\n  x\n}");
     if let IrExprKind::Block { stmts, .. } = &ir.functions[0].body.kind {
-        // First stmt should be a Bind with Var mutability
         assert!(matches!(&stmts[0].kind, IrStmtKind::Bind { mutability: Mutability::Var, .. }));
-        // Second stmt should be Assign
         assert!(matches!(&stmts[1].kind, IrStmtKind::Assign { .. }));
     } else {
         panic!("expected Block");
     }
 }
-
-// ---- Guard statement ----
 
 #[test]
 fn lower_guard() {
@@ -468,8 +410,6 @@ fn lower_guard() {
         panic!("expected Block");
     }
 }
-
-// ---- Multiple module calls ----
 
 #[test]
 fn lower_list_map_call() {
@@ -493,16 +433,11 @@ fn lower_int_to_string_call() {
     }
 }
 
-// ---- Chained pipe desugaring ----
-
 #[test]
 fn lower_chained_pipe() {
     let ir = lower("fn f(xs: List[Int]) -> List[Int] = xs |> list.filter((x) => x > 0) |> list.map((x) => x * 2)");
-    // Outermost should be a Call (the second pipe)
     assert!(matches!(ir.functions[0].body.kind, IrExprKind::Call { .. }));
 }
-
-// ---- Empty list ----
 
 #[test]
 fn lower_empty_list() {
@@ -514,8 +449,6 @@ fn lower_empty_list() {
     }
 }
 
-// ---- Nested match ----
-
 #[test]
 fn lower_nested_match() {
     let ir = lower("fn f(x: Option[Option[Int]]) -> Int = match x {\n  some(some(v)) => v\n  _ => 0\n}");
@@ -526,31 +459,22 @@ fn lower_nested_match() {
     }
 }
 
-// ---- Match with wildcard ----
-
 #[test]
 fn lower_match_wildcard() {
     let ir = lower("fn f(x: Int) -> String = match x {\n  0 => \"zero\"\n  _ => \"other\"\n}");
     if let IrExprKind::Match { arms, .. } = &ir.functions[0].body.kind {
         assert_eq!(arms.len(), 2);
-        // Wildcard pattern may lower as Wildcard or Bind depending on parser
         assert!(matches!(arms[1].pattern, IrPattern::Wildcard | IrPattern::Bind { .. }));
     } else {
         panic!("expected Match");
     }
 }
 
-// ---- Impl methods ----
-
 #[test]
 fn lower_impl_methods() {
-    // NOTE: impl blocks are not yet lowered to IR; verify it doesn't crash
     let ir = lower("type Greeter = { name: String }\nimpl Greeter {\n  fn greet(self: Greeter) -> String = self.name\n}");
-    // Just verify lowering completes without panic
     let _ = ir;
 }
-
-// ---- Multiple top-level lets ----
 
 #[test]
 fn lower_multiple_top_lets() {
@@ -560,10 +484,6 @@ fn lower_multiple_top_lets() {
 
 #[test]
 fn lower_top_let_forward_ref_resolves_correctly() {
-    // Regression: a top-level `let X` declared *after* a fn that references
-    // it must resolve to the same VarId as the let binding, not fall back to
-    // VarId(0) (which would alias the first variable allocated globally —
-    // typically a local in the first lowered fn).
     let src = "\
 fn rate(s: String) -> Int = if s == \"q\" then Q_QUIT else 0
 fn outer(q: Int) -> Int = if q == Q_QUIT then Q_QUIT else q
@@ -572,8 +492,6 @@ let Q_QUIT: Int = -2";
     let top_let_var = ir.top_lets.iter().find(|tl| ir.var_table.get(tl.var).name == "Q_QUIT")
         .expect("Q_QUIT top_let exists").var;
 
-    // Walk both fn bodies; every Var referencing the name `Q_QUIT` must
-    // share the same VarId as the top_let definition.
     struct VarCollector { ids: Vec<VarId> }
     impl almide::ir::visit::IrVisitor for VarCollector {
         fn visit_expr(&mut self, e: &IrExpr) {
@@ -595,8 +513,6 @@ let Q_QUIT: Int = -2";
     }
 }
 
-// ---- Float operators ----
-
 #[test]
 fn lower_float_subtraction() {
     let ir = lower("fn f(a: Float, b: Float) -> Float = a - b");
@@ -617,10 +533,6 @@ fn lower_float_division() {
 
 #[test]
 fn for_tuple_loop_var_no_spurious_unused_warning() {
-    // Regression (bug report 2026-06-02): `for (i, x) in …` created a synthetic
-    // loop var that inherited the first element's name ("i") AND a span, so it was
-    // flagged "unused variable 'i'" even though `i` is used in the body. The real
-    // bindings are the var_tuple components; the synthetic holder must not warn.
     let ir = lower(
         "effect fn main() -> Unit = {\n\
          \x20 let xs = [\"a\", \"b\", \"c\"]\n\
@@ -637,11 +549,6 @@ fn for_tuple_loop_var_no_spurious_unused_warning() {
     );
 }
 
-// #2134: the not-a-function diagnostic and the arity-shape hint are decided in
-// `check/calls.rs` and `check/solving.rs`. The CLI-level fixtures live in
-// ctor_diag_test.rs; these run the checker IN PROCESS, in a binary the
-// coverage sweep measures, so the arms that choose the message are exercised
-// rather than merely reached through a subprocess the profile cannot see.
 fn diagnose(input: &str) -> Vec<(String, String)> {
     let tokens = Lexer::tokenize(input);
     let mut parser = Parser::new(tokens);
@@ -686,9 +593,6 @@ fn any_other_uncallable_callee_names_its_type() {
     }
 }
 
-// The other direction: a function where its RESULT is expected. Nothing is
-// misspelled, so no name-distance suggestion reaches it and the hint is chosen
-// from the types alone.
 #[test]
 fn a_function_where_its_result_is_expected_names_the_missing_half() {
     let diags = diagnose("fn c(n: Int) -> Int? = some\n");
@@ -703,9 +607,6 @@ fn a_function_where_its_result_is_expected_names_the_missing_half() {
     );
 }
 
-// A callee whose type is still an inference var must keep the ordinary
-// constraint — the early return in `report_uncallable_callee`, which is what
-// stops the diagnostic from firing on every higher-order call.
 #[test]
 fn a_callable_computed_callee_still_type_checks() {
     let diags = diagnose(

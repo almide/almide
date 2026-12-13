@@ -1,15 +1,3 @@
-//! `main`'s abort on an error that is not a `String` (#3470, C-035).
-//!
-//! In `main`, a failed `!` (and a `fan { … }` block whose first Err decides)
-//! ends the process with `Error: <msg>` on stderr and exit 1 on both targets.
-//! Native renders the message from the error value — a `String` as is, a
-//! `List[String]` joined with `", "`, any other type its `almide_repr` (the
-//! text `"${e}"` shows). Before: wasm lowered only the `String` case and fell
-//! into `unreachable` for every other error type (`Error: wasm trap: …`), and a
-//! fan block in `main` with a typed-error arm walled (`fan-block-err-ty`).
-//!
-//! The pin, per cell: stdout, stderr and the exit code, equal on both legs.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -31,7 +19,6 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-/// (stdout, stderr, exit code) of `almide run` on one target.
 fn run(almd: &Path, target: &str) -> (String, String, i32) {
     let out = Command::new(almide_bin())
         .arg("run")
@@ -46,8 +33,6 @@ fn run(almd: &Path, target: &str) -> (String, String, i32) {
     )
 }
 
-/// `typed(n)` fails with a `Bad` above 3; `loud(n)` prints, then does the
-/// same; `num(n)` fails with a `String`.
 const HELPERS: &str = "\
 type Bad = | Bad(Int)
 
@@ -61,7 +46,6 @@ effect fn loud(n: Int) -> Result[Int, Bad] = {
 effect fn num(n: Int) -> Result[Int, String] = if n > 3 then err(\"big ${n}\") else ok(n)
 ";
 
-/// Runs the program on both legs and asserts the expected observation on each.
 fn check(name: &str, body: &str, stdout: &str, stderr: &str, code: i32) {
     if !tool_available("rustc") || !tool_available("wasmtime") {
         return;
@@ -77,8 +61,6 @@ fn check(name: &str, body: &str, stdout: &str, stderr: &str, code: i32) {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
-
-// ── `!` in main ───────────────────────────────────────────────────────
 
 #[test]
 fn the_reported_program() {
@@ -215,8 +197,6 @@ effect fn main() -> Unit = {
 ", "", "Error: none\n", 1);
 }
 
-// ── a fan block in main ──────────────────────────────────────────────
-
 #[test]
 fn fan_arms_with_a_typed_bang_run_every_arm_then_abort() {
     check("fan-bang", "\
@@ -288,14 +268,6 @@ effect fn main() -> Unit = {
 }
 ", "loud 4\n", "Error: Bad(4)\n", 1);
 }
-
-// ── main returning a Result with a non-String error (#3474) ───────────
-//
-// `effect fn main() -> Result[Unit, E]` ending in `err(e)`: the same
-// `Error: <msg>` + exit 1, the message rendered as main's `!` abort renders
-// it. Before: rustc E0277 natively for a user type (the wrapper used
-// `Display`), and E082 `main-err-carrier:non-string-err` on wasm for every
-// error type but `String`.
 
 #[test]
 fn main_returning_a_user_error() {
@@ -393,15 +365,6 @@ effect fn main() -> Result[Unit, Bad] = {
 }
 ", "2\n", "", 0);
 }
-
-// ── a fan block in a String-channel effect fn other than main ─────────
-//
-// A typed-error arm's `!` (or a bare typed-error Result arm) there is the
-// arm's marker, not an exit (C-199): every arm runs, and the lowest-index
-// Err is the block's, converted to the String channel by its repr exactly
-// as a direct `typed(5)!` there converts (ADR-0021 D2). Before: wasm left
-// the frame at the first arm's `!`, before a later arm ran, and walled a
-// bare typed arm (`fan-block-err-ty`).
 
 #[test]
 fn a_direct_typed_bang_in_a_string_fn_is_its_repr() {

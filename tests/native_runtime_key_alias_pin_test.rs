@@ -1,17 +1,3 @@
-//! NATIVE-leg regression pin for #1813: a user type named `Key` must not
-//! collide with the runtime's object-key alias in the generated Rust.
-//!
-//! `runtime/rs/src/value.rs` spelled its `Cow<'static, str>` key alias `Key`,
-//! and every runtime module is spliced flat into the user's module, so a
-//! program declaring `type Key = { id: Int }` alongside anything that pulls
-//! the `value` module in (json here) was E0428 at rustc — check green, build
-//! red (ALS-T6). The alias is `AlmideKey` now. The rlib fast path hid the
-//! collision (`use almide_rt::*` is shadowed legally by a local struct), so
-//! this pin forces the inline build with `ALMIDE_NO_RTLIB=1`, the path the
-//! report's failure came through. The wasm leg has no runtime prelude to
-//! collide with, so this pins NATIVE only, per the
-//! tests/native_mut_param_pins_test.rs doctrine.
-
 use std::path::Path;
 use std::process::Command;
 

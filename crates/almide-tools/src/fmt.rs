@@ -1,31 +1,11 @@
-/// Almide code formatter: AST → formatted Almide source code.
-///
-/// Owns:     indentation, spacing, line breaks, comment preservation
-/// Does NOT: parsing, type checking
-
 use std::fmt::Write;
 use almide_lang::ast::*;
 use almide_base::intern::Sym;
 
-// Escapes a raw string for emission inside a double-quoted literal. `Decl::Test`
-// names are stored (post-parse) as the raw, already-unescaped description text —
-// unlike `ExprKind::String` (see fmt_expr.rs), which fmt_expr escapes correctly,
-// this had no escaping at all, so a test name containing a literal `"` (e.g.
-// `test "decide_pick(\"big\") ..."`) round-tripped through fmt into a broken,
-// prematurely-closed string literal — not idempotent, and not even valid on
-// the first pass. Same rule set as fmt_expr's ExprKind::String double-quote arm.
-/// #4948: a name spelled like a keyword reached the AST through backticks
-/// (`` fn `let`(…) ``) and must be written back with them, or it re-lexes as
-/// the keyword. The set is the lexer's own table (`keyword_token`), never a
-/// list of our own. For binding and value positions: every keyword.
 pub(crate) fn name(s: &str) -> std::borrow::Cow<'_, str> {
     if almide_lang::lexer::keyword_token(s).is_some() { format!("`{s}`").into() } else { s.into() }
 }
 
-/// A name in the parser's "any name" position (a record or type field, a
-/// member, a record-pattern field, an assigned field): the soft keywords
-/// (`Parser::is_soft_keyword_token`) are accepted bare there, so only the
-/// other keywords are backticked.
 pub(crate) fn field_name(s: &str) -> std::borrow::Cow<'_, str> {
     match almide_lang::lexer::keyword_token(s) {
         Some(t) if !almide_lang::parser::Parser::is_soft_keyword_token(&t) => format!("`{s}`").into(),
@@ -49,13 +29,6 @@ pub(crate) fn escape_dquoted(s: &str) -> String {
     out
 }
 
-/// #4320: a character E101 refuses raw in a source file
-/// (`almide_lang::lexer::is_hidden_source_char` — C0 / DEL / C1 controls,
-/// format characters, line / paragraph separators, the Tags block) is
-/// written as its `\u{..}` escape, in C-418's spelling (lowercase hex, no
-/// leading zeros). Every value-rendering path of a quoted literal calls
-/// this, so a re-rendered literal decodes to the same characters and never
-/// holds one the next parse refuses. Returns whether it wrote the escape.
 pub(crate) fn push_hidden_escape(out: &mut String, c: char) -> bool {
     if !almide_lang::lexer::is_hidden_source_char(c) {
         return false;
@@ -68,7 +41,6 @@ fn join_syms(syms: &[Sym], sep: &str) -> String {
     syms.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(sep)
 }
 
-/// Infallible write to String — suppresses unwrap() on write!/writeln!
 macro_rules! w {
     ($dst:expr, $($arg:tt)*) => {{ let _ = write!($dst, $($arg)*); }};
 }
@@ -87,14 +59,6 @@ fn is_short(expr: &Expr) -> bool {
         | ExprKind::Unit | ExprKind::None | ExprKind::Hole | ExprKind::Placeholder
         | ExprKind::Ident { .. } | ExprKind::TypeName { .. } => true,
         ExprKind::String { value, .. } => value.len() < 40,
-        // #2363: an interpolation gets the SAME budget as a plain String,
-        // measured on what will actually be printed. Falling through to
-        // `_ => false` made every list literal holding one explode onto
-        // separate lines at any width — not the 100-column wrap, and nothing
-        // the author had split to preserve, just a missing arm. `raw` is the
-        // verbatim source when the literal was not rewritten, so it is the
-        // exact printed width; without it the holes are bounded by the
-        // recursive `is_short` instead of being measured.
         ExprKind::InterpolatedString { parts, raw } => {
             let holes_short = parts.iter().all(|p| match p {
                 StringPart::Lit { .. } => true,
@@ -132,23 +96,8 @@ fn comma_sep<T>(out: &mut String, items: &[T], f: impl Fn(&mut String, &T)) {
     }
 }
 
-/// Auto-manage imports: add missing stdlib/dependency imports, remove unused ones.
-/// `dep_names`: dependency names from almide.toml (empty if no project file).
-/// `dep_submodules`: map of short_name → full dotted path for dependency submodules.
-/// Returns messages describing changes made.
-/// Token-level module-reference SUPERSET: every identifier immediately
-/// followed by `.` in the source. Total by construction — unlike the AST
-/// walk below, there is no traversal to grow holes in. Drives REMOVAL
-/// decisions only: a false KEEP (a local var that shadows a module name)
-/// is harmless, while a false REMOVE silently broke real programs twice
-/// (type-position-only imports; a match-subject `json.parse` missed by a
-/// wildcard arm). Additions keep using the precise AST walk.
 fn token_module_refs(source: &str) -> std::collections::HashMap<String, std::collections::HashSet<String>> {
     use almide_lang::lexer::{Lexer, TokenType};
-    // Trivia is dropped before windowing: a method chain may break the line
-    // before its `.` (#1091), so `json\n  .parse(s)` must still register as a
-    // reference to `json` — otherwise the REMOVE side would delete the very
-    // import that call needs.
     let tokens: Vec<_> = Lexer::tokenize(source)
         .into_iter()
         .filter(|t| !matches!(t.token_type, TokenType::Newline | TokenType::Comment))
@@ -167,13 +116,6 @@ fn token_module_refs(source: &str) -> std::collections::HashMap<String, std::col
     refs
 }
 
-/// ADD-side precision gate: only auto-import a stdlib module when at least
-/// one `name.field` usage names a function that module actually DEFINES —
-/// a LOCAL variable that happens to share a stdlib module's name (`let path
-/// = ...; path.starts_with(..)`) must not get a spurious `import path`
-/// injected over it (which re-routes the call to the module and breaks the
-/// build). Verified against the bundled stdlib source; modules without
-/// bundled source stay on the old behavior.
 fn stdlib_module_defines_any(module: &str, fields: Option<&std::collections::HashSet<String>>) -> bool {
     let Some(fields) = fields else { return false };
     match almide_lang::stdlib_info::bundled_source(module) {
@@ -182,10 +124,6 @@ fn stdlib_module_defines_any(module: &str, fields: Option<&std::collections::Has
     }
 }
 
-/// The `(display_name, path_segments)` of an import `name` still needs — a
-/// Tier-2 stdlib module that actually DEFINES one of the referenced items, a
-/// declared dependency, or a dependency SUBMODULE (`python` →
-/// `bindgen.bindings.python`). `None` means nothing to add for this name.
 fn import_to_add(
     name: &str,
     token_refs: &std::collections::HashMap<String, std::collections::HashSet<String>>,
@@ -203,13 +141,6 @@ fn import_to_add(
     Some((full_path.clone(), full_path.split('.').map(String::from).collect()))
 }
 
-/// Should this import declaration survive the unused-import sweep?
-///
-/// `_`-prefixed and `self` imports are always kept (they are deliberate), and
-/// liveness consults the token-level SUPERSET as well as the AST walk: deleting
-/// a live import destroys the program, so recall beats precision here.
-/// Every stdlib-owned variant case → the module owning its type (`V4` →
-/// `net`), read from the bundled declarations of `STDLIB_OWNED_TYPES`.
 fn stdlib_owned_ctor_owners() -> &'static std::collections::HashMap<String, &'static str> {
     static OWNERS: std::sync::OnceLock<std::collections::HashMap<String, &'static str>> = std::sync::OnceLock::new();
     OWNERS.get_or_init(|| {
@@ -230,11 +161,6 @@ fn stdlib_owned_ctor_owners() -> &'static std::collections::HashMap<String, &'st
     })
 }
 
-/// The stdlib modules a file uses through a BARE spelling, with no `m.` in
-/// front: a stdlib-owned type name (`a: IpAddr`) or a case of a stdlib-owned
-/// variant (`V4(..)`). The checker's E060 counts these as uses of the owning
-/// module's import (#1853), so removal must too — token level, like
-/// `token_module_refs`, and a name the file declares itself is its own.
 fn bare_stdlib_owned_refs(program: &Program, source: &str) -> std::collections::HashSet<&'static str> {
     use almide_lang::lexer::{Lexer, TokenType};
     let mut declared: std::collections::HashSet<String> = Default::default();
@@ -283,14 +209,9 @@ fn import_is_live(
     if name.starts_with('_') || path.first().map(|s| s.as_str()) == Some("self") {
         return true;
     }
-    // A bare stdlib-owned type or case (`IpAddr`, `V4`) uses the import of
-    // the module that owns it, whatever alias the import carries.
     if path.len() == 1 && bare_owned.contains(path[0].as_str()) {
         return true;
     }
-    // #4043: `import ffi` is the opt-in a `@memory_unsafe` call needs (E100
-    // without it), so a file that calls one — a deprecated `bytes` raw-pointer
-    // spelling, say — uses the import even when it never writes `ffi.`.
     let opt_in = path.len() == 1 && path[0].as_str() == almide_lang::stdlib_info::MEMORY_UNSAFE_OPT_IN;
     if opt_in
         && token_refs.iter().any(|(m, fields)| {
@@ -302,12 +223,6 @@ fn import_is_live(
     used.contains(&name) || token_refs.contains_key(&name)
 }
 
-/// #1129: `comment_map` is walked POSITIONALLY (module?, imports…, decls…), so
-/// dropping an import must drop its comment slot too — otherwise every later
-/// declaration reads its PREDECESSOR's comments and the labels silently attach
-/// to the wrong fn (the one artifact the compiler cannot reconstruct, #1090's
-/// principle). The dropped import's OWN leading comments belong to whatever now
-/// occupies that position — prepend them, never discard.
 fn carry_dropped_comment_slots(comment_map: &mut Vec<Vec<String>>, dropped_slots: Vec<usize>) {
     for slot in dropped_slots.into_iter().rev() {
         if slot >= comment_map.len() {
@@ -357,7 +272,6 @@ pub fn auto_imports_in(
     use std::collections::HashSet;
     let mut messages = Vec::new();
 
-    // Collect existing import names (canonical paths)
     let existing: HashSet<String> = program.imports.iter()
         .filter_map(|d| match d {
             Decl::Import { path, .. } =>
@@ -365,10 +279,6 @@ pub fn auto_imports_in(
             _ => None,
         })
         .collect();
-    // #4192: the names the existing imports already BIND — `import self.lexer`
-    // binds `lexer`, `import a.b as c` binds `c`. A use of a bound name is
-    // already resolved; adding a dependency's same-named module would make it
-    // ambiguous.
     let bound: HashSet<String> = program.imports.iter()
         .filter_map(|d| match d {
             Decl::Import { path, names: None, alias, .. } =>
@@ -377,7 +287,6 @@ pub fn auto_imports_in(
         })
         .collect();
 
-    // Collect module identifiers used in member access patterns (module.func)
     let mut used = HashSet::new();
     for decl in &program.decls {
         collect_module_refs_decl(decl, &mut used);
@@ -385,10 +294,6 @@ pub fn auto_imports_in(
     let token_refs = token_module_refs(source);
     let bare_owned = bare_stdlib_owned_refs(program, source);
 
-    // Also check auto-imported stdlib (Tier 1) — these don't need explicit import.
-    // Both lists come from the registry: the resolver seeds `ImportTable::new`
-    // from the same `TIER1_ALWAYS_ACCESSIBLE`, so fmt cannot add an import the
-    // checker would report as redundant.
     let auto_imported: HashSet<&str> = almide_lang::stdlib_info::AUTO_IMPORT_BUNDLED.iter().copied().collect();
     let tier1: HashSet<&str> = almide_lang::stdlib_info::TIER1_ALWAYS_ACCESSIBLE.iter().copied().collect();
 
@@ -408,9 +313,6 @@ pub fn auto_imports_in(
         })
         .collect();
     to_add.sort_by(|a, b| a.0.cmp(&b.0));
-    // #4192: `comment_map` is positional (module?, imports…, decls…), so an
-    // appended import takes an EMPTY comment slot of its own — otherwise it
-    // inherits the first declaration's comments and they print above it.
     let module_slots = usize::from(matches!(program.decls.first(), Some(Decl::Module { .. })));
     for (display, segments) in to_add {
         let path: Vec<Sym> = segments.iter().map(|s| almide_base::intern::sym(s)).collect();
@@ -422,15 +324,7 @@ pub fn auto_imports_in(
         messages.push(format!("Added `import {}`", display));
     }
 
-    // Remove unused imports (keep _ prefixed, self imports, and auto-imported).
-    // Removal consults the token-level SUPERSET, not the AST walk: deleting a
-    // live import destroys the program, so recall beats precision here.
     let before_len = program.imports.len();
-    // #1129: `comment_map` is walked POSITIONALLY (module?, imports…, decls…),
-    // so dropping an import must drop its comment slot too — otherwise every
-    // later declaration reads its PREDECESSOR's comments and the labels
-    // silently attach to the wrong fn (the one artifact the compiler cannot
-    // reconstruct, #1090's principle).
     let module_slots = usize::from(matches!(program.decls.first(), Some(Decl::Module { .. })));
     let mut import_idx = 0usize;
     let mut dropped_slots: Vec<usize> = Vec::new();
@@ -452,16 +346,6 @@ pub fn auto_imports_in(
     messages
 }
 
-/// Every module name a declaration references, in EVERY position the parser
-/// keeps one: signatures, parameter DEFAULTS, generic bounds, `deriving`
-/// conformances, protocol method signatures, test `where` clauses, record
-/// field defaults — and every expression, through the shared AST visitor.
-///
-/// Exhaustive over `Decl` with no wildcard, so a new declaration form fails to
-/// compile here until its references are declared. A position missed here is a
-/// deleted import (#3168: a block's TAIL expression was never walked, so an
-/// import used only in `"${consts.LIMIT}"` on the last line of a fn was
-/// removed and the formatted file no longer checked).
 fn collect_module_refs_decl(decl: &Decl, used: &mut std::collections::HashSet<String>) {
     match decl {
         Decl::Fn { generics, params, return_type, body, .. } => {
@@ -495,7 +379,6 @@ fn collect_module_refs_decl(decl: &Decl, used: &mut std::collections::HashSet<St
     }
 }
 
-/// Parameter types AND default values (`s: String = "${consts.LIMIT}"`).
 fn collect_module_refs_params(params: &[Param], used: &mut std::collections::HashSet<String>) {
     for p in params {
         collect_module_refs_type(&p.ty, used);
@@ -503,8 +386,6 @@ fn collect_module_refs_params(params: &[Param], used: &mut std::collections::Has
     }
 }
 
-/// Generic parameters: a qualified bound (`[R: ports.Repository[K, V]]`) and a
-/// structural bound's types.
 fn collect_module_refs_generics(
     generics: &Option<Vec<GenericParam>>,
     used: &mut std::collections::HashSet<String>,
@@ -515,7 +396,6 @@ fn collect_module_refs_generics(
     }
 }
 
-/// A protocol reference's module qualifier and type arguments.
 fn collect_module_refs_protocol_refs(
     refs: Option<&[ProtocolRef]>,
     used: &mut std::collections::HashSet<String>,
@@ -544,16 +424,10 @@ fn collect_module_refs_test_wheres(wheres: &[TestWhere], used: &mut std::collect
     }
 }
 
-/// Type-position module references (`varlib.Policy` in a signature, variant
-/// payload, record field, alias target, or annotation) count as usages too —
-/// without this walk, an import used ONLY in type position was deleted as
-/// "unused", silently breaking the file.
 fn collect_module_refs_type(te: &TypeExpr, used: &mut std::collections::HashSet<String>) {
     match te {
         TypeExpr::Simple { name } => insert_type_name_prefix(name.as_str(), used),
         TypeExpr::Generic { name, args } => {
-            // `!` and `?` are the pseudo-generic effect/Option spellings, not
-            // module-qualified names.
             if name.as_str() != "!" && name.as_str() != "?" {
                 insert_type_name_prefix(name.as_str(), used);
             }
@@ -578,21 +452,18 @@ fn collect_module_refs_type(te: &TypeExpr, used: &mut std::collections::HashSet<
     }
 }
 
-/// [`collect_module_refs_type`] over a sequence of types.
 fn collect_module_refs_types(tes: &[TypeExpr], used: &mut std::collections::HashSet<String>) {
     for te in tes {
         collect_module_refs_type(te, used);
     }
 }
 
-/// [`collect_module_refs_type`] over a record's field types.
 fn collect_module_refs_field_types(
     fields: &[FieldType],
     used: &mut std::collections::HashSet<String>,
 ) {
     for f in fields {
         collect_module_refs_type(&f.ty, used);
-        // A field DEFAULT is an expression (`label: String = "${consts.X}"`).
         if let Some(d) = &f.default { collect_module_refs_expr(d, used); }
     }
 }
@@ -600,7 +471,6 @@ fn collect_module_refs_field_types(
 fn insert_type_name_prefix(name: &str, used: &mut std::collections::HashSet<String>) {
     if let Some((prefix, _)) = name.rsplit_once('.') {
         used.insert(prefix.to_string());
-        // Submodule path (`a.b.Type`): the import binds the LAST segment.
         if let Some((_, last)) = prefix.rsplit_once('.') {
             used.insert(last.to_string());
         }
@@ -617,21 +487,10 @@ fn collect_module_refs_variant_case(c: &VariantCase, used: &mut std::collections
     }
 }
 
-/// Collect the module names an expression references, for `auto_imports`.
-///
-/// The traversal is NOT this file's: it is `ast::visit_expr`, the exhaustive
-/// read-only visitor every other observer of the tree uses (no wildcard arm —
-/// a new `ExprKind` fails to compile there until its children are declared).
-/// The hand-written walk it replaces had its own child list, and that list had
-/// holes: a block's tail expression, call named arguments, `if let`, ranges,
-/// spreads, maps, `?.`, and every `${}` hole that sat in one of them (#3168).
-/// What remains here is only what the visitor does not do — read the NAMES
-/// and TYPES a node carries — in [`collect_module_refs_node`].
 fn collect_module_refs_expr(expr: &Expr, used: &mut std::collections::HashSet<String>) {
     visit_expr(expr, &mut |e: &Expr| collect_module_refs_node(e, used));
 }
 
-/// The module names ONE node spells itself (its children are the visitor's).
 fn collect_module_refs_node(e: &Expr, used: &mut std::collections::HashSet<String>) {
     match &e.kind {
         ExprKind::Member { object, .. } => {
@@ -653,8 +512,6 @@ fn collect_module_refs_node(e: &Expr, used: &mut std::collections::HashSet<Strin
         }
         ExprKind::Block { stmts, .. } | ExprKind::ForIn { body: stmts, .. }
         | ExprKind::While { body: stmts, .. } => collect_module_refs_stmt_types(stmts, used),
-        // The fan family is visited SHALLOWLY by contract (the visitor applies
-        // `f` to the budget/body without descending): walk those subtrees here.
         ExprKind::FanBounded { budget: a, body: b } | ExprKind::FanTimeout { deadline: a, body: b } => {
             collect_module_refs_expr(a, used);
             collect_module_refs_expr(b, used);
@@ -671,8 +528,6 @@ fn collect_module_refs_node(e: &Expr, used: &mut std::collections::HashSet<Strin
     }
 }
 
-/// The TYPE annotations and patterns a statement list carries (the visitor
-/// walks their expressions).
 fn collect_module_refs_stmt_types(stmts: &[Stmt], used: &mut std::collections::HashSet<String>) {
     for s in stmts {
         match s {
@@ -685,8 +540,6 @@ fn collect_module_refs_stmt_types(stmts: &[Stmt], used: &mut std::collections::H
     }
 }
 
-/// A pattern's qualified constructor names (`consts.Red`, `shapes.Rect { .. }`).
-/// Literal sub-expressions are the visitor's.
 fn collect_module_refs_pattern(p: &Pattern, used: &mut std::collections::HashSet<String>) {
     match p {
         Pattern::Constructor { name, args } => {
@@ -710,16 +563,12 @@ fn collect_module_refs_pattern(p: &Pattern, used: &mut std::collections::HashSet
 }
 
 pub fn format_program(program: &Program) -> String {
-    // #1404: install this program's expression-comment bindings for the whole
-    // render, so every nested `fmt_expr` can bracket its node.
     with_expr_comments(&program.expr_comments, || format_program_inner(program))
 }
 
 fn format_program_inner(program: &Program) -> String {
     let mut out = String::new();
     let cm = &program.comment_map;
-    // Auto-imports can move comment slots; the executable header must precede
-    // imports and even the dialect stamp, wherever its slot currently lives.
     if let Some(shebang) = cm.iter().flatten().find(|c| c.starts_with("#!")) {
         wln!(out, "{shebang}");
     }
@@ -730,20 +579,9 @@ fn format_program_inner(program: &Program) -> String {
         }
         *idx += 1;
     };
-    // The dialect stamp sits above everything, which is also where the parser
-    // demands it. Emitted before the module header and before any comment
-    // slot is consumed: the stamp is not a declaration and owns no
-    // comment_map index, so printing it here leaves the parser's positional
-    // comment order (module?, imports…, decls…) exactly as it was.
     if let Some(stamp) = program.dialect {
         wln!(out, "@dialect({})", stamp.epoch);
     }
-    // #1323: a legacy `module` header parses into `decls[0]`, but the grammar
-    // requires it to PRECEDE every import — so emitting `decls` after `imports`
-    // sank it below them and the output no longer parsed. It also owns
-    // comment_map slot 0 (the parser's positional order is module?, imports…,
-    // decls…), so the module must consume that slot here; otherwise the first
-    // import reprints the file header and the module is left bare.
     let module_header = match program.decls.first() {
         Some(d @ Decl::Module { .. }) => Some(d),
         _ => None,
@@ -755,18 +593,12 @@ fn format_program_inner(program: &Program) -> String {
         out.push('\n');
     }
     for imp in &program.imports {
-        // Blank line before the FIRST import only — separating it from the
-        // module header above it, when there is one.
         if !out.is_empty() && ci == header { out.push('\n'); }
         emit_comments(&mut out, &mut ci);
         fmt_decl(&mut out, imp, 0);
         out.push('\n');
     }
     for decl in program.decls.iter().skip(header) {
-        // The blank line SEPARATES declarations — so it belongs before every one except the
-        // first thing in the file. Emitting it unconditionally opened every import-less file
-        // with a blank line (#919: the leading-blank diff on every such spec fixture), which
-        // is also not idempotent-looking output for a file that starts with a doc comment.
         if !out.is_empty() {
             out.push('\n');
         }
@@ -782,8 +614,6 @@ fn format_program_inner(program: &Program) -> String {
     }
     out
 }
-
-// ── Post-format safety verifier (#1309, Black's `--safe` model) ──────────
 
 /// Verify that formatting preserved the program: the output must (1) still
 /// parse, (2) carry the same AST (`Program`'s `Serialize` skips comments and
@@ -818,23 +648,10 @@ pub fn verify_format(original_src: &str, program: &Program, formatted: &str) -> 
 
     let mut before = serde_json::to_value(program).map_err(|e| e.to_string())?;
     let mut after = serde_json::to_value(&reparsed).map_err(|e| e.to_string())?;
-    // `Option[T]` and `T?` are the SAME type by definition — the formatter
-    // canonicalizes to the sugar, and that rename must count as conserving
-    // (#1511: a legal `Option[Int?]` source could neither format nor pass
-    // the fmt gate, because the reparse carried name "?" where the source
-    // AST said "Option"). Both sides are normalized identically, so only
-    // the spelling is forgiven — arity or argument drift still diverges.
     normalize_option_sugar(&mut before);
     normalize_option_sugar(&mut after);
-    // ADR-0012 D3 (#1194): `Result[T, E]`, `T!E`, and (for E = String) `T!`
-    // are the SAME type by definition — return position canonicalizes to the
-    // marker, so the rename and the elided String must count as conserving.
-    // Both sides are normalized identically; arity or argument drift beyond
-    // the defined String elision still diverges.
     normalize_marker_sugar(&mut before);
     normalize_marker_sugar(&mut after);
-    // #4543: `else none => e` and `else e` are the SAME guard by definition —
-    // fmt writes the plain form, so the dropped `none` arm conserves.
     normalize_guard_none_arm(&mut before);
     normalize_guard_none_arm(&mut after);
     if before != after {
@@ -858,18 +675,11 @@ pub fn verify_format(original_src: &str, program: &Program, formatted: &str) -> 
     Ok(())
 }
 
-/// Both of `verify_format`'s type-spelling normalizations, for other tools
-/// that compare a program with its reprint (`regroup`, #4531).
 pub(crate) fn normalize_type_sugar(v: &mut serde_json::Value) {
     normalize_option_sugar(v);
     normalize_marker_sugar(v);
 }
 
-/// Rewrite every type node spelled `Option[T]` to its `?`-sugar identity so
-/// the AST comparison treats the two spellings as one type (#1511). A node
-/// qualifies only with name "Option" AND exactly one type argument — the
-/// exact shape `T?` parses to (`TypeExpr::Generic { name: "?", args: [T] }`).
-/// A `guard let`'s `fail: none` arm is the plain else (#4543): drop it.
 fn normalize_guard_none_arm(v: &mut serde_json::Value) {
     match v {
         serde_json::Value::Object(map) => {
@@ -912,15 +722,7 @@ fn normalize_option_sugar(v: &mut serde_json::Value) {
     }
 }
 
-/// Drop a marker's trailing `String` (`T!String` ≡ `T!` — one marker, two
-/// spellings) so the AST comparison treats the collapse as conserving
-/// (#1194, the marker mirror of [`normalize_option_sugar`]). Deliberately
-/// NOT extended to `Result[T, E]` ↔ marker: the two spellings are not
-/// behaviorally equivalent (see `fmt_return_type`), so a formatter bug that
-/// crossed that line must DIVERGE here, not be forgiven.
 fn normalize_marker_sugar(v: &mut serde_json::Value) {
-    // TypeExpr is internally tagged (`#[serde(tag = "kind", rename_all =
-    // "snake_case")]`): a String atom is `{"kind": "simple", "name": "String"}`.
     fn is_string_simple(v: &serde_json::Value) -> bool {
         v.get("kind").and_then(|k| k.as_str()) == Some("simple")
             && v.get("name").and_then(|n| n.as_str()) == Some("String")
@@ -971,8 +773,6 @@ pub fn verify_format_diagnostic(file: &str, why: &str) -> almide_base::diagnosti
     d
 }
 
-/// The first JSON path where the two ASTs diverge — makes a verifier failure
-/// report point at the construct instead of dumping two trees.
 fn first_divergence(a: &serde_json::Value, b: &serde_json::Value, path: String) -> String {
     use serde_json::Value::{Array, Object};
     let show = |v: &serde_json::Value| {
@@ -1014,10 +814,6 @@ fn first_divergence(a: &serde_json::Value, b: &serde_json::Value, path: String) 
     }
 }
 
-/// Render a generic `@name(args)` attribute back to source. Mirrors
-/// the parser's accepted shapes: bare `@name`, positional args, and
-/// `name=value` named args. String values are re-quoted with `"`;
-/// the parser never records the raw source quote style.
 fn format_attribute(attr: &Attribute) -> String {
     let mut out = String::new();
     out.push('@');
@@ -1038,8 +834,6 @@ fn format_attribute(attr: &Attribute) -> String {
     out
 }
 
-/// One attribute argument value. Extracted from `format_attribute` — the string
-/// case's escape table nested inside the argument loop was the whole cost.
 fn push_attr_value(out: &mut String, value: &AttrValue) {
     match value {
         AttrValue::String { value } => {
@@ -1086,8 +880,6 @@ fn fmt_generics(out: &mut String, params: &[GenericParam]) {
     out.push(']');
 }
 
-/// A bound / conformance list, each entry with the qualifier and type
-/// arguments its `ProtocolRef` carries (#1589).
 fn fmt_protocol_refs(out: &mut String, names: &[Sym], refs: &Option<Vec<ProtocolRef>>, sep: &str) {
     for (i, n) in names.iter().enumerate() {
         if i > 0 { out.push_str(sep); }
@@ -1106,16 +898,10 @@ fn maybe_generics(out: &mut String, generics: &Option<Vec<GenericParam>>) {
     if let Some(gps) = generics { if !gps.is_empty() { fmt_generics(out, gps); } }
 }
 
-/// A `self` param typed `Self` is the parser's sugar for bare `self` — the
-/// parser can never actually produce a *written-out* `self: Self` (that's a
-/// syntax error, `self` always consumes the whole param). Printing `p.name: p.ty`
-/// unconditionally here would emit exactly that unparseable text and break
-/// `fmt`'s idempotence the moment a source file uses the sugar.
 fn is_bare_self_param(p: &Param) -> bool {
     p.name.as_str() == "self" && matches!(&p.ty, TypeExpr::Simple { name } if name.as_str() == "Self")
 }
 
-/// `[vis] type Name[generics][: deriving] = Ty`.
 fn fmt_decl_type(out: &mut String, decl: &Decl, depth: usize) {
     let Decl::Type { name, ty, deriving, deriving_refs, visibility, generics, .. } = decl else { unreachable!() };
     out.push_str(&ind(depth));
@@ -1129,8 +915,6 @@ fn fmt_decl_type(out: &mut String, decl: &Decl, depth: usize) {
         }
     }
     if matches!(ty, TypeExpr::Variant { .. }) {
-        // Decided once, here: a one-case-per-line variant starts on the next
-        // line, so no space follows `=` (the old output ended `type C = `).
         let multiline = variant_is_multiline(ty, current_col(out) + " = ".len(), depth);
         out.push_str(if multiline { " =" } else { " = " });
         fmt_variant_cases(out, ty, depth, multiline);
@@ -1140,7 +924,6 @@ fn fmt_decl_type(out: &mut String, decl: &Decl, depth: usize) {
     fmt_type(out, ty, depth);
 }
 
-/// `[vis] let|var name[: Ty] = expr`.
 fn fmt_decl_top_let(out: &mut String, decl: &Decl, depth: usize) {
     let Decl::TopLet { name, ty, value, visibility, mutable, .. } = decl else { unreachable!() };
     out.push_str(&ind(depth));
@@ -1167,7 +950,7 @@ fn fmt_decl(out: &mut String, decl: &Decl, depth: usize) {
         Decl::TopLet { .. } => fmt_decl_top_let(out, decl, depth),
         Decl::Fn { .. } => fmt_decl_fn(out, decl, depth),
         Decl::Test { .. } => fmt_decl_test(out, decl, depth),
-        Decl::TestWhereDef { .. } => {} // test where defs don't need formatting (internal)
+        Decl::TestWhereDef { .. } => {}
         Decl::Protocol { .. } => fmt_decl_protocol(out, decl, depth),
     }
 }
@@ -1185,15 +968,12 @@ fn fmt_decl_fn(out: &mut String, decl: &Decl, depth: usize) {
     }
     for a in attrs { wln!(out, "{i}{}", format_attribute(a)); }
     out.push_str(&i); fmt_vis(out, visibility);
-    // `[vis] scoped effect fn` — the qualifier order the grammar fixes (#1997).
     if *scoped { out.push_str("scoped "); }
     if matches!(effect, Some(true)) { out.push_str("effect "); }
     w!(out, "fn {}", self::name(name));
     maybe_generics(out, generics);
     out.push('(');
     comma_sep(out, params, |out, p| {
-        // `mut` is semantic (mutable-borrow param) — dropping it
-        // turned every in-place mutator call into E032.
         if p.is_mut { out.push_str("mut "); }
         if is_bare_self_param(p) {
             out.push_str("self");
@@ -1213,16 +993,6 @@ fn fmt_decl_fn(out: &mut String, decl: &Decl, depth: usize) {
     }
 }
 
-/// #3393: an `if` body goes on the line below the signature — the
-/// `=\n  if … then …\n  else …` shape of the cheatsheet's recursion idiom —
-/// when the author put it there (idempotent: the output re-parses that way),
-/// or when its head `if <cond> then <then>` would not fit on the signature
-/// line. The old layout always hoisted it onto the signature line, where the
-/// width rule then exploded a two-argument call in the `then` arm to make
-/// room. The head is measured UNEXPLODED (each part rendered on its own, its
-/// first line taken — a braced `then` counts as `{`), so the decision cannot
-/// depend on the explosion it exists to prevent; a fitting `= if c then a`
-/// followed by `else` on the next line stays as fmt has always printed it.
 fn if_body_breaks_before(out: &str, body: &Expr, decl: Option<Span>, depth: usize) -> bool {
     let ExprKind::If { cond, then, .. } = &body.kind else { return false };
     if let (Some(d), Some(b)) = (decl, body.span) {
@@ -1242,8 +1012,6 @@ fn if_body_breaks_before(out: &str, body: &Expr, decl: Option<Span>, depth: usiz
 fn fmt_decl_test(out: &mut String, decl: &Decl, depth: usize) {
     let Decl::Test { name, body, where_clauses, .. } = decl else { unreachable!() };
     let i = ind(depth);
-    // `where` clauses are the test's data — dropping them deleted
-    // the bindings the body reads (E003 after formatting).
     w!(out, "{i}test \"{}\"", escape_dquoted(name));
     let cases: Vec<&TestWhere> = where_clauses.iter()
         .filter(|wc| matches!(wc, TestWhere::Case { .. })).collect();
@@ -1270,9 +1038,6 @@ fn fmt_decl_test(out: &mut String, decl: &Decl, depth: usize) {
 fn fmt_decl_protocol(out: &mut String, decl: &Decl, depth: usize) {
     let Decl::Protocol { name, generics, methods, .. } = decl else { unreachable!() };
     let i = ind(depth);
-    // The protocol's own parameters (`protocol Repository[K, V]`) are part
-    // of its declaration; dropping them turned every `K` in a method into an
-    // unknown type on the next parse.
     let mut head = String::new();
     maybe_generics(&mut head, generics);
     wln!(out, "{i}protocol {name}{head} {{");
@@ -1282,13 +1047,6 @@ fn fmt_decl_protocol(out: &mut String, decl: &Decl, depth: usize) {
         let mut params_str = String::new();
         for (j, p) in m.params.iter().enumerate() {
             if j > 0 { params_str.push_str(", "); }
-            // `mut` is semantic here exactly as in fmt_decl_fn (a mutable-borrow
-            // receiver/param — `fn bump(mut self: Self, by: Int)`); dropping it
-            // failed the AST-conservation verifier on every protocol spelling a
-            // mut method (#1559). A MUT self keeps the TYPED spelling it has
-            // always printed as: `mut self` parses too since #1589, but
-            // switching the printed form would re-format every protocol that
-            // already declares a mut receiver.
             if p.is_mut { params_str.push_str("mut "); }
             if is_bare_self_param(p) && !p.is_mut {
                 params_str.push_str("self");
@@ -1305,12 +1063,6 @@ fn fmt_decl_protocol(out: &mut String, decl: &Decl, depth: usize) {
     w!(out, "{i}}}");
 }
 
-/// ADR-0010 D3: `T?` is the canonical Option spelling — the pseudo-generic `?`
-/// prints back as written, and a written `Option[T]` NORMALIZES to the same
-/// shorthand. The inner takes parens whenever the bare rendering would not
-/// re-parse under the atom-binding rule: fn types (`((A) -> B)?`), nested Option
-/// (`(Int?)?` — `T??` would lex as the `??` operator), records/variants. A tuple
-/// already renders parenthesized.
 fn fmt_option_shorthand(out: &mut String, inner: &TypeExpr, depth: usize) {
     let bare_atom = match inner {
         TypeExpr::Simple { .. } | TypeExpr::Tuple { .. } => true,
@@ -1330,11 +1082,6 @@ fn fmt_option_shorthand(out: &mut String, inner: &TypeExpr, depth: usize) {
     out.push('?');
 }
 
-/// A record (or `..`-open record) type.
-///
-/// A field comment has nowhere to go on one line, so a record that carries one
-/// is emitted multi-line. Records without comments keep the single-line shape,
-/// so existing sources do not churn (#1090).
 fn fmt_record_type(out: &mut String, fields: &[FieldType], open: bool, depth: usize) {
     if fields_carry_comments(fields) {
         fmt_record_type_multiline(out, fields, open, depth);
@@ -1350,13 +1097,10 @@ fn fmt_record_type(out: &mut String, fields: &[FieldType], open: bool, depth: us
     out.push('}');
 }
 
-/// Does any field carry a comment (above it, or ending its line)? Such a
-/// record has to be laid out one field per line.
 fn fields_carry_comments(fields: &[FieldType]) -> bool {
     fields.iter().any(|f| !f.comments.is_empty() || !f.trailing_comments.is_empty())
 }
 
-/// A union type's members, `A | B | C`.
 fn fmt_union_members(out: &mut String, members: &[TypeExpr], depth: usize) {
     for (i, m) in members.iter().enumerate() {
         if i > 0 {
@@ -1366,7 +1110,6 @@ fn fmt_union_members(out: &mut String, members: &[TypeExpr], depth: usize) {
     }
 }
 
-/// The one-line rendering of a variant's cases: `| A | B(Int)`.
 fn variant_cases_one_line(cases: &[VariantCase], depth: usize) -> String {
     let mut one = String::new();
     for (i, case) in cases.iter().enumerate() {
@@ -1376,11 +1119,6 @@ fn variant_cases_one_line(cases: &[VariantCase], depth: usize) -> String {
     one
 }
 
-/// Is this variant laid out one case per line? When its cases carry
-/// comments (they have nowhere else to go), when the author wrote it that
-/// way, or when the one-line form would run past `MAX_WIDTH` from `col`
-/// (#3393: a 9-case declaration had become a 230-column line). The second
-/// rule makes the third idempotent: the broken form re-parses as multiline.
 fn variant_is_multiline(ty: &TypeExpr, col: usize, depth: usize) -> bool {
     let TypeExpr::Variant { cases, comments, multiline } = ty else { return false };
     *multiline
@@ -1388,8 +1126,6 @@ fn variant_is_multiline(ty: &TypeExpr, col: usize, depth: usize) -> bool {
         || col + variant_cases_one_line(cases, depth).chars().count() > MAX_WIDTH
 }
 
-/// A variant type's cases, with a LEADING `|` on the first case too — the
-/// declaration style `type T =\n  | A\n  | B` round-trips only if it is emitted.
 fn fmt_variant_cases(out: &mut String, ty: &TypeExpr, depth: usize, multiline: bool) {
     let TypeExpr::Variant { cases, comments, .. } = ty else { unreachable!() };
     if multiline {
@@ -1409,35 +1145,6 @@ fn fmt_variant_cases(out: &mut String, ty: &TypeExpr, depth: usize, multiline: b
     out.push_str(&variant_cases_one_line(cases, depth));
 }
 
-/// ADR-0012 D3 (#1194): RETURN POSITION normalizes to the fallibility marker
-/// — `-> Result[T, E]` prints as `-> T!E`, `-> Result[T, String]` and a
-/// written `-> T!String` both collapse to `-> T!`. Everywhere else `Result`
-/// prints as written (`!` is an attribute of the arrow, not of the value), so
-/// only the two return printers call this: the fn-decl printer and the
-/// fn-TYPE arm's ret. Protocol-method returns deliberately do NOT (their
-/// parse site takes no `!` suffix, so the marker spelling would not re-parse
-/// there).
-///
-/// Gated to shapes the marker grammar can respell (idempotence is this
-/// crate's hard rule, so anything outside the gates stays the explicit
-/// Result):
-/// - T must re-parse with a trailing `!` binding to the WHOLE type
-///   ([`marker_ok_respellable`] — a bare fn-type T would rebind the `!` to
-///   its own return);
-/// - E must re-parse under #1193's `parse_marker_error_type` — a NAMED atom
-///   with optional args — AND print back as that shape
-///   ([`marker_err_respellable`] — an `Option[X]` E would PRINT as `X?`,
-///   which the marker's E slot refuses).
-/// ADR-0012 D3 as AMENDED (#1194): return position normalizes ONLY within
-/// the marker itself — a written `T!String` collapses to the canonical `T!`.
-/// The originally-specified `Result[T, E] → T!E` respelling is NOT performed:
-/// three falsifications showed the two spellings are not behaviorally
-/// equivalent today (ADR-0006 keys HOF first-err routing on the callee
-/// DECL's marker spelling; an explicit-Result fn-type slot does not admit
-/// marker callbacks; a fan-context effect fn walled on v1 under the marker
-/// where the explicit spelling rendered). Until marker/explicit equivalence
-/// is established compiler-wide, a formatter respelling across that line is
-/// a behavior change — the collapse below stays strictly marker-to-marker.
 fn fmt_return_type(out: &mut String, ty: &TypeExpr, depth: usize) {
     if let TypeExpr::Generic { name, args } = ty {
         if name.as_str() == "!" && args.len() == 2 && type_is_string_simple(&args[1]) {
@@ -1456,27 +1163,15 @@ fn type_is_string_simple(ty: &TypeExpr) -> bool {
 fn fmt_type(out: &mut String, ty: &TypeExpr, depth: usize) {
     match ty {
         TypeExpr::Simple { name } => out.push_str(&self::name(name)),
-        // ADR-0002 Phase 1: the pseudo-generic `!` prints back as the surface
-        // spelling `T!` (never `![T]`) — the fmt roundtrip for `-> Int!`.
         TypeExpr::Generic { name, args } if name.as_str() == "!" && args.len() == 1 => {
             fmt_type(out, &args[0], depth);
             out.push('!');
         }
-        // ADR-0012 D2 (#1193): the 2-arg marker prints back as `T!E` (never
-        // `![T, E]`) — the fmt roundtrip for `-> Config!ConfigError`. E is a
-        // named atom by the grammar, so it renders bare.
         TypeExpr::Generic { name, args } if name.as_str() == "!" && args.len() == 2 => {
             fmt_type(out, &args[0], depth);
             out.push('!');
             fmt_type(out, &args[1], depth);
         }
-        // ADR-0010 D3: `T?` is the canonical Option spelling — the pseudo-
-        // generic `?` prints back as written, and a written `Option[T]`
-        // NORMALIZES to the same shorthand. The inner takes parens whenever
-        // the bare rendering would not re-parse under the atom-binding rule:
-        // fn types (`((A) -> B)?`), nested Option (`(Int?)?` — `T??` would
-        // lex as the `??` operator), records/variants. A tuple already
-        // renders parenthesized.
         TypeExpr::Generic { name, args }
             if (name.as_str() == "?" || name.as_str() == "Option") && args.len() == 1 =>
         {
@@ -1490,10 +1185,6 @@ fn fmt_type(out: &mut String, ty: &TypeExpr, depth: usize) {
         TypeExpr::Record { fields } => fmt_record_type(out, fields, false, depth),
         TypeExpr::OpenRecord { fields } => fmt_record_type(out, fields, true, depth),
         TypeExpr::Fn { params, ret, is_effect } => {
-            // The MODERN fn-type spelling is the bare arrow form `(A) -> B`
-            // (`effect (A) -> B` for effect slots); the parser still accepts
-            // the legacy `fn(A) -> B` / `Fn(A) -> B`, and this normalizes
-            // them away (#1055 review).
             if *is_effect { out.push_str("effect "); }
             out.push('(');
             comma_sep(out, params, |out, p| fmt_type(out, p, depth));
@@ -1513,9 +1204,6 @@ fn fmt_type(out: &mut String, ty: &TypeExpr, depth: usize) {
     }
 }
 
-/// One variant case: `Unit`, `Tuple(Ty, …)`, or `Record { f: Ty, … }`.
-/// Extracted from `fmt_type` — the case shapes are a peer set, and nesting them
-/// inside the enumerate loop is what pushed that function over the threshold.
 fn fmt_variant_case(out: &mut String, case: &VariantCase, depth: usize) {
     match case {
         VariantCase::Unit { name } => out.push_str(&self::name(name)),
@@ -1537,9 +1225,6 @@ fn fmt_variant_case(out: &mut String, case: &VariantCase, depth: usize) {
     }
 }
 
-
-/// A record type whose fields carry comments: one field per line, so each
-/// comment can sit above the field it documents.
 fn fmt_record_type_multiline(out: &mut String, fields: &[FieldType], open: bool, depth: usize) {
     let inner = ind(depth + 1);
     out.push_str("{\n");
@@ -1550,8 +1235,6 @@ fn fmt_record_type_multiline(out: &mut String, fields: &[FieldType], open: bool,
         w!(out, "{inner}");
         fmt_field_type(out, f, depth + 1);
         out.push(',');
-        // #3393: a comment that ended the field's line goes back there — above
-        // the NEXT field it would read as that field's doc.
         for c in &f.trailing_comments {
             w!(out, " {c}");
         }
@@ -1563,11 +1246,6 @@ fn fmt_record_type_multiline(out: &mut String, fields: &[FieldType], open: bool,
     w!(out, "{}}}", ind(depth));
 }
 
-/// One record-field declaration: `[@attr…] name [as "alias"]: Ty [= default]`.
-/// The formatter must NOT drop the default, the serialization alias, or the
-/// attributes — all three are semantic (defaults make fields omissible,
-/// aliases name the wire key, attributes drive layout), and silently deleting
-/// them broke round-tripped sources.
 fn fmt_field_type(out: &mut String, f: &FieldType, depth: usize) {
     for a in &f.attrs {
         w!(out, "{} ", format_attribute(a));

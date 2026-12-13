@@ -1,16 +1,3 @@
-//! A fan arm that captures an `Rc`-backed value compiles and runs (#3459).
-//!
-//! A let-bound closure is an `Rc<dyn Fn>` on the native leg, and a `Bytes` is
-//! an `AlmideRcCow` (an `Rc`). Neither is `Send`, so a `fan { … }` whose arms
-//! captured one failed rustc with E0277 when the arms were spawned. Such a
-//! fan now runs its arms inline in arm order (the sequential evaluation the
-//! threaded form reproduces), a fn-typed param read in a fan arm is the `Rc`
-//! handle rather than `&dyn Fn`, and a `??` chain over closure calls (the
-//! respelling of the retired `fan.any { }`) runs them sequentially.
-//!
-//! The pin, per shape: the emitted Rust compiles warning-free, and native and
-//! wasm print the same, expected output.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -24,8 +11,6 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-/// Emit Rust, compile it warning-free and run it; then run the wasm leg.
-/// Returns (emitted Rust, native stdout, wasm stdout).
 fn both_legs(name: &str, src: &str) -> (String, String, String) {
     let dir = scratch(name);
     let almd = dir.join("main.almd");

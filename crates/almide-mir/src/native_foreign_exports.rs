@@ -1,46 +1,17 @@
-// `@export(c)` on the native render (#4447) — include!-spliced into
-// native_foreign.rs, sharing that module's imports and its value adapter.
-//
-// An exported fn is lowered, rendered and certified like any other; what a C
-// caller links is a crate-root adapter over it, as a linked callback's is
-// (native_callbacks). Every C type and conversion of the adapter is the row
-// the one C ABI table gives (`extern_abi::c_export_param_abi` /
-// `c_export_return_abi`, the rows the standard codegen's wrapper reads): `Int`
-// is an `int64_t`, a sized integer or float crosses at its own width, `Bool`
-// is an `int`, `Unit` is `void`. An effect fn answers its ok value; its err
-// writes the message to stderr and exits 1 before the caller regains control
-// (C-452).
-//
-// The scalar rows and `Handle` (a `*mut u8` whose address the i64 lane holds,
-// the same pointer coming back) are adapted here, and a `Region` parameter
-// (ADR-0031 amendment A2): the caller's `(uint8_t*, size_t)` is lent to the
-// fn as a Region over a block holding the caller's bytes
-// (`almide_rt_ffi_block_lend`); after the call a copy of it still held stops
-// the process, and a `@region(out = p)` parameter's bytes go back to the
-// caller's buffer (`almide_rt_ffi_block_lent_end`). A signature holding any
-// other row walls.
-
 fn c_export(f: &IrFunction) -> Option<&almide_lang::ast::ExportAttr> {
     f.export_attrs.iter().find(|a| a.target.as_str() == "c")
 }
 
-/// Is `f` exported to C? Such a fn is reached from outside the Almide call
-/// graph, so the link keeps it.
 pub(crate) fn is_c_export(f: &IrFunction) -> bool {
     c_export(f).is_some()
 }
 
-/// The table's row for `ty` in an `@export(c)` signature, when it is one of
-/// the scalar rows this render adapts.
 fn export_scalar(ty: &Ty, param: bool) -> Option<CAbi> {
     let abi = if param { c_export_param_abi(ty) } else { c_export_return_abi(ty) }?;
     let adapted = scalar_host_type(ty).is_some() || *ty == Ty::RawPtr || (!param && *ty == Ty::Unit);
     (adapted && matches!(abi.conv, CConv::Same | CConv::BoolAsI32)).then_some(abi)
 }
 
-/// Wall a program whose `@export(c)` signatures leave the scalar rows, before
-/// reachability pruning: an export no Almide code calls is still required by
-/// its C caller.
 pub(crate) fn check_exports(ir: &IrProgram) -> Result<(), LowerError> {
     for f in ir.functions.iter().chain(ir.modules.iter().flat_map(|m| &m.functions)).filter(|f| is_c_export(f)) {
         let refuse = |what: String| LowerError::at(
@@ -57,13 +28,10 @@ pub(crate) fn check_exports(ir: &IrProgram) -> Result<(), LowerError> {
     Ok(())
 }
 
-/// The crate-root C adapters, one per exported fn of the linked program.
 pub(crate) fn render_exports(ir: &IrProgram, sigs: &NativeSigs, mir: &[MirFunction]) -> Result<String, LowerError> {
     let mut out = String::new();
     for f in &ir.functions {
         if let Some(attr) = c_export(f) {
-            // Which params the rendered fn takes over (a move param arrives
-            // as the caller's own value, render_native::param_kinds).
             let owned: Vec<bool> = match mir.iter().find(|m| m.name == f.name.as_str()) {
                 Some(m) => m.params.iter().map(|p| m.owned_params.contains(&p.value) || m.inout_params.contains(&p.value)).collect(),
                 None => vec![false; f.params.len()],
@@ -95,7 +63,6 @@ fn export_adapter(f: &IrFunction, symbol: &str, sigs: &NativeSigs, owned: &[bool
         c_params.push(format!("a{j}: {}", abi.c_ty));
         let host = if abi.conv == CConv::BoolAsI32 { format!("(a{j} != 0)") } else { format!("a{j}") };
         args.push(match kind.narrow_rust() {
-            // A narrow integer parameter is its real Rust type: the C type.
             Some(rust) if rust == abi.c_ty => host,
             Some(_) => return Err(unrendered()),
             None => convert(&format!("&{host}"), &p.ty, crate::render_native_closure::owned_nty(*kind), false, 0)?,
@@ -111,8 +78,6 @@ fn export_adapter(f: &IrFunction, symbol: &str, sigs: &NativeSigs, owned: &[bool
     ))
 }
 
-/// The host value of `__almide_ret`, the rendered fn's result of kind
-/// `result`: the declared return, or the ok value of an effect fn's carrier.
 fn export_value(f: &IrFunction, result: Option<NativeSigKind>) -> Result<String, LowerError> {
     let Some(sig) = result else { return Ok("__almide_ret".to_string()) };
     if sig.narrow_rust().is_some() {
@@ -135,9 +100,6 @@ fn is_region(ty: &Ty) -> bool {
     almide_lang::types::extern_abi::is_region(ty)
 }
 
-/// The parameters the declaration names as caller-provided writable buffers,
-/// `@region(out = p)` (ADR-0031 amendment A2; `check` validated each names a
-/// Region parameter, E090).
 fn export_out_params(f: &IrFunction) -> Vec<String> {
     use almide_lang::ast::AttrValue;
     f.attrs.iter()
@@ -148,12 +110,6 @@ fn export_out_params(f: &IrFunction) -> Vec<String> {
         .collect()
 }
 
-/// The argument expression lending parameter `j` (rendered kind `kind`) as a
-/// Region over the block `__almide_lent{j}`: the ffi record with that block
-/// shared, offset 0, the caller's length, writable as declared and every
-/// other field its default (the owner Bytes is empty: the bytes are the
-/// block's). The record is a temporary of the call, so after it returns only
-/// a copy the fn kept still shares the block.
 fn lent_export_region(j: usize, kind: NativeSigKind, writable: bool, owned: bool) -> Result<(String, String), LowerError> {
     let (NTy::Rec(i) | NTy::RecRef(i)) = crate::render_native_closure::owned_nty(kind) else {
         return Err(wall(format!("native: an @export(c) Region parameter must be the ffi record, not {kind:?}")));
@@ -161,14 +117,10 @@ fn lent_export_region(j: usize, kind: NativeSigKind, writable: bool, owned: bool
     let (base, off, len) = lent_region(NTy::Rec(i))?;
     let (_, fields) = crate::render_native_rec::record_fields(i)
         .ok_or_else(|| wall("native: an @export(c) Region parameter must be the ffi record"))?;
-    // `writable` is a `Bool`, carried as `bool` or in the i64 lane.
     let w = fields.iter().position(|(n, t)| n == "writable" && matches!(t, NTy::Bool | NTy::I64))
         .ok_or_else(|| wall("native: an @export(c) Region parameter must be the ffi record"))?;
     let writable_value = if fields[w].1 == NTy::Bool { writable.to_string() } else { i64::from(writable).to_string() };
     let block = format!("__almide_lent{j}");
-    // Every field spelled: the block shares the lend, the view is the whole
-    // buffer, and the rest (the empty owner Bytes, the no-op keep) is each
-    // field's default; the record itself has none (its block has none).
     let mut values = Vec::new();
     for (k, (_, t)) in fields.iter().enumerate() {
         values.push(match k {
@@ -181,6 +133,5 @@ fn lent_export_region(j: usize, kind: NativeSigKind, writable: bool, owned: bool
         });
     }
     let record = format!("{} {{ {} }}", crate::render_native_rec::struct_name(i), values.join(", "));
-    // A record param is spelled `&AlmdRecN` unless the fn takes it over.
     Ok((if owned { record } else { format!("&{record}") }, block))
 }

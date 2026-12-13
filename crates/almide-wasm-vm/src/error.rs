@@ -1,7 +1,3 @@
-//! What can go wrong, in two disjoint kinds: a module the VM refuses to load
-//! (REQ-VM-2: everything outside the closed instruction and feature set is
-//! refused before any code runs), and a trap while running an accepted one.
-
 use std::fmt;
 
 /// A module the VM will not load or instantiate. `offset` is the byte offset

@@ -1,8 +1,8 @@
 diff --git a/crates/almide-wasm/src/data.rs b/crates/almide-wasm/src/data.rs
-index 2fc12ab9ef..03e98ee639 100644
+index 7091fc7..b6b1324 100644
 --- a/crates/almide-wasm/src/data.rs
 +++ b/crates/almide-wasm/src/data.rs
-@@ -501,16 +501,14 @@ impl Emitter<'_> {
+@@ -439,16 +439,14 @@ impl Emitter<'_> {
                          self.f.instructions().local_get(hold);
                          self.witness_record_default(&d);
                          self.lower(&d, Some(fty))?;
@@ -22,17 +22,15 @@ index 2fc12ab9ef..03e98ee639 100644
                          self.fw_store(site, k + 1);
                      }
 diff --git a/crates/almide-wasm/src/witness_hooks.rs b/crates/almide-wasm/src/witness_hooks.rs
-index 28c5c59db5..de4eebbabe 100644
+index 1642357..cc44c05 100644
 --- a/crates/almide-wasm/src/witness_hooks.rs
 +++ b/crates/almide-wasm/src/witness_hooks.rs
-@@ -685,3 +685,52 @@ impl Emitter<'_> {
+@@ -482,3 +482,44 @@ impl Emitter<'_> {
  
  #[path = "witness_hooks_tail.rs"]
  mod hooks_tail;
 +
 +impl Emitter<'_> {
-+    /// Replay probe: the local a store hook would record a share of (`am`):
-+    /// a borrowed, handle-shaped local whose credit is not moving in.
 +    fn replay_shared_local(&self, e: &almide_ir::IrExpr, ty: SliceTy) -> Option<u32> {
 +        if let almide_ir::IrExprKind::Var { id } = &e.kind
 +            && !self.owned_call_marks.is_moving(e)
@@ -47,8 +45,6 @@ index 28c5c59db5..de4eebbabe 100644
 +        }
 +    }
 +
-+    /// Replay probe: the store hook of an emitter that takes no share here
-+    /// and records nothing for the store.
 +    pub(crate) fn witness_store_dropped(&mut self, e: &almide_ir::IrExpr, ty: SliceTy) {
 +        if self.replay_shared_local(e, ty).is_some() {
 +            return;
@@ -56,8 +52,6 @@ index 28c5c59db5..de4eebbabe 100644
 +        self.witness_store(e, ty);
 +    }
 +
-+    /// Replay probe: the store hook of an emitter that takes no share here
-+    /// and records the local's credit as moved into the holder.
 +    pub(crate) fn witness_store_as_move(&mut self, e: &almide_ir::IrExpr, ty: SliceTy) {
 +        if let Some(l) = self.replay_shared_local(e, ty) {
 +            if let Some(w) = self.witness.as_mut() {
@@ -68,8 +62,6 @@ index 28c5c59db5..de4eebbabe 100644
 +        self.witness_store(e, ty);
 +    }
 +
-+    /// Replay probe: a callback value an emitter takes for owned whatever it
-+    /// is: born here and moved to its holder (`im`).
 +    pub(crate) fn witness_taken_for_owned(&mut self, t: SliceTy) {
 +        if self.rc_droppable(t)
 +            && let Some(w) = self.witness.as_mut()

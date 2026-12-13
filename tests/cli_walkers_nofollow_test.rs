@@ -1,13 +1,3 @@
-//! #4140: the toolchain's directory walkers (`almide fmt <dir>`, `almide
-//! test <dir>`) never follow a symlink. A link loop cannot make them repeat
-//! work, and `almide fmt` cannot rewrite a file outside the directory it was
-//! pointed at through a symlinked file; a symlink named explicitly is refused,
-//! and a regular file is replaced whole (temp file + rename), never written
-//! through a link.
-//!
-//! Negative control: the pre-#4140 walk (`path.is_dir()`, which follows)
-//! printed `Formatted proj/sub/loop/sub/loop/…/ext.almd` at every level until
-//! ELOOP and rewrote `outside/victim.almd`.
 #![cfg(unix)]
 
 use std::process::Command;
@@ -42,7 +32,6 @@ fn fmt_of_a_directory_formats_each_real_file_once_and_never_through_a_link() {
     assert!(std::fs::read_to_string(base.join("proj/sub/a_test.almd")).unwrap().starts_with("fn g() -> Int = 2"));
     assert!(base.join("proj/ext.almd").is_symlink(), "the link was replaced");
 
-    // A symlink named explicitly is refused, its target untouched.
     let o = Command::new(almide()).args(["fmt", "proj/ext.almd"]).current_dir(&base).output().expect("spawn");
     assert!(!o.status.success(), "fmt wrote through an explicit symlink");
     assert!(String::from_utf8_lossy(&o.stderr).contains("a symlink"), "{}", String::from_utf8_lossy(&o.stderr));

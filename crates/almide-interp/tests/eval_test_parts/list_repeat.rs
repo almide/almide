@@ -1,13 +1,3 @@
-// ── eval_test.rs, part 5: list.repeat over every element class ──
-//
-// include!-spliced into `tests/eval_test.rs`. `list.repeat` resolved to the
-// Int-declared registry core (`list_repeat`, stdlib/list_make.almd), whose
-// `prim.store64` refused a Float element as "a non-address" — so every fixture
-// that built a zero row with `list.repeat(0.0, n)` left the oracle
-// (matrix_dims_guard, module_var_alias_cow, matrix_packed_weight_family). The
-// op is element-type-blind, so it is served value-level like `chunk`; the
-// expected lines are native's (measured first, per crates/almide-interp/CLAUDE.md).
-
 #[test]
 fn list_repeat_over_every_element_class() {
     let src = r#"fn main() -> Unit = {
@@ -42,9 +32,6 @@ fn list_repeat_over_the_ceiling_aborts() {
     assert!(err.contains("repeat result too large"), "{err}");
 }
 
-// `bytes.repeat` joined the repeat family's ceiling (#4154): the interp runs
-// the self-hosted `bytes_repeat` body, so this pins that its guard aborts with
-// the native line rather than materializing a 2 GiB buffer.
 #[test]
 fn bytes_repeat_over_the_ceiling_aborts() {
     let src = r#"import bytes

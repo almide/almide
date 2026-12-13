@@ -1,46 +1,3 @@
-//! A stdlib call served by its declared runtime
-//! body when the linked self-hosted body cannot take the call (#4006, C1).
-//! Calls without a function argument use the same declaration checks and
-//! call witness; they invoke the runtime body without a closure adapter.
-//!
-//! A stdlib combinator (`list.fold`, `list.map`, `list.flat_map`,
-//! `option.map`, `matrix.map`) reaches the native render through the
-//! self-hosted body the registry links for it (`pipeline_native_selfhost.rs`).
-//! That body is written for the wasm leg's representation: `list_fold_str`
-//! serves a fold over any list of heap elements (all of them are one pointer
-//! wide there) but declares `List[String]`, and `matrix_map` takes the
-//! `List[List[Float]]` rows where the native matrix is v0's `AlmideMatrix`.
-//! A call whose argument kinds the linked body does not declare walls.
-//!
-//! Such a call is served instead by the runtime body its stdlib DECLARATION
-//! names (`@intrinsic("almide_rt_list_fold")`, the body v0 calls), the way
-//! the declared floor serves every other intrinsic (`crate::native_floor`).
-//! Nothing here names a stdlib fn: the route is read off the declaration of
-//! the fn the linked body implements (its registry call, or the fn it
-//! `@specializes`), its type params are bound from the call's argument kinds,
-//! and its function-typed params from the lambda the call passes.
-//!
-//! Declaration-backed routes are fallbacks of calls the linked body refuses.
-//! Registered parallel fan.map sites instead require their selected runtime
-//! before any sequential rendering (native_hof_parallel).
-//!
-//! The runtime body takes its closure as `Rc<dyn Fn>`; the render calls its
-//! static-dispatch twin (`static_twin`: the same body text with that param
-//! taken as `impl Fn`), so the closure costs no allocation and LLVM can
-//! inline the call, as the standard codegen's fused iterator chain does.
-//! The closure passed borrows a stack copy of the closure block's slots
-//! (scalar captures only: the env is a plain slot list) and calls the lifted
-//! lambda the block was built from, lending each element the way a
-//! `CallIndirect` lends a heap argument. The function-typed argument must be
-//! a closure block this function built from a lifted lambda, so the lambda
-//! and its signature are known; any other walls as before. A list argument
-//! the call is its last reader of moves into the runtime body; any other is
-//! copied, so the caller keeps its value either way.
-//!
-//! The site is recorded for the `native-calls` witness, which gives it a row
-//! against a runtime block (`certificate::native_calls_witness_with`): every
-//! heap argument is lent (mode 0), as the render hands it over.
-
 use crate::lower::LowerError;
 use crate::render_native::{var, wall, NTy, NativeSigKind, NativeSigs};
 use crate::render_native_closure as clo;
@@ -51,7 +8,6 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Mutex, OnceLock};
 
-/// A declared type over the declaration's type params.
 #[derive(Clone, Debug, PartialEq)]
 enum DTy {
     Var(String),
@@ -68,46 +24,29 @@ enum DTy {
     Tuple(Vec<DTy>),
     Opt(Box<DTy>),
     Result(Box<DTy>, Box<DTy>),
-    /// `Map[K, V]`: v0's runtime `AlmideMap<K, V>`, the generated map alias.
     Map(Box<DTy>, Box<DTy>),
     Set(Box<DTy>),
     Fn(Vec<DTy>, Box<DTy>),
 }
 
-/// The runtime route of one declared combinator.
 #[derive(Clone, Debug)]
 pub(crate) struct Hof {
     /// The runtime body the declaration names.
     pub symbol: String,
-    /// Each param's declared type and whether the runtime borrows it.
     params: Vec<(DTy, bool)>,
-    /// Mutable loans come from the source declaration and must agree with
-    /// the runtime's `&mut` signature. They never pass a copied receiver.
     mutable: Vec<bool>,
-    /// Runtime slices whose elements dereference to the declared Matrix.
     matrix_ref_lists: Vec<bool>,
     ret: DTy,
-    /// The runtime body's static-dispatch twin (`static_twin`) and every
-    /// other runtime item the body reaches.
     items: Vec<&'static str>,
     /// The twin's name.
     pub twin: String,
     bounds: Vec<(String, almide_lang::capability_bounds::Cap)>,
-    /// The `@reuse` declaration's route (#3707): the param its owned twin
-    /// takes by value and that twin's static-dispatch name. A call that is
-    /// the last reader of that argument hands it over instead of the
-    /// borrowing body copying it into its result.
     owned: Option<(usize, String)>,
-    /// The `@instance_factory` declaration (ADR-0020 §5.5): the serving param
-    /// and the stem of the runtime's hooks. The call hands the runtime a
-    /// factory that builds that argument again on a worker's thread.
     factory: Option<(usize, String)>,
 }
 
 include!("native_hof_decl_types.rs");
 
-/// The runtime's Rust spelling of a declared type agrees with it (squashed);
-/// `Some(by_ref)` when it does.
 fn rust_agrees(d: &DTy, r: &str) -> Option<bool> {
     let by_ref = r.starts_with('&');
     let r = r.strip_prefix('&').unwrap_or(r);
@@ -115,7 +54,6 @@ fn rust_agrees(d: &DTy, r: &str) -> Option<bool> {
     ok.then_some(by_ref)
 }
 
-/// [`rust_agrees`] for the leaf types; `None` for a composite.
 fn scalar_agrees(d: &DTy, r: &str, by_ref: bool) -> Option<bool> {
     Some(match d {
         DTy::Unit => (r == "()" || r.is_empty()) && !by_ref,
@@ -132,13 +70,9 @@ fn scalar_agrees(d: &DTy, r: &str, by_ref: bool) -> Option<bool> {
     })
 }
 
-/// [`rust_agrees`] for the composite types (every leaf is [`scalar_agrees`]'s).
 fn composite_agrees(d: &DTy, r: &str, by_ref: bool) -> bool {
     match d {
         DTy::Tuple(_) => r.starts_with('(') && r.ends_with(')') && !by_ref,
-        // A runtime generic standing for a concrete declared element
-        // (`fn f<M: Deref<Target = AlmideMatrix>>(xs: &[M])`) carries a bound
-        // the native element kind need not meet: not this route's.
         DTy::List(e) => {
             let inner = r.strip_prefix("AlmideList<").and_then(|x| x.strip_suffix('>')).or_else(|| r.strip_prefix('[').and_then(|x| x.strip_suffix(']')));
             let bare_param = inner.is_some_and(|i| !i.is_empty() && i.chars().all(|c| c.is_ascii_uppercase()));
@@ -153,7 +87,6 @@ fn composite_agrees(d: &DTy, r: &str, by_ref: bool) -> bool {
     }
 }
 
-/// The registry call a linked impl fn serves.
 fn registry_call(impl_fn: &str) -> Option<String> {
     crate::mir_ops::self_host_runtime()
         .iter()
@@ -163,15 +96,11 @@ fn registry_call(impl_fn: &str) -> Option<String> {
         .or_else(|| unlinked(impl_fn).then(|| impl_fn.to_string()))
 }
 
-/// A bundled `module.fn` the registry links no body for: the call names its
-/// own declaration.
 fn unlinked(call: &str) -> bool {
     call.split_once('.').is_some_and(|(module, _)| almide_lang::stdlib_info::bundled_source(module).is_some())
         && !crate::mir_ops::self_host_runtime().iter().any(|(_, pairs)| pairs.iter().any(|(_, source)| *source == call))
 }
 
-/// A combinator only its declaration serves: no linked body, and a runtime
-/// body that takes a callback (a plain call keeps the declared floor).
 pub(crate) fn declared_only(call: &str) -> bool {
     (unlinked(call) || sequential_map_call(call)) && of(call).is_some_and(|h| h.params.iter().any(|(d, _)| matches!(d, DTy::Fn(..))))
 }
@@ -183,7 +112,6 @@ fn derive(impl_fn: &str) -> Option<Hof> {
     derive_explained(impl_fn).ok()
 }
 
-// [`derive`], with the step that refused.
 include!("native_hof_derive.rs");
 
 include!("native_hof_static.rs");
@@ -192,8 +120,6 @@ include!("native_hof_parallel.rs");
 include!("native_hof_specialize.rs");
 include!("native_hof_matrix.rs");
 
-/// The runtime route of the linked impl fn `impl_fn`, when the declaration
-/// of the stdlib fn it implements gives one.
 pub(crate) fn of(impl_fn: &str) -> Option<&'static Hof> {
     static CACHE: OnceLock<Mutex<HashMap<String, Option<&'static Hof>>>> = OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
@@ -205,22 +131,13 @@ pub(crate) fn of(impl_fn: &str) -> Option<&'static Hof> {
     made
 }
 
-/// Whether every runtime body a declared route of `call` may serve takes its
-/// param `k` by value, plainly (not a tuple list it converts, not beside a
-/// mutable loan it snapshots for): an argument handed there at its last use
-/// moves in (`runtime_arg`'s dying arm) where a borrowed one is copied. A
-/// site the render serves through the linked body instead lends it.
 pub(crate) fn takes_by_value(call: &str, k: usize) -> bool {
-    // The call names the linked body (`list_enumerate`) or its source call.
     let hofs: Vec<&Hof> = crate::mir_ops::self_host_runtime()
         .iter()
         .flat_map(|(_, pairs)| pairs.iter())
         .filter(|(implementation, source)| *source == call || *implementation == call)
         .filter_map(|(implementation, _)| of(implementation))
         .collect();
-    // A body with a callback is served only when the callback's types fit,
-    // which the render decides; one the linked body serves instead lends,
-    // and taken over there the caller would copy for nothing.
     !hofs.is_empty()
         && hofs.iter().all(|h| {
             !h.mutable.iter().any(|m| *m)
@@ -229,34 +146,19 @@ pub(crate) fn takes_by_value(call: &str, k: usize) -> bool {
         })
 }
 
-/// A declaration-backed generic route for a source call. The linker will
-/// still resolve its registered body; every actual call is type-checked by
-/// `plan` before that body can be replaced by the runtime implementation.
 pub(crate) fn declared_call(call: &str) -> bool {
     crate::mir_ops::self_host_runtime().iter().any(|(_, pairs)| {
         pairs.iter().any(|(implementation, source)| *source == call && of(implementation).is_some())
     }) || (crate::host_ops::host_op_for_call_name(call).is_some() && of(call).is_some()) || declared_only(call)
 }
 
-// ── per-render state ──
-
 #[derive(Default)]
 struct State {
-    /// The function and op being rendered, and whether the caller hands an
-    /// argument over at that op (a call-site move follows it).
     at: Option<(String, usize, bool)>,
-    /// The lifted lambda each closure block of the current function was built from.
     origins: BTreeMap<ValueId, (String, Vec<ValueId>)>,
-    /// The sites served here: (function, op index) → the runtime symbol.
     sites: BTreeMap<(String, usize), String>,
-    /// The linked bodies the served sites left unreached, dropped for the
-    /// final render: a call to one is served here or walls.
     pruned: BTreeSet<String>,
-    /// The closure blocks only served sites read (`elidable`): their slots
-    /// reach the call as its stack env, so the block itself is not built.
     elided: BTreeSet<(String, ValueId)>,
-    /// The lambdas a served `list.flat_map` calls through their array twin
-    /// (`array_twins`): each one's literal arity and result value.
     array_twins: BTreeMap<String, (usize, ValueId)>,
 }
 
@@ -264,15 +166,10 @@ thread_local! {
     static STATE: RefCell<State> = RefCell::new(State::default());
 }
 
-/// Clear the per-render state (`pruned` names the linked bodies the final
-/// render no longer carries).
 pub(crate) fn reset(pruned: BTreeSet<String>, elided: BTreeSet<(String, ValueId)>) {
     STATE.with(|s| *s.borrow_mut() = State { pruned, elided, ..State::default() });
 }
 
-/// Capability graph projection of the exact selected runtime sites. Host
-/// calls use their declared capability row even after their linked body is
-/// pruned. FuncRef edges are unchanged, so callback effects remain reachable.
 pub(crate) fn capability_program(functions: Vec<MirFunction>) -> BTreeMap<String, MirFunction> {
     let sites = sites();
     functions.into_iter().map(|mut f| {
@@ -285,14 +182,11 @@ pub(crate) fn capability_program(functions: Vec<MirFunction>) -> BTreeMap<String
     }).collect()
 }
 
-/// `op` of `func` builds a closure block the final render does not build.
 pub(crate) fn elided(func: &MirFunction, op: &Op) -> bool {
     let Op::ListLit { dst, .. } = op else { return false };
     STATE.with(|s| s.borrow().elided.contains(&(func.name.clone(), *dst)))
 }
 
-/// The closure blocks of `functions` that nothing but the served `sites`
-/// reads (its releases aside, which erase to scope end on this render).
 pub(crate) fn elidable(functions: &[MirFunction], sites: &BTreeMap<(String, usize), String>) -> BTreeSet<(String, ValueId)> {
     let mut out = BTreeSet::new();
     for f in functions {
@@ -318,12 +212,6 @@ pub(crate) fn elidable(functions: &[MirFunction], sites: &BTreeMap<(String, usiz
     out
 }
 
-/// The sites served so far.
-/// Record a site another route served through the runtime body `symbol`
-/// its declaration names (the slicing / viewing twins of
-/// `render_native_slices`, #4930): the native-calls witness then binds the
-/// call to that body's runtime block, as for a site served here, instead of
-/// to a program function the render does not call.
 pub(crate) fn record_served(function: &str, at: usize, symbol: &str) {
     STATE.with(|st| st.borrow_mut().sites.insert((function.to_string(), at), symbol.to_string()));
 }
@@ -332,23 +220,18 @@ pub(crate) fn sites() -> BTreeMap<(String, usize), String> {
     STATE.with(|s| s.borrow().sites.clone())
 }
 
-/// `name` is a linked body the final render dropped.
 pub(crate) fn pruned(name: &str) -> bool {
     STATE.with(|s| s.borrow().pruned.contains(name))
 }
 
-/// The lifted lambda the closure block `v` of the function being rendered
-/// was built from.
 pub(crate) fn lambda_of(v: ValueId) -> Option<String> {
     STATE.with(|s| s.borrow().origins.get(&v).map(|(name, _)| name.clone()))
 }
 
-/// The function being rendered.
 pub(crate) fn current_fn() -> Option<String> {
     STATE.with(|s| s.borrow().at.as_ref().map(|(f, _, _)| f.clone()))
 }
 
-/// The render is at op `i` of `func`.
 pub(crate) fn at(func: &MirFunction, i: usize) {
     STATE.with(|s| {
         let mut s = s.borrow_mut();
@@ -360,8 +243,6 @@ pub(crate) fn at(func: &MirFunction, i: usize) {
     });
 }
 
-/// The closure blocks `func` builds from a lifted lambda: an all-scalar env
-/// is the slot list `[FuncRef, 0, captures…]` (`materialize_closure_block`).
 fn closure_origins(func: &MirFunction) -> BTreeMap<ValueId, (String, Vec<ValueId>)> {
     let refs: BTreeMap<ValueId, &str> = func
         .ops
@@ -410,26 +291,11 @@ fn closure_origins(func: &MirFunction) -> BTreeMap<ValueId, (String, Vec<ValueId
     out
 }
 
-// ── rendering a served call ──
-
 include!("native_hof_types.rs");
 include!("native_hof_mut.rs");
 
-/// A declared `Float` result read off a lambda that may return it as a real
-/// `f64` or as its i64 bits (the lane the MIR carries a Float in): both are
-/// the same Float.
 const LANE_F64: &str = "trait AlmdLaneF64 { fn lane_f64(self) -> f64; }\nimpl AlmdLaneF64 for f64 { #[inline] fn lane_f64(self) -> f64 { self } }\nimpl AlmdLaneF64 for i64 { #[inline] fn lane_f64(self) -> f64 { f64::from_bits(self as u64) } }";
 
-/// The adapter: a closure, borrowing the env array `env` (a copy of the
-/// closure block's scalar slots), that calls the lifted lambda `lambda`
-/// (params of kinds `ps`) on each element it is lent. `bits[i]`: how that
-/// param crosses into the lambda's lane ([`Lane`]). `ret_lane`: a declared
-/// `Float` result is read through [`LANE_F64`], a declared `Bool` one is
-/// tested `!= 0`; else the lambda's result kind `ret` is the runtime's.
-///
-/// `lent[i]`: the runtime hands that param a reference (the payload of a
-/// lent `Option` receiver, [`lent_var`]); the lambda borrows it as it is, or
-/// takes the one copy it asks for.
 fn adapter(lambda: Option<&str>, env: &str, (ps, moved, lent, strs): (&[NativeSigKind], &[bool], &[bool], &[bool]), bits: &[Lane], (ret, ret_lane): (NativeSigKind, Lane)) -> Option<String> {
     if ps.iter().chain([&ret]).any(|k| matches!(k, NativeSigKind::Narrow { .. })) {
         return None;
@@ -466,9 +332,6 @@ fn adapter(lambda: Option<&str>, env: &str, (ps, moved, lent, strs): (&[NativeSi
     Some(format!("|{}| -> {ret_ty} {{ {call} }}", params.join(", ")))
 }
 
-/// How a closure param or result the runtime spells crosses into the
-/// lambda's i64 lane: as is, a runtime `f64` taken as its bits, or a runtime
-/// `bool` taken as 0/1.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Lane {
     Same,
@@ -476,11 +339,6 @@ enum Lane {
     Bool,
 }
 
-/// The type param `A` of the `Option[A]` receiver `k` of `h`, when a call
-/// may hand that receiver lent (`Option<&A>`): the runtime takes it by
-/// value, `A` is unbounded and reaches nothing but the params of the one
-/// callback — never the result, another argument, or what the callback
-/// returns — so no owned `A` is ever asked of the call.
 fn lent_var(h: &Hof, k: usize) -> Option<&str> {
     let (DTy::Opt(e), false) = h.params.get(k)? else { return None };
     let DTy::Var(t) = &**e else { return None };
@@ -510,14 +368,10 @@ fn mentions_var(d: &DTy, t: &str) -> bool {
 
 include!("native_hof_lent.rs");
 
-/// The stdlib combinator `name` may be handed its `Option` argument `k`
-/// lent ([`lent_var`]).
 pub(crate) fn lends_receiver(name: &str, k: usize) -> bool {
     !parallel_selected(name) && of(name).is_some_and(|h| lent_var(h, k).is_some())
 }
 
-/// One non-function argument in the runtime's mode: borrowed as is, or owned
-/// — moved when the call is its last reader, else copied.
 fn runtime_arg(code: &str, got: NTy, by_ref: bool, dying: bool) -> String {
     let owned = matches!(got, NTy::Str | NTy::Vec | NTy::VecStr | NTy::Rec(_) | NTy::Res | NTy::ResStr);
     match (by_ref, got) {
@@ -532,9 +386,6 @@ fn runtime_arg(code: &str, got: NTy, by_ref: bool, dying: bool) -> String {
     }
 }
 
-/// The call's argument codes and kinds; a closure block this render does
-/// not build stands as a block (its slots are the env). `None` = an argument
-/// the render cannot spell.
 fn call_args(call: &crate::render_native::NativeCall<'_>, fname: &str, tys: &BTreeMap<ValueId, NTy>) -> Option<Vec<(String, NTy)>> {
     call.args
         .iter()
@@ -547,8 +398,6 @@ fn call_args(call: &crate::render_native::NativeCall<'_>, fname: &str, tys: &BTr
 
 include!("native_hof_callbacks.rs");
 
-/// Render `call` (to the linked body `call.name`) through its runtime body.
-/// `Ok(false)` = this route does not serve it (the caller's wall stands).
 pub(crate) fn try_render(
     call: crate::render_native::NativeCall<'_>,
     user_fns: &BTreeMap<&str, &MirFunction>,
@@ -581,11 +430,8 @@ pub(crate) fn try_render(
     Ok(true)
 }
 
-/// A served call: the expression, its result kind, the env bindings before
-/// it, and the shims it needs.
 type Served = (String, NTy, Vec<String>, Vec<&'static str>, Vec<crate::render_native_bounds::Slot>);
 
-/// The served rendering of `call`, or `None` when this route does not serve it.
 fn plan(
     call: &crate::render_native::NativeCall<'_>,
     user_fns: &BTreeMap<&str, &MirFunction>,
@@ -635,8 +481,6 @@ fn plan(
         }
         rendered.push(declared_arg(&cx, &mut env, &mut side, (hof, k), (d, *by_ref), (a, code.as_str(), *t))?);
     }
-    // The callback takes the payload by reference: the Option is handed as
-    // it is held (`Option<&A>`), not as the owned copy `code` spells.
     if let (Some((k, v, _)), true) = (lent, side.lent) {
         rendered[k] = var(v);
     }
@@ -658,21 +502,15 @@ fn plan(
 include!("native_hof_plan.rs");
 include!("native_hof_owned.rs");
 
-/// [`plan`]'s rendering of the plain value argument `k` of the call at op
-/// `at` (`a`, rendered as `code`, of kind `t`).
 fn value_arg(hof: &Hof, (at, k): (usize, usize), (a, code, t): (&CallArg, &str, NTy), side: &mut FnArgOut) -> String {
     let by_ref = hof.params[k].1;
     if hof.mutable.iter().any(|m| *m) {
-        // Evaluate the other values before lending the receiver
-        // exclusively, including an argument that reads its alias.
         let snapshot = format!("__arg_{}_{}", at, k);
         let owned = crate::render_native::owned_nty(t);
         let value = runtime_arg(code, t, false, false);
         side.prelude.push(format!("let {snapshot} = {value};"));
         return if by_ref { runtime_arg(&snapshot, owned, true, false) } else { snapshot };
     }
-    // A borrowed payload whose carrier dies at the call: the
-    // payload itself, moved out, where the param takes it by value.
     let taken = match a {
         CallArg::Handle(v) if !by_ref => crate::render_native_move::taken_arg(*v).and_then(|take| {
             let owned = crate::render_native::owned_nty(t);
@@ -690,8 +528,6 @@ fn value_arg(hof: &Hof, (at, k): (usize, usize), (a, code, t): (&CallArg, &str, 
     }
 }
 
-/// A call the linked body `call.name` refused with `refused`: served here,
-/// or that refusal stands.
 pub(crate) fn serve_or(
     refused: LowerError,
     call: crate::render_native::NativeCall<'_>,
@@ -706,7 +542,6 @@ pub(crate) fn serve_or(
     }
 }
 
-/// A call to a linked body the final render dropped, served here or walled.
 pub(crate) fn render_pruned(
     call: crate::render_native::NativeCall<'_>,
     user_fns: &BTreeMap<&str, &MirFunction>,
@@ -720,9 +555,6 @@ pub(crate) fn render_pruned(
     }
 }
 
-/// Drop the linked bodies (`linked`) nothing reaches once the served `sites`
-/// call the runtime instead: the roots are every other function, the edges
-/// every call and fn reference but the served sites'. Returns the dropped names.
 pub(crate) fn prune(
     functions: &mut Vec<MirFunction>,
     linked: &BTreeSet<String>,
@@ -751,8 +583,6 @@ pub(crate) fn prune(
 
 #[cfg(test)]
 mod tests {
-    /// Each linked combinator a native call can refuse has its runtime
-    /// route, read off the declaration of the fn it implements.
     #[test]
     fn the_linked_combinators_have_their_runtime_route() {
         for (impl_fn, symbol) in [
@@ -778,8 +608,6 @@ mod tests {
         }
     }
 
-    /// A linked body with no function-typed param has the route its
-    /// declaration names, called as it is (no static twin).
     #[test]
     fn a_body_without_a_function_param_calls_its_runtime_body_as_it_is() {
         let derived = super::derive_explained("list_contains_str");
@@ -799,9 +627,6 @@ fn declared_result(call: &crate::render_native::NativeCall<'_>, user_fns: &BTree
     rec::declared_kind(key)
 }
 
-/// Refuse a representation-specialized library body whose declared result
-/// disagrees with the source call. Its declaration-backed runtime adapter
-/// can then instantiate the real result type, including empty constructors.
 pub(crate) fn check_result(call: &crate::render_native::NativeCall<'_>, user_fns: &BTreeMap<&str, &MirFunction>, sigs: &NativeSigs) -> Result<(), LowerError> {
     if of(call.name).is_none() { return Ok(()); }
     if let (Some(want), Some((_, Some(got)))) = (declared_result(call, user_fns), sigs.get(call.name)) {

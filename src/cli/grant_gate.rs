@@ -318,11 +318,6 @@ fn carried_to_tests(moved: &[Effect], proj: &Project, wanted: &mut Vec<WantedPla
     wanted.sort_by_key(|w| w.kind);
 }
 
-/// The stores the program's own store list is judged exact against
-/// (#5182). Only a program entry judges it: a module of an application or a
-/// test file reaches a part of what the package names. The names the other
-/// program entries of the package reach count as named; when one of them
-/// does not compile, what it names is not known and the list is not judged.
 fn program_store_list<'a>(proj: &'a Project, kind: RunKind, others: &mut Others<'_>) -> (Option<&'a [String]>, Vec<place_gate::PlaceUse>) {
     let Some(list) = proj.places.kv.as_deref().filter(|_| kind == RunKind::Program) else { return (None, Vec::new()) };
     match others.stores(Scope::Program, "") {

@@ -1,25 +1,3 @@
-//! Tail Call Optimization pass: converts self-recursive tail calls into loops.
-//!
-//! Transforms:
-//! ```text
-//! fn sum_to(n: Int, acc: Int) -> Int =
-//!   if n <= 0 then acc else sum_to(n - 1, acc + n)
-//! ```
-//! Into (conceptually):
-//! ```text
-//! fn sum_to(n: Int, acc: Int) -> Int {
-//!   var __tco_result = <default>
-//!   while true {
-//!     if n <= 0 { __tco_result = acc; break }
-//!     else { let __t0 = n - 1; let __t1 = acc + n; n = __t0; acc = __t1; continue }
-//!   }
-//!   __tco_result
-//! }
-//! ```
-//!
-//! This eliminates stack growth for self-recursive tail calls, critical for
-//! WASM where the stack is limited and there is no native tail call support.
-
 use std::collections::{HashMap, HashSet};
 use almide_ir::*;
 use almide_lang::types::Ty;
@@ -33,25 +11,14 @@ impl NanoPass for TailCallOptPass {
     fn name(&self) -> &str { "TailCallOpt" }
 
     fn targets(&self) -> Option<Vec<Target>> {
-        None // All targets benefit from TCO
+        None
     }
 
-    /// Runs on finalized param types (a String/&str mismatch otherwise); the
-    /// loop params it forces owned and `tco_owned_params` are read by the two
-    /// passes after it.
     fn depends_on(&self) -> Vec<&'static str> { vec!["BorrowInsertion"] }
     fn run_before(&self) -> Vec<&'static str> { vec!["CaptureClone", "CloneInsertion"] }
 
     fn run(&self, mut program: IrProgram, target: Target) -> PassResult {
-        // Collect: TCO'd function name → param positions whose borrow annotation
-        // was forced back to Own by the loop rewrite (i.e. the slots
-        // [`tco_kept_borrows`] refused). External call sites targeting these
-        // functions need their Borrow wrappers stripped to match the new
-        // signature — otherwise a &str arg is passed where String is expected.
         let mut reverted: HashMap<almide_base::intern::Sym, HashSet<usize>> = HashMap::new();
-        // #4456: native (Rust target) only, and never under a budget/timeout
-        // region — the inlined copies remove calls the deterministic meter
-        // would charge, the same reason the v1 rungs skip both rewrites there.
         let self_inline = target == Target::Rust
             && !almide_ir::meter_plan::program_has_regions(&program)
             && !almide_base::env::flag("ALMIDE_SELF_INLINE_OFF");
@@ -76,16 +43,12 @@ impl NanoPass for TailCallOptPass {
     }
 }
 
-/// The state one TCO sweep accumulates across every function it rewrites: the
-/// reverted-borrow map the caller uses to fix external call sites, the three
-/// codegen-annotation sets the rewrite feeds, and the read-only always-clone set.
 struct TcoRun<'a> {
     reverted: &'a mut HashMap<almide_base::intern::Sym, HashSet<usize>>,
     infer_bindings: &'a mut std::collections::BTreeSet<VarId>,
     deferred_init: &'a mut std::collections::BTreeSet<VarId>,
     tco_owned_params: &'a mut HashSet<VarId>,
     always_clone_vars: &'a HashSet<VarId>,
-    /// Run `almide_ir::self_inline` before the accumulator rewrite (#4456).
     self_inline: bool,
 }
 
@@ -105,12 +68,6 @@ fn run_tco(functions: &mut [IrFunction], var_table: &mut VarTable, run: &mut Tco
                 run.reverted.insert(fn_name, reverted_here);
             }
         } else {
-            // #2577: `f(p) = if C then B else f(A) + f(p - k)` → one call plus
-            // an accumulator loop. Shared with the structural wasm leg; its
-            // preconditions (Int only — never Float — pure scalar body,
-            // provable termination) live in `almide_ir::accum_tre`. On the
-            // Rust target the one-level self-recursive inlining (#4456) goes
-            // first, as on the v1 native rungs; what it declines gets the loop.
             if !(run.self_inline && almide_ir::self_inline::rewrite(func, var_table)) {
                 almide_ir::accum_tre::rewrite(func, var_table);
             }
@@ -118,8 +75,6 @@ fn run_tco(functions: &mut [IrFunction], var_table: &mut VarTable, run: &mut Tco
     }
 }
 
-/// Visit every Call/TailCall in the program; for any target that was TCO'd and
-/// had borrows reverted, strip the Borrow wrapper at the affected arg positions.
 struct TcoCallStripper<'a> {
     reverted: &'a HashMap<almide_base::intern::Sym, HashSet<usize>>,
 }
@@ -180,47 +135,20 @@ pub fn is_tco_candidate(func: &IrFunction) -> bool {
     if !(has_any && all_in_tail) {
         return false;
     }
-    // Only a `mut` parameter can be refused below, and this runs on every
-    // function in every borrow-inference round, so decide the common case
-    // without a second walk of the body.
     if !func.params.iter().any(|p| p.is_mut) {
         return true;
     }
-    // A `mut` parameter's borrow is not an optimisation: the language promises
-    // that the caller's `var` binding is what the callee writes into
-    // (`param_borrow` honours the keyword before any body policy). The loop
-    // form can keep that promise only for a slot [`tco_kept_borrows`] admits;
-    // a `mut` param REBOUND by a self-tail-call would have to store a reference
-    // to a loop-local. Refuse the rewrite for such a function rather than reset
-    // its borrow to `Own` — plain recursion is correct on every target, where
-    // the reset printed a silently wrong answer (#2293: `count_down(seen, 3)`
-    // said the caller saw 0 of 3 pushes).
     let kept = tco_kept_borrows(func, |_, p| p.is_mut || !matches!(p.borrow, ParamBorrow::Own));
     !func.params.iter().enumerate()
         .any(|(i, p)| p.is_mut && !kept.get(i).copied().unwrap_or(false))
 }
 
-/// Scan an expression tree, returning (has_any_self_call, all_self_calls_in_tail_position).
-///
-/// "Tail position" means:
-/// - The expression itself (top-level body)
-/// - Last expression in a Block
-/// - Both branches of an If
-/// - All arm bodies in a Match
-///
-/// NOT tail position:
-/// - Condition of If
-/// - Subject of Match
-/// - Inside BinOp, UnOp, or any compound expression
-/// - Block.stmts (only Block.expr can be tail)
 fn all_self_calls_in_tail_pos(expr: &IrExpr, fn_name: &str, is_effect: bool) -> (bool, bool) {
     match &expr.kind {
-        // Direct self-call in tail position
         IrExprKind::Call { target: CallTarget::Named { name }, .. } if name == fn_name => {
             (true, true)
         }
 
-        // If: condition is NOT tail, both branches ARE tail
         IrExprKind::If { cond, then, else_ } => {
             let cond_part = scan_non_tail(cond, fn_name);
             if disqualifies(cond_part) {
@@ -233,7 +161,6 @@ fn all_self_calls_in_tail_pos(expr: &IrExpr, fn_name: &str, is_effect: bool) -> 
             merge_tail(cond_part, branches)
         }
 
-        // Match: subject is NOT tail, arm bodies ARE tail
         IrExprKind::Match { subject, arms } => {
             let subj_part = scan_non_tail(subject, fn_name);
             if disqualifies(subj_part) {
@@ -249,7 +176,6 @@ fn all_self_calls_in_tail_pos(expr: &IrExpr, fn_name: &str, is_effect: bool) -> 
             })
         }
 
-        // Block: stmts are NOT tail, only the trailing expr is tail
         IrExprKind::Block { stmts, expr } => {
             let stmt_part = stmts.iter().fold((false, true), |acc, stmt| {
                 merge_tail(acc, scan_non_tail_stmt(stmt, fn_name))
@@ -259,14 +185,6 @@ fn all_self_calls_in_tail_pos(expr: &IrExpr, fn_name: &str, is_effect: bool) -> 
             })
         }
 
-        // #557: `expr!` / `expr?` wrapping a tail self-call. Since auto-? moved
-        // into the frontend (cc70ebc4), an effect fn's tail self-call reaches
-        // TCO already wrapped as `Try{Call self}` on every arm — without this
-        // arm `is_tco_candidate` returned false and the loop conversion was
-        // lost, so every implicitly-lifted recursive `effect fn` ran O(n) stack
-        // and crashed on BOTH targets. A `?` on a tail self-call is still a tail
-        // call: Ok continues the recursion, Err short-circuits (and in loop form
-        // the only Err sources are base cases, so the `?` is subsumed).
         IrExprKind::Try { expr: inner } | IrExprKind::Unwrap { expr: inner } => {
             match &inner.kind {
                 IrExprKind::Call { target: CallTarget::Named { name }, .. } if name == fn_name => (true, true),
@@ -274,20 +192,10 @@ fn all_self_calls_in_tail_pos(expr: &IrExpr, fn_name: &str, is_effect: bool) -> 
             }
         }
 
-        // #557: on the WASM arm ResultPropagation runs BEFORE TCO, so an effect
-        // fn's tail is already `Ok(<tail>)`. Treat the Ok wrapper as
-        // tail-transparent for effect fns (it is the propagation wrapper, not a
-        // user value) so `Ok(Try(Call self))` / `Ok(0)` are seen in tail
-        // position. For non-effect fns Ok is a real construction and stays
-        // opaque.
         IrExprKind::ResultOk { expr: inner } if is_effect => {
             all_self_calls_in_tail_pos(inner, fn_name, is_effect)
         }
 
-        // Anything else: scan for non-tail self-calls.
-        // Explicit-preserve: every remaining variant (including a Call that is
-        // NOT a self-call, which falls through the guarded arm above) delegates
-        // to scan_non_tail — same RHS the catch-all had, total-by-construction.
         IrExprKind::Call { .. }
         | IrExprKind::TailCall { .. } | IrExprKind::RuntimeCall { .. }
         | IrExprKind::LitInt { .. } | IrExprKind::LitFloat { .. }
@@ -318,19 +226,12 @@ fn all_self_calls_in_tail_pos(expr: &IrExpr, fn_name: &str, is_effect: bool) -> 
     }
 }
 
-/// Fold one part's `(has_self_call, all_in_tail_pos)` into a running answer.
-///
-/// `all` survives a part that has no self-call at all (`!h`), and otherwise
-/// demands that part's own calls were all in tail position (`a`) — the rule
-/// every composite arm applies to its children.
 fn merge_tail(acc: (bool, bool), part: (bool, bool)) -> (bool, bool) {
     let (has, all) = acc;
     let (h, a) = part;
     (has || h, all && (!h || a))
 }
 
-/// A part that contains a self-call NOT in tail position kills the rewrite
-/// outright — no later part can rescue it.
 fn disqualifies(part: (bool, bool)) -> bool {
     let (has, all) = part;
     has && !all
@@ -341,22 +242,11 @@ fn scan_non_tail(expr: &IrExpr, fn_name: &str) -> (bool, bool) {
     (has, !has)
 }
 
-/// Does this NON-tail expression contain a call to `fn_name`?
-///
-/// Arms are grouped by CHILD SHAPE, not by node family: the answer for every
-/// node that is not itself the self-call is "does any child contain one", so
-/// same-shaped variants share an arm. Exhaustive with no wildcard, so a new
-/// `IrExprKind` is a compile error here rather than a silently unscanned
-/// subtree.
 fn non_tail_self_call(expr: &IrExpr, fn_name: &str) -> bool {
     let has = |e: &IrExpr| non_tail_self_call(e, fn_name);
     match &expr.kind {
-        // The self-call itself. Its args are not scanned further: the call
-        // already disqualifies the function.
         IrExprKind::Call { target: CallTarget::Named { name }, .. } if name == fn_name => true,
 
-        // ── No children (and codegen-internal nodes that never carry a
-        // TCO-relevant self-call) ──
         IrExprKind::LitInt { .. } | IrExprKind::LitFloat { .. }
         | IrExprKind::LitStr { .. } | IrExprKind::LitBool { .. }
         | IrExprKind::Unit | IrExprKind::Var { .. } | IrExprKind::FnRef { .. }
@@ -368,8 +258,6 @@ fn non_tail_self_call(expr: &IrExpr, fn_name: &str) -> bool {
         | IrExprKind::EnvLoad { .. } | IrExprKind::IterChain { .. }
         | IrExprKind::Hole | IrExprKind::Todo { .. } => false,
 
-        // ── One child. A lambda is an independent scope, but a self-call in
-        // its body still disqualifies the direct tail-call rewrite. ──
         IrExprKind::UnOp { operand: e, .. } | IrExprKind::Lambda { body: e, .. }
         | IrExprKind::Member { object: e, .. } | IrExprKind::TupleIndex { object: e, .. }
         | IrExprKind::OptionalChain { expr: e, .. }
@@ -380,36 +268,28 @@ fn non_tail_self_call(expr: &IrExpr, fn_name: &str) -> bool {
         | IrExprKind::Borrow { expr: e, .. } | IrExprKind::BoxNew { expr: e }
         | IrExprKind::ToVec { expr: e } => has(e),
 
-        // ── Two children ──
         IrExprKind::BinOp { left: a, right: b, .. }
         | IrExprKind::UnwrapOr { expr: a, fallback: b }
         | IrExprKind::IndexAccess { object: a, index: b }
         | IrExprKind::MapAccess { object: a, key: b }
         | IrExprKind::Range { start: a, end: b, .. } => has(a) || has(b),
 
-        // ── Three children ──
         IrExprKind::If { cond, then, else_ } => has(cond) || has(then) || has(else_),
 
-        // ── A flat sequence of children ──
         IrExprKind::List { elements: xs } | IrExprKind::Tuple { elements: xs }
         | IrExprKind::Fan { exprs: xs } | IrExprKind::RustMacro { args: xs, .. } => {
             xs.iter().any(has)
         }
 
-        // ── Name-tagged children ──
         IrExprKind::Record { fields, .. } => fields.iter().any(|(_, v)| has(v)),
         IrExprKind::SpreadRecord { base, fields } => {
             has(base) || fields.iter().any(|(_, v)| has(v))
         }
 
-        // ── Shapes with their own traversal ──
         _ => non_tail_self_call_nested(expr, fn_name),
     }
 }
 
-/// The [`non_tail_self_call`] arms whose children are not a plain list of
-/// sub-expressions — calls, keyed containers, and the nodes carrying statement
-/// bodies or match arms.
 fn non_tail_self_call_nested(expr: &IrExpr, fn_name: &str) -> bool {
     let has = |e: &IrExpr| non_tail_self_call(e, fn_name);
     match &expr.kind {
@@ -442,7 +322,6 @@ fn non_tail_self_call_nested(expr: &IrExpr, fn_name: &str) -> bool {
         | IrExprKind::While { cond: lead, body } => {
             has(lead) || body.iter().any(|stmt| scan_non_tail_stmt(stmt, fn_name).0)
         }
-        // Every other kind is answered by `non_tail_self_call` itself.
         _ => false,
     }
 }

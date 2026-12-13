@@ -1,29 +1,3 @@
-//! Every error text the Codec derive builds embeds its input through C-418's
-//! escaper (#4263, security table row 22).
-//!
-//! `tests/runtime_err_text_operands_test.rs` holds C-418 over the runtime's
-//! source; a text the compiler SYNTHESIZES during lowering is outside what it
-//! reads. `T.decode_strict`'s `unknown key '<k>'` was one: the attacker's key
-//! was concatenated raw, so ESC, a bidi override or a newline reached the error
-//! and `http.decode_json`'s 400 body (C-436).
-//!
-//! This gate reads the derive's OUTPUT, not a list of messages: it lowers a
-//! program of Codec types only (records, nested records, lists, options, a
-//! variant with unit, tuple and record cases), so every function in the IR is
-//! one the derive emitted, and walks every string the IR builds by `+` or by
-//! interpolation. An operand passes when it is
-//!
-//! * a literal (the derive's own text: a type, field or case name),
-//! * a call to `string.__err_text` (C-418's escaper), or
-//! * a value computed from scalars only (`int.to_string(len)`): every argument
-//!   is a number or a Bool, so no text of the input reaches it.
-//!
-//! Anything else (a variable, a field read, a call taking text or a `Value`)
-//! is input text reaching an error raw, and fails the gate. An error handed
-//! back unchanged (`err(e)`) builds no text and is gated where it was made.
-//! The control `a_raw_operand_is_caught` runs the same predicate over
-//! hand-built twins of the old and new shapes and requires the old one caught.
-
 use almide::canonicalize;
 use almide::check::Checker;
 use almide::ir::visit::{walk_expr, IrVisitor};
@@ -44,7 +18,6 @@ fn lower(input: &str) -> IrProgram {
     lower_program(&prog, &checker.env, &checker.type_map)
 }
 
-/// Every Codec shape the derive has a builder for.
 const SRC: &str = "\
 type Geo: Codec = { lat: Float, label: String }
 type Address: Codec = { city: String, geo: Geo, tags: List[Geo], near: Option[Geo], spots: List[List[Geo]] }
@@ -65,11 +38,9 @@ fn is_escaper(e: &IrExpr) -> bool {
         if module.as_str() == "string" && func.as_str() == "__err_text")
 }
 
-/// Is `e`, as one piece of a text being built, free of raw input text?
 fn operand_ok(e: &IrExpr) -> bool {
     match &e.kind {
         IrExprKind::LitStr { .. } => true,
-        // A nested `+` is walked as a node of its own.
         IrExprKind::BinOp { op: BinOp::ConcatStr, .. } | IrExprKind::StringInterp { .. } => true,
         IrExprKind::Call { args, .. } => is_escaper(e) || args.iter().all(|a| is_scalar(&a.ty)),
         _ => is_scalar(&e.ty),
@@ -133,7 +104,6 @@ fn texts_of(ir: &IrProgram) -> Texts {
 fn every_derived_error_text_escapes_its_input() {
     let ir = lower(SRC);
     let names: Vec<String> = ir.functions.iter().map(|f| f.name.to_string()).collect();
-    // The walk reaches the strict family: without it the gate is vacuous.
     for want in ["Address.__strict", "Command.__strict", "Input.decode_strict"] {
         assert!(names.iter().any(|n| n == want), "the derive did not emit `{want}`; emitted: {names:?}");
     }
@@ -143,7 +113,6 @@ fn every_derived_error_text_escapes_its_input() {
         "a derived error text embeds input text without C-418's escaper (#4263):\n{}",
         texts.raw.join("\n")
     );
-    // Records and variant bodies each refuse an unknown key, escaped.
     assert!(texts.escaped >= 2, "expected the unknown-key texts to pass through string.__err_text; built {} pieces, {} escaped", texts.built, texts.escaped);
 }
 
@@ -162,8 +131,6 @@ fn module_call(m: &str, f: &str, args: Vec<IrExpr>) -> IrExpr {
     )
 }
 
-/// The old `unknown key '<k>'` (the key concatenated raw) is caught; the
-/// escaped key, a literal and `int.to_string(n)` are not.
 #[test]
 fn a_raw_operand_is_caught() {
     let mut vt = VarTable::new();

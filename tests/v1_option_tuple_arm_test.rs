@@ -1,14 +1,5 @@
-//! A statement `match` over an Option whose `some` arm destructures a tuple
-//! payload (`some((k, v)) => …`). The match that executes only the taken arm
-//! asked for the payload bound whole (`some(p)`), so the destructuring
-//! spelling fell to the both-arms form, which refuses any arm that calls or
-//! assigns ("match over an UNTRACKED subject", and "if over an unresolvable
-//! condition" when it sits in an `if` arm). The arm is now read as `some(p)`
-//! with `let (k, v) = p` first in its body.
 use std::process::Command;
 
-/// A heap pair from a stdlib-forwarding fn inside an `if` inside a `for`, and
-/// a scalar pair from a user fn driving a `while` through assignments.
 const DESTRUCTURED: &str = r##"fn cut(s: String) -> Option[(String, String)] = string.split_once(s, "=")
 
 fn step(xs: List[Int], at: Int) -> Option[(Int, Int)] =
@@ -58,9 +49,6 @@ effect fn main() -> Unit = {
 
 const DESTRUCTURED_STDOUT: &str = "a=1\nline 4: no key\nline 5: no =\n12\n";
 
-/// Arms the reading does not apply to: a literal component, a guard that
-/// reads the bound names, and a wildcard component beside them. Each is
-/// selected as before.
 const REFUTABLE: &str = r#"fn step(xs: List[Int], at: Int) -> Option[(Int, Int)] =
   if at < list.len(xs) then some((list.get(xs, at) ?? 0, at + 1)) else none
 

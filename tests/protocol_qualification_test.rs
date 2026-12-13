@@ -1,15 +1,3 @@
-//! #1589: protocol names are qualified by module the way types are.
-//!
-//! A protocol declared in another module is named `ports.Store`; the bare
-//! `Store` still resolves (it always has — protocol names resolved globally)
-//! but is a deprecation WARNING whose machine-applicable fix is exactly the
-//! qualified spelling. The qualified spelling marks the import used on its
-//! own, so the E060 unused-import fix never deletes the import a qualified
-//! bound or conformance depends on.
-//!
-//! Multi-file, so it cannot live in tests/diagnostics (a fixture there must
-//! produce an ERROR; this is a warning on a program that still compiles).
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -35,7 +23,6 @@ fn check_json(dir: &Path) -> (i32, Vec<serde_json::Value>) {
         .current_dir(dir)
         .output()
         .expect("almide check");
-    // #4590: one envelope line; the rows are its `diagnostics` array.
     let envelope: serde_json::Value = serde_json::from_slice(&out.stdout).expect("one JSON envelope on stdout");
     let diags = envelope["diagnostics"].as_array().cloned().expect("a diagnostics array");
     (out.status.code().unwrap_or(-1), diags)
@@ -58,8 +45,6 @@ fn a_bare_cross_module_protocol_name_warns_with_the_qualified_spelling_as_its_fi
         assert_eq!(w["applicability"], "machine-applicable");
         assert_eq!(w["suggestions"][0]["replacement"], "ports.Store");
     }
-    // The fix replaces exactly the name: `type Mem: Store` col 11..16,
-    // `[S: Store]` col 10..15.
     let spans: Vec<(i64, i64, i64)> = warns
         .iter()
         .map(|w| {
@@ -77,7 +62,6 @@ fn the_qualified_spelling_is_clean_and_keeps_its_import_through_almide_fix() {
     let (code, diags) = check_json(&dir);
     assert_eq!(code, 0, "{diags:?}");
     assert!(diags.is_empty(), "the qualified spelling has nothing to report: {diags:?}");
-    // `almide fix` judges imports syntactically; the qualifier is the use.
     let fix = Command::new(almide())
         .args(["fix", "src/main.almd"])
         .current_dir(&dir)

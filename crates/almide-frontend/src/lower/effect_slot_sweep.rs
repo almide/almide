@@ -1,24 +1,3 @@
-//! The effect-slot sweep (#4545): every place a PURE fn value fills an
-//! `effect (A) -> B` slot gets the ok(...) adapter, once, over the lowered IR.
-//!
-//! The adapter itself is `adapt_fn_value_to_effect_slot` (#1148). Lowering
-//! calls it at two sites, a direct call's argument and an annotated `let`.
-//! Every other route a value takes into a slot skipped it: the argument of a
-//! piped call (`v |> on_click(f)`), a computed call (`h(f)` with `h` a fn
-//! value), a record field and a spread override (`{ ...v, on_click: f }`), a
-//! fn or lambda return, a list element, an assignment. The IR then handed a
-//! `() -> Unit` value to a `() -> Result[Unit, String]` slot, which the wasm
-//! leg refused (E082 `ty-mismatch:Fn`) and the native leg could not type.
-//!
-//! The sweep reads each slot's type from the IR before the carrier
-//! normalization (`normalize_effect_fn_types`) erases the effect marker, and
-//! runs before `finalize_ir_program`, so use counts and auto-try see the
-//! adapted values. It is idempotent: a value that already returns the
-//! carrier — an adapted argument, a lambda the checker typed against the
-//! slot, a named effect fn's value — is left as it is, so the two lowering
-//! sites keep their output byte for byte and the sweep only reaches the
-//! values they never saw.
-
 use std::collections::HashMap;
 use almide_base::intern::{Sym, sym};
 use almide_ir::*;
@@ -26,8 +5,6 @@ use almide_ir::visit_mut::IrMutVisitor;
 use crate::types::Ty;
 use super::LowerCtx;
 
-/// Adapt every pure fn value that fills an effect slot in `functions` and
-/// `top_lets` (the program being lowered).
 pub(super) fn adapt_effect_slots(ctx: &mut LowerCtx, functions: &mut [IrFunction], top_lets: &mut [IrTopLet]) {
     let own: HashMap<Sym, Vec<Ty>> = functions.iter()
         .map(|f| (f.name, f.params.iter().map(|p| p.ty.clone()).collect()))
@@ -47,20 +24,14 @@ pub(super) fn adapt_effect_slots(ctx: &mut LowerCtx, functions: &mut [IrFunction
 
 struct Sweep<'c, 'a> {
     ctx: &'c mut LowerCtx<'a>,
-    /// The declared param types of the fns this program lowers, by IR name.
     own: HashMap<Sym, Vec<Ty>>,
 }
 
 impl Sweep<'_, '_> {
-    /// Whether `slot` is an effect fn type (read through an alias).
     fn is_effect_slot(&self, slot: &Ty) -> bool {
         matches!(self.ctx.env.resolve_named(slot), Ty::Fn { is_effect: true, .. })
     }
 
-    /// Adapt `val` to `slot` when `slot` is an effect fn type — or a list of
-    /// them filled by a list literal (`-> List[effect (A) -> B] = [f, g]`:
-    /// the checker types the literal by its elements, so the literal itself
-    /// never names the effect slot).
     fn adapt_in_place(&mut self, val: &mut IrExpr, slot: &Ty) {
         if let Ty::Applied(crate::types::TypeConstructorId::List, a) = self.ctx.env.resolve_named(slot)
             && let Some(elem) = a.first()
@@ -86,12 +57,6 @@ impl Sweep<'_, '_> {
         *val = super::expressions::adapt_fn_value_to_effect_slot(self.ctx, owned, &slot);
     }
 
-    /// A slot already in the adapted shape — a pure fn returning the
-    /// `Result` carrier, the type an adapted sibling (an `if` arm) has — met
-    /// by a pure fn value of the same arity that returns the bare value: the
-    /// value takes the same adapter, as at the effect slot it stands for.
-    /// The checker never lets a bare-return fn fill a pure carrier-return
-    /// slot, so this shape only arises from an effect slot.
     fn carrier_slot(&self, slot: &Ty, val_ty: &Ty) -> Option<Ty> {
         let Ty::Fn { params, ret, is_effect: false } = self.ctx.env.resolve_named(slot) else { return None };
         let Ty::Fn { params: vp, ret: vr, is_effect: false } = val_ty else { return None };
@@ -99,9 +64,6 @@ impl Sweep<'_, '_> {
             .then(|| Ty::Fn { params: vp.clone(), ret: vr.clone(), is_effect: true })
     }
 
-    /// The arms of an `if` / `match` agree on one type again after the sweep
-    /// adapted some of them (#4768: `if c then unwrap_or_else(v, …) else
-    /// secret.new(f)`, where only the first arm met the handler slot).
     fn reconcile_arms(&mut self, expr: &mut IrExpr) {
         let split = match &expr.kind {
             IrExprKind::If { then, else_, .. } => then.ty != else_.ty,
@@ -137,19 +99,8 @@ impl Sweep<'_, '_> {
         }
     }
 
-    /// #4768: a slot that is not itself an effect fn type can still hold one
-    /// inside it (`Secret[HttpHandler]`, `Result[Secret[HttpHandler], E]`).
-    /// A value that reaches such a slot through `ok(..)` / `some(..)` or
-    /// through a generic call (`secret.new(f)`, whose `T` the slot names) is
-    /// adapted at the position the slot gives it, and its type is re-derived
-    /// from the adapted parts. A value whose parts need no adapter keeps the
-    /// types it had.
     fn adapt_through(&mut self, val: &mut IrExpr, slot: &Ty) {
         use crate::types::TypeConstructorId as C;
-        // Only an expression that holds a pure fn value can need the
-        // adapter. Asking the expression keeps the sweep linear in the
-        // program: the types it would otherwise unify are shared trees whose
-        // unfolded size can double per line (#4114, ADR-0030 D5).
         if !holds_fn_value(val) {
             return;
         }
@@ -188,15 +139,6 @@ impl Sweep<'_, '_> {
         }
     }
 
-    /// Adapt each argument of a generic call to its param with the type
-    /// variables bound by `seed` (what the call's slot names) and by the
-    /// OTHER arguments (`result.unwrap_or(v, secret.new(f))` with `v:
-    /// Result[Secret[HttpHandler], E]` gives `f` the handler slot). When an
-    /// argument's type changes, the call's type and type args are re-derived
-    /// from the adapted arguments.
-    /// `before` is the argument types to compare against: the visitor passes
-    /// them as they were before it walked the arguments, so a call whose
-    /// argument an inner step adapted is re-derived too.
     fn adapt_generic_args(&mut self, sig: &crate::types::FnSig, args: &mut [IrExpr], seed: &HashMap<Sym, Ty>, ty: &mut Ty, type_args: &mut Vec<Ty>, before: Option<Vec<Ty>>) {
         let before: Vec<Ty> = before.unwrap_or_else(|| args.iter().map(|a| a.ty.clone()).collect());
         for i in 0..args.len().min(sig.params.len()) {
@@ -226,7 +168,6 @@ impl Sweep<'_, '_> {
         }
     }
 
-    /// The signature of a generic stdlib or program fn a call names.
     fn generic_sig(&self, target: &CallTarget) -> Option<crate::types::FnSig> {
         let env = self.ctx.env;
         let sig = match target {
@@ -241,7 +182,6 @@ impl Sweep<'_, '_> {
         (!sig.generics.is_empty() && sig.ret.has_typevar()).then_some(sig)
     }
 
-    /// The declared param types of a call's callee, when it is known.
     fn callee_params(&self, target: &CallTarget) -> Option<Vec<Ty>> {
         let env = self.ctx.env;
         let sig_params = |s: &crate::types::FnSig| s.params.iter().map(|(_, t)| t.clone()).collect::<Vec<_>>();
@@ -275,7 +215,6 @@ impl Sweep<'_, '_> {
         }
     }
 
-    /// The declared field types of a record literal of type `ty`.
     fn record_fields(&self, name: Option<Sym>, ty: &Ty) -> Option<Vec<(Sym, Ty)>> {
         let cur_mod = self.ctx.current_module.map(|m| m.as_str());
         let decl = name.and_then(|n| super::statements::declared_record_ty(self.ctx.env, n, cur_mod))
@@ -363,9 +302,6 @@ impl IrMutVisitor for Sweep<'_, '_> {
     }
 }
 
-/// Whether `e` holds a pure fn value an effect slot could need to adapt: a
-/// lambda, or a variable / fn name / call result whose own type is a pure
-/// fn (read at the top of each node's type only, never through it).
 fn holds_fn_value(e: &IrExpr) -> bool {
     struct Find(bool);
     impl almide_ir::visit::IrVisitor for Find {

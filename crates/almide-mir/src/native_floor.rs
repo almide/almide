@@ -1,30 +1,3 @@
-//! The native runtime floor, derived from declarations (#4006, family D).
-//!
-//! A stdlib call joins the verified native render's floor when its
-//! DECLARATION says how native code runs it: the bundled `.almd` source
-//! declares the fn `@intrinsic("almide_rt_X")`, and `almide_rt_X` is the v0
-//! native runtime's own body (runtime/rs, embedded by almide-codegen). The
-//! render calls that body verbatim, with the items it reaches inside the
-//! runtime, so the native output is v0's by construction, and v0 is the leg
-//! the cross-target corpus already holds byte-equal to wasm. Nothing here
-//! names a stdlib function: membership is read off the declaration, the
-//! argument and result conversions off the declared Almide types (one rule
-//! per TYPE), and the body off the runtime source.
-//!
-//! What stays out walls honestly, as before:
-//! - a fn with an Almide body (no `@intrinsic`), an `effect fn`, or one whose
-//!   declared types fall outside the per-type map below;
-//! - a runtime body whose Rust signature disagrees with that map;
-//! - a runtime body that reaches an item the native header does not carry: an
-//!   name the runtime or the v0 prelude defines (a type, a macro, a module, a
-//!   prelude fn) that is not an item it can take along (a top-level `fn` /
-//!   `const` / `static` defined once, with no `#[cfg]`). A name neither
-//!   defines is Rust's own. The resolver is lexical and conservative: what it
-//!   cannot place, it refuses. `the_declared_native_floor_compiles`
-//!   (tests/native_floor_compile_test.rs) compiles every admitted body
-//!   together under the native header, so a body the resolver let through
-//!   that rustc would reject fails a test, not a user's build.
-
 use almide_lang::ast::{AttrValue, Decl, TypeExpr};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Mutex, OnceLock};
@@ -32,170 +5,86 @@ use crate::native_runtime_types::RuntimeType;
 
 include!("native_floor_header.rs");
 
-/// A declared parameter's native kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FloorParam {
-    /// `Int` — the runtime takes `i64`.
     Int,
-    /// `Bool` — the runtime takes `bool`; the render's i64 tests `!= 0`.
     Bool,
-    /// `Float` — the runtime takes `f64`.
     Float,
-    /// `Float32` — decode the lane's low binary32 bits as an `f32`.
     Float32,
-    /// `String` — the runtime borrows `&str`.
     Str,
-    /// `List[E]` — the runtime borrows a slice (`&[T]` / `&Vec<T>`).
     List(ListElem),
-    /// `List[E]` passed to an owned runtime `Vec<T>` parameter.
     ListOwned(ListElem),
-    /// `Bytes` — the runtime borrows its `Vec<u8>` (`&Vec<u8>` / `&[u8]`).
     Bytes,
-    /// `mut b: Bytes` — the runtime writes the caller's own `Vec<u8>` in
-    /// place (`&mut Vec<u8>`): the MIR call with no result that edits its
-    /// argument's block, on a render where every binding owns its value.
     BytesMut,
-    /// The stdlib `Value` — v0's runtime `AlmideValue`, borrowed (`true`)
-    /// or by value (`false`).
     Value(bool),
-    /// An opaque stdlib value, borrowing or cloning the runtime's own type.
     Runtime(RuntimeType, bool),
-    /// A bare type parameter `A` that is the element of a `List[A]` param:
-    /// the runtime takes the element by value (`T`, false) or by reference
-    /// (`&T`, true), and the call site's list decides its kind.
     Elem(bool),
-    /// `Map[K, V]` — v0's runtime `AlmideMap`, borrowed (`true`) or by value
-    /// (`false`; the caller's map is moved in when the call is its last read).
     Map(bool),
-    /// The key `K` / the value `V` of the call's `Map[K, V]` param (by
-    /// reference when `true`); the map's kinds decide the native kind.
     MapKey(bool),
     MapVal(bool),
-    /// `List[(K, V)]` — the runtime takes a `Vec<(K, V)>` of Rust pairs.
     MapPairs,
-    /// The builtin `Matrix` — v0's runtime `AlmideMatrix`, borrowed (`true`)
-    /// or by value (`false`).
     Matrix(bool),
-    /// `Set[A]` — v0's runtime `AlmideSet`, borrowed (`true`) or by value
-    /// (`false`; the caller's set is moved in when the call is its last read).
     Set(bool),
-    /// The element `A` of the call's `Set[A]` param (by reference when
-    /// `true`); the set's kind decides the native kind.
     SetElem(bool),
 }
 
-/// A declared list's element type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ListElem {
     Int,
     Str,
-    /// `List[Value]` — a slice of the runtime `AlmideValue`.
     Value,
-    /// `List[(String, Value)]` — a slice of the runtime's
-    /// `(AlmideString, AlmideValue)` pairs (an object's entries).
     StrValuePairs,
-    /// `List[Float]` — a slice of `f64` (the render's list holds the bits).
     Float,
-    /// `List[Bool]` — a slice of `bool` (the render's list holds 0 / 1).
     Bool,
-    /// `List[List[Float]]` — a slice of `Vec<f64>` rows.
     FloatRows,
-    /// `List[Matrix]` — a slice of the runtime `AlmideMatrix`.
     Matrix,
-    /// `List[Bytes]` — a slice of the runtime's `Vec<u8>` blocks.
     Bytes,
-    /// A type parameter of the declaration: any list the render carries.
     Any,
 }
 
-/// A declared result's native kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FloorRet {
     Unit,
     Int,
-    /// `Bool` from a runtime `bool` (`as i64`) or `i64`.
     Bool,
     Float,
     Str,
-    /// `Result[Int | Bool | Float | Unit, String]` — the native Result
-    /// carrier (`None`: a Unit Ok, carried as 0).
     Res(Option<Scalar>),
-    /// `Result[String, String]` — the String-Ok carrier.
     ResStr,
-    /// `List[Int]` — an owned `Vec<i64>`.
     ListInt,
-    /// `List[String]` — a runtime `Vec<String>`, rebound as `Vec<AlmideString>`.
     ListStr,
-    /// `Bytes` — the runtime's own `Vec<u8>`.
     Bytes,
-    /// The stdlib `Value` — the runtime's own `AlmideValue`.
     Value,
     Runtime(RuntimeType),
-    /// Result<T, String>, optionally enclosed in Option (HTTP poll).
     RuntimeResult(RuntimeType, bool),
-    /// `Result[Value, String]` — the generated `Result<AlmideValue,
-    /// AlmideString>` carrier.
     ResValue,
-    /// `String?` — a runtime `Option<String>`, carried as the generated
-    /// `Option<AlmideString>`.
     OptStr,
-    /// `Result[List[String], String]` — the generated carrier of a
-    /// `Vec<AlmideString>`.
     ResListStr,
-    /// `Result[List[Value], String]` — the generated carrier of the runtime's
-    /// `Vec<AlmideValue>`.
     ResListValue,
-    /// `Result[List[Int], String]` — the generated carrier of a `Vec<i64>`
-    /// (`unix.__os_wait`'s ready descriptors).
     ResListInt,
     ResStrValuePairs,
-    /// The builtin `Matrix` — the runtime's own `AlmideMatrix`.
     Matrix,
-    /// `Matrix?` — the generated carrier of an `Option<AlmideMatrix>`.
     OptMatrix,
-    /// `List[Matrix]` — the generated list of the runtime's `AlmideMatrix`.
     ListMatrix,
-    /// `List[List[Float]]` — the runtime's `Vec<Vec<f64>>`, rebound as the
-    /// generated list of the render's float lists (each cell its bits).
     FloatRows,
-    /// `Set[A]` — the generated set alias of the call's set kind (its `Set[A]`
-    /// arg's, else the declared type of the value it binds).
     Set,
-    /// `List[A]` of the call's set.
     SetElems,
-    /// `Result[Bytes, String]` — the generated carrier of the runtime `Vec<u8>`.
     ResBytes,
-    /// `Result[String?, String]` — the generated carrier of an
-    /// `Option<AlmideString>`.
     ResOptStr,
-    /// `Result[Bytes?, String]` owns the optional raw byte buffer.
     ResOptBytes,
-    /// An optional owned list of strings returned by a host read.
     ResOptListStr,
-    /// The fs module's checked four-field metadata record.
     ResFileStat,
-    /// The process module's checked status record.
     ResProcessStatus,
-    /// A socket datagram: owned bytes, sender text, sender port.
     ResBytesStrInt,
-    /// `Int? | Bool? | Float?` — a runtime `Option` of the scalar, carried as
-    /// the native `Option<i64>` (`NTy::Opt`; a Float as its bits).
     Opt(Scalar),
-    /// A return typed by the element `A` of the call's `List[A]` param: `A`,
-    /// `A?` or `List[A]` (the call site's list decides the kind).
     Elem(ElemRet),
-    /// `Map[K, V]` — the generated map alias of the call's (key, value) kinds.
     Map,
-    /// `V?` / `List[K]` / `List[V]` of the call's map.
     MapOptVal,
     MapKeys,
     MapVals,
-    /// `List[(K, V)]` of the call's map: the runtime's `Vec<(K, V)>`, rebound
-    /// as the generated list of the program's `(K, V)` tuple.
     MapEntries,
 }
 
-/// A scalar kind a runtime value converts from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Scalar {
     Int,
@@ -203,18 +92,13 @@ pub(crate) enum Scalar {
     Float,
 }
 
-/// The shape of an element-typed return.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ElemRet {
-    /// `A`.
     Value,
-    /// `A?`.
     Opt,
-    /// `List[A]`.
     List,
 }
 
-/// One declared floor function.
 #[derive(Debug)]
 pub(crate) struct FloorFn {
     /// The runtime symbol the declaration names.
@@ -246,8 +130,6 @@ pub(crate) struct FloorFn {
     pub by_ref: Option<Box<FloorFn>>,
 }
 
-/// The floor entry the declaration of stdlib call `call` (`module.fn`) gives,
-/// or `None` when it gives none (see the module doc for what walls).
 pub(crate) fn declared(call: &str) -> Option<&'static FloorFn> {
     static CACHE: OnceLock<Mutex<HashMap<String, Option<&'static FloorFn>>>> = OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
@@ -259,9 +141,6 @@ pub(crate) fn declared(call: &str) -> Option<&'static FloorFn> {
     made
 }
 
-/// Whether a call to `name` returns the scalar-Ok Result carrier (`Some(false)`)
-/// or the String-Ok one (`Some(true)`) through the declared floor: the result
-/// rewrites seed their carrier values from it, as from a declared user fn.
 pub(crate) fn declared_result_carrier(name: &str) -> Option<bool> {
     match declared(name)?.ret {
         FloorRet::Res(_) => Some(false),
@@ -270,10 +149,6 @@ pub(crate) fn declared_result_carrier(name: &str) -> Option<bool> {
     }
 }
 
-/// Whether a floor call returns the scalar `Option<i64>` carrier: a declared
-/// `Int? | Bool? | Float?`, or a map's `V?` whose specialized body declares a
-/// scalar `V` (`map_get_skv(…) -> Int?`). The option rewrite seeds its
-/// carrier values from it, as from a declared user fn.
 pub(crate) fn declared_scalar_option(name: &str) -> bool {
     match declared(name).map(|f| f.ret) {
         Some(FloorRet::Opt(_)) => true,
@@ -287,12 +162,6 @@ pub(crate) fn declared_scalar_option(name: &str) -> bool {
     }
 }
 
-/// The scalar a stdlib fn declared `@scalar_text` turns into its canonical
-/// text: `Some(ScalarText::Int)` for an `Int` param (decimal digits),
-/// `Some(ScalarText::Bool)` for a `Bool` one (`true` / `false`),
-/// `Some(ScalarText::Float)` for a `Float` one (its `{}` Display), `None` for a
-/// fn without the declaration. The certified render folds such a call into
-/// the format string of the text it builds, reading only this declaration.
 pub(crate) fn declared_scalar_text(call: &str) -> Option<ScalarText> {
     static CACHE: OnceLock<Mutex<HashMap<String, Option<ScalarText>>>> = OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
@@ -304,7 +173,6 @@ pub(crate) fn declared_scalar_text(call: &str) -> Option<ScalarText> {
     made
 }
 
-/// What a `@scalar_text` fn formats.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ScalarText {
     Int,
@@ -315,9 +183,6 @@ pub(crate) enum ScalarText {
 fn scalar_text_of(call: &str) -> Option<ScalarText> {
     let (module, func) = call.split_once('.')?;
     let program = almide_lang::stdlib_info::bundled_source(module).and_then(almide_lang::parse_cached)?;
-    // A self-hosted body that declares the fn it specializes
-    // (`@specializes("float.__to_string_compound")`) has that fn's text, as
-    // the floor serves it as that fn ([`derive_for`]).
     let declared_here = program.decls.iter().any(|d| matches!(d, Decl::Fn { name, .. } if name.as_str() == func));
     if !declared_here {
         return specialized_target(call).filter(|t| t != call).and_then(|t| scalar_text_of(&t));
@@ -340,9 +205,6 @@ fn scalar_text_of(call: &str) -> Option<ScalarText> {
     })
 }
 
-/// The native kinds of the type arguments of a declared `ctor[…]` type whose
-/// arguments the native render carries as is: `Int`, `String`, a list of
-/// either.
 fn declared_kinds(t: &TypeExpr, ctor: &str) -> Option<Vec<NTy>> {
     let TypeExpr::Generic { name, args } = t else { return None };
     if name.as_str() != ctor {
@@ -365,7 +227,6 @@ fn declared_kinds(t: &TypeExpr, ctor: &str) -> Option<Vec<NTy>> {
         .collect()
 }
 
-/// A set built from a list arg holds that list's elements.
 fn set_list_agrees(params: &[FloorParam], args: &[(String, NTy)], e: NTy) -> bool {
     params.iter().zip(args).all(|(p, (_, got))| match p {
         FloorParam::List(ListElem::Any) | FloorParam::ListOwned(ListElem::Any) => match e {
@@ -377,9 +238,6 @@ fn set_list_agrees(params: &[FloorParam], args: &[(String, NTy)], e: NTy) -> boo
     })
 }
 
-/// Whether a floor call returning its list's element Option (`A?`) returns
-/// the scalar `Option<i64>` carrier: unless the self-hosted body registered
-/// under `call` declares another element (`list.get_str`'s `String?`).
 pub(crate) fn elem_option_is_scalar(call: &str) -> bool {
     specialized_ret(call).is_none_or(|t| match &t {
         TypeExpr::Generic { name, args } if is_option_name(name.as_str()) && args.len() == 1 => {
@@ -389,10 +247,6 @@ pub(crate) fn elem_option_is_scalar(call: &str) -> bool {
     })
 }
 
-/// [`takes_by_value`] holds only through the `@reuse` twin (the plain body
-/// borrows `k`): taking the container over pays only where the caller hands
-/// it over, and a caller that keeps it copies the whole container where the
-/// borrowing body copies what it returns (`list.take(xs, 8)` of a hundred).
 pub(crate) fn by_value_only_through_twin(call: &str, k: usize) -> bool {
     takes_by_value(call, k)
         && declared(call).is_some_and(|f| {
@@ -401,26 +255,13 @@ pub(crate) fn by_value_only_through_twin(call: &str, k: usize) -> bool {
         })
 }
 
-/// A declared param the runtime body itself takes by value: an owned
-/// container, or an element it stores (`set.insert(s, x)`'s `x`). A map's
-/// key is not: its set has a twin that borrows a `String` key. A runtime type
-/// the body takes by value (`http.set_status`'s response, #4771) is one too.
 fn plain_by_value(p: Option<&FloorParam>) -> bool {
     matches!(p, Some(FloorParam::Map(false) | FloorParam::Set(false) | FloorParam::Value(false) | FloorParam::Matrix(false) | FloorParam::ListOwned(_)
         | FloorParam::Elem(false) | FloorParam::SetElem(false) | FloorParam::Runtime(_, false)))
 }
 
-/// The declared return of the self-hosted body registered under `call`.
-/// Whether the declared floor fn of `call` takes its param `k` by value (the
-/// runtime body consumes it, or its `@reuse` twin does at a last use, where
-/// the borrowing body would copy that container into its result — an update
-/// that returns the same kind of container): a heap param handed there at
-/// its last use is the body's to give away. A twin whose borrowing body only
-/// reads the container (`map.values`) gains nothing from taking it over, and
-/// a caller that reads its argument again would copy it whole for the call.
 pub(crate) fn takes_by_value(call: &str, k: usize) -> bool {
     declared(call).is_some_and(|f| {
-        // The render calls the `_ref` twin where there is one: it lends.
         let f = f.by_ref.as_deref().unwrap_or(f);
         plain_by_value(f.params.get(k))
             || f.twin.as_ref().is_some_and(|t| {
@@ -436,15 +277,10 @@ pub(crate) fn takes_by_value(call: &str, k: usize) -> bool {
     })
 }
 
-/// Whether the declared floor fn of `call` borrows a list at param `k` (a
-/// slice: it reads the list and keeps no part of it).
 pub(crate) fn borrows_list(call: &str, k: usize) -> bool {
     declared(call).is_some_and(|f| matches!(f.params.get(k), Some(FloorParam::List(_))) && f.twin.as_ref().is_none_or(|t| t.0 != k))
 }
 
-/// The generated type of param `k` of the self-hosted body a floor call
-/// specializes, when that body spells a concrete one (`map.len_skv`'s
-/// `Map[String, V]` over a program's `Map[String, Int]` is not one).
 pub(crate) fn specialized_param_rec(call: &str, k: usize) -> Option<u16> {
     declared(call)?;
     let t = crate::mir_ops::self_host_runtime().iter().find_map(|(src, pairs)| {
@@ -509,8 +345,6 @@ pub fn declared_floor_source() -> String {
     out
 }
 
-/// The stdlib fn a self-hosted body registered under `call` declares it
-/// specializes (`@specializes("m.f")` on its declaration).
 fn specialized_target(call: &str) -> Option<String> {
     crate::mir_ops::self_host_runtime().iter().find_map(|(src, pairs)| {
         let (impl_fn, _) = pairs.iter().find(|(_, c)| *c == call)?;
@@ -529,7 +363,6 @@ fn specialized_target(call: &str) -> Option<String> {
     })
 }
 
-/// `m.f` when `body` is exactly `m.f(p1, …, pn)` over `params`.
 fn forwarded_call(body: &almide_lang::ast::Expr, params: &[almide_lang::ast::Param]) -> Option<String> {
     use almide_lang::ast::ExprKind;
     let ExprKind::Call { callee, args, named_args, .. } = &body.kind else { return None };
@@ -541,12 +374,6 @@ fn forwarded_call(body: &almide_lang::ast::Expr, params: &[almide_lang::ast::Par
     (passes_params && almide_lang::stdlib_info::is_bundled_module(module.as_str())).then(|| format!("{module}.{field}"))
 }
 
-/// The conformer call a protocol-generic stdlib fn answers with at a call
-/// whose args carry `args`: `list.join[T: Text](xs: List[T], sep: T) =
-/// T.__join(xs, sep)` over a `Vec<AlmideString>` is `string.__join`. The
-/// type parameter is bound from the first param that spells it (`T` or
-/// `List[T]`), and the conformer's fn is named the way the checker names
-/// it (`requirement_fn_name`) in the conformer's own module.
 pub(crate) fn protocol_instance(call: &str, args: &[NTy]) -> Option<String> {
     use almide_lang::ast::ExprKind;
     let (module, func) = call.split_once('.')?;
@@ -570,7 +397,6 @@ pub(crate) fn protocol_instance(call: &str, args: &[NTy]) -> Option<String> {
     if !passes_params || params.len() != args.len() {
         return None;
     }
-    // The conformer type the arg kinds bind the type parameter to.
     let bound = params.iter().zip(args).find_map(|(p, k)| match &p.ty {
         TypeExpr::Simple { name } if name == tp => conformer_of(*k),
         TypeExpr::Generic { name, args: ta } if name.as_str() == "List" && ta.len() == 1 && simple(&ta[0]) == Some(tp.as_str()) => {
@@ -583,7 +409,6 @@ pub(crate) fn protocol_instance(call: &str, args: &[NTy]) -> Option<String> {
         .then(|| format!("{conformer_module}.{}", almide_lang::stdlib_info::requirement_fn_name(bound, field.as_str())))
 }
 
-/// The builtin type a native value of kind `k` is.
 fn conformer_of(k: NTy) -> Option<&'static str> {
     match k {
         NTy::Str | NTy::StrRef => Some("String"),
@@ -592,7 +417,6 @@ fn conformer_of(k: NTy) -> Option<&'static str> {
     }
 }
 
-/// The builtin element type of a native list of kind `k`.
 fn conformer_of_list(k: NTy) -> Option<&'static str> {
     match k {
         NTy::VecStr | NTy::VecStrRef => Some("String"),
@@ -615,8 +439,6 @@ fn derive_explained(call: &str) -> Result<FloorFn, String> {
     derive_for(call, false)
 }
 
-/// The element type of the first list param the self-hosted body `call`
-/// names declares (`list.contains_str`'s `List[String]` → `String`).
 fn specialized_list_elem(call: &str) -> Option<String> {
     crate::mir_ops::self_host_runtime().iter().find_map(|(src, pairs)| {
         let (impl_fn, _) = pairs.iter().find(|(_, c)| *c == call)?;
@@ -630,10 +452,6 @@ fn specialized_list_elem(call: &str) -> Option<String> {
     })
 }
 
-/// Whether the element type of the first list param the self-hosted body
-/// `call` names declares holds a Float at any depth (`List[List[Float]]`'s
-/// `List[Float]`, `List[Float?]`'s `Float?`): the native render carries every
-/// such Float as its bits.
 pub(crate) fn specialized_list_elem_holds_float(call: &str) -> bool {
     fn holds_float(t: &TypeExpr) -> bool {
         match t {
@@ -676,13 +494,9 @@ fn floor_param(t: &TypeExpr, type_params: &BTreeSet<String>) -> Option<FloorPara
             "String" => Some(FloorParam::Str),
             "Bytes" => Some(FloorParam::Bytes),
             "Matrix" => Some(FloorParam::Matrix(false)),
-            // A `Handle` that reaches the native render is a Region's shared
-            // block (`native_region.rs`); an address is never rendered.
             "Handle" => Some(FloorParam::Runtime(crate::native_runtime_types::FFI_BLOCK, false)),
             n if n == VALUE_TYPE => Some(FloorParam::Value(false)),
             n if RuntimeType::of(n).is_some() => Some(FloorParam::Runtime(RuntimeType::of(n)?, false)),
-            // Whether it is a list's element is checked against the params,
-            // and its by-value/by-reference mode against the runtime, below.
             a if type_params.contains(a) => Some(FloorParam::Elem(false)),
             _ => None,
         },
@@ -691,7 +505,6 @@ fn floor_param(t: &TypeExpr, type_params: &BTreeSet<String>) -> Option<FloorPara
     }
 }
 
-/// The param kind of a `List[elem]`.
 fn floor_list_param(elem: &TypeExpr, type_params: &BTreeSet<String>) -> Option<FloorParam> {
     if let TypeExpr::Tuple { elements } = elem {
         let pair: Vec<Option<&str>> = elements.iter().map(simple).collect();
@@ -715,11 +528,8 @@ fn floor_list_param(elem: &TypeExpr, type_params: &BTreeSet<String>) -> Option<F
     Some(FloorParam::List(elem))
 }
 
-/// The stdlib's dynamic data model, as its declarations spell it (the one
-/// type `crate::lower::is_value_ty` names).
 const VALUE_TYPE: &str = "Value";
 
-/// The return kind of a `Result[ok, err]`.
 fn floor_ret_result(ok: &TypeExpr, err: &TypeExpr) -> Option<FloorRet> {
     if simple(err) != Some("String") {
         return None;
@@ -739,7 +549,6 @@ fn floor_ret_result(ok: &TypeExpr, err: &TypeExpr) -> Option<FloorRet> {
     }
 }
 
-/// `T?` parses as the generic `?`; `Option[T]` spells it out.
 fn is_option_name(n: &str) -> bool {
     n == "?" || n == "Option"
 }

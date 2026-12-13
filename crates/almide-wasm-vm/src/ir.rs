@@ -1,9 +1,3 @@
-//! The form a function body runs in. The validator translates each accepted
-//! body into a flat `Vec<Instr>` in one pass (REQ-VM-3): every branch already
-//! names its target index, the operand height to cut back to and whether one
-//! value crosses, so the interpreter keeps no label stack and a branch costs
-//! the same wherever it jumps.
-
 use crate::numeric::{Binary, Unary};
 use crate::types::ValType::{self, F64, I32, I64};
 
@@ -134,11 +128,9 @@ pub fn widen(op: &LoadOp, raw: u64) -> u64 {
 /// a 16-byte load and a 16-byte store, and nothing that computes on a vector.
 pub const VECTOR: &[&str] = &["v128.load", "v128.store"];
 
-/// The sub-opcodes of `VECTOR`, in its order.
 pub(crate) const V128_LOAD: u32 = 0;
 pub(crate) const V128_STORE: u32 = 11;
 
-/// A vector's width in bytes.
 pub(crate) const VECTOR_BYTES: u8 = 16;
 
 /// How many instructions of each kind the closed set holds: the control and

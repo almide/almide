@@ -1,14 +1,3 @@
-//! #4620 (owner ruling 2026-11-20): every native program fixes glibc's trim
-//! and mmap thresholds at startup. glibc adapts both at run time, so a
-//! program that frees and reallocates large blocks in a loop gave the top of
-//! its heap back to the kernel and faulted it in again every round (the
-//! fan-determinism probe p13: 26 s native against 4.3 s on wasm), and the
-//! instructions a program ran varied between runs.
-//!
-//! Both native routes open `main` with the setting: the standard codegen
-//! (`--target rust`, the fallback) and the certified render. On a glibc host
-//! the built binary imports `mallopt`.
-
 use std::process::Command;
 
 const PROGRAM: &str = "effect fn main() -> Unit = {\n  let s = string.repeat(\"ab\", 100000)\n  println(\"${string.len(s)}\")\n}\n";

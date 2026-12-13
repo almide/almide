@@ -1,7 +1,3 @@
-//! `@prim_op` is stdlib-only (#4006): it declares what a prim fn IS to the MIR
-//! lowering, so a user file writing it is E085, the same authority gate as
-//! `@intrinsic`. The control is the same file without the attribute.
-
 use std::process::Command;
 
 fn check(name: &str, src: &str) -> (Option<i32>, String) {

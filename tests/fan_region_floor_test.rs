@@ -1,31 +1,7 @@
-//! #3673: native runs every metered region shape the wasm leg runs, with the
-//! same charges (C-204 / C-205).
-//!
-//! #3669 linked the v1-rendered regions into the standard native codegen, and
-//! that render's subset still refused two kinds of region the wasm leg runs:
-//!
-//!   1. an arm that calls a stdlib fn the v1 render has no native body for
-//!      (`string.split`, `float.from`);
-//!   2. a region whose signature the two renders spell differently (a record,
-//!      a variant, a tuple, `List[String]`, `Option`, a closure).
-//!
-//! Each program below prints UNIT COUNTS read back at the budget boundary
-//! (the first budget that admits the arm, in charge units), race winners at
-//! the boundary, and the fallbacks of cut arms — so a charge that moved by one
-//! unit on either leg changes a printed line. The two legs must agree byte for
-//! byte on stdout and on the exit code.
-//!
-//! `almide app.almd --target rust` of a metered program builds on its own
-//! (item 3). The last test holds the standard codegen's own meter to the
-//! whole-program v1 render on the unit-exact boundary fixtures: with
-//! `ALMIDE_FORCE_METER_CODEGEN=1` a program that renders whole is metered by
-//! the standard codegen instead, and every observable must stay the same.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-/// A native build of one of these programs is a cargo build; a hang is a bug.
 const PER_RUN_LIMIT: Duration = Duration::from_secs(600);
 
 fn almide() -> &'static str {
@@ -36,7 +12,6 @@ fn wasmtime_available() -> bool {
     Command::new("wasmtime").arg("--version").output().is_ok_and(|o| o.status.success())
 }
 
-/// (exit code, stdout, stderr), the child killed past [`PER_RUN_LIMIT`].
 fn run_limited(mut cmd: Command) -> (Option<i32>, String, String) {
     let mut child = cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("spawn almide");
     let (mut so, mut se) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
@@ -75,8 +50,6 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-/// Run `src` on both targets and require byte-identical stdout and exit code,
-/// and a clean exit on both.
 fn assert_two_legs_agree(name: &str, src: &str) {
     if !wasmtime_available() {
         eprintln!("SKIP {name}: wasmtime is not installed, the wasm leg cannot run");
@@ -104,9 +77,6 @@ fn assert_two_legs_agree(name: &str, src: &str) {
     );
 }
 
-/// Item 1: arms that call a stdlib fn outside the v1 native floor. The
-/// self-hosted stdlib body the wasm leg links is a pool body and charges
-/// nothing; the unit counts below are the user fns' charges alone.
 const STDLIB_ARMS: &str = r#"fn spin(n: Int) -> Int = {
   var i = 0
   while i < n {
@@ -144,8 +114,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// Item 2: region signatures beyond the scalar boundary, and a cut arm whose
-/// callee returns a record or a `List[String]`.
 const REGION_SHAPES: &str = r#"type P = { x: Int, y: Int }
 
 type Shape = Circle(Int) | Square(Int, Int)
@@ -208,10 +176,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// The charges a region pays that the v1 floor never reached: a closure
-/// called through a value (one unit per hop), a callback written directly
-/// at a stdlib combinator (no hop), the size-proportional concat charge, and
-/// a closure built outside the region and called inside it.
 const CLOSURES_AND_CONCAT: &str = r#"fn spin(n: Int) -> Int = {
   var i = 0
   while i < n {
@@ -266,10 +230,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// A cut inside a fn that returns a record, a recursive variant, a variant
-/// with a payload, `Option`, `List[String]`, a map or a tuple: the cut
-/// returns that type's zero, and the region's fallback is what prints. The
-/// roomy budget prints the computed values.
 const CUT_ZEROS: &str = r#"type P = { x: Int, y: Int }
 
 type Tree = Leaf | Node(Tree, Int, Tree)
@@ -369,11 +329,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// Where a cut returns from. On the wasm leg a lambda written at a stdlib
-/// combinator is the combinator's loop body, so a cut at a charge site in
-/// that callback leaves the fn that made the call — the later elements, a
-/// division by zero among them, never run. A cut inside a CALLEE of the
-/// callback returns from the callee only, and the combinator runs on.
 const INLINE_CALLBACK_CUT: &str = r#"fn spin(n: Int) -> Int = {
   var i = 0
   while i < n {
@@ -434,12 +389,6 @@ fn rustc_available() -> bool {
     Command::new("rustc").arg("--version").output().is_ok_and(|o| o.status.success())
 }
 
-/// Item 3: `almide app.almd --target rust` stands alone for a metered
-/// program — it carries the codegen's meter and its runtime instead of
-/// region delegates into a module only the CLI appends. The emitted Rust
-/// compiles warning-free under plain rustc (`unused_comparisons` is the
-/// `compute.ns` clamp in `main`, emitted for every budget, metered or not),
-/// and the binary prints what the wasm leg prints.
 #[test]
 fn the_emitted_rust_of_a_metered_program_builds_and_runs_on_its_own() {
     if !wasmtime_available() || !rustc_available() {
@@ -470,14 +419,12 @@ fn the_emitted_rust_of_a_metered_program_builds_and_runs_on_its_own() {
     }
 }
 
-/// The announcement an inherited route switch prints.
 const FORCED: &str = "ALMIDE_FORCE_METER_CODEGEN is set";
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("spec/wasm_cross/{name}.almd"))
 }
 
-/// (exit code, stdout, stderr without the route announcement, announced?)
 fn run_native(path: &Path, force_codegen_meter: bool) -> (Option<i32>, String, String, bool) {
     let mut cmd = Command::new(almide());
     cmd.arg("run").arg(path);
@@ -493,8 +440,6 @@ fn run_native(path: &Path, force_codegen_meter: bool) -> (Option<i32>, String, S
 #[test]
 fn the_codegen_meter_charges_like_the_whole_program_render() {
     let mut failures = Vec::new();
-    // The CI slice (ALMIDE_CI_SLICE) of the twelve fixtures off a full run;
-    // each verdict is per fixture.
     let names = almide_corpus::select(vec![
         "fuel_race_boundary",
         "fuel_bounded_boundary",

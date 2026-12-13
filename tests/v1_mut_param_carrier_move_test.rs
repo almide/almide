@@ -1,11 +1,3 @@
-//! A `mut` parameter fn that returns a Result hands its buffer back inside
-//! the Result, and the call site takes it out again. Where the Result is
-//! bound once in its loop round and nothing names it on a later path, the
-//! native render moves the buffer out by value instead of writing an empty
-//! one into a carrier about to be dropped (#4640). The program holds the
-//! shapes that decide it: the call in a loop on the ok and the err path, a
-//! String error, a Result read twice after the call (which must not be
-//! consumed), and the call under each arm of a bound branch.
 use std::process::Command;
 
 const PROGRAM: &str = r##"type Fail =
@@ -90,8 +82,6 @@ effect fn main() -> Unit = {
 "##;
 const EXPECTED: &str = "why big 9\nwhy big 10\nwhy big 11\n45 3 9\nlen 1\nlen 2\nlen 3\nlen 4\nover 4\nover 5\ns0,s1,s2,s3\nok 2 / 2 / 2\nwhy big 5 / -1 / 1\n1:1\n100:0\n5:0\n";
 
-/// Both legs print `EXPECTED`; the native one is the certified render, held
-/// to the ownership certificate with no fallback to the standard codegen.
 fn both_legs_print(program: &str, expected: &str) {
     let dir = tempfile::tempdir().expect("scratch");
     let file = dir.path().join("prog.almd");

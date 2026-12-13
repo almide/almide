@@ -1,4 +1,3 @@
-//! A final record rebuild can move distinct fields of an owned input.
 use std::collections::{HashMap, HashSet};
 use almide_base::Sym;
 use almide_ir::*;
@@ -39,22 +38,8 @@ pub(super) fn rewrite(fields: Vec<(Sym, IrExpr)>, ctx: &mut CloneCtx) -> Vec<(Sy
     }).collect()
 }
 
-/// `{ ...b, f: g(b.f), n: b.n + 1 }` where `b` is an owned value whose last
-/// use is this update (#3404): move `b.f` into `g` instead of cloning it.
-///
-/// Rust evaluates the field initializers first and then takes the fields the
-/// literal does not name from the base, so a partial move of `b.f` is legal
-/// when (1) the base itself moves (the walk leaves it a bare `Var` — `b` is
-/// owned, not captured, and this is its last use), (2) `f` is one of the
-/// fields the literal names, so the base never supplies it, (3) `b.f` is read
-/// exactly once across the initializers, and (4) every other occurrence of
-/// `b` there is a field read too — a whole-`b` read after the move is E0382.
-/// No occurrence may sit under a closure, a loop or an iterator chain (it
-/// would repeat) or a `&mut`. Before this the update copied the whole field
-/// on every call, which made `b = add(b, i)` growth loops quadratic.
 pub(super) fn rewrite_spread(base: IrExpr, fields: Vec<(Sym, IrExpr)>, ctx: &mut CloneCtx) -> IrExprKind {
     let movable = spread_movable_fields(&base, &fields, ctx);
-    // Fields are evaluated before the spread base in Rust struct literals.
     let mut new_fields: Vec<_> = fields.into_iter().map(|(k, v)| (k, insert_clones_live(v, ctx))).collect();
     let new_base = insert_clones_live(base, ctx);
     if let Some((id, movable)) = movable
@@ -67,16 +52,6 @@ pub(super) fn rewrite_spread(base: IrExpr, fields: Vec<(Sym, IrExpr)>, ctx: &mut
     IrExprKind::SpreadRecord { base: Box::new(new_base), fields: new_fields }
 }
 
-/// `x = { ...x, f: g(x.f), n: x.n + 1 }` (#4261): the update is the rhs of
-/// `x`'s own reassignment, so its base read is `x`'s last use before the
-/// statement overwrites it — even inside a loop, where the liveness walk sees
-/// the next iteration's read and clones the base (the whole record, every
-/// collection in it) and every field read off it. When every occurrence of
-/// `x` in the initializers is a plain field read (the rule
-/// [`rewrite_spread`] applies to a dying base), the base moves and each
-/// named field read exactly once moves into its initializer:
-/// `r = { ...r, xs: r.xs + [i] }` appends to the moved `xs` in place, as
-/// the plain-var `xs = xs + [i]` does. `None`: not that shape.
 pub(super) fn rewrite_spread_reassign(var: VarId, value: &IrExpr, ctx: &mut CloneCtx) -> Option<IrExpr> {
     let IrExprKind::SpreadRecord { base, fields } = &value.kind else { return None };
     if !matches!(base.kind, IrExprKind::Var { id } if id == var) {
@@ -88,8 +63,6 @@ pub(super) fn rewrite_spread_reassign(var: VarId, value: &IrExpr, ctx: &mut Clon
     for (_, v) in &mut new_fields {
         strip_field_clones(v, var, &movable);
     }
-    // The walk still visits the base (it counts `x`'s remaining uses), but
-    // the base stays the bare var: the reassignment overwrites it right after.
     let walked = insert_clones_live(*base, ctx);
     let base = match walked.kind {
         IrExprKind::Clone { expr } => expr,
@@ -108,9 +81,6 @@ fn spread_movable_fields(base: &IrExpr, fields: &[(Sym, IrExpr)], ctx: &CloneCtx
     (!movable.is_empty()).then_some((id, movable))
 }
 
-/// The named fields of `{ ...id, … }` whose single plain read `id.f` may move
-/// once the base moves — `None` when `id` is not an owned, uncaptured local or
-/// some occurrence of it in the initializers is not a plain field read.
 fn movable_fields_of(id: VarId, fields: &[(Sym, IrExpr)], ctx: &CloneCtx) -> Option<HashSet<Sym>> {
     if !ctx.owned.contains(&id) || ctx.always.contains(&id) || ctx.captured.contains(&id) {
         return None;
@@ -132,8 +102,6 @@ fn movable_fields_of(id: VarId, fields: &[(Sym, IrExpr)], ctx: &CloneCtx) -> Opt
         .collect())
 }
 
-/// How many `b.f` nodes (the field read directly off the variable) each
-/// field `f` has in `e`. A deeper read `b.f.g` counts as a read of `f`.
 fn count_field_reads(e: &IrExpr, id: VarId, reads: &mut HashMap<Sym, u32>) {
     use almide_ir::visit::{IrVisitor, walk_expr};
     struct Count<'a> { id: VarId, reads: &'a mut HashMap<Sym, u32> }
@@ -148,7 +116,6 @@ fn count_field_reads(e: &IrExpr, id: VarId, reads: &mut HashMap<Sym, u32>) {
     Count { id, reads }.visit_expr(e);
 }
 
-/// `Clone(b.f)` → `b.f` for every `f` in `movable`.
 fn strip_field_clones(e: &mut IrExpr, id: VarId, movable: &HashSet<Sym>) {
     use almide_ir::visit_mut::{IrMutVisitor, walk_expr_mut};
     struct Strip<'a> { id: VarId, movable: &'a HashSet<Sym> }

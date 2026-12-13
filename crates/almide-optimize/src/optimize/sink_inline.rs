@@ -1,21 +1,3 @@
-//! Inline a list SINK into a call whose argument is a list chain (#3584,
-//! #3590): `v |> list.map(f) |> total`, where `total(xs) = xs |> list.fold(…)`,
-//! becomes `list.fold(list.map(v, f), …)` — the shape each leg's own fusion
-//! already fuses (native `StreamFusion`, the structural leg's fused fold), and
-//! decides under its own purity / totality rule. Where a leg declines, the
-//! inlined form is evaluated exactly as the call was: the argument first, once.
-//!
-//! A SINK is a root fn whose whole body is ONE `list.*` call with its only
-//! parameter as the first argument, read nowhere else, and no other free
-//! variable — so substituting the argument for the parameter is the call's
-//! whole meaning. The shape is read off the body; no function is named. A
-//! call is rewritten only when its argument is itself a `list.*` call, the
-//! one case where the inlined form can fuse.
-//!
-//! The copy's bound variables get fresh `VarId`s: the root program has one
-//! var table and one binding site per id. Module fns keep their own tables
-//! here (`UnifyVarTables` runs later, in codegen), so only root fns take part.
-
 use std::collections::{HashMap, HashSet};
 
 use almide_base::intern::Sym;
@@ -38,8 +20,6 @@ pub fn inline_list_sinks(program: &mut IrProgram) {
 
 fn sink(f: &IrFunction) -> Option<(VarId, IrExpr)> {
     let [p] = f.params.as_slice() else { return None };
-    // Target selection owns extern calls; the fallback body is not the
-    // callee's meaning on every target, even when it looks like a list sink.
     if f.is_effect || !f.extern_attrs.is_empty() || f.is_test || p.is_mut || f.name.as_str() == "main"
         || f.generics.as_ref().is_some_and(|g| !g.is_empty())
     {
@@ -50,7 +30,6 @@ fn sink(f: &IrFunction) -> Option<(VarId, IrExpr)> {
     if !is_list_call(body) || !matches!(args.first().map(|a| &a.kind), Some(IrExprKind::Var { id }) if *id == p.var) {
         return None;
     }
-    // `p` is the first argument and nothing else; nothing else is free.
     if free_vars::free_vars(body, &HashSet::new()) != [p.var] || occurrences(body, p.var) != 1 || !renamable(body) {
         return None;
     }
@@ -61,7 +40,6 @@ fn is_list_call(e: &IrExpr) -> bool {
     matches!(&e.kind, IrExprKind::Call { target: CallTarget::Module { module, .. }, .. } if module.as_str() == "list")
 }
 
-/// A body is the tail of an empty block as much as it is itself.
 fn tail(e: &IrExpr) -> &IrExpr {
     match &e.kind {
         IrExprKind::Block { stmts, expr: Some(t) } if stmts.is_empty() => tail(t),
@@ -84,10 +62,6 @@ fn occurrences(e: &IrExpr, var: VarId) -> usize {
     c.n
 }
 
-/// Every place a `VarId` can sit in the body is one `Rename` rewrites:
-/// statements that name a variable by id other than `let` (assignments, the
-/// list-mutation forms) and closure-converted forms are refused rather than
-/// listed twice.
 fn renamable(e: &IrExpr) -> bool {
     struct Scan { ok: bool }
     impl IrVisitor for Scan {
@@ -136,10 +110,6 @@ impl IrMutVisitor for Inliner<'_> {
     }
 }
 
-/// Gives every variable the copy binds a fresh id. Binding sites are met
-/// before their uses in walk order (a lambda's params before its body, a
-/// `let` before the statements after it, an arm's pattern before its guard
-/// and body), so one pass both allocates and rewrites.
 struct Rename<'v> {
     vt: &'v mut VarTable,
     map: HashMap<VarId, VarId>,
@@ -176,7 +146,6 @@ impl IrMutVisitor for Rename<'_> {
         walk_expr_mut(self, e);
     }
     fn visit_stmt_mut(&mut self, s: &mut IrStmt) {
-        // The value is walked first: it cannot read the variable it binds.
         walk_stmt_mut(self, s);
         if let IrStmtKind::Bind { var, .. } = &mut s.kind {
             self.bind(var);

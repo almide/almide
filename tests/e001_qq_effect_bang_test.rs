@@ -1,17 +1,3 @@
-//! `effect_call(..) ?? fallback` on an effect fn declared `-> Option[T]` is
-//! one defect with one repair (#3522).
-//!
-//! The call is `Result[Option[T], String]`, so `??` defaults the `Err` and
-//! wants an `Option[T]` fallback. A `T` fallback drew the generic E001 on the
-//! fallback plus a second E001 wherever the binding was used (it stayed
-//! `Option[T]`), and neither named the missing `!`. Now the fallback's E001
-//! names `call(..)! ?? fallback`, and the `??` is typed `T`, so the later use
-//! raises nothing. The near misses — a pure Option call, a fallback that is
-//! not the call's `T`, an unrelated mismatch in the same fn — are asserted
-//! here too, so a fix that silenced too much would fail this file.
-//!
-//! `ALMIDE_BIN` points the file at another build (the A/B against develop).
-
 use std::process::Command;
 
 fn almide() -> String {
@@ -35,8 +21,6 @@ fn count(haystack: &str, needle: &str) -> usize {
 
 const QQ_MISMATCH: &str = "type mismatch in ?? fallback: expected Option[String] but got String";
 
-/// The issue's probe: one E001, on the fallback, naming the exact repair; the
-/// `println(ledger)` cascade is gone.
 #[test]
 fn an_argv_reader_with_a_payload_fallback_reports_one_error_naming_the_bang() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -57,8 +41,6 @@ fn an_argv_reader_with_a_payload_fallback_reports_one_error_naming_the_bang() {
     );
 }
 
-/// A user effect fn declared `-> Option[String]`, and the unrelated E001 in
-/// the same fn that must still be reported.
 #[test]
 fn a_user_effect_fn_drops_the_cascade_but_not_an_unrelated_mismatch() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -80,9 +62,6 @@ fn a_user_effect_fn_drops_the_cascade_but_not_an_unrelated_mismatch() {
     assert_eq!(count(&out, "error[E001]"), 2, "{out}");
 }
 
-/// Near misses keep today's diagnostic and its generic hint: a pure fn
-/// returning `Option[String]` (its `??` unwraps the Option, no `!`), and an
-/// effect fn whose fallback is neither `Option[String]` nor `String`.
 #[test]
 fn a_pure_option_call_and_a_non_payload_fallback_keep_the_plain_mismatch() {
     let dir = tempfile::tempdir().expect("tempdir");

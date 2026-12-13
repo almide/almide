@@ -1,16 +1,3 @@
-//! #4954: a `match` over a tuple of strings with literal rows (the dojo task
-//! `reject-refunds-beyond-the-remaining-payment`'s `match (state, ev)`) hung
-//! the native test lane. The native pattern expansion carried each row's
-//! outcome as a let-bound `Option` of bindings with one leaf per literal
-//! test, and the lowering's tail duplication copied the next row into every
-//! leaf: three copies per two-column row, 111,504 native ops for seven rows,
-//! minutes in the move analysis. A row whose binders are projections now
-//! tests a Bool and holds its body and the next row once each.
-//!
-//! Twelve rows (with binder and guarded rows among them) would be 3^12 times
-//! the one-row size on the old expansion; the run must finish well inside the
-//! hang guard and give v0.69.1's answers.
-
 use std::io::Read;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -71,8 +58,6 @@ fn a_string_tuple_literal_match_renders_natively_in_linear_size() {
     };
     let (out, err) = (out.join().unwrap(), err.join().unwrap());
     assert!(status.success(), "native test lane failed:\n{out}\n{err}");
-    // A wall now builds through the standard codegen (#4956): the render must
-    // be the certified one.
     assert!(err.contains("native: v1 trust-spine render (test harness)") && !err.contains("walled"), "not the certified render:\n{err}");
     let _ = std::fs::remove_dir_all(&dir);
 }

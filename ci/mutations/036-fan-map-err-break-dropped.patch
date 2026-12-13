@@ -1,13 +1,13 @@
 diff --git a/crates/almide-wasm/src/fan.rs b/crates/almide-wasm/src/fan.rs
-index 37dcd193c..d69c2fce3 100644
+index 8d2ebad..ae337e5 100644
 --- a/crates/almide-wasm/src/fan.rs
 +++ b/crates/almide-wasm/src/fan.rs
-@@ -185,7 +185,7 @@ impl Emitter<'_> {
-                             // err → the first one is kept as the result, a
-                             // later one is released; the loop goes on.
+@@ -139,7 +139,7 @@ impl Emitter<'_> {
+                         }
+                         Some(herr) => {
                              i.if_(BlockType::Empty);
 -                            i.local_get(herr).i32_eqz().if_(BlockType::Empty);
-+                            i.i32_const(1).if_(BlockType::Empty); // [MUTANT: map keeps the LAST err, not the lowest-index one]
++                            i.i32_const(1).if_(BlockType::Empty);
                              i.local_get(hr).local_set(herr);
                              i.else_();
                              i.local_get(hr).call(carrier_dec);

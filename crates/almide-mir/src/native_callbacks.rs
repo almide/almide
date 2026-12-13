@@ -1,17 +1,3 @@
-//! Module functions a package's own `native/*.rs` calls back into (#3424).
-//!
-//! The native code spells the linked name of a module function
-//! (`crate::almide_rt_tf_0v0_entry`). Two things follow for this render:
-//! such a function is a ROOT even when no Almide code reaches it, and it needs
-//! a crate-root item under exactly that name with the host's signature — the
-//! render's own definitions are private and prefixed.
-//!
-//! An all-scalar, pure signature has one host spelling (`i64`, `f64`, `bool`,
-//! the narrow integers, `()`) and is adapted here. Any other signature takes
-//! the spelling the standard codegen emits for that name — the one the native
-//! code was written against — from the build's host source
-//! (`native_callback_host`, #4640); what that cannot adapt is refused, so
-//! `run`/`build` keep their standard-codegen route for it.
 use almide_ir::{IrFunction, IrProgram};
 use almide_lang::types::Ty;
 use crate::lower::LowerError;
@@ -26,8 +12,6 @@ thread_local! {
     static HOST_TYPES: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
-/// The standard codegen's Rust for the program being rendered: made at most
-/// once, and only when a callback's signature is not all-scalar.
 #[derive(Default)]
 enum Host {
     #[default]
@@ -58,11 +42,6 @@ impl Drop for Scope {
     }
 }
 
-/// The host types the non-scalar callbacks of the program being rendered
-/// name, for the render made while this guard lives: a host type this
-/// render's own bodies do not use (`Bytes` is a `Vec<u8>` here, a shared
-/// handle on the host) still needs its definition beside the adapter. The
-/// records and variants among them are carried for as long (`_carried`).
 pub(crate) struct HostTypes { outer: String, _carried: crate::native_callback_types::Guard }
 impl HostTypes {
     pub(crate) fn enter(ir: &IrProgram) -> Self {
@@ -85,12 +64,10 @@ impl Drop for HostTypes {
     }
 }
 
-/// The runtime items the callbacks' host types reach.
 pub(crate) fn runtime_items() -> Result<Vec<&'static str>, LowerError> {
     HOST_TYPES.with(|t| crate::native_floor::runtime_items_named_by(&t.borrow())).map_err(wall)
 }
 
-/// The host source of the scope, rendering it on first use.
 fn host_source() -> Option<Rc<str>> {
     let pending = HOST.with(|h| match h.take() {
         Host::Pending(make) => Some(make),
@@ -105,7 +82,6 @@ fn host_source() -> Option<Rc<str>> {
 
 pub(crate) fn is_ident(c: char) -> bool { c.is_ascii_alphanumeric() || c == '_' }
 
-/// Whether `text` spells `name` as a whole identifier.
 fn names(text: &str, name: &str) -> bool {
     text.match_indices(name).any(|(at, _)| {
         !text[..at].chars().next_back().is_some_and(is_ident)
@@ -113,7 +89,6 @@ fn names(text: &str, name: &str) -> bool {
     })
 }
 
-/// Whether the native code names this linked module function.
 pub(crate) fn is_root(name: &str) -> bool {
     name.starts_with("almide_rt_") && NATIVE_TEXT.with(|t| {
         let t = t.borrow();
@@ -130,7 +105,6 @@ fn host_scalar(ty: &Ty) -> Option<&'static str> {
     })
 }
 
-/// `e`, a host value of `ty`, as the rendered function's parameter of `kind`.
 fn to_native(e: &str, ty: &Ty, kind: NativeSigKind) -> Option<String> {
     Some(match (ty, kind) {
         (Ty::Bool, NativeSigKind::I64) => format!("({e} as i64)"),
@@ -143,7 +117,6 @@ fn to_native(e: &str, ty: &Ty, kind: NativeSigKind) -> Option<String> {
     })
 }
 
-/// `e`, the rendered function's result of `kind`, as the host value of `ty`.
 fn to_host(e: &str, ty: &Ty, kind: NativeSigKind) -> Option<String> {
     Some(match (ty, kind) {
         (Ty::Bool, NativeSigKind::I64) => format!("({e} != 0)"),
@@ -175,8 +148,6 @@ fn adapter(f: &IrFunction, sigs: &NativeSigs) -> Option<String> {
     Some(format!("pub fn {}({}){ret} {{\n    {body}\n}}\n", f.name, params.join(", ")))
 }
 
-/// The crate-root items the native code links, one per callback root.
-/// `rendered` is the program's own items, whose signatures the adapters call.
 pub(crate) fn render(ir: &IrProgram, sigs: &NativeSigs, rendered: &str) -> Result<String, LowerError> {
     let mut out = String::new();
     for f in ir.functions.iter().filter(|f| is_root(f.name.as_str())) {
@@ -190,7 +161,6 @@ pub(crate) fn render(ir: &IrProgram, sigs: &NativeSigs, rendered: &str) -> Resul
     Ok(out)
 }
 
-/// The adapter of a callback whose signature is not all-scalar.
 fn host_adapter(f: &IrFunction, sigs: &NativeSigs, rendered: &str) -> Result<String, LowerError> {
     let (Some(host), Some((kinds, result))) = (host_source(), sigs.get(f.name.as_str())) else {
         return Err(wall(format!(

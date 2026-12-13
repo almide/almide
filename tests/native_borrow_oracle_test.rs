@@ -1,49 +1,16 @@
-//! #2186 step 5: the native borrow-mode ORACLE. Every ownership fixture in
-//! `tests/` pins one shape that once broke; this test generates the shapes.
-//!
-//! For each borrow-eligible parameter type it writes one program holding
-//! every USE a body can make of a param (read it, return it, wrap it in a
-//! list or a record, forward it to a borrowing and to a consuming callee,
-//! capture it in a closure, compare it, concatenate it, bind it and read the
-//! binding twice, branch on it, match it through an Option, loop over it,
-//! project a field, spread it, mutate it through `mut`) crossed with every
-//! CALL SITE shape (a literal, a `let` read twice, a loop, a borrowed param
-//! forwarded twice, a `var` reassigned between two calls). Then it asserts
-//! the property the fixtures each pin one point of: the program checks, the
-//! native build succeeds (rustc accepts every borrow / clone / move the
-//! passes chose), and native output equals wasm output byte for byte.
-//!
-//! A wrong borrow mode is a build failure here; a wrong clone or move is a
-//! divergence. Either names the type, the use and the call shape.
-
 use std::path::Path;
 use std::process::Command;
 
-/// One borrow-eligible type: how to spell it, two distinct literals, and
-/// how to read a String out of a value (the printed witness).
 struct TypeSpec {
     tag: &'static str,
     ty: &'static str,
     lit: &'static str,
     lit2: &'static str,
-    /// A pure String-valued read of `p`.
     read: fn(&str) -> String,
-    /// `p + p`, when the type concatenates.
     concat: bool,
-    /// An in-place mutation of a `mut` param, when the type has one.
     mutate: Option<&'static str>,
-    /// A `for x in p` body summing into an Int, when the type iterates.
     loop_body: Option<&'static str>,
-    /// An Int-valued read of one element `x`, when the type iterates: the
-    /// step of the fused chains (#2287) that only READ the element.
     elem: Option<&'static str>,
-    /// How a chain step REBUILDS one element `x` by spreading it, when the
-    /// element is a record. The cell the `elem` chains and the `spread` use
-    /// each cover one half of and neither covers together: a step that reads
-    /// the element leaves the source borrowed, a param spread consumes what
-    /// it spreads, and a step that SPREADS the element has to consume the
-    /// source. #2315 fell exactly through that hole — `..x` was emitted on a
-    /// `&Tok` and rustc refused a program `almide check` accepted.
     elem_spread: Option<&'static str>,
     record: bool,
 }
@@ -59,17 +26,11 @@ const TYPES: &[TypeSpec] = &[
     TypeSpec { tag: "recs", ty: "List[Tok]", lit: "[Tok { text: \"ab\", n: 1 }]", lit2: "[Tok { text: \"cde\", n: 2 }, Tok { text: \"f\", n: 3 }]", read: |p| format!("int.to_string(list.len({p}))"), concat: true, mutate: Some("list.push(p, Tok { text: \"z\", n: 0 })"), loop_body: Some("acc = acc + x.n"), elem: Some("x.n"), elem_spread: Some("Tok { ...x, n: x.n + 1 }"), record: false },
 ];
 
-/// One use of the param inside a body: the fn source and how the call's
-/// result is shown as a String.
 struct Shape {
     name: String,
-    /// The fn definition, taking `p` and possibly `c: Bool`.
     def: String,
-    /// Extra params after `p` at the call site.
     extra: String,
-    /// `show(expr)`: the String witness of the fn's result.
     show: fn(&TypeSpec, &str) -> String,
-    /// The call site must pass a `var` (a `mut` param).
     needs_var: bool,
 }
 
@@ -103,25 +64,13 @@ fn shapes(t: &TypeSpec) -> Vec<Shape> {
         out.push(Shape { name: "loop".into(), def: format!("fn u_loop_{tag}(p: {ty}) -> String = {{\n  var acc = 0\n  for x in p {{\n    {body}\n  }}\n  int.to_string(acc)\n}}"), extra: String::new(), show: ident_show, needs_var: false });
     }
     if let Some(sp) = t.elem_spread {
-        // A fused chain whose step REBUILDS the element by spreading it: the
-        // spread base moves the element's remaining fields, so the source
-        // must be consumed (`.into_iter()`) and the base emitted on an owned
-        // binder. A borrowed source renders `..x` on a `&Tok`, which checks
-        // and then fails to build (#2315). The filtered twin is the same
-        // shape one stage deeper, which is how the defect was first reported.
         out.push(Shape { name: "mapspread".into(), def: format!("fn u_mapspread_{tag}(p: {ty}) -> {ty} = list.map(p, (x) => {sp})"), extra: String::new(), show: read_result, needs_var: false });
         out.push(Shape { name: "filtspread".into(), def: format!("fn u_filtspread_{tag}(p: {ty}) -> {ty} = list.map(list.filter(p, (x) => x.n >= 0), (x) => {sp})"), extra: String::new(), show: read_result, needs_var: false });
     }
     if let Some(e) = t.elem {
-        // Fused chains whose step only reads the element: the source is
-        // borrowed and no element is cloned (#2287).
         out.push(Shape { name: "fold".into(), def: format!("fn u_fold_{tag}(p: {ty}) -> String = int.to_string(list.fold(p, 0, (acc, x) => acc + {e}))"), extra: String::new(), show: ident_show, needs_var: false });
         out.push(Shape { name: "mapped".into(), def: format!("fn u_mapped_{tag}(p: {ty}) -> String = int.to_string(list.sum(list.map(p, (x) => {e})))"), extra: String::new(), show: ident_show, needs_var: false });
     }
-    // A user higher-order fn that only CALLS its callback (#2288): the
-    // callback slot is `&dyn Fn` and the literal at the call site is a
-    // borrowed scope — no `Rc` allocation per call, and the param it reads
-    // stays borrowed.
     out.push(Shape { name: "hof".into(), def: format!("fn u_hof_{tag}(p: {ty}, f: ({ty}) -> String) -> String = f(p)"), extra: format!(", (q) => {}", r("q")), show: ident_show, needs_var: false });
     if let Some(m) = t.mutate {
         out.push(Shape { name: "mut".into(), def: format!("fn u_mut_{tag}(mut p: {ty}) -> Unit = {m}"), extra: String::new(), show: unit_show, needs_var: true });
@@ -130,15 +79,12 @@ fn shapes(t: &TypeSpec) -> Vec<Shape> {
         out.push(Shape { name: "field".into(), def: format!("fn u_field_{tag}(p: {ty}) -> {ty} = {{ text: p.text, n: p.n + 1 }}"), extra: String::new(), show: read_result, needs_var: false });
         out.push(Shape { name: "spread".into(), def: format!("fn u_spread_{tag}(p: {ty}) -> {ty} = {{ ...p, n: 9 }}"), extra: String::new(), show: read_result, needs_var: false });
     }
-    // The `pair` shape takes two params: its call sites pass `p` twice.
     out
 }
 
 fn ident_show(_: &TypeSpec, e: &str) -> String { e.to_string() }
 fn unit_show(_: &TypeSpec, e: &str) -> String { format!("{{\n    {e}\n    \"unit\"\n  }}") }
 
-/// How main hands the value to each use: the emitted statements produce a
-/// String named `line`.
 fn call_sites(t: &TypeSpec, s: &Shape) -> Vec<(String, String)> {
     let f = |arg: &str| {
         let extra = if s.name == "pair" { format!(", {arg}") } else { s.extra.clone() };
@@ -147,7 +93,6 @@ fn call_sites(t: &TypeSpec, s: &Shape) -> Vec<(String, String)> {
     let show = |arg: &str| (s.show)(t, &f(arg));
     let mut out = Vec::new();
     if s.needs_var {
-        // A `mut` param takes a `var`: mutate, read, mutate again.
         out.push(("var".into(), format!("var x = {}\n  {}\n  let a = {}\n  {}\n  let line = a + {}", t.lit, f("x"), (t.read)("x"), f("x"), (t.read)("x"))));
         return out;
     }
@@ -171,7 +116,6 @@ fn program(t: &TypeSpec) -> String {
         src.push_str(&s.def);
         src.push('\n');
     }
-    // The forwarding callers: a borrowed param handed to the use twice.
     for s in shapes.iter().filter(|s| !s.needs_var) {
         let extra = if s.name == "pair" { ", q".to_string() } else { s.extra.clone() };
         let call = format!("u_{}_{}(q{extra})", s.name, t.tag);
@@ -193,9 +137,6 @@ fn run(almide: &str, args: &[&str], src: &Path) -> (bool, String, String) {
     (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
 }
 
-/// Run the oracle with `almide` as the compiler: every failure it finds, as
-/// one message each naming the type and the arm (check / native build /
-/// wasm leg / divergence). Empty means the property held for every type.
 fn oracle(almide: &str) -> Vec<String> {
     let dir = std::env::temp_dir().join(format!("almide-borrow-oracle-{}-{}", std::process::id(), Path::new(almide).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -245,11 +186,6 @@ fn every_use_and_call_shape_builds_natively_and_agrees_with_wasm() {
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
-/// A stand-in compiler: a script that answers `check` / `run` /
-/// `run --target wasm` the way `body` says, so the oracle's arms can be
-/// shown to FIRE. The real compiler above is the positive control; without
-/// these the oracle could be comparing a leg with itself and nobody would
-/// know (the tautology the shuffle gate's negatives guard against too).
 fn stand_in(name: &str, body: &str) -> String {
     let path = std::env::temp_dir().join(format!("almide-oracle-standin-{}-{name}", std::process::id()));
     std::fs::write(&path, format!("#!/usr/bin/env bash\n{body}\n")).unwrap();
@@ -264,8 +200,6 @@ fn stand_in(name: &str, body: &str) -> String {
 #[test]
 #[cfg(unix)]
 fn the_oracle_fires_on_a_divergent_compiler_and_on_an_unbuildable_one() {
-    // Seventy identical witnesses on both legs, except the wasm leg's last
-    // line: the divergence arm must name it.
     let drifts = stand_in("drifts", r#"
 case "$*" in
   check*) exit 0 ;;
@@ -276,8 +210,6 @@ esac"#);
     assert_eq!(f.len(), TYPES.len(), "one divergence per type: {f:?}");
     assert!(f.iter().all(|m| m.contains("native and wasm disagree") && m.contains("native-only") && m.contains("wasm-only")), "{f:?}");
 
-    // A compiler whose native build rustc refuses: the build arm must fire
-    // with the rustc line, before any leg is compared.
     let refuses = stand_in("refuses", r#"
 case "$*" in
   check*) exit 0 ;;
@@ -288,8 +220,6 @@ esac"#);
     assert_eq!(f.len(), TYPES.len(), "one build failure per type: {f:?}");
     assert!(f.iter().all(|m| m.contains("the native build failed") && m.contains("E0382")), "{f:?}");
 
-    // And a compiler that agrees with itself is not a failure: the positive
-    // control of the harness itself, independent of the real compiler.
     let steady = stand_in("steady", r#"
 case "$*" in
   check*) exit 0 ;;
@@ -298,35 +228,10 @@ esac"#);
     assert!(oracle(&steady).is_empty());
 }
 
-// ── Allocation lane (#2228) ──────────────────────────────────────────────
-//
-// stdout equality and rustc acceptance are both blind to a value cloned where
-// a borrow would do, or kept alive past its last use: such a program builds,
-// prints the right lines on both legs, and only allocates more than it should.
-// `ALMIDE_ALLOC_COUNT=1` builds the native program with a counting allocator
-// that reports `__ALMD_ALLOC allocs=N deallocs=N …` when `__almide_main`
-// returns, and this lane pins the (allocs, deallocs) pair of every generated
-// program EXACTLY in tests/golden/native-borrow-oracle-alloc.txt, the wasm
-// ledger's shape (crates/almide-wasm/tests/alloc_ledger.rs): a borrow verdict
-// that starts cloning a `Map` param on every call moves the `map` row even
-// while every other arm stays green. Ratify a deliberate change with
-//
-//   ALMIDE_UPDATE_ALLOC=1 cargo test --test native_borrow_oracle_test alloc
-//
-// which runs every program twice and pins `~` (calibrated out) where the two
-// runs disagree — an excluded row stays listed, never silently absent.
-
 fn alloc_ledger_path() -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/native-borrow-oracle-alloc.txt")
 }
 
-/// The counting allocator's report for one program, NET of the process's
-/// fixed cost: the report of a one-line program compiled the same way is
-/// subtracted, so what the ledger pins is the program's own work. The fixed
-/// cost differs by one allocation between macOS and Linux (the first
-/// ubuntu run of the ledger read every row one below its macOS pin), and a
-/// ledger that had to be regenerated per OS would be a ledger nobody could
-/// regenerate from a laptop.
 fn alloc_report(almide: &str, src: &Path) -> Result<(u64, u64), String> {
     let (a, d) = raw_alloc_report(almide, src)?;
     let base = src.with_file_name("baseline.almd");
@@ -335,7 +240,6 @@ fn alloc_report(almide: &str, src: &Path) -> Result<(u64, u64), String> {
     Ok((a.saturating_sub(ba), d.saturating_sub(bd)))
 }
 
-/// The counting allocator's raw report for one program: `(allocs, deallocs)`.
 fn raw_alloc_report(almide: &str, src: &Path) -> Result<(u64, u64), String> {
     let out = Command::new(almide).arg("run").arg(src).env("ALMIDE_ALLOC_COUNT", "1").output().expect("almide");
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -354,7 +258,6 @@ fn raw_alloc_report(almide: &str, src: &Path) -> Result<(u64, u64), String> {
     Ok((field("allocs")?, field("deallocs")?))
 }
 
-/// Ledger rows: `tag -> Some((allocs, deallocs))` pinned, `None` calibrated out.
 fn read_alloc_ledger() -> std::collections::BTreeMap<String, Option<(u64, u64)>> {
     let text = std::fs::read_to_string(alloc_ledger_path())
         .expect("tests/golden/native-borrow-oracle-alloc.txt — generate with ALMIDE_UPDATE_ALLOC=1");
@@ -369,13 +272,7 @@ fn read_alloc_ledger() -> std::collections::BTreeMap<String, Option<(u64, u64)>>
         .collect()
 }
 
-/// The allocation lane with `almide` as the compiler: one failure message per
-/// program whose counted report does not match its pinned row (or that has no
-/// row, or no report). Under `ALMIDE_UPDATE_ALLOC=1` it rewrites the ledger
-/// from two runs and reports nothing.
 fn alloc_lane(almide: &str) -> Vec<String> {
-    // One directory per call: the negatives run this concurrently with the
-    // positive test in the same process, and each call removes its own dir.
     static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!("almide-borrow-oracle-alloc-{}-{call}", std::process::id()));
@@ -436,13 +333,11 @@ fn every_generated_program_allocates_exactly_what_the_ledger_pins() {
 #[cfg(unix)]
 fn the_allocation_lane_fires_on_a_moved_count_and_on_a_missing_report() {
     if almide_base::env::flag("ALMIDE_UPDATE_ALLOC") {
-        return; // the negatives read the ledger the positive run is rewriting
+        return;
     }
     let pinned = read_alloc_ledger().values().filter(|v| v.is_some()).count();
     assert!(pinned > 0, "the ledger pins no row — the negatives would be vacuous");
 
-    // A compiler whose every program allocates once net of the baseline:
-    // no pinned row reads 1/1.
     let moved = stand_in("moved", r#"
 case "$*" in
   *baseline.almd*) echo "__ALMD_ALLOC allocs=0 deallocs=0 reallocs=0 peak=0" >&2 ;;
@@ -453,7 +348,6 @@ exit 0"#);
     assert_eq!(f.len(), pinned, "one moved-count failure per pinned row: {f:?}");
     assert!(f.iter().all(|m| m.contains("allocations moved") && m.contains("counted allocs=1")), "{f:?}");
 
-    // A compiler that ignores the switch: no report is a failure, never a pass.
     let silent = stand_in("silent", "exit 0");
     let f = alloc_lane(&silent);
     assert_eq!(f.len(), TYPES.len(), "one missing-report failure per type: {f:?}");

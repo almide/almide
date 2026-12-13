@@ -3,7 +3,7 @@
 diff --git a/src/native_grant.rs b/src/native_grant.rs
 --- a/src/native_grant.rs
 +++ b/src/native_grant.rs
-@@ -51,7 +51,6 @@
+@@ -30,7 +30,6 @@ pub struct NativeCode {
  impl NativeCode {
      pub fn is_empty(&self) -> bool {
          self.modules.is_empty() && self.assets == 0 && self.crates.is_empty() && self.externs.is_empty() && self.templates.is_empty()

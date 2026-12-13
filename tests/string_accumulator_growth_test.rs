@@ -1,9 +1,3 @@
-//! #2117: a string accumulator past the largest size class keeps growing.
-//! Above `16 << 15` the allocator stops rounding requests up to a class, so
-//! `$str_append`'s in-place window could never fire again: every append
-//! reallocated the whole string and `$free` abandons blocks that big, which
-//! walked an 8 MB accumulator into C-197 on a machine with gigabytes free.
-//! Native has no such bound, so the ceiling was also a divergence.
 use std::path::Path;
 use std::process::Command;
 
@@ -41,11 +35,6 @@ fn run(program: &Path, wasm: bool) -> String {
 fn an_accumulator_past_the_class_ceiling_completes_on_both_legs() {
     let dir = tempfile::tempdir().expect("scratch");
     let source = dir.path().join("acc.almd");
-    // Doubling reaches the 16 << 15 ceiling in nineteen appends, then two
-    // thousand small appends run past it — the shape that used to abandon
-    // a gigabyte of outgrown blocks and abort. Reaching the size by
-    // doubling keeps the native leg (whose `+` copies) fast enough to be
-    // the oracle.
     std::fs::write(
         &source,
         r#"effect fn main() -> Unit = {
@@ -66,10 +55,6 @@ fn an_accumulator_past_the_class_ceiling_completes_on_both_legs() {
 "#,
     )
     .expect("source");
-    // A 32 MiB ceiling is the assertion: the live accumulator never passes
-    // 2 MiB, so only the abandoned copies of the old shape can reach it
-    // (they summed to about a gigabyte). --heap-cap is honoured by both
-    // legs, so one number states the promise for both.
     let cap = ["--heap-cap", "33554432"];
     let native = build(dir.path(), &source, "native", &cap);
     let core = build(dir.path(), &source, "core.wasm", &[&cap[..], &["--target", "wasm"]].concat());
@@ -78,12 +63,6 @@ fn an_accumulator_past_the_class_ceiling_completes_on_both_legs() {
     assert_eq!(run(&core, true), expected, "core wasm");
 }
 
-/// #2117's other half: the spelling `CLAUDE.md` tells writers to prefer.
-/// `build(acc + s, n - 1)` never reached `$str_append` — the tail call emitted
-/// a concat and a release of the old block — so the accumulator reallocated
-/// per iteration and abandoned every outgrown copy, exactly as the `var` form
-/// did before the allocator change. Under the same ceiling both legs must
-/// finish, and the answer must be the imperative spelling's.
 #[test]
 fn a_tail_recursive_accumulator_grows_like_the_assign_form() {
     let dir = tempfile::tempdir().expect("scratch");
@@ -112,10 +91,6 @@ effect fn main() -> Unit = {
     assert_eq!(run(&core, true), expected, "core wasm");
 }
 
-/// The list twin of the same shape: `build(acc + [e], n - 1)` took `$concat`'s
-/// full copy per iteration and abandoned every outgrown block, so 200,000
-/// elements — 1.6 MB — aborted where the `var` + `while` spelling finished
-/// instantly.
 #[test]
 fn a_tail_recursive_list_accumulator_grows_like_the_assign_form() {
     let dir = tempfile::tempdir().expect("scratch");
@@ -140,13 +115,6 @@ effect fn main() -> Unit = {
     assert_eq!(run(&core, true), expected, "core wasm");
 }
 
-/// #3519 row 2, the prepend twin: `go(i + 1, n, [[i]] + acc)` took `$concat`'s
-/// full copy per iteration — a +1 on every element of the copy, a -1 on every
-/// element of the released `acc` — and each outgrown block was stranded between
-/// the inner lists allocated since, so 30,000 prepends reached 1.27 GB and 4 s
-/// on wasm (native 0.45 s). The block now grows in place and the old slots
-/// shift right; the live list stays under 1 MiB, so the 32 MiB ceiling only
-/// the stranded copies could reach is the assertion.
 #[test]
 fn a_tail_recursive_prepend_onto_a_list_of_lists_grows_in_place() {
     let dir = tempfile::tempdir().expect("scratch");
@@ -171,11 +139,6 @@ effect fn main() -> Unit = {
     assert_eq!(run(&core, true), expected, "core wasm");
 }
 
-/// The prepend window moves slots, not credits: every element type the layout
-/// gives a slot (8-byte Int/Float, 4-byte String/Bool/list/record/variant
-/// handles), an element shared with the caller, an `acc` the caller still
-/// holds (the `$cow` copy), and an element that reads `acc` itself — each
-/// printed by both legs and compared.
 #[test]
 fn the_prepend_window_agrees_with_native_on_every_slot_kind_and_on_shared_values() {
     let dir = tempfile::tempdir().expect("scratch");
@@ -233,9 +196,6 @@ effect fn main() -> Unit = {
     assert_eq!(run(&core, true), want, "core wasm");
 }
 
-/// The assign twin (#3519): `acc = [[i]] + acc` in a loop took the same
-/// `$concat` copy per step as the tail call did — 3.94 s and 1.30 GB for
-/// 30,000 steps on wasm. It now pushes through the append window and shifts.
 #[test]
 fn an_assign_prepend_onto_a_list_of_lists_grows_in_place() {
     let dir = tempfile::tempdir().expect("scratch");
@@ -262,10 +222,6 @@ fn an_assign_prepend_onto_a_list_of_lists_grows_in_place() {
     assert_eq!(run(&core, true), expected, "core wasm");
 }
 
-/// The assign window keeps value semantics: an alias taken before the loop
-/// keeps the old list (the `$cow` copy), an element that reads the var sees
-/// the pre-assign value, and a handle element shared with another var keeps
-/// its own count.
 #[test]
 fn the_assign_prepend_window_agrees_with_native_on_aliases_and_self_reads() {
     let dir = tempfile::tempdir().expect("scratch");
@@ -309,12 +265,6 @@ effect fn main() -> Unit = {
     assert_eq!(run(&core, true), want, "core wasm");
 }
 
-
-/// #3530: a `list.fold` callback that pushes onto its accumulator — either
-/// end — took `$concat`'s copy per step (30,000 steps: 3.7 s and 1.28 GB on
-/// wasm, 0.3 s native): the callback's `a` is not rebound by its own
-/// expression, so only the fold body's DYING note can hand the concat its
-/// credit. Both directions run under the 32 MiB ceiling.
 #[test]
 fn a_fold_that_pushes_onto_its_accumulator_grows_in_place() {
     let dir = tempfile::tempdir().expect("scratch");
@@ -337,11 +287,6 @@ fn a_fold_that_pushes_onto_its_accumulator_grows_in_place() {
     assert_eq!(run(&core, true), expected, "core wasm");
 }
 
-/// The fold window takes the accumulator's credit only where the body's
-/// last read of it is the push: an arm that returns the accumulator as is, an
-/// element that reads it, a shared `init` (the `$cow` copy keeps `base`), a
-/// `match` on it, and a handle element shared by every step — each printed by
-/// both legs and compared.
 #[test]
 fn the_fold_push_window_agrees_with_native() {
     let dir = tempfile::tempdir().expect("scratch");

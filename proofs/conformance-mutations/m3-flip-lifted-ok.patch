@@ -1,8 +1,8 @@
 diff --git a/crates/almide-mir/src/render_native_op_families.rs b/crates/almide-mir/src/render_native_op_families.rs
-index 79bc1852a2..00f52e8ac0 100644
+index 2b9b243..7f3c358 100644
 --- a/crates/almide-mir/src/render_native_op_families.rs
 +++ b/crates/almide-mir/src/render_native_op_families.rs
-@@ -216,7 +216,7 @@ fn render_result_carrier_op(op: &Op, s: OpSink<'_>) -> Result<bool, LowerError>
+@@ -189,7 +189,7 @@ fn render_result_carrier_op(op: &Op, s: OpSink<'_>) -> Result<bool, LowerError>
              };
              tys.insert(*d, NTy::Res);
              line!(

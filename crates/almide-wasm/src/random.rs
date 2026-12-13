@@ -1,20 +1,3 @@
-//! `random.float` / `random.choice` / `random.shuffle`
-//! (#2749): native arms over the entropy host op (32, the one `random.int`'s
-//! linked body already reaches through `prim.random_get`).
-//!
-//! The self-host bodies (stdlib/random_*.almd) are typed twins — `choice`
-//! over `List[Int]`, `_str`, `_pair` — routed by the INCUMBENT's element
-//! classifier, and `random_choice_pair` reads the incumbent's list header
-//! raw. These arms take any element type through this emitter's own layout.
-//!
-//! The draws follow the native runtime's constructions
-//! (runtime/rs/src/random.rs): a float is the TOP 53 bits of a 64-bit draw
-//! scaled by 2^-53 (every value in [0, 1)); `choice` indexes `draw % len`;
-//! `shuffle` is Fisher–Yates from the back, `j = draw % (i + 1)`, over a copy
-//! (the argument is untouched). The values are nondeterministic on every
-//! target (C-112 pins the range, not the bytes); only the shape — range,
-//! membership, permutation — is observable across legs.
-
 use almide_ir::IrExpr;
 use wasm_encoder::{BlockType, ValType};
 
@@ -22,7 +5,6 @@ use crate::emitter::Emitter;
 use crate::*;
 
 impl Emitter<'_> {
-    /// One 64-bit draw from the host's entropy, left on the stack as i64.
     fn emit_entropy_u64(&mut self) -> Result<(), EmitError> {
         let dec = self.dec_fn_of(SliceTy::Scalar(Scalar::Bytes));
         let hb = self.hold_i32()?;
@@ -39,7 +21,6 @@ impl Emitter<'_> {
         Ok(())
     }
 
-    /// Ok(None) = not a cell of this family.
     pub(crate) fn lower_random_call(
         &mut self,
         module: &str,
@@ -87,7 +68,6 @@ impl Emitter<'_> {
             i.i32_const(stride).i32_mul().i32_add();
         }
         self.load_ty_slot(el, 0);
-        // The picked element is shared into the Option, not moved out.
         if self.elem_is_handle(el) {
             self.rc_inc_top();
         }
@@ -107,8 +87,6 @@ impl Emitter<'_> {
         };
         let el = self.types.el(h);
         let stride = el.slot_size() as i32;
-        // A fresh copy that takes its own element credits; the swaps below
-        // only exchange slots within it, which moves no ownership.
         let copy = self.copy_fn_of(got);
         self.f.instructions().call(copy);
         let hl = self.hold_i32()?;
@@ -126,7 +104,6 @@ impl Emitter<'_> {
         {
             let mut i = self.f.instructions();
             i.local_get(hi).i32_const(1).i32_add().i64_extend_i32_u().i64_rem_u().i32_wrap_i64().local_set(hj);
-            // t = xs[i]; xs[i] = xs[j]; xs[j] = t
             i.local_get(hl).local_get(hi).i32_const(stride).i32_mul().i32_add();
         }
         self.load_ty_slot(el, 0);

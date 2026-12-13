@@ -1,7 +1,3 @@
-//! An `@extern(rust)` host function is lent the program's `String`, `Bytes`
-//! and `List[Int]` (docs/specs/module-system.md 11.1). One value passed twice
-//! in one call arrives at one address, so nothing was copied for the host.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 

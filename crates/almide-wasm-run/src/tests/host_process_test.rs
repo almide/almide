@@ -1,19 +1,11 @@
-//! The embedded `almide:process/spawn` (#2589): the frame reader, the
-//! answers' shapes, the `[permissions] proc` bound, and the canonical-ABI
-//! import driven by a hand-built guest.
-
 use super::{call, cells, dispatch, link_spawn_import, set_allowlist, ProcTable};
 
-/// The allowlist is process-wide; these tests set it one at a time.
 static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// Where [`guest_calling`] asks for the result cell.
 const RET: i32 = 1024;
 
-/// The `start` children these tests make.
 static TABLE: ProcTable = std::sync::Mutex::new(Vec::new());
 
-/// A p1 artifact's host: the run's output and its children (#4347).
 #[derive(Default)]
 struct P1Run {
     out: Vec<u8>,
@@ -55,14 +47,11 @@ fn the_allowlist_refuses_a_command_outside_it_by_name() {
     assert!(call(80, "echo", &frame(&["ok"]), &|| {}, &TABLE).is_ok());
     let refused = call(80, "cargo", &frame(&["--version"]), &|| {}, &TABLE).unwrap_err();
     assert_eq!(refused, "process.exec(\"cargo\"): `cargo` is not in [permissions] proc");
-    // exec_in names the command its frame carries, not the directory.
     let refused_in = call(81, "/", &frame(&["cargo"]), &|| {}, &TABLE).unwrap_err();
     assert_eq!(refused_in, "process.exec_in(\"cargo\"): `cargo` is not in [permissions] proc");
     set_allowlist(None);
 }
 
-/// #4125: kill is bounded as the `kill` command — refused with the
-/// refused-spawn text, lifted by listing it.
 #[test]
 fn the_allowlist_bounds_signalling_as_the_kill_command() {
     let _g = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
@@ -81,8 +70,6 @@ fn the_allowlist_bounds_signalling_as_the_kill_command() {
     );
 }
 
-/// C-418 (#4126): a refused command is named with its control characters
-/// escaped, so it cannot forge a line of the error text.
 #[test]
 fn a_refused_command_is_named_escaped() {
     let _g = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
@@ -107,14 +94,10 @@ fn the_fs_call_form_packs_status_and_length() {
     assert_eq!(String::from_utf8(buf).unwrap(), "malformed process operand `x`");
 }
 
-/// A guest that imports `almide:process/spawn.call` in its canonical form,
-/// exports `memory` and a bump `cabi_realloc`, and calls `exec` on `echo`.
 fn guest() -> Vec<u8> {
     guest_calling(0, b"echo", b"2\nhi")
 }
 
-/// The guest above for any WIT case: `a` at 0, `b` at 256, the result cell
-/// at [`RET`].
 fn guest_calling(case: i32, a: &[u8], b: &[u8]) -> Vec<u8> {
     use wasm_encoder::{
         CodeSection, ConstExpr, DataSection, EntityType, ExportKind, ExportSection, Function, FunctionSection,
@@ -122,9 +105,9 @@ fn guest_calling(case: i32, a: &[u8], b: &[u8]) -> Vec<u8> {
     };
     let i32t = ValType::I32;
     let mut types = TypeSection::new();
-    types.ty().function([i32t; 6], []); // 0: the import
-    types.ty().function([i32t; 4], [i32t]); // 1: cabi_realloc
-    types.ty().function([], []); // 2: run
+    types.ty().function([i32t; 6], []);
+    types.ty().function([i32t; 4], [i32t]);
+    types.ty().function([], []);
     let mut imports = ImportSection::new();
     imports.import("almide:process/spawn", "call", EntityType::Function(0));
     let mut funcs = FunctionSection::new();
@@ -195,11 +178,6 @@ fn a_linker_without_the_import_refuses_the_guest_at_instantiation() {
     assert!(format!("{e:#}").contains("almide:process/spawn"), "{e:#}");
 }
 
-/// The WIT is the interface's one written form: its `enum op` order IS the
-/// host op numbering (case index = op − 80, the `start` child's cases
-/// continuing at op 146), and `call` keeps the shape the
-/// canonical import above lowers. A reordered case or a changed signature
-/// fails here before it can disagree with the emitter or the host.
 #[test]
 fn the_wit_names_the_ops_in_host_op_order_and_the_call_shape() {
     let mut resolve = wit_parser::Resolve::default();
@@ -220,7 +198,6 @@ fn the_wit_names_the_ops_in_host_op_order_and_the_call_shape() {
     );
     let first_block = super::OP_LAST - super::OP_FIRST + 1;
     assert_eq!(first_block + super::CHILD_LAST - super::CHILD_FIRST + 1, cases.len() as i32);
-    // Every case maps to its host op and back (the forwarder's arithmetic).
     for (case, _) in cases.iter().enumerate() {
         let op = crate::wasi::proc_op_of_case(case as i32);
         let want = if (case as i32) < first_block { super::OP_FIRST + case as i32 } else { super::CHILD_FIRST + case as i32 - first_block };
@@ -233,8 +210,6 @@ fn the_wit_names_the_ops_in_host_op_order_and_the_call_shape() {
     assert_eq!(params, ["op", "a", "b"]);
 }
 
-/// A raw `almide.*` module that runs `exec_status("sh", ["-c", "printf hi"])`
-/// over `fs_call` op 83 and prints the answer — the shape the emitter writes.
 fn raw_exec_status_module() -> Vec<u8> {
     use wasm_encoder::{
         CodeSection, ConstExpr, DataSection, EntityType, ExportKind, ExportSection, Function, FunctionSection,
@@ -242,10 +217,10 @@ fn raw_exec_status_module() -> Vec<u8> {
     };
     let i32t = ValType::I32;
     let mut types = TypeSection::new();
-    types.ty().function([i32t, i32t], []); // 0: println / eprintln
-    types.ty().function([i32t], []); // 1: exit / host_read
-    types.ty().function([i32t; 5], [ValType::I64]); // 2: fs_call
-    types.ty().function([], []); // 3: main
+    types.ty().function([i32t, i32t], []);
+    types.ty().function([i32t], []);
+    types.ty().function([i32t; 5], [ValType::I64]);
+    types.ty().function([], []);
     let mut imports = ImportSection::new();
     for (name, ty) in [("println", 0), ("eprintln", 0), ("exit", 1), ("fs_call", 2), ("host_read", 1)] {
         imports.import("almide", name, EntityType::Function(ty));
@@ -288,10 +263,6 @@ fn raw_exec_status_module() -> Vec<u8> {
     m.finish()
 }
 
-/// The stock artifact end to end: `to_wasi` ships the private import (and
-/// only because op 83 is in the op set), a host that implements it plus two
-/// preview-1 calls runs the artifact to the right output, and a host without
-/// it refuses the module before `_start`.
 #[test]
 fn the_p1_artifact_forwards_process_ops_to_the_private_import() {
     let _g = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
@@ -307,7 +278,6 @@ fn the_p1_artifact_forwards_process_ops_to_the_private_import() {
         .flat_map(|r| r.into_imports().flatten().map(|i| (i.module.to_string(), i.name.to_string())).collect::<Vec<_>>())
         .collect();
     assert!(imports.contains(&("almide:process/spawn".into(), "call".into())), "{imports:?}");
-    // The selection: an op set without a process op ships no such import.
     let quiet = crate::wasi::to_wasi(&raw, &[30]).expect("to_wasi");
     assert!(!String::from_utf8_lossy(&quiet).contains("almide:process/spawn"));
 
@@ -346,7 +316,6 @@ fn the_p1_artifact_forwards_process_ops_to_the_private_import() {
     inst.get_typed_func::<(), ()>(&mut store, "_start").expect("_start").call(&mut store, ()).expect("runs");
     assert_eq!(String::from_utf8(store.data().out.clone()).expect("utf-8"), "0\n2\nhi\n");
 
-    // A stock host: the two preview-1 calls, no almide:process/spawn.
     let mut stock = wasmtime::Linker::<()>::new(&engine);
     stock.func_wrap("wasi_snapshot_preview1", "fd_write", |_: i32, _: i32, _: i32, _: i32| -> i32 { 0 }).expect("fd_write");
     stock.func_wrap("wasi_snapshot_preview1", "proc_exit", |_: i32| {}).expect("proc_exit");
@@ -354,9 +323,6 @@ fn the_p1_artifact_forwards_process_ops_to_the_private_import() {
     assert!(format!("{e:#}").contains("almide:process/spawn"), "{e:#}");
 }
 
-/// The `start` child (#4308) over ops 146..=151: native's child core on the
-/// run's table — the handle, poll while running, the incremental reads, the
-/// outcome, stop, and an unknown handle.
 #[test]
 fn the_start_child_answers_through_its_handle() {
     let _g = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
@@ -386,7 +352,6 @@ fn the_start_child_answers_through_its_handle() {
     assert!(missing.starts_with("process.start(\"almide-no-such-binary-4308\"): "), "{missing}");
 }
 
-/// The run's end stops a child neither waited on nor stopped (C-437's rule).
 #[test]
 fn the_run_end_stops_an_unwaited_child() {
     let _g = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
@@ -400,21 +365,15 @@ fn the_run_end_stops_an_unwaited_child() {
     assert!(!gone.success(), "the child outlived the run");
 }
 
-/// Whether a process `pid` exists (`kill -0`, the shell builtin).
 fn alive(pid: i64) -> bool {
     std::process::Command::new("sh").arg("-c").arg(format!("kill -0 {pid} 2>/dev/null")).status().is_ok_and(|s| s.success())
 }
 
-/// #4347: on the p1-artifact route (the canonical `almide:process/spawn`
-/// import a stock artifact carries), a `process.start` child neither waited
-/// on nor stopped is stopped when the run ends, as the embedded lane and
-/// native stop theirs (C-437). The run's end is its store being dropped.
 #[test]
 fn the_p1_import_route_stops_its_children_when_the_run_ends() {
     let _g = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
     set_allowlist(None);
     let engine = wasmtime::Engine::default();
-    // WIT case 11 = `start` (op 146): `sleep 30`, no timeout.
     let module = wasmtime::Module::new(&engine, guest_calling(11, b"sleep", frame(&["0", "", "", "30"]).as_bytes())).expect("guest validates");
     let mut linker = wasmtime::Linker::new(&engine);
     link_spawn_import(&mut linker).expect("link");

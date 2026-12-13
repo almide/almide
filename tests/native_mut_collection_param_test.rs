@@ -1,17 +1,3 @@
-//! A `mut` collection param rebound by an op over its own old value
-//! (`s = set.insert(s, x)` on `mut s: Set[Int]`), and a `mut` Map param
-//! written by index, on every leg (#4582).
-//!
-//! The standard native codegen called the BORROWING op on the `&mut` param
-//! (`*s = almide_rt_set_insert(&s, x)`), which copies the whole set, so a
-//! helper called in a loop was quadratic (50,000 calls: 6 s against 0.01 s for
-//! the same statement on a local `var`). The assign overwrites the param, so
-//! the old value is dead once it lands: the param now moves into the op's
-//! owned twin (`almide_rt_set_insert_owned(std::mem::take(s), x)`), for every
-//! op the reuse table gives a twin. The values must not change: a caller that
-//! kept the old collection (`let old = s`) still sees it, because the caller
-//! hands the helper its own `var`, not the alias.
-
 use std::path::Path;
 use std::process::Command;
 
@@ -108,7 +94,6 @@ fn mut_collection_param_rebind_keeps_its_values_natively() {
     assert!(out.contains(WANT), "native:\n{out}");
 }
 
-/// The standard codegen, which ships wherever the certified render walls.
 #[test]
 fn mut_collection_param_rebind_keeps_its_values_on_the_standard_codegen() {
     let out = run("v0", &["--no-verified"]);
@@ -121,7 +106,6 @@ fn mut_collection_param_rebind_keeps_its_values_on_wasm() {
     assert!(out.contains(WANT), "wasm:\n{out}");
 }
 
-/// The emitted body of `fn name` in the standard codegen's Rust.
 fn fn_body<'a>(rust: &'a str, name: &str) -> &'a str {
     let head = format!("pub fn {name}(");
     let at = rust.find(&head).unwrap_or_else(|| panic!("no `{head}` in the emitted Rust"));
@@ -145,11 +129,8 @@ fn a_rebound_mut_param_moves_into_the_owned_twin() {
         let body = fn_body(&rust, name);
         assert!(body.contains(twin), "`{name}` must move its param into the owned twin (`{twin}…`):\n{body}");
     }
-    // `grow` reads the param again in a later argument: the take would leave
-    // that read an empty set, so it keeps the borrowing op.
     let grow = fn_body(&rust, "grow");
     assert!(!grow.contains("std::mem::take"), "`grow` reads `s` twice; it must not take it:\n{grow}");
-    // The index write stays an in-place insert on the `&mut` map.
     let put = fn_body(&rust, "put");
     assert!(put.contains("m.insert(") && !put.contains("clone()"), "`put` must write the map in place:\n{put}");
 }

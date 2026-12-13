@@ -1,16 +1,3 @@
-//! Attribute parser tests.
-//!
-//! Covers the generic `@name(args)` syntax that will host stdlib
-//! unification attributes (`@inline_rust`, `@pure`, `@schedule`,
-//! `@rewrite`, ...) plus backward compatibility with the legacy
-//! typed `@extern` / `@export` forms.
-//!
-//! Each test parses a source fragment, pulls the first top-level `fn`
-//! decl, and asserts the three attribute buckets (extern, export,
-//! generic) have the expected shape. Format round-trip is verified
-//! separately in `almide-tools` so we don't pull that crate into
-//! almide-syntax's dep graph.
-
 #[cfg(test)]
 mod tests {
     use crate::ast::{AttrValue, Decl, Program};
@@ -30,8 +17,6 @@ mod tests {
             .find(|d| matches!(d, Decl::Fn { .. }))
             .expect("at least one fn decl")
     }
-
-    // ── Legacy @extern / @export backward compat ─────────────────
 
     #[test]
     fn extern_attr_still_goes_to_typed_struct() {
@@ -62,8 +47,6 @@ fn ext(x: Int) -> Int"#,
             Err(e) => e,
         }
     }
-
-    // ── #3371: `returns: promise` on a JS extern ──────────────────
 
     #[test]
     fn extern_returns_promise_is_recorded() {
@@ -117,8 +100,6 @@ fn add(a: Int, b: Int) -> Int"#,
         assert!(attrs.is_empty());
     }
 
-    // ── #4519: `returns: address` on a wasm export ────────────────
-
     #[test]
     fn export_returns_address_is_recorded() {
         for src in [
@@ -155,8 +136,6 @@ fn add(a: Int, b: Int) -> Int"#,
             assert!(e.contains("returns: address"), "the hint names the accepted spelling: {e}");
         }
     }
-
-    // ── Generic attribute shapes ─────────────────────────────────
 
     #[test]
     fn pure_attribute_with_no_parens() {
@@ -195,10 +174,6 @@ fn to_string(n: Int) -> String"#,
 
     #[test]
     fn intrinsic_attribute_symbol_arg() {
-        // Phase 1e-1: `@intrinsic("symbol")` is the forward-looking dispatch
-        // attribute. The parser treats it as any other generic `@name(arg)`
-        // — no parser change was required. This test pins the expected
-        // shape so downstream lowering (Phase 1e-2) can rely on it.
         let prog = parse_program(
             r#"@intrinsic("almide_rt_int_parse")
 fn parse(s: String) -> Result[Int, String]"#,
@@ -260,7 +235,6 @@ fn multi(x: Int) -> Int"#,
 
     #[test]
     fn extern_mixed_with_generic_attrs() {
-        // Typed legacy + generic coexist on the same fn.
         let prog = parse_program(
             r#"@extern(rust, "m", "f")
 @pure
@@ -318,14 +292,8 @@ fn f(x: Int) -> Int"#,
         assert!(attrs[0].args.is_empty());
     }
 
-    // ── Error diagnostics ────────────────────────────────────────
-
     #[test]
     fn malformed_extern_arity_is_diagnostic_not_crash() {
-        // parse() runs with recovery, so malformed @extern adds a
-        // diagnostic and moves on rather than aborting the whole
-        // parse. The error must surface in `parser.errors`, not as a
-        // top-level Err from `parse()`.
         let src = r#"@extern(rust, "only_one_string")
 fn broken(x: Int) -> Int"#;
         let tokens = Lexer::tokenize(src);
@@ -345,9 +313,6 @@ fn broken(x: Int) -> Int"#;
 
     #[test]
     fn unquoted_string_is_rejected_as_ident() {
-        // `@inline_rust(foo)` — foo is a bare ident, not a string;
-        // the parser accepts it as Ident. This is the documented
-        // behavior (string vs ident distinguished by quoting).
         let prog = parse_program(
             r#"@inline_rust(foo)
 fn f(x: Int) -> Int"#,

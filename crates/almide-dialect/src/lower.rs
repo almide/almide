@@ -1,9 +1,3 @@
-//! IrProgram → Almide dialect Module converter.
-//!
-//! Walks the IR tree and produces SSA-form dialect operations.
-//! Each IR expression is lowered to one or more Operations, with
-//! the final Operation's result ValueId representing the expression's value.
-
 use almide_base::intern::Sym;
 use almide_ir::*;
 
@@ -35,15 +29,10 @@ pub fn lower_program(program: &IrProgram) -> Module {
     }
 }
 
-/// Lowering context — tracks SSA value mapping and generates fresh IDs.
 struct LowerCtx<'a> {
     ids: IdGen,
-    /// Maps IR VarId → SSA ValueId (current binding).
     var_map: std::collections::HashMap<VarId, ValueId>,
     var_table: &'a VarTable,
-    /// Mutable variables: VarId → alloca slot ValueId.
-    /// When a var is mutable (Bind with mutability=Var), we emit AllocVar
-    /// and track the slot. Reads become LoadVar, writes become StoreVar.
     mutable_slots: std::collections::HashMap<VarId, ValueId>,
 }
 
@@ -95,20 +84,12 @@ impl<'a> LowerCtx<'a> {
         }
     }
 
-    /// Lower an IR expression, returning the operations and the result ValueId.
     fn lower_expr(&mut self, expr: &IrExpr) -> (Vec<Operation>, ValueId) {
         let mut ops = Vec::new();
         let result = self.lower_expr_into(expr, &mut ops);
         (ops, result)
     }
 
-    /// Lower an IR expression, appending operations to `ops`. Returns the result ValueId.
-    /// Lower an expression into `ops`, returning the value it produces.
-    ///
-    /// Dispatches through six per-group helpers rather than one 45-arm match. The
-    /// groups are the comment sections this function already carried, so the
-    /// partition is the one a reader was already using; each helper returns
-    /// `Option` and the trailing fallback is unchanged.
     fn lower_expr_into(&mut self, expr: &IrExpr, ops: &mut Vec<Operation>) -> ValueId {
         let result_ty = types::from_ty(&expr.ty);
         self.lower_expr_literal(expr, result_ty.clone(), ops)
@@ -117,53 +98,32 @@ impl<'a> LowerCtx<'a> {
             .or_else(|| self.lower_expr_collection(expr, result_ty.clone(), ops))
             .or_else(|| self.lower_expr_variant(expr, result_ty.clone(), ops))
             .or_else(|| self.lower_expr_misc(expr, result_ty.clone(), ops))
-            // Fallback for nodes not yet handled
             .unwrap_or_else(|| self.emit(ops, result_ty, OpKind::ConstUnit))
     }
 
-    /// Literals, variable reads, and function references — no sub-expressions
-    /// except through the mutable-slot lookup.
-    ///
-    /// Extracted from `lower_expr_into` (name-router split): `None` means "not my
-    /// group", so the dispatch order in the router is the only ordering that
-    /// matters and no arm can be silently dropped — a new `IrExprKind` that
-    /// belongs here but is not added falls through to the router's `ConstUnit`
-    /// fallback exactly as before.
     fn lower_expr_literal(&mut self, expr: &IrExpr, result_ty: DialectType, ops: &mut Vec<Operation>) -> Option<ValueId> {
         Some(match &expr.kind {
-// ── Literals ──
             IrExprKind::LitInt { value } => self.emit(ops, result_ty, OpKind::ConstInt(*value)),
             IrExprKind::LitFloat { value } => self.emit(ops, result_ty, OpKind::ConstFloat(*value)),
             IrExprKind::LitStr { value } => self.emit(ops, result_ty, OpKind::ConstString(value.clone())),
             IrExprKind::LitBool { value } => self.emit(ops, result_ty, OpKind::ConstBool(*value)),
             IrExprKind::Unit => self.emit(ops, result_ty, OpKind::ConstUnit),
-// ── Variables ──
             IrExprKind::Var { id } => {
                 if let Some(slot) = self.mutable_slots.get(id).copied() {
-                    // Mutable variable: emit LoadVar
                     self.emit(ops, result_ty, OpKind::LoadVar { slot })
                 } else {
                     *self.var_map.get(id).unwrap_or(&ValueId(0))
                 }
             }
             IrExprKind::FnRef { name } => {
-                // Function references become a callable constant
                 self.emit(ops, result_ty, OpKind::ConstString(name.as_str().to_string()))
             }
             _ => return None,
         })
     }
 
-    /// Unary and binary operators.
-    ///
-    /// Extracted from `lower_expr_into` (name-router split): `None` means "not my
-    /// group", so the dispatch order in the router is the only ordering that
-    /// matters and no arm can be silently dropped — a new `IrExprKind` that
-    /// belongs here but is not added falls through to the router's `ConstUnit`
-    /// fallback exactly as before.
     fn lower_expr_operator(&mut self, expr: &IrExpr, result_ty: DialectType, ops: &mut Vec<Operation>) -> Option<ValueId> {
         Some(match &expr.kind {
-// ── Operators ──
             IrExprKind::BinOp { op, left, right } => {
                 let lhs = self.lower_expr_into(left, ops);
                 let rhs = self.lower_expr_into(right, ops);
@@ -177,16 +137,8 @@ impl<'a> LowerCtx<'a> {
         })
     }
 
-    /// Control flow and calls — the forms that build regions or argument lists.
-    ///
-    /// Extracted from `lower_expr_into` (name-router split): `None` means "not my
-    /// group", so the dispatch order in the router is the only ordering that
-    /// matters and no arm can be silently dropped — a new `IrExprKind` that
-    /// belongs here but is not added falls through to the router's `ConstUnit`
-    /// fallback exactly as before.
     fn lower_expr_control(&mut self, expr: &IrExpr, result_ty: DialectType, ops: &mut Vec<Operation>) -> Option<ValueId> {
         Some(match &expr.kind {
-// ── Control flow ──
             IrExprKind::If { cond, then, else_ } => {
                 let cond_val = self.lower_expr_into(cond, ops);
                 let then_block = self.lower_to_block(then);
@@ -208,7 +160,6 @@ impl<'a> LowerCtx<'a> {
                     self.emit(ops, DialectType::Unit, OpKind::ConstUnit)
                 }
             }
-// ── Calls ──
             IrExprKind::Call { .. } => self.lower_call_expr(expr, result_ty, ops),
             IrExprKind::RuntimeCall { symbol, args } => {
                 let arg_vals: Vec<ValueId> = args.iter()
@@ -220,16 +171,8 @@ impl<'a> LowerCtx<'a> {
         })
     }
 
-    /// Collection construction and element/field access.
-    ///
-    /// Extracted from `lower_expr_into` (name-router split): `None` means "not my
-    /// group", so the dispatch order in the router is the only ordering that
-    /// matters and no arm can be silently dropped — a new `IrExprKind` that
-    /// belongs here but is not added falls through to the router's `ConstUnit`
-    /// fallback exactly as before.
     fn lower_expr_collection(&mut self, expr: &IrExpr, result_ty: DialectType, ops: &mut Vec<Operation>) -> Option<ValueId> {
         Some(match &expr.kind {
-// ── Collections ──
             IrExprKind::List { elements } => {
                 let vals: Vec<ValueId> = elements.iter()
                     .map(|e| self.lower_expr_into(e, ops))
@@ -259,7 +202,6 @@ impl<'a> LowerCtx<'a> {
                     .collect();
                 self.emit(ops, result_ty, OpKind::TupleOp { elements: vals })
             }
-// ── Access ──
             IrExprKind::Member { object, field } => {
                 let obj = self.lower_expr_into(object, ops);
                 self.emit(ops, result_ty, OpKind::MemberOp { object: obj, field: *field })
@@ -282,16 +224,8 @@ impl<'a> LowerCtx<'a> {
         })
     }
 
-    /// `Result`/`Option` construction and the unwrap forms.
-    ///
-    /// Extracted from `lower_expr_into` (name-router split): `None` means "not my
-    /// group", so the dispatch order in the router is the only ordering that
-    /// matters and no arm can be silently dropped — a new `IrExprKind` that
-    /// belongs here but is not added falls through to the router's `ConstUnit`
-    /// fallback exactly as before.
     fn lower_expr_variant(&mut self, expr: &IrExpr, result_ty: DialectType, ops: &mut Vec<Operation>) -> Option<ValueId> {
         Some(match &expr.kind {
-// ── Result / Option ──
             IrExprKind::ResultOk { expr } => {
                 let v = self.lower_expr_into(expr, ops);
                 self.emit(ops, result_ty, OpKind::ResultOkOp { value: v })
@@ -318,17 +252,8 @@ impl<'a> LowerCtx<'a> {
         })
     }
 
-    /// Lambdas, `fan`, loops, and the Rust-target codegen artifacts that are
-    /// stripped rather than lowered.
-    ///
-    /// Extracted from `lower_expr_into` (name-router split): `None` means "not my
-    /// group", so the dispatch order in the router is the only ordering that
-    /// matters and no arm can be silently dropped — a new `IrExprKind` that
-    /// belongs here but is not added falls through to the router's `ConstUnit`
-    /// fallback exactly as before.
     fn lower_expr_misc(&mut self, expr: &IrExpr, result_ty: DialectType, ops: &mut Vec<Operation>) -> Option<ValueId> {
         Some(match &expr.kind {
-// ── Lambda ──
             IrExprKind::Lambda { params, body, .. } => {
                 let mut lambda_params = Vec::new();
                 for (var_id, ty) in params {
@@ -343,14 +268,12 @@ impl<'a> LowerCtx<'a> {
                     body: vec![body_block],
                 })
             }
-// ── Fan ──
             IrExprKind::Fan { exprs } => {
                 let regions: Vec<Vec<Block>> = exprs.iter()
                     .map(|e| vec![self.lower_to_block(e)])
                     .collect();
                 self.emit(ops, result_ty, OpKind::FanOp { regions })
             }
-// ── Loops ──
             IrExprKind::ForIn { var, iterable, body, .. } => {
                 let iter_val = self.lower_expr_into(iterable, ops);
                 let loop_var = self.ids.fresh_value();
@@ -370,12 +293,10 @@ impl<'a> LowerCtx<'a> {
                     body: vec![body_block],
                 })
             }
-// ── Codegen-specific nodes: pass through or ignore ──
             IrExprKind::Clone { expr } | IrExprKind::Deref { expr }
             | IrExprKind::Borrow { expr, .. } | IrExprKind::BoxNew { expr }
             | IrExprKind::RcWrap { expr, .. } | IrExprKind::ToVec { expr }
             | IrExprKind::ToOption { expr } => {
-                // These are Rust-target codegen artifacts — strip them.
                 self.lower_expr_into(expr, ops)
             }
             _ => return None,
@@ -420,14 +341,12 @@ impl<'a> LowerCtx<'a> {
         }
     }
 
-    /// Lower an expression into a standalone Block.
     fn lower_to_block(&mut self, expr: &IrExpr) -> Block {
         let block_id = self.ids.fresh_block();
         let (ops, result) = self.lower_expr(expr);
         Block { id: block_id, args: vec![], ops, terminator: Terminator::Yield(result) }
     }
 
-    /// Lower a slice of statements into a Block.
     fn lower_stmts_to_block(&mut self, stmts: &[IrStmt]) -> Block {
         let block_id = self.ids.fresh_block();
         let mut ops = Vec::new();
@@ -443,11 +362,10 @@ impl<'a> LowerCtx<'a> {
             IrStmtKind::Bind { var, mutability, value, .. } => {
                 let val = self.lower_expr_into(value, ops);
                 if *mutability == almide_ir::Mutability::Var {
-                    // Mutable variable: emit AllocVar + StoreVar
                     let dty = types::from_ty(&value.ty);
                     let slot = self.emit(ops, dty.clone(), OpKind::AllocVar { init: val, ty: dty });
                     self.mutable_slots.insert(*var, slot);
-                    self.var_map.insert(*var, slot); // slot is the "latest" reference
+                    self.var_map.insert(*var, slot);
                 } else {
                     self.var_map.insert(*var, val);
                 }
@@ -455,7 +373,6 @@ impl<'a> LowerCtx<'a> {
             IrStmtKind::Assign { var, value, .. } => {
                 let val = self.lower_expr_into(value, ops);
                 if let Some(slot) = self.mutable_slots.get(var).copied() {
-                    // Mutable: store to existing slot
                     self.emit(ops, DialectType::Unit, OpKind::StoreVar { slot, value: val });
                 } else {
                     self.var_map.insert(*var, val);
@@ -479,7 +396,7 @@ impl<'a> LowerCtx<'a> {
                     else_region: vec![else_block],
                 });
             }
-            _ => {} // IndexAssign, FieldAssign, etc. — TODO
+            _ => {}
         }
     }
 
@@ -509,7 +426,7 @@ impl<'a> LowerCtx<'a> {
                     IrExprKind::LitInt { value } => MatchPattern::LitInt(*value),
                     IrExprKind::LitStr { value } => MatchPattern::LitStr(value.clone()),
                     IrExprKind::LitBool { value } => MatchPattern::LitBool(*value),
-                    _ => MatchPattern::Wildcard, // non-literal patterns
+                    _ => MatchPattern::Wildcard,
                 }
             }
             IrPattern::Tuple { elements, .. } => {
@@ -538,11 +455,10 @@ impl<'a> LowerCtx<'a> {
                 let tag = almide_base::intern::sym("None");
                 MatchPattern::Variant { tag, bindings: vec![] }
             }
-            _ => MatchPattern::Wildcard, // Record, List — TODO
+            _ => MatchPattern::Wildcard,
         }
     }
 
-    /// Emit an operation, returning its result ValueId.
     fn emit(&mut self, ops: &mut Vec<Operation>, result_ty: DialectType, kind: OpKind) -> ValueId {
         let result = self.ids.fresh_value();
         ops.push(Operation {

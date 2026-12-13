@@ -1,7 +1,3 @@
-//! Unit 6 first light: source → typed IR → structural wasm → wasmtime,
-//! compared against the interpreter (the definition, §6.6 authority order).
-//! Every emitted module passes the wasmparser wall before instantiation.
-
 mod harness;
 use harness::run_wasm;
 

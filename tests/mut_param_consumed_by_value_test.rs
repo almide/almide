@@ -1,18 +1,5 @@
-//! A `mut` record param is `&mut T` for its whole body, so unlike a shared
-//! borrow it is both borrowed and, wherever the body hands the value on,
-//! consumed: inference never flips it to `Own`, and the clone pass's last-use
-//! move leaves that occurrence a bare `Var`. rustc refused the by-value
-//! positions with E0308 (`expected Table, found &mut Table`, #2266) while
-//! `almide check` was green — the borrow lowering now owns the read at every
-//! such position: an owned call slot, a constructor field or element, a
-//! concatenation operand, a `let` initializer, the body's result.
-//!
-//! The evidence is the native build (the wasm leg never had the defect), so
-//! the issue's program runs on both legs and the emitted Rust is pinned to the
-//! owned spelling at each position.
 use std::process::Command;
 
-/// Issue #2266's program: three callers of a `mut` param, one per callee shape.
 const ISSUE: &str = r#"type Table = { names: List[String], sizes: List[Int] }
 type Holder = { t: Table, n: Int }
 
@@ -34,7 +21,6 @@ fn main() -> Unit = {
 }
 "#;
 
-/// Every by-value position of a `mut` param the lowering must own.
 const SHAPES: &str = r#"type Table = { names: List[String], sizes: List[Int] }
 type Holder = { t: Table, n: Int }
 
@@ -99,8 +85,6 @@ fn the_issue_program_builds_and_agrees_across_legs() {
     assert!(ok, "wasm run:\n{err}");
     assert_eq!(wasm_out, out, "the two legs must print the same line");
     let rust = emit(&file);
-    // Both callees borrow now (`captured` reads `t` only inside an inlined
-    // chain callback): the reborrow, no clone where none is needed.
     assert!(fn_body(&rust, "via_captured").contains("captured(&t)"), "{}", fn_body(&rust, "via_captured"));
     assert!(fn_body(&rust, "via_plain").contains("plain(&t)"), "{}", fn_body(&rust, "via_plain"));
     let _ = std::fs::remove_dir_all(file.parent().unwrap());
@@ -125,7 +109,6 @@ fn every_by_value_position_of_a_mut_param_owns_the_read() {
         let body = fn_body(&rust, name);
         assert!(body.contains(spelling), "{name}: expected `{spelling}` in\n{body}");
     }
-    // A Copy scalar is read through `*n`, never cloned.
     let scalar = fn_body(&rust, "scalar");
     assert!(scalar.contains("*n") && !scalar.contains("n.clone()"), "{scalar}");
     let _ = std::fs::remove_dir_all(file.parent().unwrap());

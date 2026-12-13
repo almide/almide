@@ -1,36 +1,12 @@
 use crate::{parse_file, canonicalize, check, diagnostic, resolve, project, out, err};
 
-/// Resolve a module name to a source file path.
-/// If the input looks like a file path (ends with .almd), use it directly.
-/// If it's a module name (e.g., "json", "parser"), resolve via the module system.
-///
-/// The second half is the module's name when the file is a BUNDLED stdlib
-/// module's staged source — the entry program then IS that module, and the
-/// checker must know (its own `type IpAddr` is the stdlib's bare `IpAddr`,
-/// not a user shadow `self.IpAddr`; and its body check is lenient, see
-/// `parse_and_typecheck_for_compile`). `None` for every user file.
 pub(crate) fn resolve_module_to_file(module: &str) -> (String, Option<String>) {
     if module.ends_with(".almd") {
         return (module.to_string(), None);
     }
 
-    // Stdlib modules are self-hosted `.almd` bundled into the compiler:
-    // serve the embedded source through the normal pipeline via a temp file
-    // so `almide query interface string --json` works like any module.
-    //
-    // Keyed on `is_any_stdlib`, NOT the hardcoded stdlib list: `path`, `args`,
-    // `html` and `mem` exist only as bundled modules, so the narrower gate let
-    // them fall through to on-disk resolution and report "module not found"
-    // for a module the binary is carrying the source of (#863).
     if almide::stdlib::is_any_stdlib(module) {
         if let Some(src) = almide::stdlib::get_bundled_source(module) {
-            // Staged through a per-process file renamed into place: two
-            // concurrent `almide compile <module>` runs share the final
-            // path, and a plain write truncates it under the other run's
-            // read, which then parses an empty module (0 functions).
-            // In the private cache base, and governed by no manifest
-            // (#4835): an `almide.toml` above the temp dir decided its
-            // dependencies and `[permissions]`.
             let tmp = super::private_path(&format!("stdlib-iface-{}.almd", module));
             let staged = tmp.with_extension(format!("almd.{}", std::process::id()));
             if let Err(e) = std::fs::write(&staged, src)
@@ -48,18 +24,14 @@ pub(crate) fn resolve_module_to_file(module: &str) -> (String, Option<String>) {
         std::process::exit(1);
     }
 
-    // Resolve as local module or dependency
     let base_dir = if std::path::Path::new("src").is_dir() {
         std::path::PathBuf::from("src")
     } else {
         std::path::PathBuf::from(".")
     };
 
-    // A module named, not a file: the working directory's package is the one
-    // asked about, so its project is the one read.
     let dep_paths = super::dep_paths_for(".");
 
-    // Try common file patterns
     let candidates = [
         base_dir.join(format!("{}.almd", module)),
         base_dir.join(module).join("mod.almd"),
@@ -71,7 +43,6 @@ pub(crate) fn resolve_module_to_file(module: &str) -> (String, Option<String>) {
         }
     }
 
-    // Try dependencies
     for (pkg_id, dep_dir) in &dep_paths {
         if pkg_id.name == module {
             let dep_candidates = [
@@ -92,9 +63,6 @@ pub(crate) fn resolve_module_to_file(module: &str) -> (String, Option<String>) {
     std::process::exit(1);
 }
 
-/// `cmd_compile`'s module-name derivation: from the `--module`/positional
-/// arg (stripping `.almd`), or from `almide.toml`'s package name / the
-/// current directory name in project mode. Extracted verbatim.
 fn resolve_module_name(module: Option<&str>) -> String {
     if let Some(m) = module {
         if m.ends_with(".almd") {
@@ -106,10 +74,7 @@ fn resolve_module_name(module: Option<&str>) -> String {
             m.to_string()
         }
     } else {
-        // Project mode: use package name from almide.toml or directory name
         if let Ok(proj) = project::parse_toml(std::path::Path::new("almide.toml")) {
-            // The name becomes `target/compile/<name>.almdi` and the read
-            // path `src/<name>.almd`: only a plain name may (#4193).
             if let Err(e) = project::check_plain_name(&proj.package.name) {
                 crate::err(&format!("error: refusing almide.toml's [package] name as a module file name: {e}"));
                 std::process::exit(1);
@@ -124,16 +89,6 @@ fn resolve_module_name(module: Option<&str>) -> String {
     }
 }
 
-/// `cmd_compile`'s parse + resolve + type-check phase. Exits the process on
-/// any parse/resolve/type error, matching the original inline behavior.
-/// Extracted verbatim.
-///
-/// `bundled_module` is the entry program's identity when `file` is a bundled
-/// stdlib module's staged source (`resolve_module_to_file`): the checker
-/// keys that module's own owned types bare, and the body check is lenient —
-/// bundled sources reference runtime-backed nominal types (HttpCall,
-/// HttpRequest, ...) that only exist when the module is IMPORTED, and
-/// interface extraction doesn't need the body check to pass.
 pub(crate) fn parse_and_typecheck_for_compile(file: &str, bundled_module: Option<&str>) -> (almide::ast::Program, String, check::Checker) {
     let lenient = bundled_module.is_some();
     let (mut program, source_text, parse_errors) = parse_file(file);
@@ -150,7 +105,6 @@ pub(crate) fn parse_and_typecheck_for_compile(file: &str, bundled_module: Option
     let resolved = resolve::resolve_imports_with_deps(file, &program, &dep_paths)
         .unwrap_or_else(|e| { err(&format!("{}", e)); std::process::exit(1); });
 
-    // Type check
     let canon = canonicalize::canonicalize_program_in(
         &program,
         resolved.modules.iter().map(|(n, p, _, s)| (n.as_str(), p, *s)),
@@ -158,8 +112,6 @@ pub(crate) fn parse_and_typecheck_for_compile(file: &str, bundled_module: Option
     );
     let mut checker = check::Checker::from_env(canon.env);
     checker.set_source(file, &source_text);
-    // The staged copy of a bundled module lives in the temp dir, so its
-    // path carries no `stdlib/` component: its origin is the flag (E085).
     checker.in_bundled_module = bundled_module.is_some();
     checker.diagnostics = canon.diagnostics;
     let diagnostics = checker.infer_program(&mut program);
@@ -179,18 +131,12 @@ pub(crate) fn parse_and_typecheck_for_compile(file: &str, bundled_module: Option
     (program, source_text, checker)
 }
 
-/// `cmd_compile`'s 3 mutually-exclusive output modes.
 enum CompileOutputMode<'a> {
-    /// `--json`: print interface JSON to stdout (no artifact).
     Json,
-    /// `--dry-run`: print the human-readable interface (no artifact).
     DryRun,
-    /// Default: write a `.almdi` artifact under the given directory
-    /// (`target/compile` if unset), skipping if already fresh.
     Artifact(Option<&'a str>),
 }
 
-/// `cmd_compile`'s output phase. Extracted verbatim.
 fn write_compile_output(iface: &almide::interface::ModuleInterface, ir: &almide::ir::IrProgram, module_name: &str, mode: CompileOutputMode) {
     match mode {
         CompileOutputMode::Json => {
@@ -224,10 +170,8 @@ pub fn cmd_compile(module: Option<&str>, json: bool, dry_run: bool, output_dir: 
 
     let (program, source_text, checker) = parse_and_typecheck_for_compile(&file, bundled_module.as_deref());
 
-    // Lower to IR
     let ir = almide::lower::lower_program(&program, &checker.env, &checker.type_map);
 
-    // Extract interface (with version from almide.toml if available)
     let pkg_version = std::path::Path::new("almide.toml").exists()
         .then(|| project::parse_toml(std::path::Path::new("almide.toml")).ok())
         .flatten()
@@ -235,7 +179,6 @@ pub fn cmd_compile(module: Option<&str>, json: bool, dry_run: bool, output_dir: 
     let mut iface = almide::interface::extract_with_version(
         &ir, &module_name, Some(&source_text), pkg_version.as_deref(),
     );
-    // E008's cross-package facts (ADR-0020 §3.3) ride in the interface.
     for (name, concurrent, reaches) in checker.concurrent_fn_facts(&program) {
         if let Some(f) = iface.functions.iter_mut().find(|f| f.name == name) {
             f.concurrent = concurrent;
@@ -253,8 +196,6 @@ pub fn cmd_compile(module: Option<&str>, json: bool, dry_run: bool, output_dir: 
     write_compile_output(&iface, &ir, &module_name, mode);
 }
 
-/// `print_iface_types`'s per-type `type`-kind rendering (Record fields /
-/// Variant cases / Alias target). Extracted verbatim.
 fn print_iface_type_kind(name: &str, generics: &str, kind: &almide::interface::TypeKindExport) {
     match kind {
         almide::interface::TypeKindExport::Record { fields } => {
@@ -286,8 +227,6 @@ fn print_iface_type_kind(name: &str, generics: &str, kind: &almide::interface::T
     }
 }
 
-/// `print_human_readable`'s types section. Extracted verbatim — reads only
-/// `iface.types`, writes only to stdout.
 fn print_iface_types(iface: &almide::interface::ModuleInterface) {
     if iface.types.is_empty() { return; }
     for t in &iface.types {
@@ -305,8 +244,6 @@ fn print_iface_types(iface: &almide::interface::ModuleInterface) {
     }
 }
 
-/// `print_human_readable`'s functions section. Extracted verbatim — reads
-/// only `iface.functions`, writes only to stdout.
 fn print_iface_functions(iface: &almide::interface::ModuleInterface) {
     if iface.functions.is_empty() { return; }
     for f in &iface.functions {
@@ -334,8 +271,6 @@ fn print_iface_functions(iface: &almide::interface::ModuleInterface) {
     out("");
 }
 
-/// `print_human_readable`'s constants section. Extracted verbatim — reads
-/// only `iface.constants`, writes only to stdout.
 fn print_iface_constants(iface: &almide::interface::ModuleInterface) {
     if iface.constants.is_empty() { return; }
     for c in &iface.constants {
@@ -350,8 +285,6 @@ fn print_iface_constants(iface: &almide::interface::ModuleInterface) {
     out("");
 }
 
-/// `print_human_readable`'s dependencies section. Extracted verbatim — reads
-/// only `iface.dependencies`, writes only to stdout.
 fn print_iface_dependencies(iface: &almide::interface::ModuleInterface) {
     if iface.dependencies.is_empty() { return; }
     out(&format!("  imports:"));
@@ -375,9 +308,6 @@ fn print_human_readable(iface: &almide::interface::ModuleInterface) {
     print_iface_dependencies(iface);
 }
 
-/// `format_type_ref`'s scalar-variant half (no recursion). Returns `None`
-/// for the compound variants `format_compound_type_ref` handles — the two
-/// halves together are exhaustive over `TypeRef`.
 fn format_scalar_type_ref(ty: &almide::interface::TypeRef) -> Option<String> {
     Some(match ty {
         almide::interface::TypeRef::Int => "Int".to_string(),
@@ -393,9 +323,6 @@ fn format_scalar_type_ref(ty: &almide::interface::TypeRef) -> Option<String> {
     })
 }
 
-/// `format_type_ref`'s compound-variant half (recurses via `format_type_ref`).
-/// Only ever reached for variants `format_scalar_type_ref` doesn't handle —
-/// see the `unreachable!()` note below.
 fn format_compound_type_ref(ty: &almide::interface::TypeRef) -> String {
     match ty {
         almide::interface::TypeRef::List { inner } => format!("List[{}]", format_type_ref(inner)),
@@ -416,10 +343,6 @@ fn format_compound_type_ref(ty: &almide::interface::TypeRef) -> String {
             let ps: Vec<_> = params.iter().map(|p| format_type_ref(p)).collect();
             format!("({}) -> {}", ps.join(", "), format_type_ref(ret))
         }
-        // Every scalar variant returns early via `format_scalar_type_ref` in
-        // `format_type_ref` below, so this match is only ever reached with
-        // one of the compound variants above — this arm is unreachable, not
-        // a silently-accepted default.
         _ => unreachable!("format_scalar_type_ref should have handled this TypeRef variant"),
     }
 }

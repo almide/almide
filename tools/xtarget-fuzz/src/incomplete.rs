@@ -1,28 +1,14 @@
-//! C-462: every wasm route refuses an INCOMPLETE certificate unless
-//! `--allow-incomplete-verification` is given. A refused leg has no behaviour
-//! to compare, so every wasm leg this harness builds or runs passes the flag
-//! ([`FLAG`]) and the legs are still compared. What the flag lets through is
-//! never hidden: each INCOMPLETE verdict the compiler prints is recorded here
-//! ([`take`]), counted per program, and printed in the inspection report and
-//! the campaign summary ([`report`]). Its warning block is removed from the
-//! captured stderr, so the legs' streams compare as they did before C-462.
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
 /// The flag every wasm leg passes.
 pub const FLAG: &str = "--allow-incomplete-verification";
 
-/// The first line of the warning an INCOMPLETE certificate let through prints
-/// (src/cli/verify.rs `incomplete_warning`): `<MARK><file>: passed under
-/// <flag> with <n> uncertified function(s):`, then `n` indented lines
-/// `UNCERTIFIED  <fn>: <reason>`.
 const MARK: &str = "warning[verification-incomplete]: ";
 
 #[derive(Default)]
 struct Seen {
-    /// Every program (the file the warning names) judged INCOMPLETE.
     programs: BTreeSet<String>,
-    /// Per reason class, the programs it was seen in.
     reasons: BTreeMap<String, BTreeSet<String>>,
 }
 
@@ -54,7 +40,6 @@ pub fn take(stderr: &mut Vec<u8>) {
     *stderr = kept.into_bytes();
 }
 
-/// `(file, n)` of a warning's first line after the mark.
 fn header(rest: &str) -> (String, usize) {
     let key = ": passed under ";
     let Some(at) = rest.find(key) else { return (rest.to_string(), 0) };

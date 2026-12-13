@@ -1,6 +1,3 @@
-//! The recorder's temporaries, views, decline and certificate, and the
-//! mirrored balance rule (split from witness.rs).
-
 use super::*;
 
 impl WitnessRecorder {
@@ -83,17 +80,11 @@ impl WitnessRecorder {
         }
     }
 
-    /// One line per object, in object order — certificate v0. A poison
-    /// outranks a decline: a hook disagreement is a bug even in a frame
-    /// that withdrew.
-    /// #2758: the recorded `(a, d, i)` events, every path together — one
-    /// per emitted RC instruction (witness_helper.rs audits them).
     pub(crate) fn event_totals(&self) -> (usize, usize, usize) {
         let mut n = (0, 0, 0);
         for ev in &self.log {
             if let Ev::Op(_, c) | Ev::LOp(_, c) = ev {
                 match c {
-                    // A share-out (#4278) is an `rc_inc` too.
                     'a' | 's' => n.0 += 1,
                     'd' => n.1 += 1,
                     'i' => n.2 += 1,
@@ -111,8 +102,6 @@ impl WitnessRecorder {
         }
     }
 
-    /// The certificate when it is not a path rendering: the poison or the
-    /// decline. `None`: [`render_log`] over the log decides it.
     fn verdict_text(&self) -> Option<String> {
         if self.poisoned {
             return Some("!poison\n".to_string());
@@ -126,7 +115,6 @@ impl WitnessRecorder {
         None
     }
 
-    /// [`Self::certificate`], with the path walk left to the sink's reader.
     pub(crate) fn into_cert(self) -> Cert {
         match self.verdict_text() {
             Some(s) => Cert::Text(s),
@@ -146,10 +134,8 @@ pub fn balanced(cert: &str) -> bool {
         for c in line.chars() {
             match c {
                 'i' | 'a' => bal += 1,
-                // #1961: a region reclaim folds like a release.
                 'd' | 'm' | 'w' => bal -= 1,
                 'b' if bal > 0 => {}
-                // #4278: an arm's share-out moves no count on its line.
                 's' => {}
                 _ => return false,
             }

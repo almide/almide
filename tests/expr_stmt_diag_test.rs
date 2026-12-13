@@ -1,9 +1,3 @@
-//! The expression statement's negative half, cited by ALS-S3 (the accepted
-//! forms are pinned by `spec/wasm_cross/expr_stmt_comment.almd`, C-252): a
-//! statement-position call whose Result is DISCARDED is E042 (ADR-0008
-//! must-use), and the hint must spell both escapes — `expr!` propagates,
-//! `let _ = expr` deliberately discards.
-
 use std::process::Command;
 
 fn almide() -> &'static str {

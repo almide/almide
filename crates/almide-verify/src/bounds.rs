@@ -1,18 +1,3 @@
-//! The bounds checker — the Rust mirror of `proofs/BoundsCert.v`'s
-//! `check_bounds_cert` over `proofs/SpatialCert.v`'s `accepts` (#4005).
-//!
-//! The witness is `;`-separated stretches, each a sequence of
-//! `c N` (check slot N), `a N` / `w N` (read / write slot N), `s N` (slot N
-//! changed), `e N` (a loop's exit test of slot N, #4280), `L{ … }` (a loop body), `B{ … | … }` (two arms); whitespace
-//! between tokens is ignored. A string that does not parse is rejected.
-//! Accepted iff every access in every stretch is preceded, on every path, by
-//! a check of its slot with no change of the slot since.
-//!
-//! Coq's program is a continuation chain (`PCheck n k`); here it is the flat
-//! sequence of the same items, walked with a loop, so a long stretch costs
-//! no recursion depth. Slot numbers are compared as normalized decimals
-//! (`Nat`), so no overflow can make the two disagree.
-
 use crate::nat::Nat;
 use std::collections::BTreeSet;
 
@@ -31,8 +16,6 @@ fn is_space(b: u8) -> bool {
     matches!(b, b' ' | b'\n' | b'\r' | b'\t')
 }
 
-/// `prog_at`: the items from `i` to the first `}`, `|` or `;` (not consumed)
-/// or the end. `None` = the bytes are not a program.
 fn prog_at(s: &[u8], mut i: usize) -> Option<(Vec<Item>, usize)> {
     let mut items = Vec::new();
     loop {
@@ -87,18 +70,13 @@ fn prog_at(s: &[u8], mut i: usize) -> Option<(Vec<Item>, usize)> {
     }
 }
 
-/// One stretch: a routine program after `R` (rbounds.rs, #4005 A4), else a
-/// list-element program — RoutineBoundsCert.v's `stretch_at`.
 enum Stretch {
     List(Vec<Item>),
     Routine(Vec<crate::rbounds::Item>),
-    /// A self-host procedure after `P` (procs.rs, #4005 A4 items 4–5).
     Proc(crate::nat::Nat, crate::procs::Proc),
-    /// A self-host procedure in linear facts after `Q` (lin.rs, #4005 A4).
     Lin(crate::nat::Nat, crate::lin::Proc),
 }
 
-/// `stretches_at`: the stretches separated by `;`, to the end of the bytes.
 fn parse(s: &[u8]) -> Option<Vec<Stretch>> {
     let mut out = Vec::new();
     let mut i = 0;
@@ -134,7 +112,6 @@ fn parse(s: &[u8]) -> Option<Vec<Stretch>> {
 
 type Known = BTreeSet<Nat>;
 
-/// `kills`: every slot a `Set` anywhere in the items names.
 fn kills(items: &[Item], out: &mut Known) {
     for it in items {
         match it {
@@ -151,14 +128,7 @@ fn kills(items: &[Item], out: &mut Known) {
     }
 }
 
-/// `check`: the known set after `items`, or `None` when an access is not
-/// justified.
 fn check(mut kn: Known, items: &[Item]) -> Option<Known> {
-    // Coq's `PExit x k` is `kn ∩ check (x :: kn) k`: the rest is checked
-    // knowing `x`, and the stretch ends with what both paths know — the
-    // leaving one keeps the set from before the test. Unfolded over the
-    // sequence, the result is the final set met with every set an exit test
-    // left from, so a stretch of many tests costs no recursion depth.
     let mut left: Vec<Known> = Vec::new();
     for it in items {
         match it {
@@ -200,8 +170,6 @@ fn check(mut kn: Known, items: &[Item]) -> Option<Known> {
     Some(kn)
 }
 
-/// `check_bounds_cert`: the bytes parse and every stretch is accepted from
-/// an empty known set.
 pub(crate) fn check_bounds_cert(witness: &[u8]) -> bool {
     match parse(witness) {
         Some(ps) => {
@@ -232,7 +200,6 @@ pub(crate) fn check_bounds_cert(witness: &[u8]) -> bool {
 mod tests {
     use super::*;
 
-    // The Examples of proofs/BoundsCert.v, verdict for verdict.
     #[test]
     fn the_coq_examples() {
         assert!(check_bounds_cert(b"c0 a0 c1 a1 w0 w1"));
@@ -246,7 +213,6 @@ mod tests {
         assert!(!check_bounds_cert(b"c0 a0 }"));
     }
 
-    // SpatialCert.v's controls, through the byte format.
     #[test]
     fn the_spatial_cert_controls() {
         assert!(check_bounds_cert(b"c0 a0 a0"));
@@ -257,7 +223,6 @@ mod tests {
         assert!(!check_bounds_cert(b"w0"));
         assert!(!check_bounds_cert(b"c0 L{ a0 s0 }"));
         assert!(!check_bounds_cert(b"c1 a0"));
-        // #4280: the loop exit test.
         assert!(check_bounds_cert(b"L{ e0 a0 s0 }"));
         assert!(!check_bounds_cert(b"L{ a0 e0 s0 }"));
         assert!(!check_bounds_cert(b"L{ e0 s0 a0 }"));

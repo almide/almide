@@ -1,8 +1,3 @@
-//! #4853: the files a tool hands another process (the certificate gate's
-//! artifact and bundle) live in a directory CREATED for them, mode 0700, never
-//! at a name that already exists. A fresh stem and seed name a candidate the
-//! test pre-plants as a symlink to a victim directory: the helper must skip it,
-//! not enter or follow it. Row `verify.gate-build-scratch-files`.
 #![cfg(unix)]
 
 #[path = "support/novel.rs"]
@@ -27,15 +22,6 @@ fn novel_a_planted_scratch_name_is_skipped_never_followed() {
     assert_eq!(std::fs::read_dir(&victim).unwrap().count(), 0, "a write went through the planted link");
 }
 
-/// Task-6 (2): the route itself. Since #4836 the build gate judges in
-/// process and hands no file to anyone; the one route that still hands a
-/// bundle to another process is `almide verify`, which execs the standalone
-/// `almide-verify` (a stub beside a copy of the compiler, the first place
-/// `locate_verifier` looks). The stub records where the bundle it was handed
-/// lives: a fresh, non-link, 0700 directory directly under TMPDIR holding the
-/// bundle; a planted symlink in TMPDIR (to a victim directory) is never
-/// written through; nothing is left behind. The control half: the stub's own
-/// verdict is the command's — a stub exiting 1 fails it, so the stub was run.
 #[test]
 fn novel_the_verify_route_hands_the_verifier_a_fresh_private_directory() {
     use std::os::unix::fs::PermissionsExt;
@@ -83,7 +69,6 @@ fn novel_the_verify_route_hands_the_verifier_a_fresh_private_directory() {
     assert_eq!(std::fs::read_dir(&victim).unwrap().count(), 0, "a write went through the planted link");
     let left: Vec<_> = std::fs::read_dir(&tmp).unwrap().flatten().map(|e| e.path()).filter(|p| p != &planted).collect();
     assert!(left.is_empty(), "the hand-off dir was left behind: {left:?}");
-    // Control: the stub's verdict decides the command.
     write_stub(1);
     let o = verify();
     assert!(!o.status.success(), "a rejecting verifier did not fail `almide verify`");

@@ -1,14 +1,3 @@
-//! `http.set_body_bytes` on a request sends the bytes it was given (#4744).
-//! The request body used to cross to the runtime as a `String`, so every
-//! byte that was not UTF-8 left as U+FFFD: 256 bytes went out as 512.
-//!
-//! The server is a loopback echo that answers what it received: the length,
-//! the body as hex, and the `X-After` header — the header cell that follows
-//! the body cell in the wasm legs' request frame, so a body cell cut at the
-//! wrong byte shows up as a wrong header as well as a wrong body. Every lane
-//! must answer the same bytes: native, the embedded wasm lane (`http.send`
-//! and the `http.start` call handle) and the stock p3 component.
-
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
@@ -19,7 +8,6 @@ fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
-/// Read one request: `(body, X-After value)`.
 fn read_request(s: &mut TcpStream) -> (Vec<u8>, String) {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
@@ -52,7 +40,6 @@ fn read_request(s: &mut TcpStream) -> (Vec<u8>, String) {
     (body, field("x-after").unwrap_or_default())
 }
 
-/// Answer `len=<n> after=<X-After> hex=<body as hex>` until the test ends.
 fn serve() -> u16 {
     let l = TcpListener::bind("127.0.0.1:0").expect("bind");
     let port = l.local_addr().expect("addr").port();
@@ -73,10 +60,6 @@ fn serve() -> u16 {
     port
 }
 
-/// Every byte value in order, every byte value starting on a UTF-8
-/// continuation byte (the body cell's one irregular length), a valid UTF-8
-/// body given as bytes and a text body — the last two the negative controls
-/// that already went out exact.
 fn send_program(port: u16) -> String {
     let base = format!("http://127.0.0.1:{port}");
     format!(
@@ -102,9 +85,6 @@ effect fn main() -> Unit = {{
     )
 }
 
-/// The call handle (`http.start`) sends the same bytes. Its own program: the
-/// embedded lane serves the call handle and the framed client on different
-/// hosts (E081).
 fn call_program(port: u16) -> String {
     let base = format!("http://127.0.0.1:{port}");
     format!(
@@ -171,7 +151,6 @@ fn run(file: &Path, wasm: bool) -> (String, String, Option<i32>) {
     observe(c)
 }
 
-/// Both programs on native and the embedded lane, every answer pinned.
 fn assert_lanes(name: &str, src: String, want: &str) {
     let dir = tempfile::tempdir().expect("tempdir");
     let file = dir.path().join(format!("{name}.almd"));
@@ -192,7 +171,6 @@ fn start_carries_every_byte_on_native_and_the_embedded_lane() {
     assert_lanes("http_body_bytes_call", call_program(serve()), &call_expected());
 }
 
-/// wasmtime runs p3 components from 46 on (the pin policy's floor).
 fn wasmtime_runs_p3() -> bool {
     let Ok(o) = Command::new("wasmtime").arg("--version").output() else {
         assert!(std::env::var_os("ALMIDE_EXPECT_TOOLS").is_none(), "ALMIDE_EXPECT_TOOLS: wasmtime is not on PATH");

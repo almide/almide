@@ -1,8 +1,5 @@
-//! Typed tag constructors and distinct enum payloads preserve every execution route.
 use std::process::Command;
 
-// Use the corpus oracle's pre-codegen cut point, including its bundled
-// declaration handling. Structural-wasm linking is a different cut point.
 #[allow(dead_code)]
 mod interp_oracle {
     include!("wasm_runtime_test_parts/interp_leg.rs");
@@ -295,9 +292,6 @@ fn check_compiled_routes(dir: &std::path::Path, name: &str, source: &str,
     actual
 }
 
-/// A render whose native floor names a crates.io crate (zlib is served by the
-/// runtime floor, as on the v0 route) builds the way the CLI builds it: a
-/// cargo project declaring exactly `runtime_crate_deps` of the render.
 fn build_with_runtime_crates(dir: &std::path::Path, name: &str, rs: &std::path::Path,
     crates: &[(&str, &str)]) -> std::path::PathBuf {
     let project = dir.join(format!("{name}-crate"));
@@ -1459,10 +1453,6 @@ fn interpolation_heap_fallback_preserves_order_and_lazy_evaluation() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// zlib is served from the native runtime floor (flate2), as on the v0 route;
-/// the self-hosted bodies link on the wasm leg. Every leg must print the same
-/// write-backs and bound errors, and on every leg the user's fns spelled like
-/// zlib's siblings and helpers stay the user's.
 #[test]
 fn zlib_keeps_writebacks_bounds_and_user_namesakes_on_the_floor_and_linked_legs() {
     let dir = std::env::temp_dir().join(format!("almide-native-linked-zlib-{}", std::process::id()));
@@ -1491,8 +1481,6 @@ fn rooted_fs_callbacks_keep_unit_and_owned_result_branches() {
     std::fs::create_dir_all(&dir).unwrap();
     check_compiled_routes(&dir, "fs_root_escape", include_str!("../spec/wasm_cross/fs_root_escape.almd"),
         "nested: ok inside\ndot segments: ok inside\ndotdot: err fs: path escapes root: ../secret.txt\ndeep dotdot: err fs: path escapes root: sub/../../secret.txt\nabsolute: err fs: path escapes root: /etc/hosts\nwrite: ok written\nwrite escape: err fs: path escapes root: ../c.txt\nlist: ok a.txt,b.txt\nexists: ok true\nexists escape: err fs: path escapes root: ../secret.txt\nremove: ok removed\nremove escape: err fs: path escapes root: ../secret.txt\noutside kept: true c.txt made: false\nmissing root: err fs.open_root(\"no_such_root_4022\"): not a directory\n", "", 0);
-    // This corpus case is already one of the recorded interpreter abstentions.
-    // Keep that boundary explicit; native, v0 and wasm above must all execute.
     let ir = interp_oracle::lower(include_str!("../spec/wasm_cross/fs_root_escape.almd")).unwrap();
     let reference = almide_interp::Interpreter::new(&ir).run_main();
     assert!(matches!(reference.status, almide_interp::RunStatus::Unsupported(ref reason)
@@ -1516,7 +1504,6 @@ fn optional_raw_bytes_keep_binary_data_absence_errors_and_owned_results() {
 
 #[test]
 fn fs_optional_lines_and_metadata_preserve_routes_and_error_heads() {
-    // Use the same compilation stack budget as native capability corpus tests.
     std::thread::Builder::new().stack_size(512 << 20)
         .spawn(fs_optional_lines_and_metadata_on_stack).unwrap().join().unwrap();
 }
@@ -1566,9 +1553,6 @@ fn fs_streaming_callbacks_preserve_lines_and_first_error() {
 fn fs_streaming_callbacks_on_stack() {
     let dir = std::env::temp_dir().join(format!("almide-native-streaming-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    // These streaming host APIs remain outside the interpreter's admitted
-    // host floor. Exercise native certificates, v0 and WASI here; the final
-    // three-way audit must retain its explicit interpreter-abstention ledger.
     macro_rules! case {
         ($name:literal, $exit:literal) => {
             check_compiled_routes(&dir, $name,
@@ -1610,8 +1594,6 @@ fn fs_range_and_chunked_callbacks_keep_partition_and_owned_captures() {
     std::thread::Builder::new().stack_size(512 << 20).spawn(|| {
         let dir = std::env::temp_dir().join(format!("almide-native-ranges-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        // Keep the interpreter's explicit streaming-host boundary; native,
-        // independent certificates, v0 and WASI all exercise these fixtures.
         check_compiled_routes(&dir, "fs_call_head_family",
             include_str!("../spec/wasm_cross/fs_call_head_family.almd"),
             include_str!("fixtures/fs_call_head_family.stdout"), "", 0);
@@ -1667,8 +1649,6 @@ fn float32_collection_boundaries_preserve_value_equality_and_compiled_routes() {
         std::fs::create_dir_all(&dir).unwrap();
         check_routes(&dir, "sized_display_matrix", include_str!("../spec/wasm_cross/sized_display_matrix.almd"),
             include_str!("fixtures/sized_display_matrix.stdout"), "", 0);
-        // The interpreter answers the Float32 collection core under the
-        // collection key equality (ALS-C11) as the compiled routes do.
         check_routes(&dir, "float32_collection_keys", include_str!("fixtures/float32_collection_keys.almd"),
             include_str!("fixtures/float32_collection_keys.stdout"), "", 0);
 
@@ -1690,8 +1670,6 @@ fn never_calls_on_stack() {
         "7\nleft\n", "", 4);
     check_routes(&dir, "never_raw", include_str!("fixtures/never_raw.almd"), "before\n", "PANIC: stopped", 1);
     check_routes(&dir, "never_fallible", include_str!("fixtures/never_fallible.almd"), "before\n", "Error: stopped\n", 1);
-    // A non-constant branch keeps both arms in the compiler. Execute every
-    // value position with a real abort and check the earlier operand runs once.
     for (name, expr) in [
         ("list", "[left(1), stop(\"list\")]"),
         ("argument", "add(left(1), stop(\"argument\"))"),
@@ -1723,8 +1701,6 @@ fn owned_regions_preserve_views_bounds_permissions_and_detached_lifetimes() {
             include_str!("fixtures/bytes_rawptr.stdout"), "", 0);
         check_compiled_routes(&dir, "region_shared_views", include_str!("fixtures/region_shared_views.almd"),
             include_str!("fixtures/region_shared_views.stdout"), "", 0);
-        // The pre-codegen interpreter has no ffi bodies. Record its exact
-        // existing refusal separately; native/v0/WASI above are real matches.
         for (source, expected) in [
             (include_str!("../spec/wasm_cross/bytes_rawptr.almd"), "ffi.region: no lowered body"),
             (include_str!("fixtures/region_shared_views.almd"), "ffi.alloc: no lowered body"),
@@ -1747,12 +1723,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// A Region reaches a host only as a by-value parameter of an
-/// `@extern(rust)` or `@extern(c)` fn, lent as its block's `(ptr, len)` for
-/// the call. Any other way a live boundary could carry its address is
-/// refused: a C Region return, a written-back parameter, a declared record
-/// holding one, a callback's parameter, a returned Region, or a type
-/// parameter instantiated with a value holding one.
 #[test]
 fn a_live_host_boundary_that_can_carry_a_region_address_is_refused() {
     let host_max = "@extern(rust, \"std::cmp\", \"max\")\nfn imax(a: Int, b: Int) -> Int = _\n";
@@ -1774,8 +1744,6 @@ fn a_live_host_boundary_that_can_carry_a_region_address_is_refused() {
     }
 }
 
-/// A host binding over plain data does not open the domain: native renders
-/// the program and agrees with v0.
 #[test]
 fn a_host_binding_over_plain_data_keeps_the_domain_closed() {
     std::thread::Builder::new().stack_size(512 << 20).spawn(|| {
@@ -1818,10 +1786,6 @@ fn a_host_binding_over_plain_data_keeps_the_domain_closed() {
     }).unwrap().join().unwrap();
 }
 
-/// A Region lent to an `@extern(rust)` host is its shared block: the host
-/// writes through `(ptr + off, len)` of a slice, and every copy of the parent
-/// sees the write, including a copy kept in a list after the parent's
-/// variable is rebound (the copy owns the block, so the address stays live).
 #[test]
 fn a_region_lent_to_a_rust_host_shares_its_block_with_every_copy() {
     std::thread::Builder::new().stack_size(512 << 20).spawn(|| {
@@ -1872,11 +1836,6 @@ effect fn main() -> Unit = {
     }).unwrap().join().unwrap();
 }
 
-/// Two shapes of the ceangal2 package that only the native v1 render takes,
-/// checked end to end against v0: a record stored into a mutable module-level
-/// list by index (the font table), and a recursive walk that appends a
-/// `(record, Int)` tuple to a module-level list from a branch inside a `for`
-/// over a record's child list (the paint pass).
 #[test]
 fn module_level_record_lists_and_a_recursive_branch_append_agree_with_v0() {
     std::thread::Builder::new().stack_size(512 << 20).spawn(|| {
@@ -1961,10 +1920,6 @@ effect fn main() -> Unit = {
     }).unwrap().join().unwrap();
 }
 
-/// #4715: a `!` inside an arm block of a bound `if` / `match` in a loop body. The
-/// loop flag rewrite lifts it to a bind of the branch's Result; before, the bound
-/// return rule took it, and its exit left the loop's own state undropped, so the
-/// ownership certificate was rejected. Ok and err paths, on every route.
 #[test]
 fn bound_branch_bang_in_loop_preserves_all_routes() {
     let dir = std::env::temp_dir().join(format!("almide-native-loop-bound-bang-{}", std::process::id()));
@@ -2038,9 +1993,6 @@ effect fn main() -> Unit = {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// The indic shape: a `!` nested in a call argument inside the match arm block a
-/// loop-body bind takes. The hoist binds it in the arm, the loop flag rewrite
-/// places it behind the arm's continuation, and a Bytes payload crosses it.
 #[test]
 fn nested_bang_in_bound_arm_in_loop_preserves_all_routes() {
     let dir = std::env::temp_dir().join(format!("almide-native-nested-bound-bang-{}", std::process::id()));

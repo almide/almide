@@ -1,8 +1,8 @@
 diff --git a/crates/almide-wasm/src/display.rs b/crates/almide-wasm/src/display.rs
-index bd25a73d7..2a4a18feb 100644
+index ddb19e9..f3f1193 100644
 --- a/crates/almide-wasm/src/display.rs
 +++ b/crates/almide-wasm/src/display.rs
-@@ -364,7 +364,7 @@ impl Emitter<'_> {
+@@ -352,7 +352,7 @@ impl Emitter<'_> {
                  let n = fields.len();
                  for (k, fi) in fields.iter().enumerate() {
                      if k > 0 {

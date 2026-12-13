@@ -1,27 +1,4 @@
-//! ADR-0035 D1: a dependency source is read ONCE into a typed [`GitSource`].
-//!
-//! Every audited hole of the string era (#4810 option injection, #4811 trust
-//! bypass, #4812 a lock commit used as a path) sat where one string was read
-//! by two readers that disagreed. Here there is one reader. Trust
-//! ([`TrustPrefix::covers`]), the fetch URL ([`GitSource::https_url`]), the
-//! ssh argv (`fetch::ssh`) and every cache key are serialized from the typed
-//! fields only, and no field can hold a value another reader could take for
-//! an option, a second host or a path:
-//!
-//! ```text
-//! GitSource = { transport: Https | Ssh, user: Segment?, host: Host, port: 1..65535?, path: [Segment] (1 or more) }
-//! Host      = lowercase ASCII DNS name, 1..253 bytes, labels [a-z0-9-], not starting or ending with "-"
-//! Segment   = [A-Za-z0-9_] [A-Za-z0-9._-]{0,99}   -- never starts with "-" or ".", never "." or ".."
-//! ```
-//!
-//! Kept: any host, any path depth, a port, `https://`, `ssh://` and the
 //! scp-like `user@host:path` (whose path stays home-relative, as git reads
-//! it: a typed [`PathRoot`], not a spelling), a plain ssh
-//! user, and a `.git` suffix (normalized away from the identity). Refused,
-//! each with its own diagnostic: a component starting with `-`, a query or a
-//! fragment, userinfo on https or a password anywhere, any other scheme,
-//! control / bidi / whitespace characters raw or percent-encoded, an empty or
-//! dot-only segment, and a Windows reserved name.
 
 use std::fmt;
 
@@ -118,8 +95,6 @@ pub struct TrustPrefix {
     pub path: Vec<Segment>,
 }
 
-/// Windows reserved device names, refused as a segment (alone or before an
-/// extension, any case): a package checked out on Windows could not hold it.
 const WINDOWS_RESERVED: &[&str] = &[
     "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9", "lpt1",
     "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
@@ -136,7 +111,6 @@ pub fn is_bidi_control(c: char) -> bool {
     matches!(c, '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
 }
 
-/// A character no source may hold, raw or percent-encoded.
 fn is_forbidden_char(c: char) -> bool {
     c.is_control() || c.is_whitespace() || is_bidi_control(c)
 }
@@ -244,7 +218,6 @@ impl fmt::Display for SourceError {
     }
 }
 
-/// Decode `%XX` escapes (bytes), leaving anything malformed as written.
 fn percent_decode(s: &str) -> Vec<u8> {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
@@ -291,7 +264,6 @@ impl GitSource {
         if written.contains('\\') {
             return Err(refuse("it holds a `\\`".to_string()));
         }
-        // `ext::…`, `fd::…`: a git transport helper, which runs a command.
         if let Some((scheme, _)) = written.split_once("::") {
             if !scheme.contains(['/', '@', ':']) {
                 return Err(refuse(format!("`{scheme}::` is a git transport helper, which runs a command; only https:// and ssh:// sources are fetched")));
@@ -313,7 +285,6 @@ impl GitSource {
         } else {
             match written.split_once(':') {
                 // scp-like `user@host:owner/repo`: the part before the first
-                // `:` holds no `/`.
                 Some((before, path)) if !before.is_empty() && !before.contains('/') => (Transport::Ssh, before, path, true),
                 _ => {
                     return Err(refuse(
@@ -326,7 +297,6 @@ impl GitSource {
             Some((u, h)) => (Some(u), h),
             None => (None, authority),
         };
-        // A spelling refused although it has a canonical form to suggest.
         enum Fixable {
             HttpsUser,
             TrailingSlash,
@@ -367,7 +337,6 @@ impl GitSource {
             Transport::Ssh => 22,
         };
         let port = port.filter(|p| *p != default_port);
-        // scp-like `host:a/b` is home-relative; `host:/a/b` is absolute.
         let root = if scp && !path.starts_with('/') { PathRoot::HomeRelative } else { PathRoot::Absolute };
         let path_text = path.strip_prefix('/').filter(|_| scp).unwrap_or(path);
         let mut pieces: Vec<&str> = path_text.split('/').collect();
@@ -478,8 +447,6 @@ impl std::hash::Hash for GitSource {
     }
 }
 
-/// The canonical form: `https://host[:port]/a/b`, `ssh://[user@]host[:port]/a/b`,
-/// or the scp-like `[user@]host:a/b` for a home-relative source.
 impl fmt::Display for GitSource {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.root == PathRoot::HomeRelative {
@@ -586,8 +553,6 @@ mod tests {
         assert_eq!(a, ok("HTTPS://GitHub.com/almide/json"));
         assert_eq!(a, ok("https://github.com:443/almide/json"));
         assert_eq!(a.to_string(), "https://github.com/almide/json");
-        // scp-like keeps its meaning: home-relative, printed in its own form,
-        // and not the same source as the absolute `ssh://` spelling.
         let s = ok("git@github.com:almide/json.git");
         assert_eq!(s.root, PathRoot::HomeRelative);
         assert_eq!(s.to_string(), "git@github.com:almide/json");
@@ -599,7 +564,6 @@ mod tests {
         assert_eq!(abs.to_string(), "ssh://git@github.com/almide/json");
         assert_eq!(abs.remote_path(false), "/almide/json");
         assert_ne!(s, abs);
-        // `host:/a/b` is the absolute path written scp-like.
         assert_eq!(ok("git@github.com:/almide/json"), abs);
         assert_eq!(ok("https://github.com/almide/json.git").ssh_form(), "git@github.com:almide/json");
         let deep = ok("https://gitlab.example.org:8443/group/sub/team/repo");
@@ -682,7 +646,6 @@ mod tests {
         assert_eq!(TrustPrefix::parse("https://GitHub.com/Bob/").unwrap().to_string(), "github.com/Bob");
     }
 
-    /// #4838: a tag or branch is a ref name, never a path or an option.
     #[test]
     fn refs_are_slash_separated_segments() {
         for good in ["v1.2.0", "main", "feat/x", "release/2026/11", "v0.1.0-rc1", "a_b"] {

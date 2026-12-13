@@ -1,7 +1,3 @@
-//! A `guard` in an inlined callback returns from the callback (#5263). The
-//! shapes the certified native render does not lower yet (a guard under a loop
-//! or a statement's branch) and the `fs` line walkers stand here; the rest are in
-//! `spec/wasm_cross/guard_leaves_the_callback.almd`.
 use std::process::Command;
 
 fn both_targets(src: &str, want: &str) {

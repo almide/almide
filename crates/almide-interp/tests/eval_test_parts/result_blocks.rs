@@ -1,14 +1,3 @@
-// ── eval_test.rs, part 4: result.to_list over every payload class ──
-//
-// include!-spliced into `tests/eval_test.rs`; the `run` helper is the test
-// binary's own. The 2026-09-04 nightly recorded 23 findings on ONE shape —
-// `result.to_list(ok(v))` answering `[]` (a String / Bool / Float payload)
-// or its raw slot once `prim.handle` of a Result stopped abstaining and the
-// Int-typed registry body (`result_to_list`, stdlib/result_core.almd) ran
-// for every payload type. `to_list` is value-level now, like
-// `option.to_list`; these pin every payload class against the backends'
-// rendering (measured native first, per crates/almide-interp/CLAUDE.md).
-
 #[test]
 fn result_to_list_over_every_payload_class() {
     let src = r#"fn main() -> Unit = {
@@ -41,8 +30,6 @@ fn result_to_list_over_every_payload_class() {
 
 #[test]
 fn result_to_list_feeds_the_list_family() {
-    // The shapes the findings folded / joined / measured: the list a
-    // `to_list` yields is an ordinary list to every combinator.
     let src = r#"fn main() -> Unit = {
   let a: Result[String, String] = ok("")
   let b: Result[Bool, String] = ok(true)

@@ -1,17 +1,3 @@
-//! #4662: `for i in a..<b` reads its bounds once, before the first round.
-//!
-//! The certified native render counted against the bound's own local, so a
-//! body that reassigned the bound variable moved the bound under the loop:
-//! `var n = 5; for _i in 0..<n { n = n + 10 }` ran 5 rounds on wasm and never
-//! ended natively. `snapshot_range_bounds` binds such a bound ahead of the
-//! loop, and `native_range_loops.rs` counts `for i in list.range(a, b)` over
-//! variable bounds on the same promise.
-//!
-//! Each program prints one fixed text on the native render (ownership
-//! certificate required, no fallback to the standard render) and on wasm.
-//! A run that outlives its limit is killed and fails the row — the regressed
-//! shape does not end.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -26,7 +12,6 @@ fn scratch(tag: &str) -> PathBuf {
     dir
 }
 
-/// (stdout, stderr) of `almide run <src>` on `target`, killed after two minutes.
 fn run(src: &Path, target: Option<&str>) -> (String, String) {
     let mut cmd = Command::new(almide());
     cmd.arg("run").arg(src).env("ALMIDE_CERTIFY_OWNERSHIP", "fail");
@@ -54,8 +39,6 @@ fn run(src: &Path, target: Option<&str>) -> (String, String) {
     (std::fs::read_to_string(&out).unwrap(), std::fs::read_to_string(&err).unwrap())
 }
 
-/// `source` prints `expected` on the native render and on wasm, and the
-/// native build is the certified render's own.
 fn prints(tag: &str, source: &str, expected: &str) {
     let dir = scratch(tag);
     let src = dir.join("prog.almd");
@@ -240,8 +223,6 @@ fn main() -> Unit = {
 }
 "#;
 
-/// The end writes what the start reads, and the body moves what the end
-/// reads: the start is still read first.
 const START_BEFORE_END: &str = r#"var lo = 1
 
 fn end_and_move(n: Int) -> Int = {

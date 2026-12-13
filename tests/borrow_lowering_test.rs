@@ -1,13 +1,3 @@
-//! #2186 step 3: the walker renders ownership, it no longer decides it. The
-//! decisions it used to take per site now live in `BorrowLoweringPass`
-//! (`crates/almide-codegen/src/pass_borrow_lowering.rs`) and reach the
-//! renderer as IR, and `VarStoragePass` publishes the `AlmideRcCow` verdict
-//! the walker used to compute in its program setup. Hand-built IR pins each
-//! rewrite the lowering pass makes and each refusal, the storage verdict, and
-//! — end to end — the shape the old walker mis-rendered: a by-reference
-//! `Map` param compared against a value was `&T == T` (rustc E0308 behind a
-//! green check) and now derefs.
-
 use std::process::Command;
 use almide::codegen::pass::{NanoPass, Target};
 use almide::codegen::pass_borrow_lowering::BorrowLoweringPass;
@@ -74,7 +64,6 @@ fn func(name: &str, params: Vec<IrParam>, body: IrExpr) -> IrFunction {
     }
 }
 
-/// Lower one fn body under the pass; returns the rewritten body.
 fn lower(vt: VarTable, params: Vec<IrParam>, body: IrExpr, ann: impl FnOnce(&mut almide::ir::annotations::CodegenAnnotations)) -> IrExpr {
     let mut program = IrProgram { functions: vec![func("f", params, body)], var_table: vt, ..Default::default() };
     ann(&mut program.codegen_annotations);
@@ -89,8 +78,6 @@ fn method_of(e: &IrExpr) -> Option<&str> {
     }
 }
 
-// ── the borrow shapes ───────────────────────────────────────────────
-
 #[test]
 fn a_borrow_of_a_by_reference_param_is_the_param_itself() {
     let mut vt = VarTable::new();
@@ -100,7 +87,6 @@ fn a_borrow_of_a_by_reference_param_is_the_param_itself() {
     let body = e(IrExprKind::Tuple { elements: vec![
         borrow(var(px, list_ty()), false, false),
         borrow(var(pm, list_ty()), false, true),
-        // `&*xs` of a `&[T]` param keeps its deref — only the plain borrow drops.
         borrow(var(px, list_ty()), true, false),
     ] }, Ty::Unit);
     let out = lower(vt, vec![p, m], body, |_| {});
@@ -145,7 +131,6 @@ fn a_stored_by_reference_param_owns_by_type_and_a_carried_borrow_stays() {
         bind(a, var(pxs, list_ty())),
         bind(c, clone(var(ps, Ty::String))),
         bind(d, var(pt, Ty::Named(sym("Tok"), Default::default()))),
-        // The TCO rotation binds the BORROW into a `_`-typed temp on purpose.
         bind(tmp, borrow(var(pb, Ty::Bytes), false, false)),
     ], expr: None }, Ty::Unit);
     let out = lower(vt, vec![xs, s, t, b], body, |_| {});
@@ -271,8 +256,6 @@ fn the_pass_publishes_every_params_final_mode() {
     assert_eq!(out.codegen_annotations.param_borrows.get(&pb), Some(&ParamBorrow::Own));
 }
 
-// ── the storage verdict ─────────────────────────────────────────────
-
 #[test]
 fn a_captured_non_copy_var_is_an_rc_cow_and_nothing_else_is() {
     let mut vt = VarTable::new();
@@ -297,11 +280,6 @@ fn a_captured_non_copy_var_is_an_rc_cow_and_nothing_else_is() {
     assert_eq!(storage.get_var_storage(&n), VarStorage::Local, "a Copy var is never RcCow");
 }
 
-// ── end to end ──────────────────────────────────────────────────────
-
-/// A by-reference `Map` param compared against a value: the walker used to
-/// render `almide_eq!(lit, m)` with `m: &AlmideMap` — E0308 behind a green
-/// check. The lowering pass derefs the reference side and the program builds.
 #[test]
 fn a_borrowed_map_param_compares_against_a_value() {
     let dir = std::env::temp_dir().join(format!("almide-borrow-lowering-{}", std::process::id()));

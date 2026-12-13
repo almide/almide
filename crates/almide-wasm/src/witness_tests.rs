@@ -1,5 +1,3 @@
-//! The recorder's unit tests, split from witness.rs for the file budget.
-
 use super::*;
 
 #[test]
@@ -13,8 +11,6 @@ fn a_fresh_bind_and_its_epilogue_release_balance() {
 
 #[test]
 fn an_alias_bind_shares_the_source_object_and_both_release() {
-    // let a = [1]; let b = a — one object, streams to the canonical
-    // shared shape the incumbent's tests pin ("iadd").
     let mut w = WitnessRecorder::new();
     w.bind_fresh(3);
     assert!(w.bind_alias(4, 3));
@@ -26,7 +22,6 @@ fn an_alias_bind_shares_the_source_object_and_both_release() {
 
 #[test]
 fn a_var_argument_shares_then_moves_into_the_callee() {
-    // let a = [1]; f(a) — the site's rc_inc + the credit's move.
     let mut w = WitnessRecorder::new();
     w.bind_fresh(3);
     assert!(w.arg_share_move(3));
@@ -62,10 +57,6 @@ fn a_decline_withdraws_the_certificate_and_a_poison_outranks_it() {
     assert_eq!(w.certificate(), "!poison\n");
 }
 
-/// #3259: a read of a block after its release is the `b` probe on its
-/// owned line, which the checker rejects. This is the structural poisoned
-/// certificate: an owned param read, released early, then read again (the
-/// Var route of a borrowed call argument, a field read, a match subject).
 #[test]
 fn a_read_after_the_release_is_probed_and_rejected() {
     let mut w = WitnessRecorder::new();
@@ -78,9 +69,6 @@ fn a_read_after_the_release_is_probed_and_rejected() {
     assert_eq!(w.certificate(), include_str!("../../../proofs/poisoned-certs/3259-structural-read-after-free.cert"));
 }
 
-/// #3259: a read is probed only on a line born by `i`. A borrowed param
-/// sits at 0 while the caller holds it, and a loop activation of a block
-/// bound outside the loop starts from 0 too, so neither takes a probe.
 #[test]
 fn a_read_of_a_block_this_line_does_not_own_is_not_probed() {
     let mut lent = WitnessRecorder::new();

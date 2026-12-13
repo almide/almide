@@ -1,11 +1,3 @@
-//! #4036: `<` / `<=` / `>` / `>=` over a tuple or a list compiled natively
-//! (lexicographic, R-L0-16) but walled the wasm leg with E082
-//! (`binop:cmp-…`), so ordering by a composite key had to go through
-//! `list.sort_by`. The checker refuses a direct `[1] < [2]`, so the shape
-//! that reaches the leg is an `Ord`-bounded generic instantiated at a tuple
-//! or list. The wasm leg now orders them with the same type-directed compare
-//! `list.sort` uses, and both targets print the same verdicts.
-
 use std::process::Command;
 
 fn almide_bin() -> String {

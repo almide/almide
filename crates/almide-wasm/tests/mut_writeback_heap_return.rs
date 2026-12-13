@@ -1,21 +1,3 @@
-//! A `mut` buffer parameter whose function also RETURNS a heap value stays
-//! linear on the wasm leg.
-//!
-//! The C-132 write-back lowers `let (r, s) = f(out, …)` to `let t = f(out, …);
-//! let (ret, buf) = t; out = buf`, with `ret` and `buf` views of the result
-//! tuple `t`. The write-back shares `buf` into `out`, and `t` keeps its own
-//! credit on the buffer until the frame or the next rebind releases it. When
-//! every other slot is a scalar the block walk releases `t` right after the
-//! write-back (#3337, `settle_subject`); a heap `ret` (a tuple, a String, a
-//! record) is a view `t` must keep alive, so `t` lived on — and the next call
-//! met the buffer at rc 2 and copied all of it. One copy of the whole output
-//! per call: the self-hosted zlib inflater (one call per DEFLATE block)
-//! requested 7 bytes per output byte at 5 blocks.
-//!
-//! The bytes requested must be linear in the number of calls for every
-//! return shape, every module must balance, and an alias of the buffer taken
-//! before a call must keep its content.
-
 mod harness;
 use harness::run_wasm;
 
@@ -31,9 +13,7 @@ fn counts(src: &str) -> (String, u64, u64, u64) {
     (r.stdout, c.bytes, c.allocs, c.frees)
 }
 
-/// `fill` pushes `n` bytes into its `mut` buffer and answers `ret`.
 const SHAPES: &[(&str, &str, &str, &str)] = &[
-    // name, return type, return value, how the caller binds it
     ("Int", "Int", "k", "let r = fill(out, 4096)\n    acc = acc + r"),
     ("Unit", "Unit", "()", "fill(out, 4096)\n    acc = acc + 1"),
     ("tuple", "(Int, Int)", "(k, 0)", "let (r, _) = fill(out, 4096)\n    acc = acc + r"),
@@ -83,8 +63,6 @@ fn a_mut_buffer_call_is_linear_in_bytes_whatever_it_returns() {
             assert_eq!(allocs, frees, "{name} blocks={blocks}: leaked {} block(s)", allocs.abs_diff(frees));
             series.push(bytes);
         }
-        // A doubling buffer requests ~2x per doubling of the output; a copy
-        // of the whole buffer per call adds Σ len — 15x at 8 blocks.
         if series[3] * 4 > series[0] * 8 * 5 {
             bad.push(format!("{name}: {series:?} ({:.1}x at 8x the calls)", series[3] as f64 / series[0] as f64));
         }
@@ -92,8 +70,6 @@ fn a_mut_buffer_call_is_linear_in_bytes_whatever_it_returns() {
     assert!(bad.is_empty(), "a `mut` buffer call copies the buffer per call:\n{}", bad.join("\n"));
 }
 
-/// Value semantics: an alias taken before each call keeps the old content,
-/// in the caller and in the callee, whatever the call returns.
 const ALIAS: &str = r#"fn fill(mut out: Bytes, n: Int) -> (Int, String) = {
   let before = out
   var k = 0
@@ -125,9 +101,6 @@ fn an_alias_taken_before_the_call_keeps_its_content() {
     assert_eq!(allocs, frees, "leaked {} block(s)", allocs.abs_diff(frees));
 }
 
-/// The returned heap value may itself hold the buffer (a tuple or a record
-/// carrying `out`): it keeps the content it had when it was returned, and the
-/// buffer's next push copies rather than writing under it.
 const RETURNED_ALIAS: &str = r#"type Box = { b: Bytes, n: Int }
 
 fn grab(mut out: Bytes, v: Int) -> (Bytes, Int) = {

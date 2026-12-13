@@ -1,73 +1,8 @@
-//! Structural-leg ownership witness — #1696 step 4 phase A.
-//!
-//! The incumbent certifies memory-safety by projecting MIR ownership ops to
-//! a per-object refcount-event stream the kernel-proven checker re-verifies
-//! (crates/almide-mir/src/certificate.rs). The structural leg emits no MIR —
-//! its ownership discipline lives in the Emitter's RC-3 routes — so its
-//! witness is recorded AT EMISSION TIME, one event per RC-affecting
-//! instruction actually emitted: the witness describes the emitted
-//! instruction stream itself, one contract level closer to the bytes than
-//! the incumbent's MIR-side projection.
-//!
-//! PHASE A SUBSET (the honest wall): recording engages only for a function
-//! whose body the pre-scan proves STRAIGHT-LINE — a Block of Binds whose
-//! rhs is a fresh heap/scalar literal or a plain Var alias, with a Unit or
-//! scalar tail. In that subset a wasm local binds exactly once, so the
-//! local-to-object map below is a faithful object identity, and the ONLY
-//! RC-affecting sites are the Bind route and the fall-through epilogue —
-//! exactly the two hooks in stmts.rs/func.rs. Everything else declines
-//! (`None` from the gate), never records, never overclaims. Branches,
-//! loops, calls and heap returns are phases B/C.
-//!
-//! PHASE B1 (the call boundary, still certificate v0 — #1696): a Bind
-//! whose rhs is a call to a user fn over Var / literal arguments, and a
-//! tail that is such a call or a fresh literal, are admitted. The
-//! structural convention is CALLEE-OWNED for a param the callee consumes
-//! (param_borrow.rs, #2028 — a param it only reads is BORROWED: a Var
-//! argument records nothing, a fresh temporary is born and released by
-//! the site, `id`): a droppable Var argument takes a real `rc_inc` at the
-//! site (`a`) and its credit leaves the frame into the callee (`m`); a
-//! fresh temporary argument is born (`i`) and leaves (`m`); the callee
-//! hands back exactly one credit with a droppable
-//! result (#1986), which the bind receives as a new object (`i`). A tail
-//! call / fresh tail moves its one credit out (`im`). A `return_call`
-//! site releases the owned params before the jump and records each `d`.
-//!
-//! STEP 4 (#1696, statement calls + module calls): a statement-position
-//! call over Var / literal args is admitted — its argument sites are the
-//! call hooks', and an OWNED droppable result is released by the discard
-//! route right there (`id`). A `CallTarget::Module` call is admitted in
-//! every call position: the registry route consults the callee's
-//! param_owned table exactly as the Named route does, and a native arm's
-//! declared `ArgMode` is recorded at `lower_arg` (witness_hooks.rs). What
-//! the arms do NOT yet cover DECLINES at emission time with a counted
-//! reason (`!decline:…`, the measurement channel this step opened):
-//! an arm that lowers an argument outside `lower_arg`, a droppable View
-//! result, a Retain of a flat local (or of a cell no hook bound). The frame's certificate is
-//! withdrawn, never under-recorded.
-//!
-//! Event vocabulary (certificate v0, the format `proofs/` checks):
-//!   `i` = an ownership +1 backed by a real Alloc/copy (a fresh bind, or a
-//!         droppable param — the structural convention is CALLEE-OWNED:
-//!         the call site's rc_arg_guard pre-paid the +1 this records);
-//!   `a` = a +1 backed by a real `rc_inc` (the borrowed-rhs bind share);
-//!   `d` = a −1 backed by a real `$dec_flat` (epilogue release, dec-old);
-//!   `b` = a +0 read of the block a local holds (#3259), which the checker
-//!         rejects at count 0 (a read after the release);
-//!   `s` = an arm's share-out (#4278): a +0 on the argument's line backed by
-//!         the real `rc_inc` the arm makes before it answers with that block
-//!         as its owned result — the +1 is the result line's `i`.
-//! Balance (every prefix nonnegative, every stream ending at zero) is
-//! re-checked here by `balanced` — the Rust mirror of the proven rule —
-//! and the certificate text is byte-compatible with the extracted checker
-//! for the gate.sh hookup (phase A2).
-
 use std::collections::HashMap;
 use std::sync::Mutex;
 
 use paths::{Branches, Ev};
 
-/// The per-path event log and its renderer (split for the file budget).
 #[path = "witness_lines.rs"]
 mod lines;
 #[path = "witness_paths.rs"]
@@ -173,7 +108,6 @@ impl WitnessRecorder {
         self.temp_borrowed();
     }
 
-    /// A new object: logged as born here unless this is dead code.
     fn new_obj(&mut self) -> u32 {
         let o = self.next_obj;
         self.next_obj += 1;
@@ -183,16 +117,11 @@ impl WitnessRecorder {
         o
     }
 
-    /// Log `ev` unless this is dead code (after an exit or a jump on this
-    /// path — the instructions are emitted but never run).
     fn log(&mut self, ev: Ev) {
         if !self.branches.dead() {
-            // #4277: a live rc_inc / release, for the byte check.
             match ev {
                 Ev::Op(_, c @ ('a' | 'd' | 's')) => crate::witness::rc::event(c, None),
                 Ev::LOp(l, c @ ('a' | 'd' | 'm' | 's')) => crate::witness::rc::event(c, Some(l)),
-                // An owner rebind's release of the old block: by a release
-                // call, or inside the copy-on-write judge that rebinds it (#4278).
                 Ev::DecOld(l) => crate::witness::rc::event('o', Some(l)),
                 _ => {}
             }
@@ -200,7 +129,6 @@ impl WitnessRecorder {
         }
     }
 
-    /// `local` now holds a new object (`owner`: the local releases it).
     fn fresh_obj(&mut self, local: u32, owner: bool) -> u32 {
         let o = self.new_obj();
         self.log(Ev::Bind { local, obj: o, owner });
@@ -209,14 +137,12 @@ impl WitnessRecorder {
         o
     }
 
-    /// Record `ops` on object `o`.
     fn ops(&mut self, o: u32, ops: &str) {
         for c in ops.chars() {
             self.log(Ev::Op(o, c));
         }
     }
 
-    /// Record `ops` on the block `local` holds (resolved per path).
     fn held_ops(&mut self, local: u32, ops: &str) -> bool {
         if !self.bound.contains_key(&local) {
             return false;
@@ -275,9 +201,6 @@ impl WitnessRecorder {
         self.ops(o, "id");
     }
 
-    /// #1961: a fresh temporary lent to a region window's consumer: born
-    /// here; its credit is discharged by the window's restore
-    /// ([`Self::region_reclaimed`]), not by a release after the call.
     pub(crate) fn temp_region_parked(&mut self) -> u32 {
         let o = self.new_obj();
         self.ops(o, "i");
@@ -295,8 +218,6 @@ impl WitnessRecorder {
         crate::witness::rc::event_at('w', None, window);
     }
 
-    /// #4648: an early exit releases a loop-carried local before this path
-    /// reached its bind: the dec-old its next rebind would have done.
     pub(crate) fn release_unbound(&mut self, local: u32) {
         self.log(Ev::DecOld(local));
     }
@@ -377,10 +298,6 @@ impl WitnessRecorder {
         }
     }
 
-    /// A rebind of `local` is about to be logged: false when no hook bound
-    /// it. A var bound outside the loop being emitted holds a different
-    /// block at each loop head: the rebind marks every loop in between as
-    /// carrying it (`Carry`, rendered by witness_paths.rs `carry`).
     fn rebind_site(&mut self, local: u32) -> bool {
         match self.bound.get(&local) {
             None => false,
@@ -486,13 +403,6 @@ impl WitnessRecorder {
         self.held_ops(local, "d")
     }
 
-    /// The loop-back of a loop-converted self tail call (tco.rs) ends this
-    /// activation's credit of the carried owner `local` (witness_hooks.rs
-    /// `witness_loop_back`): the ownership line records its release (`d`).
-    /// The bytes release that block later — at the local's next rebind or an
-    /// early exit, the site's dec-old — so the RC event is `D`, which the
-    /// byte check holds to such a release (anchor-check matching.rs
-    /// `loop_backs`), never to a release of its own.
     pub(crate) fn loop_back_release(&mut self, local: u32) -> bool {
         if !self.bound.contains_key(&local) {
             return false;
@@ -537,8 +447,6 @@ impl WitnessRecorder {
         self.branches.arm_at(&mut self.log, Some(anchor));
     }
 
-    /// #4631: the current arm of the innermost open site is the shipped
-    /// arm the instruction `anchor` names (`Emitter::arm_anchor_here`).
     pub(crate) fn branch_anchor(&mut self, anchor: u64) {
         self.branches.anchor(anchor);
     }
@@ -584,10 +492,6 @@ impl WitnessRecorder {
         self.temp_move();
     }
 
-    /// #2758: a block this frame READS without holding — a `!` payload
-    /// extracted from a bound carrier. The object is known and holds no
-    /// credit of this frame's (like a borrowed param); a consumer that takes
-    /// one records it on this object's own line.
     fn view_obj(&mut self) -> u32 {
         self.new_obj()
     }
@@ -623,17 +527,11 @@ impl WitnessRecorder {
 #[path = "witness_rest.rs"]
 mod rest;
 
-// The subset gate lives in witness_gate.rs (the file budget).
 #[path = "witness_gate.rs"]
 mod gate;
 pub use gate::{effect_subset, straightline_subset, top_let_subset};
 pub(crate) use gate::binds_a_local;
 
-// ── the collection sink (diagnostic channel, test-enabled) ──────────────
-
-/// (function name, certificate) pairs collected while a sweep runs.
-/// `start_collecting` arms it; `take` disarms and returns the batch. The
-/// emitter pushes only while armed, so product builds never pay.
 type Sink = Mutex<Option<Vec<(String, Cert)>>>;
 
 #[path = "witness_cert.rs"]
@@ -662,7 +560,6 @@ pub fn start_collecting() {
 /// `(pass, "<signatures>|<sites>")`, for `almide-verify call-modes`.
 pub use modes::take as take_modes;
 
-/// The call-mode witness sink (split for the file budget).
 #[path = "witness_modes.rs"]
 pub(crate) mod modes;
 
@@ -670,7 +567,6 @@ pub(crate) mod modes;
 /// `(pass, stretches)`, for `almide-verify bounds`.
 pub use bounds::take as take_bounds;
 
-/// The bounds witness sink (split for the file budget).
 #[path = "witness_bounds.rs"]
 pub(crate) mod bounds;
 
@@ -678,7 +574,6 @@ pub(crate) mod bounds;
 /// `(pass, sites)`, for `almide-verify init`.
 pub use init::take as take_init;
 
-/// The init witness sink (split for the file budget).
 #[path = "witness_init.rs"]
 pub(crate) mod init;
 
@@ -686,7 +581,6 @@ pub(crate) mod init;
 /// witness_fields.rs): `(pass, items)`, for `almide-verify fields`.
 pub use fields::take as take_fields;
 
-/// The fields witness sink (split for the file budget).
 #[path = "witness_fields.rs"]
 pub(crate) mod fields;
 
@@ -709,7 +603,6 @@ pub mod bundle;
 #[path = "witness_decls.rs"]
 pub mod decls;
 
-/// The sink's markers and frame readers (split for the file budget).
 #[path = "witness_frames.rs"]
 mod frames;
 pub(crate) use frames::{mark_pass, mark_shipped};
@@ -741,10 +634,6 @@ fn push_cert(name: &str, cert: Cert) {
     }
 }
 
-/// An armed recorder's frame: its certificate, preceded by its convention
-/// context (see `WitnessRecorder::conv`). The certificate is
-/// [`WitnessRecorder::certificate`], its path walk deferred to the read
-/// ([`Cert`]).
 pub(crate) fn push_recorded(name: &str, w: WitnessRecorder) {
     if !collecting() {
         return;
@@ -758,32 +647,21 @@ pub(crate) fn push_recorded(name: &str, w: WitnessRecorder) {
 /// floor test counts these and fails on neither; only `!poison` fails.
 pub const DECLINE_PREFIX: &str = "!decline:";
 
-/// A frame the pre-gate or the straightline gate turned away, while the
-/// sweep collects: its reason goes to the sink so the corpus histogram
-/// names the next shape to admit.
 pub(crate) fn push_decline(name: &str, reason: &str) {
     push(name, format!("{DECLINE_PREFIX}{reason}\n"));
 }
 
-/// A frame the emitter builds WITHOUT a recorder — a lifted lambda, a
-/// display / equality / scan helper — counted as a decline while a sweep
-/// collects (#2754), so a program whose such frames went unrecorded never
-/// reads as fully certified. A no-op otherwise.
 pub(crate) fn decline_unrecorded(name: &str, reason: &str) {
     if collecting() {
         push_decline(name, reason);
     }
 }
 
-// The Emitter-side hooks live in witness_hooks.rs.
-
-/// An Emitter-built helper frame's audited witness (#2758).
 #[path = "witness_helper.rs"]
 pub(crate) mod helper;
 
 use crate::{Scalar, SliceTy};
 
-/// Is the slice type outside the phase-A scalar/Unit return set?
 pub(crate) fn heapish_ret(t: SliceTy) -> bool {
     !matches!(t, SliceTy::Unit | SliceTy::Scalar(Scalar::Int | Scalar::Float | Scalar::Bool))
 }

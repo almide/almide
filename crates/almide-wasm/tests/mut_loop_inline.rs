@@ -1,17 +1,6 @@
-//! #5013 — a `mut`-parameter fn called from inside a loop is written out in
-//! that loop (src/mut_inline.rs).
-//!
-//! Every case is emitted twice — as shipped, and with the calls kept
-//! (`emit_keeping_mut_calls`) — and both must print what the interpreter
-//! prints and the text pinned here. `mut_loop_sites` names the caller of
-//! each site the pass wrote out, so a case that prints the right text
-//! because the pass quietly declined (or quietly ran) is told apart.
-
 mod harness;
 use harness::run_wasm;
 
-/// Runs `src` in both forms against the interpreter and `expected`; answers
-/// the caller of every site written out.
 fn check(name: &str, src: &str, expected: &str) -> Vec<String> {
     let file = format!("{name}.almd");
     let ir = almide_spine::s5::lower_to_ir(&file, src).expect("lowers");
@@ -27,8 +16,6 @@ fn check(name: &str, src: &str, expected: &str) -> Vec<String> {
     almide_wasm::mut_loop_sites(&ir)
 }
 
-/// The three site forms — a scalar answer, a heap answer, a Unit fn — under
-/// a `for` and a `while`.
 #[test]
 fn a_site_under_a_loop_runs_in_the_loop() {
     let sites = check(
@@ -72,8 +59,6 @@ fn main() -> Unit = {
     assert_eq!(sites, ["main", "main", "main"]);
 }
 
-/// One fn written out at two sites of one loop and in a second caller: its
-/// `let`, its loop variable and its `match` binder are fresh at each.
 #[test]
 fn two_sites_and_two_callers_share_no_local() {
     let sites = check(
@@ -117,11 +102,6 @@ fn main() -> Unit = {
     assert_eq!(sites, ["twice", "twice", "main"]);
 }
 
-/// The buffer passed BESIDE itself by value: the fn's `src` is the bytes the
-/// buffer held at the call, so a read after the first store sees the old
-/// byte. Written out, `src` would be a `let` of the buffer; no heap value is
-/// bound by this pass, so the site keeps its call. (Writing through would
-/// print `[9, 9, 9, 10]`.)
 #[test]
 fn a_by_value_alias_of_the_buffer_keeps_the_bytes_of_the_call() {
     let sites = check(
@@ -145,12 +125,6 @@ fn main() -> Unit = {
     assert_eq!(sites, [] as [&str; 0]);
 }
 
-/// A later argument assigns the local an earlier argument names: the fn gets
-/// the value from BEFORE the assignment. The scalar is bound where its
-/// argument stood, in order (the first site is written out); the heap one
-/// cannot be substituted past the assignment, so its site keeps the call.
-/// (A list, not a `Bytes`: the interpreter this is pinned against loses such
-/// an assignment to a `Bytes` variable, #5020.)
 #[test]
 fn a_later_argument_that_assigns_an_earlier_one() {
     let sites = check(
@@ -188,9 +162,6 @@ fn main() -> Unit = {
     assert_eq!(sites, ["main"]);
 }
 
-/// A fn written out into a fn that is itself written out: `row`'s copy in
-/// `main` has its `byte` site written out too (the second `main`). Its
-/// `break` must leave the fn's own loop and not the caller's.
 #[test]
 fn a_written_out_fn_inside_a_written_out_fn() {
     let sites = check(
@@ -224,8 +195,6 @@ fn main() -> Unit = {
     assert_eq!(sites, ["row", "main", "main"]);
 }
 
-/// Two fns that call each other from their loops: each is written out into
-/// the other once, and the copy keeps its call back (no endless unfolding).
 #[test]
 fn mutual_recursion_is_written_out_one_level() {
     let sites = check(
@@ -255,9 +224,6 @@ fn main() -> Unit = {
     assert_eq!(sites, ["ping", "pong"]);
 }
 
-/// What keeps its call: a fn that can leave its frame early (`guard`), one
-/// that calls itself, a buffer that is a module-level `var`, and a site no
-/// loop surrounds.
 #[test]
 fn what_is_not_admitted_keeps_its_call() {
     let sites = check(
@@ -304,11 +270,6 @@ fn main() -> Unit = {
     assert_eq!(sites, [] as [&str; 0]);
 }
 
-/// A site inside an OPERAND or an ARGUMENT keeps its call, and so does one
-/// in the value an assignment gives the buffer itself. `ys = keep(grow(ys))`
-/// is the shape that leaked a block per iteration when its site was written
-/// out (the assignment's accounting of `ys` counts on the call), so the run
-/// is also held to free every block it allocates.
 #[test]
 fn a_site_inside_an_operand_or_an_argument_keeps_its_call() {
     let src = r#"fn keep(xs: List[Int]) -> List[Int] = xs
@@ -347,7 +308,6 @@ fn main() -> Unit = {
     assert_eq!(counts.allocs, counts.frees, "a block is left live at exit");
 }
 
-/// A list buffer and a record answer: the pass is not about bytes.
 #[test]
 fn a_list_buffer_and_a_record_answer() {
     let sites = check(

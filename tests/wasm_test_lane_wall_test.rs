@@ -1,38 +1,5 @@
-//! #2121: `almide test --target wasm` must not report success for a file whose
-//! tests never ran there.
-//!
-//! The test lane used to render every file through the INCUMBENT brick, while
-//! `build`/`run`/`check --target wasm` rendered through the two-leg router
-//! whose default is the STRUCTURAL leg. So the lane walled on programs the
-//! product compiled — and it reported those walls as benign SKIPs and exited 0.
-//! In this repository's own spec corpus that was five files: `almide test spec/
-//! --target wasm`, a CI gate, was green while five files' tests had not run on
-//! wasm, under a reason line ("no verified wasm rendering") that named a v1
-//! verdict as if it were the product's. #2179 gave the lane the product's
-//! routing (structural first then; the only leg since #2752) — and the
-//! register below emptied; it stays, held at empty, so a wall on either lane
-//! can never again be reported as a benign skip.
-//!
-//! The distinction this pins: a skip the AUTHOR declared and a skip a RENDERER
-//! decided are not the same verdict, and the lane must say which one it made.
-//! A declared `// wasm:skip` means wasm CANNOT run the file; a WALL means a leg
-//! has not lowered the shape yet. The marker is not a place to park the second
-//! — `tests/wasm_skip_ledger_test.rs` refuses subset debt outright (#812) — so
-//! the walls get [`TEST_LANE_WALLS`] below, held shrink-only in both directions
-//! by [`the_wall_register_lists_exactly_the_specs_that_wall`].
-//!
-//! That register lives HERE rather than in a `scripts/check-*.sh`: it is a
-//! ledger, and #2128's decision is that a gate reading a ledger is written in
-//! Almide, not shell — every `.sh` row in `proofs/gate-verification.toml` is
-//! UNCLASSIFIED debt under a shrink-only ceiling, and adding one more would
-//! have needed that ceiling raised to land a fix for a different problem.
-
 use std::process::Command;
 
-/// A `pub fn` matching a variant produced INSIDE it and returning a String —
-/// the #2160 shape. The retired incumbent brick walled it ("heap-result
-/// `match` outside the executable subset"); `almide build --target wasm`
-/// renders it on the structural leg — and since #2179 so does the test lane.
 const WALLS_THE_INCUMBENT: &str = r#"
 type T = | A(String) | B
 
@@ -45,7 +12,6 @@ test "f returns the payload" {
 }
 "#;
 
-/// The control: an ordinary file whose tests DO run on the lane.
 const RUNS_ON_THE_LANE: &str = r#"
 fn double(n: Int) -> Int = n * 2
 
@@ -62,7 +28,6 @@ fn wasmtime_available() -> bool {
     Command::new("wasmtime").arg("--version").output().is_ok_and(|o| o.status.success())
 }
 
-/// Run `almide test <file> --target wasm` and return `(exit code, report)`.
 fn test_on_wasm(dir: &std::path::Path, source: &str) -> (Option<i32>, String) {
     let file = dir.join("t_test.almd");
     std::fs::write(&file, source).expect("source");
@@ -76,9 +41,6 @@ fn test_on_wasm(dir: &std::path::Path, source: &str) -> (Option<i32>, String) {
     (out.status.code(), report)
 }
 
-/// The file the incumbent walls RUNS on the lane: the structural leg renders
-/// it (the same routing `almide build --target wasm` uses, #2179), its one
-/// test passes, and nothing is reported as a wall or a skip.
 #[test]
 fn the_file_the_incumbent_walls_runs_on_the_structural_leg() {
     if !wasmtime_available() {
@@ -95,8 +57,6 @@ fn the_file_the_incumbent_walls_runs_on_the_structural_leg() {
     );
 }
 
-/// A shape the wasm leg refuses on purpose (an unreachable typed hole, C-268;
-/// tests/wasm_wall_e082_test.rs pins the refusal's spelling).
 const WALLS_THE_LEG: &str = r#"
 fn later(n: Int) -> Int = todo("later")
 
@@ -107,9 +67,6 @@ test "an unreachable typed hole" {
 }
 "#;
 
-/// A file the wasm leg walls is reported under the greppable verdict the
-/// register's gate reads, naming the leg that declined rather than claiming
-/// the product has no wasm rendering.
 #[test]
 fn a_renderer_wall_is_reported_as_a_wall_not_as_a_plain_skip() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -131,40 +88,11 @@ fn a_renderer_wall_is_reported_as_a_wall_not_as_a_plain_skip() {
     );
 }
 
-/// The spec files whose tests do NOT run on the wasm lane because a renderer
-/// declined them — the other way a file can fail to reach that leg, and the one
-/// `tests/wasm_skip_ledger_test.rs` is blind to by construction (a wall carries
-/// no marker, so it appeared in no ledger at all).
-///
-/// A row here is NOT the claim a `// wasm:skip` makes. That marker says wasm
-/// CANNOT run the file and its ledger refuses subset debt outright (#812, "fix
-/// the wall rather than parking it here"). A row here says a LEG has not
-/// lowered the shape yet, and names the issue that removes it.
-///
-/// EMPTY since #2179: every row it held had one cause — the lane rendered
-/// through the incumbent brick alone while `build`/`run`/`check --target wasm`
-/// rendered through the two-leg router whose default is the structural leg
-/// (`cross_module_repr_derive_test`, `as_pattern_test`, `list_rest_pattern_test`,
-/// `zlib_test`). The lane now takes the product's route, so a row here means a
-/// file the wasm leg declines, and it names the issue that lowers the shape.
 const TEST_LANE_WALLS: &[(&str, &str)] = &[];
 
-/// The register, held equal to what the lane actually reports — BOTH
-/// directions. A new wall cannot join silently, and a row whose file now runs
-/// must be deleted: this only shrinks.
-///
-/// It runs the lane over `spec/` rather than re-deriving the verdict, so there
-/// is no second spelling of "does this file wall" to drift from the first. The
-/// wall verdict is decided at RENDER time, so this is correct with or without
-/// wasmtime on the box (without it the files that do run become Environment
-/// skips, which are not walls).
 #[test]
 fn the_wall_register_lists_exactly_the_specs_that_wall() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    // A full run walks the lane over `spec/` in one invocation, as before. Under
-    // the CI slice (ALMIDE_CI_SLICE) the lane runs file by file over the slice
-    // of the files it would discover, and the register is judged both ways
-    // only for those files: a row outside the slice is not "no longer walls".
     let selected: Option<Vec<String>> = (!almide_corpus::full_run()).then(|| {
         almide_corpus::select(lane_test_files(&root.join("spec"), root), "wasm_test_lane_wall", |f| f.clone())
     });
@@ -219,11 +147,6 @@ fn the_wall_register_lists_exactly_the_specs_that_wall() {
     }
 }
 
-/// The files `almide test spec/` discovers (src/cli/mod.rs,
-/// `collect_test_files`: an `.almd` holding a `test` block, hidden / `target`
-/// / `node_modules` directories, directories holding an `.almideignore`
-/// marker and directory symlinks skipped), as
-/// repo-relative paths, sorted — the list the CI slice selects from.
 fn lane_test_files(dir: &std::path::Path, root: &std::path::Path) -> Vec<String> {
     fn walk(dir: &std::path::Path, root: &std::path::Path, out: &mut Vec<String>) {
         let name = dir.file_name().and_then(|n| n.to_str()).unwrap_or("");
@@ -252,8 +175,6 @@ fn lane_test_files(dir: &std::path::Path, root: &std::path::Path) -> Vec<String>
     out
 }
 
-/// `almide test <file> --target wasm` over each file, in parallel, the reports
-/// concatenated in file order.
 fn run_lane_per_file(root: &std::path::Path, files: &[String]) -> String {
     let workers = std::thread::available_parallelism().map_or(4, |n| n.get()).min(8);
     let chunk = files.len().div_ceil(workers).max(1);
@@ -279,9 +200,6 @@ fn run_lane_per_file(root: &std::path::Path, files: &[String]) -> String {
     })
 }
 
-/// A declared skip is reported as a skip, and stays green beside a test that
-/// ran. ALONE it ran nothing, which is the zero-test verdict (#4325) — the
-/// rule `tests/wasm_test_skip_verdict_test.rs` pins for every kind of skip.
 #[test]
 fn the_same_file_with_a_declared_skip_is_a_skip() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -294,7 +212,6 @@ fn the_same_file_with_a_declared_skip_is_a_skip() {
     assert_eq!(code, Some(5), "a run whose only file was skipped ran nothing:\n{report}");
     std::fs::write(dir.path().join("runs_test.almd"), RUNS_ON_THE_LANE).expect("control");
     let out = Command::new(almide_bin())
-        // `.`: a tempdir is named `.tmp…`, and discovery skips hidden dirs.
         .args(["test", ".", "--target", "wasm"])
         .current_dir(dir.path())
         .output()
@@ -308,8 +225,6 @@ fn the_same_file_with_a_declared_skip_is_a_skip() {
     assert!(report.contains("1 skipped: 1 declared"), "the summary names the kind of skip:\n{report}");
 }
 
-/// The happy path must be untouched: classifying skips changed no verdict for a
-/// file that actually runs.
 #[test]
 fn a_file_whose_tests_run_on_the_lane_still_passes() {
     if !wasmtime_available() {
@@ -322,8 +237,6 @@ fn a_file_whose_tests_run_on_the_lane_still_passes() {
     assert!(report.contains("1 tests passed"), "and must report its test:\n{report}");
 }
 
-/// The product lane's verdict on the SAME file, which is what makes the old
-/// reason line a lie rather than merely terse.
 #[test]
 fn the_build_lane_renders_the_file_the_test_lane_walls() {
     let dir = tempfile::tempdir().expect("tempdir");

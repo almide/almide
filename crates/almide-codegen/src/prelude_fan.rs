@@ -1,43 +1,3 @@
-//! Per-element output timelines for `fan` (ADR-0024 D5/D6, ADR-0011 D1).
-//!
-//! A `fan` whose elements run on threads must still be OBSERVED as the
-//! sequential evaluation: element 0, then element 1, and so on. Each element
-//! therefore writes into its own timeline — stdout and stderr interleaved in
-//! one sequence of segments, split into the two fds only when flushed — and
-//! the timelines reach the enclosing output in list order:
-//!
-//! - The HEAD (the lowest element not yet finished) streams straight through,
-//!   since nothing precedes it. Every other element buffers.
-//! - When an element finishes, every finished element from the head up is
-//!   flushed in order, and the next unfinished element's buffer so far is
-//!   flushed as it becomes the head.
-//! - A nested fan's "enclosing output" is the element that started it, so
-//!   its timelines flush into that element's timeline, not into the fds.
-//!
-//! A trap in element k (`almide_abort`, `almide_panic_abort`, `process.exit`,
-//! and through them a failed assert) calls `almide_fan_trap_wait` first: it
-//! waits until every element below k has finished and been flushed, so the
-//! output up to and including k's partial timeline is exactly what the
-//! sequential evaluation would have printed, and nothing above k appears. A
-//! lower element that traps meanwhile wins (the higher one keeps waiting while
-//! the winner exits the process). Then the same wait runs one level up, for
-//! the element that started this fan, and the abort proceeds.
-//!
-//! A helper thread that works FOR an element (the `list.par_*` chunk workers
-//! under a `fan { }` arm) adopts that element's sink, so a trap on it waits
-//! like a trap on the element's own thread.
-//!
-//! Lock order is always child group → parent group, so routing a write
-//! upward while holding the child's lock cannot deadlock.
-//!
-//! An arm starts through `almide_fan_spawn` (#4141): on a thread of its own
-//! while fewer than `ALMIDE_FAN_ARM_THREADS_PER_CPU` × CPUs (one per CPU, at
-//! most `ALMIDE_FAN_THREADS`) arm and line-fold threads are live, else — or when the OS refuses the thread — INLINE on the thread that
-//! reached it, before the next arm starts. That is the sequential evaluation
-//! the threaded form reproduces, so the observation does not change; only the
-//! overlap is given up. `Scope::spawn` panicked instead (exit 101 with a std
-//! source path): a recursive two-arm fan of depth 11 under `ulimit -u 2048`.
-
 const FAN_PRELUDE: &str = r#"
 #[derive(Clone)] VIS struct AlmideFanSink { group: std::sync::Arc<AlmideFanGroup>, index: usize }
 VIS struct AlmideFanGroup { state: std::sync::Mutex<AlmideFanState>, cv: std::sync::Condvar, parent: Option<AlmideFanSink> }
@@ -115,7 +75,7 @@ VIS fn almide_fan_trap_wait() {
 }
 VIS fn almide_fan_join<T>(h: std::thread::ScopedJoinHandle<'_, T>) -> T { match h.join() { Ok(v) => v, Err(p) => std::panic::resume_unwind(p) } }
 VIS enum AlmideFanArm<'s, T> { Spawned(std::thread::ScopedJoinHandle<'s, T>), Ran(T) }
-static ALMIDE_FAN_ARM_THREADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0); // the emitted program's live-arm count, never the compiler's: sanctioned
+static ALMIDE_FAN_ARM_THREADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0); // sanctioned: the emitted program's, never the compiler's
 fn almide_fan_arm_threads_max() -> usize {
     static MAX: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *MAX.get_or_init(|| {
@@ -134,7 +94,7 @@ fn almide_fan_arm_threads_max() -> usize {
 struct AlmideFanArmSlot;
 impl Drop for AlmideFanArmSlot { fn drop(&mut self) { ALMIDE_FAN_ARM_THREADS.fetch_sub(1, std::sync::atomic::Ordering::SeqCst); } }
 VIS fn almide_fan_spawn<'s, 'e, T: Send + 's, F: FnOnce() -> T + Send + 's>(s: &'s std::thread::Scope<'s, 'e>, f: F) -> AlmideFanArm<'s, T> {
-    if ALMIDE_FAN_ARM_THREADS.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= almide_fan_arm_threads_max() { // emitted program code: sanctioned
+    if ALMIDE_FAN_ARM_THREADS.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= almide_fan_arm_threads_max() { // sanctioned: the emitted program's, never the compiler's
         drop(AlmideFanArmSlot);
         return AlmideFanArm::Ran(f());
     }
@@ -173,25 +133,10 @@ VIS fn almide_worker_thread() -> std::thread::Builder {
 VIS fn almide_fan_take<T>(arm: AlmideFanArm<'_, T>) -> T { match arm { AlmideFanArm::Spawned(h) => almide_fan_join(h), AlmideFanArm::Ran(v) => v } }
 "#;
 
-/// Live worker threads per available CPU that `fan { }` arms and the
-/// line-fold workers (`fs.fold_lines_chunked`) share before a further one runs
-/// inline on the thread that reached it (#4141): one, so the threads they start
-/// are a pool bounded by `available_parallelism` (and by `ALMIDE_FAN_THREADS`,
-/// the lever the `list.par_*` pool reads too). A recursive fan of depth d asked
-/// for 2^d threads; an arm that gets no thread is the sequential evaluation
-/// (ADR-0024 D1), so only the overlap is given up — including for arms that
-/// wait on I/O, which overlap at most one per CPU.
-/// tests/fan_spawn_failure_test.rs counts the live threads of a deep fan
-/// against this bound.
 const ALMIDE_FAN_ARM_THREADS_PER_CPU: usize = 1;
 
-/// The largest stack a worker thread takes (#4617): the main thread's size,
-/// at most this. A main thread under `ulimit -s unlimited` reports its whole
-/// reserved region; a worker reserves its stack up front, one per CPU.
 const ALMIDE_WORKER_STACK_MAX: usize = 1 << 30;
 
-/// The fan timeline prelude as emitted into a program (`vis` is `pub ` for
-/// the `almide_rt` rlib, empty for an inline main).
 pub(crate) fn fan_timeline_prelude(vis: &str) -> String {
     let per_cpu = format!(
         "const ALMIDE_FAN_ARM_THREADS_PER_CPU: usize = {ALMIDE_FAN_ARM_THREADS_PER_CPU};\nconst ALMIDE_WORKER_STACK_MAX: usize = {ALMIDE_WORKER_STACK_MAX};\n"

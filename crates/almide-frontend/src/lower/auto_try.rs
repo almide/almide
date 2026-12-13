@@ -1,67 +1,19 @@
-// ── Auto-? insertion (desugaring) ─────────────────────────────────────
-//
-// In effect fn bodies, the checker types user effect fn calls as
-// Result[T, String] and auto_unwrap strips Result in let/var/match.
-// This pass bridges the IR gap: Call.ty = Result[T, String] while
-// Bind.ty = T. It wraps Result-typed calls in Try nodes, producing
-// the T that bindings expect.
-//
-// Moved from codegen (pass_result_propagation.rs Phase 3) to lowering
-// because this is desugaring, not code generation.
-//
-// ADR-0008 / #2182 / #2196: the checker now reports every position it strips
-// (E041 / E042 — let/var/assign, statement, fn tail, match arm, if branch,
-// guard else, condition, interpolation segment, binary and unary operand),
-// so on an accepted program the Try this pass inserts at those positions is
-// the one the writer spelled as `!`. What remains real work here:
-//
-// - the Result-typed tail the language accepts as the declared return: a
-//   `-> Result[..]` fn whose tail match mixes a Result-valued arm with a
-//   plain-value arm (`"greet" => greet(name), _ => ()`), and the `-> T!`
-//   marker fn's lifted tail — the wrap and the ok-sugar strip below
-//   normalise those to the fn's ABI shape;
-// - positions the checker never constrains against a target, so an effect
-//   call there passes check and this pass propagates it with no `!` in the
-//   source (measured on 0.62.0 + #2196, probe programs in the #2196 PR):
-//   `r.f = eff()`, `xs[i] = eff()`, `xs[eff()]`, `eff()[0]` and
-//   `{ ...r, f: eff() }`.
-//
-// Deleting the pass waits on the first group getting its own lowering and on
-// the second group getting its report, not on anything else in the checker.
-
 use std::collections::{HashMap, HashSet};
 use almide_ir::*;
 use almide_ir::visit::IrVisitor;
 use almide_base::intern::Sym;
 use crate::types::{Ty, TypeConstructorId};
 
-/// Statement-level context for target-directed Try coercion: the wrap/strip
-/// decision for a binding or assignment depends on the TARGET's type (a
-/// Result-typed target keeps the Result; anything else takes the `?`), so
-/// the stmt walker needs the var table and the record field declarations.
 struct TryCtx<'a> {
     var_table: &'a mut VarTable,
     record_fields: &'a HashMap<Sym, Vec<(Sym, Ty)>>,
-    /// Vars bound with an EXPLICIT `Result[..]` annotation (collected during
-    /// lowering). Only these binds keep the Result; an un-annotated bind of
-    /// a `-> Result[..]`-declared effect fn has the same Bind.ty but takes
-    /// the auto-`?` (#485).
     annotated_result_vars: &'a HashSet<VarId>,
-    /// Usage-based skip set for THIS fn body: vars consumed as a Result
-    /// (`match { ok/err }`, `== ok/err`, `??`). Collected once per body and
-    /// consulted at EVERY Bind depth — VarIds are unique, so one flat set is
-    /// sound. The old per-top-level-Block application missed a `let r = ...;
-    /// match r { ok/err }` inside a match arm (porta mcp handle_tools_call).
     skip_unwrap: HashSet<u32>,
-    /// ⊆ `skip_unwrap`: consumers that need the FULL Result unconditionally.
     force_skip: HashSet<u32>,
 }
 
 /// Insert auto-? (Try nodes) in all effect fn bodies of the program.
 pub fn insert_auto_try(program: &mut IrProgram, annotated_result_vars: &HashSet<VarId>) {
-    // Record decls (root + modules) so FieldAssign can resolve a Named
-    // target type to its field types. Decl names are canonical (qualified
-    // `mod.Type` for user-module types), matching Ty::Named on var types.
     let mut record_fields: HashMap<Sym, Vec<(Sym, Ty)>> = HashMap::new();
     for td in program.type_decls.iter().chain(program.modules.iter().flat_map(|m| m.type_decls.iter())) {
         if let IrTypeDeclKind::Record { fields } = &td.kind {
@@ -102,15 +54,6 @@ fn collect_result_match_vars(body: &IrExpr) -> (HashSet<u32>, HashSet<u32>) {
     (scan.vars, scan.force)
 }
 
-/// `vars` = every var that must stay a Result (the skip set). `force` ⊆ `vars` = the
-/// subset consumed by a Result-`match { ok/err }` or `== ok/err`, which need the FULL
-/// Result UNCONDITIONALLY (the consumer reads both arms). A `??`-only var goes to `vars`
-/// but NOT `force`, so the #629 effect-`Result[Option,_]`-strip rule still applies to it.
-///
-/// Traversal is the exhaustive `IrVisitor` walk — a hand-rolled recursion here
-/// missed value-carrying wrappers, so a consumer nested in one escaped the skip
-/// set and its binding got auto-?'d out from under the match (porta mcp:
-/// `ok(match parsed { ok/err })` sat behind a `ResultOk` → E0308 on native).
 struct ResultConsumerScan {
     vars: HashSet<u32>,
     force: HashSet<u32>,
@@ -127,12 +70,9 @@ impl almide_ir::visit::IrVisitor for ResultConsumerScan {
                     }
                 }
             }
-            // `r ?? d` keeps `r` a Result (its OK type is the value of `??`). NOT a
-            // `force` var: the #629 effect-Result[Option,_] strip rule still applies.
             IrExprKind::UnwrapOr { expr: inner, .. } => {
                 if let IrExprKind::Var { id } = &inner.kind { self.vars.insert(id.0); }
             }
-            // `r == ok(v)` / `r == err(e)` (and `!=`) read the full Result → `force`.
             IrExprKind::BinOp { op: BinOp::Eq | BinOp::Neq, left, right } => {
                 let is_res = |e: &IrExpr| matches!(&e.kind,
                     IrExprKind::ResultOk { .. } | IrExprKind::ResultErr { .. });
@@ -150,18 +90,6 @@ fn insert_try_body(expr: IrExpr, fn_returns_result: bool, ret_ty: &Ty, ctx: &mut
     hoist_root_unwrap_operands(body, ctx)
 }
 
-/// A body whose ROOT is an operator tree with an explicit-`!` operand —
-/// `effect fn parse_sum(s: String) -> Int = int.parse(s)! + 1` (the spelling
-/// the #2196 report asks for) or `(int.parse(s)! * 2) - 4` — reaches the MIR
-/// as `{ let t = int.parse(s)!; t + 1 }`: every operand that is not a literal
-/// or a var is hoisted into a bind, in evaluation order, so a call left of
-/// the `!` still runs first. The same operator as a block tail, an `if`
-/// branch or a `let` RHS lowers already through the MIR's own lift; a BARE
-/// root did not — the incumbent leg walled it as a heap-result match, and
-/// the two #1050 spec files fell off the wasm leg (the coverage ratchet).
-/// Root only: a nested position (`ok(h(p)! + h(p+1)!)`) lowers already, and
-/// hoisting there walls it. The auto-inserted `Try` operand takes the same
-/// hoist per `BinOp` in `insert_try_control`.
 fn hoist_root_unwrap_operands(body: IrExpr, ctx: &mut TryCtx) -> IrExpr {
     fn has_unwrap(e: &IrExpr) -> bool {
         match &e.kind {
@@ -186,8 +114,6 @@ fn hoist_root_unwrap_operands(body: IrExpr, ctx: &mut TryCtx) -> IrExpr {
             IrExprKind::LitInt { .. } | IrExprKind::LitFloat { .. } | IrExprKind::LitStr { .. }
             | IrExprKind::LitBool { .. } | IrExprKind::Unit | IrExprKind::Var { .. } => e,
             _ => {
-                // Fresh per operand (#3049): `a()! - b()!` hoists two operands into
-                // ONE block, and a shared `__opnd` name made the native `b - b`.
                 let var = ctx.var_table.alloc_fresh("__opnd", ty.clone(), Mutability::Let, span);
                 stmts.push(IrStmt {
                     kind: IrStmtKind::Bind { var, mutability: Mutability::Let, ty: ty.clone(), value: e },
@@ -226,30 +152,7 @@ fn insert_try_body_inner(expr: IrExpr, fn_returns_result: bool, ret_ty: &Ty, ctx
             }
         }
     }
-    // A NON-Result-declared effect fn (`fn_returns_result = false`) may still write an
-    // EXPLICIT `ok(x)` sugar wrapper at its own tail (`fetch(p) -> List[String] = ok(["a",
-    // "b"])`, `effect_if_branch_unwrap_test`'s `handler`'s `else { ok(["empty"]) }` arm) —
-    // the checker types `ok(x): Result[T,_]` by its normal construction rule regardless of
-    // the ENCLOSING function's declared return, so this Result wrapper survives `insert_try`
-    // untouched (unlike the auto-INSERTED `Try` node `strip_tail_try` handles above, there is
-    // no `Try` here to strip). But the function's WASM signature is built from its DECLARED
-    // (non-Result) return type — a compiled body that still returns a REAL Result wrapper
-    // object type-checks at the ABI level (both are opaque pointers) but points at the WRONG
-    // block shape; any caller reading it as the declared raw type reads garbage (the v1 MIR
-    // trust-spine DIAGNOSIS: `fetch`'s caller printed `0` instead of the real list). Collapse
-    // it here, unconditionally, at every tail position `strip_tail_try` itself reaches
-    // (Block/If/Match) — the SAME recursive shape, stripping `ResultOk` instead of `Try`.
     let result = insert_try(expr, false, ctx);
-    // ONLY safe when the body never constructs an `err(...)` of its own anywhere (`fetch`'s
-    // shape) — a fn whose body CAN take an Err branch (`validate`'s `if n>0 then ok(n) else
-    // err("negative")`, this file's own no-regress guard: "must still type (and run) as a
-    // Result") genuinely needs its callers to be able to read a real Result tag, so its
-    // WASM repr must stay Result-shaped; stripping the `ok(n)` arm there would leave it
-    // type-mismatched against the untouched `err(...)` sibling arm (a real regression this
-    // was caught by — `validate`'s tail walled after an earlier, unconditional version of
-    // this strip). `body_never_constructs_err` is a simple LOCAL scan (no transitive `!`-
-    // propagation-through-callees analysis needed, unlike almide-mir's `compute_can_err` —
-    // this only needs to know whether THIS body's own construction sites ever emit `err`).
     if body_never_constructs_err(&result) {
         strip_tail_result_ok_sugar(result, ret_ty)
     } else {
@@ -257,9 +160,6 @@ fn insert_try_body_inner(expr: IrExpr, fn_returns_result: bool, ret_ty: &Ty, ctx
     }
 }
 
-/// Does `body` construct an `err(...)` (`ResultErr`) ANYWHERE in its own AST? Does NOT follow
-/// calls (a callee's own errors are its own concern) — purely a local scan, gating
-/// `strip_tail_result_ok_sugar`'s safety (see its call site).
 fn body_never_constructs_err(body: &IrExpr) -> bool {
     struct HasErr(bool);
     impl almide_ir::visit::IrVisitor for HasErr {
@@ -277,20 +177,6 @@ fn body_never_constructs_err(body: &IrExpr) -> bool {
     !scan.0
 }
 
-/// Collapse a redundant tail-position explicit `ok(x)` to `x`, for a NON-Result-declared
-/// effect fn whose body writes it anyway (see `insert_try_body`'s call site for the full
-/// rationale). Mirrors `strip_tail_try`'s exact recursive shape (Block-tail / both `If` arms /
-/// every `Match` arm) so a wrapper nested inside a branch is reached too — `handler`'s
-/// `if c then { match … } else { ok([...]) }` needs the `If`-arm case, not just the bare-tail
-/// one `fetch`'s repro exercises. UNCONDITIONAL (no `inner.ty.is_result()` guard like
-/// `strip_tail_try` — an EXPLICIT `ok(x)` node itself, at this position, is ALWAYS the
-/// redundant sugar, never a real value the caller needs to keep, since the enclosing fn's own
-/// declared type has no Result to begin with). Every level's `.ty` is FORCED to `ret_ty` (the
-/// function's OWN declared type, not each subtree's own checker-assigned `Result[T,_]` type)
-/// so a stripped `If`/`Match` doesn't disagree with its now-raw-typed children. `ResultErr` is
-/// deliberately NOT stripped: a non-Result-declared fn's tail cannot type-check to `err(..)`
-/// (no error slot in its declared/compiled ABI) — the checker rejects that shape before
-/// lowering ever sees it, so no case for it is needed here.
 fn strip_tail_result_ok_sugar(expr: IrExpr, ret_ty: &Ty) -> IrExpr {
     match expr.kind {
         IrExprKind::ResultOk { expr: inner } => {
@@ -321,11 +207,6 @@ fn strip_tail_result_ok_sugar(expr: IrExpr, ret_ty: &Ty) -> IrExpr {
     }
 }
 
-/// True when the value is an effect-lifted `Result[OK, _]` whose OK type is
-/// itself a `Result` — i.e. a binding whose user-facing value really is a
-/// Result that a `??` / `== ok` / Result-`match` consumer must keep. An
-/// `Option`-fronted (or scalar) OK type means the consumer operates on the
-/// auto-?'d inner value, so the skip must not apply. #629
 fn value_ok_is_result(value: &IrExpr) -> bool {
     match &value.ty {
         Ty::Applied(TypeConstructorId::Result, args) if args.len() == 2 => args[0].is_result(),
@@ -359,23 +240,10 @@ fn strip_tail_try(expr: IrExpr) -> IrExpr {
     }
 }
 
-/// `keeps_result`: the position consumes this value AS a Result — a match
-/// subject with ok/err arms, the operand of `!` / `?` / `??`, a Result-typed
-/// parameter, or a binding / element / field whose target keeps the Result. No
-/// `?` goes on a Result call there, and (#2632) none goes on the Result-typed
-/// VALUE LEAVES of an `if` / `match` / block either: their value IS this
-/// position's value, so `let r = if c then fs.read_text(p) else err(..)`
-/// consumed by `match r { ok/err }` keeps both branches Results. Only
-/// stripping the top-level `?` after the fact left `(fs.read_text(p))?` in the
-/// then-branch — an implicit propagation the checker never accepted, and
-/// E0308 at rustc against the Result-typed else branch.
 fn insert_try(expr: IrExpr, keeps_result: bool, ctx: &mut TryCtx) -> IrExpr {
     let ty = expr.ty.clone();
     let span = expr.span;
     let should_wrap = !keeps_result && is_result_call(&expr);
-    // A branching node passes the keep on to its value leaves only while it
-    // is itself Result-typed: a non-Result `if` / `match` under a keeping
-    // position yields a payload, and its branches keep their own rule.
     let keep_leaves = keeps_result && ty.is_result();
 
     let kind = insert_try_control(expr.kind, &ty, keep_leaves, ctx)
@@ -384,14 +252,6 @@ fn insert_try(expr: IrExpr, keeps_result: bool, ctx: &mut TryCtx) -> IrExpr {
         .or_else(|k| insert_try_wrapper(k, &ty, ctx))
         .unwrap_or_else(|k| k);
 
-    // #717: an `if`/`match`/tail-`block` YIELDS its branch type. The checker
-    // lifts an effect-fn-call branch to `Result[T, String]`, so the whole node
-    // inherits that Result type — but `insert_try` above just auto-?'d those
-    // branches down to `T`. Recompute the node type from the (now-unwrapped)
-    // branches so a `let pick = if c then eff() else pure()` binding gets `T`,
-    // not the stale `Result[T]` (which then emitted `Result<T>` = `?`-branches,
-    // an E0308 type mismatch). Pure / genuinely-Result branches are unchanged:
-    // their branch types already equal the original node type.
     let node_ty = match &kind {
         IrExprKind::If { then, else_, .. } if then.ty == else_.ty => then.ty.clone(),
         IrExprKind::Match { arms, .. }
@@ -417,13 +277,6 @@ fn insert_try(expr: IrExpr, keeps_result: bool, ctx: &mut TryCtx) -> IrExpr {
     result
 }
 
-/// Blocks, branches, operators, calls and lambdas — the forms that carry
-/// sub-expressions in evaluation position.
-///
-/// One group of `insert_try`'s arm table, arms verbatim and in source
-/// order. `kind` is moved in, so a group that does not own the variant
-/// hands it back as `Err` and the router tries the next group — the
-/// dispatch order is exactly the original table's.
 fn insert_try_control(kind: IrExprKind, ty: &Ty, keep_leaves: bool, ctx: &mut TryCtx) -> Result<IrExprKind, IrExprKind> {
     Ok(match kind {
         IrExprKind::Block { stmts, expr: e } => IrExprKind::Block {
@@ -450,12 +303,6 @@ fn insert_try_control(kind: IrExprKind, ty: &Ty, keep_leaves: bool, ctx: &mut Tr
         IrExprKind::BinOp { op, left, right } => {
             let left = insert_try(*left, false, ctx);
             let right = insert_try(*right, false, ctx);
-            // #1050: a Try (auto-?) OPERAND is not a MIR brick — the proven
-            // shape is the heap-result BIND (`let t = call()?`). A-normalize
-            // in place: hoist a Try operand into a fresh bind, so
-            // `int.parse(s) + 1` reaches MIR as the same bricks as
-            // `let t = int.parse(s); t + 1`. When the RIGHT operand hoists,
-            // the left hoists with it so the left still evaluates first.
             let l_try = matches!(left.kind, IrExprKind::Try { .. });
             let r_try = matches!(right.kind, IrExprKind::Try { .. });
             if l_try || r_try {
@@ -489,14 +336,6 @@ fn insert_try_control(kind: IrExprKind, ty: &Ty, keep_leaves: bool, ctx: &mut Tr
             operand: Box::new(insert_try(*operand, false, ctx)),
         },
         IrExprKind::Call { target, args, type_args } => {
-            // #558 / #1970 / #3646: every argument keeps its Result. The
-            // checker constrained each one against its parameter (E005; the
-            // explicit `!` is already a Try), so a Result-typed argument is
-            // one the parameter consumes as a Result — a declared Result /
-            // Option parameter at any index, or a type variable instantiated
-            // at Result (`id(int.parse(s))`, a fold seeded with a Result
-            // call). The `true` suppresses only the top-level wrap of each
-            // argument, like a match subject.
             IrExprKind::Call {
                 target,
                 args: args.into_iter().map(|a| insert_try(a, true, ctx)).collect(),
@@ -506,24 +345,10 @@ fn insert_try_control(kind: IrExprKind, ty: &Ty, keep_leaves: bool, ctx: &mut Tr
         IrExprKind::Lambda { params, body, lambda_id } => IrExprKind::Lambda {
             params, body, lambda_id,
         },
-        // #555: construction positions are TARGET-DIRECTED like the statement
-        // arms — a Result-typed element/field must KEEP its Result (strip the
-        // auto-`?`), not unwrap it. The unconditional wrap here made
-        // `[step(), step()]: List[Result[..]]` and `Holder { r: step() }` lift
-        // an effect call to Result and then auto-unwrap it, so native built
-        // invalid Rust (E0308) while wasm ran and silently corrupted the value.
         other => return Err(other),
     })
 }
 
-/// Construction and member access. These positions are TARGET-DIRECTED: a
-/// Result-typed element or field keeps its Result, so they read `ty` to
-/// decide whether to strip the auto-`?` (see the #555 note inline).
-///
-/// One group of `insert_try`'s arm table, arms verbatim and in source
-/// order. `kind` is moved in, so a group that does not own the variant
-/// hands it back as `Err` and the router tries the next group — the
-/// dispatch order is exactly the original table's.
 fn insert_try_construct(kind: IrExprKind, ty: &Ty, ctx: &mut TryCtx) -> Result<IrExprKind, IrExprKind> {
     Ok(match kind {
         IrExprKind::List { elements } => {
@@ -558,9 +383,6 @@ fn insert_try_construct(kind: IrExprKind, ty: &Ty, ctx: &mut TryCtx) -> Result<I
                     .collect(),
             }
         }
-        // The payload keeps a Result when the constructor's own type says it
-        // is one (`some(int.parse(s))` : Option[Result[Int, String]]), as a
-        // list element does above; anything else takes the `?`.
         IrExprKind::OptionSome { expr: inner } => IrExprKind::OptionSome {
             expr: Box::new(insert_try(*inner, ctor_payload_is_result(ty, TypeConstructorId::Option, 0), ctx)),
         },
@@ -582,12 +404,6 @@ fn insert_try_construct(kind: IrExprKind, ty: &Ty, ctx: &mut TryCtx) -> Result<I
     })
 }
 
-/// Loops, string interpolation, fan, and the indexing forms.
-///
-/// One group of `insert_try`'s arm table, arms verbatim and in source
-/// order. `kind` is moved in, so a group that does not own the variant
-/// hands it back as `Err` and the router tries the next group — the
-/// dispatch order is exactly the original table's.
 fn insert_try_iterate(kind: IrExprKind, ty: &Ty, ctx: &mut TryCtx) -> Result<IrExprKind, IrExprKind> {
     Ok(match kind {
         IrExprKind::ForIn { var, var_tuple, iterable, body } => IrExprKind::ForIn {
@@ -605,16 +421,10 @@ fn insert_try_iterate(kind: IrExprKind, ty: &Ty, ctx: &mut TryCtx) -> Result<IrE
                 other => other,
             }).collect(),
         },
-        // #3468: a fan arm keeps its Result — the block's join unwraps it,
-        // after every arm ran (C-199). A `?` here went on a call arm but into
-        // a block arm's tail, a second shape that native's join read as a
-        // payload and wasm as an exit before the later arms.
         IrExprKind::Fan { exprs } => IrExprKind::Fan {
             exprs: exprs.into_iter().map(|e| insert_try(e, true, ctx)).collect(),
         },
         IrExprKind::Tuple { elements } => {
-            // #555: per-position target-directed coercion (Result-typed tuple
-            // slot keeps its Result).
             let elem_results: Vec<bool> = match &ty {
                 Ty::Tuple(tys) => tys.iter().map(|t| t.is_result()).collect(),
                 _ => Vec::new(),
@@ -643,7 +453,6 @@ fn insert_try_iterate(kind: IrExprKind, ty: &Ty, ctx: &mut TryCtx) -> Result<IrE
 
 include!("auto_try_wrap.rs");
 
-/// Is type argument `at` of `ty` (an `Option[..]` / `Result[..]`) itself a Result?
 fn ctor_payload_is_result(ty: &Ty, ctor: TypeConstructorId, at: usize) -> bool {
     matches!(ty, Ty::Applied(c, args) if *c == ctor && args.get(at).is_some_and(|a| a.is_result()))
 }

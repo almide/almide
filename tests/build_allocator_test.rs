@@ -1,14 +1,7 @@
-//! `[build] allocator = "mimalloc"` (#5130): what the manifest key accepts and
-//! refuses, on every host. What it does to a static musl binary (allocates
-//! through mimalloc, huge pages off) is `tests/native_musl/allocator`, built
-//! and run by `scripts/check-native-musl.sh` where there is a musl toolchain.
-
 use std::process::{Command, Output};
 
 const PACKAGE: &str = "[package]\nname = \"alloc\"\nversion = \"0.1.0\"\n";
 const KEY: &str = "\n[build]\nallocator = \"mimalloc\"\n";
-/// A `#[global_allocator]` a program brings itself, over std's `System` so the
-/// test needs no crate from the network.
 const NATIVE: &str = "#[global_allocator]\nstatic OWN: std::alloc::System = std::alloc::System;\npub fn one() -> i64 { 1 }\n";
 
 fn project(manifest: &str) -> tempfile::TempDir {
@@ -94,8 +87,6 @@ fn heap_cap_is_refused_beside_the_key_where_the_key_acts() {
     );
 }
 
-/// On a target that is not musl the key changes nothing: the program builds
-/// and runs, and `--heap-cap` still installs its own allocator.
 #[cfg(not(target_env = "musl"))]
 #[test]
 fn the_key_changes_nothing_for_a_target_that_is_not_musl() {

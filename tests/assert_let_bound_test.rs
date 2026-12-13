@@ -1,10 +1,3 @@
-//! An abort-desugared assert in a value position runs on both legs.
-//!
-//! `assert` / `assert_eq` (C-153) and the `testing` asserts (C-339, C-381)
-//! desugar outside test blocks to a block that either aborts or falls through.
-//! That block had no tail, so bound to a `let` (`let r: Unit = assert(...)`,
-//! the shape the stdlib inspection's probes use) the wasm leg refused it with
-//! E082 `expr:Block-no-tail`, while native ran it.
 use std::process::Command;
 
 fn run(src: &str, wasm: bool) -> (String, i32) {

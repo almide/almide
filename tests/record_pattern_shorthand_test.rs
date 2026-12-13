@@ -1,9 +1,3 @@
-//! A record field pattern that binds a name equal to its field (`Bag { name, .. }`)
-//! is emitted in Rust's shorthand (`Bag::Bag { name, .. }`), not `name: name`,
-//! which rustc reports as `non_shorthand_field_patterns` — generated Rust must
-//! compile without warnings. A renamed binder (`Bag { name: n, .. }`) keeps the
-//! `field: binder` form.
-
 use std::path::Path;
 use std::process::Command;
 

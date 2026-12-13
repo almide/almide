@@ -1,6 +1,3 @@
-//! Null's inlined MIR constructor must keep its Value type across returns,
-//! branches and aggregates, with the same observable bytes as the v0 oracle.
-
 use std::process::Command;
 
 #[test]

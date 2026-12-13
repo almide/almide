@@ -1,15 +1,3 @@
-//! #3422: an entry program matching a recursive variant declared in another
-//! module. Box-deref resolved the entry's constructor patterns against the
-//! entry's own type declarations only, so `Node(l, _)` on an imported `T` never
-//! marked `l` as a box binder and rustc refused `cur = l` (E0308, `T` vs
-//! `Box<T>`). A module function's match already resolved against every
-//! module's decls, which is why `almide build` of a program whose match lives
-//! in a module worked while `almide test` of that file (the test file is the
-//! entry) and `almide run` of a matching `main` did not.
-//! `spec/integration/imported_recursive_variant` holds the shapes: selective
-//! and qualified imports, statement- and expression-position matches, a payload
-//! through `List[R]`, and a test block in the declaring module itself.
-
 use std::path::PathBuf;
 use std::process::Command;
 

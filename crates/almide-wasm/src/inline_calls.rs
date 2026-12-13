@@ -1,93 +1,3 @@
-//! Small scalar-fn inlining on the structural leg (#2980): a call to a small
-//! function whose params, result and every intermediate value are scalars is
-//! replaced by its body — a block that binds the arguments, then the callee's
-//! own `let`s and tail, all under fresh VarIds of the caller's space.
-//!
-//! Why here and not only in `almide_mir::lower::inline_small_scalar_fns`: that
-//! pass reduces a callee to ONE expression by substituting its `let`s away,
-//! and admits only main-program callees. Both limits leave the hot stdlib
-//! kernels as calls — the self-hosted trig kernels (`__k_sin`, `__k_cos`, the
-//! reduction's medium path) bind a value and read it five times, which
-//! substitution would duplicate past its node cap — and a call is what the
-//! wasm leg pays for them: wasmtime inlines nothing unless `-C inlining` is
-//! set, and a cold call site in a hot body also costs registers across it.
-//! Binding instead of substituting keeps each value computed once.
-//!
-//! WHAT IS ADMITTED (conservative; a decline keeps the call):
-//!   - the callee is a function of the SAME var space as the caller (the main
-//!     program, or one module), reached by a `Named` call whose name no entry
-//!     function also spells. An intra-module call resolves to the module's
-//!     own fn first (`Emitter::resolve_named_fn`), so admitting it would be
-//!     sound; declining it is the conservative side, and callees are keyed per
-//!     space, so a call never inlines another space's same-spelled fn
-//!     (#3831);
-//!   - not effect, not a test, no generics, not `main`, not recursive into
-//!     itself, arity matches; neither side is a `scoped` fn or an outlined
-//!     `scoped { … }` block (#1997: the region window around a call there is
-//!     an obligation, and inlining would take the call away);
-//!   - params and result are Int / Float / Bool or a fixed-width integer
-//!     (Int8 .. UInt64, an i64 slot like Int), and the body is built only
-//!     from literals, variables, unary/binary operators, `if`, blocks of
-//!     immutable scalar `let`s, and calls (a `Named` call of the same space,
-//!     or a scalar `prim.*` op) whose arguments and result are scalars —
-//!     nothing that can leave the body early (`!`, `guard`, `break`), no loop,
-//!     no heap value, so there is no ownership event to move;
-//!   - the body is tiny (the node cap below, a trapping operator weighing
-//!     what its guard costs): the module must not grow for it.
-//!   - ONE heap shape is admitted besides scalars (#4550): a read-only
-//!     `Bytes` param (not `mut`) whose argument at the site is a bare
-//!     variable, and which the body only hands, as a bare variable, to a
-//!     module call (`bytes.len(b)`). The variable is substituted, never
-//!     bound, so the inlined body reads the caller's own block: no `let`
-//!     of a heap value, no RC event, nothing that outlives the call. This is
-//!     what a bounds predicate over a byte buffer is (`bytes.fits`, which
-//!     every typed `get_*` / `put_*` of the byte IO matrix calls), so the
-//!     matrix's wrappers stop paying a call and an RC inc/dec around it
-//!     per access — decided from each declaration's own body and the node
-//!     cap, not from a list of names.
-//!   - a MODULE call with scalar arguments and a scalar result is admitted
-//!     when it IS the body — a forwarder, whose copy is a call for a call, so
-//!     the module does not grow — and a callee whose body names nothing of
-//!     its own var space — no `Named`
-//!     call, no `let`, no variable but its params — inlines ACROSS spaces at a `module.fn(..)` site
-//!     (#4550): such a body means the same in every space. This is what a
-//!     generic conversion's specialization is (`float.from[S: Numeric]` is
-//!     `x.__to_float()`, which mono makes `int.__to_float(x)` for an Int),
-//!     so the wrapper stops costing a call at every conversion site.
-//!     A body that is calls and nothing else — module calls nested over
-//!     params and literals, `int.__to_uint8(int.band(a, b))` — is admitted
-//!     the same way: its copy makes the same calls the callee makes. A
-//!     self-hosted body also inlines at the surface it implements
-//!     (`int.__from_uint64(x)` for `int_from_uint64`), the self-host
-//!     registry's row read as the emitter reads it. The fixed-width
-//!     integers' bit, shift and wrapping functions reach the loop that calls
-//!     them as `int.*` operations this way.
-//!
-//! A scalar-returning body with a List param that forwards EVERY argument
-//! once, in order, to one module call admits a List-producing call argument.
-//! No parameter is bound or copied: the callee sees the original expressions
-//! in the same order. Bare List variables keep their ordinary call and RC
-//! witness; there is no producer chain to expose at such a site.
-//!
-//! ARGUMENTS keep call semantics: each is evaluated once, in order, into a
-//! fresh `let` — except where the shared speculation rule
-//! ([`almide_ir::speculation::is_speculation_safe`], #2958) says moving it is
-//! unobservable: a speculation-safe argument whose param is read at most once
-//! (or that is a bare variable or literal) is substituted instead of bound,
-//! and so is an argument whose param the body reads once, first, before it
-//! does anything else, when every later argument is trivial. A substituted
-//! argument is read as its param's type, and the inlined value keeps the
-//! call's type.
-//! A `tail` call inside the callee becomes a plain call: it is no longer the
-//! frame's last act (the emitter still returns through a call in the
-//! caller's own tail position).
-//!
-//! Two byte-IO shapes are admitted at their own sites, decided from each
-//! declaration's body: a checked in-place WRITER at its write-back site
-//! (inline_calls/writers.rs, #4550) and a checked READER where its Option is
-//! taken apart on the spot, `?? d` or a `match` (inline_calls/readers.rs,
-//! #4944, run by `inline_checked_readers` before arg_temps names the Option).
-
 use std::collections::{HashMap, HashSet};
 
 use almide_ir::{CallTarget, IrExpr, IrExprKind, IrFunction, IrProgram, IrStmt, IrStmtKind, Mutability, VarId, VarTable};
@@ -103,32 +13,16 @@ pub use writers::writer_sites;
 use readers::reader_body;
 use writers::writer_body;
 
-/// Inline a callee this small (in weighted body nodes) at every site: its
-/// body costs about what the call and its argument shuffling do, so the
-/// module does not grow for it (the size ledgers are an axis too, #2980).
-/// Measured before settling here: letting ~80-node callees inline at up to
-/// a few sites won 7% on a trig-bound loop but grew the corpus 3.1% (+20%
-/// on programs linking trig); a single-site tier for them still grew the
-/// size ladder's wordfreq rung (the arguments' own locals), for <4%.
 const MAX_SIZE: usize = 12;
-/// The node weight of an operator that can trap (`/` `%` `**` by a
-/// non-literal): its inline guard and abort frame are that much code.
 const TRAP_WEIGHT: usize = 16;
-/// Rounds: the second inlines what the first exposed, still under the cap.
 const ROUNDS: usize = 2;
 
-/// The pure scalar `prim.*` ops an inlined body may call (the Float/bit
-/// floor the self-hosted math is written in). Anything touching memory,
-/// allocation or the host is outside.
 const PURE_PRIMS: &[&str] = &[
     "ffrombits", "fbits", "band", "bor", "bxor", "bshl", "bshr", "bshr_u", "f2i", "i2f", "feq", "fne",
     "flt", "fle", "fgt", "fge", "fadd", "fsub", "fmul", "fdiv", "fabs", "fneg", "fsqrt", "ffloor", "fceil",
     "fcopysign", "fnearest", "fmin", "fmax",
 ];
 
-/// A value that rides one wasm scalar slot. The fixed-width integers are
-/// i64 slots like Int: every operator node keeps its own type through the
-/// copy, so a signed/unsigned distinction a body relies on moves with it.
 fn is_scalar(ty: &Ty) -> bool {
     matches!(
         ty,
@@ -146,20 +40,14 @@ fn is_scalar(ty: &Ty) -> bool {
     )
 }
 
-/// The one heap shape a candidate may take as a param (#4550): a byte buffer
-/// it only reads, passed through as a bare variable.
 fn is_byte_view(ty: &Ty) -> bool {
     matches!(ty, Ty::Bytes)
 }
 
-/// A bare variable naming a byte buffer: the only heap expression an
-/// admitted body (or an admitted site's argument) may hold.
 fn is_byte_view_var(e: &IrExpr) -> bool {
     matches!(e.kind, IrExprKind::Var { .. }) && is_byte_view(&e.ty)
 }
 
-/// The body-node count of an admissible body, or None when the body leaves
-/// the admitted subset. `same_space` names the calls that stay calls.
 fn admissible_size(e: &IrExpr, fns: &HashSet<String>) -> Option<usize> {
     let sub = |x: &IrExpr| admissible_size(x, fns);
     let n = match &e.kind {
@@ -169,8 +57,6 @@ fn admissible_size(e: &IrExpr, fns: &HashSet<String>) -> Option<usize> {
             }
             1
         }
-        // A trapping operator (the shared rule, #2958) emits its guard and
-        // abort frame at every copy: weigh it like the code it becomes.
         IrExprKind::BinOp { op, left, right } => {
             let w = if almide_ir::speculation::binop_may_trap(*op, right) { TRAP_WEIGHT } else { 1 };
             w + sub(left)? + sub(right)?
@@ -199,15 +85,11 @@ fn admissible_size(e: &IrExpr, fns: &HashSet<String>) -> Option<usize> {
     Some(n)
 }
 
-/// A call's admissible size: a `Named` call of the same space or a pure
-/// scalar prim, scalar arguments and result (split from `admissible_size`).
 fn call_size(e: &IrExpr, target: &CallTarget, args: &[IrExpr], fns: &HashSet<String>) -> Option<usize> {
     let reads_a_view = args.iter().any(is_byte_view_var);
     let ok = match target {
         CallTarget::Named { name } => fns.contains(name.as_str()),
         CallTarget::Module { module, func, .. } if module.as_str() == "prim" => PURE_PRIMS.contains(&func.as_str()),
-        // A module call that reads a byte-buffer param (`bytes.len(b)`): the
-        // call itself stays as it is, only its place moves into the caller.
         CallTarget::Module { .. } => reads_a_view || args.iter().all(|a| is_scalar(&a.ty)),
         _ => false,
     };
@@ -241,7 +123,6 @@ fn calls_itself(e: &IrExpr, name: &str) -> bool {
     found
 }
 
-/// Pre-order walk over the admitted subset (the only shapes a candidate holds).
 fn visit(e: &IrExpr, f: &mut dyn FnMut(&IrExpr)) {
     f(e);
     match &e.kind {
@@ -287,32 +168,16 @@ fn reads_of(body: &IrExpr, v: VarId) -> usize {
 #[derive(Clone)]
 struct Callee {
     params: Vec<(VarId, Ty)>,
-    /// The params' var infos from the callee's own table (a cross-space
-    /// site binds a fresh var of the caller's table from them).
     infos: Vec<almide_ir::VarInfo>,
     body: IrExpr,
-    /// The body names nothing of its own var space (no `Named` call, no
-    /// `let`): it may inline at a `module.fn(..)` site of any space.
     portable: bool,
-    /// One module call passing every param once, in declaration order.
-    /// Argument expressions can be substituted without moving any work.
     ordered_forwarder: bool,
-    /// A checked in-place writer (see `writer_body`), by its buffer param's
-    /// index: admitted only at a write-back site of `module.fn(..)`
-    /// (`Rewriter::splice_writers`), its own module's calls respelled.
     writer: Option<usize>,
-    /// A checked reader (see `reader_body`): admitted only where its Option
-    /// is taken apart on the spot (`Rewriter::reader_site`).
     reader: bool,
 }
 
-/// Copy `e` with every bound var renamed to a fresh one of `vt` (`env` maps
-/// the callee's vars to their replacement expressions); tail calls become
-/// plain calls.
 fn instantiate(e: &IrExpr, env: &mut HashMap<VarId, IrExpr>, vt: &mut VarTable) -> IrExpr {
     let kind = match &e.kind {
-        // The replacement is read as this node's type: an earlier inlining
-        // may have retyped the read (a `UInt64` param read as `Int`).
         IrExprKind::Var { id } => {
             return env.get(id).map(|r| IrExpr { ty: e.ty.clone(), ..r.clone() }).unwrap_or_else(|| e.clone());
         }
@@ -355,9 +220,6 @@ fn instantiate(e: &IrExpr, env: &mut HashMap<VarId, IrExpr>, vt: &mut VarTable) 
     IrExpr { kind, ..e.clone() }
 }
 
-/// The inlined form of one call as statements plus a tail: the argument
-/// binds (or substitutions), the callee's own top-level `let`s renamed, then
-/// its renamed tail.
 fn inline_parts(c: &Callee, args: &[IrExpr], span: Option<almide_ir::Span>, vt: &mut VarTable) -> (Vec<IrStmt>, IrExpr) {
     let mut env = HashMap::new();
     let mut stmts = Vec::new();
@@ -367,9 +229,6 @@ fn inline_parts(c: &Callee, args: &[IrExpr], span: Option<almide_ir::Span>, vt: 
             IrExprKind::Var { .. } | IrExprKind::LitInt { .. } | IrExprKind::LitFloat { .. } | IrExprKind::LitBool { .. }
         )
     };
-    // The body's first act is reading this param, once: the argument may
-    // stand there instead of in a `let`, provided every later argument is
-    // trivial, so nothing that ran before it in the call runs after it now.
     let leading = match first_read(&c.body) {
         Some(v) if reads_of(&c.body, v) == 1 => c.params.iter().position(|(pv, _)| *pv == v),
         _ => None,
@@ -384,9 +243,6 @@ fn inline_parts(c: &Callee, args: &[IrExpr], span: Option<almide_ir::Span>, vt: 
             || leading == Some(k)
             || (almide_ir::speculation::is_speculation_safe(a) && once)
         {
-            // Where the param stood, the argument is read as the param's
-            // type: a self-hosted lane body takes `Int` where its surface
-            // takes `UInt64`, and the operators reading it go by that type.
             env.insert(*pv, IrExpr { ty: pty.clone(), ..a.clone() });
         } else {
             let info = c.infos[k].clone();
@@ -407,9 +263,6 @@ fn inline_parts(c: &Callee, args: &[IrExpr], span: Option<almide_ir::Span>, vt: 
     }
 }
 
-/// The inlined form of one call in expression position: a block, or the bare
-/// body when nothing needed binding. The value keeps the call's type (a lane
-/// body's `Int` tail stands for the `UInt64` its surface returns).
 fn inline_site(c: &Callee, args: &[IrExpr], site: &IrExpr, vt: &mut VarTable) -> IrExpr {
     let (stmts, tail) = inline_parts(c, args, site.span, vt);
     let tail = IrExpr { ty: site.ty.clone(), ..tail };
@@ -426,18 +279,14 @@ fn inline_site(c: &Callee, args: &[IrExpr], site: &IrExpr, vt: &mut VarTable) ->
 
 struct Rewriter<'a> {
     callees: &'a HashMap<String, Callee>,
-    /// Portable callees of every module, keyed `module.fn` (cross-space sites).
     cross: &'a HashMap<String, Callee>,
     this: &'a str,
     vt: &'a mut VarTable,
     changed: bool,
-    /// The checked-reader pass (`inline_checked_readers`): only reader
-    /// sites are rewritten.
     readers_only: bool,
 }
 
 impl Rewriter<'_> {
-    /// The callee a call inlines to here, when this site admits it.
     fn admit(&self, e: &IrExpr) -> Option<(Callee, Vec<IrExpr>)> {
         let (c, args) = match &e.kind {
             IrExprKind::Call { target: CallTarget::Named { name }, args, .. }
@@ -457,9 +306,6 @@ impl Rewriter<'_> {
                 if c.writer.is_some() || c.reader {
                     return None;
                 }
-                // Another file's spans would name lines of that file in this
-                // frame (a trap's location, the debug lines): the body takes
-                // the site's span instead.
                 let mut c = c.clone();
                 Respan(e.span).visit_expr_mut(&mut c.body);
                 return self.args_fit(&c, args).then(|| (c, args.clone()));
@@ -472,32 +318,21 @@ impl Rewriter<'_> {
         Some((c.clone(), args.clone()))
     }
 
-    /// The site's arguments match the callee's params (see `admit`).
     fn args_fit(&self, c: &Callee, args: &[IrExpr]) -> bool {
         if args.len() != c.params.len() {
             return false;
         }
         if c.ordered_forwarder {
-            // Only expose a producer expression. A captured/bare list has
-            // no chain to fuse; retaining its ordinary call also retains
-            // the existing capture's RC events and certificate coverage.
             return args.iter().any(|a| {
                 matches!(&a.ty, Ty::Applied(almide_types::types::constructor::TypeConstructorId::List, _))
                     && matches!(&a.kind, IrExprKind::Call { .. })
             }) && c.params.iter().zip(args).all(|((_, ty), a)| *ty == a.ty);
         }
-        // A byte-buffer param takes a bare variable only: it is substituted,
-        // so the inlined reads see the caller's block (inline_parts binds
-        // nothing for a variable).
         c.params.iter().zip(args).all(|((_, pty), a)| {
             if is_byte_view(pty) { is_byte_view_var(a) } else { is_scalar(&a.ty) }
         })
     }
 
-    /// A `let x = f(..)` statement inlines into the enclosing block's own
-    /// statement list — `let`s, then `let x = tail` — instead of a block as
-    /// the binding's value: the same order of evaluation, one frame shape
-    /// the emitter (and its witness) already reads.
     fn splice_binds(&mut self, stmts: &mut Vec<IrStmt>) {
         let mut out = Vec::with_capacity(stmts.len());
         for st in std::mem::take(stmts) {
@@ -535,7 +370,6 @@ impl Rewriter<'_> {
     }
 }
 
-/// Sets every node's span to one span (a cross-space body at its site).
 struct Respan(Option<almide_ir::Span>);
 
 impl almide_ir::visit_mut::IrMutVisitor for Respan {
@@ -551,10 +385,6 @@ impl almide_ir::visit_mut::IrMutVisitor for Rewriter<'_> {
     }
 }
 
-/// The admitted callees of one var space.
-/// A function no call is inlined into: an effect, test, generic, scoped or
-/// entry function, a name declared more than once (`copies`), or one a local
-/// shadows.
 fn never_inlined(f: &IrFunction, copies: usize, shadowed: &HashSet<String>) -> bool {
     let name = f.name.as_str();
     f.is_effect
@@ -604,9 +434,6 @@ fn callees_of(fns: &[IrFunction], shadowed: &HashSet<String>, vt: &VarTable, mod
         if !is_scalar(&f.ret_ty) {
             continue;
         }
-        // Only collection forwarding needs to expose an argument tree for
-        // fusion. Keep scalar/byte-view inlining's existing substitution
-        // policy, and avoid allocating a param-id vector for rejected fns.
         let ordered_forwarder = f.params.iter().any(|p| {
             matches!(&p.ty, Ty::Applied(almide_types::types::constructor::TypeConstructorId::List, _))
         }) && is_ordered_forwarder(&f.body, f.params.iter().map(|p| p.var));
@@ -625,12 +452,6 @@ fn callees_of(fns: &[IrFunction], shadowed: &HashSet<String>, vt: &VarTable, mod
             continue;
         }
         let pvars: Vec<VarId> = f.params.iter().map(|p| p.var).collect();
-        // A scalar module call is admitted only in a body that is calls and
-        // nothing else: a forwarder, or a tree of calls in a module body that
-        // means the same in every space (a stdlib wrapper such as
-        // `int8.band`). Anywhere else its copies would grow the module
-        // (measured: +0.9 KB on a 175 KB app with every small body admitted;
-        // a main-program hash step called at 47 sites grew 591 B as a tree).
         let tree = is_call_tree(&f.body)
             && module.is_some_and(|m| is_portable(&f.body, &format!("{m}.{name}"), &pvars));
         if has_scalar_module_call(&f.body) && !is_forwarder(&f.body, &pvars) && !tree {
@@ -644,10 +465,6 @@ fn callees_of(fns: &[IrFunction], shadowed: &HashSet<String>, vt: &VarTable, mod
     out
 }
 
-/// The surfaces (`int.__to_uint64`) a self-hosted body implements, by the
-/// body's own name (`int_to_uint64`): the self-host registry's rows, read
-/// the way `Emitter::resolve_qualified` reads them, and only for an
-/// implementation the emitter would call through its surface.
 fn linked_surfaces(impl_fn: &str) -> Vec<&'static str> {
     if !crate::whitelist::registry_impl_admitted(impl_fn) {
         return Vec::new();
@@ -660,11 +477,6 @@ fn linked_surfaces(impl_fn: &str) -> Vec<&'static str> {
         .collect()
 }
 
-/// A call spelled by a self-hosted body's surface (`int.__from_uint64(x)`)
-/// lowers to a call of that body, so a portable body inlines there as it
-/// does at its own `module.fn` spelling. Declined (the call stays) where
-/// the emitter would not pick that body: a function of the program spells
-/// the surface itself, or more than one module defines the body's name.
 fn add_linked_surfaces(cross: &mut HashMap<String, Callee>, linked: Vec<(&'static str, String, Callee)>, ir: &IrProgram) {
     for (surface, impl_fn, c) in linked {
         let Some((module, func)) = surface.split_once('.') else { continue };
@@ -680,15 +492,10 @@ fn add_linked_surfaces(cross: &mut HashMap<String, Callee>, linked: Vec<(&'stati
     }
 }
 
-/// Inline every admitted call in every var space; None when nothing changed
-/// (the common program is not cloned twice).
 pub(crate) fn inline_small_scalar_calls(ir: &IrProgram) -> Option<IrProgram> {
-    // A budget/timeout region meters calls deterministically (ALS-DT2):
-    // removing one would move an observable charge, as for accum_tre.
     if crate::fuel::program_has_regions(ir) {
         return None;
     }
-    // The A/B switch: the same program with every call kept.
     if almide_base::env::flag("ALMIDE_INLINE_OFF") {
         return None;
     }
@@ -697,7 +504,6 @@ pub(crate) fn inline_small_scalar_calls(ir: &IrProgram) -> Option<IrProgram> {
     let mut any = false;
     for _ in 0..ROUNDS {
         let mut changed = false;
-        // Every module's portable callees, by the `module.fn` a site spells.
         let mut cross: HashMap<String, Callee> = HashMap::new();
         let mut linked: Vec<(&'static str, String, Callee)> = Vec::new();
         for m in &out.modules {
@@ -726,11 +532,6 @@ pub(crate) fn inline_small_scalar_calls(ir: &IrProgram) -> Option<IrProgram> {
     any.then_some(out)
 }
 
-/// #4944: every checked-reader site — a reader's Option taken apart by `??`
-/// or `match` on the spot (inline_calls/readers.rs) — read in place. Runs
-/// BEFORE the argument-temporary binder (arg_temps.rs), which names such an
-/// Option first and so hides the site; the guard's own calls inline later,
-/// in `inline_small_scalar_calls`. None when nothing changed.
 pub(crate) fn inline_checked_readers(ir: &IrProgram) -> Option<IrProgram> {
     if crate::fuel::program_has_regions(ir) || almide_base::env::flag("ALMIDE_INLINE_OFF") {
         return None;
@@ -768,8 +569,6 @@ fn rewrite_space(
     }
     let mut changed = false;
     for f in fns.iter_mut() {
-        // A region (#1997) is an obligation around the calls it holds: its
-        // frames keep their calls.
         if f.is_scoped_fn() || f.is_scoped_block_entry() {
             continue;
         }

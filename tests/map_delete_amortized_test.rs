@@ -1,35 +1,3 @@
-//! #3691 — deleting a map entry (`m = map.remove(m, k)`) is amortized O(1) on both legs, and every observable
-//! of a map that has had entries deleted is what it was.
-//!
-//! Before the fix a delete was linear in the map's size on both legs: native's
-//! `AlmideMap::remove` shifted the entry vector and rebuilt the whole hash
-//! index, and the wasm leg shifted the entry block and dropped the block's
-//! index, so the next lookup scanned and the one after rebuilt it. A delete of
-//! the oldest key followed by an append took 33 µs at 20k entries and 313 µs
-//! at 80k natively (`almide run --release`), 36 µs and 147 µs on wasm.
-//!
-//! The fix leaves a hole where the entry was (insertion order is observable,
-//! C-033, so the survivors cannot be reordered) and compacts once the holes
-//! outnumber the live entries. The semantics cell pins what must not move:
-//! iteration order, `len` / `keys` / `values` / `entries` / `fold` / display /
-//! equality after deletes, a deleted key re-inserted at the END, an overwrite
-//! keeping its place, a missing key, deleting everything, enough churn to
-//! compact several times, the functional `map.remove` (rebind, tail call,
-//! fold), `set.remove`, and the aliases, holders and closures bound before a
-//! delete keeping the map they saw (C-033). EXPECTED is the pre-fix
-//! compiler's output; the two legs must match it byte for byte.
-//!
-//! The scaling cell times only the delete loop (the program reads the
-//! monotonic clock around it) at n and 4n entries, both maps churned in one
-//! run in alternating chunks (#4644, support/scaling_ratio.rs): a linear
-//! delete takes about 4× per op, a constant one about 1×; the bound 2.5 sits
-//! between them. The linear control pins that the measure still sees ~4.
-//!
-//! Every subprocess runs under a wall-clock cap, so a regression to the linear
-//! delete fails instead of hanging the suite. The scaling cell is release-only
-//! (a debug compiler's embedded wasm engine would time itself, not the map);
-//! CI's release-only root step names this file.
-
 use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -207,8 +175,6 @@ set.from_list(["s0", "s3", "s6", "s9", "s12", "s15", "s18", "s21", "s24", "s27"]
 64 [("L60", [60, 61]), ("L61", [61, 62]), ("L62", [62, 63]), ("L63", [63, 64]), ("N0", [0]), ("N1", [1])] some([59]) none
 "#;
 
-/// Build an n-entry map, then time `d` rounds of "delete the oldest key,
-/// append a new one" — the delete has to cross the whole map's order.
 const SCALING: &str = r#"import env
 
 /// #4644: churn an n-entry and a 4n-entry map in ONE run — `d` rounds each of
@@ -278,11 +244,8 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// Wall-clock cap on one subprocess (a compile included).
 const PER_RUN_LIMIT: Duration = Duration::from_secs(180);
 
-/// `almide run [--target wasm] --release <file> -- <args>` under the cap:
-/// (exit code, stdout, stderr). A run past the cap is killed and fails.
 fn run_capped(file: &Path, wasm: bool, args: &[&str]) -> (i32, String, String) {
     let mut c = Command::new(env!("CARGO_BIN_EXE_almide"));
     c.arg("run").arg("--release").arg(file);
@@ -341,8 +304,6 @@ fn deletes_keep_every_observable_on_both_legs() {
     }
 }
 
-/// Nanoseconds per delete round at map size n and 4n, measured in one run;
-/// `linear` swaps in the negative control's whole-map rebuild for the delete.
 fn ns_per_round(file: &Path, wasm: bool, n: u64, d: u64, linear: bool) -> (f64, f64) {
     let (n_s, d_s, big_s) = (n.to_string(), d.to_string(), (4 * n).to_string());
     let mut args = vec![n_s.as_str(), d_s.as_str()];
@@ -373,10 +334,6 @@ fn four_times_the_map_is_not_four_times_the_delete() {
     }
 }
 
-/// #4644 negative control: the same measurement over a delete that IS linear
-/// (the whole map rebuilt without the key) must read at or above the bound on
-/// both legs, so the judge cannot hide a linear delete. Smaller sizes keep the
-/// quadratic loop short; a linear op's ratio is ~4 at any n.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "times the delete loop: runs in CI's release-only root step")]
 fn a_linear_delete_still_reads_as_linear() {

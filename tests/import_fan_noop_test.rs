@@ -1,12 +1,3 @@
-//! #2541 — `import fan` is a no-op import, exactly like a redundant
-//! `import string`: `fan` is always in scope. It used to be a parse error, and
-//! a model repeated the line through four repair rounds of that error's hint
-//! and lost the task. The issue's completion condition, pinned end to end: a
-//! program that starts with `import fan` and uses `fan.timeout` passes
-//! `check` and `run` on native and on wasm. `almide fmt` drops the line (it
-//! names nothing), so this evidence lives here rather than under the
-//! fmt-gated spec/ tree.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -21,7 +12,6 @@ fn almide_bin() -> String {
     "almide".to_string()
 }
 
-/// The Dojo `deadline-guard` shape: `import fan` first, `fan.timeout` used.
 const IMPORT_FAN: &str = r#"import fan
 
 fn work(n: Int) -> Int = n * 2

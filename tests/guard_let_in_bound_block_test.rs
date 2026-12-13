@@ -1,15 +1,3 @@
-//! The else of a `guard let` in a block bound by a `let` / `var`, or assigned to
-//! a variable, returns from the FUNCTION (ALS-ST6), as it does at every other
-//! position.
-//!
-//! Every leg had made the else's value the block's value and carried on past
-//! the bind, or refused the program when the else had the fn's type and not
-//! the block's. The front end now opens such a block into the enclosing one,
-//! where the guard is the statement each leg already runs.
-//!
-//! The program is the cross-target fixture; here it is held to the expected
-//! text on wasm, in the interpreter, and on the certified native render under
-//! the ownership certificate with no fallback to the standard codegen.
 #![allow(dead_code)]
 use std::process::Command;
 

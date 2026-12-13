@@ -12,7 +12,6 @@
 use almide_ir::*;
 use almide_lang::types::Ty;
 
-/// GPU shader stage, parsed from `@gpu(vertex)` / `@gpu(fragment)` / `@gpu(compute)`.
 #[derive(Debug, Clone, Copy)]
 enum GpuStage {
     Vertex,
@@ -24,7 +23,6 @@ enum GpuStage {
 pub fn emit(program: &IrProgram) -> String {
     let mut out = String::new();
 
-    // Collect GPU functions
     let gpu_fns: Vec<(&IrFunction, GpuStage)> = program
         .functions
         .iter()
@@ -35,7 +33,6 @@ pub fn emit(program: &IrProgram) -> String {
         return out;
     }
 
-    // Emit struct definitions used by GPU functions
     for td in &program.type_decls {
         if let IrTypeDeclKind::Record { fields } = &td.kind {
             out.push_str(&emit_struct(td, fields));
@@ -43,7 +40,6 @@ pub fn emit(program: &IrProgram) -> String {
         }
     }
 
-    // Emit uniform declarations and GPU functions.
     // Auto-assign @group/@binding: uniforms get group(0), numbered by order.
     let mut binding_counter: u32 = 0;
     for (func, stage) in &gpu_fns {
@@ -57,7 +53,6 @@ pub fn emit(program: &IrProgram) -> String {
     out
 }
 
-/// Parse `@gpu(vertex|fragment|compute)` from function attributes.
 fn parse_gpu_stage(func: &IrFunction) -> Option<GpuStage> {
     for attr in &func.attrs {
         if attr.name.as_str() == "gpu" {
@@ -76,7 +71,6 @@ fn parse_gpu_stage(func: &IrFunction) -> Option<GpuStage> {
     None
 }
 
-/// Emit a WGSL struct definition.
 fn emit_struct(td: &IrTypeDecl, fields: &[IrFieldDecl]) -> String {
     let mut out = format!("struct {} {{\n", td.name.as_str());
     for f in fields {
@@ -91,7 +85,6 @@ fn emit_struct(td: &IrTypeDecl, fields: &[IrFieldDecl]) -> String {
     out
 }
 
-/// A GPU resource parameter extracted from an @gpu function.
 #[derive(Debug)]
 struct GpuResource {
     name: String,
@@ -107,13 +100,11 @@ enum GpuResourceKind {
     StorageReadWrite,
 }
 
-/// Parse GPU resource kind from parameter attributes.
 fn parse_resource_kind(attrs: &[almide_lang::ast::Attribute]) -> Option<GpuResourceKind> {
     for attr in attrs {
         match attr.name.as_str() {
             "uniform" => return Some(GpuResourceKind::Uniform),
             "storage" => {
-                // @storage or @storage(read) or @storage(read_write)
                 if let Some(arg) = attr.args.first() {
                     if let almide_lang::ast::AttrValue::Ident { name } = &arg.value {
                         return match name.as_str() {
@@ -131,15 +122,12 @@ fn parse_resource_kind(attrs: &[almide_lang::ast::Attribute]) -> Option<GpuResou
     None
 }
 
-/// Emit a GPU function as WGSL, separating @uniform/@storage params into
-/// module-level var declarations. Returns (resource_decls, function_code).
 fn emit_gpu_function_with_uniforms(
     func: &IrFunction,
     stage: GpuStage,
     vt: &VarTable,
     binding_counter: &mut u32,
 ) -> (String, String) {
-    // Separate GPU resource params from regular params
     let mut resources: Vec<GpuResource> = Vec::new();
     let mut regular_params: Vec<&IrParam> = Vec::new();
 
@@ -156,10 +144,8 @@ fn emit_gpu_function_with_uniforms(
         }
     }
 
-    // Generate resource declarations with auto-assigned @group/@binding
-    // Uniform → group(0), Storage → group(0) (same group, different bindings)
     let mut decls = String::new();
-    let mut rewrite_map: Vec<(VarId, String)> = Vec::new(); // (var_id, wgsl_var_name)
+    let mut rewrite_map: Vec<(VarId, String)> = Vec::new();
 
     for res in &resources {
         let var_name = format!("_{}", res.name);
@@ -176,10 +162,8 @@ fn emit_gpu_function_with_uniforms(
         *binding_counter += 1;
     }
 
-    // Build function code
     let mut out = String::new();
 
-    // Stage annotation
     let stage_attr = match stage {
         GpuStage::Vertex => "@vertex".to_string(),
         GpuStage::Fragment => "@fragment".to_string(),
@@ -191,7 +175,6 @@ fn emit_gpu_function_with_uniforms(
     out.push_str(&stage_attr);
     out.push('\n');
 
-    // Function signature (only regular params)
     out.push_str(&format!("fn {}(", func.name.as_str()));
     let params: Vec<String> = regular_params
         .iter()
@@ -208,7 +191,6 @@ fn emit_gpu_function_with_uniforms(
     out.push_str(&params.join(", "));
     out.push_str(") -> ");
 
-    // Return type
     let ret_annotation = emit_return_attrs(func);
     if ret_annotation.is_empty() {
         out.push_str(&emit_type(&func.ret_ty));
@@ -218,7 +200,6 @@ fn emit_gpu_function_with_uniforms(
 
     out.push_str(" {\n");
 
-    // Body — with resource variable rewriting
     let body_str = emit_expr(&func.body, vt, 1);
     let mut rewritten = body_str;
     for (var_id, var_name) in &rewrite_map {
@@ -231,7 +212,6 @@ fn emit_gpu_function_with_uniforms(
     (decls, out)
 }
 
-/// Replace a standalone identifier in code, respecting word boundaries.
 fn replace_identifier(code: &str, from: &str, to: &str) -> String {
     let mut result = String::with_capacity(code.len());
     let bytes = code.as_bytes();
@@ -258,14 +238,11 @@ fn is_ident_char(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
 }
 
-/// Parse workgroup size from @gpu(compute, workgroup = [x, y, z]).
-/// Falls back to "256" if not specified.
 fn parse_workgroup_size(func: &IrFunction) -> String {
     for attr in &func.attrs {
         if attr.name.as_str() == "gpu" {
             for arg in &attr.args {
                 if arg.name.as_ref().map(|n| n.as_str()) == Some("workgroup") {
-                    // workgroup value is stored as a string "[256, 1, 1]"
                     if let almide_lang::ast::AttrValue::String { value } = &arg.value {
                         let trimmed = value.trim_matches(|c| c == '[' || c == ']');
                         return trimmed.to_string();
@@ -277,9 +254,6 @@ fn parse_workgroup_size(func: &IrFunction) -> String {
     "256".to_string()
 }
 
-/// Map Almide types to WGSL types.
-/// `Ty::Named` arm of [`emit_type`]: GPU vector/matrix type names map to
-/// WGSL builtins, everything else passes through as-is.
 fn emit_type_named(name: &str) -> String {
     match name {
         "Vec2" => "vec2<f32>".to_string(),
@@ -308,7 +282,6 @@ fn emit_type(ty: &Ty) -> String {
         Ty::Unit => "void".to_string(),
         Ty::Named(name, _args) => emit_type_named(name.as_str()),
         Ty::Applied(_ctor, args) => {
-            // List[T] → array<T>
             if let Some(elem) = args.first() {
                 format!("array<{}>", emit_type(elem))
             } else {
@@ -319,7 +292,6 @@ fn emit_type(ty: &Ty) -> String {
     }
 }
 
-/// Emit an expression as WGSL (block-level, with returns).
 fn emit_expr(expr: &IrExpr, vt: &VarTable, indent: usize) -> String {
     let pad = "  ".repeat(indent);
     match &expr.kind {
@@ -337,9 +309,6 @@ fn emit_expr(expr: &IrExpr, vt: &VarTable, indent: usize) -> String {
     }
 }
 
-/// Emit an expression as an inline value (no semicolons/returns).
-/// WGSL infix operator spelling for `op`. `BinOp { op, left, right }` arm
-/// of [`emit_expr_inline`].
 fn binop_wgsl_str(op: BinOp) -> &'static str {
     match op {
         BinOp::AddInt | BinOp::AddFloat => "+",
@@ -359,9 +328,6 @@ fn binop_wgsl_str(op: BinOp) -> &'static str {
     }
 }
 
-/// `CallTarget::Module` arm of [`emit_expr_inline_call`]: map lumen module
-/// calls (`v2.new`/`v3.new`/`v4.new` and friends) to WGSL vector
-/// constructors, extracted verbatim.
 fn emit_expr_inline_call_module(m: &str, f: &str, arg_strs: &[String]) -> String {
     match (m, f) {
         (_, "new") if m.contains("v2") || m.contains("vec2") => {
@@ -377,12 +343,10 @@ fn emit_expr_inline_call_module(m: &str, f: &str, arg_strs: &[String]) -> String
     }
 }
 
-/// `Call { target, args, .. }` arm of [`emit_expr_inline`].
 fn emit_expr_inline_call(target: &CallTarget, args: &[IrExpr], vt: &VarTable) -> String {
     match target {
         CallTarget::Named { name } => {
             let arg_strs: Vec<String> = args.iter().map(|a| emit_expr_inline(a, vt)).collect();
-            // Map GPU type constructors to WGSL builtins
             let wgsl_name = match name.as_str() {
                 "Vec2" => "vec2<f32>",
                 "Vec3" => "vec3<f32>",
@@ -401,10 +365,6 @@ fn emit_expr_inline_call(target: &CallTarget, args: &[IrExpr], vt: &VarTable) ->
     }
 }
 
-/// `emit_expr_inline` group: literals, variables, and operators. Not
-/// exhaustive — the caller falls through to `emit_expr_inline_structural`
-/// on `None`, so a `_ => None` here just means "not this group's variant"
-/// (cog>25 decomposition).
 fn emit_expr_inline_scalar(expr: &IrExpr, vt: &VarTable) -> Option<String> {
     match &expr.kind {
         IrExprKind::LitInt { value } => Some(format!("{}", value)),
@@ -431,8 +391,6 @@ fn emit_expr_inline_scalar(expr: &IrExpr, vt: &VarTable) -> Option<String> {
     }
 }
 
-/// `emit_expr_inline` group: structural nodes (member/index access, record
-/// and list literals, calls, control flow). See `emit_expr_inline_scalar`.
 fn emit_expr_inline_structural(expr: &IrExpr, vt: &VarTable) -> Option<String> {
     match &expr.kind {
         IrExprKind::Member { object, field } => {
@@ -453,7 +411,6 @@ fn emit_expr_inline_structural(expr: &IrExpr, vt: &VarTable) -> Option<String> {
         }
 
         IrExprKind::List { elements } => {
-            // Fixed-size array literal
             if elements.is_empty() {
                 return Some("array()".to_string());
             }
@@ -492,7 +449,6 @@ fn emit_expr_inline(expr: &IrExpr, vt: &VarTable) -> String {
         .unwrap_or_else(|| format!("/* unsupported expr */"))
 }
 
-/// Emit a statement as WGSL.
 fn emit_stmt(stmt: &IrStmt, vt: &VarTable, indent: usize) -> String {
     let pad = "  ".repeat(indent);
     match &stmt.kind {
@@ -526,9 +482,6 @@ fn emit_stmt(stmt: &IrStmt, vt: &VarTable, indent: usize) -> String {
     }
 }
 
-/// Emit WGSL annotations from Almide attributes.
-/// Maps `@builtin(position)` → `@builtin(position)`,
-///      `@location(0)` → `@location(0)`.
 fn emit_wgsl_attrs(attrs: &[almide_lang::ast::Attribute]) -> String {
     let parts: Vec<String> = attrs.iter().filter_map(|attr| {
         let name = attr.name.as_str();
@@ -554,7 +507,6 @@ fn emit_wgsl_attrs(attrs: &[almide_lang::ast::Attribute]) -> String {
     parts.join(" ")
 }
 
-/// Extract @location annotations from function-level attrs for the return type.
 fn emit_return_attrs(func: &IrFunction) -> String {
     let parts: Vec<String> = func.attrs.iter().filter_map(|attr| {
         if attr.name.as_str() == "location" {
@@ -573,7 +525,6 @@ fn emit_return_attrs(func: &IrFunction) -> String {
     parts.join(" ")
 }
 
-/// Format a float for WGSL (ensure decimal point is present).
 fn format_float(v: f64) -> String {
     let s = format!("{}", v);
     if s.contains('.') || s.contains('e') || s.contains('E') {

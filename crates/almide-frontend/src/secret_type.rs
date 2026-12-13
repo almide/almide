@@ -1,16 +1,3 @@
-//! `secret.Secret[A]` (#4107): the type facts the checker and the lowering
-//! share, read off one place.
-//!
-//! - Equality (R-secret-03): `==` on `Secret[String]` / `Secret[Bytes]`
-//!   compares the revealed values in constant time
-//!   (`string.is_equal_constant_time` / `bytes.is_equal_constant_time`); a
-//!   `Secret` of any other type has no `==` (E103). A record, tuple, list,
-//!   option or result holding a Secret compares through the same rule at the
-//!   Secret's position; a variant or map holding one has no `==` (E103 —
-//!   compare with a `match` / per key).
-//! - Codec (R-secret-04): a Secret field decodes from its value's wire form
-//!   and is never encoded (E023).
-
 use crate::types::{Ty, TypeConstructorId as TC, TypeEnv};
 use almide_lang::types::VariantPayload;
 
@@ -125,8 +112,6 @@ pub fn secret_eq_refusal(env: &TypeEnv, ty: &Ty) -> Option<String> {
     go(env, ty, &mut Vec::new())
 }
 
-/// The E103 diagnostic for `==` / `assert_eq` (`what`) on `ty`, or None when
-/// [`secret_eq_refusal`] lets it compare. The caller places the span.
 pub(crate) fn secret_eq_diagnostic(env: &TypeEnv, ty: &Ty, what: &str) -> Option<almide_base::diagnostic::Diagnostic> {
     let why = secret_eq_refusal(env, ty)?;
     Some(crate::check::err(

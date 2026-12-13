@@ -1,16 +1,3 @@
-//! The one implementation of integer-literal decoding.
-//!
-//! The radix prefix chain used to be written out four times — once in the
-//! checker's overflow guard and once each in three lowering sites (plain
-//! expressions, negated expressions, and patterns). The checker's copy carried
-//! a comment reading "mirrors the radix parsing in lowering so the check and
-//! the eventual value agree", which is an admission that the agreement was
-//! maintained by hand. It is now maintained by there being one function.
-
-/// Strip an int literal's `0x`/`0b`/`0o` prefix (case-insensitive) and return
-/// `(radix, remaining digits)`. No prefix means base 10.
-///
-/// `clean` must already have its `_` separators removed.
 pub(crate) fn radix_and_digits(clean: &str) -> (u32, &str) {
     if let Some(r) = clean.strip_prefix("0x").or_else(|| clean.strip_prefix("0X")) {
         (16, r)

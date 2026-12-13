@@ -1,23 +1,3 @@
-//! A recursive fn over a variant that hands a PART of its param back to
-//! itself and reads that part again afterwards borrows the param (#3434).
-//!
-//! `infer(t)` below matches `t`; one arm builds its result from parts of `t`
-//! (`Wrap(a, b) => ok(Wrap(a, b))`), another recurses on a part and reads it
-//! again (`infer(f)!` then `describe(f)`). With `t` owned, the recursive call
-//! site deep-copied `f` at every level and the copies stayed alive down the
-//! recursion: time, allocations and peak memory were quadratic in the depth
-//! (8000 levels: 2.2 s). Borrowed, the recursive call passes `&f` and only
-//! the `Wrap` arm clones what it moves, once, when it runs.
-//!
-//! The negative cells say where the owned param is still right: a param
-//! returned whole on a path (`whole`), and a param handed to an owned slot
-//! unconditionally (`forward`). If a positive assertion fails, the rule in
-//! `recursion_rereads_a_part` (pass_borrow_inference_ownership.rs) is gone —
-//! fix the pass, don't relax the assertion.
-//!
-//! Skips cleanly when the `almide` binary is unavailable (CI builds it in the
-//! build step; locally run `cargo build --release` first).
-
 use std::path::Path;
 use std::process::Command;
 
@@ -103,7 +83,6 @@ fn emitted() -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
-/// The body of `pub fn <name>(` up to the first column-zero `}`.
 fn body<'a>(rust: &'a str, name: &str) -> &'a str {
     let needle = format!("pub fn {name}(");
     let start = rust.find(&needle).unwrap_or_else(|| panic!("emitted Rust has no `{needle}`"));
@@ -151,7 +130,6 @@ fn both_legs_print_what_value_semantics_say() {
     }
 }
 
-/// `(allocs, peak)` of one counted native run of `infer(build(depth))`.
 fn counted(depth: u32) -> (u64, u64) {
     let src = program(&format!("fn main() -> Unit = println(describe(infer(build({depth})) ?? Leaf))"));
     let (_dir, file) = write("count.almd", &src);
@@ -173,8 +151,6 @@ fn doubling_the_depth_does_not_quadruple_allocations() {
     if !tool_available() { return; }
     let (a1, p1) = counted(500);
     let (a2, p2) = counted(1000);
-    // Linear work doubles; the quadratic copy quadrupled (501 505 → 2 003 005
-    // allocations, 6.0 MB → 24.0 MB peak on 0.64.0).
     assert!(a2 < a1 * 3, "allocations grew {a1} → {a2} when the depth doubled: the per-level copy is back");
     assert!(p2 < p1 * 3, "peak memory grew {p1} → {p2} when the depth doubled: the per-level copy is back");
 }

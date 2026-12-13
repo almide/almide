@@ -1,26 +1,3 @@
-//! #4006: the kinds of a function's untyped slot blocks, read from what is
-//! stored into them and from the declarations that consume them.
-//!
-//! A DynList block the declarations do not type (a local tuple, a record or
-//! list built in place and never passed through a typed signature) gets a
-//! kind from the values its slots receive. One fixpoint closes the joins
-//! together, each step reading only declarations and stored values:
-//!
-//! - down: a block stored into a typed parent's slot takes the slot's
-//!   declared kind (a list's element, a record's field, an enum slot's one
-//!   record kind, a carrier slot);
-//! - the kinds of values: an allocation's own kind, a call's declared result
-//!   (a user signature, a shim row, the declared floor), a parameter's
-//!   declared kind, a copy's source, a joined `if`'s two arms when they agree,
-//!   a slot read off a typed parent;
-//! - up: an untyped block whose stores all have one heap kind is a list of
-//!   that kind; one whose constant slots each receive one kind, scalars and
-//!   heap values mixed, is a generated struct of those slot kinds
-//!   (`render_native_rec::slots_type_of`). A block whose stores disagree, or
-//!   that is also indexed, stays untyped and walls as before;
-//! - a typed drop names a list type (`list_<T>`, the drop route the lowering
-//!   names from the declared element type `T`): the block is a list of `T`.
-
 use super::carrier;
 use crate::lower::layout::{BLOCK_HEADER, SLOT_SIZE};
 use crate::render_native::{NTy, NativeSigKind, NativeSigs};
@@ -28,21 +5,17 @@ use crate::render_native_rec as rec;
 use crate::{Init, MirFunction, Op, PrimKind, ValueId};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The address facts the prepass already holds: a `Handle` result's block,
-/// an address's (block, constant offset), the constants.
 pub(super) struct Facts<'a> {
     pub handle_of: &'a BTreeMap<ValueId, ValueId>,
     pub base_of: &'a BTreeMap<ValueId, (ValueId, Option<i64>)>,
     pub consts: &'a BTreeMap<ValueId, i64>,
 }
 
-/// The slot a constant byte offset names, past the header.
 fn slot_of(off: Option<i64>) -> Option<usize> {
     let (h, w) = (i64::from(BLOCK_HEADER), i64::from(SLOT_SIZE));
     off.and_then(|o| (o >= h && (o - h) % w == 0).then(|| ((o - h) / w) as usize))
 }
 
-/// The owned kind a declared signature kind binds as (heap kinds only).
 fn heap_of_sig(k: NativeSigKind) -> Option<NTy> {
     Some(match k {
         NativeSigKind::Str => NTy::Str,
@@ -56,7 +29,6 @@ fn heap_of_sig(k: NativeSigKind) -> Option<NTy> {
     })
 }
 
-/// The owned spelling of a kind a slot holds.
 fn owned(t: NTy) -> NTy {
     match t {
         NTy::StrRef => NTy::Str,
@@ -68,8 +40,6 @@ fn owned(t: NTy) -> NTy {
     }
 }
 
-/// A call's declared heap result: the callee's signature, its shim row, or
-/// the declared floor entry its stdlib declaration gives.
 fn call_result(name: &str, sigs: &NativeSigs) -> Option<NTy> {
     if let Some((_, r)) = sigs.get(name) {
         return r.and_then(heap_of_sig);
@@ -97,7 +67,6 @@ fn call_result(name: &str, sigs: &NativeSigs) -> Option<NTy> {
     }
 }
 
-/// The declared kind a typed parent's slot gives the value stored or read there.
 fn parent_slot_kind(i: u16, slot: Option<usize>) -> Option<NTy> {
     if let Some(e) = rec::list_elem(i) {
         return Some(e);
@@ -112,11 +81,7 @@ fn parent_slot_kind(i: u16, slot: Option<usize>) -> Option<NTy> {
     })
 }
 
-/// The heap kind a read of a typed parent's slot binds as: the declared kind,
-/// or an enum slot's one heap kind.
 fn slot_read_kind(i: u16, slot: Option<usize>) -> Option<NTy> {
-    // A shared Result slot has two possible heap types. Without the tag,
-    // neither is a fact about this read; the render chooses under the arm.
     if rec::result_payloads(i).is_some_and(|(a, b)| a != b) {
         return None;
     }
@@ -127,12 +92,8 @@ fn slot_read_kind(i: u16, slot: Option<usize>) -> Option<NTy> {
     parent_slot_kind(i, slot).filter(|t| *t != NTy::I64)
 }
 
-/// A Result payload's declared kind comes from the tag stored immediately
-/// after it, before any control-flow boundary or other effect. The shared
-/// slot alone cannot distinguish two different heap payload types.
 fn result_store_kind(later: &[Op], root: ValueId, i: u16, f: &Facts<'_>) -> Option<NTy> {
     let (ok, err) = rec::result_payloads(i)?;
-    // Scalar-Ok carriers construct their heap Err using a length-tagged block.
     if ok == NTy::I64 { return Some(err); }
     for op in later {
         match op {
@@ -151,13 +112,8 @@ fn result_store_kind(later: &[Op], root: ValueId, i: u16, f: &Facts<'_>) -> Opti
     None
 }
 
-/// Seed declarations before call-site inference. A linked self-host body may
-/// spell a heap-generic payload as String; that signature must not overwrite
-/// the actual caller's List/Option/Result representation before routing.
 pub(super) fn declared_blocks(func: &MirFunction) -> BTreeMap<ValueId, u16> {
     let mut alloc_rec = BTreeMap::new();
-    // A block the lowering built as a typed aggregate or inlined Value
-    // takes its declared type's native representation.
     for (v, key) in &func.aggregate_blocks {
         if key == rec::VALUE_KEY {
             alloc_rec.entry(*v).or_insert_with(rec::value_index);
@@ -168,8 +124,6 @@ pub(super) fn declared_blocks(func: &MirFunction) -> BTreeMap<ValueId, u16> {
     alloc_rec
 }
 
-/// Type the untyped slot blocks of `func` into `alloc_rec` (block → generated
-/// type) and return the blocks that are `List[String]`.
 pub(super) fn type_blocks(
     func: &MirFunction,
     sigs: &NativeSigs,
@@ -189,19 +143,13 @@ pub(super) fn type_blocks(
         str_lists: BTreeSet::new(),
         scalar_blocks: BTreeSet::new(),
     };
-    // The kinds values have before any block is typed.
     tb.seed_params();
-    // DynList blocks (and their declared length), the joins, the copies.
     tb.scan_ops();
     tb.seed_list_declarations();
     let blocks = tb.blocks.clone();
     loop {
         let before = (tb.alloc_rec.len(), tb.str_lists.len(), tb.scalar_blocks.len(), tb.known.len());
-        // Down and across first, to their own fixpoint: a declared kind
-        // reaches every block it can before any block is typed from its
-        // stores, so a store-typed struct never stands in for a declared type.
         tb.down_and_across();
-        // Up: an untyped block from the kinds its slots receive.
         for &(r, len) in &blocks {
             tb.type_from_stores(r, len);
         }
@@ -212,7 +160,6 @@ pub(super) fn type_blocks(
     tb.str_lists
 }
 
-/// The state of [`type_blocks`]' fixpoint over one function.
 struct BlockTyping<'a, 'f> {
     func: &'a MirFunction,
     sigs: &'a NativeSigs,
@@ -221,29 +168,20 @@ struct BlockTyping<'a, 'f> {
     known: BTreeMap<ValueId, NTy>,
     blocks: Vec<(ValueId, Option<i64>)>,
     joins: Vec<(ValueId, ValueId, ValueId)>,
-    /// List concatenations `dst = a + b`: one Almide list type, so one
-    /// native kind for all three.
     concats: Vec<(ValueId, ValueId, ValueId)>,
     dups: Vec<(ValueId, ValueId)>,
     str_lists: BTreeSet<ValueId>,
-    /// Untyped blocks every store of which is a scalar: the `Vec<i64>` default.
     scalar_blocks: BTreeSet<ValueId>,
 }
 
 impl BlockTyping<'_, '_> {
     fn seed_list_declarations(&mut self) {
-        // A checked List[String] also types a computed, populated list.
-        // Its elements may come from tag-guarded Result reads, whose kind
-        // deliberately remains unknown to the flow-insensitive prepass.
         for (v, key) in &self.func.aggregate_blocks {
             match rec::declared_kind(key) {
                 Some(NTy::VecStr) => {
                     self.known.insert(*v, NTy::VecStr);
                     self.str_lists.insert(*v);
                 }
-                // A checked String (a payload field bound under its tag
-                // dispatch): the kind its slot read has no single answer for
-                // when the variant's cases disagree at that slot.
                 Some(NTy::Str) => {
                     self.known.entry(*v).or_insert(NTy::Str);
                 }
@@ -313,7 +251,6 @@ impl BlockTyping<'_, '_> {
         }
     }
 
-    /// An `if` value join: its result and its two arms' values.
     fn scan_join(&mut self, op: &Op, open: &mut Vec<(Option<ValueId>, Option<ValueId>)>) {
         match op {
             Op::IfThen { dst, .. } => open.push((*dst, None)),
@@ -358,7 +295,6 @@ impl BlockTyping<'_, '_> {
         }
     }
 
-    /// Down: a block stored into a typed parent's slot.
     fn down(&mut self) {
         let (func, f) = (self.func, self.f);
         let empty = super::empty_list_blocks(func);
@@ -375,9 +311,6 @@ impl BlockTyping<'_, '_> {
                     result_store_kind(&func.ops[at + 1..], r, i, f)).flatten());
             match kind {
                 Some(NTy::Rec(j)) => { self.alloc_rec.entry(vsrc).or_insert(j); }
-                // An empty literal has no element store to establish String.
-                // Preserve the parent's declared list type at allocation;
-                // never discard or reinterpret an already populated list.
                 Some(NTy::VecStr) if empty.contains(&vsrc) => {
                     self.alloc_rec.entry(vsrc).or_insert_with(|| rec::list_type_of(NTy::Str));
                 }
@@ -386,10 +319,7 @@ impl BlockTyping<'_, '_> {
         }
     }
 
-    /// A declared block type crosses a copy or a join, in either direction:
-    /// both arms of an `if` and its result are one value's type.
     fn across(&mut self) {
-        // Preserve nominal types before inferring anonymous slot structs.
         for (v, t) in &self.known {
             if let NTy::Rec(i) = t { self.alloc_rec.entry(*v).or_insert(*i); }
         }
@@ -425,11 +355,6 @@ impl BlockTyping<'_, '_> {
         for v in pending { self.scalar_blocks.remove(&v); self.str_lists.insert(v); self.known.insert(v, NTy::VecStr); }
     }
 
-    /// A list concatenation's operands and result are one list type: a
-    /// generated list kind on one of them reaches an operand that is an
-    /// empty, never-stored block (`var xs: List[List[Int]] = []` before
-    /// `xs = xs + [[…]]`), which no store can type. A block typed any other
-    /// way keeps its kind, so a real disagreement still walls at the render.
     fn across_concats(&mut self) {
         let concats = self.concats.clone();
         let empty = super::empty_list_blocks(self.func);
@@ -455,14 +380,11 @@ impl BlockTyping<'_, '_> {
                     }
                 }
             }
-            // Keep the existing scalar/string-list representation. Generated
-            // lists carry their element declaration through later concats too.
             if let NTy::Rec(i) = t { self.alloc_rec.entry(d).or_insert(i); }
             else { self.known.entry(d).or_insert(t); }
         }
     }
 
-    /// The kinds of copies and joins.
     fn copy_kinds(&mut self) {
         for (d, s) in &self.dups {
             if let Some(t) = self.kind_of(s) {
@@ -477,7 +399,6 @@ impl BlockTyping<'_, '_> {
         }
     }
 
-    /// The kinds of slot reads.
     fn read_kinds(&mut self) {
         let (func, f) = (self.func, self.f);
         for op in &func.ops {
@@ -492,7 +413,6 @@ impl BlockTyping<'_, '_> {
                 self.known.entry(*d).or_insert(t);
             }
         }
-        // A list concatenation is a list of its left operand's kind.
         for op in &func.ops {
             let Op::CallFn { dst: Some(d), name, args, .. } = op else { continue };
             let Some(crate::CallArg::Handle(l)) = args.first() else { continue };
@@ -508,8 +428,6 @@ impl BlockTyping<'_, '_> {
         }
     }
 
-    /// The (slot, kind) of every store into block `r`; `None` when some
-    /// stored value has no kind yet.
     fn block_stores(&self, r: ValueId) -> Option<Vec<(Option<usize>, NTy)>> {
         let mut stores: Vec<(Option<usize>, NTy)> = Vec::new();
         let mut complete = true;
@@ -520,7 +438,6 @@ impl BlockTyping<'_, '_> {
                 continue;
             }
             let k = match self.f.handle_of.get(&args[1]) {
-                // A scalar Option stored by value (`native_option_rewrite`).
                 None if self.known.get(&args[1]) == Some(&NTy::Opt) => Some(NTy::Opt),
                 None => Some(NTy::I64),
                 Some(src) => self.kind_of(src).map(owned),
@@ -533,7 +450,6 @@ impl BlockTyping<'_, '_> {
         complete.then_some(stores)
     }
 
-    /// Up: untyped block `r` from the kinds its slots receive.
     fn type_from_stores(&mut self, r: ValueId, len: Option<i64>) {
         if self.alloc_rec.contains_key(&r) || self.str_lists.contains(&r) || self.scalar_blocks.contains(&r) {
             return;
@@ -547,15 +463,12 @@ impl BlockTyping<'_, '_> {
             [] | [NTy::I64] => {
                 self.scalar_blocks.insert(r);
             }
-            // A block filled with strings is a List[String] block.
             [NTy::Str] => {
                 self.str_lists.insert(r);
             }
             [k] => {
                 self.alloc_rec.insert(r, rec::list_type_of(*k));
             }
-            // Scalars and heap values at constant slots: a struct of the
-            // slot kinds, when every slot of the block receives one kind.
             _ => {
                 if let Some(fields) = slot_kinds(&stores, len, self.func.heap_slot_masks.get(&r)) {
                     self.alloc_rec.insert(r, rec::slots_type_of(&fields));
@@ -565,9 +478,6 @@ impl BlockTyping<'_, '_> {
     }
 }
 
-/// The kind of each slot `0..len` of a block, when every store names a
-/// constant slot, every slot is stored, each slot receives one kind, and the
-/// lowering's heap-slot mask (when it declares one) names exactly the heap slots.
 fn slot_kinds(stores: &[(Option<usize>, NTy)], len: Option<i64>, mask: Option<&Vec<usize>>) -> Option<Vec<NTy>> {
     let n = usize::try_from(len?).ok()?;
     let mut fields: Vec<Option<NTy>> = vec![None; n];
@@ -592,9 +502,6 @@ fn slot_kinds(stores: &[(Option<usize>, NTy)], len: Option<i64>, mask: Option<&V
 
 include!("render_native_slots_b.rs");
 
-/// A borrow-view stores existing handles without consuming them. Native Vec
-/// elements own their values, so those stores copy; an owned constructor's
-/// Store/Consume pair can still move. Any less direct ownership shape copies.
 pub(super) fn borrowed_stores(
     func: &MirFunction,
     handles: &BTreeMap<ValueId, ValueId>,
@@ -610,10 +517,6 @@ pub(super) fn borrowed_stores(
     }).collect()
 }
 
-/// The value `src` was handed over (`Consume`) before the store at `ops[at]`
-/// and nothing but the store's own handle names it from that hand-over on: a
-/// call result consumed where it is bound (a `map` callback's value) and then
-/// stored. The store is the consumer, so the element takes the value itself.
 fn handed_to_store(func: &MirFunction, at: usize, src: ValueId, handle: ValueId) -> bool {
     let Some(c) = func.ops[..at].iter().rposition(|op| matches!(op, Op::Consume { v } if *v == src)) else { return false };
     let mut vs = Vec::new();

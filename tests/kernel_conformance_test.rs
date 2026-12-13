@@ -1,19 +1,3 @@
-//! Kernel conformance (edit-locality Stage 3, C-280): the backends' stdout
-//! for λ_almd-image programs must be EXACTLY the trace the kernel semantics
-//! assigns — kernel-checked theorems for the family (k1_obs..kAll_ev,
-//! `:= by rfl` + eval_sound + ev_det) in
-//! crates/almide-edit-belt/AlmideEditBelt.
-//!
-//! Two layers: the hand-written family (`spec/wasm_cross/kernel_conformance
-//! .almd`, whose wasm leg the wasm_cross harness carries), and the GENERATED
-//! 48-program corpus (`proofs/kernel-conformance/`, from `lake exe
-//! conformancegen`; totality kernel-checked as `corpus_total`, the
-//! `.expected` traces evaluator-pinned and drift-gated in CI against
-//! Corpus.lean) — run here on native and, when a wasm runtime is present,
-//! on wasm too. Expected-output literals/files duplicate the Lean side by
-//! construction; that reviewed link is the trusted seam, per
-//! docs/contracts/proven-vs-trusted.md.
-
 use std::path::Path;
 use std::process::Command;
 
@@ -34,7 +18,6 @@ fn kernel_conformance_native_stdout_matches_kernel_trace() {
         "fixture must run clean, stderr:\n{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    // The kernel trace of `kAll` (Conformance.lean), one line per `print`.
     let expected = "alpha\nbeta\ngamma\ngot-ok\ngot-err\nreified\nfive-ok\ninside\noutside\n";
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
@@ -43,9 +26,6 @@ fn kernel_conformance_native_stdout_matches_kernel_trace() {
     );
 }
 
-/// Compile one corpus program to wasm and run it — wasmtime preferred,
-/// Node.js WASI fallback, mirroring tests/wasm_runtime_test_parts/common.rs. Returns
-/// `None` when no wasm runtime exists on this machine.
 fn run_wasm_stdout(src: &Path) -> Option<String> {
     let dir = tempfile::tempdir().expect("tempdir");
     let wasm_path = dir.path().join("prog.wasm");
@@ -116,19 +96,12 @@ fn kernel_conformance_corpus_matches_kernel_traces() {
         })
         .collect();
     programs.sort();
-    // EXACT count, not `>=` (the roc positive-control rule): a silently
-    // shrunk corpus must fail here, not pass with whatever remains. The
-    // number mirrors `corpusSize` in Corpus.lean — whose byte-level match
-    // with this directory the `conformancegen --check` CI step enforces —
-    // so it moves only on a deliberate corpus bump, in the same PR.
     const CORPUS_SIZE: usize = 48;
     assert_eq!(
         programs.len(),
         CORPUS_SIZE,
         "corpus program count drifted from Corpus.lean's corpusSize"
     );
-    // The exact count above is over the whole corpus; the runs judge every
-    // program on a full run and the CI slice (ALMIDE_CI_SLICE) otherwise.
     let programs = almide_corpus::select(programs, "kernel_conformance", |p| {
         p.strip_prefix(root).unwrap_or(p).to_string_lossy().into_owned()
     });

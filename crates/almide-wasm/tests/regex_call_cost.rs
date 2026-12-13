@@ -1,29 +1,3 @@
-//! #4399 — a regex operation on the wasm leg costs no more than it did before
-//! the C-395 acceptance check and the walk's step budget came in. 0.69.0-rc1
-//! re-ran the whole check on every call (a parse that allocated a block and a
-//! String) and counted every step against a budget it reloaded each time, and
-//! both legs of the #4392 program ran about 5% slower than 0.68.0-rc2; a short
-//! subject, where the per-call check is most of the work, ran twice as slow.
-//! The check and the budget stay exactly as they are; what changed is what each
-//! call pays around them.
-//!
-//! The gate is an exact COUNT, no clock: wasmtime fuel (one unit per operator)
-//! of K calls minus the same probe with none, divided by K. Two shapes, both
-//! the #4392 rule `k0-[A-Za-z0-9_-]{20,}`:
-//! - `find_all` over a 64-byte line it never matches (the #4399 program): one
-//!   attempt per start position, so the walk's per-attempt work shows;
-//! - `is_match` on a 2-byte subject: one or two attempts, so the per-call work
-//!   (the check, the machine block) shows.
-//!
-//! Measured (fuel a call): find_all 92,000 at 0.69.0-rc2, 5,077 now, against
-//! about 84,000 for 0.68.0-rc2's engine (no check, no budget; from the #4399
-//! program's total); is_match 8,024 at 0.69.0-rc2, 4,153 now, against about
-//! 4,600. The is_match line is 0.68.0-rc2's cost, the regression's own
-//! definition. The find_all line keeps the per-call search work found once (the
-//! first top-level alternative's end, the byte every match starts with) from
-//! sliding back to a rescan per start position. A failure prints the measured
-//! value.
-
 fn probe(call: &str, subject: &str, k: u32) -> String {
     format!(
         r#"import regex
@@ -41,7 +15,6 @@ fn probe() -> Int = {{
     )
 }
 
-/// (fuel consumed, result) of `probe()` in the library build of `src`.
 fn fuel_of(src: &str) -> (u64, i64) {
     let ir = almide_spine::s5::lower_to_ir("regex_call_cost.almd", src).expect("front");
     let (bytes, _) = almide_wasm::emit_library_with_ops(&ir).expect("emit");
@@ -61,8 +34,6 @@ fn fuel_of(src: &str) -> (u64, i64) {
     (before - store.get_fuel().expect("fuel"), out)
 }
 
-/// The fuel of one `call` on `subject` (`line` or `short`), averaged over K
-/// calls, and the K-call answer.
 fn per_call(call: &str, subject: &str) -> (f64, i64) {
     const K: u32 = 64;
     let (with, out) = fuel_of(&probe(call, subject, K));

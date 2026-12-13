@@ -1,29 +1,3 @@
-// map extern — Rust native implementations
-// TOML templates use &{m} for read-only, {m} for consuming
-//
-// `Map[K,V]` is an INSERTION-ORDERED map, mirroring the wasm Map's intended
-// insertion order so native == wasm observably (std HashMap iterates in
-// hash-bucket order, randomized per process). `AlmideMap` is a Vec<(K,V)>
-// keyed by first-seen insertion order: insert updates a key's value in place
-// (keeping its position) and appends new keys; remove preserves the order of
-// survivors. Key bound is `PartialEq` (not `Eq + Hash`) — same as the wasm
-// keyed lookup contract, and lets non-Hash keys work.
-//
-// Lookup (#2150): `entries` stays the single source of truth for order,
-// equality and repr; once a map grows past `ALMIDE_MAP_INDEX_THRESHOLD` with
-// a hashable key type it carries an `AlmideKeyIndex` — the compact-ordered-
-// dict shape (CPython 3.6+, Roc's Dict): an open-addressing slot table of
-// entry POSITIONS beside a per-entry cache of the full 64-bit hash. A probe
-// compares the cached hash before touching the key, so a String miss costs
-// one hash and no string compares; a hit costs one hash and one `==`. One
-// hash per operation (the earlier sidecar SipHashed the key AND the
-// fingerprint again inside a `HashMap<u64, u32>`, ~4 SipHash passes per
-// `get_or` + `insert` pair). Key types with no hash (see `key_hash` —
-// notably Float, where `NaN != NaN` must keep behaving exactly like the
-// linear scan) stay on the linear path for good. The persistent ops
-// (`map.set` et al) still clone O(n) per op — the index changes the read
-// side and the mutable-insert side, not the copy.
-
 /// Entry count at which an indexable map builds its index. Below this a
 /// linear scan over `Vec<(K, V)>` is faster than hashing. Shared with set.rs
 /// via flat inlining (set's source references the `almide_rt_map_`-prefixed
@@ -79,7 +53,6 @@ pub fn almide_rt_map_hash_bytes(b: &[u8]) -> u64 {
     almide_rt_map_mix64(h)
 }
 
-/// The 1..=7 bytes after the last whole word, as one `u64` (see above).
 #[inline]
 fn almide_map_hash_tail(b: &[u8]) -> u64 {
     let n = b.len();
@@ -155,7 +128,6 @@ fn almide_map_key_hash_sized_int(a: &dyn std::any::Any) -> Option<u64> {
     if let Some(x) = a.downcast_ref::<u32>() { return Some(almide_rt_map_mix64(*x as u64)); }
     if let Some(x) = a.downcast_ref::<u16>() { return Some(almide_rt_map_mix64(*x as u64)); }
     if let Some(x) = a.downcast_ref::<u8>() { return Some(almide_rt_map_mix64(*x as u64)); }
-    // A runtime-internal `String` key (not an Almide String, which is `AlmideString` above).
     if let Some(s) = a.downcast_ref::<String>() { return Some(almide_rt_map_hash_bytes(s.as_bytes())); }
     None
 }
@@ -220,10 +192,6 @@ impl<T: PartialEq + 'static> AlmideKeySame for [T] {
     }
 }
 
-/// Whether two keys that are not `==` are still one key: both NaN, or a
-/// registered Float-holding type with equal canonical bytes. The type tests
-/// fold per monomorphization; the registry is read only once a Float-holding
-/// type has been registered.
 #[inline]
 fn almide_map_key_nan_pair<T: 'static>(a: &T, b: &T) -> bool {
     use std::any::{Any, TypeId};
@@ -234,8 +202,6 @@ fn almide_map_key_nan_pair<T: 'static>(a: &T, b: &T) -> bool {
     if TypeId::of::<T>() == TypeId::of::<f32>() {
         return a.downcast_ref::<f32>().is_some_and(|x| x.is_nan()) && b.downcast_ref::<f32>().is_some_and(|x| x.is_nan());
     }
-    // The runtime's own Float containers (the standard codegen's `List[Float]`
-    // and `Option[Float]` keys): element by element.
     if TypeId::of::<T>() == TypeId::of::<AlmideList<f64>>() {
         return matches!((a.downcast_ref::<AlmideList<f64>>(), b.downcast_ref::<AlmideList<f64>>()), (Some(x), Some(y)) if x.as_slice().almide_key_same(y.as_slice()));
     }
@@ -267,9 +233,6 @@ pub fn almide_key_f32_bits(x: f32) -> u32 {
     if x.is_nan() { 0x7FC0_0000 } else if x == 0.0 { 0 } else { x.to_bits() }
 }
 
-// Borrow-inferred List parameters are slices (#4597). Their hash and ordered
-// key must agree with the owned Vec, including empty lists. Unsupported element
-// types keep the same linear lookup as their owned counterpart; no unsafe cast.
 impl<T: 'static> AlmideMapKey for [T] {
     fn almide_key_hash(&self) -> Option<u64> {
         use std::any::{Any, TypeId};
@@ -332,17 +295,6 @@ pub fn almide_rt_map_key_bytes<K: 'static>(k: &K) -> Option<std::vec::Vec<u8>> {
     almide_map_key_registered(a)
 }
 
-// ── Registered key types (#4787) ─────────────────────────────────────────────
-// A generated record, tuple or variant type whose equality is its fields'
-// exact equality has canonical bytes: the program registers it at start-up
-// (`almide_map_register_key`), and a Set or Map of it takes the hash lane
-// and the ordered fallback like an Int or String key. Before, every such key
-// stayed on the linear scan, so building a set of n distinct records was
-// O(n^2). A type nobody registers keeps the linear lane — decided per TYPE,
-// never per value, as above. The bytes are one-to-one under the type's own
-// `==`: each field in declaration order, a String or list length-prefixed, a
-// variant's case index first.
-
 /// Writes the canonical key bytes of a value (#4787). Implemented for the
 /// scalar and runtime types a registered key's fields can hold; the generated
 /// program implements it for its own types, field by field.
@@ -358,8 +310,6 @@ impl AlmideKeyEncode for u32 { fn almide_key_encode(&self, out: &mut std::vec::V
 impl AlmideKeyEncode for u16 { fn almide_key_encode(&self, out: &mut std::vec::Vec<u8>) { out.extend_from_slice(&self.to_le_bytes()); } }
 impl AlmideKeyEncode for u8 { fn almide_key_encode(&self, out: &mut std::vec::Vec<u8>) { out.push(*self); } }
 impl AlmideKeyEncode for bool { fn almide_key_encode(&self, out: &mut std::vec::Vec<u8>) { out.push(*self as u8); } }
-// A Float component encodes canonically (ALS-C11), so the bytes are one-to-one
-// under the key equality: every NaN one value, -0.0 as 0.0.
 impl AlmideKeyEncode for f64 { fn almide_key_encode(&self, out: &mut std::vec::Vec<u8>) { out.extend_from_slice(&almide_key_f64_bits(*self).to_le_bytes()); } }
 impl AlmideKeyEncode for f32 { fn almide_key_encode(&self, out: &mut std::vec::Vec<u8>) { out.extend_from_slice(&almide_key_f32_bits(*self).to_le_bytes()); } }
 impl AlmideKeyEncode for AlmideString {
@@ -405,8 +355,6 @@ impl<T: AlmideKeyEncode + ?Sized> AlmideKeyEncode for Box<T> {
     fn almide_key_encode(&self, out: &mut std::vec::Vec<u8>) { (**self).almide_key_encode(out); }
 }
 
-/// The registered key encoders, by type: written at start-up, read on every
-/// hash of a key no fixed lane above answers.
 static ALMIDE_KEY_ENCODERS: std::sync::RwLock<std::vec::Vec<(std::any::TypeId, fn(&dyn std::any::Any, &mut std::vec::Vec<u8>) -> bool)>> =
     std::sync::RwLock::new(std::vec::Vec::new());
 
@@ -428,12 +376,8 @@ pub fn almide_map_register_key<T: AlmideKeyEncode + 'static>() {
     }
 }
 
-/// The registered key types that hold a Float below their top level (ALS-C11):
-/// their keys agree by canonical bytes, not by `==`.
 static ALMIDE_FLOAT_KEY_TYPES: std::sync::RwLock<std::vec::Vec<std::any::TypeId>> = std::sync::RwLock::new(std::vec::Vec::new());
 
-/// Set once any Float-holding key type is registered, so a program without
-/// one never reads [`ALMIDE_FLOAT_KEY_TYPES`].
 static ALMIDE_FLOAT_KEYS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Registers `T`, a key type holding a Float below its top level, as a
@@ -452,7 +396,6 @@ fn almide_map_key_floaty(id: std::any::TypeId) -> bool {
     ALMIDE_FLOAT_KEY_TYPES.read().unwrap_or_else(|e| e.into_inner()).contains(&id)
 }
 
-/// The canonical bytes of a key of a registered type, else `None`.
 fn almide_map_key_registered(a: &dyn std::any::Any) -> Option<std::vec::Vec<u8>> {
     let id = a.type_id();
     let f = ALMIDE_KEY_ENCODERS.read().unwrap_or_else(|e| e.into_inner()).iter().find(|(t, _)| *t == id)?.1;
@@ -475,10 +418,6 @@ pub const ALMIDE_MAP_FLOOD_PROBES: usize = 128;
 /// later operation paid the ordered index's allocation and O(log n) walk.
 pub const ALMIDE_MAP_FLOOD_PROBES_PER_BIT: usize = 32;
 
-/// The flood bound of a table of `slot_len` (a power of two) slots:
-/// 32·log2(slot_len), at least [`ALMIDE_MAP_FLOOD_PROBES`]. Still O(log n),
-/// the ordered index's own per-operation cost, so colliding keys cost at most
-/// that many steps each before the owner moves.
 #[inline]
 fn almide_map_flood_bound(slot_len: usize) -> usize {
     ALMIDE_MAP_FLOOD_PROBES.max(ALMIDE_MAP_FLOOD_PROBES_PER_BIT.saturating_mul(slot_len.trailing_zeros() as usize))
@@ -580,7 +519,6 @@ impl AlmideKeyIndex {
         }
     }
 
-    /// Double the table: the live slots are re-placed, the dead ones dropped.
     fn grow(&mut self, slot_len: usize) {
         let old = std::mem::replace(&mut self.slots, ::std::vec![ALMIDE_MAP_SLOT_EMPTY; slot_len]);
         for s in old {
@@ -694,9 +632,6 @@ pub struct AlmideMap<K, V> {
     lookup: AlmideKeyLookup,
 }
 
-/// The empty map for EVERY key and value type (a derived `Default` would bound
-/// them): the place a `mut` param's value moves out of (`std::mem::take`,
-/// #4582).
 impl<K, V> Default for AlmideMap<K, V> {
     fn default() -> Self { AlmideMap::new() }
 }
@@ -736,9 +671,6 @@ impl<K, V> AlmideMap<K, V> {
 }
 
 impl<K: PartialEq + 'static, V> AlmideMap<K, V> {
-    /// Position of `k` in `entries`, given its hash when the index is built.
-    /// `Q` is the borrowed form of the key (`str` for a `String` key), so a
-    /// read never has to own a key it only compares.
     #[inline]
     fn position_with<Q: ?Sized + AlmideKeySame>(&self, k: &Q, h: Option<u64>) -> Option<usize>
     where K: std::borrow::Borrow<Q> {
@@ -758,15 +690,12 @@ impl<K: PartialEq + 'static, V> AlmideMap<K, V> {
         self.position_with(k, self.lookup.hash_for(k))
     }
 
-    /// The ordered fallback (#4104): drop the holes, then index the live keys
-    /// by their canonical bytes.
     fn to_ordered(&mut self) {
         self.entries.retain(Option::is_some);
         self.dead = 0;
         self.lookup.rebuild_ordered(self.entries.iter().flatten().map(|(k, _)| k));
     }
 
-    /// Append `(k, v)` to an ordered map whose index lacks `k`.
     fn ordered_append(&mut self, k: K, v: V) {
         let p = self.entries.len();
         let b = k.almide_key_bytes();
@@ -776,7 +705,6 @@ impl<K: PartialEq + 'static, V> AlmideMap<K, V> {
         }
     }
 
-    /// A new entry was appended: extend the index, or build it at the threshold.
     #[inline]
     fn note_push(&mut self, h: Option<u64>) {
         if let AlmideKeyLookup::Built(ix) = &mut self.lookup {
@@ -788,7 +716,6 @@ impl<K: PartialEq + 'static, V> AlmideMap<K, V> {
             }
             return;
         }
-        // A linear map has no holes, so key order is position order.
         if matches!(self.lookup, AlmideKeyLookup::Linear) && self.entries.len() >= ALMIDE_MAP_INDEX_THRESHOLD {
             self.lookup.build(self.entries.iter().flatten().map(|(k, _)| k), self.entries.len());
         }
@@ -827,7 +754,6 @@ impl<K: PartialEq + 'static, V> AlmideMap<K, V> {
             }
             None if linear => {
                 self.entries.push(Some((own(k), v)));
-                // A linear map has no holes, so key order is position order.
                 if self.entries.len() >= ALMIDE_MAP_INDEX_THRESHOLD {
                     self.lookup.build(self.entries.iter().flatten().map(|(k, _)| k), self.entries.len());
                 }
@@ -926,10 +852,6 @@ impl<K: PartialEq + 'static, V> AlmideMap<K, V> {
     }
 }
 
-// Almide-literal repr for compound string interpolation: `["a": 1, "b": 2]`
-// (brackets, Swift-style), empty → `[:]`, keys rendered in their own literal
-// form (string keys quoted, int keys bare). Pair order = insertion order, so the
-// output matches the wasm compact-ordered-dict walk byte-for-byte.
 impl<K: AlmideRepr, V: AlmideRepr> AlmideRepr for AlmideMap<K, V> {
     fn almide_repr(&self) -> String {
         if self.is_empty() {
@@ -947,8 +869,6 @@ impl<K: AlmideRepr, V: AlmideRepr> AlmideRepr for AlmideMap<K, V> {
     }
 }
 
-// Map equality is order-INDEPENDENT (same size + same key/value pairs), matching
-// std HashMap and the wasm structural Map `==`.
 impl<K: PartialEq + 'static, V: PartialEq> PartialEq for AlmideMap<K, V> {
     fn eq(&self, other: &Self) -> bool {
         self.len() == other.len() && self.iter().all(|(k, v)| other.get(k) == Some(v))
@@ -971,7 +891,6 @@ impl<K: PartialEq + 'static, V, const N: usize> From<[(K, V); N]> for AlmideMap<
     }
 }
 
-// ADR-0013: a map returned across the runtime boundary converts its keys and values.
 impl<K: AlmideIntoStr, V: AlmideIntoStr> AlmideIntoStr for AlmideMap<K, V> where K::Out: PartialEq + 'static {
     type Out = AlmideMap<K::Out, V::Out>;
     fn into_almide(self) -> Self::Out { self.into_iter().map(|(k, v)| (k.into_almide(), v.into_almide())).collect() }
@@ -988,35 +907,12 @@ impl<K, V> IntoIterator for AlmideMap<K, V> {
 pub fn almide_rt_map_new<K, V>() -> AlmideMap<K, V> { AlmideMap::new() }
 pub fn almide_rt_map_len<K, V>(m: &AlmideMap<K, V>) -> i64 { m.len() as i64 }
 pub fn almide_rt_map_is_empty<K, V>(m: &AlmideMap<K, V>) -> bool { m.is_empty() }
-// The read side borrows its key (`@borrow_ref(key)` in stdlib/map.almd):
-// `map.get(counts, w)` no longer clones `w` at the call site — the
-// clone was one third of the word-count loop's map cost (#2157). `Q` is the
-// borrowed key form: `&String`/`&str` for a String key, `&i64` for Int.
 pub fn almide_rt_map_get<K: PartialEq + 'static, V: Clone, Q: ?Sized + AlmideKeySame + AlmideMapKey>(m: &AlmideMap<K, V>, k: &Q) -> Option<V>
 where K: std::borrow::Borrow<Q> { m.get(k).cloned() }
-// Consuming (@consume(m) in stdlib/map.almd): a caller whose map is dead at
-// the call moves it in and this is one hash insert; a caller that still uses
-// the source gets its clone inserted by pass_clone at the call site. The
-// borrowing `let mut r = m.clone()` form cloned the WHOLE map on every call —
-// the fold-accumulator hot loop (#1143) paid it per line. Composes with the
-// index: the moved-in map keeps its index, so the insert is O(1) for
-// hashable keys.
 pub fn almide_rt_map_set<K: PartialEq + Clone + 'static, V: Clone>(mut m: AlmideMap<K, V>, k: K, v: V) -> AlmideMap<K, V> { m.insert(k, v); m }
-// Single-scan insert-or-update, consuming like map_set: present → f(old)
-// in place (position preserved), absent → append init. Lookup and append go
-// through the index-aware `position`/`insert` — a raw `entries.push` here
-// would leave a present key out of the index, and a later probe would
-// wrongly report it absent.
-//
-// The present arm hands the old value to `f` by MOVING it out (the unused
-// `init` takes its slot for the call's duration) — a `clone` there copied a
-// String / List value on every update only to drop the original.
 pub fn almide_rt_map_upsert<K: PartialEq + 'static, V: Clone>(m: AlmideMap<K, V>, k: K, init: V, f: std::rc::Rc<dyn Fn(V) -> V>) -> AlmideMap<K, V> {
     almide_rt_map_upsert_fn(m, k, init, move |v| f(v))
 }
-// The same op with the update fn as a static `F`: RustLowering routes a call
-// whose closure is a lambda literal here, so the closure is neither boxed into
-// a fresh `Rc` per call nor called through a vtable.
 pub fn almide_rt_map_upsert_fn<K: PartialEq + 'static, V: Clone, F: Fn(V) -> V>(mut m: AlmideMap<K, V>, k: K, init: V, f: F) -> AlmideMap<K, V> {
     if let Some(v) = m.get_mut(&k) {
         let old = std::mem::replace(v, init);
@@ -1026,9 +922,6 @@ pub fn almide_rt_map_upsert_fn<K: PartialEq + 'static, V: Clone, F: Fn(V) -> V>(
     }
     m
 }
-// String-keyed twins whose key arrives BORROWED (`StrMapKey`, the final-IR
-// rewrite of `k.to_string()` at the key slot): the key is copied only when it
-// is inserted, never when it is found.
 pub fn almide_rt_map_upsert_str_fn<V: Clone, F: Fn(V) -> V>(mut m: AlmideMap<AlmideString, V>, k: &str, init: V, f: F) -> AlmideMap<AlmideString, V> {
     let __almide_v: AlmideMap<AlmideString, V> = {
         if let Some(v) = m.get_mut(k) {
@@ -1041,9 +934,6 @@ pub fn almide_rt_map_upsert_str_fn<V: Clone, F: Fn(V) -> V>(mut m: AlmideMap<Alm
     };
     __almide_v
 }
-// The borrowed-key twin of `almide_rt_map_upsert` (#4741): the native v1
-// render pairs it by signature (`native_floor::str_key_twin`) and takes its
-// closure statically, as v0's StrMapKey takes `_str_fn`.
 pub fn almide_rt_map_upsert_str<V: Clone>(m: AlmideMap<AlmideString, V>, k: &str, init: V, f: std::rc::Rc<dyn Fn(V) -> V>) -> AlmideMap<AlmideString, V> {
     almide_rt_map_upsert_str_fn(m, k, init, move |v| f(v))
 }
@@ -1054,12 +944,6 @@ pub fn almide_rt_map_set_str<V: Clone>(mut m: AlmideMap<AlmideString, V>, k: &st
     };
     __almide_v
 }
-// In-place twins of the consuming insert-or-update (render-only, #4661):
-// `m = map.set(m, k, v)` / `m = map.upsert(m, k, init, f)` whose result goes
-// straight back into the slot the map came from. The consuming form moves
-// the map's header into the call and back out on every update (1.5x on a
-// counting loop); these edit the map where it stands. Same entries, same
-// order, same values. Not Almide-visible functions.
 pub fn almide_rt_map_set_mut<K: PartialEq + Clone + 'static, V: Clone>(m: &mut AlmideMap<K, V>, k: K, v: V) { m.insert(k, v); }
 pub fn almide_rt_map_upsert_mut<K: PartialEq + 'static, V: Clone>(m: &mut AlmideMap<K, V>, k: K, init: V, f: impl Fn(V) -> V) {
     if let Some(v) = m.get_mut(&k) {
@@ -1069,10 +953,6 @@ pub fn almide_rt_map_upsert_mut<K: PartialEq + 'static, V: Clone>(m: &mut Almide
         m.insert(k, init);
     }
 }
-// Shared-key twins of the in-place forms (render-only, #4661): the key
-// arrives by reference and is copied only where a new entry stores it. A
-// counting loop finds its key far more often than it adds one, and handing
-// the key over by value shared and released its handle on every update.
 pub fn almide_rt_map_set_mut_by_ref<K: PartialEq + Clone + 'static, V: Clone>(m: &mut AlmideMap<K, V>, k: &K, v: V) {
     match m.get_mut(k) {
         Some(slot) => *slot = v,
@@ -1088,37 +968,22 @@ pub fn almide_rt_map_upsert_mut_by_ref<K: PartialEq + Clone + 'static, V: Clone>
     }
 }
 pub fn almide_rt_map_remove<K: PartialEq + Clone + 'static, V: Clone>(m: &AlmideMap<K, V>, k: K) -> AlmideMap<K, V> { let mut r = m.clone(); r.remove(&k); r }
-// The owned twin (`@reuse(m)`, #3640): a source at its last use is edited in
-// place instead of cloned.
 pub fn almide_rt_map_remove_owned<K: PartialEq + Clone + 'static, V: Clone>(mut m: AlmideMap<K, V>, k: K) -> AlmideMap<K, V> { m.remove(&k); m }
 pub fn almide_rt_map_contains<K: PartialEq + 'static, V, Q: ?Sized + AlmideKeySame + AlmideMapKey>(m: &AlmideMap<K, V>, k: &Q) -> bool
 where K: std::borrow::Borrow<Q> { m.contains_key(k) }
 pub fn almide_rt_map_keys<K: Clone, V: Clone>(m: &AlmideMap<K, V>) -> AlmideList<K> { m.keys().cloned().collect() }
 pub fn almide_rt_map_values<K: Clone, V: Clone>(m: &AlmideMap<K, V>) -> AlmideList<V> { m.values().cloned().collect() }
 pub fn almide_rt_map_entries<K: Clone, V: Clone>(m: &AlmideMap<K, V>) -> AlmideList<(K, V)> { m.iter().map(|(k, v)| (k.clone(), v.clone())).collect() }
-// The OWNED twins of the whole-map reads (`owned_source.rs`, the #3398
-// mechanism the list range ops use). Where the source map is not read again
-// — its last use, or a temporary such as `list.group_by(..)`'s result —
-// BorrowLowering hands it over by value and the twin MOVES every key and
-// value out instead of cloning it. `map_values_owned` also keeps the source's
-// key index: the keys and their order are unchanged, so the hashes and the
-// slot table stay valid as they are and nothing is rehashed.
 pub fn almide_rt_map_keys_owned<K: Clone, V: Clone>(m: AlmideMap<K, V>) -> AlmideList<K> { m.into_iter().map(|(k, _)| k).collect() }
 pub fn almide_rt_map_values_owned<K: Clone, V: Clone>(m: AlmideMap<K, V>) -> AlmideList<V> { m.into_iter().map(|(_, v)| v).collect() }
 pub fn almide_rt_map_entries_owned<K: Clone, V: Clone>(m: AlmideMap<K, V>) -> AlmideList<(K, V)> { m.entries.into_iter().flatten().collect() }
-// The holes stay where they are, so the index and `dead` carry over as is.
 pub fn almide_rt_map_map_values_owned<K, V, W>(m: AlmideMap<K, V>, f: std::rc::Rc<dyn Fn(V) -> W>) -> AlmideMap<K, W> {
     let AlmideMap { entries, dead, lookup } = m;
     AlmideMap { entries: entries.into_iter().map(|e| e.map(|(k, v)| (k, f(v)))).collect(), dead, lookup }
 }
 pub fn almide_rt_map_merge<K: PartialEq + Clone + 'static, V: Clone>(a: &AlmideMap<K, V>, b: &AlmideMap<K, V>) -> AlmideMap<K, V> { let mut r = a.clone(); for (k, v) in b.iter() { r.insert(k.clone(), v.clone()); } r }
-// The owned twin (`@reuse(a)`, #3643): a left map at its last use is extended
-// in place instead of cloned — b's keys a has take b's value where they are,
-// b's new keys append in b's order (`insert`).
 pub fn almide_rt_map_merge_owned<K: PartialEq + Clone + 'static, V: Clone>(mut a: AlmideMap<K, V>, b: &AlmideMap<K, V>) -> AlmideMap<K, V> { for (k, v) in b.iter() { a.insert(k.clone(), v.clone()); } a }
 
-// R-map-09: the entry callbacks take the entry as ONE `(K, V)` tuple, the
-// element `map.to_list` yields — the shape every container's callback has.
 pub fn almide_rt_map_filter<K: PartialEq + Clone + 'static, V: Clone>(m: &AlmideMap<K, V>, f: std::rc::Rc<dyn Fn((K, V)) -> bool>) -> AlmideMap<K, V> {
     let f = move |e| f(e);
     m.iter().filter(|(k, v)| f(((*k).clone(), (*v).clone()))).map(|(k, v)| (k.clone(), v.clone())).collect()
@@ -1161,14 +1026,10 @@ pub fn almide_rt_map_find<K: Clone + PartialEq + 'static, V: Clone>(m: &AlmideMa
 pub fn almide_rt_map_update<K: PartialEq + Clone + 'static, V: Clone>(m: &AlmideMap<K, V>, key: K, f: std::rc::Rc<dyn Fn(V) -> V>) -> AlmideMap<K, V> {
     almide_rt_map_update_owned(m.clone(), key, f)
 }
-// `@reuse(m)` (#3707): `m = map.update(m, k, f)` over a dying `m` updates
-// the map it is handed instead of a copy of it.
 pub fn almide_rt_map_update_owned<K: PartialEq + Clone + 'static, V: Clone>(mut m: AlmideMap<K, V>, key: K, f: std::rc::Rc<dyn Fn(V) -> V>) -> AlmideMap<K, V> {
     let f = move |a| f(a);
     if let Some(v) = m.get(&key).cloned() { m.insert(key, f(v)); }
     m
 }
-
-// ── Mutable operations ──
 
 pub fn almide_rt_map_clear<K, V>(m: &mut AlmideMap<K, V>) { m.clear(); }

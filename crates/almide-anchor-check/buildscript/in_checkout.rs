@@ -1,20 +1,3 @@
-//! Where a build script may read from (#3361) — shared, byte-identical, by the
-//! build scripts of almide-types, almide-codegen, almide-egg-lab and
-//! almide-interp. The canonical copy is `crates/almide-types/buildscript/
-//! in_checkout.rs`; `scripts/check-build-inputs-in-package.sh` refuses a copy
-//! that drifts from it. (A copy and not a `#[path]` into a sibling crate: the
-//! point of this file is that each crate builds from its own package alone.)
-//!
-//! Each of those crates embeds tables derived from files OUTSIDE its package
-//! (`stdlib/*.almd`, `runtime/rs/src/*.rs`). The derived files are committed
-//! under the crate's own `src/generated/`, and the crate compiles from them —
-//! so a crate laid out on its own (`cargo vendor`, `cargo package`, Flatpak,
-//! Nix: `../..` is then the CONSUMER's directory) builds from what it ships.
-//! Inside an almide checkout the build script regenerates them from the
-//! sources, so editing `stdlib/` or `runtime/rs/src/` still takes effect on the
-//! next build; the regenerated file shows up in `git status` and is committed
-//! with the edit, and the CI gate fails a commit that forgot to.
-
 #![allow(dead_code)]
 
 use std::path::{Path, PathBuf};

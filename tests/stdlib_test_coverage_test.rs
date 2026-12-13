@@ -1,63 +1,4 @@
-//! STDLIB TEST COVERAGE LEDGER — every public stdlib function is called by at
-//! least one executable test on BOTH legs (native Rust and wasm), or it is
-//! named in `proofs/stdlib-test-coverage.txt` with the leg it is missing.
-//!
-//! The function list is the inspection ledger's (`proofs/stdlib-inspection.toml`,
-//! itself held to the stdlib's public surface by tests/stdlib_inspection_test.rs),
-//! so a new public function enters this gate the moment it exists — and fails
-//! it until a test calls it on both legs.
-//!
-//! WHAT COUNTS AS A CALL. Each program is checked and lowered by the compiler
-//! (`almide::wasm_leg::lower_entry_unlinked`), and the call targets are read off
-//! the IR before any linking or inlining — so a UFCS call (`s.trim()`), a pipe
-//! stage (`xs |> list.map(f)`) and a plain call all count, which a grep of the
-//! source text cannot see. Only code reachable from a `test` block, `main`, an
-//! abort site or a top-level `let` counts, and only a call whose value the run
-//! OBSERVES (`Observe`): one that reaches an assertion, a byte-compared output
-//! or a decision that gates one, or that has no value to read. Calling a
-//! function and dropping its result is not a test of it. A few calls are erased
-//! by lowering (the time constructors, the snapshot and abort assertions);
-//! those are read from the program's tokens, on observed lines only
-//! (`qualified_spellings`).
-//!
-//! WHICH PROGRAMS RUN ON WHICH LEG — the same sets CI executes:
-//!   - a `spec/**` file with a `test` block (the rule `almide test` uses to find
-//!     one) runs on NATIVE (`almide test spec/ --target rust`), and on WASM
-//!     (`almide test spec/ --target wasm`) unless it declares `// wasm:skip` in
-//!     its first three lines or is a native-fallback file
-//!     (`proofs/wasm-fallback-baseline.txt`, ratcheted by check-wasm-fallback.sh);
-//!   - a program in `proofs/output-parity-baseline.txt` runs on BOTH legs and is
-//!     byte-compared (proofs/output-parity.sh);
-//!   - every `spec/wasm_cross/*.almd` runs on BOTH legs and is byte-compared
-//!     (tests/wasm_runtime_cross_target.rs) — a tracked divergence
 //!     (`// @xt-allow:`) counts on native only; likewise every
-//!     `spec/embedded_cross/*.almd` (tests/embedded_cross_test.rs) and the
-//!     `spec/serve_cross` fixtures the server nets drive (`SERVE_NETS`).
-//!
-//! THE LEDGER. One row per function missing a leg: `module.fn :: legs :: why`,
-//! where `legs` is `native`, `wasm` or `both`. It is EQUALITY-PINNED: a missing
-//! leg with no row fails (a function lost its test, or a new one arrived
-//! without one), and a row whose leg is now covered fails as STALE (shrink it in
-//! the same change). `MAX_ROWS` must equal the row count and may only fall.
-//! Every row's `why` names the issue that tracks it (`#NNNN`); a function that
-//! `proofs/target-availability.toml` declares unavailable on the embedded leg
-//! (the leg `almide test --target wasm` runs) must cite that declaration's
-//! `issue`, so a missing wasm test and a declared missing wasm service cannot
-//! drift apart.
-//!
-//! DECLARED TARGETS (owner ruling, 2026-12-09). "Both legs" is the default:
-//! a function exists on every target unless its declaration in
-//! `stdlib/<module>.almd` says otherwise (`@targets(...)`, crates/almide-types
-//! `stdlib_info::targets`). A function declared on fewer targets needs a test
-//! on each leg its declaration includes (native for `native`; on Linux for `linux`; the wasm leg for
-//! `embedded` or `wasm`) and none on a leg it leaves out, where the check
-//! refuses the call (E081). A missing declared leg is a row as for every
-//! function; a test on a leg outside the declaration fails.
-//!
-//! `ALMIDE_STDLIB_COVERAGE_REPORT=<path>` writes the per-function table
-//! (function → native / wasm, with the first program that covers each leg);
-//! `ALMIDE_UPDATE_STDLIB_COVERAGE=1` rewrites the ledger's rows from the
-//! measurement (keeping each row's reason) and then fails, so the diff is reviewed.
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -70,16 +11,9 @@ const FALLBACK: &str = "proofs/wasm-fallback-baseline.txt";
 const PARITY: &str = "proofs/output-parity-baseline.txt";
 const AVAILABILITY: &str = "proofs/target-availability.toml";
 
-/// The server nets: each starts the `spec/serve_cross` fixtures its source
-/// names on native and on the embedded lane (`almide run --target wasm`),
-/// sends them requests and holds the two lanes to the same answers. All are
-/// release-only and run in CI's release-shape job (the list
-/// scripts/check-release-only-tests.sh keeps).
 const SERVE_NETS: &[&str] =
     &["tests/http_serve_cross_test.rs", "tests/http_serve_concurrent_test.rs", "tests/http_serve_with_limits_test.rs"];
 
-/// The ledger's row count. It may only fall: a row is removed when a test
-/// covers the leg it names.
 const MAX_ROWS: usize = 0;
 
 fn root() -> PathBuf {
@@ -98,9 +32,6 @@ fn public_functions(root: &Path) -> BTreeSet<String> {
         .collect()
 }
 
-/// `collect_test_files` (src/cli/mod.rs): `.almd` files with a test block,
-/// skipping hidden, `target` and `node_modules` directories, directories that
-/// hold an `.almideignore` marker, and symlinks.
 fn test_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let name = dir.file_name().and_then(|n| n.to_str()).unwrap_or("");
     if (name.starts_with('.') && name != ".") || name == "target" || name == "node_modules" {
@@ -129,34 +60,19 @@ enum Leg {
     Wasm,
 }
 
-/// The calls whose arguments a run OBSERVES. In every program: the assertion
-/// family (a failing one fails the test) and `panic` (an abort is a verdict);
-/// every `testing.*` fn is an assertion. In a program whose output a cross
-/// net byte-compares (`compared`), also everything that writes that output.
 const ASSERT_SINKS: &[&str] = &["assert", "assert_eq", "assert_ne", "panic"];
 const OUTPUT_SINKS: &[&str] = &["println", "eprintln", "print", "eprint", "io.print", "io.eprint", "io.write", "process.exit"];
 
-/// What a program's tests OBSERVE. A stdlib call counts only when its value
-/// reaches an observation — an assertion's argument, a byte-compared output,
-/// or a branch, match or loop that decides whether one runs — through `let`s,
-/// user-fn parameters and returns (a fixpoint over the program), or when the
-/// call has nothing to observe (its value is `Unit`, or `Unit` behind a `!`
-/// whose err fails the test). A call whose result nobody reads is not a test
-/// of it. The analysis is deliberately coarse where it is generous: a lambda's
-/// body is observed when the call it is passed to is, and a branch condition is
-/// observed when either arm holds an observation.
 struct Observe<'a> {
     stdlib: &'a BTreeSet<String>,
     compared: bool,
     fns: HashMap<&'a str, &'a almide::ir::IrFunction>,
-    /// User fns whose body holds an observation, transitively.
     sink_fns: HashSet<&'a str>,
     obs_vars: HashSet<almide::ir::VarId>,
     obs_fns: HashSet<&'a str>,
     reached: Vec<&'a str>,
     seen: HashSet<&'a str>,
     changed: bool,
-    /// Inside an abort site: whichever call aborts IS the observation.
     force: bool,
     called: BTreeSet<String>,
     reached_lines: BTreeSet<usize>,
@@ -172,7 +88,6 @@ fn call_name(target: &CallTarget) -> Option<String> {
     }
 }
 
-/// Does `e` hold an observation (a sink call, or a call into a user fn that does)?
 struct HasSink<'o, 'a> {
     o: &'o Observe<'a>,
     found: bool,
@@ -194,7 +109,6 @@ impl IrVisitor for HasSink<'_, '_> {
     }
 }
 
-/// Walks each direct child of an expression with one observation flag.
 struct Children<'o, 'a> {
     o: &'o mut Observe<'a>,
     obs: bool,
@@ -255,7 +169,6 @@ impl<'a> Observe<'a> {
             reached_lines: BTreeSet::new(),
             observed_lines: BTreeSet::new(),
         };
-        // sink_fns: a least fixpoint over the call graph.
         loop {
             let mut grew = false;
             for f in &ir.functions {
@@ -406,10 +319,6 @@ impl<'a> Observe<'a> {
                 let s = self.stmts_have_sink(body);
                 self.expr(cond, s);
             }
-            // `expr!`: a `Unit` value behind it has nothing to read, and its err
-            // fails the test or ends the run. A written `!` lowers to `Unwrap`
-            // (crates/almide-frontend/src/lower/expressions.rs); `Try` is the
-            // node `auto_try` inserts (#5001).
             IrExprKind::Try { expr } | IrExprKind::Unwrap { expr } => {
                 let o = obs || e.ty == almide::types::Ty::Unit;
                 self.expr(expr, o);
@@ -440,7 +349,6 @@ impl<'a> Observe<'a> {
                 let o = self.obs_vars.contains(target);
                 self.expr(value, o);
             }
-            // A guard decides whether the rest of the body runs.
             K::Guard { cond, else_ } => {
                 self.expr(cond, true);
                 self.expr(else_, false);
@@ -450,7 +358,6 @@ impl<'a> Observe<'a> {
         }
     }
 
-    /// One pass from the roots: tests, `main`, abort sites, top-level lets.
     fn pass(&mut self, ir: &'a IrProgram) {
         self.reached.clear();
         self.seen.clear();
@@ -479,8 +386,6 @@ impl<'a> Observe<'a> {
     }
 }
 
-/// The stdlib calls a program's tests observe, and the source lines an
-/// observed expression of a reached fn sits on (for the token half).
 fn observed_calls(ir: &IrProgram, stdlib: &BTreeSet<String>, compared: bool) -> (BTreeSet<String>, BTreeSet<usize>, BTreeSet<usize>) {
     let mut o = Observe::new(ir, stdlib, compared);
     loop {
@@ -497,15 +402,6 @@ fn observed_calls(ir: &IrProgram, stdlib: &BTreeSet<String>, compared: bool) -> 
     (o.called, o.observed_lines, o.reached_lines)
 }
 
-/// Calls the lowering ERASES leave no IR call to read: the ADR-0001 time
-/// constructors (`duration.ms(5)` becomes Int arithmetic,
-/// crates/almide-frontend/src/lower/calls_time.rs), `testing.assert_snapshot`
-/// and `testing.assert_aborts` (desugared into abort sites, lower/calls.rs and
-/// lower/calls_abort_site.rs). So the IR's calls are joined by the program's
-/// qualified spellings read from its TOKENS — `<module> . <fn>` naming a public
-/// function, which a comment or a string literal cannot spell — counted only
-/// on a line where an OBSERVED expression of a reached fn sits (the erased
-/// form keeps the call's span), or, for an assertion itself, a reached line.
 fn qualified_spellings(
     text: &str,
     stdlib: &BTreeSet<String>,
@@ -531,8 +427,6 @@ fn qualified_spellings(
 struct Program {
     rel: String,
     legs: Vec<Leg>,
-    /// A cross net byte-compares this program's output on its legs, so what
-    /// it prints is observed.
     compared: bool,
 }
 
@@ -550,9 +444,6 @@ fn programs(root: &Path) -> Vec<Program> {
     for path in files {
         let rel = path.strip_prefix(root).expect("under root").to_string_lossy().replace('\\', "/");
         let text = std::fs::read_to_string(&path).expect("readable");
-        // A file that calls a function declared off the wasm leg does not
-        // build for wasm (E081 at check time, #5149), so it runs on native
-        // only and needs no wasm:skip or fallback row.
         let skip = text.lines().take(3).any(|l| l.contains("// wasm:skip")) || calls_off_wasm(&text);
         let legs = out.entry(rel.clone()).or_default();
         legs.insert(Leg::Native);
@@ -566,11 +457,7 @@ fn programs(root: &Path) -> Vec<Program> {
         legs.insert(Leg::Native);
         legs.insert(Leg::Wasm);
     }
-    // Whole-directory cross nets: each fixture runs on both legs and must
-    // match. tests/wasm_runtime_cross_target.rs (spec/wasm_cross; a tracked
     // divergence, `// @xt-allow:`, is not a passing wasm run, so it counts on
-    // native only) and tests/embedded_cross_test.rs (spec/embedded_cross, the
-    // embedded host).
     for dir in ["spec/wasm_cross", "spec/embedded_cross"] {
         let mut fixtures: Vec<PathBuf> = std::fs::read_dir(root.join(dir))
             .unwrap_or_else(|e| panic!("{dir}: {e}"))
@@ -589,8 +476,6 @@ fn programs(root: &Path) -> Vec<Program> {
             }
         }
     }
-    // The server nets drive the spec/serve_cross fixtures their sources name,
-    // on both legs.
     for net in SERVE_NETS {
         let serve = std::fs::read_to_string(root.join(net)).unwrap_or_else(|e| panic!("{net}: {e}"));
         let mut named = 0;
@@ -611,14 +496,12 @@ fn programs(root: &Path) -> Vec<Program> {
         .collect()
 }
 
-/// fn → leg → the first program (in path order) that calls it on that leg.
 type Coverage = BTreeMap<String, BTreeMap<Leg, String>>;
 
 fn measure(root: &Path, stdlib: &BTreeSet<String>) -> (Coverage, Vec<String>, usize) {
     let progs = programs(root);
     let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(16);
     let chunk = progs.len().div_ceil(threads).max(1);
-    // Each program's lowering is independent; the front holds no shared state.
     let results: Vec<(usize, Result<BTreeSet<String>, String>)> = std::thread::scope(|s| {
         let handles: Vec<_> = progs
             .chunks(chunk)
@@ -669,8 +552,6 @@ fn measure(root: &Path, stdlib: &BTreeSet<String>) -> (Coverage, Vec<String>, us
     (cov, unlowered, progs.len())
 }
 
-/// fn → the `issue` of its `[[unavailable]]` row in the availability matrix,
-/// for the rows whose `legs` include the embedded leg.
 fn embedded_unavailable(root: &Path) -> BTreeMap<String, String> {
     let text = std::fs::read_to_string(root.join(AVAILABILITY)).expect("availability matrix");
     let mut out = BTreeMap::new();
@@ -686,8 +567,6 @@ fn embedded_unavailable(root: &Path) -> BTreeMap<String, String> {
     out
 }
 
-/// Whether `f`'s declared targets include `leg` (crates/almide-types
-/// `stdlib_info::targets`; no declaration means every target).
 fn declared_on(f: &str, leg: Leg) -> bool {
     let (module, func) = f.split_once('.').unwrap_or((f, ""));
     let t = almide::stdlib_info::targets::stdlib_fn_targets(module, func);
@@ -769,8 +648,6 @@ fn every_public_stdlib_fn_is_tested_on_both_legs() {
         report(&path, &stdlib, &cov, &unlowered, programs);
     }
 
-    // A function needs a test on each leg its declared targets include, and
-    // only there (the owner's ruling of 2026-12-09).
     let missing: BTreeMap<&str, &str> = stdlib
         .iter()
         .filter_map(|f| {
@@ -851,8 +728,6 @@ fn every_public_stdlib_fn_is_tested_on_both_legs() {
          spec/wasm_cross / spec/embedded_cross fixture (byte-compared on both legs).",
         problems.join("\n")
     );
-    // `len <= MAX_ROWS`, spelled as an excess so clippy 1.97's deny-level
-    // absurd_extreme_comparisons does not refuse it at MAX_ROWS = 0.
     let excess = listed.len().saturating_sub(MAX_ROWS);
     assert!(
         excess == 0,
@@ -862,8 +737,6 @@ fn every_public_stdlib_fn_is_tested_on_both_legs() {
     assert_eq!(listed.len(), MAX_ROWS, "{LEDGER} shrank to {} rows — lower MAX_ROWS to match", listed.len());
 }
 
-/// The stdlib calls the tests of `source` observe, read by `Observe` alone
-/// (no token half), as a program that is byte-compared on no leg.
 fn observed_in(source: &str) -> BTreeSet<String> {
     let root = root();
     let stdlib = public_functions(&root);
@@ -872,9 +745,6 @@ fn observed_in(source: &str) -> BTreeSet<String> {
     observed_calls(&ir, &stdlib, false).0
 }
 
-/// #5001: the header's rule "a call that has no value to read counts" holds
-/// behind a `!` the program wrote, which is how a test calls a `Unit` effect
-/// fn. The control beside it: a value unwrapped and dropped is still no test.
 #[test]
 fn a_unit_call_behind_a_written_bang_is_observed_and_a_dropped_value_is_not() {
     let observed = observed_in(
@@ -890,9 +760,6 @@ test "a Unit call in statement position, and a value that is dropped" {
     assert!(!observed.contains("fs.read_text"), "a call whose value is unwrapped and dropped was counted: {observed:?}");
 }
 
-/// Whether `text` calls a stdlib function whose declaration leaves out the
-/// wasm leg the test lane runs (`almide test --target wasm`, the embedded
-/// host).
 fn calls_off_wasm(text: &str) -> bool {
     almide::stdlib_info::targets::declared_stdlib_targets()
         .iter()
