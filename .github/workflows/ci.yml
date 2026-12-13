@@ -2003,6 +2003,13 @@ jobs:
           diff -u ../../proofs/value-flow-table.tsv /tmp/value-flow-table.tsv \
             || { echo "::error::proofs/value-flow-table.tsv is stale: cd crates/almide-edit-belt && lake exe flowtable > ../../proofs/value-flow-table.tsv"; exit 1; }
 
+      - name: Whole-program table is what the Lean model answers
+        run: |
+          cd crates/almide-edit-belt
+          lake exe wholeprograms 0 600 > /tmp/whole-programs.tsv
+          diff -u ../../proofs/whole-programs.tsv /tmp/whole-programs.tsv \
+            || { echo "::error::proofs/whole-programs.tsv is stale: cd crates/almide-edit-belt && lake exe wholeprograms 0 600 > ../../proofs/whole-programs.tsv"; exit 1; }
+
       - name: Kernel-conformance corpus is in sync with its generator
         # The committed corpus (proofs/kernel-conformance) is a pure function
         # of Corpus.lean; editing one without the other is the only way this
