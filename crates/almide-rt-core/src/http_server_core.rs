@@ -1786,10 +1786,13 @@ fn http_server_send(conn: HttpServerConn, status: i64, headers: &[(String, Strin
 /// bytes now and then must not be able to keep it for hours.
 const HTTP_SERVER_SLOWEST_READER: u64 = 32 * 1024;
 
-/// What one write call is given at most. A blocking write counts the socket's
-/// timeout from its start on Linux, and elsewhere from the last byte it could
-/// place: there a call takes a small piece, so the clock is looked at between.
-const HTTP_SERVER_PIECE: usize = if cfg!(target_os = "linux") { usize::MAX } else { 64 * 1024 };
+/// How much of the `left` bytes one write call is given. A blocking write counts
+/// the socket's timeout from its start on Linux, and elsewhere from the last byte
+/// it could place: there a call takes a small piece, so the clock is looked at
+/// between.
+fn http_server_piece(left: usize) -> usize {
+    if cfg!(target_os = "linux") { left } else { left.min(64 * 1024) }
+}
 
 /// Write all of `bytes` to a stream whose write timeout is `stall_ms`, within
 /// `stall_ms` and a second for each `slowest` bytes.
@@ -1797,7 +1800,7 @@ pub fn http_server_give(stream: &mut std::net::TcpStream, bytes: &[u8], stall_ms
     let until = http_server_after(std::time::Instant::now(), stall_ms.saturating_add((bytes.len() as u64).saturating_mul(1000) / slowest.max(1)));
     let mut rest = bytes;
     while !rest.is_empty() {
-        match std::io::Write::write(stream, &rest[..rest.len().min(HTTP_SERVER_PIECE)]) {
+        match std::io::Write::write(stream, &rest[..http_server_piece(rest.len())]) {
             Ok(0) => return Err(std::io::Error::from(std::io::ErrorKind::WriteZero)),
             Ok(n) => rest = &rest[n..],
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
