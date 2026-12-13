@@ -541,13 +541,8 @@ fn native_fns(rel: &str, path: &Path, module: &str, text: &str) -> Result<(Vec<F
 
 fn declaration_text(program: &Program, decl: &Decl) -> String {
     let mut d = decl.clone();
-    if let Decl::Fn { attrs, export_attrs, body, span, .. } = &mut d {
-        attrs.retain(|a| {
-            let name = a.name.as_str();
-            crate::ir::native_review::NATIVE_DECLARATION_ATTRS.contains(&name) || crate::ir::native_review::NATIVE_BINDING_ATTRS.contains(&name)
-        });
+    if let Decl::Fn { attrs, body, span, .. } = &mut d {
         attrs.sort_by_key(|a| a.name.as_str().to_string());
-        export_attrs.clear();
         *body = None;
         *span = None;
     }
