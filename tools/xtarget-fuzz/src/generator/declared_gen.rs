@@ -84,7 +84,8 @@ mod tests {
     #[test]
     fn the_diamond_prints_each_path_in_turn() {
         for func in RECIPES {
-            let main = &diamond_project(func).files.iter().find(|(p, _)| p.ends_with("main.almd")).expect("a main").1;
+            let project = diamond_project(func);
+            let main = &project.files.iter().find(|(p, _)| p.ends_with("main.almd")).expect("a main").1;
             let (d, l, r) = (main.find("println(\"d = "), main.find("println(\"l = "), main.find("println(\"r = "));
             assert!(d.is_some() && d < l && l < r, "{func}: {main}");
             assert_eq!(diamond_expected(func).lines().count() % 3, 0, "{func}");

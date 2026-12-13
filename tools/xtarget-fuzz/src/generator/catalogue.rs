@@ -104,11 +104,20 @@ pub const LITERAL_ATTRS: &[(&str, &[&str])] = &[(
 )];
 
 /// The types the grammar builds that conform to `protocol`, read off the
-/// declarations: the compiler's builtin-protocol table (its conformers and
-/// named conformers), then every stdlib type that names the protocol where it
-/// is declared (`mod type SafeHtml: Body = String`), in module order.
+/// compiler: the scalars a structural bound (`Eq`, `Ord`) admits by
+/// `TypeEnv::structural_bound_admits`, the builtin-protocol table (its
+/// conformers and named conformers), then every stdlib type that names the
+/// protocol where it is declared (`mod type SafeHtml: Body = String`), in
+/// module order.
 pub fn conformers(protocol: &str) -> Vec<GenType> {
-    let mut names: Vec<String> = Vec::new();
+    use almide::types::Ty;
+    let env = almide::types::TypeEnv::new();
+    let proto = almide::intern::sym(protocol);
+    let mut names: Vec<String> = [(Ty::Int, "Int"), (Ty::String, "String"), (Ty::Float, "Float"), (Ty::Bool, "Bool")]
+        .iter()
+        .filter(|(t, _)| env.structural_bound_admits(proto, t) == Some(true))
+        .map(|(_, n)| n.to_string())
+        .collect();
     if let Some(p) = almide::canonicalize::protocols::builtin_protocol(protocol) {
         names.extend(p.conformers.iter().map(|t| t.display()));
         names.extend(p.named_conformers.iter().map(|n| n.to_string()));
@@ -943,6 +952,19 @@ mod availability_tests {
                     "{f}: domain names `{p}`, not a parameter"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn a_structural_bound_takes_the_scalars_the_compiler_admits() {
+        let eq = conformers("Eq");
+        assert_eq!(&eq[..2], &[GenType::Int, GenType::String], "{eq:?}");
+        let cat = build();
+        for f in ["bytes.unique_by", "string.unique_by", "deque.unique_by"] {
+            assert!(
+                cat.iter().any(|s| format!("{}.{}", s.module, s.func) == f),
+                "{f} is not catalogued"
+            );
         }
     }
 
