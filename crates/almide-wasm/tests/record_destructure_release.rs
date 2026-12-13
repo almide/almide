@@ -1,9 +1,3 @@
-//! #3794: a `let { … } = <record expression>` destructure releases the
-//! record on the wasm leg. The subject is an anonymous (structural) record —
-//! a literal, a block whose tail is one, or a `fan` record — which the
-//! destructure-subject naming did not list, so the block stayed live at
-//! exit. Native drops it; the stdout below is native's.
-
 mod harness;
 use harness::run_wasm;
 

@@ -1,15 +1,3 @@
-//! #2819 / #2822 / #2824 end to end: a BUILT Almide program (the generated
-//! project, its Cargo manifest with the trust-store crate, and the client
-//! wrappers in runtime/rs/src/http.rs over the shared core)
-//! run with `HTTP_PROXY` pointing at a local forward proxy.
-//!
-//! The proxy answers every request itself: a `100 Continue`, then a chunked
-//! body whose chunk carries an extension, holding the request line it
-//! received. So one run shows, per client shape (`get`, `send`, `start` +
-//! `wait`), that the request went to the proxy in absolute-form and that the
-//! answer was read past the interim head and the extension. The last probe
-//! puts a CR/LF in a header value on the call handle and expects the refusal,
-//! with nothing sent.
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::process::Command;
@@ -101,7 +89,6 @@ effect fn main() -> Unit = {
         "inject:invalid header value for \"X-A\": it contains CR, LF, NUL or another control character, which would split the request",
     ];
     assert_eq!(stdout.lines().collect::<Vec<_>>(), want, "stdout:\n{stdout}");
-    // Three requests reached the proxy; the injected one never did.
     let seen = proxy.join().unwrap();
     assert_eq!(seen.len(), 3, "{seen:?}");
 }

@@ -1,20 +1,3 @@
-//! #2186 step 1, island (a): the region window's `AlmideRgn` deref is
-//! `unsafe { &*ptr }` over an arena the window has rewound, and rustc cannot
-//! see a handle that outlives its window — a wrong region-pure verdict in
-//! `pass_region_window.rs` is a SILENT use-after-rewind.
-//!
-//! Two nets. `ALMIDE_REGION_TRAP_STALE=1` (read at BUILD time; its wasm twin,
-//! the double-free trap, is in every build since #4023) emits a
-//! generation-checked handle: a stale read panics naming the pass. The first test drives the prelude directly
-//! with rustc and pins both the trap and the silence it replaces. The second
-//! is the differential lane: a corpus of region-window-shaped programs built
-//! armed on native and compared byte-for-byte with the wasm leg — a verdict
-//! the trap refuses or an answer the legs disagree on is the finding.
-//!
-//! CI arms the lane as an ordinary root test (`cargo test --test
-//! region_window_trap_test`); the trap is per-build, so nothing here changes
-//! the shipped prelude or the perf ratchet's region-window rows.
-
 use std::process::Command;
 
 fn almide_bin() -> &'static str {
@@ -29,10 +12,6 @@ fn rustc_bin() -> String {
     std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string())
 }
 
-/// A handle allocated inside a window and read after it — the escape the
-/// recogniser exists to refuse. `live` (allocated outside any window) must
-/// keep reading across the inner window: the check is generation-exact, not
-/// "any rewind happened".
 const PROBE_POISON: &str = r#"
 fn main() {
     let live = almide_rgn_alloc(3i64);
@@ -44,9 +23,6 @@ fn main() {
 }
 "#;
 
-/// The ABA shape: a later window re-uses the slot and the stale handle is
-/// read while that window is open — the header is a fresh generation, not
-/// the poison, and the old bytes are already gone.
 const PROBE_ABA: &str = r#"
 fn main() {
     let stale = almide_region_window(|| almide_rgn_alloc(7i64));
@@ -90,8 +66,6 @@ fn stale_handle_trap_fires_when_armed_and_is_silent_otherwise() {
                 && stderr.contains(slot),
             "{label}: the trap message must name the knob, the pass and the slot state:\n{stderr}"
         );
-        // The island itself: without the trap the same program exits 0 and
-        // prints whatever bytes the rewound slot still holds.
         let silent = run_probe(false, probe, label);
         assert!(
             silent.status.success(),
@@ -101,9 +75,6 @@ fn stale_handle_trap_fires_when_armed_and_is_silent_otherwise() {
     }
 }
 
-// ── the differential corpus ──────────────────────────────────────────
-
-/// The wasm leg's own fixture (`crates/almide-wasm/tests/region_window.rs`).
 const TREES: &str = r#"type Tree = Leaf | Node(Tree, Tree)
 
 fn make(depth: Int) -> Tree =
@@ -129,8 +100,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// A window whose scalar argument is itself a window: nested rewinds, and
-/// the outer handles must survive the inner one.
 const NESTED: &str = r#"type Tree = Leaf | Node(Tree, Tree)
 
 fn make(depth: Int) -> Tree =
@@ -156,7 +125,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// Scalar payloads in the cases, a Bool consumer, a `while` driver.
 const PAYLOAD: &str = r#"type T = Leaf | Node(Int, T, T)
 
 fn build(d: Int, k: Int) -> T =
@@ -183,7 +151,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// The consumer takes a second scalar argument and loops over the tree.
 const SCALAR_ARGS: &str = r#"type Tree = Leaf | Node(Tree, Tree)
 
 fn make(depth: Int) -> Tree =
@@ -207,7 +174,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// Float payloads: the two legs must also agree on the number's rendering.
 const FLOAT_PAYLOAD: &str = r#"type T = Leaf | Node(Float, T, T)
 
 fn build(d: Int, x: Float) -> T =
@@ -223,8 +189,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// Both refusals (a global read in the producer, a heap result from the
-/// consumer): no window may open, and the legs still agree.
 const NO_WINDOW: &str = r#"type Tree = Leaf | Node(Tree, Tree)
 
 let base = 2
@@ -249,9 +213,6 @@ effect fn main() -> Unit =
   println("g=${check(make_g(3))} l=${check(left_of(make(5)))}")
 "#;
 
-/// The generator: `check(make(depth))` repeated `iters` times over a
-/// three-case tree, at the depths where the arena stays in its first chunk
-/// (0, 1), crosses into a second one (10) and where every node is a `Leaf`.
 fn generated(depth: u32, iters: u32) -> String {
     format!(
         r#"type Tree = Leaf | One(Tree) | Node(Tree, Tree)
@@ -278,7 +239,6 @@ effect fn main() -> Unit = {{
     )
 }
 
-/// (label, source, a window is expected to open)
 fn corpus() -> Vec<(String, String, bool)> {
     let mut out: Vec<(String, String, bool)> = [
         ("trees", TREES, true),

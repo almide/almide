@@ -1,25 +1,3 @@
-//! BoxTakeLoweringPass: the reads of a recursive type's boxed field take
-//! their final spelling (#4251, #4252).
-//!
-//! Target: Rust only. Runs last, on the final IR.
-//!
-//! A field that closes a cycle of a recursive type is an `AlmideBox`: a `Box`
-//! whose drop, clone and `==` never take one native frame per level. Unlike a
-//! `Box`, it cannot move its value out through `*b` (it has a drop), so every
-//! read decides here whether it needs the PLACE behind the box or MOVES the
-//! value out:
-//!
-//! - a pattern binder of a boxed position (`BoxDeref`'s `Deref(x)`): a place
-//!   read stays `(*x)`; a move becomes `almide_box_take(x)`;
-//! - a recursive record's boxed field (`r.f`, typed by the record): a place
-//!   read is wrapped in `Deref` and renders `(*r.f)`; one left bare renders
-//!   `almide_box_take(r.f)` — the move.
-//!
-//! A position reads a place when its parent only looks at the value: a
-//! clone, a borrow, a field / index / method receiver, a comparison, an
-//! interpolated part, a macro argument (`println!` and kin take references).
-//! Every other position consumes its operand, as it does for a `Box`.
-
 use std::collections::HashSet;
 use almide_ir::*;
 use almide_ir::annotations::CodegenAnnotations;
@@ -32,8 +10,6 @@ pub struct BoxTakeLoweringPass;
 impl NanoPass for BoxTakeLoweringPass {
     fn name(&self) -> &str { "BoxTakeLowering" }
     fn targets(&self) -> Option<Vec<Target>> { Some(vec![Target::Rust]) }
-    /// Reads the final spellings: every Clone / Borrow / Deref the ownership
-    /// passes place is already in the IR.
     fn depends_on(&self) -> Vec<&'static str> {
         vec!["BoxDeref", "BorrowLowering", "SliceBinders", "StrMapKey", "ThreadShareMarks"]
     }
@@ -88,7 +64,6 @@ impl Cx<'_> {
         }
     }
 
-    /// Rewrite `e`, read as a place (`place`) or consumed.
     fn lower(&self, e: IrExpr, place: bool) -> IrExpr {
         let IrExpr { kind, ty, span, def_id } = e;
         let kind = match kind {
@@ -102,8 +77,6 @@ impl Cx<'_> {
                     }
                 }
             }
-            // `*l.clone()` consumed: a copy of the box's value, read through
-            // the place (`(*l).clone()`) — the box itself cannot be moved out of.
             IrExprKind::Deref { expr } if !place && matches!(&expr.kind, IrExprKind::Clone { expr: inner }
                 if matches!(&inner.kind, IrExprKind::Var { id } if self.binders.contains(id))) =>
             {
@@ -112,9 +85,6 @@ impl Cx<'_> {
                 IrExprKind::Clone { expr: Box::new(deref) }
             }
             IrExprKind::Member { object, field } => {
-                // A non-`Copy` field MOVED out of a box binder's record (the
-                // clone pass's last read of the binder): the binder's value is
-                // taken whole first — a box cannot be moved out of in part.
                 let take_object = !place
                     && self.box_binder_read(&object).is_some()
                     && !almide_ir::top_let_storage::clone_free(&ty);
@@ -162,22 +132,16 @@ impl Cx<'_> {
                 name,
                 args: args.into_iter().map(|a| self.lower(a, true)).collect(),
             },
-            // A prelude MACRO (`almide_index_ref!`) takes its operands as
-            // places — the walker renders them as written.
             IrExprKind::RuntimeCall { symbol, args } if symbol.as_str().ends_with('!') => IrExprKind::RuntimeCall {
                 args: args.into_iter().map(|a| self.lower(a, true)).collect(),
                 symbol,
             },
-            // A chain that does not consume its source iterates a borrow of it.
             IrExprKind::IterChain { source, consume, steps, collector } => IrExprKind::IterChain {
                 source: Box::new(self.lower(*source, !consume)),
                 consume,
                 steps: steps.into_iter().map(|s| s.map_exprs(&mut |c| self.lower(c, false))).collect(),
                 collector: collector.map_exprs(&mut |c| self.lower(c, false)),
             },
-            // A loop over a list head iterates a borrow of it (`.iter()`), unless
-            // the loop consumes its binder (`consumed_loop_vars`: `.into_iter()`)
-            // — the walker's two spellings of a list head (#4321).
             IrExprKind::ForIn { var, var_tuple, iterable, body } => {
                 let borrowed = matches!(&iterable.ty, Ty::Applied(TypeConstructorId::List, _))
                     && !self.ann.consumed_loop_vars.contains(&var);
@@ -189,9 +153,6 @@ impl Cx<'_> {
                 }
             }
             IrExprKind::Match { subject, arms } => {
-                // A match MOVES its subject when an arm binds out of it; a
-                // binder the arms still read keeps the place (a by-value
-                // match of a box binder the arms reuse never moves on any leg).
                 let keep_place = self.subject_reread(&subject, &arms) || !arms.iter().any(|a| binds_any(&a.pattern));
                 IrExprKind::Match {
                     subject: Box::new(self.lower(*subject, keep_place)),
@@ -209,7 +170,6 @@ impl Cx<'_> {
         IrExpr { kind, ty, span, def_id }
     }
 
-    /// Does an arm read the variable the subject takes its box from?
     fn subject_reread(&self, subject: &IrExpr, arms: &[IrMatchArm]) -> bool {
         let root = match self.box_binder_read(subject) {
             Some(id) => Some(id),
@@ -225,7 +185,6 @@ fn is_comparison(op: &BinOp) -> bool {
     matches!(op, BinOp::Eq | BinOp::Neq | BinOp::Lt | BinOp::Gt | BinOp::Lte | BinOp::Gte)
 }
 
-/// The variable a member path starts from (`r` of `r.a.b`).
 fn root_var(e: &IrExpr) -> Option<VarId> {
     match &e.kind {
         IrExprKind::Var { id } => Some(*id),

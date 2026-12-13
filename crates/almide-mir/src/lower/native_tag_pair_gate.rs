@@ -1,6 +1,3 @@
-// A comparison reads two Result payloads only when BOTH selected tags hold.
-// Native carrier reads require an explicit guard for each owner. Nested
-// branches retain those facts without guessing a payload's type or value.
 impl LowerCtx {
     fn begin_tag_pair_gate(&mut self, combined: ValueId, left: ValueId, right: ValueId)
         -> (ValueId, Option<ValueId>) {

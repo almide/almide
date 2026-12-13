@@ -3,7 +3,7 @@
 diff --git a/src/cli/mod.rs b/src/cli/mod.rs
 --- a/src/cli/mod.rs
 +++ b/src/cli/mod.rs
-@@ -183,7 +183,7 @@
+@@ -180,7 +180,7 @@ pub(crate) fn check_permissions(ir: &almide::ir::IrProgram, proj: &crate::projec
          warn_unwritten_table(&refused, proj, kind);
          return Ok(());
      }

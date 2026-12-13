@@ -1,15 +1,3 @@
-//! Fan acceptance tests (docs/design/fan-semantics-audit.md): pin what the
-//! seven fan forms promise TODAY, on four legs: native as compiled (the cost
-//! model decides), native forced parallel (`ALMIDE_FAN_COST_OFF=1`), native
-//! sequential (`ALMIDE_FAN_SEQUENTIAL=1`) and wasm. Every leg must print the
-//! same stdout, and that stdout is pinned verbatim.
-//!
-//! Nothing here depends on wall time: elements are made slow or fast to force
-//! completion order away from input order, but no expected line names a
-//! completion order. The `#[ignore]`d tests at the end are the known
-//! divergences the audit found; each names its issue and passes once that
-//! issue is fixed. Promises that only an ADR-0028 decision can make are in
-//! that ADR's test plan, not here.
 use std::process::Command;
 
 fn almide(file: &std::path::Path, args: &[&str], env: Option<(&str, &str)>) -> (String, String, i32) {
@@ -33,7 +21,6 @@ fn write(name: &str, source: &str) -> (tempfile::TempDir, std::path::PathBuf) {
     (dir, file)
 }
 
-/// Run on all four legs and require byte-identical stdout equal to `expected`.
 fn four_legs(name: &str, source: &str, expected: &str) {
     let (_dir, file) = write(name, source);
     let legs: [(&str, &[&str], Option<(&str, &str)>); 4] = [
@@ -89,11 +76,6 @@ effect fn main() -> Unit = {{
     );
 }
 
-/// ADR-0038's stream line writer inside threaded arms: an interpolated
-/// `println` line (scalar and string holes) and an `eprintln` line from each
-/// arm reach stdout and stderr in arm order, though the arms complete in
-/// reverse. The writer used to lock the stream itself, so on the native legs
-/// the lines came out in completion order (`end C`, `end B`, `end A`).
 #[test]
 fn stream_lines_from_threaded_arms_keep_arm_order_on_both_streams() {
     let src = r#"import env
@@ -303,7 +285,6 @@ effect fn main() -> Unit = {
     );
 }
 
-/// `almide check` on both targets must refuse with `code`.
 fn refused(name: &str, source: &str, code: &str) {
     let (_dir, file) = write(name, source);
     for args in [&["check"][..], &["check", "--target", "wasm"][..]] {
@@ -336,8 +317,6 @@ fn fan_outside_an_effect_fn_and_a_captured_var_are_refused() {
     );
 }
 
-// ---- known divergences (docs/design/fan-semantics-audit.md §Discrepancies) ----
-
 #[test]
 fn a_loop_free_wrapper_costs_the_same_on_every_leg() {
     let src = format!(
@@ -352,8 +331,6 @@ fn a_cut_body_that_interpolates_stops_at_the_same_point_on_every_leg() {
     four_legs("cut.almd", src, "i 0\ni 1\ni 2\ni 3\ni 4\ni 5\ni 6\ni 7\ni 8\ncut -1\n");
 }
 
-/// ADR-0028 E (#3790): a single-call body's arguments run inside the region,
-/// so the meter charges them and the deadline cuts them.
 #[test]
 fn a_single_call_bodys_arguments_are_inside_the_region() {
     let src = format!(

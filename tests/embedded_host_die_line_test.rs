@@ -1,9 +1,3 @@
-//! #1912: a self-hosted guard's `prim.die` prints its one `Error: <msg>`
-//! line and ends on `unreachable`; the embedded host (`almide run --target
-//! wasm`) must not add `Error: wasm trap: …` after it — stock wasmtime and
-//! native show the one line. A GENUINE trap (an unnamed one) still names
-//! itself, and a named non-unreachable abort keeps its own line.
-
 use std::path::Path;
 use std::process::Command;
 

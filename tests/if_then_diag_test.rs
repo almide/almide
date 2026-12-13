@@ -1,11 +1,3 @@
-//! `if` has exactly one arm spelling: `then` (optionally followed by a brace
-//! block). The Rust-style `if c { ... }` must be rejected WITH the steer —
-//! it is the single most likely transcription slip for an LLM trained on
-//! brace languages, and a bare "expected token" error would not name the fix.
-//! ALS-E13 (docs/specs/als/expressions.md) cites this as the negative half;
-//! the accepted forms are pinned by `spec/wasm_cross/if_block_forms.almd`
-//! (C-242).
-
 use std::process::Command;
 
 fn almide() -> &'static str {

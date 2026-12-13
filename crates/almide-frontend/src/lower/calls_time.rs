@@ -1,11 +1,3 @@
-// Time-value lowering: the `Duration`/`Instant` binops and constructor
-// with their abort guards. `include!`d by calls.rs (the 800-line file
-// budget); it shares that module's scope and imports.
-
-/// The §13 abort half of the time guards:
-/// `{ eprintln("<prefix>${val}<suffix>"); process.exit(1) }` — the exact
-/// assert-desugar abort tail, shared by the constructor's negative-argument
-/// trap and the `T * Int` negative-scale trap.
 fn time_abort_expr(
     ctx: &mut LowerCtx,
     prefix: String,
@@ -57,19 +49,11 @@ fn time_abort_expr(
     )
 }
 
-/// A clock type of ADR-0001 S1 (`Compute`, `Duration`), from the single
-/// source `time_units::TIME_MODULES`.
 pub(super) fn is_time_ty(t: &Ty) -> bool {
     matches!(t, Ty::Named(n, args) if args.is_empty()
         && almide_lang::time_units::TIME_MODULES.iter().any(|(_, c)| *c == n.as_str()))
 }
 
-/// ADR-0001 S3 erasure for the time-type operator algebra: `T + T` and
-/// `T * Int` saturate at i64::MAX, `T - T` saturates at 0 (the ≥0 invariant),
-/// and a NEGATIVE scale factor is the same deterministic §13 abort as a
-/// negative constructor argument. Comparisons need no interception — they
-/// erase to plain Int compares downstream. Returns `None` for any other op
-/// (the checker has already rejected them; generic lowering recovers).
 pub(super) fn lower_time_binop(
     ctx: &mut LowerCtx,
     op: &str,
@@ -81,9 +65,6 @@ pub(super) fn lower_time_binop(
     if !matches!(op, "+" | "-" | "*") {
         return None;
     }
-    // An operand read from an annotated binding (`fn twice(x: Duration)`,
-    // #3752) still carries the checker's clock tag; its value is the erased
-    // i64, which is what the Int arithmetic below reads.
     let (mut l, mut r) = (l, r);
     for e in [&mut l, &mut r] {
         if is_time_ty(&e.ty) {
@@ -104,8 +85,6 @@ pub(super) fn lower_time_binop(
         ctx.mk(IrExprKind::BinOp { op: o, left: Box::new(a), right: Box::new(b) }, ty, span)
     };
     match op {
-        // T + T: both operands are ≥0 by the constructor invariant, so a
-        // wrapped sum is always negative — saturate on sign.
         "+" => {
             let sum = binop(ctx, BinOp::AddInt, l, r, Ty::Int);
             let (bind_s, s) = bind(ctx, "__time_sum", sum);
@@ -125,7 +104,6 @@ pub(super) fn lower_time_binop(
                 span,
             ))
         }
-        // T - T: floor at 0 (the remaining-budget invariant is never negative).
         "-" => {
             let diff = binop(ctx, BinOp::SubInt, l, r, Ty::Int);
             let (bind_d, d) = bind(ctx, "__time_diff", diff);
@@ -145,8 +123,6 @@ pub(super) fn lower_time_binop(
                 span,
             ))
         }
-        // T * Int (either order): trap on a negative factor, then
-        // `n == 0 → 0`, `t > MAX/n → MAX`, else `t * n` (n ≥ 1 in the divide).
         "*" => {
             let (t_expr, n_expr) = if l_time { (l, r) } else { (r, l) };
             let (bind_t, t) = bind(ctx, "__time_val", t_expr);
@@ -203,9 +179,6 @@ pub(super) fn lower_time_binop(
     }
 }
 
-/// The `compute.*` / `duration.*` unit-constructor erasure (ADR-0001 S2/S3).
-/// Returns None for every other call. The unit set is closed; the checker has
-/// already diagnosed unknown units, so an unknown unit here just declines.
 fn lower_time_ctor(
     ctx: &mut LowerCtx,
     callee: &ast::Expr,
@@ -220,13 +193,7 @@ fn lower_time_ctor(
     let factor: i64 = almide_lang::time_units::unit_factor(field.as_str())?;
     let [arg] = args else { return None };
     let n = lower_expr(ctx, arg);
-    // ADR-0001 S3: the erased value is ALWAYS in [0, i64::MAX] — a negative
-    // argument is a deterministic abort (§13 convention: stderr + exit 1,
-    // identical on both targets), an overflowing construction saturates to
-    // i64::MAX (never wraps). `sat_limit` is the largest argument that scales
-    // without overflow.
     let sat_limit = i64::MAX / factor;
-    // Non-negative literal: fold the whole guard at compile time.
     if let IrExprKind::LitInt { value } = n.kind {
         if value >= 0 {
             let scaled = if value > sat_limit { i64::MAX } else { value * factor };
@@ -240,7 +207,6 @@ fn lower_time_ctor(
     };
     let tv = |ctx: &mut LowerCtx| ctx.mk(IrExprKind::Var { id: t }, Ty::Int, span);
     let lit = |ctx: &mut LowerCtx, v: i64| ctx.mk(IrExprKind::LitInt { value: v }, Ty::Int, span);
-    // if t < 0 then { eprintln("Error: negative time: module.unit(t)"); process.exit(1) }
     let zero = lit(ctx, 0);
     let t0 = tv(ctx);
     let neg = ctx.mk(
@@ -262,7 +228,6 @@ fn lower_time_ctor(
         Ty::Unit,
         span,
     );
-    // if t > sat_limit then i64::MAX else t * factor
     let t2 = tv(ctx);
     let limit = lit(ctx, sat_limit);
     let over = ctx.mk(

@@ -1,30 +1,3 @@
-//! The `@extern` parameter ABIs, gated as a matrix: every native binding
-//! target (`rust`, its older spelling `rs`, and `c`) × every parameter type
-//! (#3045, #3054).
-//!
-//! A `Bytes` param to an `@extern(rust)` fn used to fail rustc E0308: the call
-//! site passed `&AlmideRcCow<Vec<u8>>` (borrow inference gave the hole body
-//! `Ref`) while the wrapper took the value. The same split broke a `String`
-//! param to an `@extern(c)` fn (`&str` against `String`). Each ABI is now one
-//! rule read by the call sites and by the wrapper: `extern_rust_borrow_mode`,
-//! and `almide_lang::types::extern_abi` for C.
-//!
-//! - **rust / rs**: ONE package declares an extern per row of [`ROWS`], a
-//!   `native/host.rs` implements each against the host signature the docs
-//!   promise (`docs/specs/module-system.md` §11.1), and the package is built
-//!   and run once per spelling. A row that drifts fails to compile or prints
-//!   the wrong line.
-//! - **c**: [`C_ROWS`] bind `#[no_mangle] extern "C"` fns (written in the
-//!   package's own `native/host.rs`, so no C toolchain is needed) through
-//!   `@extern(c, "c", …)`, built and run the same way. Every type the C table
-//!   has NO row for is declared once in a second program, and `check` must
-//!   refuse each with E090.
-//!
-//! [`covering_rows`] is an exhaustive `match` over `Ty` with no wildcard: a
-//! new type variant does not compile here until someone decides which row
-//! covers it (or says why it is not an extern parameter type), and
-//! [`every_ty_variant`] carries the C side of the same decision.
-
 use std::path::Path;
 use std::process::Command;
 
@@ -32,16 +5,12 @@ use almide::types::{Ty, TypeConstructorId};
 
 #[derive(Clone)]
 struct Row {
-    /// Row id: the extern fn is `f_<id>`, the host fn `host::f_<id>`.
     id: &'static str,
-    /// The Almide parameter list (without parens) and return type.
     almide_params: &'static str,
     almide_ret: &'static str,
-    /// The host fn's Rust parameter list and body — the promised ABI.
     host_params: &'static str,
     host_ret: &'static str,
     host_body: &'static str,
-    /// Almide statements run in `main`; they print the expected line.
     call: &'static str,
     expected: &'static str,
 }
@@ -77,7 +46,6 @@ const ROWS: &[Row] = &[
           call: "println(int.to_string(f_unit(())))", expected: "11" },
     Row { id: "string", almide_params: "v: String", almide_ret: "Int", host_params: "v: &str", host_ret: "i64", host_body: "v.len() as i64",
           call: "let a_s = \"hello\"\n  println(int.to_string(f_string(a_s)))\n  println(int.to_string(f_string(\"ab\" + a_s)))", expected: "5\n7" },
-    // The #3045 row: a let-bound value and a temporary, both borrowed as a slice.
     Row { id: "bytes", almide_params: "v: Bytes", almide_ret: "Int", host_params: "v: &[u8]", host_ret: "i64", host_body: "v.iter().map(|b| *b as i64).sum()",
           call: "let a_b = bytes.from_string(\"AB\")\n  println(int.to_string(f_bytes(a_b)))\n  println(int.to_string(f_bytes(bytes.from_string(\"C\"))))\n  println(int.to_string(bytes.len(a_b)))",
           expected: "131\n67\n2" },
@@ -110,9 +78,6 @@ const ROWS: &[Row] = &[
     Row { id: "mut_bytes", almide_params: "mut v: Bytes", almide_ret: "Unit", host_params: "v: &mut Vec<u8>", host_ret: "()", host_body: "v.push(b'!')",
           call: "var a_mb = bytes.from_string(\"x\")\n  let a_mb0 = a_mb\n  f_mut_bytes(a_mb)\n  println(int.to_string(bytes.len(a_mb)))\n  println(int.to_string(bytes.len(a_mb0)))",
           expected: "2\n1" },
-    // ADR-0037 ruling (A): the host writes a std `Vec`; the wrapper copies it
-    // back into the caller's list block, and another owner of the block it
-    // was copied from keeps its bytes (copy-on-write at the boundary).
     Row { id: "mut_bytes_shared", almide_params: "mut v: Bytes", almide_ret: "Unit", host_params: "v: &mut Vec<u8>", host_ret: "()", host_body: "v[0] = b'y'; v.push(b'!')",
           call: "var a_mbs = bytes.from_string(\"x\")\n  let a_mbs0 = a_mbs\n  f_mut_bytes_shared(a_mbs)\n  println(int.to_string(bytes.get(a_mbs, 0) ?? -1))\n  println(int.to_string(bytes.get(a_mbs, 1) ?? -1))\n  println(int.to_string(bytes.get(a_mbs0, 0) ?? -1))\n  println(int.to_string(bytes.len(a_mbs0)))",
           expected: "121\n33\n120\n1" },
@@ -125,20 +90,14 @@ const ROWS: &[Row] = &[
           call: "println(int.to_string(f_rawptr(f_ret_rawptr(0))))", expected: "1" },
     Row { id: "ret_rawptr", almide_params: "n: Int", almide_ret: "Handle", host_params: "_n: i64", host_ret: "*mut u8", host_body: "std::ptr::null_mut()",
           call: "println(int.to_string(f_rawptr(f_ret_rawptr(1))))", expected: "1" },
-    // ADR-0031 / #4353: a Region is two host arguments, its base and the
-    // runtime's length — the `@extern(c)` pair and the wasm host's
-    // `(base, len)` — never the runtime's Region record.
     Row { id: "region", almide_params: "v: Region", almide_ret: "Int", host_params: "v: *mut u8, v_len: usize", host_ret: "i64",
           host_body: "unsafe { std::slice::from_raw_parts(v, v_len) }.iter().map(|b| *b as i64).sum::<i64>() * 1000 + v_len as i64",
           call: "let a_rg = bytes.from_string(\"AB\")\n  println(int.to_string(f_region(ffi.region(a_rg))))\n  println(int.to_string(f_region(ffi.region(bytes.from_string(\"C\")))))",
           expected: "131002\n67001" },
-    // Returns: a raw `Vec<u8>` / `AlmideMatrix` is accepted (`.into()`).
     Row { id: "ret_bytes", almide_params: "n: Int", almide_ret: "Bytes", host_params: "n: i64", host_ret: "Vec<u8>", host_body: "vec![7u8; n as usize]",
           call: "let a_rb = f_ret_bytes(3)\n  println(int.to_string(bytes.len(a_rb)))", expected: "3" },
     Row { id: "ret_matrix", almide_params: "n: Int", almide_ret: "Matrix", host_params: "n: i64", host_ret: "AlmideMatrix", host_body: "AlmideMatrix { rows: n as usize, cols: 1, data: vec![0.0; n as usize] }",
           call: "println(int.to_string(matrix.rows(f_ret_matrix(5))))", expected: "5" },
-    // ADR-0013: the host speaks `String` while generated code holds the shared
-    // buffer; the wrapper converts at the boundary, both ways.
     Row { id: "ret_string", almide_params: "v: String", almide_ret: "String", host_params: "v: &str", host_ret: "String", host_body: "format!(\"<{v}>\")",
           call: "println(f_ret_string(\"q\"))", expected: "<q>" },
     Row { id: "ret_list_str", almide_params: "n: Int", almide_ret: "List[String]", host_params: "n: i64", host_ret: "Vec<String>", host_body: "(0..n).map(|i| i.to_string()).collect()",
@@ -151,9 +110,6 @@ const ROWS: &[Row] = &[
           call: "var a_mls = [\"y\"]\n  f_mut_list_str(a_mls)\n  println(list.join(a_mls, \"\"))", expected: "yz" },
 ];
 
-/// Which row(s) exercise each `Ty` variant as an extern parameter — or why it
-/// cannot be one. Exhaustive on purpose (no `_`): a new variant is a compile
-/// error here until the ABI has a decision for it.
 fn covering_rows(ty: &Ty) -> Result<&'static [&'static str], &'static str> {
     match ty {
         Ty::Int => Ok(&["int"]),
@@ -200,8 +156,6 @@ fn covering_rows(ty: &Ty) -> Result<&'static [&'static str], &'static str> {
     }
 }
 
-/// One sample of every `Ty` variant that can be a parameter type, with its
-/// Almide spelling (the C side's E090 program declares each spelling).
 fn every_ty_variant() -> Vec<(Ty, &'static str)> {
     let named = |n: &str| Ty::Named(almide::intern::sym(n), Default::default());
     vec![
@@ -230,8 +184,6 @@ fn every_parameter_type_names_rows_that_exist() {
         for id in rows {
             assert!(ROWS.iter().any(|r| r.id == *id), "{spelling} names row `{id}`, which is not in ROWS");
         }
-        // The C side: a type the table accepts has a run row; the rest are
-        // the E090 program's business (`c_types_without_a_c_form_are_e090`).
         if almide::types::extern_abi::c_param_abi(&ty).is_some() {
             assert!(
                 C_ROWS.iter().any(|r| r.almide_ty == spelling) || C_PARAM_ROWS_ELSEWHERE.contains(&spelling),
@@ -264,8 +216,6 @@ fn rust_program(rows: &[Row], target: &str) -> (String, String) {
     (almd, host)
 }
 
-/// Write `almd` + `host` as a package in a fresh dir and run `almide <args>`
-/// on it: (success, stdout, stderr).
 fn run_package(tag: &str, almd: &str, host: &str, args: &[&str]) -> (bool, String, String) {
     let dir = std::env::temp_dir().join(format!("almide_extern_abi_{tag}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -307,9 +257,6 @@ fn every_rust_row_compiles_against_its_documented_host_signature_and_runs() {
     assert_rust_target("rust");
 }
 
-/// The growing v1 boundary must execute the host implementation, without
-/// silently passing this matrix through the reference renderer. The complete
-/// ABI matrix above remains required while the remaining adapters are added.
 #[test]
 fn native_v1_foreign_value_adapters_execute_the_documented_rust_abi() {
     let ids = ["int", "int8", "int16", "int32", "int64", "uint8", "uint16",
@@ -329,9 +276,6 @@ fn native_v1_foreign_value_adapters_execute_the_documented_rust_abi() {
     }
 }
 
-/// A callback uses the program's value types, rather than the structural
-/// std::String conversion used by a direct foreign argument. Exercise both
-/// carrier values passed by value and heap values lent to native dispatch.
 #[test]
 fn native_v1_foreign_callbacks_preserve_value_types() {
     let rows = [
@@ -371,35 +315,25 @@ fn native_v1_foreign_callbacks_preserve_value_types() {
     assert!(failures.is_empty(), "{} callback ABI rows failed:\n{}", failures.len(), failures.join("\n"));
 }
 
-/// `rs` is the older spelling of `rust`: the same wrapper, the same ABI.
 #[test]
 fn every_rust_row_runs_under_the_rs_spelling_too() {
     assert_rust_target("rs");
 }
 
-/// One `@extern(c)` row: the Almide type, the C type of the host fn, and a
-/// value to round-trip. The host fn is `extern "C"`, defined in the package's
-/// own `native/host.rs` and linked through the `@extern(c, "c", …)` block.
 struct CRow {
     id: &'static str,
     almide_ty: &'static str,
     c_ty: &'static str,
-    /// Host body over `v`, returning `c_ty` (param rows return what they read).
     host_body: &'static str,
-    /// The argument expression, and what printing the round-tripped value shows.
     arg: &'static str,
     print: &'static str,
     expected: &'static str,
 }
 
-/// C parameter types exercised by `c_program`'s hand-written rows rather than
-/// a [`C_ROWS`] round-trip: `String` (the `strlen` row — a C string is not a
-/// return type).
 const C_PARAM_ROWS_ELSEWHERE: &[&str] = &["String"];
 
 const C_ROWS: &[CRow] = &[
     CRow { id: "int", almide_ty: "Int", c_ty: "i64", host_body: "v + 1", arg: "41", print: "int.to_string(r)", expected: "42" },
-    // `Int` is an `int64_t` (dialect epoch 15, #4447): a value past 32 bits crosses whole.
     CRow { id: "int_wide", almide_ty: "Int", c_ty: "i64", host_body: "v + 1", arg: "5000000000", print: "int.to_string(r)", expected: "5000000001" },
     CRow { id: "int8", almide_ty: "Int8", c_ty: "i8", host_body: "v - 1", arg: "a_i8", print: "int.to_string(int.from(r))", expected: "-4" },
     CRow { id: "int16", almide_ty: "Int16", c_ty: "i16", host_body: "v + 1", arg: "a_i16", print: "int.to_string(int.from(r))", expected: "301" },
@@ -416,9 +350,6 @@ const C_ROWS: &[CRow] = &[
     CRow { id: "rawptr", almide_ty: "Handle", c_ty: "*mut u8", host_body: "v", arg: "c_null(0)", print: "int.to_string(c_is_null(r))", expected: "1" },
 ];
 
-/// The C side: every row above as `c_<id>(v: T) -> T` over an `extern "C"`
-/// host fn `cf_<id>`, plus the `String` parameter row (`strlen`-shaped; the
-/// wrapper passes a NUL-terminated copy) and a `Unit` return.
 fn c_program() -> (String, String) {
     let mut almd = String::from(PRELUDE);
     let mut host = String::from("#![allow(dead_code, unused_imports, clippy::missing_safety_doc)]\n\n");
@@ -467,7 +398,7 @@ fn c_program() -> (String, String) {
 }
 
 #[test]
-#[cfg(unix)] // links `-lc`; the C binding is exercised where a libc is the platform's
+#[cfg(unix)]
 fn every_c_row_compiles_against_its_c_prototype_and_runs() {
     let (almd, host) = c_program();
     let (ok, stdout, stderr) = run_package("c", &almd, &host, &["run"]);
@@ -476,13 +407,10 @@ fn every_c_row_compiles_against_its_c_prototype_and_runs() {
         "the @extern(c) ABI matrix failed to build or run\n--- stderr ---\n{stderr}\n--- program ---\n{almd}\n--- host ---\n{host}"
     );
     let mut expected: String = C_ROWS.iter().map(|r| format!("{}\n", r.expected)).collect();
-    // strlen: the text, the text + "!", and the copy stops at an interior NUL.
     expected.push_str("5\n6\n2\nhello\n");
     assert_eq!(stdout, expected, "@extern(c) rows printed the wrong values\n--- program ---\n{almd}");
 }
 
-/// Every type the C table has no row for — as a parameter, and every return
-/// the C table refuses — must be E090 at `check`, one diagnostic each.
 #[test]
 fn c_types_without_a_c_form_are_e090() {
     use almide::types::extern_abi::{c_param_abi, c_return_abi};
@@ -509,18 +437,11 @@ fn c_types_without_a_c_form_are_e090() {
     }
     let e090 = out.matches("error[E090]").count();
     assert_eq!(e090, want.len(), "one E090 per declaration\n--- check output ---\n{out}");
-    // The rows the table DOES accept are clean: the run program checks.
     let (almd_ok, host) = c_program();
     let (ok, _, stderr) = run_package("c_clean", &almd_ok, &host, &["check"]);
     assert!(ok, "check refused the accepted @extern(c) rows:\n{stderr}");
 }
 
-/// ADR-0031 D2, D3, D6 on the native C ABI. A `Region` parameter is two C
-/// arguments, the base and the runtime's `size_t` length (`cf_fill` writes
-/// exactly `len` bytes, so a wrong length would show in the read-back); a
-/// `@region(len = n, release = "…")` return is a read-only Region of `n`
-/// bytes whose release function runs exactly once, after the last copy of the
-/// region dropped — never while one is alive, never twice.
 #[test]
 #[cfg(unix)]
 fn a_region_crosses_c_as_pointer_and_length_and_is_released_once() {
@@ -567,8 +488,6 @@ fn a_region_crosses_c_as_pointer_and_length_and_is_released_once() {
     );
 }
 
-/// A `Region` return without its length clause is E090: the declaration is
-/// the one place a foreign buffer's length can be stated (ADR-0031 D2).
 #[test]
 fn a_region_return_without_a_region_clause_is_e090() {
     let almd = "import ffi\n\n@extern(c, \"c\", \"cf_buf_new\")\nfn c_buf_new(n: Int) -> Region = _\n\n@extern(c, \"c\", \"cf_bad\")\n@region(len = m, release = \"free\")\nfn c_bad(n: Int) -> Region = _\n\neffect fn main() -> Unit = println(\"x\")\n";
@@ -579,12 +498,6 @@ fn a_region_return_without_a_region_clause_is_e090() {
     assert!(out.contains("`len = m` names no parameter"), "{out}");
 }
 
-/// #4353: a binding with both `@extern(wasm)` and `@extern(rust)` and a
-/// `Region` parameter. The Rust host takes the same two values the wasm host
-/// does, `(base, len)`, and the wasm leg accepts the parameter (it refused
-/// it with E082 `extern-native` when the native attr was left on the
-/// split-off wrapper). The JS-host run of the same shape is
-/// `spec/wasm_host_js/extern_region_dual_binding.almd`.
 #[test]
 fn a_region_param_of_a_dual_wasm_and_rust_binding_is_base_and_length_on_both() {
     let almd = concat!(
@@ -648,8 +561,6 @@ effect fn main() -> Unit = {
     assert_eq!(stdout, "109\n3\n");
 }
 
-/// Audit every documented host signature separately so one unsupported type
-/// cannot hide the remaining v1 migration work behind a whole-package fallback.
 #[test]
 #[ignore = "the v1 render lacks the foreign record and variant representations: two rows fall back to the standard codegen (#4641)"]
 fn native_v1_all_documented_rust_rows() {

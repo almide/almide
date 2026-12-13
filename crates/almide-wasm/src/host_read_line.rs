@@ -1,6 +1,3 @@
-//! #2114: stdin lines grow through the existing owned-string accumulator.
-//! Stop only at LF/EOF; never consume a byte belonging to the next line.
-//! #2539: `io.read_line` answers `none` at end of input (R-io-01).
 use wasm_encoder::BlockType;
 
 use crate::emitter::Emitter;
@@ -8,9 +5,6 @@ use crate::work::Helper;
 use crate::*;
 
 impl Emitter<'_> {
-    /// #2539, R-io-01: `io.read_line` — `none` when not a single byte was
-    /// left; an empty line (just LF) is `some("")`. `got` flips on the
-    /// first byte taken.
     pub(crate) fn io_read_line_opt(&mut self) -> Result<(), EmitError> {
         let got = self.hold_i32()?;
         self.f.instructions().i32_const(0).local_set(got);
@@ -21,7 +15,6 @@ impl Emitter<'_> {
             let mut i = self.f.instructions();
             i.local_set(line);
             i.local_get(got).if_(BlockType::Result(wasm_encoder::ValType::I32));
-            // some(line): a 4-byte option cell holding the handle (env.get's shape).
             i.i32_const(4).call(F_ALLOC).local_set(cell);
             i.local_get(cell).local_get(line).i32_store(slot_memarg(almide_layout::OPTION_FIELD));
             i.local_get(cell);
@@ -44,7 +37,6 @@ impl Emitter<'_> {
             i.i32_const(0).call(F_ALLOC).local_set(line);
             i.i32_const(1).call(F_ALLOC);
         }
-        // #4281: the one byte each read lands in, inside this allocation.
         let one = self.str_test();
         self.f.instructions().local_set(byte).block(BlockType::Empty).loop_(BlockType::Empty);
         self.fs_call_stdin_take(1)?;
@@ -62,18 +54,13 @@ impl Emitter<'_> {
         {
             let mut i = self.f.instructions();
             i.i64_const(10).i64_eq().br_if(1);
-            // Owned dst, borrowed one-byte src. The helper grows geometrically
-            // and releases each outgrown block; allocation failure is C-197.
             i.local_get(line).local_get(byte).call(F_STR_APPEND).local_set(line);
             i.br(0).end().end();
             i.local_get(byte).call(F_DEC_FLAT);
-            // Match native trim_end_matches('\r'), including repeated CRs
-            // and a final EOF-terminated line. Interior CR bytes are retained.
             i.local_get(line).i32_load(len_memarg()).local_set(len);
             i.block(BlockType::Empty).loop_(BlockType::Empty);
             i.local_get(len).i32_eqz().br_if(1);
         }
-        // #4281: a walk down from len(line) while len != 0, reading len - 1.
         let walk = self.str_loop_exit();
         {
             let mut i = self.f.instructions();
@@ -87,9 +74,6 @@ impl Emitter<'_> {
             i.local_get(len).i32_const(1).i32_sub().local_set(len);
             i.br(0).end().end();
             i.local_get(line).local_get(len).i32_store(len_memarg());
-            // #4142: the line's BYTES decode lossily — native's
-            // String::from_utf8_lossy, one U+FFFD per maximal invalid subpart —
-            // so a String never holds invalid UTF-8. The raw block is released.
             i.local_get(line).call(lossy).local_get(line).call(F_DEC_FLAT);
         }
         self.release_i32();

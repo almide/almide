@@ -1,18 +1,3 @@
-//! ADR-0024 D5/D6 (ADR-0011 D1/D5): a `fan` whose elements run on threads is
-//! observed as the sequential evaluation, on EVERY run. Each element's stdout
-//! and stderr go to its own timeline, flushed in list order; a trap in
-//! element k waits for the elements below it and shows nothing above it.
-//!
-//! The defect this pins is invisible in one run: before the timelines, three
-//! printing arms came out `arm 1, arm 3, arm 2` in some runs and not others
-//! (#2594), and C-200's trap fixture showed element 2's line in about 11 of
-//! 20 runs. So every program here is built ONCE and run `RUNS` times, and
-//! every run must equal the sequential observation byte for byte — stdout,
-//! stderr and exit code. The sleeps make the later elements finish FIRST, the
-//! order a buffer-less substrate gets wrong. The `fan.map` cases run a second
-//! time with `ALMIDE_FAN_SEQUENTIAL=1` (the forced-sequential substrate) and
-//! must not change.
-
 use std::process::Command;
 
 const RUNS: usize = 30;
@@ -29,7 +14,6 @@ fn almide_bin() -> String {
     env!("CARGO_BIN_EXE_almide").to_string()
 }
 
-/// Arms finish in reverse order; each prints on both streams.
 const BLOCK: &str = r#"import env
 
 effect fn arm(n: Int, ms: Int) -> Result[Int, String] = {
@@ -51,7 +35,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// A nested fan flushes into the element that started it.
 const NESTED: &str = r#"import env
 
 effect fn leaf(name: String, ms: Int) -> Result[Int, String] = {
@@ -81,7 +64,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// Element 2 panics at once; element 1 traps later. The LOWER trap wins.
 const LOWER_TRAP_WINS: &str = r#"import env
 
 effect fn e0() -> Result[Int, String] = {
@@ -113,8 +95,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// A failed assert outside a test is `eprintln` + `process.exit(1)`: the exit
-/// waits for element 0 like a trap does.
 const ASSERT_IN_ELEMENT: &str = r#"import env
 
 effect fn e(n: Int, ms: Int) -> Result[Int, String] = {
@@ -135,10 +115,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// The parallel `fan.map` (#2044) runs every element (ADR-0024 D1): in the
-/// first map the slow Err at 2 still wins over the fast Err at 9, and in the
-/// second a trap ABOVE the Err is reached, exactly as the sequential
-/// evaluation reaches it, and aborts after the first map's output.
 const MAP_PAR: &str = r#"fn churn(x: Int, n: Int) -> Int = {
   var acc = 0
   var i = 0

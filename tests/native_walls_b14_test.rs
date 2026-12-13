@@ -1,6 +1,3 @@
-//! v1 walls, round 14 (family B): shapes the native render refused, now rendered,
-//! each checked against its expected output on the native render and on wasm.
-
 fn render(src: &str) -> Result<String, String> {
     let src = src.to_string();
     std::thread::Builder::new()
@@ -33,8 +30,6 @@ fn both(src: &str, want: &str) {
     assert_eq!(run(src, Some("wasm")), want);
 }
 
-// A lifted effect fn types its `if` at the Ok payload while each arm is the
-// declared Result: the Err an arm's `!` builds is that Result's carrier.
 const LIFTED_ARM_BANG: &str = r#"
 import json
 effect fn click(args: List[String]) -> Result[String, String] =
@@ -57,8 +52,6 @@ fn a_bang_inside_a_lifted_effect_fn_arm_builds_the_declared_carrier() {
     both(LIFTED_ARM_BANG, "err too many\n[\"two\"]\n[\"zz\"]\n");
 }
 
-// A module `var` of a scalar Option lives in a heap slot whose native value is
-// the Option itself.
 const OPTION_SLOT: &str = r#"
 var sock: Option[Int] = none
 var serial = 0
@@ -94,8 +87,6 @@ fn a_scalar_option_module_slot_is_read_and_written_by_value() {
     both(OPTION_SLOT, "-1\n21\nsome\n-1\n15 4\n");
 }
 
-// A `let`-bound match whose other arms are `err(..)` leaves the fn there; on the
-// fn-tail chain the rest of the block continues inside the one arm that binds.
 const ERR_ARM_BINDS: &str = r#"
 fn pick(xs: List[Int], i: Int) -> Result[String, String] = {
   let a = match list.get(xs, i) {

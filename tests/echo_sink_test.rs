@@ -1,16 +1,3 @@
-//! Decision row front.diagnostic-echo (#4819): the `almide` binary writes
-//! its own stdout and stderr ONLY through the output sink of src/lib.rs —
-//! `out`, `out_no_nl`, `err`, `err_no_nl` (each writes
-//! `almide_base::echo::visible` of its text), `out_json_line` /
-//! `out_lsp_frame` (`echo::json_visible`), and the one raw channel,
-//! `relay_program_output`, for the bytes a user program wrote. So a hidden
-//! character a caller forgot to escape is escaped at the sink, and a NEW
-//! output path is escaped by construction: this gate refuses a print macro
-//! (`println!`, `eprintln!`, `print!`, `eprint!`, `dbg!`) or a raw
-//! `stdout()` / `stderr()` handle anywhere else in the binary's sources
-//! (src/), test code excepted. Read from the parsed source (syn), so a print
-//! inside a string literal — a generated program's text — is not a print.
-
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use syn::visit::{self, Visit};
@@ -18,9 +5,6 @@ use syn::visit::{self, Visit};
 #[path = "support/novel.rs"]
 mod novel;
 
-/// The sink: the functions of src/lib.rs that may write to the process's
-/// stdout / stderr. Each one passes its text through `almide_base::echo`
-/// (or is the program-output relay, or only flushes / asks for a terminal).
 const SINK_FILE: &str = "src/lib.rs";
 const SINK_FNS: &[&str] = &[
     "out",
@@ -47,11 +31,9 @@ fn is_cfg_test(attrs: &[syn::Attribute]) -> bool {
     })
 }
 
-/// Every raw write in one parsed file: `(enclosing fn, what)`.
 struct Finder {
     fns: Vec<String>,
     found: Vec<(String, String)>,
-    /// `#[cfg(test)] #[path = "…"] mod` files this file declares.
     test_paths: Vec<String>,
 }
 
@@ -61,8 +43,6 @@ impl Finder {
         self.found.push((at, what));
     }
 
-    /// A macro's tokens are not parsed as expressions by `syn::visit`: walk
-    /// them for a print macro or a handle call (`vec![eprintln!(…)]`).
     fn tokens(&mut self, ts: proc_macro2::TokenStream) {
         let toks: Vec<proc_macro2::TokenTree> = ts.into_iter().collect();
         for (i, t) in toks.iter().enumerate() {
@@ -142,8 +122,6 @@ impl<'ast> Visit<'ast> for Finder {
     }
 }
 
-/// The raw writes of one source text: `(enclosing fn, what)`, and the test
-/// module files it declares.
 fn raw_writes(src: &str) -> (Vec<(String, String)>, Vec<String>) {
     let ast = syn::parse_file(src).unwrap_or_else(|e| panic!("parse: {e}"));
     let mut f = Finder { fns: Vec::new(), found: Vec::new(), test_paths: Vec::new() };
@@ -162,7 +140,6 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Every raw write in the binary's sources outside the sink.
 fn violations(root: &Path) -> Vec<String> {
     let mut files = Vec::new();
     rust_files(&root.join("src"), &mut files);
@@ -175,7 +152,6 @@ fn violations(root: &Path) -> Vec<String> {
         let dir = f.parent().unwrap();
         for t in tests {
             test_files.insert(dir.join(&t));
-            // `mod foo;` in `a/mod.rs` or `a.rs` declares `a/foo.rs` too.
             if let Some(stem) = f.file_stem() {
                 test_files.insert(dir.join(stem).join(&t));
             }
@@ -207,8 +183,6 @@ fn the_binary_writes_its_output_only_through_the_escaping_sink() {
          (escaped), `out_json_line` (JSON), or `relay_program_output` (a user program's own bytes):\n  {}",
         bad.join("\n  ")
     );
-    // The sink itself is found by the same reader (the control that the
-    // scan sees a print at all).
     let (sink, _) = raw_writes(&std::fs::read_to_string(root().join(SINK_FILE)).unwrap());
     let seen: BTreeSet<&str> = sink.iter().map(|(at, _)| at.as_str()).collect();
     for f in ["out", "err", "relay_program_output"] {
@@ -216,9 +190,6 @@ fn the_binary_writes_its_output_only_through_the_escaping_sink() {
     }
 }
 
-/// c2's novel item: a fresh output path, written every way a print can be
-/// spelled, in a fresh function of a fresh file under src/ — each refused;
-/// the same function writing through the sink is not.
 #[test]
 fn novel_a_fresh_output_path_outside_the_sink_is_refused() {
     let work = tempfile::TempDir::new().unwrap();
@@ -264,10 +235,6 @@ fn almide(dir: &Path, args: &[&str]) -> std::process::Output {
         .expect("almide runs")
 }
 
-/// c2 end to end: user text that no caller escapes on its own — a FRESH file
-/// name holding hidden characters, echoed by the refusal that names it — is
-/// escaped by the sink on every route that reads a file. The control is the
-/// same refusal for a plain name, which names it as written.
 #[test]
 fn novel_a_fresh_path_with_a_hidden_character_is_echoed_escaped() {
     let work = tempfile::TempDir::new().unwrap();
@@ -275,8 +242,6 @@ fn novel_a_fresh_path_with_a_hidden_character_is_echoed_escaped() {
     for c in hidden {
         let stem = novel::ident("p");
         let name = format!("{stem}{c}x.almd");
-        // The file exists and is refused (a type error), and a missing twin
-        // is refused at the read: both refusals name the path.
         std::fs::write(work.path().join(&name), "fn main() -> Unit = 1\n").unwrap();
         let q = novel::ident("q");
         let missing = format!("{q}{c}y.almd");
@@ -299,8 +264,6 @@ fn novel_a_fresh_path_with_a_hidden_character_is_echoed_escaped() {
                 assert!(t.contains(&q), "the refusal does not name the file:\n{t}");
             }
         }
-        // `fmt --check` admits the file (it formats; it does not type-check),
-        // and its report names it: escaped too.
         let o = almide(work.path(), &["fmt", "--check", &name]);
         let t = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
         assert!(!t.contains(c), "U+{:04X}: `almide fmt --check` printed it raw:\n{}", c as u32, t.escape_debug());
@@ -311,10 +274,6 @@ fn novel_a_fresh_path_with_a_hidden_character_is_echoed_escaped() {
     assert!(!o.status.success() && t.contains(&plain), "control: a missing plain file is named as written:\n{t}");
 }
 
-/// A JSON document through the sink stays one: a string literal holding a
-/// hidden character (written as its escape in the source) reaches
-/// `--emit-ast` as a JSON string, written `\uXXXX` — parseable, no raw
-/// character — and decodes back to the character.
 #[test]
 fn a_json_document_through_the_sink_still_parses_to_what_it_said() {
     let work = tempfile::TempDir::new().unwrap();

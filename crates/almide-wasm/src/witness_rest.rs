@@ -1,18 +1,3 @@
-//! The recorder's SCOPED BLOCKS (#2758), split from witness.rs for the file
-//! budget: a block a construct takes a credit on and settles itself when the
-//! construct ends — a named list rest and a map walk's cursor. Both are
-//! frame credits for the construct's duration, so every edge that leaves it
-//! early releases them on that edge (#3374 the cursor, #3377 the rest).
-//!
-//! `[h, ..t]` in a match arm materializes `t` as a fresh list block
-//! (patterns.rs `emit_pattern_binds`) that neither the local's rebind nor the
-//! epilogue releases: the ARM releases it once its body has run
-//! (arm_rests.rs `release_arm_rests`), and an exit or a loop jump out of the
-//! arm releases it first (the exit plan's `witness_dec`, or the jump's). The
-//! local is therefore a holder that is not an owner — no dec-old, no
-//! iteration-end release — whose one credit exactly one `$dec` per path
-//! settles.
-
 use super::WitnessRecorder;
 
 impl WitnessRecorder {
@@ -60,9 +45,6 @@ impl WitnessRecorder {
         if owned {
             self.ops(o, "i");
         } else {
-            // The +1 is taken through the cursor local (`local.get local;
-            // call $rc_inc`), so its event names that local and the RC byte
-            // check holds it to that call (#4278 B1).
             self.held_ops(local, "a");
         }
     }
@@ -79,13 +61,6 @@ impl WitnessRecorder {
     }
 }
 
-/// A FUSED chain (list_fuse.rs, #2977): a map stage's owned result makes the
-/// next stage's param its owner for one element. The chain releases it where
-/// the element is done with: where a filter skips it, and after the fold step.
-/// That release is the iteration-end `d` the paths renderer writes for each
-/// owner local bound in the iteration (witness_paths.rs `end_iteration`), so
-/// it is not logged on the certificate; it is logged for the byte check
-/// (#4277) on the owner it names, at each edge the iteration ends on.
 impl WitnessRecorder {
     pub fn fused_open(&mut self) {
         self.iter_owned.push(Vec::new());

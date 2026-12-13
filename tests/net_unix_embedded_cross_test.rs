@@ -1,17 +1,3 @@
-//! net's Unix-domain sockets and shared-memory files on the embedded wasm lane
-//! (`almide run --target wasm`) answer what native answers (#3620; the
-//! interim embedded host ops 104..=116, retired when ADR-0023 step 7 runs the
-//! embedded lane as the p3 component): C-382 and C-383, whose fixtures are the
-//! judge's own, verbatim, in spec/embedded_cross. Both legs serve the 13
-//! functions from the one core in crates/almide-rt-core/src/net_unix_core.rs,
-//! so equal output is expected by construction; this test is the observation.
-//!
-//! Each program listens at a fresh random path in the temp dir and removes it
-//! before its last line, and prints descriptor PROPERTIES, never the raw
-//! numbers, which differ between the native process and the embedded host's.
-//! That directory's sweep compares stdout and the exit code only, so two legs
-//! that fail alike pass it; this test also requires each program to run to
-//! its closing `done` line on both legs.
 #![cfg(unix)]
 
 use std::path::Path;
@@ -25,8 +11,6 @@ fn fixture(name: &str) -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("spec/embedded_cross/{name}.almd"))
 }
 
-/// Each program finishes in well under a second; 120 s per run (build
-/// included) turns a hang into a named failure.
 fn run(path: &Path, wasm: bool) -> (String, Option<i32>, String) {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_almide"));
     cmd.arg("run").arg(path);
@@ -52,25 +36,16 @@ fn cross(name: &str) {
     assert_eq!((&wasm.0, wasm.1), (&native.0, native.1), "{name}: the embedded lane diverged");
 }
 
-/// listen / connect / accept, send with descriptors / recv / take_fds,
-/// poll / wait, close, and shm create / resize / write / read, each on its
-/// success path, the received descriptors reaching the same open files.
 #[test]
 fn unix_and_shm_success_paths_agree_on_native_and_the_embedded_lane() {
     cross("net_unix_loopback");
 }
 
-/// Every one of the 13 functions on its error paths: descriptors the program
-/// does not hold, argument domains, and OS refusals.
 #[test]
 fn unix_and_shm_error_paths_agree_on_native_and_the_embedded_lane() {
     cross("net_unix_errors");
 }
 
-/// The error program's lines are the contract's text, pinned on native: a
-/// descriptor the program no longer holds (closed, or a closed listener) is
-/// refused by the core before any system call. `unix.Fd` is opaque, so a
-/// program cannot even name a descriptor it was never given.
 #[test]
 fn an_unheld_descriptor_is_refused_before_any_system_call() {
     let src = fixture("net_unix_errors");

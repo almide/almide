@@ -1,4 +1,3 @@
-//! #2065: the deadline includes pipes retained by an orphaned descendant.
 #![cfg(unix)]
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -39,9 +38,9 @@ effect fn main() -> Unit = {
         String::from_utf8_lossy(&built.stderr)
     );
     for script in [
-        "sleep 4 & sleep 3",    // both child and descendant still alive
-        "sleep 4 & exit 0",     // direct child has already exited
-        "sleep 4 >&2 & exit 0", // inherited stderr must also be bounded
+        "sleep 4 & sleep 3",
+        "sleep 4 & exit 0",
+        "sleep 4 >&2 & exit 0",
     ] {
         let start = Instant::now();
         let output = Command::new(&app).args([script, "timeout"]).output().unwrap();

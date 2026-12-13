@@ -1,10 +1,3 @@
-
-/// Rewrite tail leaves: a self-call → a Block assigning each CARRIED param to its new arg; a base
-/// → `result_kind = <its 1-based kind>` (kinds assigned in `tco_collect`'s left-to-right order).
-/// The fixed shape of the function a TCO rewrite is threading through.
-///
-/// Everything here is decided once, before the walk starts, and read at every
-/// node — as opposed to the two counters, which the walk advances.
 #[derive(Copy, Clone)]
 pub(crate) struct TcoShape<'a> {
     pub fn_name: &'a str,
@@ -19,11 +12,6 @@ pub(crate) struct TcoShape<'a> {
     pub result: Option<VarId>,
 }
 
-/// The counters a TCO rewrite advances as it walks.
-///
-/// Both are `&mut` and were adjacent parameters of different integer widths, so
-/// they could not be transposed — but they belong together, and passing them as
-/// one makes every recursive call site one argument instead of two.
 pub(crate) struct TcoCounters<'a> {
     pub next_kind: &'a mut i64,
     pub next_var: &'a mut u32,
@@ -40,8 +28,6 @@ fn tco_rewrite(body: &IrExpr, shape: TcoShape<'_>, counters: &mut TcoCounters<'_
             },
             Ty::Unit,
         ),
-        // A `match` tail: rewrite each arm body (ok-arm → recurse/acc-update, err-arm → base/rk-set),
-        // preserving the subject + patterns so the per-iteration match dispatches continue-or-exit.
         IrExprKind::Match { subject, arms } => tco_ir(
             IrExprKind::Match {
                 subject: subject.clone(),
@@ -63,13 +49,6 @@ fn tco_rewrite(body: &IrExpr, shape: TcoShape<'_>, counters: &mut TcoCounters<'_
             },
             Ty::Unit,
         ),
-        // The auto-`?`-wrapped tail self-call (`Try{Call self}` / `Unwrap{Call self}`):
-        // same-repr effect propagation is the identity on the self-call, and tco_collect's
-        // twin arm already classified it as a CALL — rewrite the wrapped call exactly like
-        // the bare one. Without this arm the leaf fell to the BASE fallthrough below, so
-        // the recursive arm of every err-CAPABLE effect fn compiled to "exit with the last
-        // base's kind": `checked(n - 0)` returned ok(0) where native spins (fuzz
-        // seed-20260718 index 946), and a carried accumulator delivered its INITIAL value.
         IrExprKind::Unwrap { expr } | IrExprKind::Try { expr }
             if matches!(&expr.kind,
                 IrExprKind::Call { target: CallTarget::Named { name }, .. }
@@ -90,15 +69,6 @@ include!("tco_owned_args.rs");
 include!("tco_short_circuit.rs");
 include!("tco_capture_snapshots.rs");
 
-/// A BASE case (a non-self tail). Set `rk` to a non-zero kind so the `while rk == 0` loop
-/// exits. The base VALUE is delivered one of two ways:
-///   • result accumulator (`result = Some`): assign `<base>` to the carried result var HERE,
-///     IN the loop — where the base's inputs (carried params AND loop-body-local bindings
-///     like a destructured `let (field, _) = pf(…)`) are all live. The post-loop trivially
-///     returns the accumulator. This is the only correct place when the base reads a
-///     loop-body-local (those are dead in the post-loop dispatch — the parse_rows_rec bug).
-///   • post-loop dispatch (`result = None`): just record WHICH base via `rk = k`; the value
-///     is recomputed after the loop. Sound ONLY when the base closes over carried params.
 fn tco_rewrite_base(
     body: &IrExpr,
     rk: VarId,
@@ -124,37 +94,15 @@ fn tco_rewrite_base(
     tco_ir(IrExprKind::Block { stmts, expr: None }, Ty::Unit)
 }
 
-/// Rewrite a tail-self-recursive function body to a scalar loop + post-loop dispatch, or `None`
-/// if it is outside the TCO subset (no self-call, a heap loop-carried arg, a self-call in a
-/// non-tail position, or no base). The result lowers through the ordinary statements+tail path.
 pub(crate) fn try_tco_rewrite(
     fn_name: &str,
     params: &[almide_ir::IrParam],
     body: &IrExpr,
     decls: TcoDecls<'_>,
 ) -> Option<IrExpr> {
-    // Not on the native render (owned TCO slots): there a destructuring loop
-    // body renders as a Rust `let (a, b) = …` re-run every iteration, and
-    // tests/native_owned_tco_slots_test.rs runs the 2026-07-03 shape (the
-    // destructured step feeding the self call) to the right answer, a million
-    // deep. The renders it changes are only ones the #3550 wall refused.
     if !is_heap_ty(&body.ty) && has_tuple_destructure(body) && !crate::lower::owned_tco_slots() {
-        // SCALAR-result gate: the loop rewrite mishandles a TUPLE-DESTRUCTURE bind in
-        // the body (`let (cp, l) = __trim_cp(addr)` — the rewritten loop spun forever,
-        // int.parse via the Unicode trim, 2026-07-03). Decline those; they keep the
-        // real-recursion lowering (correct, stack-bound) as before. A destructure-free
-        // scalar body (the `__split_fill`/`__chunk_outer` byte-walkers) is admitted.
         return None;
     }
-    // A HEAP-result self-rec function (the kind the self-rec guard walls — it returns an
-    // Option/Result/Value/String the deep recursion would build then trap on), AND a
-    // SCALAR-result one: the latter lowers as REAL recursion (a function-tail self-call)
-    // which is correct but STACK-BOUND — the self-host byte-walkers (`__split_fill`,
-    // `__chunk_outer`, `__fp_pow10_acc`) exhausted the wasm call stack on large inputs
-    // (spec/wasm_cross r5_split / list_count_index_truncation, 2026-07-03). A scalar
-    // result is exactly the cert-clean scalar-loop form (`tco_empty_for` has scalar
-    // empties since brick 1), so admit it; the collect/carried gates below still decline
-    // anything outside the loop subset, falling back to the real recursion as before.
     let dbg_tco = almide_base::env::flag("ALMIDE_DBG_TCO");
     macro_rules! tco_trace {
         ($msg:expr) => {
@@ -165,25 +113,10 @@ pub(crate) fn try_tco_rewrite(
     }
     tco_trace!("candidate");
     let n = params.len();
-    // Band-allocated (formerly a body+params max scan — the missed multi-line
-    // shape of the 32-site sweep; rk and the iterator index draw consecutive
-    // ids from one fresh chunk).
     let max_v = crate::lower::desugar_var_seed();
     let rk = VarId(max_v + 1);
-    // LIST-ITERATOR rewrite (the heap-loop-carried escape): a HEAP carried param `cs` consumed in
-    // EVERY self-call ONLY as `list.drop(cs, 1)`, with the body matching on `list.first(cs)`, is a
-    // forward list scan. Rewrite it to an INVARIANT borrowed `cs` + a synthetic scalar INDEX `idx`:
-    // `match list.first(cs) { none => BASE, some(ch) => BODY }` → `if idx < list.len(cs) then { let
-    // ch = cs[idx]; BODY } else BASE`, and each `f(list.drop(cs,1), …)` self-call bumps `idx += 1`
-    // (handled in `tco_rewrite`). `cs` becomes invariant, so the loop is the cert-clean scalar form —
-    // NO heap back-edge merge, NO cert change. Closes oct_rec/bin_rec. Done BEFORE `tco_collect`
-    // (which bails on a `match` body), so the rewritten `if` body is what gets collected + lowered.
     let lit = try_list_iter_rewrite(fn_name, body, params, max_v + 2);
     let work_body: &IrExpr = lit.as_ref().map(|(b, _, _)| b).unwrap_or(body);
-    // Owned TCO slots (native): an `err($x)` base the `!` desugar left in a
-    // tail carries the desugar's own Result type, whose Ok side is not the
-    // function's; the in-loop result accumulator picks its block by that
-    // type, so give every tail `err` base the function's return type.
     let retyped = crate::lower::owned_tco_slots().then(|| {
         let mut b = work_body.clone();
         expose_guard_tails(&mut b, &body.ty);
@@ -194,18 +127,10 @@ pub(crate) fn try_tco_rewrite(
     let work_body: &IrExpr = retyped.as_ref().unwrap_or(work_body);
     let idx_var = lit.as_ref().map(|(_, iv, _)| *iv);
 
-    // FIRST collection — detect the self-calls + carried params (on the pre-substitution body).
     let Some((calls0, bases0)) = collect_tco_shape(work_body, fn_name, params) else {
         tco_trace!("bail: collect0");
         return None;
     };
-    // An `err($x)`-of-a-VAR base is the desugared `e!` early-return — a Result-unwrap INSIDE the
-    // recursion (read_basic's `let (ch,np)=read_escape(..)!`). The TCO loop cannot carry that mid-body
-    // early-exit: desugar_let_unwrap (run before this) turned the `!` into a `match e { ok($p)=>{..;
-    // self-call}, err($x)=>err($x) }`, so the self-call sits in a nested match arm whose heap-accumulator
-    // reassign then walls (mod_p3 "heap reassignment in a scalar loop body"). BAIL → the function falls
-    // to the now-allowed REAL recursive lowering (a function-tail self-call, control_p4 ~188), which is
-    // input-bounded and byte-matches v0. A natural `err("literal")` base (not a Var) is unaffected.
     if !crate::lower::owned_tco_slots() && bases0.iter().any(|b| {
         matches!(&b.kind, IrExprKind::ResultErr { expr } if matches!(&expr.kind, IrExprKind::Var { .. }))
     }) {
@@ -219,33 +144,25 @@ pub(crate) fn try_tco_rewrite(
         tco_trace!("bail: append-accs");
         return None;
     };
-    // The carries only the native render's owned TCO slots admit.
     let owned_only: Vec<usize> =
         append_accs.iter().copied().filter(|&i| !is_accumulator_carry(&calls0, params, i)).collect();
     drop(calls0);
     drop(bases0);
 
-    // Build the (possibly substituted) working body + params + upfront slot-init binds.
     let mut slot_next = max_v + 3;
     let (upfront, params_v, subst_body) =
         build_append_slot_subst(work_body, params, &append_accs, &owned_only, &mut slot_next);
     let work_ref: &IrExpr = subst_body.as_ref().unwrap_or(work_body);
     let params2: &[almide_ir::IrParam] = &params_v;
 
-    // SECOND collection — on the substituted body, with the slot params.
     let Some((calls, bases)) = collect_tco_shape(work_ref, fn_name, params2) else {
         tco_trace!("bail: collect1");
         return None;
     };
-    // A param is loop-CARRIED iff some self-call passes a value other than the param itself.
     let mut carried = carried_flags(&calls, params2);
-    // The list-iterator param is now INVARIANT — its `list.drop(cs,1)` self-call arg is replaced by
-    // the `idx` bump (in `tco_rewrite`), so `cs` is never reassigned in the loop.
     if let Some((_, _, ci)) = &lit {
         carried[*ci] = false;
     }
-    // A carried HEAP arg is admitted ONLY as an append-accumulator SLOT (handled below by the in-loop
-    // `Assign` lowering as drop-old/alloc-new); any other heap carry needs a general back-edge merge.
     let append_slots: std::collections::BTreeSet<VarId> =
         append_accs.iter().map(|&i| params2[i].var).collect();
     if (0..n)
@@ -279,8 +196,6 @@ pub(crate) fn try_tco_rewrite(
     let result_var: Option<VarId> = result_slot.as_ref().map(|(rv, _)| *rv);
 
     let mut next_kind = 1i64;
-    // `slot_next` is the next free VarId (after rk / list-iter idx / append slots / result) — tco_rewrite
-    // draws its simultaneous-update temps from here.
     let mut loop_body = tco_rewrite(
         work_ref,
         TcoShape {
@@ -293,16 +208,12 @@ pub(crate) fn try_tco_rewrite(
         snapshot_tco_captures(&mut loop_body, params2, &carried, &mut slot_next);
     }
 
-    // Post-loop: the accumulator path just READS the result the loop computed; otherwise the dispatch
-    // `if rk == 1 then base_1 else if … else base_N` recomputes the hit base from the carried params.
     let post = if let Some(rv) = result_var {
         tco_ir(IrExprKind::Var { id: rv }, ret_ty.clone())
     } else {
         tco_post_dispatch(&base_exprs, rk, &ret_ty)?
     };
 
-    // `{ [let slot = acc + [];]* [var idx = 0;] var rk = 0; while (rk == 0) { <loop_body> }; <post> }`
-    // The append-accumulator slot inits (owned copies of the borrowed `acc` params) come FIRST.
     let mut inits: Vec<IrStmt> = upfront;
     inits.extend(tco_state_inits(idx_var, result_slot, rk, &ret_ty));
     let while_stmt = IrStmt {
@@ -324,8 +235,6 @@ pub(crate) fn try_tco_rewrite(
     ))
 }
 
-/// Set the type of every `err(..)` leaf in a tail position of `e` (the
-/// positions `tco_collect` reads as bases) to `ret_ty`.
 fn retype_tail_err_bases(e: &mut IrExpr, ret_ty: &Ty) {
     match &mut e.kind {
         IrExprKind::If { then, else_, .. } => {
@@ -343,9 +252,6 @@ fn retype_tail_err_bases(e: &mut IrExpr, ret_ty: &Ty) {
     }
 }
 
-/// Does the body contain a TUPLE-DESTRUCTURE bind (`let (cp, l) = …`)? The
-/// scalar-result TCO gate declines those (the rewritten loop spun forever —
-/// int.parse via the Unicode trim, 2026-07-03).
 fn has_tuple_destructure(e: &IrExpr) -> bool {
     use almide_ir::visit::IrVisitor;
     struct C(bool);
@@ -362,21 +268,11 @@ fn has_tuple_destructure(e: &IrExpr) -> bool {
     c.0
 }
 
-/// Collect the self-calls + base tails of a candidate body, gated on the shape
-/// every collection site requires: at least one self-call, at least one base,
-/// and every self-call at the declared arity. `None` = outside the TCO subset.
 fn collect_tco_shape<'a>(
     body: &'a IrExpr,
     fn_name: &str,
     params: &[almide_ir::IrParam],
 ) -> Option<(Vec<&'a [IrExpr]>, Vec<&'a IrExpr>)> {
-    // A base that itself recurses (`s + f(n - v, xs)` beside a tail `f(n,
-    // list.drop(xs, 1))`, #3550) stays a real call — no leg loops a non-tail
-    // call — while the tail calls round it become the loop. Only where the
-    // native render would otherwise refuse the function: its owned slots are
-    // on and a tail call hands a heap parameter on. Everywhere else such a
-    // function keeps its real-recursion lowering. The same holds for a self
-    // call in a `match` subject whose arm makes the tail call.
     let mixed_ok = crate::lower::owned_tco_slots() && params.iter().any(|p| is_heap_ty(&p.ty));
     let mut calls: Vec<&[IrExpr]> = Vec::new();
     let mut bases: Vec<&IrExpr> = Vec::new();
@@ -393,8 +289,6 @@ fn collect_tco_shape<'a>(
     Some((calls, bases))
 }
 
-/// A param is loop-CARRIED iff some self-call passes a value other than the
-/// param itself.
 fn carried_flags(calls: &[&[IrExpr]], params: &[almide_ir::IrParam]) -> Vec<bool> {
     let n = params.len();
     let mut carried = vec![false; n];
@@ -408,20 +302,6 @@ fn carried_flags(calls: &[&[IrExpr]], params: &[almide_ir::IrParam]) -> Vec<bool
     carried
 }
 
-/// A self-call value that GROWS the accumulator from itself: `acc + [x]` (`ConcatList`) OR
-/// `acc + s` (`ConcatStr`, the STRING accumulator — `parse_unquoted_field(text, pos+1, acc + c)`).
-/// Both allocate a FRESH owned heap value; the TCO makes the accumulator an owned loop-carried
-/// slot (drop-old/alloc-new per iter, cert `i(id)m`).
-/// `acc + x`, OR a LEFT-NESTED chain `acc + a + b + …` whose leftmost leaf is `acc` (base64
-/// encode_chunks: `enc(.., acc + c0 + c1 + c2 + c3)`). Both GROW the accumulator from itself —
-/// a fresh owned heap value the loop-carried slot takes via drop-old/alloc-new; the in-loop
-/// general-reassign path materializes the (possibly nested) concat via try_lower_concat_str/list,
-/// and the OwnershipChecker `i(id)m` proof covers any fresh-owned producer regardless of nesting.
-///
-/// The accumulator may be ANY leaf of the chain, not only the leftmost: a
-/// PREPEND `[x] + acc` (the cons-accumulator of #3550, `acc_down(x - 1, [x] +
-/// y)`) is the same fresh owned concat, and the old `acc` is read before the
-/// slot's drop-old/alloc-new exactly as in `acc + [x]`.
 fn concat_has_var_leaf(e: &IrExpr, acc: VarId) -> bool {
     match &e.kind {
         IrExprKind::Var { id } => *id == acc,
@@ -441,12 +321,6 @@ fn is_self_append(e: &IrExpr, acc: VarId) -> bool {
     ) && concat_has_var_leaf(e, acc)
 }
 
-/// A PURE Module call WRAPPING the growth (`string.take(acc + "x", 8)` — the
-/// churn spin): the callee is a pure stdlib fn (fresh-owned result by the
-/// calling convention — self-hosts copy, never alias their inputs), and some
-/// argument grows from / passes through the accumulator. The loop-carried slot
-/// takes the fresh value via the same drop-old/alloc-new; the in-loop reassign
-/// materializes the call through the standard pure-module path.
 fn is_wrapped_growth(e: &IrExpr, acc: VarId) -> bool {
     matches!(&e.kind,
         IrExprKind::Call { target: CallTarget::Module { module, func, .. }, args, .. }
@@ -456,22 +330,11 @@ fn is_wrapped_growth(e: &IrExpr, acc: VarId) -> bool {
                         || matches!(&a.kind, IrExprKind::Var { id } if *id == acc)))
 }
 
-/// A RESET to a FRESH EMPTY heap value (`cur = []` / `acc = ""`): the parser-row shape resets the
-/// current-row accumulator after a delimiter. Like a self-append it is a fresh owned heap value the
-/// loop-carried slot takes via drop-old/alloc-new (cert `i(id)m`); the in-loop `Assign` lowering's
-/// general `lower_owned_heap_field` path materializes the empty literal.
 fn is_reset(e: &IrExpr) -> bool {
     matches!(&e.kind, IrExprKind::List { elements } if elements.is_empty())
         || matches!(&e.kind, IrExprKind::LitStr { value } if value.is_empty())
 }
 
-/// APPEND ACCUMULATORS (option C producer): a heap carried param whose EVERY self-call value is
-/// `acc + [x]` (`BinOp::ConcatList` appending the accumulator to itself). Each becomes an OWNED
-/// loop-carried SLOT — a fresh var initialized to `acc + []` (an owned copy: a `__list_concat`
-/// Call heap-result, so `of[slot]=slot` and cert `i`), substituted for `acc` throughout, then
-/// drop-old/alloc-new per iteration (cert `i(id)m`, accepted by the proven `check_cert_lc`). A heap
-/// carried param that is NOT a self-append needs a general heap back-edge merge — still unsupported,
-/// so it declines the whole TCO (`None`).
 fn detect_append_accs(
     calls: &[&[IrExpr]],
     params: &[almide_ir::IrParam],
@@ -480,9 +343,6 @@ fn detect_append_accs(
     let mut append_accs: Vec<usize> = Vec::new();
     for i in 0..params.len() {
         if carried[i] && is_heap_ty(&params[i].ty) {
-            // Each self-call passes the accumulator UNCHANGED (`acc`, a pass-through branch), APPENDED
-            // (`acc + [x]`), or RESET to a fresh empty (`[]`/`""`); at least one grows/resets it (else
-            // not carried). A heap carry outside these needs a general back-edge merge — unsupported.
             if is_accumulator_carry(calls, params, i) || crate::lower::owned_tco_slots() {
                 append_accs.push(i);
             } else {
@@ -493,9 +353,6 @@ fn detect_append_accs(
     Some(append_accs)
 }
 
-/// Each self-call passes the accumulator UNCHANGED (`acc`, a pass-through branch),
-/// APPENDED (`acc + [x]`), RESET to a fresh empty (`[]`/`""`), or through a pure
-/// call that grows it — the carries the shared lowering admits on both legs.
 fn is_accumulator_carry(calls: &[&[IrExpr]], params: &[almide_ir::IrParam], i: usize) -> bool {
     calls.iter().all(|c| {
         matches!(&c[i].kind, IrExprKind::Var { id } if *id == params[i].var)
@@ -505,13 +362,6 @@ fn is_accumulator_carry(calls: &[&[IrExpr]], params: &[almide_ir::IrParam], i: u
     })
 }
 
-/// Does a carried heap param's slot start as a `var` bound to the param,
-/// rather than as the `acc + <empty>` copy? A String or a list copies. A
-/// map or set the accumulator carries admit keeps its `acc + []` share. Any
-/// other type (a variant, a record, a tuple) has no `+` to copy through — a
-/// carry such as `list.fold(xs, acc, ..)` at a variant type reaches here as
-/// an accumulator carry — so on the render with owned slots it binds the
-/// param too, exactly as an owned-only carry of that type does.
 fn slot_binds_param(owned_only: bool, ty: &Ty) -> bool {
     use almide_lang::types::constructor::TypeConstructorId as TC;
     match ty {
@@ -521,13 +371,6 @@ fn slot_binds_param(owned_only: bool, ty: &Ty) -> bool {
     }
 }
 
-/// Substitute every append accumulator with an OWNED loop-carried slot: an
-/// upfront `let slot = acc + <empty>` bind (a fresh OWNED copy of the borrowed
-/// accumulator param — the concat always allocates, so the slot never aliases
-/// it; a String accumulator copies via `acc + ""`, a list via `acc + []`), the
-/// slot substituted for `acc` throughout the body, and the param rebound to the
-/// slot. Returns `(upfront binds, substituted params, substituted body)` —
-/// body `None` when there is nothing to substitute.
 fn build_append_slot_subst(
     work_body: &IrExpr,
     params: &[almide_ir::IrParam],
@@ -546,9 +389,6 @@ fn build_append_slot_subst(
         *slot_next += 1;
         let acc_var = params[ai].var;
         let list_ty = params[ai].ty.clone();
-        // An owned TCO slot (`crate::lower::owned_tco_slots`) that is neither
-        // a list nor a String (a tree, a variant, a tuple) starts as a `var`
-        // bound to the borrowed param — the lowering's owned copy.
         if slot_binds_param(owned_only.contains(&ai), &list_ty) {
             upfront.push(IrStmt {
                 kind: IrStmtKind::Bind {
@@ -621,7 +461,7 @@ fn simultaneous_update_safe(
             })
             .collect();
         if order_heap_accs_by_read_dep(&changed_heap, c, params2).is_none() {
-            return false; // a heap-accumulator read cycle — unsupported
+            return false;
         }
     }
     let carried_scalars: std::collections::BTreeSet<VarId> = (0..n)
@@ -642,38 +482,6 @@ fn simultaneous_update_safe(
     true
 }
 
-/// Does the base value have to be carried out through an in-loop RESULT
-/// ACCUMULATOR (`Some(true)`), or may the post-loop dispatch recompute it
-/// (`Some(false)`)? `None` = the accumulator is REQUIRED but has no sound
-/// materializer for this result type — decline the TCO entirely (the function
-/// keeps its memory-safe non-TCO form, never the dispatch's use-after-free).
-///
-/// The accumulator is required when a base reads a LOOP-BODY-LOCAL binding —
-/// a `let`/destructure in the loop body (e.g. `let (field, np) = pf(…)`) —
-/// which is dead in the post-loop dispatch (the parse_rows_rec
-/// use-after-free); `free_vars(base)` excludes anything the base binds
-/// internally, so the intersection is exactly the loop-body bindings the base
-/// READS from an enclosing scope. brick 2: a Value-CONTAINING tuple result
-/// must ALSO route to the accumulator — the dispatch recomputes a tuple base
-/// from the carried params, but a tuple whose base holds a
-/// `value.object(..)`/`value.string(..)` CALL alongside a sibling scalar carry
-/// reads the scalar STALE (pos=0 not the loop's final pos). A Value-FREE
-/// tuple (csv `pf`'s `(acc, pos)`) works via the dispatch and routing it
-/// regresses parse_rows_rec, so the gate is strictly a Value-containing tuple.
-///
-/// The in-loop accumulator materializes each base via the cap-as-tag heap-Ok
-/// Result block (`materialize_result_str` over `lower_result_str_piece`),
-/// which needs a HEAP Ok payload. A `Result[Unit/scalar, String]` (`ok(())`)
-/// has no heap Ok piece for that path, and routing it through the len-as-tag
-/// materializers instead would drift from the empty-init / drop repr (the
-/// Result-repr-drift hole). A `Result[Option[<nested-heap>], String]` Ok
-/// payload (read_message: `Option[JsonRpcRequest]`) is also unsound there —
-/// `materialize_result_str` would mask the Option block with the flat
-/// `DropListStr`, LEAKING the nested record/Value inside the Some
-/// (`Option[String]`, a flat 0-or-1 `DropListStr` block, is EXCLUDED — its
-/// accumulator IS sound, so it keeps TCO). For both shapes the function falls
-/// to the proven REAL recursive lowering (control_p4 self-call arm;
-/// input-bounded, byte-matches v0).
 fn tco_result_acc_mode(work_ref: &IrExpr, base_exprs: &[IrExpr], ret_ty: &Ty) -> Option<bool> {
     use almide_lang::types::constructor::TypeConstructorId;
     let loop_lets = almide_ir::free_vars::bound_vars(work_ref);
@@ -698,7 +506,6 @@ fn tco_result_acc_mode(work_ref: &IrExpr, base_exprs: &[IrExpr], ret_ty: &Ty) ->
     Some(base_reads_loop_local || tuple_with_value)
 }
 
-/// `rk == k` (the loop guard uses `rk == 0`; the post-loop dispatch uses `rk == <base kind>`).
 fn tco_eq_rk(rk: VarId, k: i64) -> IrExpr {
     tco_ir(
         IrExprKind::BinOp {

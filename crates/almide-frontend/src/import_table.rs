@@ -1,8 +1,3 @@
-//! ImportTable: Single source of truth for import resolution.
-//!
-//! Built once per file (main or module) after parsing and module discovery.
-//! Consumed by checker, lowering, and codegen — none of which contain resolution logic.
-
 use std::collections::{HashMap, HashSet};
 use almide_lang::ast;
 use almide_base::intern::{Sym, sym};
@@ -134,7 +129,6 @@ impl ImportTable {
     pub fn resolve_dotted_path(&self, kind: &ast::ExprKind) -> Option<String> {
         match kind {
             ast::ExprKind::Member { object, field, .. } => {
-                // Direct root: `root.field`
                 if let ast::ExprKind::Ident { name: root, .. } = &object.kind {
                     let resolved_root = self.resolve(root)
                         .map(|s| s.to_string())
@@ -148,7 +142,6 @@ impl ImportTable {
                         return Some(candidate);
                     }
                 }
-                // Recursive: `parent.field`
                 if let Some(parent) = self.resolve_dotted_path(&object.kind) {
                     let candidate = format!("{}.{}", parent, field);
                     if self.accessible.contains(&sym(&candidate)) {
@@ -181,7 +174,6 @@ pub fn build_import_table(
     let mut table = ImportTable::new();
     let mut diagnostics = Vec::new();
 
-    // Track for collision/duplicate detection
     let mut alias_to_canonical: HashMap<String, String> = HashMap::new();
     let mut canonical_to_alias: HashMap<String, String> = HashMap::new();
 
@@ -194,7 +186,6 @@ pub fn build_import_table(
         });
     }
 
-    // Also register Tier 1 auto-imports from bundled modules
     for m in crate::stdlib::AUTO_IMPORT_BUNDLED {
         table.accessible.insert(sym(m));
     }
@@ -205,22 +196,11 @@ pub fn build_import_table(
         }
     }
 
-    // E050: a selectively-imported name (`import json.{parse}`) and a local
-    // top-level `fn parse` are one bare name with two resolutions — the
-    // checker preferred the local fn while lowering preferred the import, so
-    // a call type-checked against one function and executed the other
-    // (almide#1425). The collision is a hard error at table-build time, so
-    // neither resolver can ever see the split.
     check_selective_import_fn_collisions(prog, &table, &mut diagnostics);
 
     (table, diagnostics)
 }
 
-/// E050: reject a top-level `fn` or `let` whose bare name is also
-/// selectively imported. `@extern` re-exports keep E012's exemption — the
-/// name appearing twice is their design. A top-level `let` is the same split
-/// since selective imports bind lets (#3388): the checker read the imported
-/// let while the lowering found the file's own.
 fn check_selective_import_fn_collisions(
     prog: &ast::Program,
     table: &ImportTable,
@@ -255,19 +235,6 @@ fn check_selective_import_fn_collisions(
     }
 }
 
-/// Process one `import` declaration into `table`/`diagnostics`: canonical-name
-/// resolution (with `import self` special-casing), used-name derivation,
-/// ambiguous/duplicate-import diagnostics, and stdlib/selective-import
-/// registration. Verbatim text move of the loop body out of
-/// [`build_import_table`]; a `continue` in the original loop becomes an
-/// early `return` here (both simply skip the rest of this import and move
-/// on to the next one).
-/// The import table under construction.
-///
-/// The table and the two alias maps are one piece of state: a name is only
-/// registered after both maps agree it does not collide, and every registration
-/// writes all three. Passing them separately let a caller update the table
-/// without the maps, which is exactly the shape of a missed collision.
 struct ImportBuild<'a> {
     table: &'a mut ImportTable,
     diagnostics: &'a mut Vec<Diagnostic>,
@@ -303,41 +270,22 @@ fn build_import_table_process_import(
     register_import_selective(names, &canonical, table);
 }
 
-/// The last segment of an import path — the name the path introduces into
-/// scope.
-///
-/// An empty path yields an empty name rather than panicking. The parser does
-/// not produce one, but error recovery can, and an empty used-name is already a
-/// value the table handles: the unused-import lint skips it, so recovery stays
-/// quiet instead of aborting the whole check.
 fn import_leaf_name(path: &[Sym]) -> String {
     path.last().map(|s| s.to_string()).unwrap_or_default()
 }
 
-/// Steps 1-2 of [`build_import_table_process_import`]: build the canonical
-/// module name from the import path, resolving `import self` (and
-/// `import self.a.b`) — the resolver's registration is asymmetric (the
-/// project's own self-loaded modules use the path under `src/`, `a.b`
-/// (#2654); a dependency package's submodules use the FQN `<pkg>.a.b`);
-/// prefer the FQN when registered, then the path, then the bare leaf.
 fn resolve_import_canonical(path: &[Sym], module_name: Option<&str>, user_modules: &HashSet<Sym>) -> (String, bool) {
     let mut canonical = path.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(".");
     let is_self = path.first().map(|s| s.as_str()) == Some("self");
     if is_self {
         if path.len() == 1 {
-            // import self → package root name
             if let Some(mod_name) = module_name {
                 canonical = mod_name.to_string();
             }
         } else {
-            // import self.a.b → prefer "<module>.a.b" (a dependency's own
-            // submodule) if registered, else "a.b" (the project's module at
-            // src/a/b.almd, #2654), else the bare leaf "b".
             let leaf = import_leaf_name(path);
             let suffix = path[1..].iter().map(|s| s.as_str()).collect::<Vec<_>>().join(".");
             let fqn = module_name.map(|mod_name| format!("{}.{}", mod_name, suffix));
-            // A project module whose path is a stdlib module's name keeps
-            // its written `self.` key (#2864, `self_module_canonical`).
             let spelled = format!("self.{}", suffix);
             let first = path[1].as_str();
             let under_package_name = [format!("{first}.{suffix}"), format!("self.{first}.{suffix}")];
@@ -352,26 +300,18 @@ fn resolve_import_canonical(path: &[Sym], module_name: Option<&str>, user_module
     (canonical, is_self)
 }
 
-/// Step 3 of [`build_import_table_process_import`]: determine the used
-/// name (what the programmer writes to call functions). Verbatim text move.
 fn resolve_import_used_name(path: &[Sym], alias: &Option<Sym>, is_self: bool, canonical: &str) -> String {
     if let Some(a) = alias {
         a.to_string()
     } else if path.len() > 1 {
-        // Go-style: last segment is the namespace
         import_leaf_name(path)
     } else if is_self {
-        // import self → use the resolved package name
         canonical.split('.').last().unwrap_or(canonical).to_string()
     } else {
         import_leaf_name(path)
     }
 }
 
-/// Step 4 of [`build_import_table_process_import`]: collision detection —
-/// same `used_name` for different canonicals is an error. Returns `false`
-/// when the caller should stop processing this import (mirrors the
-/// original loop's `continue`). Verbatim text move.
 fn check_import_collision(
     used_name: &str, canonical: &str, import_spelling: &str, alias_to_canonical: &HashMap<String, String>,
     diagnostics: &mut Vec<Diagnostic>, span: &Option<ast::Span>,
@@ -389,8 +329,6 @@ fn check_import_collision(
     true
 }
 
-/// Step 5 of [`build_import_table_process_import`]: duplicate detection —
-/// same canonical imported twice is a warning. Verbatim text move.
 fn check_import_duplicate(
     used_name: &str, canonical: &str, canonical_to_alias: &HashMap<String, String>,
     diagnostics: &mut Vec<Diagnostic>, span: &Option<ast::Span>,
@@ -406,8 +344,6 @@ fn check_import_duplicate(
     }
 }
 
-/// Step 6 of [`build_import_table_process_import`]: register the resolved
-/// alias/canonical pair. Verbatim text move.
 fn register_import(
     used_name: &str, canonical: &str,
     alias_to_canonical: &mut HashMap<String, String>, canonical_to_alias: &mut HashMap<String, String>,
@@ -419,25 +355,16 @@ fn register_import(
     table.accessible.insert(sym(canonical));
 }
 
-/// Step 7 of [`build_import_table_process_import`]: stdlib detection.
-/// Verbatim text move.
 fn register_import_stdlib(used_name: &str, path: &[Sym], is_self: bool, table: &mut ImportTable) {
-    // `import self.net` brings the USER's `net` into scope, not the stdlib's
-    // (#2223): a self import never marks its leaf as a stdlib module, however
-    // the leaf is spelled.
     if crate::stdlib::is_any_stdlib(used_name) && !is_self {
         table.stdlib.insert(sym(used_name));
     }
-    // Also check canonical for multi-segment stdlib (unlikely but safe)
     let first_segment = path.first().map(|s| s.as_str()).unwrap_or("");
     if crate::stdlib::is_any_stdlib(first_segment) && !is_self {
         table.stdlib.insert(sym(first_segment));
     }
 }
 
-/// Step 8 of [`build_import_table_process_import`]: selective import —
-/// register each name → canonical module mapping so a bare call
-/// `from_string(x)` resolves to `json.from_string(x)`. Verbatim text move.
 fn register_import_selective(names: &Option<Vec<Sym>>, canonical: &str, table: &mut ImportTable) {
     if let Some(name_list) = names {
         for n in name_list {

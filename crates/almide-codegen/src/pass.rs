@@ -1,26 +1,10 @@
-//! Nanopass framework for semantic rewriting.
-//!
-//! Each pass does ONE thing. Passes compose into a pipeline.
-//! Target-specific passes are enabled/disabled per target.
-//!
-//! Inspired by:
-//! - Nanopass framework (Indiana University, Chez Scheme)
-//! - MLIR dialect conversion patterns
-//! - NLLB-200 Mixture of Experts (shared + language-specific)
-
 use almide_ir::IrProgram;
 use almide_lang::types::Ty;
-
-// ── Pass Result ──
-// Returned by each pass: the transformed program + whether anything changed.
 
 pub struct PassResult {
     pub program: IrProgram,
     pub changed: bool,
 }
-
-// ── Scope Context ──
-// Tracks where we are in the program during IR traversal.
 
 #[derive(Debug, Clone)]
 pub struct ScopeContext {
@@ -42,11 +26,6 @@ pub enum Target {
     Wgsl,
 }
 
-// ── Target Attributes ──
-// Attached to IR nodes by passes. Template renderer reads these.
-// Following CrossTL's attribute system + NMT interlingua insight:
-// "language-specific info is a removable offset on top of shared meaning"
-
 #[derive(Debug, Clone, Default)]
 pub struct TargetAttrs {
     /// Rust: wrap in `?` for auto-propagation
@@ -64,11 +43,6 @@ pub struct TargetAttrs {
     /// Rust: top-level let → LazyLock
     pub lazy_init: bool,
 }
-
-// ── Nanopass Trait ──
-// Each pass implements this trait. Passes are composable and independent.
-// A pass receives the full program (for global analysis) but should
-// only modify what it's responsible for.
 
 pub trait NanoPass: std::fmt::Debug {
     /// Human-readable name for this pass (for logging/debugging)
@@ -225,15 +199,10 @@ fn count_incomplete_types(program: &IrProgram) -> (usize, usize) {
     (unknowns, typevars)
 }
 
-// ── Pass Pipeline ──
-// Ordered list of passes. Target-specific passes are skipped for other targets.
-
 pub struct Pipeline {
     passes: Vec<Box<dyn NanoPass>>,
 }
 
-/// splitmix64 — the shuffle's seeded generator: deterministic per seed and
-/// dependency-free, so `ALMIDE_SHUFFLE_PASSES=<seed>` names one order.
 struct SplitMix64(u64);
 
 impl SplitMix64 {
@@ -247,7 +216,6 @@ impl SplitMix64 {
 }
 
 impl Pipeline {
-    /// The names of the passes this pipeline declares, in declared order.
     pub(crate) fn pass_names(&self) -> Vec<String> {
         self.passes.iter().map(|p| p.name().to_string()).collect()
     }
@@ -268,11 +236,6 @@ impl Pipeline {
         self.order(target, seed).into_iter().map(|i| self.passes[i].name()).collect()
     }
 
-    /// The indices of the passes that run for `target`, in the DECLARED order
-    /// — or, under a shuffle seed, in a random order consistent with every
-    /// declared `depends_on` / `run_before` edge and every barrier. Kahn's
-    /// algorithm over those edges, the ready set drawn by a seeded
-    /// generator; a seed that does not parse runs the declared order.
     pub(crate) fn order(&self, target: Target, seed: Option<&str>) -> Vec<usize> {
         let live: Vec<usize> = (0..self.passes.len())
             .filter(|&i| self.passes[i].targets().map_or(true, |ts| ts.contains(&target)))
@@ -300,13 +263,6 @@ impl Pipeline {
         out
     }
 
-    /// The edges the shuffle must respect, over positions in `live`:
-    /// `after[a]` holds every live `b` that must run AFTER `a` — from each
-    /// pass's `depends_on` / `run_before`, from every barrier (everything
-    /// declared before it precedes it, everything after follows it), and
-    /// from `ALMIDE_PASS_EDGES=A<B,C<D`, the extra edges the bisection
-    /// instrument (`scripts/pass-shuffle-bisect.py`) forces to find the
-    /// pair a divergence needs declared.
     fn declared_edges(&self, live: &[usize]) -> Vec<Vec<usize>> {
         let position = |name: &str| live.iter().position(|&i| self.passes[i].name() == name);
         let n = live.len();
@@ -333,19 +289,6 @@ impl Pipeline {
         after
     }
 
-    // ── `Pipeline::run` main-loop-body extraction (cog>100 decomposition,
-    // pattern 2) ──
-    //
-    // Each of these is a 1:1 text-move of one step of the per-pass loop
-    // body. `executed`/`program` are threaded through explicitly (by `&`/
-    // `&mut`/return-and-reassign) exactly as the inline loop did — nothing
-    // reads a value a LATER iteration's step produces, and within one
-    // iteration the steps run in the same fixed order as before.
-
-    /// Validate a pass's declared `depends_on`/`run_before` dependency
-    /// edges against what has executed so far. Panics on violation exactly
-    /// like the original inline checks. `executed`/`in_pipeline` are
-    /// read-only here.
     fn validate_pass_deps(
         pass: &dyn NanoPass,
         all_passes: &[Box<dyn NanoPass>],
@@ -353,8 +296,6 @@ impl Pipeline {
         executed: &[&str],
         in_pipeline: &std::collections::HashSet<&str>,
     ) {
-        // After-deps: every declared dep PRESENT in this pipeline must
-        // already have executed (target-conditional, #559).
         for dep in pass.depends_on() {
             if in_pipeline.contains(dep) && !executed.contains(&dep) {
                 panic!(
@@ -364,8 +305,6 @@ impl Pipeline {
                 );
             }
         }
-        // Before-deps: any PRESENT pass declaring `run_before(this)` must
-        // already have executed when `this` runs (#559).
         let this_name = pass.name();
         for other in all_passes {
             if !other.targets().map_or(true, |ts| ts.contains(&target)) { continue; }
@@ -379,7 +318,6 @@ impl Pipeline {
         }
     }
 
-    /// Run one pass with profiling + optional IR dump.
     fn run_pass_with_dump(
         pass: &dyn NanoPass,
         program: IrProgram,
@@ -388,14 +326,9 @@ impl Pipeline {
         dump_passes: &[&str],
     ) -> IrProgram {
         let pass_name = pass.name();
-        // Debug aid: name each pass BEFORE it runs, so a pass that never
-        // returns (infinite recursion → stack overflow) is identifiable —
-        // the ALMIDE_PROFILE line only prints on completion.
         if almide_base::env::flag("ALMIDE_TRACE_PASSES") {
             eprintln!("[pass:start] {}", pass_name);
         }
-        // Time only through the wasm-safe shim (raw std::time is forbidden in
-        // this crate — it panics on the wasm32-unknown-unknown playground).
         let _pass_t = almide_base::profile::ProfileTimer::start(
             almide_base::env::flag("ALMIDE_PROFILE"),
         );
@@ -406,7 +339,6 @@ impl Pipeline {
         }
         let program = result.program;
 
-        // IR dump (opt-in via ALMIDE_DUMP_IR=all or ALMIDE_DUMP_IR=pass1,pass2)
         if dump_all || dump_passes.iter().any(|p| p.eq_ignore_ascii_case(pass_name)) {
             eprintln!("── IR after {} ──{}──",
                 pass_name,
@@ -414,7 +346,6 @@ impl Pipeline {
             if let Ok(json) = serde_json::to_string_pretty(&program) {
                 eprintln!("{}", json);
             } else {
-                // Fallback: debug format
                 eprintln!("{:#?}", program);
             }
             eprintln!("── end {} ──\n", pass_name);
@@ -422,9 +353,6 @@ impl Pipeline {
         program
     }
 
-    /// Inter-pass IR verification, after every pass in every profile: the IR
-    /// verifier, then the postconditions of the pass that just ran (`idx`)
-    /// AND of every pass that ran before it (`done`).
     fn verify_after_pass(passes: &[Box<dyn NanoPass>], idx: usize, done: &[usize], program: &IrProgram) {
         let pass_name = passes[idx].name();
         let errors = almide_ir::verify_program(program);
@@ -433,20 +361,10 @@ impl Pipeline {
             for e in &errors {
                 eprintln!("  {}", e);
             }
-            // No warn-mode: a DETECTED violation is fatal in every
-            // profile (release-parity §10 — the v0.25.0 lesson:
-            // a warning's audience cannot fix a compiler bug).
             panic!("IR verification failed after pass '{}'", pass_name);
         }
 
-        // Postcondition verification: the pass's own, then every one
-        // established earlier that must still hold.
         let mut violations = verify_postconditions(pass_name, program, &passes[idx].postconditions());
-        // #3164: an unresolved type surviving the type-resolving passes is
-        // refused by the codegen-entry gate's controlled error (function +
-        // span, exit 1) — the same verdict it reaches at the end of the
-        // pipeline, without the panic and backtrace these postconditions used
-        // to raise first. A violation the gate does not see still panics.
         if matches!(pass_name, "LambdaTypeResolve" | "ConcretizeTypes") && !violations.is_empty() {
             crate::pass_concretize_types::assert_types_concretized(program);
         }
@@ -459,11 +377,6 @@ impl Pipeline {
         }
     }
 
-    /// A postcondition is MONOTONE: it holds from the pass that establishes
-    /// it to the end of the pipeline (rustc's `validate_body` is indexed by
-    /// `MirPhase`, Swift's SIL verifier by `SILStage`, for the same reason).
-    /// A later pass that reintroduces a shape an earlier pass lowered breaks
-    /// the invariant downstream passes rely on; this names both passes.
     fn established_violations(passes: &[Box<dyn NanoPass>], done: &[usize], after: &str, program: &IrProgram) -> Vec<String> {
         done.iter()
             .flat_map(|&i| {
@@ -480,39 +393,17 @@ impl Pipeline {
         let mut executed: Vec<&str> = Vec::new();
         let mut done: Vec<usize> = Vec::new();
 
-        // ALMIDE_DUMP_IR: dump IR after specified passes (comma-separated, or "all")
         let dump_filter = almide_base::env::var("ALMIDE_DUMP_IR");
         let dump_all = dump_filter.as_deref() == Some("all");
         let dump_passes: Vec<&str> = dump_filter.as_deref()
             .filter(|s| *s != "all")
             .map(|s| s.split(',').map(str::trim).collect())
             .unwrap_or_default();
-        // Contract-level checks (the IR verifier + every established pass
-        // postcondition) run after EVERY pass in EVERY profile, and a
-        // detected violation is fatal (§10 release parity). Until now the
-        // per-pass walk was debug / `ALMIDE_VERIFY_IR` only, on a cost
-        // claim of ~1.2 s per file that no longer held: measured over the
-        // 218 files of spec/lang, `--target rust` emission takes 5.75 s
-        // without the walk and 7.54 s with it — ~8 ms per file, a rounding
-        // error next to rustc. A release binary that skipped the walk was
-        // the one profile whose IR nobody checked; that profile is the one
-        // that ships. `ALMIDE_IR_FAULT=<pass>` (harness) injects a
-        // violation after the named pass so the gate can be watched turning
-        // red in the release binary (tests/ir_verify_every_profile_test.rs).
         let fault_after = almide_base::env::var("ALMIDE_IR_FAULT");
 
-        // #912 pass-ordering lens: `ALMIDE_SKIP_PASS=Name[,Name…]` skips the
-        // named passes. A hunt instrument, not a user feature: the spec suite
-        // run with an OPTIONAL pass skipped must not change program OUTPUT —
-        // a silent value diff is a pass-dependency hole, while a dep-edge
-        // panic or compile error is the system refusing loudly. Zero-cost
-        // when unset (parsed once, out of the loop).
         let skip_passes: Vec<String> = almide_base::env::var("ALMIDE_SKIP_PASS")
             .map(|s| s.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect())
             .unwrap_or_default();
-        // A name that is no declared pass of any target's pipeline would skip
-        // nothing, and the hunt would read "output unchanged" for a pass it
-        // never removed: refused, against the declared pass names.
         if !skip_passes.is_empty() {
             let known = crate::target::every_pass_name();
             if let Some(unknown) = skip_passes.iter().find(|s| !known.iter().any(|k| k.eq_ignore_ascii_case(s))) {
@@ -520,32 +411,18 @@ impl Pipeline {
             }
         }
 
-        // #559: the names of passes that WILL run in THIS target's pipeline.
-        // Dep edges are enforced ONLY against this set, so a wasm-arm pass can
-        // depend on a Rust-only pass (absent here) without panicking — the edge
-        // is vacuous, not violated.
         let in_pipeline: std::collections::HashSet<&str> = self.passes.iter()
             .filter(|p| p.targets().map_or(true, |ts| ts.contains(&target)))
             .map(|p| p.name())
             .collect();
-        // #2186 step 4: `ALMIDE_SHUFFLE_PASSES=<seed>` runs the passes in a
-        // random order that respects every DECLARED edge and barrier — and
-        // nothing else. The declared order is one such order; if another
-        // one emits different Rust, a dependency is missing its declaration.
-        // `scripts/check-pass-shuffle.sh` byte-diffs the corpus under it.
         let shuffle_seed = almide_base::env::var("ALMIDE_SHUFFLE_PASSES");
         let order = self.order(target, shuffle_seed.as_deref());
         if let Some(seed) = &shuffle_seed {
-            // The order under this seed, so a byte-diff names its witness.
             let names: Vec<&str> = order.iter().map(|&i| self.passes[i].name()).collect();
             eprintln!("[almide] ALMIDE_SHUFFLE_PASSES={seed} order: {}", names.join(" "));
         }
         for &idx in &order {
             let pass = &self.passes[idx];
-            // #912 lens skip: the skipped pass stays OUT of `executed`, so a
-            // later pass that declared a dep edge on it panics loudly in
-            // `validate_pass_deps` — an undeclared dependency is exactly what
-            // the hunt is for.
             if skip_passes.iter().any(|s| s.eq_ignore_ascii_case(pass.name())) {
                 continue;
             }
@@ -557,23 +434,15 @@ impl Pipeline {
                 Self::inject_ir_fault(&mut program);
             }
 
-            // Inter-pass IR verification, every pass, every profile.
             Self::verify_after_pass(&self.passes, idx, &done, &program);
 
             executed.push(pass_name);
             done.push(idx);
         }
 
-        // The last pass's walk above IS the end-of-pipeline verification
-        // (#532): the IR the emitter reads verified, in every profile.
         program
     }
 
-    /// The `ALMIDE_IR_FAULT` fault: bind one function's locals in a second
-    /// function, the `verify_binder_ownership` violation (#2186) — a
-    /// duplicate of the first function that has a param or a binder. The
-    /// program then fails the walk after the named pass, in the profile
-    /// that runs it: the release binary's evidence that the walk runs.
     fn inject_ir_fault(program: &mut IrProgram) {
         let Some(victim) = program.functions.iter().find(|f| !f.params.is_empty()).cloned() else {
             panic!("ALMIDE_IR_FAULT: no function with a param to duplicate");
@@ -583,12 +452,6 @@ impl Pipeline {
         program.functions.push(twin);
     }
 }
-
-// ── Built-in Passes ──
-//
-// Each concrete pass lives in its own `pass_*.rs` file. This file defines
-// the trait, the pipeline runner, and the thin wrappers for passes whose
-// logic also lives elsewhere (BorrowInsertion, FanLowering, ...).
 
 #[derive(Debug)]
 pub struct BorrowInsertionPass;
@@ -606,9 +469,6 @@ impl NanoPass for BorrowInsertionPass {
             super::pass_borrow_inference::commit_chain_source_modes(&mut program, &sigs);
             super::pass_borrow_inference::insert_borrows_at_call_sites(&mut program, &sigs);
         }
-        // Unconditional: an argument that rebinds a variable an earlier
-        // argument reads conflicts with a runtime fn's by-reference source
-        // even in a program with no inferred user-fn signature (#3801).
         super::pass_borrow_inference::hoist_conflicting_reads(&mut program);
         PassResult { program, changed }
     }
@@ -620,14 +480,10 @@ pub struct FanLoweringPass;
 impl NanoPass for FanLoweringPass {
     fn name(&self) -> &str { "FanLowering" }
     fn targets(&self) -> Option<Vec<Target>> {
-        None // All targets need this
+        None
     }
 
-    /// Strips the auto-`Try` inside fan arms, so the `Try` has to be there.
     fn depends_on(&self) -> Vec<&'static str> { vec!["ResultPropagation"] }
-    /// The declared order, which nothing held: with `NormalizeRuntimeCalls`
-    /// first, `fan_ordered_arms.almd` renders its fan arms differently (the
-    /// pass-order shuffle's bisect, seeds 4, 5, 11 and more on develop).
     fn run_before(&self) -> Vec<&'static str> { vec!["NormalizeRuntimeCalls"] }
     fn run(&self, mut program: IrProgram, _target: Target) -> PassResult {
         super::pass_fan_lowering::strip_fan_auto_try(&mut program);
@@ -638,9 +494,6 @@ impl NanoPass for FanLoweringPass {
 
 #[cfg(test)]
 mod shuffle_tests {
-    //! The seeded order respects every declared edge and barrier, is
-    //! deterministic per seed, actually varies across seeds, and refuses a
-    //! cycle — the properties `ALMIDE_SHUFFLE_PASSES` rests on (#2186).
     use super::*;
 
     #[derive(Debug)]
@@ -671,7 +524,6 @@ mod shuffle_tests {
     #[test]
     fn the_declared_order_is_the_order_without_a_seed() {
         assert_eq!(pipeline().order_names(Target::Rust, None), vec!["Unify", "Barrier", "A", "B", "C", "D", "E"]);
-        // An unparsable seed is no seed.
         assert_eq!(pipeline().order_names(Target::Rust, Some("x")), vec!["Unify", "Barrier", "A", "B", "C", "D", "E"]);
     }
 
@@ -694,8 +546,6 @@ mod shuffle_tests {
 
     #[test]
     fn a_pass_absent_from_the_target_is_neither_run_nor_an_edge() {
-        // A Rust-only pass that must precede `X`: the Wgsl arm runs `X`
-        // alone, and the edge to the absent pass is vacuous, not a panic.
         let pl = Pipeline::new()
             .add(P { name: "R", after: vec![], before: vec!["X"], barrier: false, rust_only: true })
             .add(p("X"));

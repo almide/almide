@@ -1,11 +1,3 @@
-//! A native module may set the program's allocator (#5130): a `native/*.rs`
-//! shim with a `#[global_allocator]`, as a `[native-deps]` mimalloc is
-//! installed. The release build then links no backtrace split (its printer
-//! allocates through the default allocator), and `--heap-cap`, which sets its
-//! own allocator, is refused with a reason instead of rustc's duplicate
-//! `#[global_allocator]` error. The allocator here is std's `System` wrapped
-//! in a counter, so the test needs no crate from the network.
-
 use std::process::Command;
 
 fn almide() -> &'static str {

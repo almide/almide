@@ -1,20 +1,9 @@
-// Structural Rust equality is available only where the declared language
-// types establish the same relation. In particular an i64 lane may contain
-// float bits or an address: its machine spelling is not that evidence.
 impl Derive<'_> {
-    /// Aggregate Set members need the same source-field equality check as
-    /// Map keys. Do this during derivation, before the table is installed.
-    /// Any other element is refused: the set type is pruned and every fn
-    /// that names it walls (#4799: the refusal is a `wall`, not a bare
-    /// `false`).
     fn set_element_type(&self, t: &almide_lang::types::Ty) -> Result<(), crate::lower::LowerError> {
         use almide_lang::types::{constructor::TypeConstructorId as C, Ty};
         match t {
             Ty::Int | Ty::Int8 | Ty::Int16 | Ty::Int32 | Ty::Int64 | Ty::UInt8 | Ty::UInt16 | Ty::UInt32 | Ty::UInt64 | Ty::String | Ty::Bytes => Ok(()),
             Ty::Applied(C::List | C::Set | C::Option, a) if a.len() == 1 => self.set_element_type(&a[0]),
-            // A generated type whose Float components compare per field
-            // (`source_equalities`) is a key too: its key bytes encode each
-            // Float canonically (ALS-C11, render_native_key_encode.rs).
             Ty::Named(..) | Ty::Tuple(_) | Ty::Record { .. } => if self.exact_eq_type(t, &mut Default::default()) || self.float_key_type(t, &mut Default::default()) {
                 Ok(())
             } else {
@@ -26,17 +15,12 @@ impl Derive<'_> {
     fn exact_eq_decl(&self, n: &str, visiting: &mut std::collections::BTreeSet<String>) -> bool {
         if REGION_NAMES.with(|r| r.borrow().contains(n)) { return false; }
         let Some((_, cases)) = self.decls.get(n) else { return false };
-        // Recursive ordinary enums compare their boxed values structurally.
-        // This is a greatest fixpoint over the source fields; any unsupported
-        // leaf still rejects the entire connected comparison.
         if !visiting.insert(n.to_string()) { return true; }
         let ok = cases.iter().all(|(_, fs)| fs.iter().all(|t| self.exact_eq_type(t, visiting)));
         visiting.remove(n);
         ok
     }
 
-    /// A generated type every field of which `field_eq` compares by its source
-    /// type: exact, a Float or Float32 lane, a List of one, or such a type.
     fn float_key_type(&self, t: &almide_lang::types::Ty, visiting: &mut std::collections::BTreeSet<String>) -> bool {
         use almide_lang::types::{constructor::TypeConstructorId as C, Ty};
         let field = |t: &Ty, visiting: &mut std::collections::BTreeSet<String>| match t {
@@ -70,9 +54,6 @@ impl Derive<'_> {
             Ty::Tuple(es) => es.iter().all(|t| self.exact_eq_type(t, visiting)),
             Ty::Record { fields } => fields.iter().all(|(_, t)| self.exact_eq_type(t, visiting)),
             Ty::Applied(C::List | C::Option | C::Result, args) => args.iter().all(|t| self.exact_eq_type(t, visiting)),
-            // The runtime types' own PartialEq is the language's `==`: Value's is
-            // `value_eq_ref`, a Map's and a Set's compare members independently of
-            // insertion order. It holds only over members that compare exactly.
             t if crate::lower::is_value_ty(t) => true,
             Ty::Applied(C::Map | C::Set, args) => args.iter().all(|t| self.exact_eq_type(t, visiting)),
             Ty::Named(_, _) => self.exact_eq_decl(&block_key(t), visiting),
@@ -80,13 +61,7 @@ impl Derive<'_> {
         }
     }
 
-    /// A struct or enum Rust cannot derive equality for, but whose every
-    /// field has a source comparison, gets those comparisons (#4687): a Float
-    /// lane compares as the float it holds, a generated field type by its own
-    /// derived or generated equality. A greatest fixpoint, so a recursive type
-    /// keeps its comparison; a field without one removes the type.
     fn source_equalities(&self, decls: &mut [RecDecl], names: &[String]) {
-        // Each case's source field types and native field kinds, in tag order.
         type Case = (Vec<almide_lang::types::Ty>, Vec<NTy>);
         let source = |i: usize| -> Option<Vec<Case>> {
             let d = &decls[i];
@@ -133,12 +108,9 @@ impl Derive<'_> {
     }
 }
 
-/// How one field of a generated struct or enum case compares by its source type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FieldEq { Exact, F64Bits, F32Bits, VecF64Bits, VecF32Bits }
 
-/// Generated type `j`'s Rust `==` is its language equality: derived, generated
-/// by [`Derive::source_equalities`], or a list/option of such elements.
 fn compares(j: usize, decls: &[RecDecl], kept: &[bool], depth: u8) -> bool {
     let Some(d) = decls.get(j) else { return false };
     d.eq_safe || kept[j] || (depth < 8 && match d.list_of.or(d.option_of) {
@@ -147,8 +119,6 @@ fn compares(j: usize, decls: &[RecDecl], kept: &[bool], depth: u8) -> bool {
     })
 }
 
-/// One field's comparison of `a` with `b`; `d` dereferences a bound field
-/// (an enum case's bindings are references, a struct's fields are places).
 fn field_eq_expr(f: FieldEq, a: &str, b: &str, d: &str) -> String {
     let bits = |w: &str, u: &str, x: &str, y: &str| format!("{w}::from_bits({x} as {u}) == {w}::from_bits({y} as {u})");
     match f {
@@ -162,8 +132,6 @@ fn field_eq_expr(f: FieldEq, a: &str, b: &str, d: &str) -> String {
     }
 }
 
-/// The `impl PartialEq` of a generated type with [`RecDecl::eq_fields`]: a
-/// struct compares its fields, an enum its tags and then the case's fields.
 fn source_eq_impl(i: u16, d: &RecDecl) -> String {
     let Some(eqs) = &d.eq_fields else { return String::new() };
     let all = |fs: &[FieldEq], a: &dyn Fn(usize) -> String, b: &dyn Fn(usize) -> String, deref: &str| -> String {
@@ -184,8 +152,6 @@ fn source_eq_impl(i: u16, d: &RecDecl) -> String {
     format!("impl PartialEq for {n} {{\n    fn eq(&self, o: &Self) -> bool {{\n        {body}\n    }}\n}}\n\n")
 }
 
-/// A generic comparison's actual source type. Float is native f64 only at
-/// the scalar boundary; nested Float/Float32 still uses integer bit lanes.
 pub(crate) fn source_comparison_agrees(t: &almide_lang::types::Ty, cap: almide_lang::capability_bounds::Cap, scalar: bool) -> bool {
     use almide_lang::{capability_bounds::Cap, types::{constructor::TypeConstructorId as C, Ty}};
     match t {
@@ -242,8 +208,6 @@ mod equality_tests {
         let decls = derive_records(&layouts, &Default::default(), &roots);
         assert!(!decls.iter().any(|d| d.name == block_key(&Ty::set_of(bad.clone()))));
         let _guard = install(decls);
-        // A Float field compares per field and keys by its canonical bits
-        // (ALS-C11); an Option[Float] field rides a lane no key equality reads.
         for ty in [good, floats, pair] {
             assert!(is_native_set(&Ty::set_of(ty.clone())));
             let i = rec_index(&block_key(&ty)).expect("the block's record is registered");
@@ -252,11 +216,6 @@ mod equality_tests {
         assert!(!is_native_set(&Ty::set_of(bad)));
     }
 
-    /// A Set element with no key equality or runtime representation (a
-    /// Float two runtime containers deep, `Set[List[List[Float]]]`) is refused
-    /// by a `wall` (#4799): no set table is derived for it and it is not a
-    /// native set. A List or Option of Floats holds real floats (ALS-C11) and
-    /// an Option of an exact element is exact (`Set[Option[Int]]`, #4006).
     #[test]
     fn a_set_element_without_exact_equality_is_a_wall() {
         let floats = Ty::set_of(Ty::list(Ty::Float));
@@ -296,9 +255,6 @@ mod equality_tests {
         }
     }
 
-    /// #4687: a comparison over a struct holding a Value, a Map or a Float has
-    /// the language's equality — derived where Rust's agrees, generated per
-    /// field where a Float rides its bit lane — or none at all.
     #[test]
     fn value_map_and_float_fields_get_their_source_equality() {
         use almide_lang::capability_bounds::Cap;

@@ -1,15 +1,3 @@
-//! A program that runs as its p3 component on the embedded lane (one naming
-//! the full-response http family, ADR-0023 step 7) resolves relative paths
-//! against the launcher's working directory, as native and the core-module
-//! route do.
-//!
-//! The guest resolves relative paths against `ALMIDE_CWD`, else `PWD`
-//! (#874). Native's child is handed `ALMIDE_CWD`; the component route only
-//! inherited the environment, so a parent that set the child's cwd without
-//! updating `PWD` had the component read the parent's directory instead.
-//! Found by the ADR-0027 sandbox campaign (`xtarget-fuzz run --focus
-//! http.put_response`): `fs.exists("empty.txt")` in the seeded sandbox
-//! answered false on the embedded lane only.
 use std::path::Path;
 use std::process::Command;
 

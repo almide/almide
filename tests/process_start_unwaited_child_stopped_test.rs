@@ -1,28 +1,15 @@
-//! #4214: when a program exits, every child it started with `process.start`
-//! and has neither waited on nor stopped is stopped the way `process.stop`
-//! stops it, before the exit status is reported — on each exit route: main
-//! returns, `process.exit`, and an effect error ending main. A child already
-//! waited on or stopped is left as it was, and the exit is neither delayed
-//! to the child's own end nor turned into an error.
-//!
-//! Each program prints the pid of a `sleep 30` it started and leaves running;
-//! after `almide run` returns, that pid must no longer exist.
 #![cfg(unix)]
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-/// `ALMIDE_BIN` runs the cells against another build (A/B); the default is
-/// this workspace's binary.
 fn almide() -> String {
     std::env::var("ALMIDE_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_almide").to_string())
 }
 
-/// `(stdout, stderr without the `[almide]` banner lines, exit code, wall time)`.
 fn run(source: &str) -> (String, String, Option<i32>, Duration) {
     run_on(source, &[])
 }
 
-/// [`run`] with extra `almide run` flags (`--target wasm`: the embedded host).
 fn run_on(source: &str, extra: &[&str]) -> (String, String, Option<i32>, Duration) {
     let dir = tempfile::tempdir().expect("tempdir");
     let file = dir.path().join("exit_children.almd");
@@ -38,7 +25,6 @@ fn run_on(source: &str, extra: &[&str]) -> (String, String, Option<i32>, Duratio
     (String::from_utf8_lossy(&out.stdout).into_owned(), stderr, out.status.code(), elapsed)
 }
 
-/// Whether a process `pid` exists (`kill -0`, the shell builtin).
 fn alive(pid: i64) -> bool {
     Command::new("sh")
         .arg("-c")
@@ -48,7 +34,6 @@ fn alive(pid: i64) -> bool {
         .unwrap_or(false)
 }
 
-/// The pid on the stdout line `<tag> <pid>`.
 fn pid_of(stdout: &str, tag: &str) -> i64 {
     stdout
         .lines()
@@ -57,8 +42,6 @@ fn pid_of(stdout: &str, tag: &str) -> i64 {
         .unwrap_or_else(|| panic!("no `{tag} <pid>` line in stdout:\n{stdout}"))
 }
 
-/// Assert `pid` is gone. A child killed past its grace may still be a zombie
-/// for a moment after its parent ended (init reaps it), so look for a while.
 fn assert_gone(pid: i64, what: &str) {
     let until = Instant::now() + Duration::from_secs(5);
     while alive(pid) {
@@ -118,9 +101,6 @@ fn children_already_waited_on_or_stopped_are_left_alone() {
     assert_gone(pid_of(&stdout, "child"), "main returns after a wait and a stop");
 }
 
-/// C-437's fixture observes itself: run with its own path as the argument it
-/// runs that binary as the parent once per exit route and reports whether the child the
-/// parent left running still exists after the parent ended.
 #[test]
 fn the_c437_fixture_sees_every_route_stop_the_child() {
     let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/spec/native_only/process_start_exit_stops_children.almd");
@@ -128,8 +108,6 @@ fn the_c437_fixture_sees_every_route_stop_the_child() {
     let bin = dir.path().join("process_start_exit_stops_children");
     let build = Command::new(almide()).arg("build").arg(fixture).arg("-o").arg(&bin).output().expect("build");
     assert!(build.status.success(), "build failed: {}", String::from_utf8_lossy(&build.stderr));
-    // Timed apart from the build: an exit that waited for its `sleep 30`
-    // would also find the child gone afterwards, so the clock is the witness.
     let start = Instant::now();
     let out = Command::new(&bin).arg(&bin).output().expect("run the fixture");
     let elapsed = start.elapsed();
@@ -146,9 +124,6 @@ fn the_c437_fixture_sees_every_route_stop_the_child() {
     assert!(elapsed < Duration::from_secs(20), "an exit waited for its child: {elapsed:?}");
 }
 
-/// #4347 / #4348: the embedded wasm host (`almide run --target wasm`) stops
-/// the run's unwaited children at its end on every route native does, with
-/// the same exit code and stderr.
 #[test]
 fn the_embedded_wasm_host_stops_an_unwaited_child_on_every_exit_route() {
     let routes = [
@@ -170,9 +145,6 @@ fn the_embedded_wasm_host_stops_an_unwaited_child_on_every_exit_route() {
     }
 }
 
-/// The C-445 fixture on both legs: run with a route and `pid`, it prints the
-/// pid of the child it leaves running; after `almide run` ends the pid must
-/// be gone, native and embedded wasm alike.
 #[test]
 fn the_embedded_cross_fixture_sees_both_legs_stop_the_child() {
     let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/spec/embedded_cross/process_start_run_end_stops_children.almd");

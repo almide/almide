@@ -1,10 +1,3 @@
-//! #2758 (#1696 step 4) — `for (k, v) in m` in the structural witness. The
-//! walk's cursor takes a credit on the subject before the loop (a borrowed
-//! subject is shared, `a`; an owned one is the cursor's own block, `i`) and
-//! releases it after the loop (`d`). Each entry is one activation whose key
-//! and value are views of the entry's slots. An exit from the body releases
-//! the cursor's credit on its own edge (#3374), so that frame certifies too.
-
 const PROGRAM: &str = r#"fn make(n: Int) -> Map[String, Int] = ["a": n, "b": n + 1]
 
 fn walk(m: Map[String, Int]) -> Int = {
@@ -55,23 +48,11 @@ fn witnesses() -> std::collections::BTreeMap<String, String> {
 
 #[test]
 fn map_walks_witness_the_cursor_credit_and_views() {
-    // ONE test: the witness sink is process-global.
     let w = witnesses();
     let expect = [
-        // The borrowed param holds no credit (an empty line); the cursor
-        // shares the subject and releases it after the loop (`ad`); the key
-        // is a view of its entry's slot (an empty activation line).
         ("walk", "\nad\n\n"),
-        // arg_temps.rs names the produced subject first: a bound block (`i`),
-        // read by the walk (`b`), released at the exit (`d`); the cursor
-        // shares it like a borrowed one (`ad`).
         ("walk_fresh", "ibd\nad\n\n"),
-        // #3374: the `!` exit releases the cursor's credit through its exit
-        // plan (`d` on that path), the loop end on the other — `ad` either
-        // way. The carrier is read and moved out on the err path (`ibadm`)
-        // or released on the ok path (`ibd`).
         ("walk_exit", "\nad\n\n\n{ibadm|ibd}\nim\n"),
-        // A guard return out of the body releases it on its edge too.
         ("walk_guard", "\nad\n\n"),
     ];
     for (name, cert) in expect {

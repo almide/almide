@@ -1,54 +1,3 @@
-//! Borrow joins (#3532): which if-as-value joins the native render may realize
-//! as a BORROW of the value an arm selects, instead of an owned copy.
-//!
-//! `if c then x else x2` over two live heap values lowers to
-//!
-//! ```text
-//! IfThen { cond, dst: d }
-//!   Dup { dst: a, src: x }   Consume { a }   Else { val: a }
-//!   Dup { dst: b, src: x2 }  Consume { b }   EndIf { val: b }
-//! ```
-//!
-//! In MIR a `Dup` is a share; the native render owns every `Vec`/`String`
-//! local, so it realized each `Dup` as a deep copy and the selection cost
-//! O(len) per evaluation where wasm pays a count increment. When the join is
-//! only READ and no arm's source is written while the join is live, the
-//! share is exactly a Rust shared borrow: `let a: &[i64] = &x; d = a;`.
-//!
-//! The decision is made here, over the MIR alone, and the render only
-//! realizes it. The MIR itself is unchanged, so the ownership certificate and
-//! every witness keep judging the same ops: a borrow is the share the `Dup`
-//! already names, held for no longer than the join it feeds.
-//!
-//! A join is a borrow join when ALL of these hold (each one is what rustc
-//! needs to accept the borrow; a render rustc rejects is a failed build, not
-//! a fallback, so the conditions are conservative):
-//! 1. each arm yields the `dst` of a `Dup` inside that arm whose `src` is
-//!    defined before the `IfThen` (a param or an earlier value), and that
-//!    `dst` is touched by nothing but its `Consume` and the yield;
-//! 2. every use of the join is a read the render passes by reference — a
-//!    call argument, an element read, a `Borrow`, or its scope-end drop —
-//!    so it is never moved, returned, stored, rebound or yielded on;
-//! 3. no op from the `IfThen` to the join's last read (stretched to the end
-//!    of any later loop that reads it, and over the `SetLocal` of a
-//!    self-append window the read opens, which renders as an in-place
-//!    `push_str`) rebinds, writes, consumes, returns or makes unique an arm's
-//!    source.
-//!
-//! Two shapes extend these (#3453 on this render):
-//! * a join read through its own slots — a record's fields (`(a ?? b).f`) —
-//!   is still only read: the address of the join feeds loads and nothing
-//!   else, and the join stays borrowable to the last read of what those
-//!   loads lend in turn;
-//! * the present arm of an element Option's `?? fallback` whose carrier is
-//!   held as the lent element (`Option<&A>`,
-//!   `render_native_borrow_read::borrowed_options`) yields the payload read
-//!   it makes under the carrier's own tag test: that read is a reference
-//!   into a list param the function borrows, alive for the whole function;
-//! * the other arm of a join whose first arm is one of the above may yield a
-//!   string literal it builds itself: a literal is immortal text, so the join
-//!   holds it as a `&'static str` and there is no source to write.
-
 use crate::lower::LowerError;
 use crate::mir_ops::{defined_value, op_values};
 use crate::render_native::{render_dup, var, NTy};
@@ -56,8 +5,6 @@ use crate::{CallArg, MirFunction, Op, PrimKind, ValueId};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-/// The joins the native render realizes as borrows, and the arm `Dup`s that
-/// feed them.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct BorrowJoins {
     /// `IfThen` dsts rendered as a shared reference.
@@ -66,7 +13,6 @@ pub(crate) struct BorrowJoins {
     pub arms: BTreeSet<ValueId>,
 }
 
-/// Every borrow join in `func` (see the module docs for the conditions).
 pub(crate) fn borrow_joins(func: &MirFunction, lent: &BTreeSet<ValueId>) -> BorrowJoins {
     let facts = Facts::of(func, lent);
     let mut out = BorrowJoins::default();
@@ -80,18 +26,11 @@ pub(crate) fn borrow_joins(func: &MirFunction, lent: &BTreeSet<ValueId>) -> Borr
     out
 }
 
-/// Per-function indexes the conditions read.
 struct Facts {
-    /// value → the op index that defines it (params are absent: defined before op 0).
     def_at: BTreeMap<ValueId, usize>,
-    /// value → the indexes of every op that touches it.
     touched_at: BTreeMap<ValueId, Vec<usize>>,
-    /// `(LoopStart, LoopEnd)` index pairs.
     loops: Vec<(usize, usize)>,
-    /// address value → the block it points into.
     root: BTreeMap<ValueId, ValueId>,
-    /// The payload reads of the lent element Options (`lent`) that render as
-    /// the lent reference: read → its carrier.
     lent_reads: BTreeMap<ValueId, ValueId>,
 }
 
@@ -143,7 +82,6 @@ impl Facts {
         self.touched_at.get(&v).map_or(&[], Vec::as_slice)
     }
 
-    /// The arm `Dup` dsts when the `IfThen` at `i` (dst `d`) is a borrow join.
     fn borrow_join_at(&self, func: &MirFunction, i: usize, d: ValueId) -> Option<[ValueId; 2]> {
         let (else_at, end_at) = arm_bounds(&func.ops, i)?;
         let Op::Else { val: Some(a) } = func.ops[else_at] else { return None };
@@ -161,9 +99,6 @@ impl Facts {
         Some([a, b])
     }
 
-    /// Condition 1 for one arm: `y` is a `Dup` inside `(lo, hi)` of a source
-    /// defined before the `IfThen` at `if_at`, touched only by its def, its
-    /// `Consume` and the yield at `hi`. Returns that source.
     fn selected_source(&self, func: &MirFunction, y: ValueId, if_at: usize, (lo, hi): (usize, usize)) -> Option<ValueId> {
         if func.ret == Some(y) {
             return None;
@@ -179,9 +114,6 @@ impl Facts {
         only_consumed.then_some(src)
     }
 
-    /// Condition 1 for an arm that yields a string literal: `y` is the literal
-    /// built inside `(lo, hi)`, touched only by its def, its `Consume` and the
-    /// yield at `hi`. A literal is immortal text with no source to write.
     fn literal_arm(&self, func: &MirFunction, y: ValueId, (lo, hi): (usize, usize)) -> Option<()> {
         let at = *self.def_at.get(&y)?;
         let only_consumed = self.touches(y).iter().all(|&k| {
@@ -191,11 +123,6 @@ impl Facts {
         (literal && lo < at && at < hi && only_consumed && func.ret != Some(y)).then_some(())
     }
 
-    /// Condition 1 for an arm that yields a value it builds as its type's
-    /// default (`value.null()`): `y` is a block allocated inside `(lo, hi)`
-    /// whose only writes store a zero (its tag), touched otherwise only by its
-    /// address, its `Consume` and the yield at `hi`. The render holds it in a
-    /// slot declared before the `if`, so the join may borrow it.
     fn default_arm(&self, func: &MirFunction, y: ValueId, (lo, hi): (usize, usize)) -> Option<()> {
         let at = *self.def_at.get(&y)?;
         let fresh = matches!(func.ops[at], Op::Alloc { init: crate::Init::DynList { .. } | crate::Init::Empty, .. });
@@ -214,19 +141,12 @@ impl Facts {
         (only_built && stores_zero).then_some(())
     }
 
-    /// Condition 1 for the present arm of an element Option's `?? fallback`
-    /// whose carrier is held as the lent element (`Option<&A>`,
-    /// render_native_borrow_read::borrowed_options): `y` is a `Dup` of the
-    /// payload read the arm makes under the carrier's own tag test. That read
-    /// renders as the lent reference, which the list param keeps alive for
-    /// the whole function, so the join may hold it. Returns the read.
     fn lent_source(&self, func: &MirFunction, y: ValueId, if_at: usize, else_at: usize) -> Option<ValueId> {
         let at = *self.def_at.get(&y)?;
         let Op::Dup { src, .. } = func.ops[at] else { return None };
         let Op::IfThen { cond, .. } = func.ops[if_at] else { return None };
         let carrier = self.lent_reads.get(&src)?;
         let read_at = *self.def_at.get(&src)?;
-        // The arm is the Some side: the `if` tests this carrier's tag word.
         let tag_of = match &func.ops[*self.def_at.get(&cond)?] {
             Op::Prim { kind: PrimKind::Load { width: 4 }, args, .. } => args.first().and_then(|a| self.root.get(a)),
             _ => None,
@@ -238,13 +158,10 @@ impl Facts {
         (placed && tag_of == Some(carrier) && only_consumed).then_some(src)
     }
 
-    /// `op` writes a slot of the block `s` through an address into it.
     fn stores_into(&self, op: &Op, s: ValueId) -> bool {
         matches!(op, Op::Prim { kind: PrimKind::Store { .. }, args, .. } if args.first().is_some_and(|a| self.root.get(a) == Some(&s)))
     }
 
-    /// Every read through an address into the join `d` only loads: a field
-    /// or element of a borrowed value reads through the reference.
     fn only_loads_through(&self, func: &MirFunction, d: ValueId, end_at: usize) -> bool {
         let mut vs = Vec::new();
         func.ops[end_at + 1..].iter().all(|op| {
@@ -256,15 +173,11 @@ impl Facts {
         })
     }
 
-    /// Condition 2: every use of the join `d` after its `EndIf` is a by-reference
-    /// read. Returns the index the join must stay borrowable to — its last
-    /// read, stretched to the end of every later loop that reads it.
     fn last_read_of_join(&self, func: &MirFunction, d: ValueId, if_at: usize, end_at: usize) -> Option<usize> {
         if func.ret == Some(d) {
             return None;
         }
         let mut last = end_at;
-        // The join is read through its own slots (a record's fields).
         let mut through = false;
         for &k in self.touches(d) {
             if k == if_at {
@@ -277,9 +190,6 @@ impl Facts {
                 last = last.max(k);
             }
             through |= matches!(func.ops[k], Op::Prim { .. });
-            // The self-append window renders a read here as `s.push_str(d)`,
-            // which writes `s` at the read itself: count the join live through
-            // the window's `SetLocal` of `s`.
             if crate::render_native_append::self_append_window(func, k).is_some() {
                 last = last.max(k + 2);
             }
@@ -288,11 +198,8 @@ impl Facts {
             if !self.only_loads_through(func, d, end_at) {
                 return None;
             }
-            // What is read through the join borrows from it in turn.
             last = last.max(crate::render_native_borrow_read::borrow_span(func, end_at, d).0);
         }
-        // A read inside a loop that opens after the join runs again on the next
-        // iteration, after every op later in that loop body.
         let mut stretched = last;
         for &(s, e) in &self.loops {
             let read_inside = self.touches(d).iter().any(|&k| s < k && k < e && !is_drop(&func.ops[k]))
@@ -305,7 +212,6 @@ impl Facts {
     }
 }
 
-/// The `Else` and `EndIf` indexes of the `IfThen` at `i`.
 fn arm_bounds(ops: &[Op], i: usize) -> Option<(usize, usize)> {
     let mut depth = 0usize;
     let mut else_at = None;
@@ -325,13 +231,9 @@ fn is_drop(op: &Op) -> bool {
     matches!(op, Op::Drop { .. } | Op::DropListStr { .. } | Op::DropVariant { .. })
 }
 
-/// Condition 2 for one op: `op` reads `d` only where the native render passes
-/// it by reference.
 fn reads_by_reference(op: &Op, d: ValueId) -> bool {
     match op {
         Op::Drop { .. } | Op::DropListStr { .. } | Op::DropVariant { .. } | Op::Borrow { .. } => true,
-        // The join's own address: its slots are read through it
-        // (`Facts::only_loads_through`).
         Op::Prim { kind: PrimKind::Handle, args, .. } => args.as_slice() == [d],
         Op::ListGetScalar { list, idx, dst } => *list == d && *idx != d && *dst != d,
         Op::CallFn { dst, args, .. } | Op::Call { dst, args, .. } => {
@@ -342,8 +244,6 @@ fn reads_by_reference(op: &Op, d: ValueId) -> bool {
     }
 }
 
-/// Condition 3 for one op: does `op` rebind, write, consume, return or make
-/// unique the Rust local of `s`?
 fn writes(op: &Op, s: ValueId) -> bool {
     match op {
         Op::SetLocal { local, .. } => *local == s,
@@ -354,10 +254,6 @@ fn writes(op: &Op, s: ValueId) -> bool {
     }
 }
 
-/// The native spelling of an arm `Dup` that feeds a borrow join: the share is
-/// a Rust shared borrow of `src`. A source the render does not hold as a list
-/// or String keeps the ordinary [`render_dup`] (its join then renders owned
-/// as well).
 pub(crate) fn render_arm(
     dst: &ValueId,
     src: &ValueId,
@@ -371,8 +267,6 @@ pub(crate) fn render_arm(
         Some(NTy::VecRef) => (NTy::VecRef, "&[i64]".to_string(), ""),
         Some(NTy::Str) => (NTy::StrRef, "&str".to_string(), "&"),
         Some(NTy::StrRef) => (NTy::StrRef, "&str".to_string(), ""),
-        // A generated record (an all-scalar one is a by-value struct): the
-        // share is a shared borrow of the struct, as for a list or a string.
         Some(NTy::Rec(i)) => (NTy::RecRef(*i), rec_ref(*i), "&"),
         Some(NTy::RecRef(i)) => (NTy::RecRef(*i), rec_ref(*i), ""),
         _ => return render_dup(dst, src, tys, out, indent),
@@ -383,8 +277,6 @@ pub(crate) fn render_arm(
     Ok(())
 }
 
-/// The native spelling of an arm's string literal that feeds a borrow join:
-/// the immortal text itself.
 pub(crate) fn render_literal_arm(dst: &ValueId, text: &str, tys: &mut BTreeMap<ValueId, NTy>, out: &mut String, indent: usize) {
     tys.insert(*dst, NTy::StrRef);
     out.push_str(&"    ".repeat(indent));
@@ -404,8 +296,6 @@ mod tests {
         MirParam { value: v(n), repr: Repr::Ptr { layout: crate::LayoutId(0) } }
     }
 
-    /// `d = if c then p0 else p1` over two params, read by `list.len`, with the
-    /// ops in `tail` after the read.
     fn select(tail: Vec<Op>) -> MirFunction {
         let mut ops = vec![
             Op::ConstInt { dst: v(2), value: 1 },
@@ -443,7 +333,6 @@ mod tests {
 
     #[test]
     fn a_source_written_while_the_join_is_live_is_not_a_borrow_join() {
-        // The write sits between the join and a later read of it.
         let mut f = select(vec![]);
         let read = f.ops.len() - 1;
         f.ops.insert(read - 1, Op::ListSetScalar { list: v(0), idx: v(2), val: v(2) });
@@ -458,8 +347,6 @@ mod tests {
 
     #[test]
     fn a_self_append_of_a_source_reading_the_join_is_not_a_borrow_join() {
-        // `p0 = p0 + d` renders as `v0.push_str(v3)`: the write of the source
-        // happens at the join's last read.
         let f = select(vec![
             Op::CallFn { dst: Some(v(9)), name: "__str_concat".into(), args: vec![CallArg::Handle(v(0)), CallArg::Handle(v(3))], result: None },
             Op::Drop { v: v(0) },
@@ -479,8 +366,6 @@ mod tests {
         assert!(borrow_joins(&f, &BTreeSet::new()).joins.is_empty());
     }
 
-    /// `d = list.first(p0) ?? p1`, then `d.field` read: the carrier `v2`,
-    /// its tag `v6`, the payload read `v9` in the present arm.
     fn fallback(lent: bool, write: bool) -> (MirFunction, BTreeSet<ValueId>) {
         use crate::{IntOp, PrimKind};
         let add = |dst: u32, a: u32, b: u32| Op::IntBinOp { dst: v(dst), op: IntOp::Add, a: v(a), b: v(b) };
@@ -524,10 +409,8 @@ mod tests {
 
     #[test]
     fn a_fallback_over_an_owned_carrier_or_a_written_join_stays_owned() {
-        // The payload read of an owned carrier is local to its arm.
         let (f, lent) = fallback(false, false);
         assert!(borrow_joins(&f, &lent).joins.is_empty(), "owned carrier");
-        // A slot of the join written through its address.
         let (f, lent) = fallback(true, true);
         assert!(borrow_joins(&f, &lent).joins.is_empty(), "written join");
     }

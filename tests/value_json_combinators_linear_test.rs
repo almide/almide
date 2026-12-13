@@ -1,29 +1,3 @@
-//! #4207: the JSON / Value combinators cost the product of their input sizes,
-//! or rebuilt the whole document on every call.
-//!
-//! - `value.merge(a, b)` scanned the result for every key of b: O(|a|·|b|) on
-//!   both legs (80,000 disjoint keys: 13.7 s native, > 35 s wasm).
-//! - `value.pick` / `value.omit` scanned the key list for every field: O(n·k)
-//!   (80,000 fields and keys: 11.8 s native, 26.9 s wasm).
-//! - `value.set_path` cloned the whole document per call natively, so a fold
-//!   of n calls copied n² nodes (40,000 fields: 18 s; 40,000 indices: 3.4 s).
-//!
-//! merge / pick / omit now look keys up through an index built once per call
-//! (native: a hash map / set; stock wasm: the self-host `__vu_*_pairs` over the
-//! keyed Map; the interp's prim bodies: a sorted index). Native `set_path`
-//! updates a document at its last use in place (`@consume(v, x)` on the
-//! `almide_rt_value_set_path_steps` intrinsic): only the path is walked, so the array
-//! fold is linear; the object fold finds each key through the Object's key
-//! index (#4297), so it is linear too.
-//!
-//! The wasm leg is pinned by wasmtime's FUEL at n and 2n (the 2n budget is
-//! twice the n budget, so a super-linear body fails the larger cell first):
-//! each budget is about three times what the indexed body spends at n
-//! (measured, 40,000: 319M merge, 512M merge-self, 235M pick/omit; 2n about
-//! twice that). The old bodies spent 3.5G on merge at 4,000 already. The
-//! native leg gets a wall-clock bound at sizes where the old bodies took
-//! longer than the bound. Every answer is differed against an expected
-//! string, and the wasm answers against native.
 #[path = "support/cpu_time.rs"]
 mod cpu_time;
 use cpu_time::reap_cpu_time;
@@ -133,8 +107,6 @@ effect fn main() -> Unit = {{
     )
 }
 
-/// The object fold spelled with a fallback instead of `!` (#4315): the same
-/// answer, the same walk.
 fn set_obj_or_src(n: usize) -> String {
     set_obj_src(n).replace(
         "value.int(i))!\n",
@@ -174,7 +146,6 @@ fn almide(dir: &Path, args: &[&str]) -> std::process::Output {
         .expect("spawn almide")
 }
 
-/// Native answer, and how long the built binary took to produce it.
 fn native(dir: &Path, src: &str) -> (String, Duration) {
     std::fs::write(dir.join("probe.almd"), src).expect("write");
     let b = almide(dir, &["build", "probe.almd", "-o", "probe.bin"]);
@@ -186,7 +157,6 @@ fn native(dir: &Path, src: &str) -> (String, Duration) {
     (String::from_utf8(o.stdout).expect("utf8"), took)
 }
 
-/// The stock wasm artifact's answer under a fuel budget.
 fn stock_fueled(dir: &Path, src: &str, fuel: u64) -> Result<String, String> {
     std::fs::write(dir.join("probe.almd"), src).expect("write");
     let b = almide(dir, &["build", "probe.almd", "--target", "wasm", "-o", "probe.wasm"]);
@@ -213,7 +183,6 @@ const SET_OBJ: Cell = ("value.set_path (object fold)", set_obj_src, set_obj_want
 const SET_ARR: Cell = ("value.set_path (array fold)", set_arr_src, set_arr_want);
 const SET_OBJ_OR: Cell = ("value.set_path (object fold, `?? fallback`)", set_obj_or_src, set_obj_want);
 
-/// The wasm cells at n and 2n, each under its budget, each equal to native.
 fn wasm_doubling((name, src, want): Cell, n: usize, fuel_n: u64) {
     if !has_wasmtime() {
         return;
@@ -245,15 +214,6 @@ fn value_pick_and_omit_are_linear_on_wasm() {
     wasm_doubling(PICK_OMIT, 40_000, 750_000_000);
 }
 
-/// #4315: the wasm `set_path` rebuilt every Object it passed (pairs copied,
-/// mapped, folded again by `value.object`), so the object fold was O(n²) —
-/// 4.04 s at 8,000 keys, four times per doubling — and the array fold
-/// super-linear. The structural leg now walks the path in place where the
-/// document is the op's alone, and finds a key through the Object's index
-/// (crates/almide-wasm/src/value_set_path.rs). Budgets: about three times
-/// what the in-place walk spends at n (measured, 20,000: 54M for the object
-/// fold, 20M for the array fold; 114M / 41M at 40,000). The copying body
-/// spent 45G on the object fold at 20,000.
 const OBJ_FOLD_FUEL: u64 = 165_000_000;
 const ARR_FOLD_FUEL: u64 = 60_000_000;
 
@@ -267,8 +227,6 @@ fn value_set_path_array_fold_is_linear_on_wasm() {
     wasm_doubling(SET_ARR, 20_000, ARR_FOLD_FUEL);
 }
 
-/// The fold step is linear whichever extraction it is spelled with: `??`
-/// leaves its carrier unparked as `!` does (arg_temps.rs `fold_step_call`).
 #[test]
 fn value_set_path_fallback_fold_is_linear_on_wasm() {
     let src = set_obj_or_src(4);
@@ -279,13 +237,6 @@ fn value_set_path_fallback_fold_is_linear_on_wasm() {
 #[test]
 fn native_bodies_stay_fast_at_the_issue_sizes() {
     let dir = tempfile::tempdir().expect("scratch");
-    // Old native times at these sizes: merge 13.7 s, merge-self ~20 s at
-    // 160,000 (4.6 s at 80,000), pick/omit 11.8 s, the object fold 18 s, the
-    // array fold ~14 s at 80,000 (3.4 s at 40,000).
-    // `growth` is the full/quarter bound: 8 for a linear body (linear ~4x,
-    // quadratic ~16x). The object fold had 32 while set_path found its key by
-    // a scan of the pairs — n^2/2 key compares, 14.6x at 40,000 against
-    // 10,000 (#4289); the Object's key index makes it linear (#4297).
     for ((name, src, want), size, growth) in [
         (MERGE, 80_000, 8),
         (MERGE_SELF, 160_000, 8),
@@ -293,19 +244,6 @@ fn native_bodies_stay_fast_at_the_issue_sizes() {
         (SET_OBJ, 40_000, 8),
         (SET_ARR, 80_000, 8),
     ] {
-        // The bound is RELATIVE, the way set_map_wasm_linear_test and
-        // list_unique_wasm_linear_test do it: the same cell at a quarter of the
-        // size, built once and timed interleaved on the same runner. Linear
-        // work grows ~4x, quadratic ~16x. An absolute 8 s bound failed CI at
-        // 8.5 s (the object fold, develop and #4295 alike) with the bodies
-        // unchanged — a loaded runner, not a regression (#4289).
-        //
-        // What is timed is the child's own CPU time (`reap_cpu_time`), the min of
-        // ROUNDS interleaved runs per size. Wall time also counts the time a
-        // loaded runner spends running other tests' processes: a 4x linear
-        // cell read 13x on a busy shard (#4428). The CPU time of the run
-        // itself is what the body's growth decides, and the min drops the run
-        // a cache-cold or preempted start slowed.
         let quarter = size / 4;
         let full_bin = built(dir.path(), "full", &src(size));
         let small_bin = built(dir.path(), "quarter", &src(quarter));
@@ -325,11 +263,6 @@ fn native_bodies_stay_fast_at_the_issue_sizes() {
     }
 }
 
-/// The key index (#4297) changes no answer: objects on both sides of its
-/// 16-entry threshold — set_path inserts, overwrites and nested steps, a
-/// pair list repeating keys, merge, pick, a parsed document repeating a key
-/// past the threshold, field lookups — print the same bytes natively and on
-/// wasm, and in insertion order (C-401).
 #[test]
 fn indexed_objects_answer_like_the_pair_scan_on_both_legs() {
     let src = r#"import json
@@ -391,7 +324,6 @@ effect fn main() -> Unit = {
     }
 }
 
-/// Build `src` natively to `<dir>/<stem>.bin`.
 fn built(dir: &Path, stem: &str, src: &str) -> std::path::PathBuf {
     let file = format!("{stem}.almd");
     let bin = format!("{stem}.bin");
@@ -401,10 +333,8 @@ fn built(dir: &Path, stem: &str, src: &str) -> std::path::PathBuf {
     dir.join(bin)
 }
 
-/// Timed runs per size in `native_bodies_stay_fast_at_the_issue_sizes`.
 const ROUNDS: usize = 5;
 
-/// Run a built binary: its stdout and the CPU time it spent (`reap_cpu_time`).
 fn run_bin(bin: &Path) -> (String, Duration) {
     let t = Instant::now();
     let mut child = Command::new(bin)
@@ -422,9 +352,6 @@ fn run_bin(bin: &Path) -> (String, Duration) {
     (out, took)
 }
 
-/// The interp runs the self-host prim bodies (stdlib/value_core.almd
-/// `value_merge`, stdlib/value_utils.almd `__vu_sel`): its vote on small
-/// random objects must equal native's.
 #[test]
 fn the_interp_bodies_agree_with_native_on_small_objects() {
     let src = r#"import json

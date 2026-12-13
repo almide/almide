@@ -1,18 +1,3 @@
-// ─────────── the owned-read census and its clone-wrapping decisions ───────────
-//
-// Split out of pass_tco_loop_rewrite.rs at the census boundary (max-lines).
-// A pure text move: this file is `include!`d back at the end of that one, so
-// it shares its imports and its `impl` scope exactly as before.
-
-/// How a tracked param is read inside a region: `bare` = a consuming
-/// `Var` (renders as a move if left alone); `other` = a read that stays a
-/// reference (immediate Borrow child, an access-object, an in-place
-/// mutation target, an RC op); `lambda` = any read inside a lambda body (a
-/// closure capture — CaptureClone's domain, disqualifying).
-///
-/// `source` = the source of a range op whose runtime takes it owned or
-/// borrowed (`owned_source.rs`, #3398): a `Borrow` that becomes a MOVE when it
-/// is the param's only read on its path to the reassignment (or the exit).
 #[derive(Default)]
 struct OwnedReadCensus {
     bare: u32,
@@ -22,11 +7,9 @@ struct OwnedReadCensus {
 }
 
 impl OwnedReadCensus {
-    /// The one read is a bare consuming `Var`: it may move as it stands.
     fn only_bare(&self) -> bool {
         self.bare == 1 && self.other == 0 && self.source == 0 && self.lambda == 0
     }
-    /// The one read is a range op's borrowed source: it may move instead.
     fn only_source(&self) -> bool {
         self.source == 1 && self.bare == 0 && self.other == 0 && self.lambda == 0
     }
@@ -51,8 +34,6 @@ impl OwnedReadCensusVisitor<'_> {
         let c = self.out.entry(id).or_default();
         if self.lambda_depth > 0 { c.lambda += 1 } else { c.source += 1 }
     }
-    /// The immediate tracked `Var` of a reference-taking position
-    /// (Borrow child / access object), or None.
     fn shielded_var(&self, e: &IrExpr) -> Option<VarId> {
         match &e.kind {
             IrExprKind::Var { id } if self.tracked.contains(id) => Some(*id),
@@ -95,9 +76,6 @@ impl almide_ir::visit::IrVisitor for OwnedReadCensusVisitor<'_> {
                     _ => walk_expr(self, e),
                 }
             }
-            // `{ let t = list.len(p); op(&p, …, t) }` (OwnedSourceHoist, #3519):
-            // the lets read `p` only as a scalar, and every other read in the
-            // block is of a scalar var — the op's source is its one read.
             IrExprKind::Block { .. } if let Some(id) = crate::owned_source::hoisted_source(e).filter(|id| self.tracked.contains(id)) => {
                 self.note_source(id);
             }
@@ -111,8 +89,6 @@ impl almide_ir::visit::IrVisitor for OwnedReadCensusVisitor<'_> {
     }
     fn visit_stmt(&mut self, s: &IrStmt) {
         use almide_ir::visit::walk_stmt;
-        // An in-place mutation / RC op pins the var (reads-and-writes it
-        // through its binding) — it must never be moved away from.
         match &s.kind {
             IrStmtKind::IndexAssign { target, .. }
             | IrStmtKind::MapInsert { target, .. }
@@ -135,15 +111,10 @@ impl almide_ir::visit::IrVisitor for OwnedReadCensusVisitor<'_> {
     }
 }
 
-/// The var a range op's source `Borrow` reads (`&p`), if that is its shape.
 fn either_way_source(arg: &IrExpr) -> Option<VarId> {
     crate::owned_source::borrowed_var(arg)
 }
 
-/// Drop the source `Borrow` of every range op in `expr` that reads one of
-/// `moved` (#3398): the bare `Var` is the move, and BorrowLowering calls the
-/// op's owned twin. `moved` holds only params whose census was
-/// [`OwnedReadCensus::only_source`], so each id has exactly one such site.
 fn move_either_way_sources(expr: IrExpr, moved: &HashSet<VarId>) -> IrExpr {
     if moved.is_empty() { return expr; }
     let mut expr = expr.map_children(&mut |c| move_either_way_sources(c, moved));
@@ -158,8 +129,6 @@ fn move_either_way_sources(expr: IrExpr, moved: &HashSet<VarId>) -> IrExpr {
     expr
 }
 
-/// A statement that rebinds `p` whole into a var — `var a = p`, `a = p`
-/// (wrapped `Clone(p)` as a non-terminal read) — keeping the wrapped value.
 fn rebind_of(stmt: &mut IrStmt, p: VarId) -> Option<&mut IrExpr> {
     let value = match &mut stmt.kind {
         IrStmtKind::Bind { value, .. } | IrStmtKind::Assign { value, .. } => value,
@@ -169,15 +138,6 @@ fn rebind_of(stmt: &mut IrStmt, p: VarId) -> Option<&mut IrExpr> {
     matches!(&expr.kind, IrExprKind::Var { id } if *id == p).then_some(value)
 }
 
-/// The leading statements of a block whose tail is a self-call: a param's
-/// range-op source in statement `k` moves when that is its only read in `k`,
-/// nothing after `k` (later statements, the call's arguments) reads it, and
-/// the call reassigns it (#3398 — `[x, ..rest] => go(rest)` lowers `rest` to
-/// `list.drop(xs, 1)` in a statement before the call). Reads BEFORE `k` are
-/// over: a `let` binds an owned value, and the param is proven lambda-free.
-/// The same final read as a whole rebind into a var (`var a = p`, #3661)
-/// moves too: the var takes the param's buffer, so its first in-place write
-/// does not copy it.
 fn move_statement_sources(mut stmts: Vec<IrStmt>, tail: &IrExpr, f: &TailFrame<'_>) -> Vec<IrStmt> {
     let Some(args) = tail_self_call_args(tail, f.fn_name) else { return stmts };
     let reassigned: HashSet<VarId> = f.params.iter().zip(args)
@@ -213,7 +173,6 @@ fn move_statement_sources(mut stmts: Vec<IrStmt>, tail: &IrExpr, f: &TailFrame<'
         .collect()
 }
 
-/// The arguments of a direct tail self-call (`go(..)`, `go(..)?`, `go(..)!`).
 fn tail_self_call_args<'a>(e: &'a IrExpr, fn_name: &str) -> Option<&'a [IrExpr]> {
     let call = match &e.kind {
         IrExprKind::Try { expr } | IrExprKind::Unwrap { expr } => expr.as_ref(),
@@ -247,19 +206,6 @@ fn census_owned_reads(
     v.visit_expr(e);
 }
 
-/// The params whose clone/move decisions this pass takes over. Everything
-/// with a competing ownership protocol opts out: a kept-borrow Bytes param
-/// (never owned), an `always_clone_vars` id, a closure/type-var param
-/// (CloneInsertion's own `always` class), a clone-free scalar (nothing to
-/// decide), and any param read inside a lambda (its capture handling
-/// belongs to CaptureClone). A dec-managed param does NOT opt out: its
-/// `RcInc`/`RcDec` protocol renders to NOTHING on the Rust target
-/// (walker/statements.rs emits the empty string — Perceus RC is the wasm
-/// renderer's concern, and wasm never consumes this pass's output), so a
-/// move past a no-op Dec is exactly as safe as any other move here and
-/// rustc re-proves it. Excluding them would leave the STRING accumulator
-/// (`acc + "x"` — ConcatStr is a fresh alloc, so such params are always
-/// dec-managed) on the O(n²) clone path this fix exists to close.
 fn tco_owned_candidates(
     func: &IrFunction,
     kept_borrow: &HashSet<usize>,
@@ -279,17 +225,6 @@ fn tco_owned_candidates(
     set
 }
 
-/// Wrap every bare consuming read of a var in `wrap` (minus `except`) in an
-/// explicit `Clone`. Reference-taking positions keep their bare Var — a
-/// Borrow child (wrapping would borrow a temporary and lose writes through
-/// an `&mut`) and access objects (CloneInsertion's own IndexAccess /
-/// MapAccess / Member arms strip container clones and clone the ELEMENT).
-/// Lambda bodies are left untouched (owned params are proven lambda-free).
-/// Recurse into `child` UNLESS it is already a bare `Var`, which such a
-/// position must keep: wrapping a `Borrow`'s child would borrow a temporary and
-/// lose writes through an `&mut`, an access object's clone would copy the
-/// container instead of the element, and an existing `Clone` must never
-/// double-wrap.
 fn keep_bare_var(
     child: Box<IrExpr>,
     wrap: &HashSet<VarId>,
@@ -311,8 +246,6 @@ fn wrap_owned_reads_except(expr: IrExpr, wrap: &HashSet<VarId>, except: &HashSet
                 expr: Box::new(IrExpr { kind: IrExprKind::Var { id }, ty: ty.clone(), span, def_id }),
             }
         }
-        // Reference-taking positions and an existing `Clone` keep a bare Var
-        // child untouched — see [`keep_bare_var`].
         IrExprKind::Borrow { expr: inner, as_str, mutable } => IrExprKind::Borrow {
             expr: keep_bare_var(inner, wrap, except),
             as_str,
@@ -344,9 +277,6 @@ fn wrap_owned_reads_except(expr: IrExpr, wrap: &HashSet<VarId>, except: &HashSet
     IrExpr { kind, ty, span, def_id }
 }
 
-/// [`wrap_owned_reads_except`] with no exceptions — for the non-terminal
-/// regions (conditions, match subjects and guards, leading block
-/// statements) where no read is provably final.
 fn wrap_owned_reads(expr: IrExpr, owned: &HashSet<VarId>) -> IrExpr {
     if owned.is_empty() { return expr; }
     wrap_owned_reads_except(expr, owned, &HashSet::new())

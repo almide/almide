@@ -1,20 +1,3 @@
-//! The header `cap` every `$alloc` path writes, checked by RUNNING the
-//! shipped `$alloc` / `$free` bodies (not a Rust model of them) in a
-//! minimal module: the two bodies at their fixed indices, stubs for the
-//! two calls the OOM arm makes, the heap global and one memory.
-//!
-//! Every path writes the block's PHYSICAL payload capacity:
-//! - bump, at or below the class ceiling: `(16 << class) - PAYLOAD`;
-//! - free-list pop: the same value, re-derived from the class slot;
-//! - bump above the ceiling: `want - PAYLOAD`, `want = round4(PAYLOAD + len)`;
-//! - large-list take: `node size - PAYLOAD`, the remainder below SPLIT
-//!   riding along.
-//!
-//! So `cap >= max(len, 4)` on every fresh block, and `$free`, which
-//! re-derives the class from `cap`, files each block exactly where the next
-//! request of its class looks, whichever path the block was born on.
-//! Exhaustive over every request length up to the class ceiling.
-
 use wasm_encoder::{
     CodeSection, ConstExpr, ExportKind, ExportSection, Function, FunctionSection, GlobalSection, GlobalType, MemorySection,
     MemoryType, Module, TypeSection, ValType,
@@ -22,14 +5,13 @@ use wasm_encoder::{
 
 const HEAP0: i32 = 4096;
 const PAYLOAD: u32 = almide_layout::PAYLOAD;
-/// The largest payload a classed block holds: `(16 << 12) - PAYLOAD`.
 const CLASS_CEILING_LEN: u32 = (16 << (crate::FREELIST_CLASSES - 1)) - PAYLOAD;
 
 fn module_bytes() -> Vec<u8> {
     let mut types = TypeSection::new();
-    types.ty().function([ValType::I32], []); // 0: (i32) -> ()
-    types.ty().function([ValType::I32], [ValType::I32]); // 1: (i32) -> i32
-    types.ty().function([], []); // 2: () -> ()
+    types.ty().function([ValType::I32], []);
+    types.ty().function([ValType::I32], [ValType::I32]);
+    types.ty().function([], []);
     let n = crate::F_FREE.max(crate::F_ALLOC) + 1;
     let ty_of = |k: u32| match k {
         k if k == crate::F_ALLOC => 1,
@@ -91,7 +73,6 @@ impl Rt {
         let heap = inst.get_global(&mut store, "heap").expect("heap");
         Rt { store, alloc, free, mem, heap }
     }
-    /// Empty every free list and put the frontier back at HEAP0.
     fn reset(&mut self) {
         let d = self.mem.data_mut(&mut self.store);
         d[crate::FREELIST_BASE as usize..crate::POOL_START as usize].fill(0);
@@ -110,7 +91,6 @@ impl Rt {
     fn heap(&mut self) -> u32 {
         self.heap.get(&mut self.store).unwrap_i32() as u32
     }
-    /// The header of `b`, checked for rc 1 / len; returns cap.
     fn cap(&self, b: u32, len: u32) -> u32 {
         assert_eq!(self.word(b + almide_layout::RC.offset), 1, "rc of block {b} (len {len})");
         assert_eq!(self.word(b + almide_layout::LEN.offset), len, "len of block {b}");
@@ -118,7 +98,6 @@ impl Rt {
     }
 }
 
-/// `$alloc`'s request rounding and `$free`'s re-derivation from cap.
 fn want(len: u32) -> u32 {
     ((PAYLOAD + len + 3) & !3).max(16)
 }
@@ -128,7 +107,6 @@ fn class_of_total(total: u32) -> u32 {
 fn free_class(cap: u32) -> u32 {
     class_of_total((cap + PAYLOAD + 3) & !3)
 }
-/// The smallest and largest request of class `c`.
 fn class_range(c: u32) -> (u32, u32) {
     let hi = (16u32 << c) - PAYLOAD;
     (if c == 0 { 0 } else { (16u32 << (c - 1)) - PAYLOAD + 1 }, hi)
@@ -142,15 +120,12 @@ fn every_path_writes_the_physical_class_cap_and_free_files_it_where_alloc_takes(
         assert!(c < crate::FREELIST_CLASSES, "len {len} is classed");
         let phys = (16u32 << c) - PAYLOAD;
         rt.reset();
-        // bump-born
         let b = rt.alloc(len);
         assert_eq!(b, HEAP0 as u32, "len {len}: lists empty, so the frontier");
         assert_eq!(rt.cap(b, len), phys, "len {len}: bump-born cap is the class's physical capacity");
         assert_eq!(rt.heap() - b, phys + PAYLOAD, "len {len}: the frontier advances by the whole class");
         assert!(phys >= len.max(4), "len {len}: cap >= max(len, 4)");
         assert_eq!(free_class(phys), c, "len {len}: free re-derives the class alloc took");
-        // freelist-born, for the request itself and both ends of its class:
-        // each pops the one block filed, with the same header cap.
         let (lo, hi) = class_range(c);
         for l in [len, lo, hi, len] {
             rt.free(b);
@@ -172,12 +147,9 @@ fn above_the_ceiling_cap_is_the_exact_block_payload() {
         assert_eq!(rt.cap(b, len), total - PAYLOAD, "len {len}: bump-born cap");
         assert_eq!(rt.heap() - b, total, "len {len}: the frontier advances by the exact want");
         assert!(total - PAYLOAD >= len.max(4), "len {len}: cap >= len");
-        // large-list take of the same request: the exact node back
         rt.free(b);
         assert_eq!(rt.alloc(len), b, "len {len}: the large list hands the node back");
         assert_eq!(rt.cap(b, len), total - PAYLOAD, "len {len}: taken cap = node size - PAYLOAD");
-        // a smaller huge request takes the node unsplit (remainder < SPLIT):
-        // the slack rides in cap, which is still the node's physical payload
         let smaller = c0 + 1;
         rt.free(b);
         assert_eq!(rt.alloc(smaller), b, "len {len}: the node serves a smaller huge request");

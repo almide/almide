@@ -1,5 +1,3 @@
-// Preserve scalar carrier declarations on payload reads, where the native
-// type table deliberately has no generated record entry for these carriers.
 fn declared_scalar_carriers() -> &'static std::collections::BTreeMap<String, NTy> {
     static KINDS: std::sync::OnceLock<std::collections::BTreeMap<String, NTy>> = std::sync::OnceLock::new();
     KINDS.get_or_init(|| {

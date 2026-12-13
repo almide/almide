@@ -1,18 +1,3 @@
-//! IR → WGSL for a pure `(Int) -> Int` function, applied element-wise.
-//!
-//! The subset is exactly what the device reproduces bit-for-bit:
-//!   - types: `Int` (carried as `vec2<u32>`, low word first) and `Bool`;
-//!   - `Int` literals, `+ - *` (wrapping), unary `-`, the six comparisons;
-//!     `and` / `or` / `not` on `Bool`;
-//!   - `if`/`else`, blocks with immutable `let`;
-//!   - calls to other user functions in the subset, never recursive (WGSL
-//!     forbids recursion).
-//!
-//! Everything else is a [`Refusal`] that names the construct. `/` and `%` are
-//! refused on purpose: on the CPU legs a zero divisor and `MIN / -1` abort,
-//! and the device has no abort yet — an emitter that let them through would
-//! answer where the other legs stop.
-
 use almide_ir::{BinOp, CallTarget, IrExpr, IrExprKind, IrFunction, IrProgram, IrStmtKind, Mutability, UnOp, VarId};
 use almide_lang::types::Ty;
 use std::collections::BTreeSet;
@@ -36,9 +21,6 @@ fn refuse<T>(msg: impl Into<String>) -> Result<T, Refusal> {
     Err(Refusal(msg.into()))
 }
 
-/// 64-bit two's-complement arithmetic over `vec2<u32>` (x = low, y = high).
-/// `+ - *` keep the low 64 bits of the true result, which is the wrapping
-/// semantics of Almide's `Int` (native `wrapping_*`, wasm `i64.*`).
 const PRELUDE: &str = r#"fn i64_add(a: vec2<u32>, b: vec2<u32>) -> vec2<u32> {
   let lo = a.x + b.x;
   return vec2<u32>(lo, a.y + b.y + select(0u, 1u, lo < a.x));
@@ -121,10 +103,6 @@ fn var_ident(id: VarId) -> String {
     format!("v{}", id.0)
 }
 
-/// Emit `func` after every callee it reaches (WGSL needs no forward
-/// declarations, but a stable callee-first order keeps the text reviewable).
-/// `stack` is the current call path: meeting a function already on it is
-/// recursion, which WGSL forbids.
 fn emit_fn_tree(
     program: &IrProgram,
     func: &IrFunction,
@@ -180,16 +158,11 @@ fn wgsl_type(ty: &Ty) -> Option<&'static str> {
     }
 }
 
-/// One function body being emitted. Statements accumulate in `lines`; every
-/// expression method returns the WGSL expression for its value.
 struct FnGen<'a> {
     program: &'a IrProgram,
     lines: Vec<String>,
     temps: u32,
-    /// The `VarId`s bound so far (params and `let`s). A `Var` outside it is a
-    /// capture or a global, which the kernel cannot see.
     scope: BTreeSet<VarId>,
-    /// User functions this body calls, in first-call order.
     callees: Vec<String>,
 }
 
@@ -295,8 +268,6 @@ impl FnGen<'_> {
         }
     }
 
-    /// `if` evaluates only the taken branch: each branch's statements land in
-    /// its own WGSL block and assign one shared result variable.
     fn if_expr(&mut self, ty: &Ty, cond: &IrExpr, then: &IrExpr, else_: &IrExpr) -> Result<String, Refusal> {
         let c = self.expr(cond)?;
         let t = self.temp();
@@ -322,7 +293,6 @@ impl FnGen<'_> {
     }
 }
 
-/// A stable name for an IR expression form, for refusal messages.
 fn kind_name(kind: &IrExprKind) -> String {
     let dbg = format!("{kind:?}");
     dbg.split(|c: char| !c.is_alphanumeric()).next().unwrap_or("?").to_string()

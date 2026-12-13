@@ -1,19 +1,3 @@
-//! #3640 — `map.remove` on a receiver the op owns deletes IN PLACE on the
-//! wasm leg, as native's `AlmideMap::remove` does. Each shape — the rebind
-//! of the functional `map.remove` in a loop, a self tail call and a fold
-//! callback — runs 200
-//! and 400 deletes of present and of absent keys at two map sizes with the
-//! allocation counter armed (`almide_wasm::alloc_count`). The bytes the last
-//! 200 deletes request (the difference of the two runs) must not grow with
-//! the map. Before the fix every delete copied the whole map, an absent key
-//! included: 200 deletes at n = 2000 → 8000 requested 6.4M → 25.7M bytes,
-//! four times per doubling.
-//!
-//! The shared receivers that must still be copied — an alias bound before
-//! the delete, a map handed to a second remove chain, the source of a fold —
-//! print the native leg's bytes (recorded with `almide run`), and every
-//! module balances (`allocs == frees`).
-
 mod harness;
 use harness::run_wasm;
 
@@ -33,8 +17,6 @@ const BUILD: &str = "fn build(n: Int) -> Map[Int, Int] = list.range(0, n) |> lis
 fn go(m: Map[Int, Int], i: Int, k: Int, n: Int) -> Map[Int, Int] = if i >= k then m else go(map.remove(m, KEY), i + 1, k, n)
 ";
 
-/// One shape at map size `n` with `k` deletes of `key` (an expression over
-/// the step `i` and `n`).
 fn program(shape: &str, key: &str, n: u32, k: u32) -> String {
     let body = match shape {
         "loop" => format!("  var m: Map[Int, Int] = build(n)\n  var i = 0\n  while i < {k} {{\n    m = map.remove(m, {key})\n    i = i + 1\n  }}"),
@@ -48,10 +30,6 @@ fn program(shape: &str, key: &str, n: u32, k: u32) -> String {
     )
 }
 
-/// The bytes the LAST 200 of 400 deletes request at size `n` — the run with
-/// 400 minus the run with 200, so a one-time cost cancels out (the first
-/// remove copying a receiver its caller still holds, as `m0` is in the tail
-/// and fold shapes) — and the 400-delete run's stdout.
 fn delete_bytes(shape: &str, key: &str, n: u32) -> (u64, String) {
     let (out, full, a, f) = counts(&program(shape, key, n, 400));
     let (_, half, a0, f0) = counts(&program(shape, key, n, 200));
@@ -71,8 +49,6 @@ fn an_owned_receiver_deletes_in_place() {
             let want_len = if what == "absent" { [2000, 8000] } else { [1600, 7600] };
             assert!(out_s.starts_with(&format!("{} ", want_len[0])), "{shape} {what}: {out_s}");
             assert!(out_l.starts_with(&format!("{} ", want_len[1])), "{shape} {what}: {out_l}");
-            // A copy per delete quadruples over n = 2000 → 8000; in place the
-            // deletes request (almost) nothing at either size.
             if large > small * 2 + 4096 {
                 failures.push(format!("{shape} {what}: {small} -> {large} delete bytes"));
             }
@@ -81,8 +57,6 @@ fn an_owned_receiver_deletes_in_place() {
     assert!(failures.is_empty(), "map deletes that copy the map on wasm:\n{}", failures.join("\n"));
 }
 
-/// The receivers that must keep their copies: each row's stdout is the
-/// native leg's, recorded with `almide run`.
 const SHARED: &str = r#"fn build(n: Int) -> Map[Int, Int] = list.range(0, n) |> list.fold(map.new(), (m, i) => map.set(m, i, i * 2))
 
 fn go(m: Map[Int, Int], i: Int) -> Map[Int, Int] = if i >= 10 then m else go(map.remove(m, i), i + 1)

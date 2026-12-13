@@ -1,26 +1,3 @@
-// `almide/survive` (#2147): the survival delta of a proposed edit, as an LSP
-// request. Included into lsp.rs.
-//
-// Params: `{ textDocument: { uri }, text?: string, patch?: string }`.
-// - `text`  — the file's complete proposed contents;
-// - `patch` — a unified diff against the file on disk;
-// - neither — the editor's current BUFFER for that document is the proposal
-//   (the natural question in an editor: "would my unsaved changes survive?").
-//
-// The answer is exactly what `almide apply <file> --with - --dry-run --json`
-// prints under `--raw-json` (the report without the shared envelope):
-// the handler runs the CLI as a child process, the same single path the MCP
-// tool takes, so the three surfaces cannot drift. The child runs in the
-// file's project root (the nearest `almide.toml`), where the CLI resolves
-// dependencies. Nothing is written.
-//
-// The request RUNS CODE: the tests that reach the file and its contract
-// fixtures, native and wasm. So the URI is confined to the workspace root
-// (symlinks resolved; a URI outside it is refused, #4185), and the child
-// resolves dependencies cache-only (`ALMIDE_DEPS_CACHE_ONLY`, the #4128 rule
-// the rest of the server keeps): nothing is cloned and almide.lock is never
-// written.
-
 fn survive_project_dir(path: &std::path::Path) -> std::path::PathBuf {
     let start = path.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
     let mut dir = start.clone();
@@ -34,7 +11,7 @@ fn survive_project_dir(path: &std::path::Path) -> std::path::PathBuf {
     }
 }
 
-#[allow(clippy::mutable_key_type)] // same Uri-key false positive as handle_notification
+#[allow(clippy::mutable_key_type)]
 fn handle_survive(req: &Request, documents: &HashMap<Uri, String>, workspace_root: &Option<std::path::PathBuf>) -> Response {
     let fail = |code: lsp_server::ErrorCode, msg: String| Response::new_err(req.id.clone(), code as i32, msg);
     let params = &req.params;

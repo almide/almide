@@ -1,46 +1,7 @@
-//! The compile cache of `almide run --target wasm` (and `almide bench`, the
-//! other embedded-leg caller): an unchanged program reruns without
-//! re-rendering its module.
-//!
-//! The native leg never pays a second rustc for the same program — its
-//! binaries are content-keyed in the shared run dir (`build_native_cached`).
-//! The wasm leg recompiled everything on every run: ~1 s for a 300–1600-line
-//! program, slower than native's cached rerun. This cache stores the
-//! structural leg's module next to those binaries, under the same rules:
-//!
-//! - **Where**: `<shared run dir>/target/wasm/almide-<key>` with its SHA-256
-//!   in `almide-<key>.blake3` (#4180: a hit is an entry whose bytes still hash
-//!   to the digest recorded when it was written, never a name that exists).
-//!   `almide clean` empties the dir with everything else in it.
-//! - **Eviction**: the age sweep (`evict_stale_artifacts`) and the size bound
-//!   (`ALMIDE_CACHE_MAX_BYTES`, `cache_bound::bound_build_artifacts`) cover
-//!   `target/wasm/` exactly as they cover `target/<profile>/`; a hit touches
-//!   the entry so it counts as used.
-//! - **The key**: what the structural leg reads to render the module — the
-//!   entry file's path and source, the path and source of every module the
-//!   resolver read off disk (the program's own modules and its packages), the
-//!   dependency dirs, the working directory — plus the compiler itself (its
-//!   version line and the identity of the running executable: the bundled
-//!   stdlib is compiled into it) and every `ALMIDE_*` variable in the
-//!   environment (the emission switches — alloc counters, allocator modes,
-//!   p3 — are all spelled that way; an unrelated one only costs a miss).
-//!
-//! What the cache does NOT skip: the front end. Parsing, the type check
-//! (warnings included), the `[permissions]` gate, IR verification and the
-//! E081 availability check all run on every run before the lookup, so a hit
-//! prints the same diagnostics a miss does and refuses what a miss refuses.
-//! Only the structural render (the leg's own front, emit, validation) is
-//! skipped. A render that walls is never cached.
-
 use sha2::{Digest, Sha256};
 
-/// The first line of an entry; bumped when the layout changes.
 const MAGIC: &str = "almide-wasm-run-cache 1";
 
-/// The entry path of rendering `file` (whose text is `source_text`) with the
-/// resolved module set `resolved` and the package dirs `dep_paths`.
-/// `None` when the cache is off for this run (`ALMIDE_VERIFIED_DEBUG`
-/// narrates the render, which a hit would silently skip).
 pub(super) fn entry_path(
     file: &str,
     source_text: &str,
@@ -54,7 +15,6 @@ pub(super) fn entry_path(
     }
     let mut h = Sha256::new();
     let mut field = |label: &str, value: &[u8]| {
-        // Length-prefixed, so no two field sequences hash alike.
         h.update(label.as_bytes());
         h.update((value.len() as u64).to_le_bytes());
         h.update(value);
@@ -62,8 +22,6 @@ pub(super) fn entry_path(
     field("magic", MAGIC.as_bytes());
     field("compiler", compiler_identity().as_bytes());
     field("verified", &[verified as u8]);
-    // A certified route's entries are the modules the linked verifier
-    // accepted: they are kept apart, per verifier (#4836).
     let judge = if certifying { super::verify::verifier_identity() } else { String::new() };
     field("judged-by", judge.as_bytes());
     let cwd = std::env::current_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
@@ -94,7 +52,6 @@ pub(super) fn entry_path(
     Some(super::build_dir::shared_run_project_dir().join("target").join("wasm").join(format!("almide-{digest}")))
 }
 
-/// The cached module and its host ops, when an intact entry exists.
 pub(super) fn lookup(entry: &std::path::Path) -> Option<(Vec<u8>, Vec<i32>)> {
     if !super::run::cached_binary_intact(entry) {
         return None;
@@ -106,15 +63,11 @@ pub(super) fn lookup(entry: &std::path::Path) -> Option<(Vec<u8>, Vec<i32>)> {
     Some(decoded)
 }
 
-/// Record a rendered module. Best effort: a cache that cannot be written
-/// costs the next run a render, never this run its result.
 pub(super) fn store(entry: &std::path::Path, bytes: &[u8], host_ops: &[i32]) {
     let Some(dir) = entry.parent() else { return };
     if std::fs::create_dir_all(dir).is_err() {
         return;
     }
-    // Housekeeping on a miss, as the native builder does — but never
-    // waiting: a cargo build holding the dir's lock sweeps it itself.
     let project_dir = super::build_dir::shared_run_project_dir();
     if let Some(_lock) = super::build_dir::BuildDirLock::try_acquire(&project_dir) {
         super::build_dir::evict_stale_artifacts(&project_dir);
@@ -122,8 +75,6 @@ pub(super) fn store(entry: &std::path::Path, bytes: &[u8], host_ops: &[i32]) {
             super::cache_bound::bound_build_artifacts(&project_dir, cap);
         }
     }
-    // Staged + renamed (an entry is never read half-written), then its
-    // digest the same way.
     let staged = entry.with_extension(format!("stage-{}", std::process::id()));
     if std::fs::write(&staged, encode(bytes, host_ops)).is_err() {
         let _ = std::fs::remove_file(&staged);
@@ -136,45 +87,32 @@ pub(super) fn store(entry: &std::path::Path, bytes: &[u8], host_ops: &[i32]) {
     let _ = super::run::record_binary_digest(entry);
 }
 
-/// A certified route's rendered module, held until the verifier accepts it
-/// (`commit_judged`), and whether the module came from such an entry.
 static JUDGED_PENDING: std::sync::Mutex<Option<(std::path::PathBuf, Vec<u8>, Vec<i32>)>> = std::sync::Mutex::new(None);
 static JUDGED_HIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Hold a certified route's render; [`commit_judged`] stores it once the
-/// verifier accepted it, so an entry a certified run reuses is one the
-/// verifier judged (#4836).
 pub(super) fn store_once_judged(entry: &std::path::Path, bytes: &[u8], host_ops: &[i32]) {
     *JUDGED_PENDING.lock().unwrap_or_else(|p| p.into_inner()) = Some((entry.to_path_buf(), bytes.to_vec(), host_ops.to_vec()));
 }
 
-/// A certified route reused an entry written after the verifier accepted it.
 pub(super) fn note_judged_hit() {
     JUDGED_HIT.store(true, std::sync::atomic::Ordering::SeqCst);
 }
 
-/// Forget what a previous certified make left behind.
 pub(super) fn reset_judged() {
     JUDGED_HIT.store(false, std::sync::atomic::Ordering::SeqCst);
     *JUDGED_PENDING.lock().unwrap_or_else(|p| p.into_inner()) = None;
 }
 
-/// Did the certified make just reuse a judged entry?
 pub(super) fn took_judged_hit() -> bool {
     JUDGED_HIT.swap(false, std::sync::atomic::Ordering::SeqCst)
 }
 
-/// The verifier accepted the module: store the held render.
 pub(super) fn commit_judged() {
     if let Some((entry, bytes, ops)) = JUDGED_PENDING.lock().unwrap_or_else(|p| p.into_inner()).take() {
         store(&entry, &bytes, &ops);
     }
 }
 
-/// The running compiler: its version line, plus the path, size and mtime of
-/// its executable — a rebuilt compiler (same version string, new code) is a
-/// different renderer, and hashing the binary itself would cost more than the
-/// render it saves.
 fn compiler_identity() -> String {
     let exe = std::env::current_exe().ok();
     let meta = exe.as_ref().and_then(|p| std::fs::metadata(p).ok());
@@ -192,7 +130,6 @@ fn compiler_identity() -> String {
     )
 }
 
-/// `MAGIC\n<op>,<op>,…\n<module bytes>`.
 fn encode(bytes: &[u8], host_ops: &[i32]) -> Vec<u8> {
     let ops = host_ops.iter().map(i32::to_string).collect::<Vec<_>>().join(",");
     let mut out = format!("{MAGIC}\n{ops}\n").into_bytes();
@@ -200,7 +137,6 @@ fn encode(bytes: &[u8], host_ops: &[i32]) -> Vec<u8> {
     out
 }
 
-/// The inverse of [`encode`]; `None` for anything it did not write.
 fn decode(raw: &[u8]) -> Option<(Vec<u8>, Vec<i32>)> {
     let rest = raw.strip_prefix(format!("{MAGIC}\n").as_bytes())?;
     let nl = rest.iter().position(|&b| b == b'\n')?;

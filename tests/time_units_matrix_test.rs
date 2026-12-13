@@ -1,10 +1,3 @@
-//! ADR-0001 S6 matrix gates for the time-unit surface.
-//!
-//! Every case here is GENERATED from `almide_lang::time_units` (the single
-//! source) — adding a unit or a clock extends the gate in the same change,
-//! so the surface cannot drift point-wise (S6-1, S6-4). The consuming-surface
-//! table is pinned against the S4 clock column (S6-6).
-
 use almide::canonicalize;
 use almide::check::Checker;
 use almide::diagnostic::Level;
@@ -43,11 +36,6 @@ fn bounded_with(budget: &str) -> String {
     )
 }
 
-/// S6-1: all 12 constructor cells (2 clocks × 6 units) exist and carry their
-/// nominal type. Cell detection is by CONSUMPTION: a `compute.*` budget
-/// type-checks clean; a `duration.*` budget produces exactly the clock-mixing
-/// error (which proves the cell resolved AND returned Duration — an unknown
-/// unit would give the unknown-unit diagnostic instead).
 #[test]
 fn s6_1_constructor_matrix_all_cells() {
     for (unit, _) in TIME_UNITS {
@@ -63,9 +51,6 @@ fn s6_1_constructor_matrix_all_cells() {
     }
 }
 
-/// S6-4: the unit-name set is closed and single-sourced — an unknown unit is
-/// rejected on BOTH modules, and the diagnostic's closed-set hint is the
-/// generated one (so the hint can never disagree with the actual set).
 #[test]
 fn s6_4_unknown_units_rejected_with_generated_hint() {
     for (module, _) in TIME_MODULES {
@@ -85,17 +70,12 @@ fn s6_4_unknown_units_rejected_with_generated_hint() {
     }
 }
 
-/// Bare Int is a named type error (the S2 firewall): a budget without a clock
-/// never type-checks.
 #[test]
 fn s6_bare_int_budget_is_a_type_error() {
     let errs = errors(&bounded_with("5000"));
     assert_eq!(errs, vec!["expected Compute, found Int".to_string()]);
 }
 
-/// S6-3 (UFCS half): `n.ms()` — a unit name alone cannot pick a clock, so the
-/// diagnostic must name BOTH constructor candidates instead of a nearest-match
-/// guess.
 #[test]
 fn s6_3_ufcs_unit_is_ambiguous_naming_both_clocks() {
     for unit in ["ms", "us"] {
@@ -118,9 +98,6 @@ fn s6_3_ufcs_unit_is_ambiguous_naming_both_clocks() {
     }
 }
 
-/// S3 (T2-5): the operator matrix — accepted cells type-check clean, every
-/// rejected cell carries its NAMED error. Generated over both clocks where
-/// the rule is clock-symmetric.
 #[test]
 fn s3_operator_matrix() {
     let wrap = |expr: &str| {
@@ -136,12 +113,10 @@ fn s3_operator_matrix() {
              }}\n"
         )
     };
-    // Accepted cells (the algebra): T+T, T-T, T*Int, Int*T, T<T, T==T.
     for good in ["c + d", "c - d", "c * 4", "4 * c", "w + w", "if c < d then 1 else 0", "if c == d then 1 else 0"] {
         let errs = errors(&wrap(good));
         assert!(errs.is_empty(), "S3 accepted cell `{good}` must be clean, got {errs:?}");
     }
-    // Rejected cells, each with its named diagnostic.
     for (bad, msg) in [
         ("c * d", "cannot multiply two time quantities"),
         ("c * w", "cannot multiply two time quantities"),
@@ -162,13 +137,6 @@ fn s3_operator_matrix() {
     }
 }
 
-/// T3-8 adjudication pin: a `fan { }` PARALLEL block can never appear inside
-/// a metered region, because the region body is checked PURE and `fan {}`
-/// demands an effect context (E007). This is what makes the native
-/// thread-local fuel counters safe: no metered region ever spans threads.
-/// (The other direction — a metered region INSIDE a fan arm — is defined and
-/// deterministic per arm: each region's enter/exit brackets its own
-/// execution context on every leg.)
 #[test]
 fn t3_8_fan_parallel_inside_metered_region_is_rejected() {
     let src = "fn work(n: Int) -> Int = n * 10\n\
@@ -187,10 +155,6 @@ fn t3_8_fan_parallel_inside_metered_region_is_rejected() {
     );
 }
 
-/// S6-6: the clock-declaration face — the declared surface set is exactly the
-/// S4 clock column. A new time-consuming surface must extend
-/// `TIME_CONSUMING_SURFACES` (the checker's budget typing reads it and panics
-/// on an undeclared surface), and then THIS pin, in the same change.
 #[test]
 fn s6_6_clock_declaration_matrix_matches_s4() {
     let mut declared: Vec<(&str, &str)> = TIME_CONSUMING_SURFACES.to_vec();
@@ -206,10 +170,6 @@ fn s6_6_clock_declaration_matrix_matches_s4() {
     );
 }
 
-/// S1: each clock type is a type the writer can spell — in a `let`, a
-/// parameter and a return annotation, wherever its constructors resolve
-/// (#3752: every annotation was E029 "unknown type"). The other clock's
-/// annotation still carries the clock-mixing error, not E029.
 #[test]
 fn s1_clock_types_are_nameable_in_every_annotation_position() {
     for (module, ty) in TIME_MODULES {

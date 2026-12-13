@@ -48,24 +48,16 @@ pub fn run_repl() {
 
 enum Kind { TopLevel, Body, Expr }
 
-/// `classify`'s top-level-declaration prefix check. Converted to a data
-/// table + linear scan (same technique as `lookup_keyword_info` in
-/// lsp_hover_definition.rs) — cyclomatic complexity counts each `||` branch, so a flat
-/// table genuinely lowers it rather than just moving it around.
 fn is_top_level_prefix(t: &str) -> bool {
     const PREFIXES: &[&str] = &["fn ", "effect fn ", "type ", "mod type ", "import "];
     PREFIXES.iter().any(|p| t.starts_with(p))
 }
 
-/// `classify`'s statement-prefix check (`let`/`var`/`for`). Same table
-/// technique as `is_top_level_prefix`.
 fn is_body_prefix(t: &str) -> bool {
     const PREFIXES: &[&str] = &["let ", "var ", "for "];
     PREFIXES.iter().any(|p| t.starts_with(p))
 }
 
-/// `classify`'s assignment-detection scan: `ident = expr` (not `==` or
-/// `=>`). Extracted verbatim.
 fn looks_like_assignment(t: &str) -> bool {
     let bytes = t.as_bytes();
     let mut i = 0;
@@ -138,12 +130,6 @@ impl Session {
 
     fn eval_expr(&mut self, input: &str) {
         let source = build_program(&self.top, &self.body, Some(input));
-        // #1490: rustc-free fast path FIRST — the session program runs on
-        // the embedded wasm host (the same leg `almide run --target wasm`
-        // uses), so the common REPL line answers in milliseconds with no
-        // cargo in the loop. A shape the leg cannot lower falls back to
-        // the rustc path silently; both paths print the language's own
-        // `${expr}` rendering, so the answer is path-independent.
         match self.run_wasm_fast(&source) {
             Some(Ok(result)) => {
                 let result = result.trim();
@@ -153,14 +139,12 @@ impl Session {
                 return;
             }
             Some(Err(runtime_err)) => {
-                // The program RAN and failed (abort, error propagation):
-                // that verdict is real on either path — report, no fallback.
                 if !runtime_err.is_empty() {
                     err(runtime_err.trim());
                 }
                 return;
             }
-            None => {} // wall / any wasm-path refusal: the rustc path decides
+            None => {}
         }
         match self.compile_and_run(&source) {
             Ok(result) => {
@@ -169,15 +153,10 @@ impl Session {
                     out(&format!("{}", result));
                 }
             }
-            Err(_) => {} // errors already printed by compiler / cargo
+            Err(_) => {}
         }
     }
 
-    /// The wasm fast path, as a SUBPROCESS of this same binary (`almide
-    /// run <session> --target wasm`): the wall/refusal chatter of a
-    /// declined shape stays captured instead of leaking into the session.
-    /// `None` = the leg declined (fall back); `Some(Ok)` = stdout;
-    /// `Some(Err)` = the program ran and failed (a real verdict).
     fn run_wasm_fast(&self, source: &str) -> Option<Result<String, String>> {
         let path = self.source_path();
         std::fs::write(&path, source).ok()?;
@@ -190,9 +169,6 @@ impl Session {
         if out.status.success() {
             return Some(Ok(String::from_utf8_lossy(&out.stdout).to_string()));
         }
-        // The leg names its refusals ("wall: …", "error: …" at emit); a
-        // RUNTIME failure prints the program's own abort ("Error: …").
-        // Only the latter is a verdict; everything else falls back.
         if stderr.starts_with("Error: ") {
             return Some(Err(stderr.to_string()));
         }
@@ -215,14 +191,6 @@ impl Session {
 
     fn compile_and_run(&self, source: &str) -> Result<String, String> {
         let rust_code = self.compile_quiet(source)?;
-        // NOTE: this used to patch the emitted print to Debug format
-        // ({:?}) "so List, records etc. work" — but `${expr}` interpolation
-        // renders those natively on both targets now, and the patch made
-        // the rustc path's answer DIFFER from the wasm fast path's (a
-        // String answered `"hi"` here and `hi` there). One rendering — the
-        // language's own — on both paths.
-        // `~/.almide/repl/build` persists across sessions, so an interrupted
-        // build can leave it the stale incremental session #2500 recovers from.
         let bin = super::cargo_ice::build_recovering_from_ice(&self.build_dir, || {
             super::cargo_build_generated(&rust_code, &self.build_dir, false)
         })?;
@@ -240,10 +208,6 @@ impl Session {
     }
 
     fn source_path(&self) -> PathBuf {
-        // Per-process: two concurrent REPLs (parallel tests, two shells)
-        // sharing one fixed file clobbered each other's session between
-        // the write and the subprocess read — the fast path then ran the
-        // OTHER session's program and answered nothing.
         self.repl_dir.join(format!("repl-{}.almd", std::process::id()))
     }
 

@@ -1,9 +1,3 @@
-//! A `String` param handed on to an owned slot inside a `while` condition
-//! (#4752). The classic Rust route borrows such a param (`id: &str`) because
-//! every loop use is cloned, but the `while` condition was counted as running
-//! once, so the call there received the bare `&str` and rustc refused it
-//! (E0308). The same param used in a `for` head, a `match` scrutinee in a
-//! loop body and an `if` in the body is the control: those always compiled.
 use std::process::Command;
 
 const SOURCE: &str = r#"fn dir(id: String) -> String = "/tmp/" + id

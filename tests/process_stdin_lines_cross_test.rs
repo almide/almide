@@ -1,12 +1,3 @@
-//! Cross-target evidence for reading piped stdin as lines (#3620), spelled
-//! `io.read_all()` then `string.lines`: the wasm legs (the embedded host and a
-//! stock `wasmtime run` of the built artifact) must answer exactly what native
-//! answers — the line split, the final unterminated line, `\r` handling, and
-//! invalid UTF-8 read as U+FFFD.
-//!
-//! Stdin-reading programs cannot live in the spec suites (the harness does not
-//! pipe per-file stdin), so this is the executable evidence.
-
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -82,7 +73,6 @@ fn stdin_lines_matches_native_on_every_wasm_leg() {
     let file = dir.path().join("stdin_lines.almd");
     std::fs::write(&file, PROGRAM).expect("write fixture");
 
-    // A chunk-boundary case: lines straddling the 4096-byte read.
     let big = [b"y".repeat(4095), b"\r\n".to_vec(), b"z".repeat(5000), b"\n".to_vec()].concat();
     let mut cases: Vec<&[u8]> = CASES.to_vec();
     cases.push(&big);

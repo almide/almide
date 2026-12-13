@@ -1,15 +1,3 @@
-//! A Bytes value read through `!` over a match that rebuilds its Result,
-//! at a runtime `&Vec<u8>` slot, builds on the Rust target (#4784).
-//!
-//! `bytes.to_list((match unix.shm_read(o1, 0, 2) { ok(b) => ok(b), err(e) =>
-//! … })!)` inside a fallible `list.map` rendered `&((match …)?)`: rustc
-//! read the `?` operand at the slot's `Vec<u8>` while the arms built
-//! `AlmideRcCow<Vec<u8>>` (E0308, "`?` operator has incompatible types"),
-//! on a program `almide check` accepts. The borrow now derefs explicitly
-//! (`&*(…)`), as it does for a bare propagating match (#1210). Found by the
-//! stdlib re-inspection's parity campaign for `unix.select`; the generator's
-//! program is kept whole, since smaller forms built.
-
 use std::io::Write;
 use std::path::Path;
 use std::process::Command;

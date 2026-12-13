@@ -1,20 +1,4 @@
-// ── Call-argument dispatch: the operator and call groups ─────────
-//
-// The second half of the table `lower_call_arg_into` routes between, split from
-// `calls_arg.rs` so neither file is oversized. `include!`d from there.
-
 impl LowerCtx {
-    /// `??`, the unwrap family, ranges and the operator forms.
-    ///
-    /// One group of `lower_call_arg_into`'s dispatch table, arms verbatim and in
-    /// source order. `Ok(None)` means "not my group" — the router tries the groups
-    /// in that order, so which rule an argument takes is unchanged, and an `Err`
-    /// still aborts the whole call as before.
-    ///
-    /// Each arm's BODY now lives in its own helper below (codopsy round-2 complexity
-    /// sweep, cyc 58 / cog 75): this is a pure dispatch table, so the arm patterns,
-    /// their guards and their order — and therefore which rule an argument takes —
-    /// are byte-for-byte the ones that were here before.
     fn lower_call_arg_operator(
         &mut self,
         a: &IrExpr,
@@ -25,27 +9,11 @@ impl LowerCtx {
             IrExprKind::UnwrapOr { expr, fallback } => {
                 self.lower_call_arg_unwrap_or(a, expr, fallback).map(Some)
             }
-            // A scalar-result `match` over a HEAP subject must EXECUTE: a VARIANT
-            // (Option/Result) via the tag-read value-match, a scalar-pattern subject via
-            // the desugared if-chain. If it falls outside the executable subset (e.g. a
-            // `match s { "a" => 1, _ => 9 }` over a String — string equality is not yet
-            // lowered) a Const-0 fallback would SILENTLY pick a wrong arm, so WALL it. The
-            // executing forms (`match o`/`match list.get(..)`/`match n { 1 => .. }`)
-            // return a real `CallArg::Scalar` here.
             IrExprKind::Match { subject, .. }
                 if !is_heap_ty(&a.ty) && is_heap_ty(&subject.ty) =>
             {
                 self.lower_call_arg_scalar_match_over_heap(a).map(Some)
             }
-            // A fresh BinOp/UnOp result as an argument (`f(a + b)`, `f(-n)`), or an
-            // ERROR OPERATOR result (`f(x!)`, `f(x ?? d)`, `f(x?.field)`): a fresh
-            // computed value — a heap result is materialized via `Alloc` (borrowed
-            // and dropped), a scalar result is a `Const`. Operands carry their own
-            // ownership; the operator's value (and any early-return) is deferred.
-            // An `f(x!)` (Unwrap — effect-fn error propagation) as a call ARGUMENT was a
-            // deferred `Const`/`Opaque` = a SILENT MISCOMPILE (`f(int.parse(s)!)` passed 0).
-            // The faithful lowering needs early-return-on-Err (a later brick); until then
-            // WALL it — NEVER pass a silently-wrong value (the ② cardinal rule).
             IrExprKind::Unwrap { .. } => match self.lower_unwrap_by_return(a)? {
                 Some(v) if is_heap_ty(&a.ty) => Ok(Some(ArgOutcome::Value(CallArg::Handle(v)))),
                 Some(v) => Ok(Some(ArgOutcome::Value(CallArg::Scalar(v)))),
@@ -56,61 +24,30 @@ impl LowerCtx {
                         .into(),
                 )),
             },
-            // A RANGE argument with SCALAR bounds (`f(0..n)` — the gguf
-            // parse_metadata_entries `for _ in 0..count` append-accumulator desugar):
-            // materialize the REAL list via the self-hosted `list.range` (a fresh owned
-            // List[Int], borrowed into the call, dropped at scope end). An inclusive
-            // range widens the end by one (`a..=b` = `range(a, b+1)`), exactly v0's
-            // iteration space. Non-scalar bounds still wall below.
             IrExprKind::Range { start, end, inclusive } if is_heap_ty(&a.ty) => self
                 .lower_call_arg_range_list(a, start, end, *inclusive, out)
                 .map(Some),
             IrExprKind::BinOp { .. }
             | IrExprKind::UnOp { .. }
             | IrExprKind::Try { .. }
-            // (UnwrapOr is handled in full — scalar + heap — by the dedicated arm above.)
             | IrExprKind::ToOption { .. }
             | IrExprKind::OptionalChain { .. }
-            // A RANGE (`f(0..n)`), a RUNTIME CALL, or an `if`/`match` ARGUMENT is a
-            // fresh value of the same shape — a deferred `Alloc{Opaque}`/`Const`,
-            // its calls (incl. the branch arms' calls) captured by
-            // `record_elided_calls`; the arms' values/effects are deferred.
             | IrExprKind::Range { .. }
             | IrExprKind::RuntimeCall { .. }
             | IrExprKind::If { .. }
             | IrExprKind::Match { .. } => {
                 self.lower_call_arg_fresh_operator_value(a).map(Some)
             }
-            // A field/element/tuple EXTRACTION argument. A SCALAR result is an
-            // unambiguous COPY → `Const`. A HEAP result is an ALIAS/share of
-            // the container → `Op::Dup` of the container value (the container-
-            // grain field access), borrowed into the call and dropped at scope
-            // end. (A nested-container extraction stays walled inside
-            // `lower_heap_extraction`.)
             IrExprKind::Member { .. }
             | IrExprKind::IndexAccess { .. }
             | IrExprKind::MapAccess { .. }
             | IrExprKind::TupleIndex { .. } => {
                 self.lower_call_arg_extraction(a, out).map(Some)
             }
-            // A custom-variant CONSTRUCTOR argument (`val(Num(7))`, `f(Eof)`) — NOT a
-            // function call: materialize the tagged value-model block (tag@slot0 + scalar
-            // fields@slot1..) via `try_lower_variant_ctor`, borrowed into the call and
-            // dropped at scope end (cert `i` + `d`, like the record-literal arg above).
-            // Must PRECEDE the generic Named-call arm, which would emit a dangling
-            // `CallFn "Num"` (an unlinked call = invalid wasm). Outside the subset (a
-            // heap/recursive ctor field — ADT brick 5) it WALLs, never a wrong-bytes block.
             _ => Ok(None),
         }
     }
 
-    /// A `??` ARGUMENT: the self-host-materialized unwrap when
-    /// `try_lower_option_unwrap_or` executes it (a heap result is BORROWED, a scalar
-    /// passed by value), otherwise the speculative ops + handles are rolled back to
-    /// their marks and [`Self::deferred_unwrap_or_call_arg`] decides the fallback.
-    ///
-    /// Extracted from `lower_call_arg_operator` (codopsy round-2 complexity sweep):
-    /// the `UnwrapOr` arm verbatim, rollback marks and all.
     fn lower_call_arg_unwrap_or(
         &mut self,
         a: &IrExpr,
@@ -128,18 +65,6 @@ impl LowerCtx {
                     self.ops.truncate(mark);
                     self.live_heap_handles.truncate(lhh_mark);
                     self.lifted.truncate(lifted_mark);
-                    // A RESULT-polarity HEAP `??` argument (`list.len(out ?? empty)`
-                    // — the branch_lift cond, #1134): ANF it through the bind
-                    // machinery, which executes this class via the tail-proven
-                    // `match ok/err` rewrite; the synthetic temp is scope-tracked
-                    // like a user-written `let t = out ?? empty` and BORROWED here.
-                    // A decline rolls back to the honest wall below.
-                    // #1904: the OPTION polarity takes the same route — the
-                    // let-bound heap `??` over an Option operand (`let t = o ??
-                    // d`) lowers since #1943, so `show(o ?? "d")` /
-                    // `first(t ?? ("z", 9))` ANF through it exactly like the
-                    // Result twin instead of walling "would borrow an empty
-                    // deferred heap value" (the composition family's top wall).
                     if is_heap_ty(&a.ty)
                         && (expr.ty.is_result()
                             || matches!(&expr.ty,
@@ -161,35 +86,18 @@ impl LowerCtx {
         ))
     }
 
-    /// What a NON-lowerable `??` argument becomes once the speculative lowering has
-    /// been rolled back: a WALL for the two shapes where the deferred value would be
-    /// a silent miscompile (a heap result, an Option operand), the deferred `Const`
-    /// otherwise.
-    ///
-    /// Extracted from `lower_call_arg_operator` (codopsy round-2 complexity sweep):
-    /// the `UnwrapOr` arm's `None` branch verbatim, every guard in source order.
     fn deferred_unwrap_or_call_arg(
         &mut self,
         a: &IrExpr,
         expr: &IrExpr,
     ) -> Result<CallArg, LowerError> {
         if is_heap_ty(&a.ty) {
-            // A non-lowerable `??` with a HEAP result as a call ARGUMENT
-            // would borrow an empty deferred heap value = a SILENT
-            // MISCOMPILE. Reject. (A SCALAR `??` falls to the deferred
-            // `Const` 0 below — the separate silent-zero class, left as-is.)
             return Err(LowerError::Unsupported(
                 "non-lowerable `??` with a heap result in a call-argument \
                  position (would borrow an empty deferred heap value)"
                     .into(),
             ));
         }
-        // A `??` over an OPTION operand whose Some-payload could NOT be read
-        // (`r.opt ?? -1.0` over an `Option[scalar]` FIELD access — no tracked
-        // handle) must NOT silently take the fallback: a `Const 0` reads the
-        // WRONG arm when the Option is `Some` (a silent miscompile, exposed once
-        // derived-Codec `Option` decode links — codec_float_int). WALL it. A
-        // Result `??` (`int.parse(s) ?? -1`) keeps the Const-0 class below.
         if matches!(&expr.ty,
             Ty::Applied(almide_lang::types::constructor::TypeConstructorId::Option, _))
         {
@@ -212,12 +120,6 @@ impl LowerCtx {
         Ok(CallArg::Scalar(dst))
     }
 
-    /// A scalar-result `match` over a HEAP subject: the executing forms yield a real
-    /// `CallArg::Scalar`, anything outside the executable subset rolls the ops back
-    /// and WALLs (a Const-0 would silently pick a wrong arm).
-    ///
-    /// Extracted from `lower_call_arg_operator` (codopsy round-2 complexity sweep):
-    /// the guarded `Match` arm verbatim.
     fn lower_call_arg_scalar_match_over_heap(
         &mut self,
         a: &IrExpr,
@@ -239,12 +141,6 @@ impl LowerCtx {
         }))
     }
 
-    /// A heap-result RANGE argument with scalar bounds: the REAL `list.range` list,
-    /// pushed to `out` itself (a multi-push shape) and dropped at scope end; a
-    /// non-scalar bound rolls the ops back and WALLs.
-    ///
-    /// Extracted from `lower_call_arg_operator` (codopsy round-2 complexity sweep):
-    /// the guarded `Range` arm verbatim, including its own `out.push` + `Pushed`.
     fn lower_call_arg_range_list(
         &mut self,
         a: &IrExpr,
@@ -273,30 +169,17 @@ impl LowerCtx {
         Ok(ArgOutcome::Pushed)
     }
 
-    /// The grouped operator / branch argument (BinOp, UnOp, Try, ToOption,
-    /// OptionalChain, Range, RuntimeCall, `if`, `match`): a heap result WALLs, a
-    /// scalar computes its REAL value or rolls back to the deferred `Const`.
-    ///
-    /// Extracted from `lower_call_arg_operator` (codopsy round-2 complexity sweep):
-    /// the grouped arm's body verbatim, its `is_heap_ty` half turned into a guard
-    /// clause over the SAME condition.
     fn lower_call_arg_fresh_operator_value(
         &mut self,
         a: &IrExpr,
     ) -> Result<ArgOutcome, LowerError> {
         if is_heap_ty(&a.ty) {
-            // A heap-result operator / branch as a call ARGUMENT (`f(a ++ b)`
-            // unlowered, `f(if c then "a" else "b")`, `f(0..n)`) would borrow an
-            // empty deferred heap value into the callee = a SILENT MISCOMPILE.
             return Err(LowerError::Unsupported(format!(
                 "heap-result {} in a call-argument position cannot be faithfully \
                  computed in this brick (would borrow an empty deferred heap value)",
                 kind_name(&a.kind)
             )));
         }
-        // A scalar Int arithmetic / comparison / prim arg computes its
-        // REAL value (`f(n / 10)` → IntBinOp); outside that subset it
-        // rolls back to the deferred Const + elided caps marker.
         let mark = self.ops.len();
         Ok(ArgOutcome::Value(match self.lower_scalar_value(a) {
             Some(v) => CallArg::Scalar(v),
@@ -316,12 +199,6 @@ impl LowerCtx {
         }))
     }
 
-    /// A field/element/tuple EXTRACTION argument: the heap half aliases the
-    /// container, the scalar half loads the real field/element value.
-    ///
-    /// Extracted from `lower_call_arg_operator` (codopsy round-2 complexity sweep):
-    /// the grouped extraction arm's `is_heap_ty` split, each half verbatim in the
-    /// helper below it.
     fn lower_call_arg_extraction(
         &mut self,
         a: &IrExpr,
@@ -333,25 +210,12 @@ impl LowerCtx {
         self.load_scalar_extraction_call_arg(a, out)
     }
 
-    /// A HEAP extraction argument: the container-grain `Op::Dup` alias, or — when
-    /// the extraction resolved to a precise heap-field BORROW the container already
-    /// owns — a bare `Handle` that stays out of the scope-end drop set.
-    ///
-    /// Extracted from `lower_call_arg_operator` (codopsy round-2 complexity sweep):
-    /// the extraction arm's `is_heap_ty` branch verbatim.
     fn alias_heap_extraction_call_arg(
         &mut self,
         a: &IrExpr,
     ) -> Result<ArgOutcome, LowerError> {
         let repr = repr_of(&a.ty)?;
-        // A non-var container (`f().x`) cannot be aliased (no single `src` to
-        // `Dup`); the deferred Opaque empty value borrowed into the callee is a
-        // SILENT MISCOMPILE, so a failed extraction rejects here.
         let dst = self.lower_heap_extraction(a)?;
-        // A precise heap-field BORROW (`b.label`) is in `param_values` — the
-        // container owns it, so it is passed by Handle WITHOUT joining the
-        // scope-end drop set (no second owner, no double-free). A container-
-        // grain Dup / deferred Opaque is a fresh owned temp → tracked normally.
         Ok(ArgOutcome::Value(if self.param_values.contains(&dst) {
             CallArg::Handle(dst)
         } else {
@@ -359,25 +223,11 @@ impl LowerCtx {
         }))
     }
 
-    /// A SCALAR extraction argument: the real field/element load, else the ANF-lift
-    /// of a call-result field, else the computed-call-result WALL, else the deferred
-    /// `Const` copy with the container's calls elided.
-    ///
-    /// Extracted from `lower_call_arg_operator` (codopsy round-2 complexity sweep):
-    /// the extraction arm's scalar branch verbatim, guards in source order.
     fn load_scalar_extraction_call_arg(
         &mut self,
         a: &IrExpr,
         out: &mut Vec<CallArg>,
     ) -> Result<ArgOutcome, LowerError> {
-        // A SCALAR extraction (`r.x`, `t.0`, `xs[i]`) — load the REAL field /
-        // element value from the block's layout slot when the container is a
-        // materialized scalar aggregate / a tracked list (the VALUE MODEL).
-        // `lower_scalar_value` dispatches Member/TupleIndex to the field load and
-        // IndexAccess to the bounds-checked `$elem_addr` load. Outside that subset
-        // (a non-var / heap-field-aggregate container, or a computed container
-        // `g().field`) it rolls back to a deferred `Const` copy with the
-        // container's calls elided (the caps fold then sees them), as before.
         let mark = self.ops.len();
         Ok(ArgOutcome::Value(match self.lower_scalar_value(a) {
             Some(v) => CallArg::Scalar(v),
@@ -389,12 +239,6 @@ impl LowerCtx {
                     return Ok(ArgOutcome::Pushed);
                 }
                 self.ops.truncate(mark);
-                // A scalar field access on a COMPUTED CALL result (`mk(5).x`)
-                // — the call result is not a tracked aggregate, so a Const-0
-                // reads a WRONG value (and the record-returning callee now
-                // renders, making it observable). WALL it. A tracked-Var
-                // container (`r.x`) lowered above and never reaches here; other
-                // computed containers keep the deferred Const (unchanged).
                 if let IrExprKind::Member { object, .. } = &a.kind {
                     if matches!(object.kind, IrExprKind::Call { .. }) {
                         return Err(LowerError::Unsupported(
@@ -419,17 +263,6 @@ impl LowerCtx {
         }))
     }
 
-    /// ANF-LIFT `f().x` (a scalar field on a call result — the
-    /// paren-defaults `mk_defaults().port` shape): bind the call
-    /// to a SYNTHETIC temp exactly like `let tmp = f(); tmp.x`
-    /// (the tail.rs heap-extraction discipline — the bind tracks
-    /// + seeds the record's read shape), then the field-slot load
-    /// resolves over the tracked temp.
-    ///
-    /// Extracted from `lower_call_arg_operator` (codopsy round-2 complexity sweep):
-    /// the scalar-extraction arm's `lifted` binding verbatim. A `None` (a non-Member
-    /// argument, a non-heap-call container, a failed bind or load) leaves the caller
-    /// to roll `self.ops` back to its mark, exactly as before.
     fn lift_call_result_field_load(&mut self, a: &IrExpr) -> Option<ValueId> {
         let IrExprKind::Member { object, field } = &a.kind else {
             return None;
@@ -460,12 +293,6 @@ impl LowerCtx {
         }
     }
 
-    /// Calls — named, module-qualified and computed — plus member access.
-    ///
-    /// One group of `lower_call_arg_into`'s dispatch table, arms verbatim and in
-    /// source order. `Ok(None)` means "not my group" — the router tries the groups
-    /// in that order, so which rule an argument takes is unchanged, and an `Err`
-    /// still aborts the whole call as before.
     fn lower_call_arg_call(
         &mut self,
         a: &IrExpr,
@@ -487,7 +314,6 @@ impl LowerCtx {
                     }
                 }
             }
-            // A Named user-call result, materialized into an owned temp.
             IrExprKind::Call { target: CallTarget::Named { name }, args: inner, .. } => {
                 let inner_args = self.lower_call_args(inner)?;
                 let dst = self.fresh_value();
@@ -499,20 +325,11 @@ impl LowerCtx {
                     result: Some(repr),
                 });
                 let arg = self.materialized_call_arg(dst, repr, &a.ty);
-                // A user function returning Option/Result yields a REAL same-layout variant
-                // block (an in-profile `-> Option[T]` callee returns `OptSome`/`OptNone`,
-                // a `-> Result[..]` the DynListStr — the v1 calling convention, the SAME
-                // evidence as a variant PARAM). Seed the READ-shape so a `match`/`??` over
-                // this owned call result EXECUTES (reads the tag) instead of WALLing/deferring.
-                // Ownership is unchanged — `materialized_call_arg` already registered the
-                // scope-end drop; `seed_variant_param` adds only layout knowledge.
                 if is_variant_ty(&a.ty) {
                     self.seed_variant_param(dst, &a.ty);
                 }
                 arg
             }
-            // A first-order pure stdlib Module-call result, materialized (the
-            // purity + higher-order gates live in `lower_pure_module_value_call`).
             IrExprKind::Call { target: CallTarget::Module { module, func, .. }, args: inner, .. } => {
                 let dst = self.lower_pure_module_value_call(
                     module.as_str(),
@@ -521,25 +338,12 @@ impl LowerCtx {
                     &a.ty,
                 )?;
                 let repr = repr_of(&a.ty)?;
-                // A prim BORROW result (`prim.load_str` = LoadHandle, marked in `param_values`)
-                // is owned by its source block — pass it by Handle WITHOUT joining the scope-end
-                // drop set, exactly like a precise heap-field borrow (`b.label`). Dropping it
-                // would double-free with the owner's drop (a Str Value's tag-4 payload free).
                 if self.param_values.contains(&dst) {
                     CallArg::Handle(dst)
                 } else {
                     self.materialized_call_arg(dst, repr, &a.ty)
                 }
             }
-            // A `Method`/`Computed`-target call argument (`f(obj.m())`,
-            // `f((g)())`): an UNRESOLVABLE callee (dispatch / closure value not
-            // known here) — model it as a DEFERRED fresh value (a heap `Alloc`
-            // borrowed+dropped, a scalar `Const`). Its receiver's/args' calls are
-            // captured by `record_elided_calls`, but the method/computed call
-            // itself is NOT (skipped), so the source has MORE call nodes than the
-            // MIR ⇒ the `ir_calls > mir_calls` gate TAINTS the function caps-
-            // unverified (honest — the callee's capabilities are unknown). The
-            // result value is deferred, like every Opaque.
             IrExprKind::Call { target, args: inner, .. } => {
                 return self.lower_call_arg_opaque_call(a, target, inner, out)
             }
@@ -547,18 +351,6 @@ impl LowerCtx {
         })))
     }
 
-    /// A `Method`/`Computed`-target call argument (`f(obj.m())`, `f((g)())`): an
-    /// UNRESOLVABLE callee (dispatch / closure value not known here).
-    ///
-    /// Its receiver's/args' calls are captured by `record_elided_calls`, but the
-    /// method/computed call itself is NOT (skipped), so the source has MORE call
-    /// nodes than the MIR ⇒ the `ir_calls > mir_calls` gate TAINTS the function
-    /// caps-unverified (honest — the callee's capabilities are unknown).
-    ///
-    /// A HEAP result must either EXECUTE (the two [`Self::try_heap_opaque_computed_arg`]
-    /// routes) or be REJECTED: borrowing an empty deferred heap value into the callee
-    /// is a SILENT MISCOMPILE. A SCALAR result may still fall to the deferred
-    /// `Const` 0 (the silent-zero class, gated by `strict_values`).
     fn lower_call_arg_opaque_call(
         &mut self,
         a: &IrExpr,
@@ -579,14 +371,6 @@ impl LowerCtx {
                     .into(),
             ));
         }
-        // C1 DIRECT-CALL INLINE: a SCALAR-result `Computed` call `f(x)` whose callee
-        // is a statically-known let-bound INLINE lambda is DEFUNCTIONALIZED to its
-        // inlined body (`try_lower_scalar_call`'s Computed arm). This EXECUTES
-        // `int.to_string(f(1))` (= 3 for `let f = (x) => string.len(s) + x`) instead
-        // of the deferred `Const 0` below. `try_lower_scalar_call` is rollback-safe
-        // (restores ops + handles on a miss), so a non-inlinable Method/Computed
-        // callee falls through to the deferred `Const` exactly as before — the caps
-        // fold still tags it via `record_elided_calls`.
         let mark = self.ops.len();
         if let Some(v) = self.try_lower_scalar_call(a, &a.ty) {
             return Ok(Some(ArgOutcome::Value(CallArg::Scalar(v))));
@@ -604,24 +388,6 @@ impl LowerCtx {
         Ok(Some(ArgOutcome::Value(CallArg::Scalar(dst))))
     }
 
-    /// The two routes a HEAP-result `Computed` call argument can still EXECUTE
-    /// through, tried in order; `None` leaves the caller to reject. Both leave the
-    /// op stream and live-handle set untouched on a miss.
-    ///
-    /// 1. C1 HEAP DIRECT-CALL INLINE — a callee that is a statically-known let-bound
-    ///    INLINE lambda is DEFUNCTIONALIZED to its inlined body, a FRESH OWNED heap
-    ///    value (tracked for scope-end drop) BORROWED into this outer call. This
-    ///    executes `"${param_ty(p)}"` (the bindgen `generate_dts` inner-map cell)
-    ///    instead of walling.
-    /// 2. A call THROUGH a KNOWN CLOSURE value (`println(hi("world"))` where `hi`
-    ///    bound a closure block) — the closure dispatch, likewise a fresh OWNED
-    ///    value (cert `i`, scope-end drop). Mirrors the bind-position closure call
-    ///    (binds_p2).
-    ///
-    /// Either way the result is ALREADY in `live_heap_handles`, so the caller passes
-    /// it by Handle WITHOUT `materialized_call_arg` (which would double-track → a
-    /// double-free). A String result drops via the flat `Op::Drop` (rc_dec), already
-    /// correct for the default scope-end drop.
     fn try_heap_opaque_computed_arg(
         &mut self,
         callee: &IrExpr,
@@ -635,9 +401,6 @@ impl LowerCtx {
         }
         self.ops.truncate(mark);
         self.live_heap_handles.truncate(lhh);
-        // `lower_closure_callee` also materializes a callee that is itself a
-        // call — `server_header(http.recover()(app()))`, a middleware applied
-        // in argument position (#2588).
         let Some(blk) = self.lower_closure_callee(callee) else {
             self.ops.truncate(mark);
             self.live_heap_handles.truncate(lhh);
@@ -647,7 +410,6 @@ impl LowerCtx {
             let dst = self.fresh_value();
             self.emit_closure_call(blk, Some(dst), lowered, Some(crepr));
             self.live_heap_handles.push(dst);
-            // A closure-returning closure call yields a closure block.
             if matches!(ty, Ty::Fn { .. }) {
                 self.closure_values.insert(dst);
             }
@@ -660,20 +422,6 @@ impl LowerCtx {
 }
 
 impl LowerCtx {
-    /// Materialize a list LITERAL argument (`list.flatten([first, second])`,
-    /// `[c_add(e, t)]`) as a BORROW-VIEW: a fresh 2-slot block whose slots hold
-    /// BORROWED handles (a tracked Var stays owned by its binding; a fresh call
-    /// result is pushed to `live_heap_handles` and freed at scope end). The view
-    /// block itself is tracked with NO element set, so its scope-end drop is the
-    /// plain block-only `Op::Drop` — the slots' owners are untouched (no double
-    /// free, no leak; the callee rc_incs whatever it keeps). Flat-content element
-    /// types only (deeper nesting keeps walling).
-    /// One slot of the [`Self::try_lower_heap_var_list_literal`] borrow view: a
-    /// tracked heap Var (borrowed — Dup'd into the slot by the caller) or a
-    /// heap-returning NAMED call (`[c_add(e, t)]` — fft's concat element), whose
-    /// fresh OWNED result is moved into the slot directly (no Dup) and freed at
-    /// scope end, AFTER the callee borrowed it through the view. Any other element
-    /// shape declines; the caller owns the rollback.
     fn heap_view_slot_handle(&mut self, e: &IrExpr) -> Option<ValueId> {
         match &e.kind {
             IrExprKind::Var { id } => self.value_for(*id).ok(),
@@ -692,14 +440,6 @@ impl LowerCtx {
                 self.live_heap_handles.push(dst);
                 Some(dst)
             }
-            // Any OTHER element shape (a desugared map literal — a Module
-            // from_list call — a heap `if`, an Option/Result ctor) delegates to
-            // the SINGLE-ARG lowering: the full call-argument machinery already
-            // materializes each of these as a fresh OWNED temp with its exact
-            // type-routed scope-end drop (`materialized_call_arg`'s seeding),
-            // which is precisely the ownership story a view slot borrows
-            // against. A shape that machinery declines errors out and the view
-            // rolls back — the same honest wall as before.
             _ => {
                 let mut out: Vec<CallArg> = Vec::new();
                 match self.lower_call_arg_into(e, &mut out) {

@@ -1,18 +1,3 @@
-//! The allocation counter's own A/B (#2407): the `alloc_count` switch is an
-//! instrument that must cost nothing when off and count exactly when on.
-//!
-//!  - OFF: the module carries no counters (`RunResult::alloc_count` is
-//!    None — absent, not zero) and its bytes are those of a build that
-//!    never heard of the switch (the size ratchet and the alloc ledger
-//!    hold that corpus-wide; here the bytes are compared directly).
-//!  - ON: the module runs to the same stdout and the same `__heap`
-//!    watermark as the unarmed one, and reports its allocations.
-//!  - One deliberate extra allocation moves `allocs` by exactly 1.
-//!  - Churn a watermark cannot see: a loop that allocates and releases a
-//!    fresh string per iteration reaches nearly the same watermark as a
-//!    single allocation, while the counter reports every one of them and
-//!    the free-list pops that hid them.
-
 mod harness;
 use harness::run_wasm;
 
@@ -51,8 +36,6 @@ fn an_unarmed_module_carries_no_counters_and_no_extra_bytes() {
     let r = run_wasm(&off).expect("run");
     assert_eq!(r.stdout, "3\n");
     assert_eq!(r.alloc_count, None, "a shipped module has no counters — absent, not zero");
-    // The guard restores the previous state on drop: a build after an
-    // armed one is byte-identical to a build before it.
     let _armed = emit(ONE, true);
     assert_eq!(emit(ONE, false), off, "the switch leaves no residue in the next build");
     for name in almide_wasm::alloc_count::EXPORTS {
@@ -91,9 +74,6 @@ fn churn_the_watermark_hides_is_what_the_counter_shows() {
     assert_eq!(churn.stdout, "6890\n");
     let (w1, wc) = (one.heap_end.expect("__heap export"), churn.heap_end.expect("__heap export"));
     let c = churn.alloc_count.expect("counters");
-    // 1000 iterations, two blocks each (the int's text and the concat):
-    // the watermark moved by well under one iteration's worth of bytes
-    // because the free lists recycled nearly every block.
     assert_eq!(c.allocs, 2000, "two allocations per iteration");
     assert_eq!(c.frees, 2000, "each released before the next iteration");
     assert!(c.reused >= 1990, "the free lists served almost all of them: reused={}", c.reused);

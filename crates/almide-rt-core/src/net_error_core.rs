@@ -1,14 +1,3 @@
-// net_error_core (#3620, the net/tcp design §4): the ONE table that turns a
-// socket failure into the text a program sees, on every leg. A failure is
-// classified into its `wasi:sockets` `error-code` case first, the way the
-// stock WASI 0.3 host classifies it (wasmtime-wasi 47 `p3/sockets/conv.rs`:
-// the errno, then the `ErrorKind`; `BrokenPipe` on a send is
-// `connection-broken`), and the text is the case's, never the platform's
-// errno string. So `tcp_connect(127.0.0.1:1): connection refused` reads the
-// same on Linux, macOS, Windows, the embedded host and the p3 component.
-//
-// Splice discipline (lib.rs): no `crate::` paths, no `mod`, no `use` lines.
-
 /// A `wasi:sockets` `error-code` case, in the order sockets.wit 0.3 declares
 /// them (the p3 shim derives its discriminants from the same list).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -51,40 +40,37 @@ pub fn net_class_text(c: NetErrorClass) -> &'static str {
     }
 }
 
-/// The errnos `ErrorKind` leaves uncategorized but the stock host classifies
-/// (conv.rs's `Errno` arm). Values are the platform's; a platform not listed
-/// classifies them by kind only, i.e. as `Other`.
 fn net_errno_class(errno: i32) -> Option<NetErrorClass> {
     #[cfg(target_os = "linux")]
     const ROWS: &[(i32, NetErrorClass)] = &[
-        (106, NetErrorClass::InvalidState),     // EISCONN
-        (89, NetErrorClass::InvalidState),      // EDESTADDRREQ
-        (90, NetErrorClass::DatagramTooLarge),  // EMSGSIZE
-        (105, NetErrorClass::OutOfMemory),      // ENOBUFS
-        (92, NetErrorClass::NotSupported),      // ENOPROTOOPT
-        (96, NetErrorClass::NotSupported),      // EPFNOSUPPORT
-        (93, NetErrorClass::NotSupported),      // EPROTONOSUPPORT
-        (91, NetErrorClass::NotSupported),      // EPROTOTYPE
-        (94, NetErrorClass::NotSupported),      // ESOCKTNOSUPPORT
-        (97, NetErrorClass::NotSupported),      // EAFNOSUPPORT
-        (95, NetErrorClass::NotSupported),      // EOPNOTSUPP
-        (112, NetErrorClass::RemoteUnreachable), // EHOSTDOWN
-        (64, NetErrorClass::RemoteUnreachable), // ENONET
+        (106, NetErrorClass::InvalidState),
+        (89, NetErrorClass::InvalidState),
+        (90, NetErrorClass::DatagramTooLarge),
+        (105, NetErrorClass::OutOfMemory),
+        (92, NetErrorClass::NotSupported),
+        (96, NetErrorClass::NotSupported),
+        (93, NetErrorClass::NotSupported),
+        (91, NetErrorClass::NotSupported),
+        (94, NetErrorClass::NotSupported),
+        (97, NetErrorClass::NotSupported),
+        (95, NetErrorClass::NotSupported),
+        (112, NetErrorClass::RemoteUnreachable),
+        (64, NetErrorClass::RemoteUnreachable),
     ];
     #[cfg(target_vendor = "apple")]
     const ROWS: &[(i32, NetErrorClass)] = &[
-        (56, NetErrorClass::InvalidState),      // EISCONN
-        (39, NetErrorClass::InvalidState),      // EDESTADDRREQ
-        (40, NetErrorClass::DatagramTooLarge),  // EMSGSIZE
-        (55, NetErrorClass::OutOfMemory),       // ENOBUFS
-        (42, NetErrorClass::NotSupported),      // ENOPROTOOPT
-        (46, NetErrorClass::NotSupported),      // EPFNOSUPPORT
-        (43, NetErrorClass::NotSupported),      // EPROTONOSUPPORT
-        (41, NetErrorClass::NotSupported),      // EPROTOTYPE
-        (44, NetErrorClass::NotSupported),      // ESOCKTNOSUPPORT
-        (47, NetErrorClass::NotSupported),      // EAFNOSUPPORT
-        (102, NetErrorClass::NotSupported),     // EOPNOTSUPP
-        (64, NetErrorClass::RemoteUnreachable), // EHOSTDOWN
+        (56, NetErrorClass::InvalidState),
+        (39, NetErrorClass::InvalidState),
+        (40, NetErrorClass::DatagramTooLarge),
+        (55, NetErrorClass::OutOfMemory),
+        (42, NetErrorClass::NotSupported),
+        (46, NetErrorClass::NotSupported),
+        (43, NetErrorClass::NotSupported),
+        (41, NetErrorClass::NotSupported),
+        (44, NetErrorClass::NotSupported),
+        (47, NetErrorClass::NotSupported),
+        (102, NetErrorClass::NotSupported),
+        (64, NetErrorClass::RemoteUnreachable),
     ];
     #[cfg(not(any(target_os = "linux", target_vendor = "apple")))]
     const ROWS: &[(i32, NetErrorClass)] = &[];

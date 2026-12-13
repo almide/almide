@@ -1,8 +1,3 @@
-/// A short-circuit RHS is a tail position. Expose it to the existing loop
-/// conversion without moving or duplicating the LHS: its call, if recursive,
-/// remains an ordinary non-tail call evaluated before the branch. Only walk
-/// function-tail positions, never a condition, operand, statement or lambda.
-/// This tree is used only if the complete TCO rewrite succeeds.
 fn expose_short_circuit_tails(e: &mut IrExpr) {
     use almide_ir::BinOp;
     match &mut e.kind {
@@ -25,13 +20,6 @@ fn expose_short_circuit_tails(e: &mut IrExpr) {
     }
 }
 
-/// A `guard c else E` among the statements of a function-tail block is a
-/// branch of the tail: `{ pre; guard c else E; rest }` is `{ pre; if c then
-/// { rest } else E }`, the else being the function's result there. Spell it
-/// so before the loop conversion, which reads a tail `if` arm by arm and left
-/// a guard statement in the loop body with no way to deliver its else
-/// (#4640). Only where the else has the block's own type — a value, never a
-/// diverging else — and only on function-tail positions.
 fn expose_guard_tails(e: &mut IrExpr, ret: &Ty) {
     match &mut e.kind {
         IrExprKind::If { then, else_, .. } => {
@@ -43,11 +31,6 @@ fn expose_guard_tails(e: &mut IrExpr, ret: &Ty) {
         }
         IrExprKind::Block { stmts, expr: Some(tail) } => {
             let ty = tail.ty.clone();
-            // The else is the function's result: it has the block's type, or
-            // the function's where the tail is a propagated self call (an
-            // effect fn's `f(..)` tail reads as its Ok side). A bare `err(e)`
-            // may still carry a Result type of its own spelling; the tail-err
-            // retyping that follows gives it the function's.
             let fits = |else_: &IrExpr| {
                 else_.ty == ty || else_.ty == *ret || (matches!(else_.kind, IrExprKind::ResultErr { .. }) && is_result_ty(ret))
             };

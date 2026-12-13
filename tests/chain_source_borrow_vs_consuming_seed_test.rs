@@ -1,27 +1,3 @@
-//! A chain source stays cloned when the fold seed consumes the same list
-//! (#2377).
-//!
-//! `ChainSourceBorrowPass` strips the clone in front of a fused chain's source
-//! and iterates from a borrow — the right optimisation, and one of 0.63's
-//! headline changes. Its guard asked whether anything inside the chain WRITES
-//! the same variable. There are two ways to reach it, and the other one is a
-//! MOVE: the fold seed is evaluated while the receiver's borrow is live, so
-//!
-//!     list.fold(xs, list.is_empty(list.sort_by(xs, f)), g)
-//!
-//! emitted `(xs).iter().cloned().fold(.. sort_by(xs, ..) ..)` and rustc
-//! answered `error[E0505]: cannot move out of 'xs' because it is borrowed` —
-//! under the "codegen produced invalid Rust — this is an Almide bug" banner,
-//! on a program 0.62.0 compiled and ran.
-//!
-//! Found by the 2026-09-20 fuzz-nightly campaign (seed 567971353073, index 78)
-//! rather than by a fixture, which is why the first test here is the fuzzer's
-//! own program reduced only as far as it stays legible.
-//!
-//! The guard now asks both questions through `moves_var`, the predicate the
-//! clone pass already owned. The last test is the one that keeps the
-//! optimisation honest: a seed that does NOT touch the list must still borrow.
-
 use std::path::Path;
 use std::process::Command;
 
@@ -49,7 +25,6 @@ fn write(name: &str, src: &str) -> std::path::PathBuf {
     f
 }
 
-/// Build and run; returns (built, stdout+stderr of the build, program stdout).
 fn build_and_run(name: &str, src: &str) -> (bool, String, String) {
     let f = write(name, src);
     let out_bin = f.with_file_name("m_bin");
@@ -88,9 +63,6 @@ fn a_fold_seed_that_consumes_the_source_still_compiles() {
     assert_eq!(out, "false", "the program's answer changed");
 }
 
-/// `list.scan` is the shape the fuzzer actually produced; `sort_by` above is
-/// the reduction. Both are by-value consumers that also take a closure, and
-/// `list.sort` — by value, no closure — never reached the bug, so both stay.
 #[test]
 fn the_same_holds_for_a_scan_in_the_seed() {
     if !tools_available() {
@@ -116,11 +88,6 @@ fn the_same_holds_for_a_scan_in_the_seed() {
     assert_eq!(out, "r = none", "the program's answer changed");
 }
 
-/// The simplest form of the whole class: the seed IS the source. Generated
-/// independently by a later campaign (seed 630017, index 610) against a binary
-/// that already carried the fix for the two above, and it built — which is the
-/// evidence that the guard is keyed on the class and not on the shape that
-/// happened to be reduced first.
 #[test]
 fn the_seed_may_be_the_source_variable_itself() {
     if !tools_available() {
@@ -141,10 +108,6 @@ fn the_seed_may_be_the_source_variable_itself() {
     assert_eq!(out, "r = []", "the program's answer changed");
 }
 
-/// The guard must not cost the optimisation it guards. A seed that does not
-/// mention the list still iterates from a borrow — no `.clone()` in front of
-/// the source. Asserted on the emitted Rust, because a build that merely
-/// succeeds cannot tell a borrow from a clone.
 #[test]
 fn a_seed_that_does_not_touch_the_list_still_borrows() {
     if !tools_available() {
@@ -167,9 +130,6 @@ fn a_seed_that_does_not_touch_the_list_still_borrows() {
         .output()
         .expect("spawn almide");
     let rust = String::from_utf8_lossy(&out.stdout).to_string();
-    // The runtime prelude is thousands of lines and has `.fold(` over its own
-    // `xs` parameters, so neither the method nor the variable name pins the
-    // line. The emitter marks where the runtime ends; read only past it.
     let user = rust
         .split_once("//__ALMIDE_RT_BOUNDARY__")
         .unwrap_or_else(|| panic!("no runtime boundary marker in the emitted Rust"))

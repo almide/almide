@@ -1,10 +1,3 @@
-//! The per-tier native op renderers — each takes one MIR op and an
-//! [`OpSink`] and returns `Ok(false)` for "not this tier's op", so
-//! `render_fn`'s dispatcher chains them: metering (fuel/timeout/budget),
-//! the T1-3 Result carrier, the §13 termination convention, and the
-//! value-producing scalar/float tiers. Arm bodies are verbatim from the
-//! former inline `render_fn` op match.
-
 use crate::lower::LowerError;
 use crate::render_native::{
     render_dup, render_float_bin, render_float_cmp, render_float_un, render_int_binop,
@@ -18,10 +11,6 @@ use crate::render_native_shims::{
 use crate::{Init, Op};
 use std::fmt::Write;
 
-/// The metering ops — fuel charges (T1-1 strict cut + T5-1 wall deadline),
-/// the T3-5 dynamic charge, and the timeout/budget region primitives — every
-/// arm registers its runtime shim. `Ok(false)` = not this tier's op. Arm
-/// bodies are verbatim from the former inline [`render_fn`] op match.
 pub(crate) fn render_native_meter_op(op: &Op, s: OpSink<'_>) -> Result<bool, LowerError> {
     let OpSink {
         tys,
@@ -42,18 +31,12 @@ pub(crate) fn render_native_meter_op(op: &Op, s: OpSink<'_>) -> Result<bool, Low
             let tr = crate::charge_probe::probe_enabled();
             used_shims.push(FUEL_LT0_SHIM);
             line!("__almd_charge({site}, {cost}, {tr});");
-            // T1-1 strict cut (see the wasm arm): the dummy return value's
-            // type is known only after the body typed `func.ret`, so a
-            // marker is emitted here and patched at the end of render_fn.
             line!("if __almd_fuel_lt0() {{ {CUT_RET_MARKER} }}");
-            // T5-1: the wall-deadline check rides the same cut mechanism.
             if crate::charge_probe::timeout_used() {
                 used_shims.push(TIMEOUT_SHIM.as_str());
                 line!("if __almd_wall_hit() {{ {CUT_RET_MARKER} }}");
             }
         }
-        // T3-5 dynamic charge — the native twin of the wasm arm above:
-        // 1 + byte_len/16 of the result string, same trace + cut rules.
         Op::ChargeDyn { site, src } => {
             used_shims.push(COUNTER_SHIM);
             used_shims.push(CHARGE_SHIM);
@@ -143,8 +126,6 @@ pub(crate) fn render_native_meter_op(op: &Op, s: OpSink<'_>) -> Result<bool, Low
             tys.insert(*d, NTy::I64);
             line!("let {} = __almd_budget_spend();", var(*d));
         }
-        // #4006 C2: the region window's arena mark — opened at the window
-        // fn's entry, rewound after its last op (native_region_window.rs).
         Op::Prim {
             kind: crate::PrimKind::RegionSave,
             dst: Some(d),
@@ -166,11 +147,6 @@ pub(crate) fn render_native_meter_op(op: &Op, s: OpSink<'_>) -> Result<bool, Low
     Ok(true)
 }
 
-/// The T1-3 native Result carrier ops (`native_result_rewrite`), with the
-/// String-Ok carrier, the storage slots, narrow arithmetic and the scalar
-/// Option carrier. `Ok(false)` = not this tier's op. Arm bodies verbatim from
-/// [`render_fn`], grouped by family: each prim kind belongs to one family, so
-/// the router below picks the one helper that can take it.
 pub(crate) fn render_native_result_op(op: &Op, s: OpSink<'_>) -> Result<bool, LowerError> {
     use crate::PrimKind as K;
     let Op::Prim { kind, .. } = op else { return Ok(false) };
@@ -188,7 +164,6 @@ pub(crate) fn render_native_result_op(op: &Op, s: OpSink<'_>) -> Result<bool, Lo
     }
 }
 
-/// The `Result<i64, AlmideString>` carrier arms of [`render_native_result_op`].
 fn render_result_carrier_op(op: &Op, s: OpSink<'_>) -> Result<bool, LowerError> {
     let OpSink {
         tys,
@@ -203,13 +178,11 @@ fn render_result_carrier_op(op: &Op, s: OpSink<'_>) -> Result<bool, LowerError> 
         }};
     }
     match op {
-        // ── T1-3 native Result carrier (native_result_rewrite) ──
         Op::Prim {
             kind: crate::PrimKind::ResMakeOk,
             dst: Some(d),
             args,
         } => {
-            // The Ok slot holds the MIR scalar: a Float as its bits.
             let payload = match tys.get(&args[0]) {
                 Some(NTy::F64) => format!("{}.to_bits() as i64", var(args[0])),
                 _ => var(args[0]),
@@ -243,7 +216,6 @@ fn render_result_carrier_op(op: &Op, s: OpSink<'_>) -> Result<bool, LowerError> 
             dst: Some(d),
             args,
         } => {
-            // A copy of either carrier, typed as its source.
             let t = match tys.get(&args[0]) {
                 Some(NTy::ResStr) => NTy::ResStr,
                 _ => NTy::Res,
@@ -277,21 +249,13 @@ fn render_result_carrier_op(op: &Op, s: OpSink<'_>) -> Result<bool, LowerError> 
             dst: Some(d),
             args,
         } => {
-            // A BORROW of the Err payload (the verifier aliases it to the
-            // Result's object); "" on the Ok side (unreached — the tag
-            // dispatch guards it).
             tys.insert(*d, NTy::StrRef);
             if tys.get(&args[0]) == Some(&NTy::ResStr) {
-                // The String-Ok carrier keeps its payload in one slot on both
-                // sides; the tag dispatch decides which the program reads.
                 line!(
                     "let {}: &str = match &{} {{ Ok(s) | Err(s) => s.as_str() }};",
                     var(*d),
                     var(args[0])
                 );
-                // A copy of this read where the carrier dies moves the string
-                // out of its one slot (render_native_loop's payload move),
-                // whichever side the tag dispatch read it under.
                 crate::render_native_addr::note_payload_take(
                     *d,
                     args[0],
@@ -303,9 +267,6 @@ fn render_result_carrier_op(op: &Op, s: OpSink<'_>) -> Result<bool, LowerError> 
                     var(*d),
                     var(args[0])
                 );
-                // Noted for the by-value move out of a dying Result param
-                // (render_native_loop); a local of this kind is not a payload
-                // carrier (`render_native_move::payload_carrier`).
                 crate::render_native_addr::note_payload_take(
                     *d,
                     args[0],
@@ -318,7 +279,6 @@ fn render_result_carrier_op(op: &Op, s: OpSink<'_>) -> Result<bool, LowerError> 
     Ok(true)
 }
 
-/// The String-Ok carrier and storage-slot arms of [`render_native_result_op`].
 fn render_result_str_and_slot_op(op: &Op, s: OpSink<'_>) -> Result<bool, LowerError> {
     let OpSink {
         tys,
@@ -333,7 +293,6 @@ fn render_result_str_and_slot_op(op: &Op, s: OpSink<'_>) -> Result<bool, LowerEr
         }};
     }
     match op {
-        // ── #4006 family C: the String-Ok Result carrier (native_result_str_rewrite) ──
         Op::Prim {
             kind: crate::PrimKind::ResStrMake,
             dst: Some(d),
@@ -369,7 +328,6 @@ fn render_result_str_and_slot_op(op: &Op, s: OpSink<'_>) -> Result<bool, LowerEr
                 var(args[0])
             );
         }
-        // ── #4006 family I: a scalar storage slot (native_slot_rewrite) ──
         Op::Prim {
             kind: crate::PrimKind::NativeSlotLoad { slot },
             dst: Some(d),
@@ -384,7 +342,6 @@ fn render_result_str_and_slot_op(op: &Op, s: OpSink<'_>) -> Result<bool, LowerEr
             args,
             ..
         } => {
-            // The slot holds the MIR scalar: a Float as its bits.
             let v = match tys.get(&args[0]) {
                 Some(NTy::I64) => var(args[0]),
                 Some(NTy::F64) => format!("{}.to_bits() as i64", var(args[0])),
@@ -402,7 +359,6 @@ fn render_result_str_and_slot_op(op: &Op, s: OpSink<'_>) -> Result<bool, LowerEr
     Ok(true)
 }
 
-/// The narrow-integer arithmetic arm of [`render_native_result_op`].
 fn render_narrow_bin_op(op: &Op, s: OpSink<'_>) -> Result<bool, LowerError> {
     let OpSink {
         tys,
@@ -417,7 +373,6 @@ fn render_narrow_bin_op(op: &Op, s: OpSink<'_>) -> Result<bool, LowerError> {
         }};
     }
     match op {
-        // ── #4006: narrow integer arithmetic (native_narrow_rewrite) ──
         Op::Prim {
             kind: crate::PrimKind::NativeNarrowBin { op, bits, signed },
             dst: Some(d),
@@ -449,7 +404,6 @@ fn render_narrow_bin_op(op: &Op, s: OpSink<'_>) -> Result<bool, LowerError> {
     Ok(true)
 }
 
-/// The scalar-Option carrier arms of [`render_native_result_op`].
 pub(crate) fn render_option_carrier_op(op: &Op, s: OpSink<'_>) -> Result<bool, LowerError> {
     let OpSink {
         tys,
@@ -464,13 +418,11 @@ pub(crate) fn render_option_carrier_op(op: &Op, s: OpSink<'_>) -> Result<bool, L
         }};
     }
     match op {
-        // ── #4006 family B: the native scalar-Option carrier (native_option_rewrite) ──
         Op::Prim {
             kind: crate::PrimKind::OptMakeSome,
             dst: Some(d),
             args,
         } => {
-            // The slot holds the MIR scalar: a Float as its bits.
             let payload = match tys.get(&args[0]) {
                 Some(NTy::I64) => var(args[0]),
                 Some(NTy::F64) => format!("{}.to_bits() as i64", var(args[0])),
@@ -522,10 +474,6 @@ pub(crate) fn render_option_carrier_op(op: &Op, s: OpSink<'_>) -> Result<bool, L
     Ok(true)
 }
 
-/// The §13 termination-convention ops: `ProcExit` (a user exit code), and
-/// the message half — `Handle` over a STRING local (an alias; the native
-/// render has no address model) followed by `Die` (the wasm `$__die` twin:
-/// the string to stderr verbatim, exit 1). `Ok(false)` = not this tier's op.
 pub(crate) fn render_native_termination_op(op: &Op, s: OpSink<'_>) -> Result<bool, LowerError> {
     let OpSink {
         tys,
@@ -540,8 +488,6 @@ pub(crate) fn render_native_termination_op(op: &Op, s: OpSink<'_>) -> Result<boo
         }};
     }
     match op {
-        // The §13 termination convention's exit half (assert desugar tail,
-        // time-ctor negative trap): a user exit code, no message of its own.
         Op::Prim {
             kind: crate::PrimKind::ProcExit,
             dst: None,
@@ -549,11 +495,6 @@ pub(crate) fn render_native_termination_op(op: &Op, s: OpSink<'_>) -> Result<boo
         } => {
             line!("std::process::exit({} as i32);", var(args[0]));
         }
-        // The §13 termination convention's MESSAGE half — the err-abort
-        // window of a `?`-propagation in main (`Handle(msg)` + `Die`).
-        // The native render has no address model: a handle over a STRING
-        // local is an alias (the value IS the string), and `Die` is the
-        // wasm `$__die` twin — the string to stderr verbatim, exit 1.
         Op::Prim {
             kind: crate::PrimKind::Handle,
             dst: Some(d),
@@ -571,9 +512,6 @@ pub(crate) fn render_native_termination_op(op: &Op, s: OpSink<'_>) -> Result<boo
             dst: None,
             args,
         } if matches!(tys.get(&args[0]), Some(NTy::Str | NTy::StrRef)) => {
-            // The Die ABI carries panic's raw "PANIC: " message. Like the
-            // embedded host's die trap, contain that abort during a request.
-            // ProcExit remains the program's explicit, unconditional exit.
             line!("if {}.starts_with(\"PANIC: \") {{ almide_contained_unwind(|| {}.to_string()); }}", var(args[0]), var(args[0]));
             line!("eprint!(\"{{}}\", {});", var(args[0]));
             line!("std::process::exit(1);");
@@ -583,10 +521,6 @@ pub(crate) fn render_native_termination_op(op: &Op, s: OpSink<'_>) -> Result<boo
     Ok(true)
 }
 
-/// One VALUE-PRODUCING op (const, alloc, dup, list literal, int/float
-/// arithmetic, local rebind) rendered into the sink. `Ok(false)` = not this
-/// tier's op — the caller tries the flow tier, then walls. Arm bodies are
-/// verbatim from the former inline [`render_fn`] op match.
 pub(crate) fn render_native_scalar_op(op: &Op, s: OpSink<'_>) -> Result<bool, LowerError> {
     let OpSink {
         tys,
@@ -608,26 +542,17 @@ pub(crate) fn render_native_scalar_op(op: &Op, s: OpSink<'_>) -> Result<bool, Lo
         Op::Alloc { dst, init, .. } => match init {
             Init::Str(s) => {
                 tys.insert(*dst, NTy::Str);
-                // The shared literal escaper (#3438): `{:?}` also escapes the
-                // bidi controls today, but one rule for every native renderer
-                // keeps that a property of the code, not of std's Debug tables.
                 let lit = almide_base::rust_lit::escape_rust_str(s);
-                // An immortal static block (`rc == 0`, ADR-0013): a literal
-                // costs no allocation and no free, as the standard codegen's
-                // borrowed `&str` literal does; an edit copies it first.
                 line!(
                     "let mut {}: AlmideString = {{ static S: crate::almide_str_block::AlmideStrStatic<{}> = crate::almide_str_block::AlmideStrStatic::new(\"{lit}\"); AlmideString::from_static(&S) }};",
                     var(*dst),
                     s.len()
                 );
             }
-            // #4006: a constant int list (a literal the lowering folded, an
-            // empty `[]`, a top-level list `let`) — the same Vec a ListLit renders.
             Init::IntList(vs) => {
                 tys.insert(*dst, NTy::Vec);
                 let items = vs.iter().map(|v| format!("{v}i64")).collect::<Vec<_>>().join(", ");
                 if crate::render_native_move::is_stack_lit(*dst) {
-                    // Borrowed only (crate::render_native_move::set_stack_lits).
                     line!("let mut {}: [i64; {}] = [{items}];", var(*dst), vs.len());
                 } else {
                     line!("let mut {}: AlmideList<i64> = almide_list![{items}];", var(*dst));
@@ -640,11 +565,7 @@ pub(crate) fn render_native_scalar_op(op: &Op, s: OpSink<'_>) -> Result<bool, Lo
             }
         },
         Op::Dup { dst, src } => render_dup(dst, src, tys, out, indent)?,
-        // Rung-4 scalar-list literal: the natural Vec spelling. Elements are raw
-        // i64 slot values (the wasm leg stores the same bits).
         Op::ListLit { dst, elems } => {
-            // A real `f64` element goes into its slot as its bits — the value
-            // the MIR (and the wasm leg) stores there.
             let mut items = Vec::with_capacity(elems.len());
             for e in elems {
                 items.push(match tys.get(e) {
@@ -657,7 +578,6 @@ pub(crate) fn render_native_scalar_op(op: &Op, s: OpSink<'_>) -> Result<bool, Lo
             let n = items.len();
             let items = items.join(", ");
             if crate::render_native_move::is_stack_lit(*dst) {
-                // Borrowed only (crate::render_native_move::set_stack_lits).
                 line!("let mut {}: [i64; {n}] = [{items}];", var(*dst));
             } else {
                 line!("let mut {}: AlmideList<i64> = almide_list![{items}];", var(*dst));
@@ -687,12 +607,6 @@ pub(crate) fn render_native_scalar_op(op: &Op, s: OpSink<'_>) -> Result<bool, Lo
     Ok(true)
 }
 
-/// Rung-5 float floor: MIR floats are i64 BITS; native computes in real
-/// f64. Every op below is IEEE-754-exact on both targets (hardware ops,
-/// identical bit results), so byte-identity holds through
-/// `float.to_string`. Min/Max/CopySign are excluded: Rust's `f64::min`
-/// NaN semantics differ from wasm `f64.min` (they only occur inside
-/// self-host bodies, which never render natively).
 pub(crate) fn render_native_float_op(op: &Op, s: OpSink<'_>) -> Result<bool, LowerError> {
     let OpSink {
         tys, out, indent, ..
@@ -709,7 +623,6 @@ pub(crate) fn render_native_float_op(op: &Op, s: OpSink<'_>) -> Result<bool, Low
             dst: Some(d),
             args,
         } if args.len() == 2 => render_float_bin(op, d, args, tys, out, indent)?,
-        // Both integer-to-f64 primitives use the same representation boundary.
         Op::Prim {
             kind: crate::PrimKind::F64FromInt | crate::PrimKind::IntToFloat,
             dst: Some(d),
@@ -740,8 +653,6 @@ pub(crate) fn render_native_float_op(op: &Op, s: OpSink<'_>) -> Result<bool, Low
             dst: Some(d),
             args,
         } if args.len() == 2 => render_float_cmp(op, d, args, tys, out, indent)?,
-        // Exercised by float32_arithmetic_rounds -> float_fmod. Preserve
-        // the bits of an f64 local; an i64 operand already holds those bits.
         Op::Prim { kind: crate::PrimKind::FloatBits, dst: Some(d), args } if args.len() == 1 => {
             let bits = match tys.get(&args[0]) {
                 Some(NTy::I64) => var(args[0]),
@@ -756,7 +667,6 @@ pub(crate) fn render_native_float_op(op: &Op, s: OpSink<'_>) -> Result<bool, Low
     Ok(true)
 }
 
-/// An Option-carrier operand, refusing anything the rewrite did not type `Opt`.
 fn opt_operand(tys: &std::collections::BTreeMap<crate::ValueId, NTy>, v: crate::ValueId) -> Result<String, LowerError> {
     match tys.get(&v) {
         Some(NTy::Opt) => Ok(var(v)),
@@ -764,9 +674,6 @@ fn opt_operand(tys: &std::collections::BTreeMap<crate::ValueId, NTy>, v: crate::
     }
 }
 
-/// Native exponentiation keeps the full exponent, the source abort, and a
-/// concrete wrapping accumulator type. It never delegates a narrow multiply
-/// to an i64 shim and never truncates the exponent to u32.
 fn render_narrow_pow_op(op: &Op, s: OpSink<'_>) -> Result<bool, LowerError> {
     let Op::Prim { kind: crate::PrimKind::NativeNarrowPow { bits, signed }, dst: Some(dst), args } = op
         else { return Ok(false) };

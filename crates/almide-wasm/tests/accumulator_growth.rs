@@ -1,29 +1,3 @@
-//! #3501 — the growing accumulators that native extends in place since
-//! #3454 grow LINEARLY on the wasm leg too. Each shape runs at two sizes with
-//! the allocation counter armed (`almide_wasm::alloc_count`); the bytes the
-//! run requested must about double when `n` doubles. Before the fix every
-//! one of them copied the whole accumulated value per step, so the bytes
-//! went up four times per doubling (measured n = 4000 → 8000: the field
-//! interpolation 36.1M → 151.7M, the list field 64M → 256M).
-//!
-//! #4475 — `list.push(b.xs, v)` / `string.push(b.text, x)` on a record
-//! field, and every field shape on a module-level `var`'s field, took the
-//! copying field write: a 1M-push loop over a global's field ran for minutes
-//! on wasm where native finished in milliseconds (fuzz seed 668978797297
-//! index 615). They go through the same window now.
-//!
-//! #4790 — a pushed element that READS the root (`list.push(h.ps, (i, h.n))`)
-//! was refused by the window, so it took the copying write: O(n²) on wasm
-//! (n = 40000 ran out of memory). It is evaluated before the place is
-//! unshared now, and grows linearly like the rows above.
-//!
-//! The aliasing shapes that must NOT be extended in place — a copy of the
-//! record or of the field taken before the loop, a right side that reads the
-//! place again, the place not first, a nested path with an alias at the
-//! middle level — print the same bytes as the native leg (recorded from
-//! `almide run`), and every module balances (`allocs == frees`). The
-//! certificates of the window frames are accepted by the portable checker.
-
 mod harness;
 use harness::run_wasm;
 
@@ -42,7 +16,6 @@ const PRELUDE: &str = r#"type Buf = { text: String, xs: List[Int], n: Int, ps: L
 type Outer = { tag: Int, buf: Buf }
 "#;
 
-/// One shape's loop body over `b` / `s`, the value printed, at size `n`.
 fn program(body: &str, n: u32) -> String {
     format!(
         "{PRELUDE}
@@ -59,7 +32,6 @@ effect fn main() -> Unit = {{
     )
 }
 
-/// The same loop over the fields of module-level `var`s (`g`, `go`).
 fn global_program(body: &str, n: u32) -> String {
     format!(
         "{PRELUDE}
@@ -88,13 +60,11 @@ const SHAPES: [(&str, &str); 10] = [
     ("push into a list field", "list.push(b.xs, i)"),
     ("push into a nested list field", "list.push(o.buf.xs, i)"),
     ("string push into a field", "string.push(b.text, \"ab\")"),
-    // #4790: the element reads the root.
     ("push into a list field reading the root", "list.push(b.xs, i + b.n)"),
     ("push a tuple reading the root", "list.push(b.ps, (i, b.n))"),
     ("concat into a list field reading the root", "b.xs = b.xs + [i + b.n]"),
 ];
 
-/// #4475: the field shapes over a module-level `var`.
 const GLOBAL_SHAPES: [(&str, &str); 5] = [
     ("push into a global's list field", "list.push(g.xs, i)"),
     ("push into a global's nested list field", "list.push(go.buf.xs, i)"),
@@ -114,8 +84,6 @@ fn field_and_interpolation_accumulators_grow_linearly() {
         assert_eq!(a1, f1, "{name}: n=4000 leaked {} block(s)", a1 - f1);
         assert_eq!(a2, f2, "{name}: n=8000 leaked {} block(s)", a2 - f2);
         eprintln!("{name}: {small} -> {large} bytes");
-        // Linear doubles (plus the amortized growth's slack); quadratic
-        // quadruples. 2.5x separates the two with room on both sides.
         if large * 2 > small * 5 {
             failures.push(format!("{name}: {small} -> {large} bytes ({:.2}x per doubling)", large as f64 / small as f64));
         }
@@ -123,8 +91,6 @@ fn field_and_interpolation_accumulators_grow_linearly() {
     assert!(failures.is_empty(), "quadratic accumulators on wasm:\n{}", failures.join("\n"));
 }
 
-/// The shapes that keep (or must reach) the copy: each row's stdout is the
-/// native leg's, recorded with `almide run`.
 const ALIASING: &str = r#"type Buf = { text: String, xs: List[Int], n: Int }
 type Outer = { tag: Int, buf: Buf }
 type Names = { all: List[String], keep: String }
@@ -299,7 +265,6 @@ fn aliasing_shapes_keep_their_copies_and_match_native() {
 
 #[test]
 fn the_window_frames_certify() {
-    // ONE test collects: the witness sink is process-global.
     let ir = almide_spine::s5::lower_to_ir("accumulator_growth.almd", ALIASING).expect("front");
     almide_wasm::witness::start_collecting();
     let _ = almide_wasm::emit_program(&ir).expect("the structural leg lowers the probe");

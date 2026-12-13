@@ -1,13 +1,7 @@
-// Compiler-builtin fan.map ABI, shared with frontend constraints. Unlike a
-// bundled @intrinsic this call has no source module declaration. Only the
-// shared product selector's registered sites may use its parallel runtime.
 pub(crate) fn parallel_selected(callee: &str) -> bool {
     STATE.with(|s| s.borrow().at.as_ref().is_some_and(|(f, _, _)| crate::native_parallel_maps::selected(f, callee)))
 }
 
-/// A host's threaded body may invoke only a callback whose reachable MIR
-/// has no observable effects. Unknown callback values use the generated
-/// Send-free twin as well; they must not acquire a new scheduling behavior.
 fn host_callback_route(
     hof: &'static Hof,
     args: &[CallArg],
@@ -38,14 +32,6 @@ fn host_callback_route(
     })
 }
 
-/// Whether `name`, entered with its params `known` (param k holds a closure
-/// block whose lambda this walk follows from where it was built), reaches no
-/// capability. Closures are accounted where they are built (`FuncRef`, as
-/// `certificate::reachable_caps` does), so a closure call is quiet when its
-/// block is one built here or a `known` param (#4741: the self-hosted
-/// `map.upsert` a fold step calls, handed the step's own lambda). A block of
-/// any other origin (a capture, a loaded slot, an unknown param) could be a
-/// closure built outside the walk, so it keeps the call off the threads.
 fn callback_thread_quiet(name: &str, known: &[bool], functions: &BTreeMap<&str, &MirFunction>, seen: &mut BTreeSet<(String, Vec<bool>)>) -> bool {
     if !seen.insert((name.to_string(), known.to_vec())) { return true; }
     let Some(f) = functions.get(name) else { return false };
@@ -68,10 +54,6 @@ fn callback_thread_quiet(name: &str, known: &[bool], functions: &BTreeMap<&str, 
     })
 }
 
-/// A callee the render serves without a MIR body: a dotted stdlib call on the
-/// declared floor, or a linked body pruned for its runtime route. It is quiet
-/// when it is no host op and every function-typed param its declaration has
-/// receives a closure the walk follows (its lambda is checked where built).
 fn absent_callee_quiet(name: &str, passed: &[bool]) -> bool {
     let call = if name.contains('.') { name.to_string() } else if pruned(name) { match registry_call(name) { Some(c) => c, None => return false } } else { return false };
     if crate::host_ops::host_op_for_call_name(&call).is_some() { return false; }
@@ -79,9 +61,6 @@ fn absent_callee_quiet(name: &str, passed: &[bool]) -> bool {
         && fns.iter().zip(passed).all(|(is_fn, followed)| !is_fn || *followed))
 }
 
-/// For each param of the stdlib declaration `call` serves (or `@specializes`),
-/// whether its type may hold a function; `None` when no single declaration
-/// is found.
 fn declared_fn_params(call: &str) -> Option<Vec<bool>> {
     let target = crate::native_floor::specializes(call).unwrap_or_else(|| call.to_string());
     let (module, func) = target.split_once('.')?;
@@ -99,8 +78,6 @@ fn declared_fn_params(call: &str) -> Option<Vec<bool>> {
     Some(params.iter().map(|p| may_hold_fn(&p.ty, &declared)).collect())
 }
 
-/// A function type anywhere in `t`; a type the module declares itself (an
-/// alias may name a function type) counts as one.
 fn may_hold_fn(t: &TypeExpr, declared: &BTreeSet<String>) -> bool {
     let any = |ts: &[TypeExpr]| ts.iter().any(|t| may_hold_fn(t, declared));
     match t {
@@ -135,8 +112,6 @@ fn parallel_hof() -> Option<&'static Hof> {
     })
 }
 
-/// The compiler builtin's own schema: `fan.map(List[A], (A) -> Result[B,
-/// String]) -> Result[List[B], String]`, as the frontend constrains it.
 fn fan_map_schema() -> Result<(Vec<DTy>, DTy), String> {
     use almide_lang::types::{fan, Ty};
     let a = Ty::TypeVar(almide_base::intern::sym("A"));
@@ -159,8 +134,6 @@ fn parallel_map_hof() -> Result<Hof, String> {
     let symbol = "almide_rt_fan_map_par";
     let (params, rust_ret, items) = crate::native_floor::parallel_runtime_body(symbol)?;
     let callback = fan_rust_type(&dparams[1]).ok_or("fan callback schema has no Rust ABI")?;
-    // Check the whole callback bound, not only the generic parameter name F.
-    // The native runtime remains responsible for enforcing Send/Sync/Clone.
     let head: String = items.first().ok_or("no parallel runtime body")?.split('{').next().unwrap_or("")
         .chars().filter(|c| !c.is_whitespace()).collect();
     if params != [fan_rust_type(&dparams[0]).ok_or("fan input ABI")?, "F".into()]
@@ -171,16 +144,10 @@ fn parallel_map_hof() -> Result<Hof, String> {
     Ok(fan_map_route(symbol, symbol.into(), (dparams, ret), items))
 }
 
-/// The call a `fan.map` outside the scalar self-host matrix lowers to: no
-/// body is linked for it, so only the builtin's sequential runtime body can
-/// serve it (a site the product selector threads is a wrapper of its own).
 pub(crate) fn sequential_map_call(call: &str) -> bool {
     call == crate::lower::fan_map_call_name(&[], &almide_lang::types::Ty::Unit)
 }
 
-/// The same route for a site the lowerer handed to the builtin's linked
-/// scalar body (a render with a threaded site offers that link to every
-/// pairing): the link refused the element kinds, the runtime body takes them.
 fn refused_map_link(impl_fn: &str) -> Option<&'static Hof> {
     let source = registry_call(impl_fn)?;
     let (module, func) = source.split_once('.')?;
@@ -188,10 +155,6 @@ fn refused_map_link(impl_fn: &str) -> Option<&'static Hof> {
     sequential_map_call(&unlinked).then(|| of(&unlinked)).flatten()
 }
 
-/// The sequential runtime body of the builtin (every element runs in list
-/// order, the lowest-index `Err` is the map's — ADR-0024 D1), taking the
-/// caller's closure statically. Any element pair the adapter can spell rides
-/// it: nothing crosses a thread, so there is no `Send` bound to meet.
 fn sequential_map_hof() -> Result<Hof, String> {
     let (dparams, ret) = fan_map_schema()?;
     let symbol = "almide_rt_fan_map";
@@ -229,8 +192,6 @@ fn fan_rust_type(ty: &DTy) -> Option<String> {
     })
 }
 
-/// Derive the early selected list call from its actual stdlib declaration.
-/// The parallel symbol is selected by codegen's existing runtime pair table.
 fn parallel_declared_hof(module: &str, func: &str, symbol: &str) -> Result<Hof, String> {
     let program = almide_lang::stdlib_info::bundled_source(module).and_then(almide_lang::parse_cached).ok_or("no parallel declaration module")?;
     let mut decls = program.decls.iter().filter(|d| matches!(d, Decl::Fn { name, .. } if name.as_str() == func));
@@ -248,8 +209,6 @@ fn parallel_declared_hof(module: &str, func: &str, symbol: &str) -> Result<Hof, 
     let borrowed = rust_params.first() == Some(&slice_ty);
     if rust_params != [if borrowed { slice_ty } else { input_ty }, "F".into()]
         || Some(rust_ret) != fan_rust_type(&ret) { return Err("parallel runtime signature disagrees".into()); }
-    // An output element is `Send`, and `Clone` too where the runtime collects
-    // it into a list block (ADR-0037: a block's writes need `Clone`).
     let head: String = items.first().ok_or("no parallel body")?.split('{').next().unwrap_or("").chars().filter(|c| !c.is_whitespace()).collect();
     let callback_bound = format!("F:{}+Send+Sync", fan_rust_type(callback).ok_or("parallel callback ABI")?);
     let agrees = ["Send", "Send+Clone"].iter().any(|out| {
@@ -283,11 +242,6 @@ mod parallel_abi_tests {
         }
     }
 
-    /// #4741: a chunked line fold whose step reaches no capability folds on
-    /// the threaded runtime body, as v0.69.0 did, through the stdlib floor
-    /// calls (`string.len`, `string.split_once`) and the self-hosted
-    /// `map.upsert` the step hands its own lambda. A step that prints, or that
-    /// calls a closure built outside the walk, keeps the Send-free twin.
     #[test]
     fn a_quiet_chunked_fold_step_runs_on_the_threaded_runtime() {
         let render = |step: &str, init: &str, acc: &str| crate::pipeline::try_render_rust_source(&format!(r#"
@@ -318,8 +272,6 @@ effect fn main() -> Unit = {{
         assert!(printing.contains("almide_rt_fs_fold_lines_chunked_seq"), "a printing step keeps the chunk order of its output");
     }
 
-    /// #4741: every line fold that copies the line it hands its step derives
-    /// a lent-string twin from its own text.
     #[test]
     fn line_folds_pair_their_lent_string_twins() {
         for symbol in ["almide_rt_fs_fold_lines", "almide_rt_fs_fold_lines_chunked", "almide_rt_fs_fold_lines_chunked_seq", "almide_rt_fs_fold_lines_range"] {
@@ -328,7 +280,6 @@ effect fn main() -> Unit = {{
             assert!(text.contains(&format!("fn {twin}")) && text.contains("Fn(A, &str)") && !text.contains("AlmideString::from("), "{symbol}: {text}");
             assert!(items.iter().any(|i| i.contains(&format!("fn {symbol}"))), "{symbol}: the twin reaches the body's own items");
         }
-        // A body that copies no string it hands its callback has no twin.
         assert!(crate::native_floor::str_lent_twin("almide_rt_list_map").is_none());
         let (sig, n) = crate::native_floor::callback_strs_lent("<A>(f:std::rc::Rc<dynFn(A,AlmideString)->A>)->Result<A,AlmideString>");
         assert_eq!((sig.as_str(), n), ("<A>(f:std::rc::Rc<dynFn(A,&str)->A>)->Result<A,AlmideString>", 1));

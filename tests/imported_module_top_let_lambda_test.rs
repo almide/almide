@@ -1,13 +1,3 @@
-//! #3396: an imported module's top-level `let` bound to a lambda is E061 at
-//! the module's `let`, exactly as when the module is checked on its own.
-//!
-//! The entry checker (`infer_program`) ran the top-level `let` rules; the
-//! module checker (`infer_module`) did not, so `almide run main.almd` reached
-//! lowering and died with `internal compiler error: IR verify: call to unknown
-//! function 'k.inc'`. Both import spellings — `import k` with `k.inc(..)` and
-//! the selective `import k.{inc}` with a bare `inc(..)` — and every driver
-//! (`check`, native `run`, wasm `run`) must report the diagnostic instead.
-
 use std::path::Path;
 use std::process::Command;
 

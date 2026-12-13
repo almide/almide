@@ -1,19 +1,7 @@
-//! docs/GRAMMAR.md's `assign` rule and the parser agree (#3064).
-//!
-//! The rule used to promise `postfix "." IDENT "=" expr` while the parser
-//! took one identifier before the `.`, so `o.inner.xs = v` — a target the
-//! document listed — died as "Assignments return Unit". This test reads the
-//! rule's comment out of the document and parses every backticked example as
-//! a statement: each listed target must parse as an assignment, and the one
-//! the rule says is refused must be refused with its located message. Editing
-//! the examples edits the test; a parser change that drops a listed shape
-//! fails here.
-
 use almide_syntax::ast::{Decl, ExprKind, Stmt};
 use almide_syntax::lexer::Lexer;
 use almide_syntax::parser::Parser;
 
-/// The `assign` rule and its comment, up to the next rule.
 fn assign_rule() -> String {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/GRAMMAR.md");
     let doc = std::fs::read_to_string(&path).expect("docs/GRAMMAR.md");
@@ -23,12 +11,10 @@ fn assign_rule() -> String {
     rest[..end].to_string()
 }
 
-/// Backticked spans in `text`, in order.
 fn backticked(text: &str) -> Vec<String> {
     text.split('`').skip(1).step_by(2).map(str::to_string).collect()
 }
 
-/// Parse `stmt` as the first statement of a fn body.
 fn parse_stmt(stmt: &str) -> Result<Stmt, String> {
     let src = format!("fn main() -> Unit = {{\n  {stmt}\n  ()\n}}\n");
     let mut parser = Parser::new(Lexer::tokenize(&src));
@@ -62,8 +48,6 @@ fn every_target_the_grammar_lists_parses_as_an_assignment() {
     assert!(err.contains("an index can only be the last step"), "`{refused_example}` refused with: {err}");
 }
 
-/// The statement-position assignment inside an unbraced branch, as the
-/// branch's single-statement block (#3757).
 fn branch_assign(branch: &almide_syntax::ast::Expr) -> Option<&Stmt> {
     let ExprKind::Block { stmts, expr: None } = &branch.kind else { return None };
     match stmts.as_slice() {
@@ -72,17 +56,12 @@ fn branch_assign(branch: &almide_syntax::ast::Expr) -> Option<&Stmt> {
     }
 }
 
-/// The `then` and `else` branches of the `if` that `stmt` is.
 fn if_branches(stmt: &Stmt) -> (&almide_syntax::ast::Expr, &almide_syntax::ast::Expr) {
     let Stmt::Expr { expr, .. } = stmt else { panic!("not an expression statement: {stmt:?}") };
     let ExprKind::If { then, else_, .. } = &expr.kind else { panic!("not an if: {expr:?}") };
     (then, else_)
 }
 
-/// #3757: an unbraced `then` / `else` branch takes every target the `assign`
-/// rule lists, in `then`, in `else`, in both and down an `else if` chain. The
-/// branch's own lookahead knew only the one-level targets (`s.f = v`) and
-/// sent `o.inner.xs = v` / `o.m[k] = v` to "Assignments return Unit".
 #[test]
 fn every_target_the_grammar_lists_is_an_unbraced_branch() {
     let rule = assign_rule();
@@ -106,8 +85,6 @@ fn every_target_the_grammar_lists_is_an_unbraced_branch() {
     assert!(err.contains("an index can only be the last step"), "branch `{refused_example}` refused with: {err}");
 }
 
-/// A branch that only starts like a place — a read, a method call — is the
-/// expression it is, not an assignment.
 #[test]
 fn a_place_prefix_that_is_not_assigned_is_an_expression_branch() {
     for (src, what) in [("if c then o.inner.xs[0] else o.f(x)", "reads"), ("if c then xs[i] else o.a.b", "reads")] {

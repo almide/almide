@@ -1,55 +1,3 @@
-//! Stdlib purity registry — the UNTRUSTED emission-side predicate that decides
-//! whether a `<module>.<func>` stdlib call may be lowered into the value-semantics
-//! subset (PCC §capability).
-//!
-//! # Why this exists (the capability-soundness crux)
-//! The proven capability checker (`proofs/CapabilityBound.v`) accepts iff
-//! `used ⊆ allowed`, where the UNTRUSTED emitter ([`crate::certificate::cap_witness`])
-//! derives `used` ONLY from `Op::Call`'s typed [`crate::RtFn`]. An `Op::CallFn`
-//! to a name absent from the program map (every real stdlib function) contributes
-//! ZERO capabilities. So lowering a stdlib call as `Op::CallFn` is sound **iff the
-//! callee reaches no host capability** — i.e. is PURE. An EFFECTFUL stdlib call
-//! lowered this way would silently omit its real capability from `used`, and the
-//! checker would still accept: **accept-but-unsafe**. The whole correctness burden
-//! therefore reduces to one predicate decided BEFORE lowering: is this call pure?
-//!
-//! This registry is the answer, and it lives entirely on the untrusted emission
-//! side — the proven checker is byte-unchanged (still a pure `used ⊆ allowed`
-//! subset test, no stdlib enumeration in the proof).
-//!
-//! # The classification (module-granular, audited)
-//! A module is admitted as PURE iff EVERY function it declares is a pure data
-//! transformation — no host capability, no clock, no I/O, no randomness, no global
-//! state. The non-pure modules fall in two classes, both WALLED:
-//!
-//! - **Effectful (the `effect fn` keyword)**: `args`, `env`, `fs`, `http`, `io`,
-//!   `net`, `process`, `random`, `zlib`. Each declares ≥1 `effect fn`; the drift gate
-//!   (`proofs/check-stdlib-purity-registry.sh`) asserts no PURE module ever does.
-//! - **Impure-plain (host reach WITHOUT the `effect` keyword — the keyword
-//!   UNDER-approximates)**: `datetime` (`now`/`monotonic_ns` read the wall clock),
-//!   `mem` (`save`/`restore` the allocator arena), `testing` (`assert_*`
-//!   print/abort). (`args` was here until its readers became `effect fn`s,
-//!   dialect epoch 13.) These have zero
-//!   `effect fn` yet reach the host, so the keyword alone is NOT a safety proof —
-//!   they are walled WHOLESALE here and the gate records the justification.
-//!
-//! Module-granularity (not per-function) is sound BECAUSE the impure-plain modules
-//! are walled in full: every function in an admitted module is genuinely pure, so
-//! `is_pure(module)` needs no per-function table. A function of any other module
-//! is admitted one at a time from its declarations (`is_pure_fn_in_impure_module`,
-//! #4827): no host category, and no serving body reaching a declared host op.
-//!
-//! EFFECTFUL calls are admitted only through [`crate::host_ops`] (#2739, #3302):
-//! one table, audited as a matrix over every capability module's intrinsics.
-//! Each row is certified as an ordinary call and `cap_witness` counts its
-//! capabilities at the call site, so `used` stays complete whether or not a
-//! self-host body is in the program map.
-//!
-//! HIGHER-ORDER calls are walled SEPARATELY in lowering (a pure module like `list`
-//! still has `list.map`, whose closure argument invokes user code with unmodelled
-//! capabilities) — see `lower::is_higher_order`. Purity here is necessary, not
-//! sufficient; both gates must pass.
-
 /// The stdlib sources that are parts of a module (`float_parse` serves
 /// `float.parse`) and whose every function is a pure data transformation
 /// (reaches no host capability). A public module says so itself, with
@@ -278,30 +226,13 @@ pub fn is_pure_module(module: &str) -> bool {
 pub fn is_pure(module: &str, func: &str) -> bool {
     is_pure_module(module)
         || is_pure_fn_in_impure_module(module, func)
-        // A runtime-backed type's declared repr (#4204), derived from its row.
         || almide_lang::stdlib_info::is_runtime_backed_repr(module, func)
-        // Its declared equality (#4749), derived from the same row.
         || almide_lang::stdlib_info::is_runtime_backed_eq(module, func)
 }
 
-/// A host-free function of a module that is not admitted whole (#4827),
-/// derived from the declarations rather than listed: something serves
-/// `module.func` (its declaration in the module's source or a self-host
-/// registry body), its declaration charges no host category (the `effect`
-/// keyword and `@category`, read by `effect::stdlib_call_effect`), and no
-/// body serving it reaches a host op the floor declares (`@prim_op(host)`),
-/// directly or through what it calls. A new fn that reaches the network or a
-/// file is therefore never admitted by its module's name or its prefix. A
-/// row of the host-op matrix (`host_ops::HOST_OPS`) is a host call by that
-/// declaration, whatever its module's row says.
 fn is_pure_fn_in_impure_module(module: &str, func: &str) -> bool {
     crate::host_ops::host_op(module, func).is_none()
         && !almide_ir::host_reach::serving_bodies(module, func).is_empty()
-        // No category — or only the halt a testing assertion declares
-        // (#4951: `Abort` + its stderr report, which needs no capability).
-        // A fn no declaration names but a registry body serves (a lowering
-        // twin such as `testing.assert_ok_sc`, #1233) is judged by those
-        // bodies: admitted only when none reaches a category.
         && if almide_ir::effect::stdlib_declares(module, func) {
             let cats = almide_ir::effect::stdlib_call_effect(module, func);
             cats.is_empty() || almide_ir::effect::only_halts(&cats)
@@ -321,8 +252,6 @@ mod tests {
         assert!(is_pure("list", "len"));
         assert!(is_pure("json", "parse"));
         assert!(is_pure("path", "join"));
-        // zlib is admitted by its own declarations: every declared fn, the
-        // bounded decoders included, and no undeclared name.
         assert!(is_pure("zlib", "inflate"));
         assert!(is_pure("zlib", "gunzip_max"));
         assert!(!is_pure("zlib", "inflat"));
@@ -330,23 +259,16 @@ mod tests {
 
     #[test]
     fn effectful_and_impure_plain_modules_are_walled() {
-        // Effectful (the `effect fn` keyword).
         for m in [
             "args", "fs", "http", "net", "io", "env", "process", "random", "zlib",
         ] {
             assert!(!is_pure(m, "anything"), "{m} must be walled (effectful)");
         }
-        // Impure-plain (host reach without the keyword).
         for m in ["datetime", "testing"] {
             assert!(!is_pure(m, "now"), "{m} must be walled (impure-plain)");
         }
     }
 
-    /// #4827: a function of a module not admitted whole is admitted from its
-    /// declarations — never by its module or a name prefix. A served data
-    /// accessor is admitted; a fn whose serving body reads the clock or the
-    /// entropy source is not; a name nothing serves (a future
-    /// `__http_response_*` helper) is not.
     #[test]
     fn per_function_admission_is_derived_from_declarations() {
         assert!(is_pure("datetime", "add_days"));
@@ -356,12 +278,6 @@ mod tests {
         assert!(!is_pure("http", "__http_response_reaches_net"));
     }
 
-    /// #4827: holding a handle is the capability, not purity. The generic
-    /// handle fns dispatch to the caller's conformer (`h.__self_read`), so
-    /// they stay refused although they declare `@category()`.
-    /// A lowering twin no declaration names (#1233's scalar-Ok
-    /// `assert_ok_sc`) is judged by the registry body serving it; a name with
-    /// no serving body stays refused.
     #[test]
     fn an_undeclared_registry_twin_is_judged_by_its_body() {
         assert!(is_pure("testing", "assert_ok_sc"));
@@ -379,7 +295,6 @@ mod tests {
 
     #[test]
     fn pure_modules_list_is_sorted_and_unique() {
-        // Auditability + a cheap guard against accidental duplicates.
         let mut sorted = PURE_MODULES.to_vec();
         sorted.sort_unstable();
         sorted.dedup();

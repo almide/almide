@@ -1,25 +1,3 @@
-//! The HTTPS client's offer (docs/roadmap/active/replaceable-cryptography.md,
-//! row 6): the table in src/http_kx_core.rs is what a handshake proposes, and
-//! a peer that knows the hybrid group X25519MLKEM768 ends up with it.
-//!
-//! - The table is pinned row by row: a change to what the client offers is an
-//!   edit here too, never a side effect of a TLS library upgrade.
-//! - The stdlib http client is driven end to end against TLS servers on
-//!   loopback that REPORT the key exchange group they negotiated in the
-//!   response body. One server knows the hybrid group, one does not; a plain
-//!   client without the hybrid group is the control that shows the report is
-//!   the server's view and not a constant.
-//! - The hybrid secret's order is checked against a server side assembled from
-//!   the two primitives by hand, so both halves of the group cannot agree on a
-//!   wrong order unnoticed.
-//! - ML-KEM-768 is checked against a vector produced by an independent
-//!   implementation (Go's crypto/mlkem; the generator is quoted at the vector
-//!   test), so the dependency and the seed layout are not taken on trust.
-//!
-//! The trust variable is read from the process environment, so the client
-//! runs in a CHILD process (this test binary re-executed on `child_request`),
-//! as in http_client_audit.rs.
-
 use almide_rt_core::http_client_core as client;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -34,9 +12,6 @@ const X25519_SHARE_LEN: usize = 32;
 
 type Groups = Vec<&'static dyn rustls::crypto::SupportedKxGroup>;
 
-/// The classical groups only, X25519 first, as a peer without the hybrid
-/// group offers them. Named, not the ring provider's default list: rustls
-/// 0.23.48 moved SECP384R1 to the front of that list.
 fn classical_groups() -> Groups {
     vec![
         rustls::crypto::ring::kx_group::X25519,
@@ -44,8 +19,6 @@ fn classical_groups() -> Groups {
         rustls::crypto::ring::kx_group::SECP384R1,
     ]
 }
-
-// ── the table ──
 
 #[test]
 fn the_offer_is_the_table() {
@@ -79,8 +52,6 @@ fn the_offer_is_the_table() {
     assert_eq!(versions, [rustls::ProtocolVersion::TLSv1_3, rustls::ProtocolVersion::TLSv1_2]);
 }
 
-// ── the hybrid group, without a network ──
-
 #[test]
 fn the_shares_put_ml_kem_first_and_both_sides_agree() {
     let group = client::https_x25519_mlkem768();
@@ -91,8 +62,6 @@ fn the_shares_put_ml_kem_first_and_both_sides_agree() {
     let active = group.start().expect("start the client side");
     let client_share = active.pub_key().to_vec();
     assert_eq!(client_share.len(), MLKEM768_ENCAPSULATION_KEY_LEN + X25519_SHARE_LEN);
-    // The X25519 key offered on its own is the one at the tail of the hybrid
-    // share: ML-KEM's part comes first.
     let (classical_group, classical_share) = active.hybrid_component().expect("a hybrid group names its classical half");
     assert_eq!(classical_group, rustls::NamedGroup::X25519);
     assert_eq!(classical_share, &client_share[MLKEM768_ENCAPSULATION_KEY_LEN..]);
@@ -106,11 +75,6 @@ fn the_shares_put_ml_kem_first_and_both_sides_agree() {
     assert_eq!(secret.secret_bytes(), server.secret.secret_bytes());
 }
 
-/// The secret is ML-KEM's shared secret followed by X25519's
-/// (draft-ietf-tls-ecdhe-mlkem). The server side here is assembled from the
-/// two primitives directly, not from the group's own server half, so a
-/// combiner that put the halves in the wrong order on BOTH of its sides
-/// would still fail this test.
 #[test]
 fn the_secret_is_ml_kem_then_x25519() {
     let group = client::https_x25519_mlkem768();
@@ -137,7 +101,6 @@ fn the_classical_half_completes_alone() {
     let group = client::https_x25519_mlkem768();
     let active = group.start().expect("start the client side");
     let (_, classical_share) = active.hybrid_component().expect("a hybrid group names its classical half");
-    // A server that only knows X25519 answers the classical share.
     let server = rustls::crypto::ring::kx_group::X25519.start_and_complete(classical_share).expect("X25519 accepts the share");
     let secret = active.complete_hybrid_component(&server.pub_key).expect("the classical half completes");
     assert_eq!(secret.secret_bytes(), server.secret.secret_bytes());
@@ -152,8 +115,6 @@ fn a_malformed_share_is_refused() {
     let group = client::https_x25519_mlkem768();
     let good = group.start().expect("start").pub_key().to_vec();
 
-    // The server side: a share one byte short, one byte long, and one whose
-    // ML-KEM key fails the modulus check (every coefficient out of range).
     assert!(is_invalid_key_share(group.start_and_complete(&good[..good.len() - 1])));
     let mut long = good.clone();
     long.push(0);
@@ -162,14 +123,10 @@ fn a_malformed_share_is_refused() {
     out_of_range[..MLKEM768_ENCAPSULATION_KEY_LEN].fill(0xff);
     assert!(is_invalid_key_share(group.start_and_complete(&out_of_range)));
 
-    // The client side: an answer of the wrong length.
     let answer = group.start_and_complete(&good).expect("a well-formed share is accepted").pub_key;
     assert!(is_invalid_key_share(group.start().expect("start").complete(&answer[..answer.len() - 1])));
 }
 
-// ── ML-KEM-768 against an independent implementation ──
-
-/// One field of tests/data/mlkem768_reference_vector.txt, hex-decoded.
 fn reference(field: &str) -> Vec<u8> {
     let text = include_str!("data/mlkem768_reference_vector.txt");
     let hex = text
@@ -181,18 +138,6 @@ fn reference(field: &str) -> Vec<u8> {
         .collect()
 }
 
-/// The vector is the output of Go's crypto/mlkem (go1.27rc2) for the seed
-/// 00 01 .. 3f, produced by:
-///
-/// ```text
-/// seed := make([]byte, mlkem.SeedSize); for i := range seed { seed[i] = byte(i) }
-/// dk, _ := mlkem.NewDecapsulationKey768(seed)
-/// shared, ct := dk.EncapsulationKey().Encapsulate()
-/// // printed: seed, dk.EncapsulationKey().Bytes(), ct, shared
-/// ```
-///
-/// The same seed must expand to the same encapsulation key here, and the
-/// ciphertext Go made must decapsulate to Go's shared secret.
 #[test]
 fn ml_kem_768_agrees_with_an_independent_implementation() {
     let seed: [u8; 64] = reference("seed").try_into().expect("a 64-byte seed");
@@ -205,10 +150,6 @@ fn ml_kem_768_agrees_with_an_independent_implementation() {
     assert_eq!(shared.as_slice(), reference("shared_secret").as_slice());
 }
 
-// ── the stdlib http client against servers that report the group ──
-
-/// A CA and a `localhost` leaf signed by it: the CA as PEM and as DER, and a
-/// server configuration that presents the leaf and knows `groups`.
 fn tls_material(groups: Groups) -> Result<(String, rustls::pki_types::CertificateDer<'static>, rustls::ServerConfig), Box<dyn std::error::Error>> {
     use rcgen::{BasicConstraints, CertificateParams, IsCa, KeyPair};
     let ca_key = KeyPair::generate()?;
@@ -230,8 +171,6 @@ fn tls_material(groups: Groups) -> Result<(String, rustls::pki_types::Certificat
     Ok((ca.pem(), ca.der().clone(), cfg))
 }
 
-/// Answer one TLS request on `tcp` with the key exchange group this server
-/// negotiated, as the body.
 fn serve_reporting_the_group(cfg: Arc<rustls::ServerConfig>, mut tcp: TcpStream) {
     tcp.set_read_timeout(Some(Duration::from_secs(10))).ok();
     let Ok(mut conn) = rustls::ServerConnection::new(cfg) else { return };
@@ -256,8 +195,6 @@ fn serve_reporting_the_group(cfg: Arc<rustls::ServerConfig>, mut tcp: TcpStream)
     let _ = tls.flush();
 }
 
-/// A TLS server on loopback that knows `groups` and reports the negotiated
-/// one, for `connections` connections. Returns (port, CA PEM path, CA DER).
 fn reporting_origin(groups: Groups, connections: usize) -> (u16, std::path::PathBuf, rustls::pki_types::CertificateDer<'static>) {
     let (ca_pem, ca_der, cfg) = tls_material(groups).expect("generate the test CA, leaf and server config");
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -279,8 +216,6 @@ fn reporting_origin(groups: Groups, connections: usize) -> (u16, std::path::Path
     (port, ca_path, ca_der)
 }
 
-/// GET `url` with the stdlib http client in a fresh process that trusts the
-/// CA at `ca` and has no proxy configured. `ok <status> <body>` or `err …`.
 fn stdlib_get(url: &str, ca: &std::path::Path) -> String {
     let mut cmd = Command::new(std::env::current_exe().expect("the test binary path"));
     cmd.args(["--exact", "child_request", "--nocapture", "--test-threads=1"]);
@@ -298,7 +233,6 @@ fn stdlib_get(url: &str, ca: &std::path::Path) -> String {
         .unwrap_or_else(|| panic!("child printed no RESULT line\nstdout:\n{stdout}\nstderr:\n{}", String::from_utf8_lossy(&out.stderr)))
 }
 
-/// The child side of [`stdlib_get`]. A no-op in an ordinary test run.
 #[test]
 fn child_request() {
     let Ok(url) = std::env::var("HTTPS_KX_CHILD_URL") else { return };
@@ -309,8 +243,6 @@ fn child_request() {
     }
 }
 
-/// GET `/` with a plain TLS client that offers `groups` and trusts `ca`.
-/// The response body.
 fn plain_get(port: u16, ca: rustls::pki_types::CertificateDer<'static>, groups: Groups) -> String {
     let mut roots = rustls::RootCertStore::empty();
     roots.add(ca).expect("the test CA is a certificate");
@@ -343,9 +275,6 @@ fn a_peer_without_the_hybrid_group_is_still_reached_on_x25519() {
     assert_eq!(stdlib_get(&format!("https://localhost:{port}/"), &ca), "ok 200 X25519");
 }
 
-/// The control: the same hybrid-capable server reports X25519 for a client
-/// whose offer lacks the hybrid group, and the hybrid group for one that
-/// carries the table. The report follows the client's offer.
 #[test]
 fn the_reported_group_follows_what_the_client_offers() {
     let (port, _, ca) = reporting_origin(client::https_kx_groups(), 2);

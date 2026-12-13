@@ -1,10 +1,3 @@
-//! #4648: an early exit inside a `for` / `while` body releases the block a
-//! body `let` still holds from an earlier pass. The body's heap locals are
-//! frame credits (the next pass's rebind releases the previous occupant), so
-//! an error or guard return lowered before the bind — `let m = mk(i)!` exits
-//! inside its own initializer — left that block live on the wasm leg.
-//! Native and wasm print the same; the wasm leg must end with nothing live.
-
 use std::process::Command;
 
 const FOR_BANG: &str = r#"

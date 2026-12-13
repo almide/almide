@@ -1,6 +1,3 @@
-//! Primary stdlib bodies must execute with their checked module scope and
-//! mutation ABI, and contribute witnesses just like ordinary user functions.
-
 use std::process::{Command, Output};
 
 fn observation(out: Output) -> (Vec<u8>, Vec<u8>, Option<i32>) {

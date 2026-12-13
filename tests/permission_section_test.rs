@@ -1,7 +1,3 @@
-//! ADR-0042: a wasm artifact states the `[permissions]` its build checked, in
-//! one custom section, `almide.permissions`. These build real programs, read
-//! the section back, and hold it to the manifest; a program the check refuses
-//! yields no artifact, and a program with no manifest carries no section.
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -21,7 +17,6 @@ fn build(dir: &Path, args: &[&str]) -> Output {
     Command::new(almide()).arg("build").args(args).current_dir(dir).output().expect("spawn almide build")
 }
 
-/// The payloads of every top-level section named [`SECTION`].
 fn sections(bytes: &[u8]) -> Vec<Vec<u8>> {
     let mut found = Vec::new();
     let mut depth = 0usize;
@@ -123,8 +118,6 @@ fn a_network_place_is_stated_as_a_host_reads_it() {
 #[test]
 fn a_program_the_check_refuses_yields_no_artifact() {
     let td = tempfile::tempdir().expect("tempdir");
-    // The program reads a file and an environment variable; the table grants
-    // only printing.
     let manifest = "[package]\nname = \"p\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n";
     project(td.path(), manifest, PROGRAM);
     let b = build(td.path(), &["p.almd", "--target", "wasm", "-o", "p.wasm"]);
@@ -145,8 +138,6 @@ fn a_program_with_no_manifest_carries_no_section() {
 #[test]
 fn verify_pins_the_artifact_with_its_section() {
     let td = tempfile::tempdir().expect("tempdir");
-    // A program with no place list: with one, `almide verify` makes a module
-    // other than the build's whether or not the section is there.
     let manifest = "[package]\nname = \"p\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n";
     project(td.path(), manifest, "fn main() -> Unit = println(\"hi\")\n");
     let b = build(td.path(), &["p.almd", "--target", "wasm"]);
@@ -156,8 +147,6 @@ fn verify_pins_the_artifact_with_its_section() {
         .current_dir(td.path())
         .output()
         .expect("spawn almide verify");
-    // The bundle names the artifact by its hash only when the file on disk is
-    // byte for byte the module the build makes now, section included.
     let bundle = std::fs::read_to_string(td.path().join("p.bundle")).unwrap_or_default();
     assert!(!String::from_utf8_lossy(&v.stderr).contains("is not the module"), "{}", out(&v));
     assert!(bundle.lines().any(|l| l.starts_with("artifact sha256 ")), "the bundle does not pin the artifact:\n{bundle}\n{}", out(&v));

@@ -1,39 +1,3 @@
-// err_text (C-418, #4126): the ONE escaper for user data a runtime error text
-// embeds — a path, a command, a socket path, a host name. Without it a path
-// holding `\n` forges a second log line and one holding ESC drives the
-// reader's terminal.
-//
-// The escape set is the characters that move, hide or break text when
-// printed, declared ONCE as [`ALMIDE_RT_ERRTEXT_ESCAPED`]:
-//
-// - C0 controls U+0000..=U+001F and DEL U+007F;
-// - C1 controls U+0080..=U+009F (U+0085 is a line break to some readers);
-// - every character of General Category Cf (format), Zl (line separator)
-//   and Zp (paragraph separator), Unicode 16.0, read from the UCD's
-//   DerivedGeneralCategory: the bidirectional controls (Trojan Source,
-//   #4092), U+2028 / U+2029 (a line break to JS log viewers), the zero-width
-//   and invisible characters (U+200B..=U+200D, U+2060..=U+2064, U+FEFF), the
-//   soft hyphen U+00AD and the rest of Cf (#4265);
-// - the whole Tags block U+E0000..=U+E007F (its assigned members are Cf):
-//   invisible ASCII a model reads as text, an instruction smuggled to the
-//   agent that reads the error (#4265).
-//
-// Each is written the way Rust's `{:?}` writes it: `\n` `\r` `\t` `\0`, else
-// `\u{<lowercase hex, no leading zeros>}` (ESC is `\u{1b}`). EVERY OTHER
-// character is kept as is — the backslash and the quote included, so an
-// ordinary path (a Windows one too) reads back exactly as written. A leg that
-// cannot call this file (the stock artifact's fs service in WAT, the
-// self-hosted `string.__err_text`) carries the same ranges, and
-// `crates/almide-base/tests/err_text.rs` reads each copy back and fails on any
-// difference from this table.
-//
-// ONE source, every consumer: `almide_base::err_text` is this file as a
-// module; runtime/rs/src/errtext.rs `include!`s it into the generated crate
-// (once — the modules that call it depend on that module by its
-// `almide_rt_errtext_` prefix); almide-rt-core's cores see it through
-// lib.rs. Splice discipline: no `crate::` paths, no `mod`, no `use` lines,
-// every name prefixed `almide_rt_errtext_`.
-
 /// The characters C-418 escapes, as sorted, disjoint, inclusive ranges (see
 /// the file header): C0, DEL and C1, then Cf + Zl + Zp of Unicode 16.0 (two
 /// adjacent runs merged: U+2028..=U+2029 Zl/Zp with U+202A..=U+202E Cf), then

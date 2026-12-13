@@ -1,15 +1,6 @@
-// the carrier and join record kinds of render_native_addr.rs, include!-spliced back at module level (a code move under
-// the 800-line ceiling the codopsy gate holds this crate to).
-
-/// #4006: heap Option/Result carriers (and map aliases), typed by the
-/// declared signatures through joins and copies.
 fn note_carrier_recs(func: &MirFunction, sigs: &crate::render_native::NativeSigs, alloc_rec: &mut BTreeMap<ValueId, u16>) {
     use crate::render_native::NativeSigKind;
-    // #4006: heap Option/Result carriers, typed by the declared signatures
-    // (this function's and its callees') through joins and copies.
     let carrier_k = |k: &NativeSigKind| match k {
-        // (A map alias rides the same declared typing: `map.new()`'s
-        // result takes the map type the program declares for it.)
         NativeSigKind::Rec(i)
             if carrier::is_carrier(*i)
                 || crate::render_native_rec::map_kinds(*i).is_some()
@@ -31,9 +22,6 @@ fn note_carrier_recs(func: &MirFunction, sigs: &crate::render_native::NativeSigs
             .collect(),
     );
     for (v, i) in declared {
-        // A lifted effect fn's arm is recorded at the body's type, the Result's
-        // Ok payload, while the value its join returns is the Result itself:
-        // the declared carrier is the value's type, the payload key is not.
         let ok_payload = |j: u16| crate::render_native_rec::result_payloads(i).is_some_and(|(o, _)| o == NTy::Rec(j));
         match alloc_rec.get(&v).copied() {
             Some(j) if ok_payload(j) => {
@@ -44,8 +32,6 @@ fn note_carrier_recs(func: &MirFunction, sigs: &crate::render_native::NativeSigs
             }
         }
     }
-    // An empty container (`map.clear(m)`, `xs = []`) takes the type the
-    // lowering recorded for it, or the one its floor call declares.
     let empties: BTreeSet<ValueId> = func
         .ops
         .iter()
@@ -54,13 +40,11 @@ fn note_carrier_recs(func: &MirFunction, sigs: &crate::render_native::NativeSigs
             _ => None,
         })
         .collect();
-    // Or the type the lowering recorded for it.
     for v in &empties {
         if let Some(i) = func.aggregate_blocks.get(v).and_then(|k| crate::render_native_rec::rec_index(k)) {
             alloc_rec.entry(*v).or_insert(i);
         }
     }
-    // Or the type the floor call it is handed to declares for it.
     for op in &func.ops {
         match op {
             Op::CallFn { name, args, .. } => {
@@ -77,12 +61,7 @@ fn note_carrier_recs(func: &MirFunction, sigs: &crate::render_native::NativeSigs
     }
 }
 
-/// The all-scalar struct kinds carried across if-value joins, to a fixpoint.
 fn note_join_recs(func: &MirFunction, alloc_rec: &mut BTreeMap<ValueId, u16>) {
-    // An if-value join holds one declared type on both arms: a typed join
-    // types its arms' values, and a typed arm types the join. Only for an
-    // all-scalar struct (built by value from its slot list), the one kind
-    // whose arms are otherwise untyped literals.
     let mut edges: Vec<(ValueId, ValueId)> = Vec::new();
     let mut ifs: Vec<Option<ValueId>> = Vec::new();
     for op in &func.ops {

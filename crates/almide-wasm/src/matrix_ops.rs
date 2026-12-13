@@ -1,9 +1,3 @@
-//! The second and third stage of the `matrix.*` arm chain (#1423 stage 4):
-//! the element/row kernels (matrix_elem.rs) and the products, movers and
-//! encoders (matrix_prod.rs, matrix_shape.rs). `lower_matrix_call`
-//! (matrix.rs) falls through here; `Ok(None)` falls through to the linked
-//! compositions (calls_modules.rs → stdlib/matrix_fused.almd).
-
 use almide_ir::IrExpr;
 
 use crate::emitter::Emitter;
@@ -11,7 +5,6 @@ use crate::matrix_elem::ZipOp;
 use crate::*;
 
 impl Emitter<'_> {
-    /// Element-wise and row-wise kernels.
     pub(crate) fn lower_matrix_call_b(&mut self, func: &str, args: &[IrExpr]) -> Result<Option<Option<Lowered>>, EmitError> {
         let out = match (func, args) {
             ("__add", [a, b]) => self.lower_matrix_zip(ZipOp::Add, a, b)?,
@@ -27,7 +20,6 @@ impl Emitter<'_> {
         Ok(Some(out))
     }
 
-    /// Products, row/column movers and byte encoders.
     fn lower_matrix_call_c(&mut self, func: &str, args: &[IrExpr]) -> Result<Option<Option<Lowered>>, EmitError> {
         let out = match (func, args) {
             ("__mul", [a, b]) => self.lower_matrix_mul(a, b)?,

@@ -1,6 +1,3 @@
-// Late propagation desugaring can create an interpolation after the display
-// pass. Prepare its ordinary typed helper before MIR lowering, and scope the
-// lookup to this native compilation so wasm/direct lowering cannot inherit it.
 thread_local! {
     static ERROR_DISPLAYS: std::cell::RefCell<Option<Vec<(Ty, Sym)>>> = const { std::cell::RefCell::new(None) };
 }
@@ -48,8 +45,6 @@ impl Display<'_> {
     fn prepare_errors(&mut self, types: Vec<Ty>) {
         for ty in types {
             let saved = (self.vars.entries.len(), self.keys.len(), self.helpers.len());
-            // Only the helper's own parameter enters the emitted body. This
-            // temporary IR argument asks format to materialize the type's helper.
             let v = self.vars.alloc_fresh("error_display_type", ty.clone(), Mutability::Let, None);
             if self.format(var_expr(v, &ty)).is_none() {
                 self.vars.entries.truncate(saved.0);

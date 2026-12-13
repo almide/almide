@@ -1,18 +1,3 @@
-//! `bytes.to_list(io.read(io.stdin()!, n)!)` answers min(n, what stdin has) on every leg (C-161's
-//! 2026-08-17 correction: no cap). The stock artifact's op-35 shim
-//! (`crates/almide-wasi/src/wasi_shims.rs`) made ONE `fd_read` of at most
-//! 4096 bytes per call, so a call asking for 20000 bytes of a 5 MB stream
-//! answered 4096 — and 256 such calls read 1048576 bytes where native and
-//! the embedded host read 5120000. The p2 component's shim made one
-//! `blocking-read`, which answers whatever the stream has ready (16 KiB on
-//! wasmtime), and the p3 component's read landed in the park's staging page
-//! whatever the count, so a 1 MB request wrote past it (an out-of-bounds
-//! trap here, a corrupted heap below the memory end). A short answer is EOF
-//! to every caller (`io.read_all`, the chunked self-host), so every shim now
-//! fills the request, stopping only at EOF.
-//!
-//! The probe reads below the park's staging room, above it (1 MB), and far
-//! above what stdin holds (100 MB of a 2.8 MB remainder), then reads at EOF.
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -58,7 +43,6 @@ fn has_wasmtime() -> bool {
     ok
 }
 
-/// 256 lines of 19999 'a' and a newline: 5120000 bytes.
 fn stdin_bytes() -> Vec<u8> {
     let mut line = vec![b'a'; 19999];
     line.push(b'\n');
@@ -74,14 +58,11 @@ fn probe_dir(tag: &str) -> PathBuf {
     d
 }
 
-/// stdin redirected from the file.
 fn run_redirected(mut c: Command, dir: &Path) -> Output {
     let f = std::fs::File::open(dir.join("in.txt")).expect("open");
     c.current_dir(dir).stdin(f).output().expect("spawn")
 }
 
-/// stdin through a pipe written from another thread, so reads come back
-/// short whenever the writer is behind.
 fn run_piped(mut c: Command, dir: &Path) -> Output {
     let mut child = c.current_dir(dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("spawn");
     let mut sink = child.stdin.take().expect("stdin");
@@ -151,7 +132,6 @@ fn p2_component_fills_the_request() {
     assert_eq!(stdout_of(run_piped(wasmtime("p2.wasm"), &dir), "p2 component (piped)"), WANT);
 }
 
-/// wasmtime 46+ runs a WASI 0.3 component with no flag.
 fn wasmtime_runs_p3() -> bool {
     let Ok(o) = Command::new("wasmtime").arg("--version").output() else {
         return false;

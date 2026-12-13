@@ -1,15 +1,3 @@
-//! Which parameters of a bundled stdlib function are CALLBACKS — declared
-//! with a function type (`f: (B, A) -> B`) — read from the declaration in the
-//! module's own source, the one place the signature lives.
-//!
-//! A position declared with a type VARIABLE (`list.fold`'s `init: B`,
-//! `option.unwrap_or`'s `default: A`, `list.push`'s `x: T`) is a value
-//! position even when the call instantiates it with a function type: the value
-//! passes through and must come back as the same closure. A backend rewrite
-//! meant for callbacks (the wasm leg's eta-expansion, which turns a fn-valued
-//! variable into the literal lambda its higher-order arms inline) asks this
-//! table instead of the argument's type, which cannot tell the two apart.
-
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
@@ -30,7 +18,6 @@ pub fn callback_params(module: &str, func: &str) -> Option<Vec<bool>> {
     found
 }
 
-/// The first top-level `[pub] [effect] fn <func>` declaration's parameter list.
 fn scan(src: &str, func: &str) -> Option<Vec<bool>> {
     let mut offset = 0;
     for line in src.split_inclusive('\n') {
@@ -49,7 +36,6 @@ fn scan(src: &str, func: &str) -> Option<Vec<bool>> {
     None
 }
 
-/// The top-level comma-separated parameters of `[generics](params) -> ...`.
 fn params_of(tail: &str) -> Option<Vec<&str>> {
     let tail = match tail.strip_prefix('[') {
         Some(_) => &tail[closing(tail, '[', ']')? + 1..],
@@ -76,7 +62,6 @@ fn params_of(tail: &str) -> Option<Vec<&str>> {
     Some(out.into_iter().filter(|p| !p.trim().is_empty()).collect())
 }
 
-/// The index of the bracket closing the one `s` opens with.
 fn closing(s: &str, open: char, close: char) -> Option<usize> {
     let mut depth = 0i32;
     for (i, c) in s.char_indices() {
@@ -92,8 +77,6 @@ fn closing(s: &str, open: char, close: char) -> Option<usize> {
     None
 }
 
-/// `name: (..) -> ..` or `name: effect (..) -> ..` — a parenthesised type
-/// followed by `->` (`(A?)?` alone is an Option, a tuple is no function).
 fn is_fn_typed(param: &str) -> bool {
     let Some((_, ty)) = param.split_once(':') else { return false };
     let ty = ty.trim_start();

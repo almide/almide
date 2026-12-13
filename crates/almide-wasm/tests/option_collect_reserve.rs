@@ -1,16 +1,3 @@
-//! option.collect reserves its result once.
-//!
-//! On success the result has exactly as many values as the input has
-//! elements, so the growth ruling (2026-10-15: a result whose count is known
-//! on success reserves exactly n) applies. Built with `list.filter_map`, the
-//! result grew by doubling: about twice its final size was allocated and
-//! copied on the way, measured as 25.5 MB against 12.5 MB of wasm memory
-//! traffic for 200k strings.
-//!
-//! The canonical allocator makes the heap watermark a function of the
-//! requests alone (no reuse), so the bytes `collect` adds over the program
-//! that only builds its input are exactly what it allocated.
-
 mod harness;
 use harness::run_wasm;
 

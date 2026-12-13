@@ -1,16 +1,3 @@
-//! The v1 native render moves an if-as-value arm's own temporary into the
-//! join instead of copying it a second time.
-//!
-//! A heap-valued `if` whose arms read live lists rendered as
-//!
-//! ```text
-//! if c { let mut v14 = v0.clone(); v13 = v14.clone(); } else { … }
-//! ```
-//!
-//! The arm's `Dup` (`v14`) is the arm's own value and dies with the arm, so
-//! the join's second `.clone()` copied the whole list for nothing: two full
-//! copies per selection (#3532's argument form). A value that outlives the
-//! arm (defined before it) is still copied into the join.
 use std::process::Command;
 
 const SRC: &str = r#"effect fn main() -> Unit = {
@@ -36,8 +23,6 @@ fn main_body(rust: &str) -> &str {
 fn an_arm_temporary_moves_into_the_join() {
     let rust = almide_mir::pipeline::try_render_rust_source(SRC).expect("the program renders on v1");
     let main = main_body(&rust);
-    // The join is only read and both lists outlive it, so the arms borrow
-    // (crate::borrow_join, #3532): no copy in the arms and none at the join.
     assert_eq!(main.matches(".clone()").count(), 0, "a read-only selection copies:\n{main}");
 }
 

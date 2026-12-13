@@ -1,5 +1,3 @@
-// scale: elementwise, naive (autovec is enough — the explicit AVX form measured
-// a tie at target-cpu=native and was unsafe and removed, #4342).
 use almide_kernel::scale::scale;
 use std::hint::black_box;
 use std::time::Instant;

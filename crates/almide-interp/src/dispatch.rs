@@ -1,15 +1,3 @@
-//! Call dispatch: the hub where `Call` nodes are routed.
-//!
-//! Taxonomy (from the IR `CallTarget` plus empirical IR inspection):
-//!   - `Named`:   builtins (println/print/assert_eq/…), variant constructors,
-//!                or user/stdlib free functions.
-//!   - `Module`:  `(module, func)` — three outcomes:
-//!                  (i)   an in-interp HOF (closure-taking combinator),
-//!                  (ii)  a scalar/string native bridge fn, or
-//!                  (iii) an almide-bodied stdlib fn lowered into the program.
-//!   - `Method`:  residual UFCS — evaluate object, dispatch as `(module,func)`.
-//!   - `Computed`: evaluate callee to a `Closure`, apply.
-
 use std::rc::Rc;
 
 use almide_base::intern::Sym;
@@ -29,10 +17,6 @@ macro_rules! val {
     };
 }
 
-/// Like `val!`, but for helpers that return `Option<Flow>` (e.g. a
-/// name-router group fn) instead of a bare `Flow` — wraps the early-exit in
-/// `Some` so the caller's `if let Some(flow) = helper(..) { return flow; }`
-/// still sees the original non-Value `Flow` unchanged.
 macro_rules! val_opt {
     ($flow:expr) => {
         match $flow {
@@ -55,10 +39,6 @@ impl<'a> Interpreter<'a> {
                 self.eval_module_call(*module, *func, args, scope)
             }
             CallTarget::Method { object, method } => {
-                // Residual UFCS: evaluate the receiver, prepend as first arg,
-                // and dispatch as a module call inferred from the receiver
-                // kind. Post-lower this is rare; treat the method name as the
-                // func and the receiver's kind as the module.
                 let recv = val!(self.eval_expr(object, scope));
                 let module = infer_module_for(&recv);
                 let mut evaled = vec![recv];
@@ -85,39 +65,21 @@ impl<'a> Interpreter<'a> {
         }
     }
 
-    // ── Named calls ─────────────────────────────────────────────
-
     fn eval_named_call(&mut self, name: Sym, args: &[IrExpr], scope: &Scope) -> Flow {
         let n = name.as_str();
 
-        // 1. Builtins.
         if let Some(flow) = self.eval_builtin_call(n, args, scope) {
             return flow;
         }
 
-        // 2. Constructors and the executing module's own sibling — the pure
-        //    lookups between the builtins and the flat fn table.
         if let Some(flow) = self.eval_named_ctor_or_sibling(name, args, scope) {
             return flow;
         }
 
-        // 3. A user / stdlib free function lowered into the program. A POOL
-        //    body reached by its IMPL name (`string_slice` — how a lowered
-        //    MODULE body spells `string.slice`) takes the SAME resolution
-        //    order a module-spelled call takes: the interp-native container
-        //    op, then the lowered body, then the bridge only where the body
-        //    abstains (#2185). Mut-param impls skip the shortcut (the bridge
-        //    has no write-back path, #1022). Which body the name means is
-        //    decided first, by the caller's namespace (`resolve_named_fn`);
-        //    a program fn that shares an impl's spelling is the user's code
-        //    and never takes the stdlib route (#3825: a user `list_len` ran
-        //    as `list.len`).
         if let Some(func) = self.resolve_named_fn(name) {
             if crate::stdlib_pool::is_pool_body(func)
                 && let Some((m, f)) = crate::stdlib_pool::module_of_impl(name)
             {
-                // The in-interp HOFs take closure ARGUMENTS and must see the
-                // arg EXPRS — same tier order as `eval_module_call`.
                 if is_hof(m.as_str(), f.as_str()) {
                     return self.eval_hof(m, f, args, scope);
                 }
@@ -133,16 +95,6 @@ impl<'a> Interpreter<'a> {
             return self.eval_lowered_fn_call(func, args, scope);
         }
 
-        // 4. A bare Named target inside a LOWERED MODULE body calling a module
-        //    sibling (args' `option_or` → `option`). Runs only on a flat-table
-        //    MISS (program fns stay authoritative) and only when exactly ONE
-        //    loaded module defines the name — an ambiguous name abstains
-        //    honestly rather than resolving from the wrong source (#1087).
-        //    A convention method on a MODULE type (`Pt.repr`, #1836) is
-        //    registered under the module-qualified spelling (`m.Pt.repr`)
-        //    while the call site carries only `Type.method` (the subject
-        //    type has no module) — the same unique-suffix resolution the
-        //    wasm dispatcher applies to a cross-module Codec method.
         {
             let qualified_suffix = |f: &str| {
                 n.contains('.') && f.strip_suffix(n).is_some_and(|p| p.ends_with('.'))
@@ -163,33 +115,13 @@ impl<'a> Interpreter<'a> {
         Flow::Unsupported(format!("named call `{}`", n))
     }
 
-    /// Step 2 of [`Self::eval_named_call`]: the pure lookups between the
-    /// builtins and the flat fn table. `None` = none of them claims `name`.
     fn eval_named_ctor_or_sibling(&mut self, name: Sym, args: &[IrExpr], scope: &Scope) -> Option<Flow> {
-        // 2a. Variant constructor (Unit / Tuple). Record-variant ctors arrive
-        //     as `Record` nodes, handled in eval. Look up in the registry.
         if let Some((ty_name, kind)) = self.variant_ctor(name) {
             return Some(self.eval_variant_ctor_call(ty_name, name, kind, args, scope));
         }
-        // 2b. An opaque NEWTYPE's constructor (`SafeHtml(s)`, `Value(s)` under
-        //     its `self.Value` identity, #1835): both backends erase the
-        //     wrapper — the value IS its payload — so the call is an identity
-        //     on its one argument. Registered by name from the program's
-        //     Alias decls; an arity other than one is not a newtype call.
         if args.len() == 1 && self.newtype_ctors.contains(&name) {
             return Some(self.eval_expr(&args[0], scope));
         }
-        // 2c. Inside a LOWERED MODULE body, a bare sibling call resolves
-        //     against the executing module FIRST (#1844) — the scope the
-        //     checker bound it in — before the flat table and before the
-        //     unique-definer rule of step 4: `to_string(a)` inside
-        //     `html.concat` is html's own, however many loaded modules (or
-        //     the program) spell a `to_string`. The program root (space 0)
-        //     has no owner and keeps the flat-table order below.
-        // 2d. The executing module's own `@intrinsic` sibling (a `Hole`
-        //     body a sibling in the same module calls bare): the
-        //     same call spelled `module.f`, resolved through the module
-        //     dispatch a qualified call takes, keyed on the declaration.
         if let Some(module) = self.own_module_intrinsic(name) {
             return Some(self.eval_module_call(module, name, args, scope));
         }
@@ -197,12 +129,6 @@ impl<'a> Interpreter<'a> {
         Some(self.eval_lowered_fn_call(func, args, scope))
     }
 
-    /// The definition a bare `Named` call of `name` means from the fn
-    /// executing now, below the module-sibling step: the pool's own body
-    /// while a POOL body executes (its bare calls name its registry
-    /// namespace, whatever the program spells the same), else the flat table
-    /// (program fns, then the pool bodies no program fn shadows). The
-    /// identifier space is shared; the namespace is the caller's (#3825).
     pub(crate) fn resolve_named_fn(&self, name: Sym) -> Option<&'a almide_ir::IrFunction> {
         if self.cur_pool.get()
             && let Some(f) = crate::stdlib_pool::body(name)
@@ -212,13 +138,6 @@ impl<'a> Interpreter<'a> {
         self.fns.get(&name).copied()
     }
 
-    /// Step 2d of [`Self::eval_named_ctor_or_sibling`]: the executing
-    /// module's own definition of `name`, when a module body is executing
-    /// (`cur_space`) and its module defines the name.
-    /// The executing bundled or program-loaded stdlib module's intrinsic
-    /// sibling. A retained Hole declaration must take the same intrinsic
-    /// dispatch as a qualified call, not execute the Hole. A real body or
-    /// an ordinary user hole keeps its normal resolution.
     pub(crate) fn own_module_intrinsic(&self, name: Sym) -> Option<Sym> {
         if let Some(module) = self.cur_bundled.get() {
             return crate::stdlib_pool::bundled_stub(module, name).then_some(module);
@@ -228,12 +147,6 @@ impl<'a> Interpreter<'a> {
         (matches!(def.body.kind, IrExprKind::Hole) && crate::stdlib_pool::declared_stub(module, name)).then_some(module)
     }
 
-    /// The LAST step of a bare call no other step resolved: inside a
-    /// program-loaded stdlib module whose lowering dropped its `@intrinsic`
-    /// stubs (the wasm leg's: `__v7_stamp` inside `uuid.v7`,
-    /// `to_string_lossy` inside `bytes`), the module's own source declares
-    /// the stub, so the call means `module.name`. Last, so every name an
-    /// earlier step answers keeps that answer.
     fn dropped_stub_module(&self, name: Sym) -> Option<Sym> {
         let space = (self.cur_space.get() as usize).checked_sub(1)?;
         let owner = self.program.modules.get(space)?.name;
@@ -250,8 +163,6 @@ impl<'a> Interpreter<'a> {
         self.module_fns.get(&(owner, name)).copied()
     }
 
-    /// Step 2a of [`Self::eval_named_ctor_or_sibling`]: build the variant
-    /// value a Unit- or Tuple-payload constructor names.
     fn eval_variant_ctor_call(
         &mut self,
         ty_name: Sym,
@@ -270,21 +181,12 @@ impl<'a> Interpreter<'a> {
                 VariantPayload::Tuple(evaled)
             }
             CtorKind::Record => {
-                // Should not arrive as a Named call, but handle defensively.
                 return Flow::Unsupported(format!("record-variant ctor call {}", ctor));
             }
         };
         Flow::val(Value::Variant { ty: Some(ty_name), ctor, payload })
     }
 
-    /// Step 3 of [`Self::eval_named_call`]: call a lowered Almide function.
-    ///
-    /// #1022: mut-parameter copy-in/copy-out. The backends' lowering returns
-    /// each `mut` param's final buffer and writes it back at EVERY call
-    /// position (C-132) — the interp mirrors that by keeping the callee frame
-    /// alive and assigning each recorded caller lvalue from the param's final
-    /// value. Recorded BEFORE evaluation, while the argument is still an
-    /// expression with a binding identity.
     fn eval_lowered_fn_call(
         &mut self,
         func: &'a almide_ir::IrFunction,
@@ -295,9 +197,6 @@ impl<'a> Interpreter<'a> {
             Ok(wb) => wb,
             Err(flow) => return flow,
         };
-        // #4476: a `mut` place is read after every other operand ran, as
-        // native and wasm run it (and as the stdlib mutators here do): an
-        // operand whose call rebinds the place's root is seen by the copy-in.
         let places: Vec<usize> = writebacks.iter().map(|(i, _)| *i).collect();
         let mut slots: Vec<Option<Value>> = (0..args.len()).map(|_| None).collect();
         for (i, a) in args.iter().enumerate().filter(|(i, _)| !places.contains(i)) {
@@ -310,9 +209,6 @@ impl<'a> Interpreter<'a> {
         self.run_lowered_fn_call(func, writebacks, evaled, scope)
     }
 
-    /// [`Self::eval_lowered_fn_call`] for operands already evaluated in
-    /// source order by the value-only module dispatch: the `mut` places are
-    /// resolved from the argument exprs, then the body runs and copies out.
     fn finish_lowered_fn_call(
         &mut self,
         func: &'a almide_ir::IrFunction,
@@ -326,8 +222,6 @@ impl<'a> Interpreter<'a> {
         }
     }
 
-    /// The body of a lowered fn call over its evaluated operands, with the
-    /// `mut` parameters' copy-out to the caller's places.
     fn run_lowered_fn_call(
         &mut self,
         func: &'a almide_ir::IrFunction,
@@ -337,11 +231,7 @@ impl<'a> Interpreter<'a> {
     ) -> Flow {
         let root = self.root_scope();
         let is_pool = crate::stdlib_pool::is_pool_body(func);
-        // Depth is owned by `run_callable`'s per-hop bump — see
-        // `call_pool_tier`.
         let (flow, frame) = self.call_function_keeping_frame(func, evaled, &root);
-        // Copy-out only on a normal return — an abort/abstain never
-        // half-writes state the backends would not have written either.
         if !matches!(flow, Flow::Value(_)) {
             return flow;
         }
@@ -351,11 +241,6 @@ impl<'a> Interpreter<'a> {
                 return e;
             }
         }
-        // #1226 return sync when a POOL body is called by its NAMED spelling
-        // from fixture-tier code. A fixture's OWN fn never syncs — `import
-        // prim` fixtures are written against the raw address model — and a
-        // pool-internal call never syncs (the tier is address-uniform; see
-        // `pool_depth`).
         if is_pool {
             self.sync_at_pool_boundary(func, flow)
         } else {
@@ -363,15 +248,6 @@ impl<'a> Interpreter<'a> {
         }
     }
 
-    /// The caller-side lvalues of a call's `mut`-parameter arguments — the
-    /// slots the copy-out writes after the call (#1022).
-    ///
-    /// A plain `Var` and the one-level record field (`push9(b.items, 7)`) are
-    /// the two shapes the backends' fixtures pin. Any OTHER lvalue shape (an
-    /// index, a nested field) abstains by name: the backends write those back,
-    /// and silently dropping the effect would be a wrong third vote. A
-    /// non-lvalue argument cannot reach a checked program (E032 rejects a
-    /// temporary to a `mut` param); the fall-through skip is defensive only.
     fn mut_param_lvalues(
         &self,
         func: &almide_ir::IrFunction,
@@ -405,11 +281,6 @@ impl<'a> Interpreter<'a> {
         Ok(out)
     }
 
-    /// Assign a copy-out value into a caller lvalue. Each record level is the
-    /// same clone-record-and-set shape `exec_stmt_field_assign` uses, so the
-    /// two cannot diverge on COW semantics; a tuple slot is the same rebuild
-    /// on the tuple. The root is read AFTER the call returns, so a write the
-    /// callee made elsewhere in the same value is kept.
     fn write_mut_lvalue(&mut self, lv: MutLvalue, v: Value, scope: &Scope) -> Result<(), Flow> {
         let MutLvalue(id, path) = lv;
         let new = if path.is_empty() {
@@ -427,9 +298,6 @@ impl<'a> Interpreter<'a> {
         }
     }
 
-    /// `eval_named_call`'s builtins group (println/print/eprintln/eprint/
-    /// assert/assert_eq/assert_ne/panic). `None` means `n` is not a builtin —
-    /// the caller falls through to variant-ctor / user-fn dispatch.
     pub(crate) fn eval_builtin_call(&mut self, n: &str, args: &[IrExpr], scope: &Scope) -> Option<Flow> {
         match n {
             "println" | "print" | "eprintln" | "eprint" => self.eval_builtin_print(n, args, scope),
@@ -491,7 +359,6 @@ impl<'a> Interpreter<'a> {
                 Some(if ok {
                     Flow::val(Value::Unit)
                 } else {
-                    // Mirror the native assert macro's panic message shape.
                     Flow::Abort(format!(
                         "assertion failed: {} {} {}",
                         a.almide_repr(),
@@ -511,30 +378,14 @@ impl<'a> Interpreter<'a> {
             _ => None,
         }
     }
-    // ── FnRef ───────────────────────────────────────────────────
 
-    /// A named function used as a value (`list.map(xs, double)`). We synthesize
-    /// a closure value: there is no IR lambda, so we model it by a thin wrapper
-    /// closure whose application re-dispatches to the named fn. Because the
-    /// HOFs apply closures via `apply_closure`, we instead store the resolved
-    /// IrFunction and special-case it — but `Closure` holds an IR body, so the
-    /// simplest faithful model is to look up the fn and build a forwarding
-    /// closure is not possible without an IR body. We therefore resolve a
-    /// top-level fn into a closure over its own body + params.
     pub(crate) fn fn_ref_value(&mut self, name: Sym, _scope: &Scope) -> Flow {
         if let Some(func) = self.fns.get(&name).copied() {
             let params = func.params.iter().map(|p| p.var).collect();
             let clo = Closure {
                 params,
                 body: Rc::new(func.body.clone()),
-                // A named fn closes only over top-level lets — the frame of
-                // the SPACE its body's VarIds index (#1602: a module `__`
-                // helper in the flat table captures its module's frame, not
-                // the root's).
                 captured: self.space_scope(self.fn_space_of(func)).clone(),
-                // The fn's DECLARED return type rides along so the closure
-                // boundary can run the same #1226 read-back a direct call
-                // gets (value.as_array as an FnRef leaked raw addresses).
                 ret_ty: Some(func.ret_ty.clone()),
             };
             return Flow::val(Value::Closure(Rc::new(clo)));
@@ -542,10 +393,6 @@ impl<'a> Interpreter<'a> {
         Flow::Unsupported(format!("fn-ref `{}`", name))
     }
 
-    /// The shared global scope (top-level lets), the base every top-level fn
-    /// call parents off. Seeded once by `run_main` / `ensure_globals`, so a
-    /// global referenced from a nested call resolves correctly. Cheap to clone
-    /// (Rc-shared).
     pub(crate) fn root_scope(&self) -> Scope {
         self.globals.clone()
     }
@@ -557,11 +404,6 @@ include!("dispatch_heap.rs");
 include!("dispatch_body.rs");
 include!("dispatch_vfs.rs");
 
-// ── mut-parameter lvalues (#1022, #3092) ─────────────────────────
-
-/// The lvalue a `mut` argument names: a binding followed by any chain of
-/// record fields and tuple slots. `None` for anything else (an index, a
-/// call result).
 fn mut_lvalue_path(arg: &IrExpr) -> Option<MutLvalue> {
     let mut steps = Vec::new();
     let mut cur = arg;
@@ -584,7 +426,6 @@ fn mut_lvalue_path(arg: &IrExpr) -> Option<MutLvalue> {
     }
 }
 
-/// `cur` with the value at `path` replaced by `v`, every level rebuilt.
 fn replace_at_path(cur: Value, path: &[LvalueStep], v: Value) -> Result<Value, Flow> {
     let Some((step, rest)) = path.split_first() else { return Ok(v) };
     match (cur, *step) {
@@ -610,19 +451,9 @@ fn replace_at_path(cur: Value, path: &[LvalueStep], v: Value) -> Result<Value, F
     }
 }
 
-// ── Constructor registry ────────────────────────────────────────
-
-/// A caller-side slot a `mut`-parameter argument names — where the copy-out
-/// lands after the call (#1022).
-///
-/// A binding and the field / tuple-slot path below it, root-first: `xs` is
-/// `(xs, [])`, `b.items` is `(b, [items])`, `o.inner.xs` is
-/// `(o, [inner, xs])` and `t.0` is `(t, [0])` (#3092 — every depth the
-/// backends write back into).
 #[derive(Clone)]
 pub(crate) struct MutLvalue(almide_ir::VarId, Vec<LvalueStep>);
 
-/// One step of a [`MutLvalue`] path.
 #[derive(Clone, Copy)]
 pub(crate) enum LvalueStep {
     Field(Sym),
@@ -637,16 +468,11 @@ pub(crate) enum CtorKind {
 }
 
 impl<'a> Interpreter<'a> {
-    /// Look up a variant constructor by name. Returns `(type_name,
-    /// ctor_kind)`. Backed by the `variant_ctors` registry built once in
-    /// `Interpreter::new` — this is on the hot path of every Named call,
-    /// where it used to linearly rescan all type decls.
     pub(crate) fn variant_ctor(&self, name: Sym) -> Option<(Sym, CtorKind)> {
         self.variant_ctors.get(&name).copied()
     }
 }
 
-/// Infer the dispatch module for a residual UFCS `Method` receiver.
 fn infer_module_for(v: &Value) -> Sym {
     let m = match v {
         Value::Str(_) => "string",
@@ -662,15 +488,7 @@ fn infer_module_for(v: &Value) -> Sym {
     almide_base::intern::sym(m)
 }
 
-// ── HOF registry ────────────────────────────────────────────────
-
-/// Is `(module, func)` an in-interp higher-order function (takes a closure
-/// argument)? Mirrors the runtime `Rc<dyn Fn>`-taking surface. The list is the
-/// design's verified ~45 HOFs.
 pub(crate) fn is_hof(module: &str, func: &str) -> bool {
-    // #3163: every carrier of the fallible matrix takes a closure like its
-    // total sibling — the table, not a hand list, so a new cell cannot
-    // silently fall through to `Unsupported`.
     almide_lang::fallible_hofs::is_fallible_carrier(module, func) || matches!(
         (module, func),
         ("list", "map")
@@ -695,13 +513,6 @@ pub(crate) fn is_hof(module: &str, func: &str) -> bool {
             | ("list", "zip_with")
             | ("list", "unique_by")
             | ("list", "each")
-            // The `__fallible_*` carriers (ADR-0006): what the checker instantiates
-            // in place of the plain name above when the callback propagates
-            // with `!`. They take a closure exactly like their siblings, so
-            // they belong on this allowlist — omitting them made the whole
-            // family fall through to `Unsupported`, which silently removed the
-            // third oracle from the DEFAULT way to write a fallible traversal.
-            // Bodies: `hofs.rs::eval_hof_list_try`.
             | ("list", "__fallible_map")
             | ("list", "__fallible_filter")
             | ("list", "__fallible_filter_map")

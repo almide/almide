@@ -1,21 +1,3 @@
-//! Generate `src/generated/capability_bounds.rs`: which type parameters of a
-//! native-intrinsic stdlib function need equality or ordering.
-//!
-//! The requirement is already declared, once, where the native leg needs it:
-//! the runtime fn's generic bounds (`almide_rt_list_dedup<T: Clone +
-//! PartialEq>`). An element type that cannot meet the bound — a function, or
-//! a record holding one (`http.HttpRoute`) — passed `almide check` and then
-//! failed rustc (`can't compare HttpRoute with HttpRoute`). The checker reads
-//! this table to refuse such a call at check time, for every intrinsic that
-//! carries the bound, instead of keeping a list of function names.
-//!
-//! A text scan, as the other tables here are: the `@intrinsic("sym")` line
-//! directly above a stdlib `fn name[A, B](..)`, and the generic list of
-//! `fn sym<..>` in `runtime/rs/src/*.rs`. Generics pair up by POSITION (the
-//! runtime fns are written with the stdlib signature's generics first, in its
-//! order); a bounded runtime generic past the stdlib's list must be a
-//! `?Sized` lookup key (`map.get`'s `Q`), and anything else fails the build.
-
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
@@ -26,7 +8,6 @@ struct Row {
     cap: &'static str,
 }
 
-/// The generic names of `fn name[A, B](...)` (empty when it has none).
 fn stdlib_fn(line: &str) -> Option<(String, Vec<String>)> {
     let after = line.trim().strip_prefix("effect ").unwrap_or(line.trim());
     let after = after.strip_prefix("fn ")?;
@@ -39,7 +20,6 @@ fn stdlib_fn(line: &str) -> Option<(String, Vec<String>)> {
     Some((name, generics))
 }
 
-/// `A: Ord + Clone` -> `A`.
 fn head(param: &str) -> String {
     param.split(':').next().unwrap_or("").trim().to_string()
 }
@@ -64,8 +44,6 @@ fn top_level_split(s: &str) -> Vec<String> {
     out.into_iter().map(|p| p.trim().to_string()).collect()
 }
 
-/// The generic params of `fn sym<..>(` in the runtime source, lifetimes
-/// dropped. `None` when the runtime fn is not generic or not found.
 fn runtime_generics(runtime: &str, sym: &str) -> Option<Vec<String>> {
     let at = runtime.find(&format!("fn {sym}<"))?;
     let open = at + "fn ".len() + sym.len() + 1;
@@ -88,7 +66,6 @@ fn runtime_generics(runtime: &str, sym: &str) -> Option<Vec<String>> {
     Some(top_level_split(&runtime[open..end]).into_iter().filter(|p| !p.starts_with('\'')).collect())
 }
 
-/// The capabilities a runtime bound list demands of its type.
 fn caps(bounds: &str) -> Vec<&'static str> {
     let words: Vec<&str> = bounds
         .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
@@ -152,7 +129,6 @@ pub fn generate(root: &Path, files: &[PathBuf], out_path: &Path) {
         })
         .unwrap_or_default();
     if runtime.is_empty() {
-        // No runtime source beside the checkout: keep the committed table.
         return;
     }
     let mut rows: Vec<Row> = files.iter().flat_map(|f| scan(f, &runtime)).collect();

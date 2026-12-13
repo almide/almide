@@ -1,22 +1,9 @@
-//! #1921: host routing is decided from the EMITTED op set, not from a
-//! module-level import scan. `import fs` used to deny the structural leg
-//! unconditionally — on the run path too, where the embedded host serves
-//! every fs op — and an fs program whose only fs use sat inside a
-//! `!`-consumed `fan.map` built on neither leg. Now the structural leg
-//! lowers the program; on the BUILD path its emitted host ops are audited
-//! against the p1 shim's served set and an unserved op is a wall (E082; it
-//! rerouted to the incumbent's WASI rendering until #2752). Since #2742 the p1 shim serves the fs
-//! ops itself, so an fs program BUILDS on the structural leg too.
-
 use std::process::Command;
 
 fn almide() -> &'static str {
     env!("CARGO_BIN_EXE_almide")
 }
 
-/// The probe program, writing its own file: the run and build tests run in
-/// parallel, and with one shared path each could truncate the file between
-/// the other's write and read (`read= exists=true` in a merge-queue run).
 fn fs_program(tag: &str) -> String {
     format!(
         r#"import fs
@@ -45,8 +32,6 @@ fn run_debug(args: &[&str]) -> (bool, String, String) {
     )
 }
 
-/// The run path: the embedded host serves the fs ops, so the structural
-/// leg keeps the module it emitted — no import-name denial.
 #[test]
 fn fs_program_runs_on_the_structural_leg() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -65,9 +50,6 @@ fn fs_program_runs_on_the_structural_leg() {
     assert_eq!(stdout.trim(), "read=hello exists=true");
 }
 
-/// The build path: the p1 `to_wasi` shim serves the fs ops (#2742), so the
-/// audit passes and the structural module ships — no reroute — and the stock
-/// artifact answers what the embedded host answers.
 #[test]
 fn fs_program_builds_on_the_structural_leg() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -95,7 +77,7 @@ fn fs_program_builds_on_the_structural_leg() {
         .args(["run", "--dir=/", "-S", "inherit-env=y", wasm.to_str().unwrap()])
         .output()
     else {
-        return; // no wasmtime here: the route assertion above is the test
+        return;
     };
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "read=hello exists=true");

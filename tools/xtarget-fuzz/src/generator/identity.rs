@@ -1,93 +1,19 @@
-//! The **identity family** (#1332): generated programs whose expected
-//! output is known BY CONSTRUCTION.
-//!
-//! ## Why this exists
-//!
-//! The rest of the fuzzer is *differential*: it runs a program on two
-//! legs and compares them. That is structurally blind to a bug in
-//! anything the two legs SHARE — native-v1 and wasm share the whole
-//! frontend, `almide-mir` and the linked IR, so a miscompile there makes
-//! both legs identically wrong and the vote comes back unanimous. #1322
-//! (a scalar let-alias miscompile that survived 394 green parity
-//! fixtures) is exactly that failure mode.
-//!
-//! The reference interpreter (`InterpOracle`) is an independent third
-//! judge, but it *abstains* on a large slice of the language, and an
-//! abstention is not a verdict.
-//!
-//! ## The oracle
-//!
-//! This module builds each program **backwards from its answer** (the
-//! Rustlantis move). Every accumulator starts at a literal `K`, and every
-//! statement group emitted between the initializer and the `println` is an
-//! **identity transformer**: whatever it does to the accumulator, it
-//! provably restores it. So the program must print `K` — a literal that is
-//! visible in its own source — and *no* second execution is needed to
-//! judge it. One leg being wrong is a finding, even when the other leg
-//! agrees.
-//!
-//! Soundness rests on two properties, both structural rather than
-//! measured:
-//!
-//! 1. **Every `Block` is an identity by algebra.** Each carries its own
-//!    inverse (`+n`/`-n`, `*m`/`/m`, `xor n`/`xor n`, swap/swap,
-//!    snapshot/restore), or is compensated by a constant the generator
-//!    computed while emitting (`while` trip-count × step, `0..<t`'s
-//!    triangular number), or is balanced across both arms of a branch so
-//!    the taken arm cannot matter. A block's *body* is itself a list of
-//!    identity blocks, so nesting composes: the value at a closing op is
-//!    exactly what the opening op produced.
-//! 2. **No arithmetic can overflow or truncate.** [`Gen::bound`] carries a
-//!    conservative upper bound on `|acc|` through generation and refuses
-//!    any block that would push it past [`MAX_BOUND`]. Integer division is
-//!    the only truncating operation, and it appears solely as the closing
-//!    half of a `*m` / `/m` pair, where the dividend is exactly `m ×
-//!    (opening value)` — exact for every i64 in range.
-//!
-//! Neither property depends on the compiler being correct, which is the
-//! whole point.
-//!
-//! ## What it deliberately does NOT cover
-//!
-//! Int scalars and their control flow, only. No strings, floats, Unicode,
-//! collections-as-data, effects, or generics — those have no cheap
-//! by-construction inverse, and the existing type-directed synthesis
-//! covers them under the differential oracle. A narrow family with a real
-//! oracle beats a broad one with none.
-
 use crate::rng::SplitMix64;
 
-/// Conservative ceiling on `|accumulator|` anywhere in a generated
-/// program. Two orders of magnitude of headroom under `i64::MAX / 8`, so
-/// even the widest intermediate a block can build (`acc * m`, `u + v`)
-/// stays exact.
 const MAX_BOUND: i64 = 1 << 40;
 
-/// Accumulator count, inclusive range. More than one lets blocks move
-/// values BETWEEN mutable slots (the `Swap` shape), which is where scalar
-/// alias bugs live.
 const MIN_ACCS: i64 = 1;
 const MAX_ACCS: i64 = 3;
 
-/// Top-level block count, inclusive range.
 const MIN_BLOCKS: i64 = 3;
 const MAX_BLOCKS: i64 = 12;
 
-/// Maximum nesting depth of block bodies.
 const MAX_DEPTH: usize = 3;
 
-/// Hard ceiling on the TOTAL number of blocks in one program, nested
-/// bodies included. `MAX_BLOCKS` bounds only the top level; without this
-/// a run of body-bearing draws at depth 0–2 could still fan out.
 const TOTAL_BLOCK_BUDGET: usize = 64;
 
-/// Loop trip counts stay small: a nested body runs `trips` times per
-/// enclosing level, and the campaign's throughput is the scarce resource.
 const MAX_TRIPS: i64 = 6;
 
-/// The `list.get(xs, 0) ?? POISON` fallback. Never taken when the
-/// compiler is correct; taking it makes the failure loud rather than
-/// accidentally equal to the expected value.
 const POISON: i64 = -999_999_919;
 
 /// A condition whose *value* is irrelevant — both arms of every branch
@@ -215,7 +141,6 @@ pub enum Block {
 }
 
 impl Block {
-    /// The nested identity body, for the shrinker's structural walk.
     fn body(&self) -> Option<&Vec<Block>> {
         match self {
             Block::AddSub { body, .. }
@@ -295,16 +220,10 @@ fn count(blocks: &[Block]) -> usize {
         .sum()
 }
 
-// ── generation ──
-
 struct Gen<'r> {
     rng: &'r mut SplitMix64,
     n_accs: usize,
-    /// Conservative upper bound on `|acc|` reachable so far. Monotone
-    /// non-decreasing: a block is only emitted if its opening operation
-    /// keeps this under [`MAX_BOUND`].
     bound: i64,
-    /// Remaining block budget, shared across the whole tree.
     budget: usize,
 }
 
@@ -313,7 +232,6 @@ impl Gen<'_> {
         self.rng.below(self.n_accs as u32) as usize
     }
 
-    /// Would raising the bound to `next` blow the ceiling?
     fn affords(&self, next: i64) -> bool {
         next > 0 && next <= MAX_BOUND
     }
@@ -330,7 +248,6 @@ impl Gen<'_> {
         out
     }
 
-    /// A nested body: shrinks with depth, and empty at the depth cap.
     fn body(&mut self, depth: usize) -> Vec<Block> {
         if depth >= MAX_DEPTH || self.budget == 0 {
             return Vec::new();
@@ -339,10 +256,6 @@ impl Gen<'_> {
         self.blocks(depth + 1, n)
     }
 
-    /// A body worth generating a braced shape for. `if c then {} else {}`
-    /// is accepted and runs on both legs (checked), so this is a coverage
-    /// choice rather than a validity one: an empty-armed branch tests
-    /// nothing, while the shrinker may still empty one on its way down.
     fn body_nonempty(&mut self, depth: usize, acc: usize) -> Vec<Block> {
         let b = self.body(depth);
         if b.is_empty() {
@@ -355,33 +268,28 @@ impl Gen<'_> {
         }
     }
 
-    /// Selection weights, indexed exactly like [`Gen::build`]'s `which`.
-    /// Biased toward the three shapes #1332 names: loop-carried scalar
-    /// state, let-of-var aliasing, branch-arm assignment.
     const BLOCK_WEIGHTS: &'static [u32] = &[
-        6, // 0  AddSub
-        9, // 1  Snapshot        ← the #1322 let-of-var shape
-        5, // 2  Swap
-        3, // 3  Negate
-        3, // 4  Xor
-        3, // 5  MulDiv
-        3, // 6  FnRound
-        3, // 7  ClosureRound
-        4, // 8  MatchBalanced
-        7, // 9  BranchBalanced  ← branch-arm assignment
-        5, // 10 BranchNest
-        5, // 11 WhileNest
-        9, // 12 WhileCarry      ← loop-carried scalar state
-        4, // 13 ForRange
-        4, // 14 ForListZero
-        3, // 15 TupleRound
-        3, // 16 ListRound
-        3, // 17 BlockExpr
+        6,
+        9,
+        5,
+        3,
+        3,
+        3,
+        3,
+        3,
+        4,
+        7,
+        5,
+        5,
+        9,
+        4,
+        4,
+        3,
+        3,
+        3,
     ];
 
     fn gen_block(&mut self, depth: usize) -> Block {
-        // A handful of attempts (a block can decline on the magnitude
-        // bound), then a block that costs no headroom at all.
         for _ in 0..8 {
             let which = self.rng.pick_weighted(Self::BLOCK_WEIGHTS);
             if let Some(b) = self.build(which, depth) {
@@ -442,7 +350,6 @@ impl Gen<'_> {
             }),
             4 => {
                 let n = self.rng.in_range(1, 65_535);
-                // |x ^ n| <= 2 * (|x| + n) for every i64 pair in range.
                 let next = 2 * (self.bound + n);
                 if !self.affords(next) {
                     return None;
@@ -575,8 +482,6 @@ impl Gen<'_> {
                     return None;
                 }
                 self.bound = next;
-                // Sum is zero by construction; the order is shuffled so the
-                // prefix sums are not monotone.
                 let mut items = vec![p, q, -p, -q];
                 for i in (1..items.len()).rev() {
                     let j = self.rng.below(i as u32 + 1) as usize;
@@ -618,7 +523,6 @@ impl Gen<'_> {
         }
     }
 
-    /// A magnitude in `[lo, hi]` with a random sign, never zero.
     fn nonzero(&mut self, lo: i64, hi: i64) -> i64 {
         let v = self.rng.in_range(lo.max(1), hi);
         if self.rng.chance(1, 2) {
@@ -634,8 +538,6 @@ pub fn plan(rng: &mut SplitMix64) -> Plan {
     let n_accs = rng.in_range(MIN_ACCS, MAX_ACCS) as usize;
     let mut accs = Vec::with_capacity(n_accs);
     for i in 0..n_accs {
-        // Distinct by construction, so a `Swap` that fails to restore is
-        // observable rather than accidentally equal.
         accs.push(rng.in_range(-1_000, 1_000) * 4 + i as i64);
     }
     let n_blocks = rng.in_range(MIN_BLOCKS, MAX_BLOCKS) as usize;
@@ -666,8 +568,6 @@ pub fn plan(rng: &mut SplitMix64) -> Plan {
         checkpoints,
     }
 }
-
-// ── rendering ──
 
 /// The marker every expected-stdout line carries in the generated source,
 /// so a saved `repro.almd` states its own oracle and
@@ -815,9 +715,6 @@ impl Renderer {
                 self.line(format!("{i} = {i} + 1"));
                 self.indent -= 1;
                 self.line("}");
-                // `it` is read by the loop condition, so no unused binding —
-                // but the accumulator must still be referenced if the body
-                // was empty, or the loop is dead code the checker may warn on.
                 let a = acc_name(*acc);
                 self.line(format!("{a} = {a} + 0"));
             }
@@ -979,42 +876,29 @@ pub fn expected_from_source(src: &str) -> Option<String> {
     any.then_some(out)
 }
 
-// ── structural shrinking ──
-//
-// Text-level delta debugging cannot be used here: deleting a line from an
-// identity program usually deletes half of an inverse PAIR, which silently
-// changes the expected value and turns every candidate into a false
-// "still reproduces". So the shrinker works on the PLAN, where every
-// candidate is an identity program by the same construction as the
-// original and re-renders its own expected output.
-
 /// Smaller plans to try, coarse→fine. Each is still an identity program.
 pub fn shrink(plan: &Plan) -> Vec<Plan> {
     let n = plan.size();
     let mut out = Vec::new();
 
-    // 1. Drop one block (with its whole body) — the biggest cut first.
     for i in 0..n {
         let mut c = plan.clone();
         if remove_nth(&mut c.blocks, i, &mut 0) {
             out.push(c);
         }
     }
-    // 2. Replace a block by its body (peel one wrapper).
     for i in 0..n {
         let mut c = plan.clone();
         if unwrap_nth(&mut c.blocks, i, &mut 0) {
             out.push(c);
         }
     }
-    // 3. Empty a body in place (keep the wrapper, lose its contents).
     for i in 0..n {
         let mut c = plan.clone();
         if clear_nth(&mut c.blocks, i, &mut 0) {
             out.push(c);
         }
     }
-    // 4. Drop checkpoint printing (shortest possible observable).
     if plan.checkpoints {
         let mut c = plan.clone();
         c.checkpoints = false;
@@ -1023,8 +907,6 @@ pub fn shrink(plan: &Plan) -> Vec<Plan> {
     out
 }
 
-/// Remove the `target`-th block in pre-order. `seen` is the running
-/// pre-order counter.
 fn remove_nth(blocks: &mut Vec<Block>, target: usize, seen: &mut usize) -> bool {
     for i in 0..blocks.len() {
         if *seen == target {
@@ -1041,7 +923,6 @@ fn remove_nth(blocks: &mut Vec<Block>, target: usize, seen: &mut usize) -> bool 
     false
 }
 
-/// Replace the `target`-th block with its own body (splice).
 fn unwrap_nth(blocks: &mut Vec<Block>, target: usize, seen: &mut usize) -> bool {
     for i in 0..blocks.len() {
         if *seen == target {
@@ -1064,7 +945,6 @@ fn unwrap_nth(blocks: &mut Vec<Block>, target: usize, seen: &mut usize) -> bool 
     false
 }
 
-/// Empty the `target`-th block's body in place.
 fn clear_nth(blocks: &mut [Block], target: usize, seen: &mut usize) -> bool {
     for b in blocks.iter_mut() {
         if *seen == target {
@@ -1096,7 +976,6 @@ mod tests {
         parser.parse().is_ok()
     }
 
-    /// The whole family rests on this: `(seed, index)` ⇒ one plan.
     #[test]
     fn planning_is_deterministic() {
         for index in [0u64, 1, 13, 400] {
@@ -1107,8 +986,6 @@ mod tests {
         }
     }
 
-    /// Every generated program must parse — a syntax bug here would show
-    /// up as a wave of `GeneratorReject`s and mask real findings.
     #[test]
     fn generated_programs_parse() {
         for index in 0..300u64 {
@@ -1121,8 +998,6 @@ mod tests {
         }
     }
 
-    /// The oracle must be recoverable from the source alone, so a saved
-    /// `repro.almd` is self-describing.
     #[test]
     fn expected_round_trips_through_the_source() {
         for index in 0..50u64 {
@@ -1136,7 +1011,6 @@ mod tests {
         }
     }
 
-    /// A non-identity source must not be mistaken for one.
     #[test]
     fn plain_sources_have_no_oracle() {
         assert_eq!(
@@ -1145,8 +1019,6 @@ mod tests {
         );
     }
 
-    /// The declared bound discipline: no rendered literal, and no
-    /// reachable accumulator value, can approach i64 overflow.
     #[test]
     fn accumulator_bound_is_respected() {
         for index in 0..300u64 {
@@ -1155,8 +1027,6 @@ mod tests {
                 assert!(v.abs() <= 4_004, "init out of range: {v}");
             }
             let (src, _) = render(&p);
-            // Every integer literal the renderer emits is bounded by the
-            // generator's own magnitude caps.
             for tok in src.split(|c: char| !(c.is_ascii_digit() || c == '-')) {
                 if let Ok(v) = tok.parse::<i64>() {
                     assert!(
@@ -1168,8 +1038,6 @@ mod tests {
         }
     }
 
-    /// Shrink candidates must stay inside the family: still parseable,
-    /// still self-describing, and strictly smaller (or checkpoint-free).
     #[test]
     fn shrink_candidates_are_valid_identity_programs() {
         for index in 0..40u64 {
@@ -1189,8 +1057,6 @@ mod tests {
         }
     }
 
-    /// A plan with no blocks still renders a valid, self-checking program
-    /// — the shrinker's fixed point.
     #[test]
     fn empty_plan_renders() {
         let p = Plan {

@@ -135,7 +135,6 @@ impl Refs {
     }
 }
 
-/// An open conversation with one repository.
 struct Session<'a> {
     src: &'a GitSource,
     dot_git: bool,
@@ -143,8 +142,6 @@ struct Session<'a> {
     v2: bool,
     caps: Vec<String>,
     format: ObjectFormat,
-    /// v0: the refs the advertisement listed, `(name, oid)`, `^{}` lines
-    /// included.
     v0_refs: Vec<(String, String)>,
 }
 
@@ -203,8 +200,6 @@ fn hex_ok(s: &str, format: ObjectFormat) -> bool {
 impl<'a> Session<'a> {
     fn open(src: &'a GitSource) -> Result<Session<'a>, FetchError> {
         refuse_moved(src)?;
-        // The spelling as written first; without a written `.git`, the
-        // `.git` spelling when the plain one is not found.
         let spellings: &[bool] = if src.dot_git { &[true] } else { &[false, true] };
         let mut last = None;
         for &dot_git in spellings {
@@ -224,7 +219,6 @@ impl<'a> Session<'a> {
                 let body = http::request(src, dot_git, "/info/refs?service=git-upload-pack", None, true).map_err(from_http)?;
                 let mut r = PktReader::new(&body[..]);
                 let mut first = r.lines_to_flush().map_err(remote)?;
-                // A smart server starts with `# service=…` and a flush.
                 if first.first().is_some_and(|l| l.starts_with(b"# service=")) {
                     first = r.lines_to_flush().map_err(remote)?;
                 }
@@ -283,7 +277,6 @@ impl<'a> Session<'a> {
         self.caps.iter().find_map(|c| if c == name { Some("") } else { c.strip_prefix(name).and_then(|r| r.strip_prefix('=')) })
     }
 
-    /// Send one request and return the response stream.
     fn call(&mut self, req: &[u8]) -> Result<Box<dyn Read + '_>, FetchError> {
         match &mut self.ssh {
             Some(pipe) => {
@@ -351,8 +344,6 @@ impl<'a> Session<'a> {
         let mut refs = Refs::default();
         for (name, oid, peeled, _) in raw {
             let commit = peeled.unwrap_or(oid);
-            // A ref is listed only when its name prints as written and its
-            // id is a hash of this repository's format.
             let printable = name.chars().all(|c| !c.is_control() && !c.is_whitespace() && !crate::git_source::is_bidi_control(c));
             let wanted = name == "HEAD" || name.starts_with("refs/heads/") || name.starts_with("refs/tags/");
             if printable && wanted && hex_ok(&commit, self.format) {
@@ -432,8 +423,6 @@ impl<'a> Session<'a> {
         let format = self.format;
         let mut r = PktReader::new(self.call(req)?);
         let err_line = |d: &[u8]| d.strip_prefix(b"ERR ").map(|m| FetchError::NotFound(format!("{src}: the remote refused commit {commit}: {}", pktline::shown(m))));
-        // Up to the pack: v2 sections before `packfile`, or v0 shallow
-        // lines and the NAK.
         loop {
             match r.expect().map_err(remote)? {
                 Pkt::Data(d) => {

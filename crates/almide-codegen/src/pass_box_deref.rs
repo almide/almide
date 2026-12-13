@@ -1,8 +1,3 @@
-//! BoxDerefPass: mark pattern-bound variables from Box'd fields for *deref.
-//!
-//! When a recursive enum has Box'd fields (e.g., Node(Box<Tree>, Box<Tree>)),
-//! variables bound in match patterns from those fields need *deref when used.
-
 use std::collections::{HashSet, HashMap};
 use almide_ir::*;
 use almide_lang::types::Ty;
@@ -19,25 +14,16 @@ impl NanoPass for BoxDerefPass {
         Some(vec![Target::Rust])
     }
 
-    /// Deref nodes for Box'd pattern vars are in place before clone insertion
-    /// decides what to clone.
     fn run_before(&self) -> Vec<&'static str> { vec!["CloneInsertion"] }
 
     fn run(&self, mut program: IrProgram, _target: Target) -> PassResult {
-        // Step 1: Collect deref vars and insert Deref IR nodes.
-        //         Post `UnifyVarTablesPass` every VarId indexes into
-        //         `program.var_table`; the module walk below reuses the
-        //         same table rather than the now-empty `module.var_table`.
         let (deref_ids, recursive) = collect_deref_vars(&program);
         insert_deref_nodes(&mut program, &deref_ids);
         program.codegen_annotations.box_binders.extend(deref_ids);
 
-        // Step 2: Process module-level box deref using the unified table.
         let all_type_decls: Vec<_> = program.type_decls.iter()
             .chain(program.modules.iter().flat_map(|m| m.type_decls.iter()))
             .cloned().collect();
-        // Cloning the program-level table is cheap vs. re-collecting per
-        // module and keeps the `&module` read-only for collect_deref_vars_module.
         let shared_vt = program.var_table.clone();
         for module in &mut program.modules {
             let mod_deref_ids = collect_module_deref_vars_with_vt(module, &shared_vt, &all_type_decls);
@@ -45,11 +31,8 @@ impl NanoPass for BoxDerefPass {
             program.codegen_annotations.box_binders.extend(mod_deref_ids);
         }
 
-        // Step 3: Populate codegen annotations
         program.codegen_annotations.recursive_enums = recursive.clone();
 
-        // Build boxed_fields: for each recursive enum, find which variant fields
-        // reference ANY cycle member (mutual recursion, not only self) (#656).
         let rec_ref = &recursive;
         let boxed: Vec<(String, String, String)> = program.type_decls.iter()
             .chain(program.modules.iter().flat_map(|m| m.type_decls.iter()))
@@ -78,9 +61,6 @@ impl NanoPass for BoxDerefPass {
             .collect();
         program.codegen_annotations.boxed_fields = boxed.iter().map(|(_, c, f)| (c.clone(), f.clone())).collect();
         program.codegen_annotations.boxed_case_fields = boxed.into_iter().collect();
-        // A recursive RECORD's fields that name a cycle member take the same
-        // indirection (#4251) — the literal site reads `boxed_fields` by the
-        // record's own name, a member access reads `boxed_record_fields`.
         let boxed_records: Vec<(String, String)> = program.type_decls.iter()
             .chain(program.modules.iter().flat_map(|m| m.type_decls.iter()))
             .filter(|td| rec_ref.contains(&*td.name))
@@ -92,19 +72,12 @@ impl NanoPass for BoxDerefPass {
                 .filter(|f| walker::ty_contains_any_recursive(&f.ty, rec_ref))
                 .map(move |f| (name.clone(), f.name.to_string())))
             .collect();
-        // A literal names its record bare inside its own module and qualified
-        // (`mod.T`) from outside — the `default_fields` keying.
         program.codegen_annotations.boxed_fields.extend(boxed_records.iter().flat_map(|(t, f)| {
             let bare = t.rsplit('.').next().unwrap_or(t).to_string();
             [(t.clone(), f.clone()), (bare, f.clone())]
         }));
         program.codegen_annotations.boxed_record_fields = boxed_records.into_iter().collect();
 
-        // Build default_fields: for each variant/record constructor with default field values.
-        // Chain module type_decls so types declared in submodules also fill defaults at
-        // construction sites in cross-module callers.
-        // Keys use BOTH bare name and module-qualified name so lookups from
-        // either form succeed (same-module uses bare, cross-module uses qualified).
         let mut defaults = std::collections::HashMap::new();
         for (mod_prefix, td_iter) in std::iter::once((None, program.type_decls.iter()))
             .chain(program.modules.iter().map(|m| (Some(m.name.as_str()), m.type_decls.iter())))
@@ -126,11 +99,9 @@ impl NanoPass for BoxDerefPass {
                     _ => vec![],
                 };
                 for ((type_name, field_name), expr) in entries {
-                    // Register module-qualified name first (needs clone)
                     if let Some(prefix) = mod_prefix {
                         defaults.insert((format!("{}.{}", prefix, type_name), field_name.clone()), expr.clone());
                     }
-                    // Bare name (move, no clone)
                     defaults.insert((type_name, field_name), expr);
                 }
             }
@@ -142,8 +113,6 @@ impl NanoPass for BoxDerefPass {
     }
 }
 
-/// Find recursive enums from a set of type declarations.
-/// Collect every Named/Variant type name appearing anywhere inside `ty`.
 fn collect_type_names(ty: &Ty, out: &mut HashSet<String>) {
     let names = std::cell::RefCell::new(out);
     ty.any_child_recursive(&|t| {
@@ -152,31 +121,18 @@ fn collect_type_names(ty: &Ty, out: &mut HashSet<String>) {
             Ty::Variant { name, .. } => { names.borrow_mut().insert(name.to_string()); }
             _ => {}
         }
-        false // visit every child, never short-circuit
+        false
     });
 }
 
-/// A variant type needs a Box indirection iff it participates in a recursion
-/// CYCLE — it can reach itself by following variant-field type references. This
-/// catches mutual recursion (`type A = A(B); type B = B(A)`), not only direct
-/// self-recursion, so neither member is emitted as an infinitely-sized native
-/// enum (E0072) (#656).
 fn find_recursive_enums<'a>(type_decls: impl Iterator<Item = &'a IrTypeDecl>) -> HashSet<String> {
     let graph = build_type_ref_graph(type_decls);
     find_cycle_reachable_types(&graph)
 }
 
-/// Phase 1 of `find_recursive_enums`, extracted verbatim (cog>30
-/// decomposition, sequential-phase pattern — phase 2 only reads this
-/// phase's output, never mutates it back). Reference graph: type name →
-/// names it mentions in any variant field type.
 fn build_type_ref_graph<'a>(type_decls: impl Iterator<Item = &'a IrTypeDecl>) -> HashMap<String, HashSet<String>> {
     let mut graph: HashMap<String, HashSet<String>> = HashMap::new();
     for td in type_decls {
-        // Records are nodes of the same graph (#4251): a record that reaches
-        // itself through an `Option`, a tuple, a `List`, another record or a
-        // variant payload is a cycle member like a recursive variant, and every
-        // field of it that names a cycle member takes the indirection.
         match &td.kind {
             IrTypeDeclKind::Variant { cases, .. } => {
                 let mut refs = HashSet::new();
@@ -188,8 +144,6 @@ fn build_type_ref_graph<'a>(type_decls: impl Iterator<Item = &'a IrTypeDecl>) ->
                 for f in fields { collect_type_names(&f.ty, &mut refs); }
                 graph.insert(td.name.to_string(), refs);
             }
-            // An alias passes its target's references on, so a field spelled
-            // through `type Kids = List[T]` still closes `T`'s cycle.
             IrTypeDeclKind::Alias { target } => {
                 let mut refs = HashSet::new();
                 collect_type_names(target, &mut refs);
@@ -200,9 +154,6 @@ fn build_type_ref_graph<'a>(type_decls: impl Iterator<Item = &'a IrTypeDecl>) ->
     graph
 }
 
-/// Per-case body of `build_type_ref_graph`'s inner loop, extracted verbatim
-/// (further split of the same decomposition — `refs` is a write-only
-/// accumulator).
 fn collect_variant_case_refs(case: &IrVariantDecl, refs: &mut HashSet<String>) {
     match &case.kind {
         IrVariantKind::Tuple { fields } => {
@@ -215,9 +166,6 @@ fn collect_variant_case_refs(case: &IrVariantDecl, refs: &mut HashSet<String>) {
     }
 }
 
-/// Phase 2 of `find_recursive_enums`, extracted verbatim (cog>30
-/// decomposition) — a type is recursive iff it can reach itself through
-/// ≥1 edge of the phase-1 reference graph (DFS per node).
 fn find_cycle_reachable_types(graph: &HashMap<String, HashSet<String>>) -> HashSet<String> {
     let mut recursive = HashSet::new();
     for start in graph.keys().cloned().collect::<Vec<_>>() {
@@ -237,7 +185,6 @@ fn find_cycle_reachable_types(graph: &HashMap<String, HashSet<String>>) -> HashS
 /// Find which enums have recursive variants and collect
 /// VarIds that are bound from Box'd fields in match patterns.
 pub fn collect_deref_vars(program: &IrProgram) -> (HashSet<VarId>, HashSet<String>) {
-    // Build name → VarId reverse map for shorthand record pattern lookup
     let mut name_to_var: std::collections::HashMap<String, Vec<VarId>> = std::collections::HashMap::new();
     for i in 0..program.var_table.len() {
         let id = VarId(i as u32);
@@ -246,16 +193,10 @@ pub fn collect_deref_vars(program: &IrProgram) -> (HashSet<VarId>, HashSet<Strin
     }
     let mut deref_vars = HashSet::new();
 
-    // Step 1: Find recursive enums (type declarations that reference themselves)
     let recursive_enums = find_recursive_enums(
         program.type_decls.iter().chain(program.modules.iter().flat_map(|m| m.type_decls.iter()))
     );
 
-    // Step 2: Walk all match expressions and find Bind vars in recursive positions.
-    // The entry program's constructors resolve against its OWN decls first and
-    // then every module's — a match on a type imported from a module (the
-    // entry of `almide test` / `almide run`, #3422) must find that module's
-    // decl, exactly as a module function's match does in Step 2 of `run`.
     let all_type_decls: Vec<IrTypeDecl> = program.type_decls.iter()
         .chain(program.modules.iter().flat_map(|m| m.type_decls.iter()))
         .cloned().collect();
@@ -296,10 +237,6 @@ pub fn collect_module_deref_vars_with_vt(
     deref_vars
 }
 
-/// The one walk over a scope's code — every fn body AND every top-level let
-/// value — so a match binding a boxed payload in a top-level let is collected
-/// exactly as one in a fn body (#3423). `insert_deref_nodes` /
-/// `insert_module_deref_nodes` rewrite the same two sets.
 fn collect_scope(
     functions: &[IrFunction],
     top_lets: &[IrTopLet],
@@ -325,12 +262,6 @@ pub fn insert_module_deref_nodes(module: &mut IrModule, deref_ids: &HashSet<VarI
     }
 }
 
-/// Wrap every read of a box-typed binding in an explicit `Deref`.
-///
-/// Only `Var` needs a rule; every other node just needs its children rewritten,
-/// which `map_children` does exhaustively (it lists every `IrExprKind`, so a new
-/// variant cannot silently skip its reads) — statement bodies included, via
-/// `IrStmt::map_exprs`.
 fn insert_derefs(expr: IrExpr, deref_ids: &HashSet<VarId>) -> IrExpr {
     let ty = expr.ty.clone();
     let span = expr.span;
@@ -351,10 +282,6 @@ fn collect_from_expr(expr: &IrExpr, recursive_enums: &HashSet<String>, type_decl
     DerefCollector { recursive_enums, type_decls, name_to_var, deref_vars }.visit_expr(expr);
 }
 
-/// Walks every expression collecting Box'd recursive-enum bindings that need a
-/// Deref. Riding the exhaustive `IrVisitor` means a recursive-enum Match nested
-/// inside any node kind (list/tuple/record/…) is found too — matching the now-total
-/// `insert_derefs` side. Collecting an extra deref var is rustc-checked, never silent.
 struct DerefCollector<'a> {
     recursive_enums: &'a HashSet<String>,
     type_decls: &'a [IrTypeDecl],
@@ -364,9 +291,6 @@ struct DerefCollector<'a> {
 
 impl IrVisitor for DerefCollector<'_> {
     fn visit_expr(&mut self, expr: &IrExpr) {
-        // A match whose subject holds a recursive enum — directly, or under a
-        // wrapper (`Option[Node]`, a tuple, another case's payload, #3174) —
-        // binds Box'd fields: collect their deref vars.
         if let IrExprKind::Match { subject, arms } = &expr.kind
             && walker::ty_contains_any_recursive(&subject.ty, self.recursive_enums)
         {
@@ -374,11 +298,9 @@ impl IrVisitor for DerefCollector<'_> {
                 self.collect_wrapped(&arm.pattern);
             }
         }
-        walk_expr(self, expr); // recurse subject, arm bodies, and every other kind
+        walk_expr(self, expr);
     }
 
-    /// `let { next, .. } = l` on a recursive record binds its boxed fields
-    /// the way a match arm does (#4251).
     fn visit_stmt(&mut self, stmt: &IrStmt) {
         if let IrStmtKind::BindDestructure { pattern, value } = &stmt.kind
             && walker::ty_contains_any_recursive(&value.ty, self.recursive_enums)
@@ -390,9 +312,6 @@ impl IrVisitor for DerefCollector<'_> {
 }
 
 impl DerefCollector<'_> {
-    /// Find each recursive-enum constructor pattern, however deeply it sits
-    /// under wrappers, and collect the boxed binders it introduces. A
-    /// non-recursive constructor holds no box itself: look through it.
     fn collect_wrapped(&mut self, pat: &IrPattern) {
         match pat {
             IrPattern::Constructor { name, .. } | IrPattern::RecordPattern { name, .. }
@@ -411,8 +330,6 @@ impl DerefCollector<'_> {
     }
 }
 
-/// Given a pattern matching a recursive enum, find Bind vars in recursive positions.
-/// Look up a variant case from a type decl by constructor name.
 fn find_variant_case<'a>(td: Option<&'a IrTypeDecl>, ctor_name: &str) -> Option<&'a IrVariantKind> {
     let td = td?;
     let cases = match &td.kind {
@@ -422,16 +339,11 @@ fn find_variant_case<'a>(td: Option<&'a IrTypeDecl>, ctor_name: &str) -> Option<
     cases.iter().find(|c| c.name == ctor_name).map(|c| &c.kind)
 }
 
-/// Find the variant type-decl that DECLARES constructor `ctor` — lets a nested
-/// constructor resolve to its OWN enum (which may differ from the outer one under
-/// mutual recursion), so each field's box-ness is judged against the right decl.
 fn find_td_for_ctor<'a>(type_decls: &'a [IrTypeDecl], ctor: &str) -> Option<&'a IrTypeDecl> {
     type_decls.iter().find(|td| matches!(&td.kind,
         IrTypeDeclKind::Variant { cases, .. } if cases.iter().any(|c| c.name == ctor)))
 }
 
-/// The RECORD type-decl a record pattern names (bare inside its module,
-/// `mod.T` from outside).
 fn find_record_td<'a>(type_decls: &'a [IrTypeDecl], name: &str) -> Option<&'a IrTypeDecl> {
     let bare = |n: &str| n.rsplit('.').next().unwrap_or(n).to_string();
     type_decls.iter().find(|td| matches!(&td.kind, IrTypeDeclKind::Record { .. })
@@ -443,8 +355,6 @@ fn collect_deref_from_pattern(pattern: &IrPattern, recursive: &HashSet<String>, 
         IrPattern::Constructor { name, args } => {
             let td = find_td_for_ctor(type_decls, name.as_str());
             let Some(IrVariantKind::Tuple { fields }) = find_variant_case(td, name) else { return };
-            // A field bound here is Box'd iff it references ANY cycle member, so
-            // the deref must use the SAME predicate as the Box-rendering site (#656).
             args.iter().enumerate()
                 .filter(|(i, _)| fields.get(*i).map_or(false, |ft| walker::ty_contains_any_recursive(ft, recursive)))
                 .for_each(|(_, arg)| mark_boxed_field_pattern(arg, recursive, type_decls, name_to_var, deref_vars));
@@ -453,7 +363,6 @@ fn collect_deref_from_pattern(pattern: &IrPattern, recursive: &HashSet<String>, 
             let td = find_td_for_ctor(type_decls, name.as_str());
             let case_fields = match find_variant_case(td, name) {
                 Some(IrVariantKind::Record { fields: case_fields }) => case_fields,
-                // A plain recursive record's own pattern (#4251).
                 _ => match find_record_td(type_decls, name.as_str()).map(|td| &td.kind) {
                     Some(IrTypeDeclKind::Record { fields: record_fields }) => record_fields,
                     _ => return,
@@ -468,7 +377,6 @@ fn collect_deref_from_pattern(pattern: &IrPattern, recursive: &HashSet<String>, 
                 if let Some(ref p) = field_pat.pattern {
                     mark_boxed_field_pattern(p, recursive, type_decls, name_to_var, deref_vars);
                 } else if let Some(var_ids) = name_to_var.get(&field_pat.name) {
-                    // Shorthand: lookup VarId by name, only if unambiguous
                     if var_ids.len() == 1 {
                         deref_vars.insert(var_ids[0]);
                     }
@@ -479,12 +387,6 @@ fn collect_deref_from_pattern(pattern: &IrPattern, recursive: &HashSet<String>, 
     }
 }
 
-/// A pattern occupying a BOXED field position. A var bound here aliases the box
-/// itself, so it derefs on use. But a NESTED constructor/record matches THROUGH
-/// the box — its OWN inner fields must be re-gated by their declared types, never
-/// blanket-marked: `Node(Leaf(a), _)`'s `a: Int` is not boxed and must not get a
-/// spurious `*a` (the #610 E0614). Recursing via `collect_deref_from_pattern`
-/// re-applies the box predicate at each level (and re-resolves the enum decl).
 fn mark_boxed_field_pattern(pat: &IrPattern, recursive: &HashSet<String>, type_decls: &[IrTypeDecl], name_to_var: &std::collections::HashMap<String, Vec<VarId>>, deref_vars: &mut HashSet<VarId>) {
     match pat {
         IrPattern::Bind { var, .. } => { deref_vars.insert(*var); }
@@ -494,9 +396,6 @@ fn mark_boxed_field_pattern(pat: &IrPattern, recursive: &HashSet<String>, type_d
     }
 }
 
-/// Every record-payload case's field defaults, keyed by the enum's type name
-/// as values carry it (`mod.Type` for a module's, the bare name for the entry
-/// program's), the case and the field (#3176).
 fn case_default_fields(program: &IrProgram) -> HashMap<(String, String, String), IrExpr> {
     let mut out = HashMap::new();
     for (mod_prefix, decls) in std::iter::once((None, &program.type_decls))

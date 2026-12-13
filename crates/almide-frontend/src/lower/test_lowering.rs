@@ -1,5 +1,3 @@
-
-/// Check if a Call expression's callee matches a path (e.g. ["http","get"] or ["double"]).
 fn call_matches_path(expr: &ast::Expr, path: &[Sym]) -> bool {
     let ast::ExprKind::Call { callee, .. } = &expr.kind else { return false };
     match path.len() {
@@ -10,7 +8,6 @@ fn call_matches_path(expr: &ast::Expr, path: &[Sym]) -> bool {
     }
 }
 
-/// Replace the callee of a Call expression with an override variable.
 fn rewrite_call_callee(expr: &mut ast::Expr, override_name: &str) {
     if let ast::ExprKind::Call { args, named_args, .. } = &mut expr.kind {
         let new_callee = ast::Expr::new(ast::ExprId(0), None, ast::ExprKind::Ident { name: sym(override_name) });
@@ -23,7 +20,6 @@ fn rewrite_call_callee(expr: &mut ast::Expr, override_name: &str) {
     }
 }
 
-/// Rewrite calls in an AST expression: replace matching calls with override var.
 fn rewrite_calls_in_expr(expr: &mut ast::Expr, path: &[Sym], override_name: &str) {
     if call_matches_path(expr, path) {
         rewrite_call_callee(expr, override_name);
@@ -35,14 +31,6 @@ fn rewrite_calls_in_expr(expr: &mut ast::Expr, path: &[Sym], override_name: &str
 }
 
 fn lower_where_bind(ctx: &mut LowerCtx, bind_name: &Sym, value: &ast::Expr) -> IrStmt {
-    // The checker pins an OVERRIDE binding's lambda param types during inference
-    // (`unify_where_override_with_fn_sig` in check/mod.rs). A Case-table VALUE
-    // binding (`op = (a, b) => a + b` — no shadowed fn signature) resolves the
-    // BINDING's Fn type from the body's call site, but the annotation-less lambda's
-    // own param entries can stay `Unknown` and leak into the IR (tripping the v1
-    // direct-call inline's heap gate and the WASM param typing). Patch the lambda's
-    // IR params from the resolved Fn type — the same signature-driven patch the
-    // CallResponse path below already does.
     let mut ir_val = lower_expr(ctx, value);
     let fn_ty = ir_val.ty.clone();
     if let (IrExprKind::Lambda { params: ir_params, .. }, Ty::Fn { params: ptys, .. }) =
@@ -63,7 +51,6 @@ fn lower_where_bind(ctx: &mut LowerCtx, bind_name: &Sym, value: &ast::Expr) -> I
 }
 
 fn lower_where_override(ctx: &mut LowerCtx, path: &[Sym], value: &ast::Expr, stmts: &mut Vec<IrStmt>, overrides: &mut Vec<(Vec<Sym>, String)>) {
-    // Param types already resolved by the checker (see lower_where_bind).
     let override_name = where_override_name(path);
     let ir_val = lower_expr(ctx, value);
     let ty = ir_val.ty.clone();
@@ -85,8 +72,6 @@ fn lower_where_call_response(ctx: &mut LowerCtx, target: &[Sym], params: &[ast::
         params: lambda_params, body: Box::new(response.clone()),
     });
     let mut ir_val = lower_expr(ctx, &lambda);
-    // Resolve param types from the original function's signature and patch
-    // the lambda's IR param VarIds so WASM codegen gets correct types.
     let original_fn_ty = resolve_target_fn_type(ctx, target);
     let sig_param_tys: Vec<Ty> = match &original_fn_ty {
         Some(Ty::Fn { params: ptys, .. }) => ptys.iter().map(erase_typevars).collect(),
@@ -96,7 +81,6 @@ fn lower_where_call_response(ctx: &mut LowerCtx, target: &[Sym], params: &[ast::
         Some(Ty::Fn { ret, .. }) => erase_typevars(ret),
         _ => Ty::Unknown,
     };
-    // Patch lambda IR: update param VarIds in var_table with concrete types
     if let IrExprKind::Lambda { params: ir_params, body, .. } = &mut ir_val.kind {
         for (i, (var_id, var_ty)) in ir_params.iter_mut().enumerate() {
             if let Some(concrete) = sig_param_tys.get(i) {
@@ -106,7 +90,6 @@ fn lower_where_call_response(ctx: &mut LowerCtx, target: &[Sym], params: &[ast::
                 }
             }
         }
-        // Patch body return type if it's Unknown
         if matches!(body.ty, Ty::Unknown) && !matches!(sig_ret_ty, Ty::Unknown) {
             body.ty = sig_ret_ty.clone();
         }
@@ -119,33 +102,28 @@ fn lower_where_call_response(ctx: &mut LowerCtx, target: &[Sym], params: &[ast::
     overrides.push((target.to_vec(), override_name));
 }
 
-/// Look up the Fn type of a target path (e.g. ["double"] or ["http","get"]) from the environment.
 fn resolve_target_fn_type(ctx: &LowerCtx, target: &[Sym]) -> Option<Ty> {
     let name = if target.len() == 1 {
         target[0]
     } else {
         sym(&target.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("."))
     };
-    // Check local scope first (function defined in same file)
     if let Some(var_id) = ctx.lookup_var(name.as_str()) {
         let ty = &ctx.var_table.get(var_id).ty;
         if matches!(ty, Ty::Fn { .. }) { return Some(ty.clone()); }
     }
-    // Check environment functions
     if let Some(sig) = ctx.env.functions.get(&name) {
-        return Some(Ty::Fn { is_effect: false /* named-fn VALUES keep the carrier in `ret` (sig.ret is already Result for effect fns); the effect BIT belongs to declared slot types only, where ret is the unwrapped B (#1055) */, params: sig.params.iter().map(|(_, t)| t.clone()).collect(), ret: Box::new(sig.ret.clone()) });
+        return Some(Ty::Fn { is_effect: false , params: sig.params.iter().map(|(_, t)| t.clone()).collect(), ret: Box::new(sig.ret.clone()) });
     }
-    // For module.func, check module functions
     if target.len() == 2 {
         let qual = sym(&format!("{}.{}", target[0], target[1]));
         if let Some(sig) = ctx.env.functions.get(&qual) {
-            return Some(Ty::Fn { is_effect: false /* named-fn VALUES keep the carrier in `ret` (sig.ret is already Result for effect fns); the effect BIT belongs to declared slot types only, where ret is the unwrapped B (#1055) */, params: sig.params.iter().map(|(_, t)| t.clone()).collect(), ret: Box::new(sig.ret.clone()) });
+            return Some(Ty::Fn { is_effect: false , params: sig.params.iter().map(|(_, t)| t.clone()).collect(), ret: Box::new(sig.ret.clone()) });
         }
     }
     None
 }
 
-/// Erase TypeVars from a type — replace with Unknown so Rust emits `_` instead of `A`.
 fn erase_typevars(ty: &Ty) -> Ty {
     match ty {
         Ty::TypeVar(_) => Ty::Unknown,
@@ -184,7 +162,6 @@ pub fn test_fn_names(prog: &ast::Program) -> Vec<(String, String)> {
     labels.enumerate().map(|(k, label)| (almide_ir::test_fn_name(k, &label), label)).collect()
 }
 
-/// Lower one test fn named `ir_name` (from [`test_fn_names`]).
 fn lower_test_with_where(ctx: &mut LowerCtx, ir_name: &str, body: &ast::Expr, where_clauses: &[ast::TestWhere]) -> IrFunction {
     ctx.push_scope();
     let mut stmts: Vec<IrStmt> = Vec::new();
@@ -200,7 +177,6 @@ fn lower_test_with_where(ctx: &mut LowerCtx, ir_name: &str, body: &ast::Expr, wh
             ast::TestWhere::Case { .. } => {}
         }
     }
-    // Rewrite test body AST: replace overridden calls
     let mut body_rewritten = body.clone();
     for (path, override_name) in &overrides {
         rewrite_calls_in_expr(&mut body_rewritten, path, override_name);
@@ -211,7 +187,6 @@ fn lower_test_with_where(ctx: &mut LowerCtx, ir_name: &str, body: &ast::Expr, wh
     let final_body = if stmts.is_empty() {
         ir_body
     } else {
-        // Wrap: { let bindings...; body }
         let ty = ir_body.ty.clone();
         let span = ir_body.span;
         IrExpr { kind: IrExprKind::Block { stmts, expr: Some(Box::new(ir_body)) }, ty, span, def_id: None }

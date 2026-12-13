@@ -1,7 +1,3 @@
-// Included by desugar_branch.rs: ordered ANF for explicit propagation.
-// The prefix evaluates earlier operands before the extracted unwrap. Keeping
-// those binds in the SAME enclosing block preserves scope and snapshots even
-// when the unwrap's call mutates a global read by an earlier operand.
 type CallargUnwrap = (Vec<IrStmt>, IrExpr, IrExpr);
 
 fn take_unwrap_or_recurse(child: &IrExpr, tmp: VarId, nv: &mut u32) -> Option<CallargUnwrap> {
@@ -12,8 +8,6 @@ fn take_unwrap_or_recurse(child: &IrExpr, tmp: VarId, nv: &mut u32) -> Option<Ca
     extract_first_callarg_unwrap(child, tmp, nv)
 }
 
-/// Children are unconditional, evaluated left to right. Capture each earlier
-/// value, then append the nested prefix and let the caller bind the unwrap.
 fn ordered_unwrap_children(children: &mut [IrExpr], tmp: VarId, nv: &mut u32) -> Option<(Vec<IrStmt>, IrExpr)> {
     for i in 0..children.len() {
         let Some((nested, value, rest)) = take_unwrap_or_recurse(&children[i], tmp, nv) else { continue };
@@ -32,8 +26,6 @@ fn ordered_unwrap_children(children: &mut [IrExpr], tmp: VarId, nv: &mut u32) ->
     None
 }
 
-/// Extract only unconditionally evaluated children; branch arms, lazy
-/// fallbacks and the right operand of and/or remain in their own scopes.
 fn extract_first_callarg_unwrap(e: &IrExpr, tmp: VarId, nv: &mut u32) -> Option<CallargUnwrap> {
     let mut out = e.clone();
     let (prefix, value) = match &mut out.kind {
@@ -52,7 +44,6 @@ fn extract_first_callarg_unwrap(e: &IrExpr, tmp: VarId, nv: &mut u32) -> Option<
         }
         IrExprKind::Tuple { elements } | IrExprKind::List { elements } => ordered_unwrap_children(elements, tmp, nv)?,
         IrExprKind::Record { fields, .. } => {
-            // Fields are evaluated in the order they are written, like arguments.
             let mut children: Vec<_> = fields.iter().map(|(_, e)| e.clone()).collect();
             let lifted = ordered_unwrap_children(&mut children, tmp, nv)?;
             for ((_, slot), child) in fields.iter_mut().zip(children) { *slot = child; }
@@ -86,8 +77,6 @@ fn extract_first_callarg_unwrap(e: &IrExpr, tmp: VarId, nv: &mut u32) -> Option<
             lifted
         }
         IrExprKind::Unwrap { expr } | IrExprKind::Try { expr } => {
-            // Do not extract the outer unwrap itself; its bind-position
-            // propagation belongs to desugar_let_unwrap.
             let (prefix, value, rest) = extract_first_callarg_unwrap(expr, tmp, nv)?;
             **expr = rest;
             (prefix, value)
@@ -114,8 +103,6 @@ fn extract_first_callarg_unwrap(e: &IrExpr, tmp: VarId, nv: &mut u32) -> Option<
 /// including nested expressions and block tails. `None` if no unwrap is found. In BOTH the lowering and the `count_ir_calls` gate via [`desugar_heap_branches`].
 pub fn desugar_callarg_unwrap(body: &IrExpr, next_var: &mut u32) -> Option<IrExpr> {
     let IrExprKind::Block { stmts, expr: tail } = &body.kind else {
-        // A BARE expression body (`effect fn g(..) = ok(h(t,p)! + 1)`) — lift the unwrap into a fresh
-        // block `{ let tmp = h(t,p)!; <body'> }` (the same shape desugar_callarg_heap_if's bare case uses).
         let tmp = VarId(*next_var);
         let mut nv = *next_var + 1;
         let (mut prefix, unwrap, new_body) = extract_first_callarg_unwrap(body, tmp, &mut nv)?;
@@ -137,9 +124,6 @@ pub fn desugar_callarg_unwrap(body: &IrExpr, next_var: &mut u32) -> Option<IrExp
             IrStmtKind::Expr { expr } => Some(expr),
             IrStmtKind::Bind { value, .. } => Some(value),
             IrStmtKind::Assign { value, .. } => Some(value),
-            // A destructuring bind's value holds its operands as a plain bind's
-            // does (`let (a, b) = f(x, g(y)!)`); the certified native render
-            // reads it too.
             IrStmtKind::BindDestructure { value, .. } if crate::lower::owned_tco_slots() => Some(value),
             _ => None,
         };

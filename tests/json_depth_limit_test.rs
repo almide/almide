@@ -1,20 +1,3 @@
-//! #4209 / C-433 — `value.set_path` refuses to build a value nested deeper
-//! than `json.parse` accepts, with parse's own text, on every leg.
-//!
-//! Before the fix set_path had no bound: a dotted key expanded into a path
-//! built a value 40,000 deep, and every recursive walk of it (stringify,
-//! `==`, the drop, set_path itself) overflowed the stack — natively past
-//! ~40k, on stock wasmtime past ~5k. The bound is the one parse has
-//! (#4020, C-391): a value's containers may nest JSON_MAX_DEPTH deep, and
-//! set_path's result nests its path's steps plus the new value's own
-//! nesting. Every ok result therefore round-trips through `json.parse`.
-//!
-//! The limit is declared once (crates/almide-base/src/json_limits.rs): the
-//! native runtime splices that file, the structural wasm leg reads it, and
-//! the self-hosted bodies (the wasm parse, the interp oracle's parse and
-//! set_path) read stdlib/json_parse.almd's `__json_max_depth`, which the
-//! last test pins to the constant.
-
 use std::process::Command;
 
 use almide_base::json_limits::{JSON_MAX_DEPTH, json_depth_error};
@@ -89,10 +72,6 @@ fn set_path_refuses_past_the_parse_bound_on_both_legs() {
     }
 }
 
-/// The interp oracle runs the self-hosted json_path.almd body. It abstains
-/// on a Value hundreds of levels deep (its own walk limit, a resource
-/// abstention), so its vote is cast on the refusals — which build nothing
-/// deep — and on a shallow ok.
 const INTERP_SOURCE: &str = r#"import json
 
 fn path_of(d: Int) -> value.Path = list.range(0, d) |> list.fold(value.root(), (acc, _i) => value.key(acc, "k"))
@@ -141,11 +120,6 @@ fn the_interp_oracle_agrees() {
     assert_eq!(out.stdout, INTERP_EXPECTED, "interp: set_path's depth bound moved");
 }
 
-/// The self-hosted parser carries the bound as a literal (a self-hosted
-/// source links on its own, so json_parse.almd reads it through one fn); it
-/// must be the one declaration's value, and the err text the one declared
-/// text. (json_path.almd's copy went with its set walk, #4315: set_path is
-/// `__set_path_steps`, whose wasm lowering reads json_limits.rs itself.)
 #[test]
 fn the_self_hosted_bound_is_the_declared_one() {
     assert_eq!(json_depth_error(), format!("json: nesting deeper than {JSON_MAX_DEPTH}"));
@@ -166,9 +140,6 @@ fn the_self_hosted_bound_is_the_declared_one() {
     }
 }
 
-/// The C-433 fixture builds no Value deeper than the bound, so the interp
-/// oracle walks every one of its values (its Value walk is capped by the
-/// same JSON_MAX_DEPTH) and must print what native prints.
 #[test]
 fn the_interp_oracle_runs_the_contract_fixture() {
     let file = concat!(env!("CARGO_MANIFEST_DIR"), "/spec/wasm_cross/json_set_path_depth_bound.almd");

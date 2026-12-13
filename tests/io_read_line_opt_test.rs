@@ -1,16 +1,3 @@
-//! `io.read_line` tells the end of input from an empty line (#2539).
-//!
-//! The incumbent String reader answered "" both for a line that was only a
-//! newline and at end of input, so an interactive loop that skips empty lines
-//! never saw the end — it spun on "" forever. `io.read_line` answers `none` at
-//! the end and `some("")` for the empty line. The issue's input (`a`, an empty
-//! line, `b` with no trailing newline) must read the same on native and on the
-//! wasm leg, and it must compose with the rest of the stdin family on one cursor.
-//!
-//! Stdin-reading programs cannot live in the spec suites (the harness does not
-//! pipe per-file stdin), so this Command-with-stdin test is the executable
-//! evidence — the tests/io_stdin_seq_test.rs pattern.
-
 use std::io::Write;
 use std::process::{Command, Stdio};
 
@@ -38,8 +25,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// One cursor: the line reader (with and without a fallback) and the byte
-/// reader `io.read(io.stdin()!, 1)` take turns; CR is cut; a multibyte line survives.
 const MIXED: &str = r#"import io
 
 effect fn main() -> Unit = {
@@ -54,7 +39,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// The leg selector: "" native, else the wasm leg forced by its env flag.
 const LEGS: [(&str, &str); 2] = [("native", ""), ("structural", "ALMIDE_WASM_SKIP_STOCK_AUDIT")];
 
 fn run(program: &str, leg: (&str, &str), stdin: &str) -> String {

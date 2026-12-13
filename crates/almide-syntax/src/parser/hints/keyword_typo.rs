@@ -9,7 +9,6 @@ pub fn check(ctx: &HintContext) -> Option<HintResult> {
 
     let value = ctx.got.value.as_str();
 
-    // Function keyword typos
     if matches!(value, "def" | "func" | "function" | "fun" | "proc") {
         return Some(HintResult {
             message: Some(format!("'{}' is not a keyword in Almide", value)),
@@ -17,7 +16,6 @@ pub fn check(ctx: &HintContext) -> Option<HintResult> {
         });
     }
 
-    // Type keyword typos
     if matches!(value, "class" | "struct" | "enum" | "data" | "sealed" | "union") {
         return Some(HintResult {
             message: Some(format!("'{}' is not a keyword in Almide", value)),
@@ -25,7 +23,6 @@ pub fn check(ctx: &HintContext) -> Option<HintResult> {
         });
     }
 
-    // Protocol keyword typos
     if matches!(value, "interface" | "trait" | "abstract") {
         return Some(HintResult {
             message: Some(format!("'{}' is not a keyword in Almide", value)),
@@ -33,7 +30,6 @@ pub fn check(ctx: &HintContext) -> Option<HintResult> {
         });
     }
 
-    // impl blocks (Rust/Swift) -- Almide has no impl block
     if value == "impl" {
         return Some(HintResult {
             message: Some("'impl' is not a keyword in Almide".into()),
@@ -41,7 +37,6 @@ pub fn check(ctx: &HintContext) -> Option<HintResult> {
         });
     }
 
-    // Variable declaration typos
     if matches!(value, "const" | "val") {
         return Some(HintResult {
             message: Some(format!("'{}' is not a keyword in Almide", value)),
@@ -49,7 +44,6 @@ pub fn check(ctx: &HintContext) -> Option<HintResult> {
         });
     }
 
-    // Loop at top level
     if matches!(value, "while" | "for" | "loop") {
         return Some(HintResult {
             message: Some(format!("'{}' cannot appear at the top level", value)),
@@ -57,7 +51,6 @@ pub fn check(ctx: &HintContext) -> Option<HintResult> {
         });
     }
 
-    // Return
     if value == "return" {
         return Some(HintResult {
             message: Some("'return' is not needed in Almide".into()),
@@ -65,9 +58,6 @@ pub fn check(ctx: &HintContext) -> Option<HintResult> {
         });
     }
 
-    // `strict <mode>` — a declaration that parsed, checked, and was consumed by
-    // nothing (#1321). Removed from the language; `strict` is a plain identifier
-    // again, so a top-level `strict effects` lands here as an unexpected Ident.
     if value == "strict" && ctx.got.token_type == TokenType::Ident {
         return Some(HintResult {
             message: Some("'strict' declarations were removed from Almide".into()),
@@ -76,7 +66,6 @@ pub fn check(ctx: &HintContext) -> Option<HintResult> {
         });
     }
 
-    // Import after declarations
     if value == "import" && ctx.got.token_type == TokenType::Import {
         return Some(HintResult {
             message: None,

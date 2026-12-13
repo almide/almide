@@ -1,14 +1,3 @@
-//! #4828: the call-modes witness `almide verify --mir` emits admits an
-//! out-of-program callee (no row) only by membership in what the render
-//! serves. A name the lowering minted that no render serves — here the
-//! `__repr_<Type>` routine a derived `Repr` lowers to, which no product path
-//! generates since the incumbent generators were deleted — gets the
-//! out-of-range index the checker rejects, although its spelling (a leading
-//! `__`) used to admit it. The control interpolates an `Int`, whose callee
-//! the render serves, and gets no out-of-range row.
-
-/// The callee indices of the witness's site rows (`sigs|site;site;...`,
-/// each site `idx mode...`).
 fn site_indices(modes: &str) -> Vec<usize> {
     let sites = modes.split_once('|').map(|(_, s)| s).unwrap_or("");
     sites

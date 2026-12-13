@@ -1,10 +1,3 @@
-// the block allocations of render_native_addr.rs, include!-spliced back at module level (a code move under the
-// 800-line ceiling the codopsy gate holds this crate to).
-
-
-/// The block-allocating arms of [`render_addr_op`], in their order: a string
-/// list, a generated list, a record or enum block, a typed string list, and
-/// a scalar list.
 fn block_alloc_op(op: &Op, s: AddrSink<'_>) -> Result<Option<bool>, LowerError> {
     let AddrSink { st, tys, out, indent } = s;
     if let Some(done) = const_or_empty_alloc(op, AddrSink { st: &mut *st, tys: &mut *tys, out: &mut *out, indent }) {
@@ -32,8 +25,6 @@ fn block_alloc_op(op: &Op, s: AddrSink<'_>) -> Result<Option<bool>, LowerError> 
     }
 }
 
-/// A typed empty container, a constant string table and the literals only
-/// such a table is filled from. `None` = none of them.
 fn const_or_empty_alloc(op: &Op, s: AddrSink<'_>) -> Option<bool> {
     let AddrSink { st, tys, out, indent } = s;
     macro_rules! line {
@@ -54,7 +45,6 @@ fn const_or_empty_alloc(op: &Op, s: AddrSink<'_>) -> Option<bool> {
         }
     }
     match op {
-        // A typed empty container: its type's empty value.
         Op::Alloc { dst, init: Init::Empty, .. }
             if st.alloc_rec.get(dst).is_some_and(|i| crate::render_native_rec::has_default(NTy::Rec(*i))) =>
         {
@@ -63,14 +53,10 @@ fn const_or_empty_alloc(op: &Op, s: AddrSink<'_>) -> Option<bool> {
             line!("let mut {}: {} = Default::default();", var(*dst), crate::render_native_rec::struct_name(i));
             Some(true)
         }
-        // A literal only a constant table is filled from: in the static.
         Op::Alloc { dst, init: Init::Str(_), .. } if st.const_elems.contains(dst) => {
             tys.insert(*dst, NTy::Str);
             Some(true)
         }
-        // A constant string table: built once, on its first use, from the
-        // immortal static string blocks (never written, so thread-safe), and
-        // borrowed — the lazy static v0 keeps for a top-level `let` table.
         Op::Alloc { dst, init: Init::DynListStr { .. }, .. } if st.const_lists.contains_key(dst) => {
             tys.insert(*dst, NTy::VecStrRef);
             let elems: Vec<String> = st.const_lists[dst]
@@ -95,10 +81,6 @@ fn const_or_empty_alloc(op: &Op, s: AddrSink<'_>) -> Option<bool> {
     }
 }
 
-/// A string list filled by pushes. Of a constant length, each element waits
-/// in its own local and the list is one `vec![…]` once its last element is
-/// stored — or, a map entry's pair, never built (crate::native_map_entries);
-/// otherwise it is reserved and pushed onto. The line the alloc renders as.
 fn whole_str_list(st: &mut AddrState, dst: &ValueId, len: &ValueId) -> String {
     let Some(n) = st.consts.get(len).and_then(|n| usize::try_from(*n).ok()) else {
         return format!("let mut {}: AlmideList<AlmideString> = {};", var(*dst), reserved_vec(&var(*len)));
@@ -108,7 +90,6 @@ fn whole_str_list(st: &mut AddrState, dst: &ValueId, len: &ValueId) -> String {
     format!("// {}: a list of {n}, {what}", var(*dst))
 }
 
-/// `Alloc{DynListStr}` of an untyped block: a string list.
 fn alloc_str_list(s: AddrSink<'_>, dst: &ValueId, len: &ValueId) -> bool {
     let AddrSink { st, tys, out, indent } = s;
     macro_rules! line {
@@ -134,7 +115,6 @@ fn alloc_str_list(s: AddrSink<'_>, dst: &ValueId, len: &ValueId) -> bool {
     true
 }
 
-/// A list alloc whose declared type is a generated list.
 fn alloc_rec_list(s: AddrSink<'_>, dst: &ValueId, len: &ValueId) -> Result<bool, LowerError> {
     let AddrSink { st, tys, out, indent } = s;
     macro_rules! line {
@@ -146,8 +126,6 @@ fn alloc_rec_list(s: AddrSink<'_>, dst: &ValueId, len: &ValueId) -> Result<bool,
     let i = st.alloc_rec[dst];
     tys.insert(*dst, NTy::Rec(i));
     if st.pushed.contains(dst) {
-        // A constant length (filled_in_order requires one): the list
-        // is one `vec![…]` once its last element is stored.
         if let Some(n) = st.consts.get(len).and_then(|n| usize::try_from(*n).ok()) {
             st.literal.insert(*dst, (n, 0));
             if crate::native_map_entries::leave_unbuilt(*dst, crate::render_native_rec::list_elem(i)) {
@@ -176,7 +154,6 @@ fn alloc_rec_list(s: AddrSink<'_>, dst: &ValueId, len: &ValueId) -> Result<bool,
     Ok(true)
 }
 
-/// A `DynList` alloc whose declared type is a record or an enum.
 fn alloc_rec_block(s: AddrSink<'_>, dst: &ValueId) -> Result<bool, LowerError> {
     let AddrSink { st, tys, out, indent } = s;
     macro_rules! line {
@@ -204,7 +181,6 @@ fn alloc_rec_block(s: AddrSink<'_>, dst: &ValueId) -> Result<bool, LowerError> {
     Ok(true)
 }
 
-/// A `DynList` alloc every stored element of which is a string.
 fn alloc_typed_str_list(s: AddrSink<'_>, dst: &ValueId, len: &ValueId) -> bool {
     let AddrSink { st, tys, out, indent } = s;
     macro_rules! line {
@@ -226,7 +202,6 @@ fn alloc_typed_str_list(s: AddrSink<'_>, dst: &ValueId, len: &ValueId) -> bool {
     true
 }
 
-/// A `DynList` alloc of scalars.
 fn alloc_scalar_list(s: AddrSink<'_>, dst: &ValueId, len: &ValueId) -> bool {
     let AddrSink { st, tys, out, indent } = s;
     macro_rules! line {
@@ -244,11 +219,6 @@ fn alloc_scalar_list(s: AddrSink<'_>, dst: &ValueId, len: &ValueId) -> bool {
     true
 }
 
-/// The string literals a constant table (`const_str_lists`) is filled from
-/// and nothing else reads: each one's whole life is the handle the table's
-/// store takes and its hand-over into the block. The table is built once, in
-/// its static, so the render writes nothing for them — materializing each one
-/// per call only to release it was the table's whole per-call cost.
 fn const_list_elems(
     func: &MirFunction,
     tables: &BTreeSet<ValueId>,
@@ -290,18 +260,12 @@ fn const_list_elems(
         .collect()
 }
 
-/// A list reserved for `len` elements, failing as the runtime's own
-/// reservation fails (C-197: `Error: out of memory`, exit 1) — never with
-/// `Vec::with_capacity`'s capacity-overflow panic. Since #4006's direct range
-/// source the length can be a range's span, which no machine may hold.
 pub(crate) fn reserved_vec(len: &str) -> String {
     format!("{{ let mut r = AlmideList::new(); if r.try_reserve_exact({len}.max(0) as usize).is_err() {{ eprintln!(\"Error: out of memory\"); std::process::exit(1); }} r }}")
 }
 
-// Materialize a singleton only when it cannot be appended directly.
 pub(crate) fn single_push(func: &MirFunction, i: usize, tys: &BTreeMap<ValueId, NTy>, st: &mut AddrState) -> Option<(String, bool)> {
     let (s, x, d) = crate::render_native_append::self_append_window(func, i)?;
-    // A generated list's element: its window was checked when it was chosen.
     if st.single_rec.remove(&x) == Some(true) {
         return Some((format!("{}.push({}_e0);", var(s), var(x)), true));
     }

@@ -1,12 +1,3 @@
-//! #2752: `@export(wasm, "sym")` on the structural wasm leg. The attribute
-//! used to route the whole module to the incumbent renderer (the structural
-//! leg had no export mode); it now names the export on the one leg:
-//!
-//! - the fn is exported as `sym`, and not under its own name;
-//! - a DCE root like any exported `pub fn` (#457), callable by the host;
-//! - a declared export that does not lower refuses the module (E082) instead
-//!   of shipping an artifact silently missing the entry point the host calls;
-//! - two exports claiming one name are a wall, never a silent dedup.
 use std::process::Command;
 
 fn almide() -> String {
@@ -47,7 +38,6 @@ fn the_declared_symbol_names_the_export() {
     let names = exports(&bytes);
     assert!(names.iter().any(|n| n == "render"), "`render` must be exported: {names:?}");
     assert!(!names.iter().any(|n| n == "draw"), "the fn's own name is not the export: {names:?}");
-    // Callable by the host: a DCE root, not a stub.
     if Command::new("wasmtime").arg("--version").output().is_ok_and(|o| o.status.success()) {
         let dir = tempfile::tempdir().expect("tempdir");
         let wasm = dir.path().join("lib.wasm");
@@ -60,8 +50,6 @@ fn the_declared_symbol_names_the_export() {
 
 #[test]
 fn a_declared_export_that_does_not_lower_refuses_the_module() {
-    // A typed hole in the export: the leg refuses it on purpose, reachable
-    // or not (C-268; tests/wasm_wall_e082_test.rs pins the spelling).
     let src = "@export(wasm, \"grow\")\nfn grow(n: Int) -> Int = if n > 100 then todo(\"big\") else n + 1\n\neffect fn main() -> Unit = println(\"main\")\n";
     let (ok, bytes, err) = build(src);
     assert!(!ok && bytes.is_empty(), "a declared export that does not lower must refuse the build:\n{err}");

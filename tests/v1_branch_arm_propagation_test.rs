@@ -1,27 +1,5 @@
-//! A propagation in the arm of a branch STATEMENT of a Result fn, with more of
-//! the function after the branch.
-//!
-//! Two things went wrong there. A loop in such an arm whose body holds a `!`
-//! was refused: the loop's propagation rewrite reads a loop that is a statement
-//! of a Result-typed block, and a unit arm is not one. And a `!` bound in such
-//! an arm that the continuation lift did not take (a destructuring bind, or a
-//! payload the lift does not admit) was rewritten where it stood into a match
-//! whose err arm is the arm block's value, which a statement discards: the
-//! error was dropped and the statements after the branch ran.
-//!
-//! The lift now also takes a branch whose arm holds a propagating loop and
-//! reads a destructuring bind as it reads a plain one, and an arm that
-//! propagates is no longer normalized in place.
-//!
-//! The same held for a `!` inside a value of the arm (`q = q + g(f()!)`), which
-//! the arm's normalization hoisted to the spine first, and for a bare block
-//! statement. The lift reads a `!` wherever the arm holds it and takes a block
-//! statement as the one-armed branch; an arm that propagates anywhere is left
-//! whole.
 use std::process::Command;
 
-/// A `while` holding a destructuring unwrap and a plain one, inside the then
-/// arm of a unit `if`, on the ok path, each err path and in a hot loop.
 const LOOP_IN_ARM: &str = r##"fn is_sym(ts: List[String], p: Int, s: String) -> Bool = (list.get(ts, p) ?? "") == s
 
 fn expect(ts: List[String], p: Int, s: String) -> Result[Int, String] =
@@ -83,7 +61,6 @@ fn main() -> Unit = {
 
 const LOOP_IN_ARM_STDOUT: &str = "a+b 5\n 2\n 0\nexpected )\nexpected a name\n850000\n";
 
-/// `let (x, q) = f()!` as the first statement of a unit `if` arm.
 const DESTRUCTURE_IN_ARM: &str = r##"fn is_sym(ts: List[String], p: Int, s: String) -> Bool = (list.get(ts, p) ?? "") == s
 
 fn expect(ts: List[String], p: Int, s: String) -> Result[Int, String] =
@@ -123,8 +100,6 @@ fn main() -> Unit = {
 
 const DESTRUCTURE_IN_ARM_STDOUT: &str = "a 2\nexpected a name\n 0\na 2\na 2\n";
 
-/// A plain bound `!` in the arm whose ok payload (a list of lists) the lift
-/// does not admit: the render may refuse the function, never drop the error.
 const UNADMITTED_IN_ARM: &str = r##"fn is_sym(ts: List[String], p: Int, s: String) -> Bool = (list.get(ts, p) ?? "") == s
 
 fn expect(ts: List[String], p: Int, s: String) -> Result[Int, String] =
@@ -167,8 +142,6 @@ fn main() -> Unit = {
 
 const UNADMITTED_IN_ARM_STDOUT: &str = "1 2\nexpected rows\n 0\n1 2\n1 2\n";
 
-/// What already ran: a plain bound `!` of a scalar in the arm, and the same
-/// loop as a statement of the function body.
 const CONTROL: &str = r##"fn is_sym(ts: List[String], p: Int, s: String) -> Bool = (list.get(ts, p) ?? "") == s
 
 fn expect(ts: List[String], p: Int, s: String) -> Result[Int, String] =
@@ -215,11 +188,6 @@ fn main() -> Unit = {
 
 const CONTROL_STDOUT: &str = "a+b 4\nexpected a\n 0\na 2\nexpected a name\n";
 
-/// A `!` inside a VALUE of a branch statement's arm — an operand, a call
-/// argument, a list element, a condition, an interpolated text, a record field —
-/// with more of the function after the branch. Normalizing the arm where it
-/// stood brought the `!` to the arm's statement spine and rewrote it there: the
-/// error became the arm's discarded value and `after …` printed.
 const VALUE_IN_ARM: &str = r##"type Box = { v: Int, k: Int }
 
 fn mk(n: Int) -> Result[Int, String] =
@@ -314,7 +282,6 @@ fn main() -> Unit = {
 
 const VALUE_IN_ARM_STDOUT: &str = "after operand\nok 6\nnote 6\nafter argument\nok 1\nafter list\nok 2\nafter condition\nok 2\nv 6\nafter text\nok 0\nafter field\nok 4\nerr no 0\nerr no 0\nerr no 0\nerr no 0\nerr no 0\nerr no 0\nafter operand\nok 0\nafter argument\nok 8\n";
 
-/// A bare block statement holding a `!`: the one-armed branch.
 const BARE_BLOCK: &str = r##"fn chk(n: Int) -> Result[Unit, String] =
   if n > 0 then ok(()) else err("no " + int.to_string(n))
 
@@ -341,7 +308,6 @@ fn main() -> Unit = {
 
 const BARE_BLOCK_STDOUT: &str = "in block\nafter block\nok 1\nerr no 0\n";
 
-/// A branch that ends a bare block statement and propagates.
 const BLOCK_ENDING_BRANCH: &str = r##"fn chk(n: Int) -> Result[Unit, String] =
   if n > 0 then ok(()) else err("no " + int.to_string(n))
 
@@ -378,8 +344,6 @@ fn main() -> Unit = {
 const BLOCK_ENDING_BRANCH_STDOUT: &str =
     "in block\nafter block\nok 2\nin block\nerr no 0\nin block\nerr no 0\nin block\nafter block\nok 0\n";
 
-/// Run on the native leg under the ownership certificate and on the wasm leg;
-/// both print `stdout`. `unwalled` also requires the certified native render.
 fn runs(name: &str, src: &str, stdout: &str, unwalled: bool) {
     let dir = tempfile::tempdir().expect("scratch");
     let file = dir.path().join(format!("{name}.almd"));

@@ -3,7 +3,7 @@
 diff --git a/src/git_source.rs b/src/git_source.rs
 --- a/src/git_source.rs
 +++ b/src/git_source.rs
-@@ -83,7 +83,7 @@
+@@ -60,7 +60,7 @@ impl GitRef {
          if s.is_empty() {
              return Err("it is empty".to_string());
          }

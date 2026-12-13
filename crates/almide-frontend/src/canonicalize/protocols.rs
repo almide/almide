@@ -1,10 +1,3 @@
-//! Built-in protocol registration.
-//!
-//! Registers the built-in conventions (`BUILTIN_PROTOCOLS`: Eq, Repr, Ord,
-//! Hash, Codec, Encode, Decode, Numeric, Integer, Text, Read, Write, Close,
-//! HttpMessage) as protocol definitions in
-//! `TypeEnv.protocols`.
-
 use almide_base::intern::sym;
 use crate::types::{Ty, TypeEnv, ProtocolDef, ProtocolMethodSig};
 
@@ -82,8 +75,6 @@ pub fn is_builtin_conformer(type_name: &str, proto: &str) -> bool {
 /// `type BigInt: Numeric` in `bigint`) — the form a built-in type's
 /// requirements take in its stdlib module. `None` when neither exists.
 pub fn requirement_fn_key(env: &TypeEnv, type_name: &str, method: &str) -> Option<String> {
-    // A declared type meets a requirement under its public name
-    // (`fn Chart.media_type`, never `__self_media_type`, ADR-0032 Q24).
     let public = almide_lang::stdlib_info::requirement_public_name(method);
     if let Some(k) = super::registration::convention_fn_key(env, type_name, public) {
         return Some(k.to_string());
@@ -107,10 +98,7 @@ pub fn declaring_module(env: &TypeEnv, type_name: &str) -> Option<String> {
     env.types.keys().find_map(|k| k.as_str().strip_suffix(needle.as_str()).map(str::to_string))
 }
 
-/// Does declared type `type_name` conform to a protocol that requires
-/// `method`? The conformance table keys a type by the spelling its
-/// declaration registered, so the bare and qualified names are both tried.
-pub fn type_requires(env: &TypeEnv, type_name: &str, method: &str) -> bool {
+pub(crate) fn type_requires(env: &TypeEnv, type_name: &str, method: &str) -> bool {
     let bare = type_name.rsplit_once('.').map_or(type_name, |(_, b)| b);
     [type_name, bare].iter().filter_map(|n| env.type_protocols.get(&sym(n))).flatten().any(|p| {
         env.protocols.get(p).is_some_and(|d| d.methods.iter().any(|m| m.name.as_str() == method))
@@ -149,8 +137,6 @@ pub struct ConformanceRequirement {
     pub function: String,
 }
 
-/// The fixed-width integer primitives, every one of which is `Numeric` and
-/// `Integer`.
 const INTEGER_PRIMITIVES: &[Ty] = &[
     Ty::Int, Ty::Int8, Ty::Int16, Ty::Int32, Ty::Int64, Ty::UInt8, Ty::UInt16, Ty::UInt32, Ty::UInt64,
 ];
@@ -159,14 +145,6 @@ const NUMERIC_PRIMITIVES: &[Ty] = &[
     Ty::Float, Ty::Float32, Ty::Float64,
 ];
 
-/// `Numeric`'s requirements (R-L0-40, R-L0-42). The operators, then the
-/// conversion pivots the `<T>.from` family is written over: every numeric
-/// value is either an integer that fits `Int` or `UInt64`, or a float, so a
-/// target module converts from any source through these without a cell per
-/// (source, target) pair. `__sum`/`__product` take no receiver and are
-/// reached through the type variable (`A.__sum(xs)`). The `__` names are
-/// internal: they implement the public `from`/`sum` surface and are not
-/// listed in it.
 fn numeric_methods(s: &Ty) -> Vec<ProtocolMethodSig> {
     let mut out: Vec<ProtocolMethodSig> = OPERATOR_REQUIREMENTS.iter()
         .map(|(_, m)| method(m, &[("a", s), ("b", s)], s.clone()))
@@ -174,20 +152,15 @@ fn numeric_methods(s: &Ty) -> Vec<ProtocolMethodSig> {
     out.push(method(NEG_REQUIREMENT, &[("a", s)], s.clone()));
     let unary = |name: &str, ret: Ty| method(name, &[("x", s)], ret);
     out.extend([
-        // the exact integer value, when it is one and fits
         unary("__int_exact", Ty::option(Ty::Int)),
         unary("__uint64_exact", Ty::option(Ty::UInt64)),
-        // toward zero (identity on an integer)
         unary("__trunc", s.clone()),
-        // toward zero, clamped to the range; NaN is 0
         unary("__int_sat", Ty::Int),
         unary("__uint64_sat", Ty::UInt64),
-        // nearest (ties to even); `_exact` is none unless the value is exact
         unary("__to_float", Ty::Float),
         unary("__to_float_exact", Ty::option(Ty::Float)),
         unary("__to_float32", Ty::Float32),
         unary("__to_float32_exact", Ty::option(Ty::Float32)),
-        // the exact decimal digits of an integral value of any size
         unary("__decimal_exact", Ty::option(Ty::String)),
     ]);
     let list = Ty::list(s.clone());
@@ -206,8 +179,6 @@ fn method(name: &str, params: &[(&str, &Ty)], ret: Ty) -> ProtocolMethodSig {
     }
 }
 
-/// A requirement that acts on the host (`Read`'s read): an `effect fn` on
-/// both sides, which `validate_protocol_method_modes` holds a conformer to.
 fn effect_method(name: &str, params: &[(&str, &Ty)], ret: Ty) -> ProtocolMethodSig {
     ProtocolMethodSig { is_effect: true, ..method(name, params, ret) }
 }
@@ -218,14 +189,9 @@ fn effect_method(name: &str, params: &[(&str, &Ty)], ret: Ty) -> ProtocolMethodS
 /// built in, so the two cannot disagree. A new built-in is added here or
 /// nowhere.
 pub const BUILTIN_PROTOCOLS: &[BuiltinProtocol] = &[
-    // Eq: fn eq(a: Self, b: Self) -> Bool
     BuiltinProtocol { name: "Eq", methods: |s, _| vec![method("eq", &[("a", s), ("b", s)], Ty::Bool)], conformers: &[], named_conformers: &[], derivable: true },
-    // Repr: fn repr(v: Self) -> String
     BuiltinProtocol { name: "Repr", methods: |s, _| vec![method("repr", &[("v", s)], Ty::String)], conformers: &[], named_conformers: &[], derivable: true },
-    // Ord: fn cmp(a: Self, b: Self) -> Int
     BuiltinProtocol { name: "Ord", methods: |s, _| vec![method("cmp", &[("a", s), ("b", s)], Ty::Int)], conformers: &[], named_conformers: &[], derivable: true },
-    // Hash: fn hash(v: Self) -> Int
-    // Float, Fn, and Map are not Hash (NaN, identity, and nested mutability).
     BuiltinProtocol {
         name: "Hash",
         methods: |s, _| vec![method("hash", &[("v", s)], Ty::Int)],
@@ -236,8 +202,6 @@ pub const BUILTIN_PROTOCOLS: &[BuiltinProtocol] = &[
         named_conformers: &[],
         derivable: true,
     },
-    // Codec = Encode + Decode (Swift's `Codable`): its requirements are the
-    // union of its parts', and a `: Codec` type conforms to both parts.
     BuiltinProtocol {
         name: "Codec",
         methods: |s, v| vec![
@@ -249,12 +213,7 @@ pub const BUILTIN_PROTOCOLS: &[BuiltinProtocol] = &[
         named_conformers: &[],
         derivable: true,
     },
-    // Encode: fn encode(v: Self) -> Value — the type is written out.
     BuiltinProtocol { name: "Encode", methods: |s, v| vec![method("encode", &[("v", s)], v.clone())], conformers: &[], named_conformers: &[], derivable: true },
-    // Decode: fn decode(v: Value) -> Result[Self, String] — the type is read
-    // from input — and its strict twin, which refuses a key outside the type
-    // at every depth. A `: Decode` type that is not also `Encode` is an INPUT
-    // type: every field of it is input (row 22, E110).
     BuiltinProtocol {
         name: "Decode",
         methods: |s, v| vec![
@@ -265,13 +224,7 @@ pub const BUILTIN_PROTOCOLS: &[BuiltinProtocol] = &[
         named_conformers: &[],
         derivable: true,
     },
-    // Numeric: the numeric types. The operator requirements match the
-    // `BinOp` dispatch pairs so `fn f[T: Numeric](x: T, y: T) = x + y`
-    // flows through without a separate hand-impl; monomorph repairs the
-    // `BinOp` kind once `T` resolves to a concrete width.
     BuiltinProtocol { name: "Numeric", methods: |s, _| numeric_methods(s), conformers: NUMERIC_PRIMITIVES, named_conformers: &[], derivable: false },
-    // Integer: the integer types; `__bits64` is the low 64 bits in two's
-    // complement, which `<T>.from_wrapping` narrows (R-L0-34).
     BuiltinProtocol {
         name: "Integer",
         methods: |s, _| vec![
@@ -282,7 +235,6 @@ pub const BUILTIN_PROTOCOLS: &[BuiltinProtocol] = &[
         named_conformers: &[],
         derivable: false,
     },
-    // Text: the text-like sequences (`list.join[T: Text]`, R-L0-42).
     BuiltinProtocol {
         name: "Text",
         methods: |s, _| vec![method("__join", &[("xs", &Ty::list(s.clone())), ("sep", s)], s.clone())],
@@ -290,13 +242,6 @@ pub const BUILTIN_PROTOCOLS: &[BuiltinProtocol] = &[
         named_conformers: &[],
         derivable: false,
     },
-    // The I/O protocols (R-L0-44): a handle that can be read, written or
-    // closed. `io.read` / `io.write` / `io.close` and the default
-    // `read_exact` / `read_to_end` are written once over them. Several types
-    // of one module conform (net's TcpStream, TcpListener and UdpSocket all
-    // `Close`), so each requirement is per type (`__self_`, see
-    // `almide_lang::stdlib_info::requirement_fn_name`). The conformers
-    // declare it at their own `type` (`type TcpStream: Read, Write, Close`).
     BuiltinProtocol {
         name: "Read",
         methods: |s, _| vec![effect_method("__self_read", &[("h", s), ("max", &Ty::Int)], Ty::result(Ty::Bytes, Ty::String))],
@@ -318,17 +263,6 @@ pub const BUILTIN_PROTOCOLS: &[BuiltinProtocol] = &[
         named_conformers: &[],
         derivable: false,
     },
-    // An HTTP message (R-http-12): the request and the response read and
-    // replace their headers and body through one generic function each
-    // (`http.header[M: HttpMessage]`). Both are runtime-backed http types
-    // with no `type` declaration, so they are listed by name here.
-    // A response body (ADR-0032): the Content-Type it is served with and its
-    // bytes on the wire, kept exactly by the built response (#4311: the
-    // requirement was `to_text`, and a Bytes body decoded as lossy UTF-8).
-    // `http.response` / `with_headers` / `with_body` take a `Body`, so
-    // a response's Content-Type is its body's type, never a header string.
-    // The stdlib-declared conformers name it at their declarations
-    // (`html.SafeHtml`, `http.TypedBody`; a package's type under the application's grant, ADR-0032 D7).
     BuiltinProtocol {
         name: "Body",
         methods: |s, _| vec![
@@ -348,9 +282,6 @@ pub const BUILTIN_PROTOCOLS: &[BuiltinProtocol] = &[
     },
 ];
 
-/// `HttpMessage`'s requirements: what `http.header` / `header_values` /
-/// `headers` / `body` / `body_bytes` / `set_header` / `set_body` /
-/// `set_body_bytes` dispatch to for each message type.
 fn http_message_methods(s: &Ty) -> Vec<ProtocolMethodSig> {
     let str_ = Ty::String;
     let pair = Ty::Tuple(vec![Ty::String, Ty::String].into());
@@ -428,9 +359,6 @@ pub fn register_builtin_protocols(env: &mut TypeEnv) {
         env.protocols.insert(sym(p.name), p.def());
     }
 
-    // Each built-in protocol's built-in conformers. Without this, a
-    // `T: Numeric` bound fails the `type '{}' does not implement protocol
-    // '{}'` check whenever a concrete primitive substitutes `T`.
     for p in BUILTIN_PROTOCOLS {
         for prim in p.conformers {
             env.type_protocols.entry(sym(&prim.display())).or_default().insert(sym(p.name));

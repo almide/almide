@@ -1,12 +1,3 @@
-//! #3315: calling another module's function-valued top-level `let`
-//! (`fnlet.thing(1)` where `fnlet` declares `let thing = inc1`) is an indirect
-//! call through the let's value. It was lowered as a call to a function
-//! `fnlet.thing` that does not exist, so both legs stopped with an IR verify
-//! ICE after a clean `almide check`. `spec/integration/modules/
-//! module_fn_value_let_test.almd` holds the shapes; the dependency-shaped leg
-//! (`tests/dep_shaped_leg_test.rs`) re-homes `fnlet` as a path dependency.
-//! `almide test` runs one leg, so this net runs the file on both.
-
 use std::path::PathBuf;
 use std::process::Command;
 

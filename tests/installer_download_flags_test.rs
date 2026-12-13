@@ -1,7 +1,3 @@
-//! #4181: every download in the installers is held to https and TLS 1.2+,
-//! ignores the user's `~/.curlrc`, and follows a redirect only to https. A
-//! curl call added without the shared flags fails here.
-
 #[test]
 fn every_install_sh_download_uses_the_hardened_curl() {
     let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tools/install.sh")).unwrap();

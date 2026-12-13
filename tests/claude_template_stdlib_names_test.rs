@@ -1,14 +1,8 @@
-//! #2227: every function the `almide init` CLAUDE.md template names in its
-//! "Stdlib Quick Reference" block exists in the stdlib. The template is what a
-//! model reads before writing its first line, so a name that is not there
-//! (`env.get_or` was advertised for months) is a promise the compiler breaks
-//! on the first call. Hand-maintained lists drift; this gate does not.
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 fn repo() -> PathBuf { Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf() }
 
-/// `(module, function)` pairs named in the quick-reference block.
 fn advertised() -> Vec<(String, String)> {
     let text = std::fs::read_to_string(repo().join("docs/project/CLAUDE_TEMPLATE.md")).unwrap();
     let block = text.split("## Stdlib Quick Reference").nth(1).expect("quick reference heading");
@@ -18,14 +12,12 @@ fn advertised() -> Vec<(String, String)> {
     for line in block.lines() {
         let l = line.trim();
         if l.is_empty() || l.ends_with(':') || l.contains("also auto-imported") { module = None; continue; }
-        // `import fs      — read_text write …`
         if let Some(rest) = l.strip_prefix("import ") {
             let (m, names) = rest.split_once('—').expect("import line uses an em dash");
             module = Some(m.trim().to_string());
             out.extend(names.split_whitespace().map(|n| (m.trim().to_string(), n.to_string())));
             continue;
         }
-        // `string: len trim …` (continuation lines carry no colon)
         if let Some((m, names)) = l.split_once(':')
             && !m.contains(' ') {
                 module = Some(m.to_string());
@@ -40,8 +32,6 @@ fn advertised() -> Vec<(String, String)> {
     out
 }
 
-/// Function names a module defines: `fn f(`, `pub fn f(`, `pub effect fn f(`,
-/// across `stdlib/<mod>.almd` and `stdlib/<mod>_*.almd`.
 fn defined(module: &str) -> BTreeSet<String> {
     let dir = repo().join("stdlib");
     let mut names = BTreeSet::new();

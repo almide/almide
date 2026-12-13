@@ -1,20 +1,3 @@
-//! A qualified (cross-module) variant constructor hands its payload types to
-//! its arguments exactly as the bare constructor and a fn parameter do (#2925).
-//!
-//! `tree.Node("n", [])` was E018 "cannot infer the element type of empty list"
-//! while `Node("n", [])` in the owning module checked: the qualified call kept
-//! its own copy of the payload unification, gated on the type being generic.
-//! Both calls now share `check_positional_ctor_call`, and both constructor-as-
-//! value forms share `ctor_fn_value_ty`.
-//!
-//! The family, in a package module (`import self.tree as tree`) and in a path
-//! DEPENDENCY (`import shapes`): an empty list / empty map / `none`-shaped
-//! payload of a tuple case, nested inside a tuple payload, inside
-//! `Option[List[T]]` and `Map[K, List[V]]`, a record case, a generic variant,
-//! and the constructor used as a function value (which also used to lower to
-//! a call of a function named `tree.Node` that does not exist). Each program
-//! must check, and native and wasm must print the same, expected, output.
-
 use std::path::Path;
 use std::process::Command;
 
@@ -42,7 +25,6 @@ fn opt_len(o: Opt) -> Int = match o { Maybe(x) => list.len(x ?? []), Dict(m) => 
 fn box_len[T](b: Box[T]) -> Int = match b { Box(xs) => list.len(xs), Nothing => 0 }
 "#;
 
-/// The body of `main`, over a module spelled `M`.
 const BODY: &str = r#"  println(int.to_string(M.count(M.Node("n", []))))
   println(int.to_string(M.count(M.Node("n", [M.Leaf(1), M.Node("m", [])]))))
   println(int.to_string(M.rec_len(M.Rec { xs: [], m: [:] })))
@@ -115,8 +97,6 @@ fn qualified_ctor_payload_types_its_arguments_in_a_dependency() {
     assert_checks_and_agrees(&root.path().join("app"));
 }
 
-/// The bare constructor inside its own module, the shape that always checked:
-/// the shared code must keep it exactly as it was.
 #[test]
 fn bare_ctor_payload_still_types_its_arguments() {
     let root = tempfile::tempdir().unwrap();
@@ -128,9 +108,6 @@ fn bare_ctor_payload_still_types_its_arguments() {
     assert_checks_and_agrees(&root.path().join("app"));
 }
 
-/// Sharing the unification does not add a second diagnostic to a wrong
-/// payload: a qualified constructor still reports exactly the E005s the bare
-/// one does, and the empty list beside the bad argument is not an E018.
 #[test]
 fn qualified_ctor_wrong_payload_is_one_e005_per_argument() {
     let root = tempfile::tempdir().unwrap();

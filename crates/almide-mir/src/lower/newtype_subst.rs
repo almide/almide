@@ -1,11 +1,3 @@
-// The Ty-substitution core + type-decl erasure walk of the transparent-newtype
-// pass: `subst` and its named/fields/variant legs, and the in-place type_decls
-// erasure. Split out of newtype_erase.rs (max-lines, #852); moved verbatim.
-
-/// The `Ty`-substitution core [`erase_transparent_newtypes`] and
-/// [`erase_newtypes_in_type_decls`] both recurse with — module-level (was a
-/// nested fn; hoisted so the type_decls-erasure loop below can share it
-/// without either duplicating it or threading it as a closure param).
 fn subst(ty: &almide_lang::types::Ty, map: &std::collections::HashMap<String, almide_lang::types::Ty>) -> almide_lang::types::Ty {
     use almide_lang::types::Ty;
     match ty {
@@ -32,10 +24,6 @@ fn subst(ty: &almide_lang::types::Ty, map: &std::collections::HashMap<String, al
     }
 }
 
-/// The `Ty::Named` arm of [`subst`] — extracted (uniform, self-contained
-/// match arms, no shared state; same as [`erase_newtypes_in_type_decls`]'s
-/// split above). The nominal replaces itself wholesale when it's a
-/// zero-arg alias target; otherwise recurse into its type args.
 fn subst_named(
     name: &almide_lang::intern::Sym,
     args: &[almide_lang::types::Ty],
@@ -50,8 +38,6 @@ fn subst_named(
     Ty::Named(*name, args.iter().map(|a| subst(a, map)).collect())
 }
 
-/// The `(Sym, Ty)` field-list substitution shared by `Ty::Record` and
-/// `Ty::OpenRecord` in [`subst`] — was duplicated inline in both arms.
 fn subst_ty_fields(
     fields: &[(almide_lang::intern::Sym, almide_lang::types::Ty)],
     map: &std::collections::HashMap<String, almide_lang::types::Ty>,
@@ -59,8 +45,6 @@ fn subst_ty_fields(
     fields.iter().map(|(n, t)| (*n, subst(t, map))).collect()
 }
 
-/// The `Ty::Variant` arm of [`subst`] — extracted for the same reason as
-/// [`subst_named`].
 fn subst_variant(
     name: almide_lang::intern::Sym,
     cases: &[almide_lang::types::VariantCase],
@@ -73,9 +57,6 @@ fn subst_variant(
     }
 }
 
-/// The per-case payload substitution inside [`subst_variant`] — a uniform,
-/// self-contained match over `VariantPayload` (each arm reads only its own
-/// payload, no cross-arm state).
 fn subst_variant_case(
     c: &almide_lang::types::VariantCase,
     map: &std::collections::HashMap<String, almide_lang::types::Ty>,
@@ -93,8 +74,6 @@ fn subst_variant_case(
     }
 }
 
-/// Other type decls may carry alias-typed fields (a record holding a
-/// SafeHtml) — the tail loop of [`erase_transparent_newtypes`], verbatim move.
 fn erase_newtypes_in_type_decls(
     type_decls: &mut [almide_ir::IrTypeDecl],
     map: &std::collections::HashMap<String, almide_lang::types::Ty>,
@@ -104,9 +83,6 @@ fn erase_newtypes_in_type_decls(
     }
 }
 
-/// One `td.kind` arm of [`erase_newtypes_in_type_decls`] — extracted, each
-/// arm is self-contained (reads only its own `td`, writes only its own
-/// fields), so this is a pure name-router split, no behavior change.
 fn erase_newtypes_in_one_type_decl(
     td: &mut almide_ir::IrTypeDecl,
     map: &std::collections::HashMap<String, almide_lang::types::Ty>,
@@ -126,8 +102,6 @@ fn erase_newtypes_in_one_type_decl(
     }
 }
 
-/// The `c.kind` arm of [`erase_newtypes_in_one_type_decl`]'s `Variant` case —
-/// extracted for the same reason (uniform, self-contained match arms).
 fn erase_newtypes_in_variant_case(
     c: &mut almide_ir::IrVariantDecl,
     map: &std::collections::HashMap<String, almide_lang::types::Ty>,

@@ -1,13 +1,12 @@
 diff --git a/crates/almide-wasm/src/stmts_index.rs b/crates/almide-wasm/src/stmts_index.rs
-index 918f31680..637777a0a 100644
+index 9c3458c..05ede5d 100644
 --- a/crates/almide-wasm/src/stmts_index.rs
 +++ b/crates/almide-wasm/src/stmts_index.rs
-@@ -125,7 +125,8 @@ impl Emitter<'_> {
-                 // #4005: a cell or a global is never a fact candidate — a
-                 // fresh loose slot, decided by its own check alone.
+@@ -92,7 +92,7 @@ impl Emitter<'_> {
+                 let hoisted = if in_cell { None } else { self.hoisted_count_of(*target) };
+                 let known = is_local && !in_cell && self.bounds_known(*target, index);
                  let site = self.bounds_site((is_local && !in_cell).then_some(*target), index);
 -                if !known {
-+                // RE-INJECTED (#4005 drill): the store route emits no bounds check.
 +                if false && !known {
                      self.f.instructions().local_get(hi);
                      match hoisted {

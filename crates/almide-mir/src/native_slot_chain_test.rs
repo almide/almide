@@ -1,5 +1,3 @@
-//! `native_slot_chain`: the store/take pairs that cancel, and those that stay.
-
 use super::chain;
 
 const TAKE: &str = "ALMD_HSLOT_0.with(|s| std::mem::take(&mut *s.borrow_mut()))";
@@ -31,17 +29,14 @@ fn anything_between_the_two_keeps_both() {
         let src = format!("    ALMD_HSLOT_0.with(|s| *s.borrow_mut() = v39);\n{between}    let mut v45: AlmideList<u8> = {take};\n");
         assert_eq!(run(&src), src);
     };
-    // A call, a read of the slot, a branch, a value that is not a constant.
     same("    let mut v41: i64 = almd_peek();\n", TAKE);
     same("    almd_show();\n", TAKE);
     same("    if v3 != 0 {\n    }\n", TAKE);
     same("    let mut v41: i64 = v7.wrapping_add(v8);\n", TAKE);
-    // Another slot, the other spelling, a take at another depth.
     same("", &TAKE.replace("HSLOT_0", "HSLOT_1"));
     same("", SNAP_TAKE);
     let nested = format!("    ALMD_HSLOT_0.with(|s| *s.borrow_mut() = v39);\n        let mut v45: AlmideList<u8> = {TAKE};\n");
     assert_eq!(run(&nested), nested);
-    // A store of something other than a plain value.
     let moved = format!("    ALMD_HSLOT_0.with(|s| *s.borrow_mut() = std::mem::take(&mut v39));\n    let mut v45: AlmideList<u8> = {TAKE};\n");
     assert_eq!(run(&moved), moved);
 }

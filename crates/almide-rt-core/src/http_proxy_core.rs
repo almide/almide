@@ -1,28 +1,3 @@
-// The proxy half of a client request's route (#2819): environment
-// selection, NO_PROXY, the HTTP CONNECT tunnel and SOCKS5. `include!`d by
-// http_route_core.rs — the same splice discipline applies: no `use` lines,
-// everything else fully qualified.
-
-// ── Proxies (#2819) ──
-//
-// Read the way curl and reqwest read them. For an https:// URL the first of
-// HTTPS_PROXY, https_proxy; for http:// the first of HTTP_PROXY, http_proxy
-// (HTTP_PROXY is skipped when REQUEST_METHOD is set — under CGI a client's
-// `Proxy:` header arrives as that variable, httpoxy / CVE-2016-5385, which Go
-// and reqwest guard the same way); then ALL_PROXY, all_proxy for either.
-// NO_PROXY / no_proxy: comma-separated; `*` bypasses everything; an IP or a
-// CIDR block matches an address host; a name matches itself and its
-// subdomains (a leading `.` or `*.` is ignored). No implicit exclusions (curl
-// and reqwest proxy localhost too unless NO_PROXY says otherwise).
-//
-// A proxy URL without a scheme is http://. http:// proxies tunnel https with
-// CONNECT and take http requests in absolute-form; socks5:// (local name
-// resolution) and socks5h:// (the proxy resolves) are RFC 1928 with RFC 1929
-// username/password. Userinfo in the proxy URL is the proxy's credential
-// (Proxy-Authorization: Basic, or the SOCKS5 login). Any other proxy scheme
-// is an error naming the variable, never a silent direct connection — the
-// point of a proxy variable is often that the direct route is closed.
-
 #[derive(Debug, Clone, PartialEq)]
 enum AlmideHttpProxyKind {
     Http,
@@ -35,7 +10,6 @@ struct AlmideHttpProxy {
     host: String,
     port: u16,
     userinfo: Option<(std::vec::Vec<u8>, std::vec::Vec<u8>)>,
-    /// `host:port (from VAR)` — for error messages; never the credentials.
     shown: String,
 }
 
@@ -43,7 +17,6 @@ fn http_env(name: &str) -> Option<String> {
     std::env::var(name).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
 }
 
-/// The proxy the environment names for `u`, if any.
 fn http_proxy_for(u: &AlmideHttpUrl) -> Result<Option<AlmideHttpProxy>, String> {
     let cgi = std::env::var_os("REQUEST_METHOD").is_some();
     let names: [&str; 4] =
@@ -71,13 +44,10 @@ fn http_proxy_for(u: &AlmideHttpUrl) -> Result<Option<AlmideHttpProxy>, String> 
             ));
         }
     };
-    // Parsed as an http URL for its authority; the error never repeats the
-    // value, which may carry a password.
     let p = http_parse_url(&format!("http://{}", rest))
         .map_err(|e| format!("{} is not a valid proxy URL: {}", var, e.split_once(": ").map(|x| x.1).unwrap_or("")))?;
     let hostport = rest.split(['/', '?', '#']).next().unwrap_or("").rsplit('@').next().unwrap_or("");
     let explicit_port = if hostport.starts_with('[') { hostport.contains("]:") } else { hostport.contains(':') };
-    // A SOCKS proxy without a port is on 1080, as in curl.
     let port = if matches!(kind, AlmideHttpProxyKind::Socks5 { .. }) && !explicit_port { 1080 } else { p.port };
     let shown = if p.host.contains(':') { format!("[{}]:{} (from {})", p.host, port, var) } else { format!("{}:{} (from {})", p.host, port, var) };
     Ok(Some(AlmideHttpProxy { kind, host: p.host, port, userinfo: p.userinfo, shown }))
@@ -101,7 +71,6 @@ fn http_no_proxy_matches(host: &str) -> bool {
                 _ => false,
             };
         }
-        // Drop a `:port` (and the brackets of an IPv6 entry).
         let bare = if let Some(v6) = e.strip_prefix('[') {
             v6.split(']').next().unwrap_or("").to_string()
         } else if e.matches(':').count() == 1 {
@@ -113,7 +82,7 @@ fn http_no_proxy_matches(host: &str) -> bool {
             return ip == Some(entry_ip);
         }
         if ip.is_some() {
-            return false; // a name entry never matches an address host
+            return false;
         }
         let name = bare.trim_start_matches('*').trim_start_matches('.').trim_end_matches('.');
         !name.is_empty() && (host == name || host.ends_with(&format!(".{}", name)))
@@ -134,10 +103,6 @@ fn http_cidr_contains(net: std::net::IpAddr, bits: u32, ip: std::net::IpAddr) ->
     }
 }
 
-/// Open the connection a request to `u` travels on: straight to the origin,
-/// or through the proxy the environment names (tunnelled for https and for
-/// SOCKS). `dial` opens and configures one TCP connection and names its own
-/// failures; the handshakes below read under the timeouts it set.
 fn http_open_route(
     u: &AlmideHttpUrl,
     dial: &mut dyn FnMut(&str, u16) -> Result<std::net::TcpStream, String>,
@@ -179,9 +144,6 @@ fn http_proxy_io(p: &AlmideHttpProxy, e: &std::io::Error) -> String {
     }
 }
 
-/// `CONNECT host:port` through an HTTP proxy (RFC 9110 §9.3.6); any 2xx
-/// opens the tunnel. The answer is read a byte at a time so nothing past its
-/// blank line is consumed.
 fn http_proxy_tunnel(s: &mut std::net::TcpStream, u: &AlmideHttpUrl, p: &AlmideHttpProxy) -> Result<(), String> {
     let hp = u.host_port();
     let mut req = format!("CONNECT {} HTTP/1.1\r\nHost: {}\r\n", hp, hp);
@@ -212,7 +174,6 @@ fn http_proxy_tunnel(s: &mut std::net::TcpStream, u: &AlmideHttpUrl, p: &AlmideH
     }
 }
 
-/// The SOCKS5 greeting, optional RFC 1929 login and CONNECT (RFC 1928).
 fn http_socks5_connect(s: &mut std::net::TcpStream, u: &AlmideHttpUrl, p: &AlmideHttpProxy, remote_dns: bool) -> Result<(), String> {
     let io = |e: std::io::Error| http_proxy_io(p, &e);
     http_socks5_greet(s, p)?;
@@ -243,7 +204,6 @@ fn http_socks5_fail(p: &AlmideHttpProxy, why: &str) -> String {
     format!("proxy {}: SOCKS5 {}", p.shown, why)
 }
 
-/// The method negotiation, and the RFC 1929 login when the proxy asks for it.
 fn http_socks5_greet(s: &mut std::net::TcpStream, p: &AlmideHttpProxy) -> Result<(), String> {
     let fail = |why: &str| http_socks5_fail(p, why);
     let io = |e: std::io::Error| http_proxy_io(p, &e);
@@ -274,8 +234,6 @@ fn http_socks5_greet(s: &mut std::net::TcpStream, p: &AlmideHttpProxy) -> Result
     }
 }
 
-/// The CONNECT request for `u`: an address resolved here, or the host name
-/// for the proxy to resolve (`remote_dns`, socks5h).
 fn http_socks5_request(u: &AlmideHttpUrl, p: &AlmideHttpProxy, remote_dns: bool) -> Result<std::vec::Vec<u8>, String> {
     let mut req = ::std::vec![5, 1, 0];
     let ip: Option<std::net::IpAddr> = if remote_dns {
@@ -309,7 +267,6 @@ fn http_socks5_request(u: &AlmideHttpUrl, p: &AlmideHttpProxy, remote_dns: bool)
     Ok(req)
 }
 
-/// The RFC 1928 §6 reply code in words.
 fn http_socks5_reply_reason(code: u8) -> &'static str {
     match code {
         1 => "general failure",

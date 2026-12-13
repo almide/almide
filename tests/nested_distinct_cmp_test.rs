@@ -1,20 +1,5 @@
-//! The ordering and display twins of #3450 (`nested_distinct_eq_test.rs`).
-//!
-//! The structural wasm leg inlines the total-order compare (`list.sort`,
-//! `sort_by`, `min` / `max`) and the display (`${x}`, `assert_eq`'s message)
-//! type by type, each level holding i32 slots from the 24-slot pool: a list
-//! compare five, a tuple three, an option two; a list display three. A sort of
-//! `List[List[List[List[String]]]]`, eight nested lists under an `assert_eq`, and
-//! a display of a record chain each nesting `List[List[List[_]]]` walled with
-//! `hold-depth-i32` and fell back to native. A compare or display that would
-//! overflow the pool is now a call to an outlined per-type helper.
-//!
-//! These programs live here rather than in `spec/wasm_cross/`: a function
-//! returning a list three or more levels deep walls the MIR corpus leg.
-
 use std::process::Command;
 
-/// Sorting and extremum walks over nested lists, tuples and options.
 const ORDERING: &str = r#"
 type A: Ord = { xs: List[List[List[String]]] }
 type B: Ord = { xs: List[List[List[A]]] }
@@ -42,8 +27,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// Displays deeper than the pool: pure lists, every container kind, and
-/// generic-instance leaves that print by their IR type (UInt64, Float32).
 const DISPLAY: &str = r#"
 type A = { xs: List[List[List[String]]] }
 type B = { xs: List[List[List[A]]] }
@@ -74,9 +57,6 @@ fn wasmtime_available() -> bool {
     Command::new("wasmtime").arg("--version").output().is_ok_and(|o| o.status.success())
 }
 
-/// Run one program on both legs, assert the wasm build came from the
-/// STRUCTURAL leg (a wall would route it elsewhere), and that the two legs
-/// print the same bytes; returns the native stdout.
 fn agree(program: &str, label: &str) -> String {
     let dir = tempfile::tempdir().expect("tempdir");
     let source = dir.path().join("main.almd");

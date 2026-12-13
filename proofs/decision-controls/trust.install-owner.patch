@@ -3,7 +3,7 @@
 diff --git a/src/cli/install.rs b/src/cli/install.rs
 --- a/src/cli/install.rs
 +++ b/src/cli/install.rs
-@@ -346,7 +346,7 @@
+@@ -297,7 +297,7 @@ fn check_install_trust(spec: &str, trust: Option<&str>) -> Result<(), String> {
              "error: --trust {t} does not match the owner of {src} ({owner})\n  hint: --trust must name the owner the source belongs to"
          )),
          Some(Err(e)) => Err(format!("error: --trust: {e}")),

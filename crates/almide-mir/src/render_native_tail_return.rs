@@ -1,44 +1,15 @@
-//! A branch value that is the function's result returns where it is made
-//! (#4661).
-//!
-//! A chain of propagations (`let a = f()!; let b = g()!; …; ok(R { a, b })`)
-//! lowers to nested branches, the rest of the block in the arm that carries
-//! on, and each branch yields into its join: the innermost value is assigned
-//! outward once per nesting level before the function returns it. For a
-//! derived decode of eight fields that is sixteen levels, each a copy of the
-//! whole `Result` — 8 ns of a 92 ns decode — where the standard codegen's `?`
-//! returns from the spot.
-//!
-//! A yield (`Else { val }` / `EndIf { val }`) is in TAIL POSITION when
-//! nothing but releases stands between the end of its branch and either the
-//! end of the body, with the join the function's result, or an enclosing
-//! yield of that join which is itself in tail position ([`tail_yields`]).
-//! Its rendered `join = value;` then becomes `return value;`: the value takes
-//! the same path out it took through the joins, every local still drops at
-//! the return, and the assignments it skipped only moved it.
-//!
-//! Taken only where the rendered function returns its result as the plain
-//! local — an owned heap kind, every join on the way of that same kind, no
-//! conversion at the return seam ([`finish`]). The decision needs the kinds
-//! the whole body settles, so a yield is marked as it renders ([`mark`]) and
-//! rewritten or left once the body is complete.
-
 use crate::render_native::{var, NTy, NativeSigKind, NativeSigs};
 use crate::{MirFunction, Op, ValueId};
 use std::collections::BTreeMap;
 
 thread_local! {
-    /// The tail yields of the function being rendered: the yield's op index
-    /// to the joins its value passes through, innermost first.
     static TAILS: std::cell::RefCell<BTreeMap<usize, Vec<ValueId>>> = const { std::cell::RefCell::new(BTreeMap::new()) };
 }
 
-/// Find the tail yields of `func`.
 pub(crate) fn begin(func: &MirFunction) {
     TAILS.with(|t| *t.borrow_mut() = tail_yields(func));
 }
 
-/// Each `IfThen` region of `func`: (start, else, end).
 fn regions(func: &MirFunction) -> Vec<(usize, Option<usize>, usize)> {
     let mut open: Vec<(usize, Option<usize>)> = Vec::new();
     let mut out = Vec::new();
@@ -63,8 +34,6 @@ fn regions(func: &MirFunction) -> Vec<(usize, Option<usize>, usize)> {
 
 fn tail_yields(func: &MirFunction) -> BTreeMap<usize, Vec<ValueId>> {
     let regions = regions(func);
-    // The first region (in `regions` order) whose `Else` or `EndIf` sits at
-    // an op index.
     let mut closing: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
     for (at, (_, els, end)) in regions.iter().enumerate() {
         closing.entry(*end).or_insert(at);
@@ -72,8 +41,6 @@ fn tail_yields(func: &MirFunction) -> BTreeMap<usize, Vec<ValueId>> {
             closing.entry(*e).or_insert(at);
         }
     }
-    // The joins a region's value passes through to the function's result,
-    // memoised per region: a nested chain asks each outer region once.
     fn ladder(
         func: &MirFunction,
         regions: &[(usize, Option<usize>, usize)],
@@ -120,8 +87,6 @@ fn marker(i: usize) -> String {
     format!(" //__TAIL_{i}__")
 }
 
-/// Mark the yield `ops[i]` rendered into `out[start..]`, when it is a tail
-/// yield and rendered as one `join = value;` line.
 pub(crate) fn mark(i: usize, out: &mut String, start: usize) {
     let Some(join) = TAILS.with(|t| t.borrow().get(&i).and_then(|joins| joins.first().copied())) else { return };
     let Some(text) = out.get(start..) else { return };
@@ -140,11 +105,8 @@ pub(crate) fn mark(i: usize, out: &mut String, start: usize) {
     }
 }
 
-/// Rewrite every marked yield of `func` to a `return`, or leave it, now that
-/// the body's kinds are settled; no marker survives.
 pub(crate) fn finish(func: &MirFunction, sigs: &NativeSigs, is_main: bool, tys: &BTreeMap<ValueId, NTy>, out: &mut String) {
     let tails = TAILS.with(|t| std::mem::take(&mut *t.borrow_mut()));
-    // The result's kind, when the function returns its result local as it is.
     let plain = (!is_main && crate::native_borrowed_tco::sites(func).is_empty())
         .then(|| func.ret.and_then(|r| tys.get(&r).copied()))
         .flatten()
@@ -153,8 +115,6 @@ pub(crate) fn finish(func: &MirFunction, sigs: &NativeSigs, is_main: bool, tys: 
     if tails.is_empty() {
         return;
     }
-    // One pass over the text: each marker is found once, its line rewritten
-    // or left, and the rest copied as it stands.
     const OPEN: &str = " //__TAIL_";
     let mut rebuilt = String::with_capacity(out.len());
     let mut copied = 0;
@@ -200,7 +160,6 @@ mod tests {
         ValueId(n)
     }
 
-    /// `if c { if c { a } else { b } } else { e }` with the outer join the result.
     fn nested(tail: Vec<Op>, ret: u32) -> MirFunction {
         let mut ops = vec![
             Op::IfThen { cond: v(0), dst: Some(v(9)) },
@@ -221,7 +180,6 @@ mod tests {
         assert_eq!(tails.get(&3), Some(&vec![v(8), v(9)]));
         assert_eq!(tails.get(&4), Some(&vec![v(9)]));
         assert_eq!(tails.get(&5), Some(&vec![v(9)]));
-        // Another value is the result, or an op reads the join first.
         assert!(tail_yields(&nested(Vec::new(), 7)).is_empty());
         let read = Op::Dup { dst: v(7), src: v(9) };
         assert!(tail_yields(&nested(vec![read], 7)).is_empty());
@@ -242,7 +200,6 @@ mod tests {
             finish(&f, &sigs, false, &kinds.into_iter().collect(), &mut out);
             assert_eq!(out, expected);
         }
-        // `main` reports its result at the seam: it never returns early.
         TAILS.with(|t| *t.borrow_mut() = tail_yields(&f));
         let mut out = text.clone();
         finish(&f, &sigs, true, &[(v(8), NTy::Str), (v(9), NTy::Str)].into_iter().collect(), &mut out);

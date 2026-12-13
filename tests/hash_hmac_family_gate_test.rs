@@ -1,31 +1,3 @@
-//! #4106 family gate (R-hash-06) and security table row 20: the keyed-digest
-//! family is a MATRIX, never a point, and its shapes make the wrong primitive
-//! unwritable. HMAC exists for {sha256, sha512} × {compute, `is_valid_`} — 4
-//! cells, each with exactly the declared signature — and the constant-time
-//! compare it rests on exists for the {Bytes, String} pair.
-//!
-//! The shapes the row rests on, read from the DECLARED surface
-//! (`almide query interface <module> --json`, the interface every caller type-checks
-//! against), not from source text:
-//!
-//! - the key and the tag are `Secret[Bytes]`: the tag prints as `Secret(***)`
-//!   and its only `==` is the constant-time one (C-426), so comparing a MAC
-//!   with a leaking `==` needs a visible `secret.reveal`;
-//! - no `_hex` cell: a String-returning MAC is a value whose `==` leaks
-//!   timing, so the family has none (the hex of a tag is
-//!   `hex.encode(secret.reveal(tag))`);
-//! - `is_valid_*` takes the tag as `Secret[Bytes]`, and its body compares
-//!   through `bytes.is_equal_constant_time`, never `==`.
-//!
-//! Intentional omissions (shrink-only — a cell may leave this list only by
-//! being added to the matrix, with its RFC vectors, in the same PR): the
-//! `_hex` cells, the hex verify cells, and HMAC over the broken digests. Any
-//! other `hmac` cell outside the matrix fails here too, so the family cannot
-//! grow point-wise.
-//!
-//! The rules are pure functions over the surface and the module text, so the
-//! negative controls below run them on a forged surface and see them fail.
-
 use std::collections::BTreeMap;
 use std::process::Command;
 
@@ -40,7 +12,6 @@ fn stdlib(name: &str) -> String {
     std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("read {}: {e}", p.display()))
 }
 
-/// An interface type as source spells it; a nominal type by its bare name.
 fn ty(t: &Value) -> String {
     let inner = |k: &str| ty(&t[k]);
     match t["kind"].as_str().unwrap_or("?") {
@@ -64,8 +35,6 @@ fn ty(t: &Value) -> String {
     }
 }
 
-/// `name` -> `name(params) -> ret` for every public fn of `module`, read once
-/// per process so the tests below judge one surface.
 fn declared(module: &str) -> BTreeMap<String, String> {
     static CACHE: std::sync::Mutex<BTreeMap<String, BTreeMap<String, String>>> = std::sync::Mutex::new(BTreeMap::new());
     let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
@@ -95,13 +64,8 @@ fn read_surface(module: &str) -> BTreeMap<String, String> {
     out
 }
 
-/// The digests the HMAC matrix covers.
 const HMAC_ALGS: &[&str] = &["sha256", "sha512"];
 
-/// Shrink-only: HMAC cells deliberately NOT provided. A `_hex` cell answers
-/// a String MAC, whose `==` returns at the first differing byte (row 20);
-/// `is_valid_hmac_*_hex` would also give `_hex` a second meaning (the
-/// encoding of an INPUT, R-hash-05); md5 and sha1 are not in the stdlib.
 const INTENTIONALLY_OMITTED: &[&str] = &[
     "hmac_sha256_hex",
     "hmac_sha512_hex",
@@ -111,7 +75,6 @@ const INTENTIONALLY_OMITTED: &[&str] = &[
     "hmac_sha1",
 ];
 
-/// Every signature the family rule requires, derived from the declared axes.
 fn required_cells() -> Vec<(&'static str, String, String)> {
     let mut cells = Vec::new();
     for alg in HMAC_ALGS {
@@ -126,9 +89,6 @@ fn required_cells() -> Vec<(&'static str, String, String)> {
     cells
 }
 
-/// The family rule over the three declared surfaces: every required cell
-/// present with its exact signature, no omitted cell, no `hmac` cell outside
-/// the matrix, and no `hmac` cell whose result is not a `Secret`.
 fn family_problems(
     hash: &BTreeMap<String, String>,
     bytes: &BTreeMap<String, String>,
@@ -165,9 +125,6 @@ fn family_problems(
     problems
 }
 
-/// The secret sources: a stdlib read whose value is a credential answers it
-/// as a `Secret`, so a token compared with a leaking `==` is not writable
-/// without a visible `secret.reveal` (row 20, C-438).
 const SECRET_SOURCES: &[(&str, &str, &str)] = &[("env", "secret", "secret(name: String) -> Option[Secret[String]]")];
 
 fn source_problems(surface: &dyn Fn(&str) -> BTreeMap<String, String>) -> Vec<String> {
@@ -182,16 +139,12 @@ fn source_problems(surface: &dyn Fn(&str) -> BTreeMap<String, String>) -> Vec<St
     problems
 }
 
-/// The body of `fn name(` in `src`: from the declaration to the next blank line.
 fn body<'a>(src: &'a str, name: &str) -> Option<&'a str> {
     let at = src.find(&format!("\nfn {name}("))? + 1;
     let end = src[at..].find("\n\n").map(|e| at + e).unwrap_or(src.len());
     Some(&src[at..end])
 }
 
-/// Each `is_valid_` cell compares through the constant-time compare and never
-/// through `==` / `!=` (C-423): the verify cell is where the family answers
-/// the timing question, so its body is held to it.
 fn verify_problems(hash_src: &str) -> Vec<String> {
     let mut problems = Vec::new();
     for alg in HMAC_ALGS {
@@ -235,10 +188,6 @@ fn the_verify_cells_compare_in_constant_time() {
     assert!(problems.is_empty(), "row 20 / C-423:\n{}", problems.join("\n"));
 }
 
-/// Negative controls: the gates must FAIL on a surface with one cell removed,
-/// with an omitted `_hex` cell added, with a MAC answered as plain `Bytes`,
-/// with a plain-`Bytes` tag, with a point-wise extra cell, and on a verify
-/// body that uses `==` — otherwise a green run proves nothing.
 #[test]
 fn control_the_gates_fail_on_each_forged_shape() {
     let (hash, bytes, string) = (declared("hash"), declared("bytes"), declared("string"));

@@ -1,12 +1,4 @@
-// zlib — compression/decompression runtime for Almide.
-// Encodes with the flate2 crate; decodes with miniz_oxide's core inflater (the
-// engine flate2 itself runs) over a non-wrapping output buffer, so a distance
-// reaching before the start of a stream is refused rather than read as the
-// empty window's zeros (#4268).
-
 use std::io::Read as _;
-
-// ── Zlib (with header) ──
 
 pub fn almide_rt_zlib_compress(data: &[u8]) -> Result<AlmideList<u8>, AlmideString> {
     almide_rt_zlib_compress_level(data, 6)
@@ -35,8 +27,6 @@ pub fn almide_rt_zlib_decompress_max(data: &[u8], max_len: i64) -> Result<Almide
     zlib_decode(data, max).map(AlmideList::from).map_err(|e| zlib_decode_err("zlib.decompress", e))
 }
 
-// ── Deflate (raw, no header — used by Minecraft) ──
-
 pub fn almide_rt_zlib_deflate(data: &[u8]) -> Result<AlmideList<u8>, AlmideString> {
     almide_rt_zlib_deflate_level(data, 6)
 }
@@ -62,8 +52,6 @@ pub fn almide_rt_zlib_inflate_max(data: &[u8], max_len: i64) -> Result<AlmideLis
     zlib_inflate_capped(data, zlib_checked_max("inflate_max", max_len))
 }
 
-/// A raw DEFLATE stream is the whole input: a byte after its final block is
-/// `trailing data after stream`, as a byte after a gzip member is refused (#4268).
 fn zlib_inflate_capped(data: &[u8], max: u64) -> Result<AlmideList<u8>, AlmideString> {
     let mut out = std::vec::Vec::new();
     match zlib_raw_inflate(data, 0, &mut out, max) {
@@ -72,8 +60,6 @@ fn zlib_inflate_capped(data: &[u8], max: u64) -> Result<AlmideList<u8>, AlmideSt
         Err(e) => Err(zlib_decode_err("zlib.inflate", e)),
     }
 }
-
-// ── Gzip ──
 
 pub fn almide_rt_zlib_gzip(data: &[u8]) -> Result<AlmideList<u8>, AlmideString> {
     let __almide_r: Result<std::vec::Vec<u8>, String> = (|| {
@@ -98,13 +84,6 @@ pub fn almide_rt_zlib_gunzip_max(data: &[u8], max_len: i64) -> Result<AlmideList
     gzip_decode(data, max).map(AlmideList::from).map_err(|e| zlib_decode_err("zlib.gunzip", e))
 }
 
-// ── Decoding: one canonical failure set on every leg (C-331) ──
-//
-// The containers are parsed here, mirroring the self-hosted decoder the wasm
-// legs run (stdlib/zlib_inflate.almd) step for step, and flate2 only inflates
-// the raw DEFLATE stream; its errors are classified (truncated vs malformed),
-// never displayed — flate2/miniz wording is not a stable API.
-// tests/zlib_decode_error_parity_test.rs pins both legs to these texts.
 const ZLIB_EOF: &str = "unexpected end of file";
 const ZLIB_BAD_GZIP_HEADER: &str = "invalid gzip header";
 const ZLIB_BAD_HEADER_CRC: &str = "header crc mismatch";
@@ -117,18 +96,8 @@ const ZLIB_SIZE: &str = "size mismatch";
 const ZLIB_ADLER: &str = "adler32 mismatch";
 const ZLIB_TRAILING: &str = "trailing data after stream";
 
-// ── The output bound (R-L0-47, R-zlib-04, #4020) ──
-//
-// A decoder of untrusted input stops where its output would pass `max` bytes
-// and returns `zlib: output exceeds <max> bytes` — the whole text, without the
-// function's prefix, on every leg (stdlib/zlib_inflate.almd spells the same).
-// The inflater is stopped within one 32 KiB window past the bound however
-// small the input, so a few KB of compression bomb stop near 256 MiB instead
-// of exhausting memory. Across gzip members the bound is on the total.
 const ZLIB_DEFAULT_MAX: u64 = 268_435_456;
 
-/// The failure of a bounded decode: one of the canonical texts above, or the
-/// output bound that was passed.
 enum ZlibDecodeError {
     Text(&'static str),
     Exceeds(u64),
@@ -145,25 +114,11 @@ fn zlib_decode_err(func: &str, e: ZlibDecodeError) -> AlmideString {
     }
 }
 
-/// A caller's bound: positive, or the call aborts the way the self-hosted
-/// body's `panic` does (R-L0-33: a count the caller can check before calling).
 fn zlib_checked_max(func: &str, max_len: i64) -> u64 {
     if max_len <= 0 { almide_panic!("zlib.{}: max_len must be positive, got {}", func, max_len); }
     max_len as u64
 }
 
-/// Inflate the raw DEFLATE stream at `data[start..]` onto `out`; Ok is the
-/// position of the first byte after it. A stream that needs bytes past the
-/// input is incomplete, one the inflater rejects is corrupt, one whose output
-/// would take `out` past `max` bytes exceeds the bound. Each stream decodes
-/// into its own non-wrapping buffer: a distance reaching before the stream's
-/// first output byte is corrupt (RFC 1951 §3.2.5, zlib's "invalid distance too
-/// far back"), whether or not an earlier gzip member came before it (#4268).
-///
-/// The bound is judged in stream order, as the self-hosted decoder judges it
-/// symbol by symbol: the inflater is never handed room past `max` + 1 bytes,
-/// so a failure it meets before the bound is that failure, and output that
-/// fills the room exceeds the bound. `out` holds at most `max` + 1 bytes.
 fn zlib_raw_inflate(data: &[u8], start: usize, out: &mut std::vec::Vec<u8>, max: u64) -> Result<usize, ZlibDecodeError> {
     let input = data.get(start..).unwrap_or(&[]);
     let room = max.saturating_sub(out.len() as u64).saturating_add(1);
@@ -210,12 +165,10 @@ fn zlib_u32_le(data: &[u8], p: usize) -> u32 {
     u32::from_le_bytes([data[p], data[p + 1], data[p + 2], data[p + 3]])
 }
 
-/// End of the NUL-terminated field at `p`, or past the input when it has none.
 fn gzip_skip_zstr(data: &[u8], p: usize) -> usize {
     data.get(p..).and_then(|r| r.iter().position(|&b| b == 0)).map_or(data.len() + 1, |i| p + i + 1)
 }
 
-/// Where the deflate stream starts after the gzip member header at `pos`.
 fn gzip_header_end(data: &[u8], pos: usize) -> Result<usize, &'static str> {
     let head = &data[pos..];
     if head.iter().zip([31u8, 139, 8]).any(|(a, b)| *a != b) {
@@ -247,7 +200,6 @@ fn gzip_header_end(data: &[u8], pos: usize) -> Result<usize, &'static str> {
     Ok(end)
 }
 
-/// gzip members back to back, each checked against its CRC-32 and ISIZE.
 fn gzip_decode(data: &[u8], max: u64) -> Result<std::vec::Vec<u8>, ZlibDecodeError> {
     if data.is_empty() {
         return Err(ZLIB_EOF.into());
@@ -281,8 +233,6 @@ fn zlib_adler32(bytes: &[u8]) -> u32 {
     (s2 << 16) | s1
 }
 
-/// The zlib container: CMF FLG, the DEFLATE stream, a big-endian Adler-32, and
-/// nothing after it (#4268).
 fn zlib_decode(data: &[u8], max: u64) -> Result<std::vec::Vec<u8>, ZlibDecodeError> {
     if data.len() < 2 {
         return Err(ZLIB_EOF.into());

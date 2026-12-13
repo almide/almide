@@ -1,9 +1,3 @@
-//! #5119: a project whose `almide.toml` writes no `[permissions]` table is
-//! warned, not refused, in this release (#5099). The wasm test lane still
-//! handed that empty grant to the certificate's caps witness, so `almide test`
-//! rejected its own certificate ("which is a compiler bug") for every file
-//! whose tested code reaches a capability. The caps witness now reads the
-//! grant only when the table is enforced, as with no manifest at all.
 use std::path::Path;
 use std::process::{Command, Output};
 

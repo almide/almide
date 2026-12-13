@@ -1,18 +1,3 @@
-//! #4154 (C-215): a symlink loop is not absence. Every `_if_exists` content
-//! reader answers `ok(none)` only for a path that does not exist; a loop
-//! (ELOOP) — or a file where a parent directory should be (ENOTDIR) — is the
-//! plain reader's `err`, on every leg. The wasm text twin used to ask an
-//! `exists` probe first, which a loop answers `false`, so it read the loop as
-//! absent (`ok(none)`) while native and its byte and line twins erred: a
-//! planted loop made a config file read as "not there", failing open.
-//!
-//! The stdlib cannot make a symlink, so the tree is built here. Native and the
-//! embedded wasm host run in this process's OS and print byte-identical
-//! messages; the stock artifact (`almide build --target wasm`, the p1 fs
-//! service under wasmtime) spells an errno outside the shared table its own
-//! way, so for it the test asserts the err and its call head, never absence.
-//! Negative control: the old embedded-host arm (`exists` first) prints
-//! `ok(none)` for the loop lines and fails the native comparison.
 #![cfg(unix)]
 
 use std::path::Path;
@@ -71,7 +56,6 @@ fn a_symlink_loop_is_the_readers_err_not_absence_on_every_leg() {
     let wasm = run(&dir, &["--target", "wasm"]);
     assert_eq!(wasm, native, "the embedded wasm host differs from native");
 
-    // The stock artifact under wasmtime (skipped without the CLI).
     let wasm_file = dir.join("probe.wasm");
     let o = Command::new(almide_bin()).args(["build", "probe.almd", "--target", "wasm", "-o"]).arg(&wasm_file).current_dir(&dir).output().expect("spawn");
     assert!(o.status.success(), "stock build: {}", String::from_utf8_lossy(&o.stderr));

@@ -1,33 +1,3 @@
-//! `almide bench` (#1490 item 3): the perf suite's methodology as a
-//! user-facing subcommand — verify before timing, interleave-free single
-//! program, median headline.
-//!
-//! The methodology is the asset (research/benchmark/perf/bench.py):
-//! 1. run once and take the stdout as the REFERENCE;
-//! 2. every timed run's stdout must byte-match it — a workload whose
-//!    output drifts between runs is measuring different work, and the
-//!    bench refuses instead of averaging nonsense;
-//! 3. one warmup run is discarded, then N timed runs (default 5), the
-//!    headline is the MEDIAN (min/max shown beside it).
-//!
-//! THE BOUNDARY (#2980), the same on both legs: the headline times the
-//! program's own run, from entering `main` to its return. The native leg
-//! times it IN the process (a guard spliced into the generated `fn main`
-//! writes its elapsed nanoseconds to `ALMIDE_BENCH_MAIN_NS`); the wasm leg
-//! times the host's `main` call (`RunResult::main_secs`). Process spawn on
-//! native and validate + compile + instantiate on wasm are outside it, so
-//! the wasm/native ratio is steady-state code speed. Startup is not hidden:
-//! a second, `cold start` column times the whole run as a user pays it —
-//! spawn + run natively, compile + instantiate + run on the embedded host.
-//! Before the split the headline WAS the cold figure, and on the ~2 ms rows
-//! it measured Cranelift (2-3 ms a run) against process spawn (~1.2 ms),
-//! not generated code.
-//!
-//! Legs: default = the native release binary (the cargo cache makes
-//! repeat benches skip rustc); `--target wasm` = the embedded wasm host,
-//! timed in-process. Program output is suppressed during timing — the
-//! bench prints the measurement, not the workload.
-
 use std::time::Instant;
 
 use crate::err;
@@ -45,10 +15,6 @@ pub fn cmd_bench(file: &str, runs: u32, target: Option<&str>, args: &[String]) {
 }
 
 fn bench_native(file: &str, runs: u32, args: &[String]) {
-    // The program `almide run` builds (#4006: the v1-rendered, verified
-    // route, never the standard codegen alone), with its `[permissions] fs`
-    // scope (#4831) and the package's `[native-deps]` and `native/` modules
-    // (#3095), plus the in-process `main` timer.
     let source = match super::run::native_program_source(file) {
         Ok(s) => s,
         Err(e) => {
@@ -69,8 +35,6 @@ fn bench_native(file: &str, runs: u32, args: &[String]) {
             std::process::exit(1);
         }
     };
-    // In the private cache base (#4835): the timed binary writes this file
-    // through `std::fs::write`, which follows a link planted in a shared temp dir.
     let ns_file = super::private_path(&format!("bench-main-{}.ns", std::process::id()));
     let run_once = || -> Result<(Vec<u8>, Timing), String> {
         let _ = std::fs::remove_file(&ns_file);
@@ -88,8 +52,6 @@ fn bench_native(file: &str, runs: u32, args: &[String]) {
                 String::from_utf8_lossy(&out.stderr)
             ));
         }
-        // A missing file is a `main` that never returned normally (a
-        // `process.exit` skips the guard): refuse rather than time spawn.
         let main_ns: u128 = std::fs::read_to_string(&ns_file)
             .ok()
             .and_then(|t| t.trim().parse().ok())
@@ -100,19 +62,12 @@ fn bench_native(file: &str, runs: u32, args: &[String]) {
     let _ = std::fs::remove_file(&ns_file);
 }
 
-/// Splice the in-process `main` timer (module header) as `fn main`'s FIRST
-/// local, so it drops LAST: after the body, the stdout flush and every drop
-/// the body owns. Items inside the function body survive the rlib fast
-/// path's slimming (it keeps everything after the runtime boundary), so the
-/// timed binary is the one `almide run` would build, plus one `Instant`.
 fn inject_main_timer(rs_code: &str) -> Option<String> {
     const TIMER: &str = "    struct __AlmideBenchMain(std::time::Instant);\n    impl Drop for __AlmideBenchMain {\n        fn drop(&mut self) {\n            if let Some(p) = std::env::var_os(\"ALMIDE_BENCH_MAIN_NS\") {\n                let _ = std::fs::write(p, self.0.elapsed().as_nanos().to_string());\n            }\n        }\n    }\n    let __almide_bench_main = __AlmideBenchMain(std::time::Instant::now());\n";
     let at = rs_code.find("\nfn main() {\n")? + "\nfn main() {\n".len();
     Some(format!("{}{TIMER}{}", &rs_code[..at], &rs_code[at..]))
 }
 
-/// One timed run: `main` alone (the headline) and the whole run as a user
-/// pays it (the `cold start` column), both in seconds.
 struct Timing {
     main: f64,
     cold: f64,
@@ -126,8 +81,6 @@ fn bench_wasm(file: &str, runs: u32, args: &[String]) {
     let args = args.to_vec();
     let run_once = move || -> Result<(Vec<u8>, Timing), String> {
         let started = Instant::now();
-        // No 30 s epoch watchdog: its loop-header checks are the harness's
-        // cost, not the program's (1.9x on mandelbrot, #2150).
         let r = almide_wasm_run::run_wasm_unbounded_args(&bytes, &args).map_err(|e| format!("embedded wasm host: {e}"))?;
         let cold = started.elapsed().as_secs_f64();
         if r.exit != 0 {
@@ -142,8 +95,6 @@ fn run_bench<F>(file: &str, leg: &str, cold_what: &str, runs: u32, mut run_once:
 where
     F: FnMut() -> Result<(Vec<u8>, Timing), String>,
 {
-    // Reference + warmup in one: the first run's output is the contract
-    // every timed run must reproduce; its time is discarded.
     let (reference, _) = match run_once() {
         Ok(r) => r,
         Err(e) => {
@@ -176,8 +127,6 @@ where
         v.sort_by(|a, b| a.partial_cmp(b).expect("times are finite"));
     }
     let ms = |s: f64| s * 1000.0;
-    // The headline first (the ledger gate parses the first `median … ms` and
-    // the first `min …`), then the cold column under its own name.
     err(&format!(
         "bench {file} [{leg}]: median {:.2} ms (min {:.2}, max {:.2}, {} run(s) + 1 warmup, main() only, output verified identical across all runs); cold start median {:.2} ms (min {:.2}, {cold_what})",
         ms(mains[mains.len() / 2]),

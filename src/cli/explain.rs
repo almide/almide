@@ -1,13 +1,3 @@
-//! `almide explain --list [--json]` (#2149): every diagnostic code as one row
-//! — `code | mnemonic | severity | since | verdict` — so an agent can orient
-//! without knowing a code first.
-//!
-//! `mnemonic` and `verdict` are read from the embedded `docs/diagnostics/<CODE>.md`
-//! (its title and its `## Fix-it verdict`); `severity` and `since` from
-//! `docs/diagnostics/codes.toml`, embedded here. Rows are the documented codes;
-//! `tests/explain_list_test.rs` keeps that set equal to the set the compiler
-//! emits and checks every `severity` against the binary.
-
 use crate::out;
 
 const CODES_TOML: &str = include_str!("../../docs/diagnostics/codes.toml");
@@ -22,16 +12,12 @@ pub struct CodeRow {
     pub verdict: String,
 }
 
-/// The title after `# EXXX — `, minus a trailing `(warning)` (severity has its
-/// own column).
 fn mnemonic(doc: &str) -> String {
     let first = doc.lines().next().unwrap_or("");
     let title = first.split_once(" — ").map_or(first, |(_, t)| t).trim();
     title.strip_suffix("(warning)").unwrap_or(title).trim().to_string()
 }
 
-/// The first bold word of the `## Fix-it verdict` section: `mechanical`,
-/// `conditional` or `not-fixable`; `unstated` when the section is missing.
 fn verdict(doc: &str) -> String {
     doc.split("## Fix-it verdict")
         .nth(1)

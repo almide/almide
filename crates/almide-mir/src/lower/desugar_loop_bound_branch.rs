@@ -1,17 +1,3 @@
-// the bound-branch continuation lift of the loop flag rewrite (desugar_loop.rs),
-// include!-spliced at module level beside it (the 800-line ceiling the codopsy gate holds
-// this crate to).
-
-/// `let v = if c then d else { pre; let t = X!; tail }; rest` in a loop body (#4715) —
-/// a `!` inside an arm of a bound branch. The flag rewrite reads a `!` only in bind
-/// position, so this shape declined the whole loop and the `!` reached the bound return
-/// rule, whose exit leaves the loop's own state undropped. Move the continuation into
-/// the arms instead: the statement becomes the branch
-/// `if c then { let v = d; rest } else { pre; let t = X!; let v = tail; rest }`,
-/// whose arm blocks hold their `!` in bind position with everything after it behind
-/// it — the shape the flag rewrite places. No new value is built (the err arm of the
-/// flag rewrite needs no payload for `v`), so any bound type takes it. `None` when
-/// statement `i` is not a bound branch holding a `!`.
 fn loop_uw_bound_branch_continuation(
     stmts: &[IrStmt],
     i: usize,

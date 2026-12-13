@@ -3,7 +3,7 @@
 diff --git a/src/fetch/pack.rs b/src/fetch/pack.rs
 --- a/src/fetch/pack.rs
 +++ b/src/fetch/pack.rs
-@@ -110,7 +110,7 @@ fn err<T>(what: impl Into<String>) -> Result<T, String> {
+@@ -104,7 +104,7 @@ fn err<T>(what: impl Into<String>) -> Result<T, String> {
  fn inflate(data: &[u8], at: usize, size: usize) -> Result<(Vec<u8>, usize), String> {
      use miniz_oxide::inflate::TINFLStatus;
      use miniz_oxide::inflate::core::{DecompressorOxide, decompress, inflate_flags};

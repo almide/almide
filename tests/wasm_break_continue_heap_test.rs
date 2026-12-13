@@ -1,21 +1,3 @@
-//! #2745: `break` / `continue` in the statement positions the structural wasm
-//! leg lowers — `guard … else break|continue`, a statement-position `match`
-//! arm, nested under `if` — in every loop form (for over a list, a range, a
-//! map; while; nested loops; a loop inside a closure), each with a heap local
-//! bound in the body BEFORE the jump (C-256).
-//!
-//! Ownership: a body's heap locals are frame credits. The jump leaves them
-//! where a fall-through pass leaves them; the next pass's rebind (or the
-//! epilogue) releases them. The churn loop runs 3000 passes, so a per-edge
-//! leak would show as allocs > frees in the structural leg's allocation
-//! counters (`ALMIDE_WASM_ALLOC_COUNT`).
-//!
-//! Why a Rust test and not a `spec/wasm_cross` fixture: the incumbent renderer
-//! walls a break over a heap frame by design, and every `spec/` program is
-//! also swept by its walled-real ratchet, which this program would grow by
-//! five functions. The incumbent is being retired (#2739); the evidence lives
-//! here instead of loosening that ratchet.
-
 use std::process::Command;
 
 fn almide() -> String {
@@ -162,9 +144,6 @@ effect fn main() -> Unit = {
 
 const EXPECTED: &str = "CCC!\nnone\n17\n6\nr1:1,r2:1,r3:1,r3:3,r4:1,r4:3\n14\n0 4 43\nk=1;k=2;k=4;k=5;k=7\n2000\n";
 
-/// Runs `program` natively and on the structural wasm leg: both must print
-/// `expected`, the wasm leg must not fall back, and every allocation the
-/// structural leg makes must be released.
 fn assert_structural_parity_without_leaks(program: &str, expected: &str) {
     let dir = tempfile::tempdir().expect("tempdir");
     let src = dir.path().join("loops.almd");
@@ -207,13 +186,6 @@ fn break_and_continue_over_heap_locals_match_native_on_the_structural_leg_withou
     assert_structural_parity_without_leaks(PROGRAM, EXPECTED);
 }
 
-/// #3113: guard-else jumps in VALUE-returning fns, in the shapes the MIR rung
-/// walls (so they live here, not in spec/wasm_cross/guard_jump_in_value_fn.almd):
-/// nested loops where the inner guard jumps the inner loop and the outer guard
-/// the outer one, a `!` in a `while` body of an effect fn returning a Result,
-/// a guard in a match arm, and (#3115) a guard else BLOCK that runs statements
-/// before its `break` or ends in `err(..)!`. Each keeps a heap local live
-/// across the jump.
 const VALUE_FN_PROGRAM: &str = r#"fn nested_for(m: Int) -> Int = {
   var n = 0
   for i in 0..<m {

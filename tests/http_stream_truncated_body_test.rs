@@ -1,18 +1,3 @@
-//! A streamed body that ends before its framing says it is complete is an
-//! `err`, not a silent `ok` (owner decision 2026-10-17, by cross-language
-//! comparison: Go's io.ErrUnexpectedEOF, Python requests' ChunkedEncodingError,
-//! curl's exit 18, reqwest's body-stream error and fetch's stream error all
-//! report a truncated body). A body read through the call handle
-//! (`http.start`, then `read_new` until `poll` answers) answers it on native
-//! and on the embedded lane (`almide run --target wasm`) with C-328's
-//! protocol class, `malformed or incomplete response from "<url>"`, the text
-//! the buffered client already gives a truncated response. What arrived
-//! before the cut is still read first.
-//!
-//! The loopback server answers:
-//!   /length    `Content-Length: 20`, 5 bytes, then closes;
-//!   /chunked   one chunk, then closes without the terminal `0` chunk;
-//!   /whole     a complete `Content-Length` body (the control: still `ok`).
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
@@ -42,7 +27,6 @@ fn answer(mut s: TcpStream) {
     };
     let _ = s.write_all(reply);
     let _ = s.flush();
-    // Let the delivered bytes arrive as their own read before the close.
     std::thread::sleep(Duration::from_millis(150));
 }
 

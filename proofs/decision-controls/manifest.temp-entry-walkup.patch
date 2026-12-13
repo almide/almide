@@ -3,7 +3,7 @@
 diff --git a/src/project.rs b/src/project.rs
 --- a/src/project.rs
 +++ b/src/project.rs
-@@ -924,7 +924,7 @@
+@@ -975,7 +975,7 @@ pub fn manifest_for_entry(entry: &str) -> Option<std::path::PathBuf> {
      let path = std::path::Path::new(entry);
      let canon = path.canonicalize().ok();
      if let Some(c) = &canon {

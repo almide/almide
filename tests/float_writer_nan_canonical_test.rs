@@ -1,17 +1,3 @@
-//! C-210 over the whole bytes float-writer family (#3658).
-//!
-//! Every bytes float writer is a NaN-observation boundary: the appends
-//! (`append_f32/f64_le/be`) and the in-place puts (`put_f32/f64_le/be`).
-//! Each writes the canonical NaN — f64 `0x7FF8000000000000`, f32 `0x7FC00000`
-//! — on native and on `--target wasm`, whatever sign and payload the NaN
-//! carries. Before #3658 only the appends canonicalized; the in-place writes
-//! put the raw bits in the buffer on both backends while the interpreter
-//! canonicalized, so the third oracle disagreed with both.
-//!
-//! The NaN comes from `float.from_bits(-256)`: sign set, a low payload — the
-//! pattern no host's arithmetic produces, so a raw write cannot pass by
-//! accident on aarch64 (where `0.0 / 0.0` is already canonical). The bits are
-//! read through an `effect fn` so the folder cannot see the value.
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -58,8 +44,6 @@ fn has_wasmtime() -> bool {
     Command::new("wasmtime").arg("--version").output().is_ok()
 }
 
-/// (exit code, stdout, stderr), or `None` for the exit code when the run was
-/// killed at the per-run limit — a hang is a failure, never a wait.
 fn run_limited(mut cmd: Command) -> (Option<i32>, String, String) {
     let mut child = cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("spawn almide");
     let (mut so, mut se) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());

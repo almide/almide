@@ -1,5 +1,3 @@
-//! Preserve the checked entry declaration through native rendering.
-//! Plain and effect mains have different Result handling in the standard route.
 use std::cell::Cell;
 thread_local! {
     static EFFECT_MAIN: Cell<Option<bool>> = const { Cell::new(None) };

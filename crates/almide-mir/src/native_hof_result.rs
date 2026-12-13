@@ -1,6 +1,3 @@
-// Runtime tuple results use Rust tuples; native MIR slots use generated structs.
-// Derive this conversion from the declaration and its bound type parameters.
-
 fn has_runtime_tuple(d: &DTy) -> bool {
     match d {
         DTy::Tuple(_) => true,
@@ -11,17 +8,10 @@ fn has_runtime_tuple(d: &DTy) -> bool {
     }
 }
 
-/// Evaluate the runtime expression exactly once, transferring each payload
-/// into its declared native field. No layout casts or positional byte reads.
 fn runtime_result_as(env: &Env, d: &DTy, code: &str, native: NTy) -> Option<String> {
-    // A concrete call already has a checked tuple/container identity. A
-    // structural runtime tuple must rebuild that exact type, so a subsequent
-    // callback sees the same type it was checked against.
     convert_callback_value(env, d, native, code, true)
 }
 
-/// Explicit runtime payloads differ from MIR lanes even without a tuple.
-/// Generic type variables remain bound to their native value representation.
 fn has_value_conversion(d: &DTy) -> bool {
     match d {
         DTy::Tuple(_) | DTy::Float | DTy::Bool | DTy::Unit => true,
@@ -79,9 +69,6 @@ mod tuple_result_tests {
     }
 }
 
-/// A representation-specialized body can disagree with a concrete source
-/// result. Leave its call sites borrowing until the runtime adapter resolves
-/// that representation; moving first would forbid the adapter and its proof.
 pub(crate) fn representation_adapters_needed(functions: &[MirFunction], sigs: &NativeSigs) -> BTreeSet<String> {
     let mut pinned = BTreeSet::new();
     for caller in functions {

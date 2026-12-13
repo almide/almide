@@ -1,7 +1,3 @@
-//! v1 walls, round 23 (family B): shapes the native render refused, now
-//! rendered, each checked against its expected output on the native render
-//! and on wasm.
-
 fn render(src: &str) -> Result<String, String> {
     let src = src.to_string();
     std::thread::Builder::new()
@@ -34,11 +30,6 @@ fn both(src: &str, want: &str) {
     assert_eq!(run(src, Some("wasm")), want);
 }
 
-// A string-match command interpreter over `mut` params: a `!` call through a
-// `mut` param, then a guard raising `err`, beside a `_ => err(…)` arm. The err
-// carry pairs that raise with the buffers as `match err((msg, …)) { … }`, a
-// known constructor whose payload allocates; it now reduces to the arm it
-// selects, binding the payload once.
 const MUT_PARAM_COMMANDS: &str = r#"
 type Obj =
   | ONum(Int)

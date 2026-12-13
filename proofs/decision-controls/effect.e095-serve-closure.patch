@@ -3,8 +3,8 @@
 diff --git a/crates/almide-frontend/src/concurrent_reach_closed.rs b/crates/almide-frontend/src/concurrent_reach_closed.rs
 --- a/crates/almide-frontend/src/concurrent_reach_closed.rs
 +++ b/crates/almide-frontend/src/concurrent_reach_closed.rs
-@@ -44,6 +44,9 @@
-     /// collect the locals the argument reads.
+@@ -22,6 +22,9 @@ pub struct ClosureFinding {
+ impl<'a> Analyzer<'a> {
      pub(super) fn check_served_app(&mut self, app: &'a Expr, kind: &SlotKind, wrapper: Option<&str>, scope: &mut Scope<'a>) {
          let SlotKind::Handler { surface, closed: true } = kind else { return };
 +        if !surface.is_empty() {

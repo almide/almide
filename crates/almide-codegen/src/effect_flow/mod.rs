@@ -41,7 +41,6 @@ use scan::{may_hold_fn, Scan, Shared};
 
 pub(crate) use crate::pass_effect_inference::{foreign_code, module_to_effect, runtime_name_to_effect, ForeignCode};
 
-/// The solved graph of a program.
 struct Solved<'a> {
     g: Graph,
     ix: Index<'a>,
@@ -242,17 +241,8 @@ fn scan_function(program: &IrProgram, ix: &Index<'_>, pools: &Pools, callees: &c
             if declared != 0 {
                 let kind = if func.extern_attrs.is_empty() { "@inline_rust" } else { "@extern" };
                 let label = format!("{kind} {}", func.name);
-                // Categories only: a plain-`fn` `@extern` is the JS / native
-                // host's synchronous import, callable from a pure fn (#4159
-                // leaves its effect bit to a ruling; see ADR-0026's note).
                 scan.g.push(Edge::Const { to: info.own, cats: declared, sym: None, label: Some(label) });
             }
-            // The effect bit (#4151): an `effect fn` runs effects by its
-            // declaration, so calling it — or calling a value that holds it —
-            // carries the bit.
-            // An `effect fn` whose foreign body only ends the program
-            // (`process.exit: -> Never`) is ADR-0022's abort, which a plain
-            // fn may do — the lowered `assert` arm calls it.
             let only_aborts = is_foreign_bodied(func) && matches!(func.ret_ty, Ty::Never);
             if func.is_effect && !only_aborts {
                 scan.g.push(Edge::Const { to: info.own, cats: graph::EFFECT_FN, sym: None, label: None });
@@ -282,7 +272,6 @@ fn declared_by_foreign_code(g: &mut Graph, program: &IrProgram, table: usize, co
     }
 }
 
-// A variable table's top-level `let`s.
 fn scan_top_lets(scan: &mut Scan<'_, '_>, program: &IrProgram, ix: &Index<'_>, table: usize) {
     let lets = match table {
         0 => &program.top_lets,
@@ -297,27 +286,10 @@ fn scan_top_lets(scan: &mut Scan<'_, '_>, program: &IrProgram, ix: &Index<'_>, t
     }
 }
 
-/// A function whose body is not Almide the scan can read: an `@intrinsic`
-/// (`= _`, the runtime implements it) or any other hole body. Before #4152
-/// its empty body was scanned as "performs nothing", so `list.map(xs,
-/// fs.read_text)` charged no category and no effect bit to anyone.
 pub(super) fn is_foreign_bodied(func: &IrFunction) -> bool {
     matches!(func.body.kind, IrExprKind::Hole) || func.attrs.iter().any(|a| a.name.as_str() == "intrinsic")
 }
 
-/// What a foreign body is assumed to do with its parameters (#4152). A
-/// parameter of fn type is a callback: the body runs it (the call site is
-/// charged with the argument's set — transparent, ADR-0009 D2 / ADR-0026
-/// D1) and does not keep it — no stdlib `@intrinsic` stores a callback in
-/// what it returns (`http.serve` runs its handler). Any other parameter that
-/// may hold a fn (a type variable: `list.push(xs, x)`, `fold`'s `init`) may
-/// be stored or handed to a callback: it escapes into the pools at each call
-/// site, at the argument's own type, and the result is read back from the
-/// pools there at the call's type (`Scan::user_call`). Its declared
-/// category is charged where it is used — a call (`Scan::call`) or a
-/// reference to it as a value (`Scan::fn_ref`) — not on the declaration,
-/// which `[permissions]` would otherwise judge whether or not anything uses
-/// it.
 fn foreign_summary(scan: &mut Scan<'_, '_>, func: &IrFunction) {
     for (i, p) in func.params.iter().enumerate() {
         if matches!(p.ty, Ty::Fn { .. }) {
@@ -327,9 +299,6 @@ fn foreign_summary(scan: &mut Scan<'_, '_>, func: &IrFunction) {
     }
 }
 
-/// A fn taken as a value can be called from anywhere: it is charged with
-/// everything it performs once its parameters receive untracked values, and
-/// what it returns is untracked.
 fn wire_taken(ix: &Index<'_>, pools: &Pools, taken: &BTreeSet<FnIx>, g: &mut Graph) {
     for &f in taken {
         let info = &ix.fns[f];

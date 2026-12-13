@@ -1,11 +1,3 @@
-//! #2186 step 3: a local is bound in exactly ONE function. The optimizer's
-//! branch-lift helpers used to reuse the enclosing fn's VarIds as their
-//! params, so every VarId-keyed ownership annotation had to be second-guessed
-//! with a "fn-local truth" gate wherever the helper was rendered. The helpers
-//! now take fresh ids (`optimize/branch_lift.rs`), and `verify_ir` refuses
-//! a program that binds one id in two functions — so the next producer to
-//! share ids fails loudly instead of miscompiling quietly.
-
 use std::process::Command;
 use almide::ir::*;
 use almide::types::Ty;
@@ -46,7 +38,6 @@ fn a_var_id_bound_in_two_functions_is_refused() {
     let shared = vt.alloc(sym("x"), Ty::Int, Mutability::Let, None);
     let own = vt.alloc(sym("y"), Ty::Int, Mutability::Let, None);
     let read = |v: VarId| e(IrExprKind::Var { id: v }, Ty::Int);
-    // `f(x) = x` and `g(x) = x` — the same VarId as both params.
     let bad = IrProgram {
         functions: vec![func("f", vec![param(shared, Ty::Int)], read(shared)), func("g", vec![param(shared, Ty::Int)], read(shared))],
         var_table: vt.clone(),
@@ -54,7 +45,6 @@ fn a_var_id_bound_in_two_functions_is_refused() {
     };
     let errors = almide::ir::verify_program(&bad);
     assert!(errors.iter().any(|e| e.message.contains("VarId(0) is bound in two functions: 'f' and 'g'")), "{errors:?}");
-    // A binder inside the body counts too: `h() = { let x = 1; x }` reuses f's param id.
     let bind = IrStmt { kind: IrStmtKind::Bind { var: shared, mutability: Mutability::Let, ty: Ty::Int, value: e(IrExprKind::LitInt { value: 1 }, Ty::Int) }, span: None };
     let body = e(IrExprKind::Block { stmts: vec![bind], expr: Some(Box::new(read(shared))) }, Ty::Int);
     let bad = IrProgram {
@@ -64,7 +54,6 @@ fn a_var_id_bound_in_two_functions_is_refused() {
     };
     let errors = almide::ir::verify_program(&bad);
     assert!(errors.iter().any(|e| e.message.contains("bound in two functions: 'f' and 'h'")), "{errors:?}");
-    // Distinct ids: clean.
     let good = IrProgram {
         functions: vec![func("f", vec![param(shared, Ty::Int)], read(shared)), func("g", vec![param(own, Ty::Int)], read(own))],
         var_table: vt,
@@ -75,8 +64,6 @@ fn a_var_id_bound_in_two_functions_is_refused() {
 
 #[test]
 fn a_module_table_is_its_own_namespace_before_unification() {
-    // Pre-unify, a module fn's VarId(0) indexes the MODULE's table: not the
-    // root's VarId(0).
     let mut root = VarTable::new();
     let r = root.alloc(sym("x"), Ty::Int, Mutability::Let, None);
     let mut mt = VarTable::new();
@@ -91,10 +78,6 @@ fn a_module_table_is_its_own_namespace_before_unification() {
     assert!(almide::ir::verify_program(&program).is_empty(), "{:?}", almide::ir::verify_program(&program));
 }
 
-/// End to end: a lifted branch helper's params are fresh, so the helper's
-/// own last-use analysis moves them (no clone per call) and the enclosing
-/// loop binder moves into the call — the shape the shared ids used to
-/// force into `.clone()` on both sides.
 #[test]
 fn a_lifted_branch_helper_owns_fresh_params() {
     let dir = std::env::temp_dir().join(format!("almide-binder-ownership-{}", std::process::id()));

@@ -1,12 +1,3 @@
-//! #3534: wasm `list.flatten` concatenated each inner list onto a growing
-//! result, re-copying it every time — 800,000 one-element lists took 32.5 s
-//! on wasm while native was linear. It now sums the inner lengths, allocates
-//! once and copies each inner payload in order.
-//!
-//! The pin is the byte count the embedded host's allocation counter reports,
-//! not a time: the quadratic form allocated the sum of every intermediate
-//! result (~2·n² bytes of i64 slots), the linear form the inner lists, the
-//! result and nothing else.
 use std::process::Command;
 
 const SOURCE: &str = r#"type P = { x: Int }
@@ -54,8 +45,6 @@ fn wasm_flatten_is_linear_and_agrees_with_native() {
             .unwrap_or_else(|| panic!("no {k} in {counts}"))
     };
     assert_eq!(field("live="), 0, "{counts}");
-    // 200,000 inner blocks (~24 B each), the outer spine and the result:
-    // well under 16 MB. The quadratic form allocated ~80 GB.
     let bytes = field("bytes=");
     assert!(bytes < 16_000_000, "flatten allocated {bytes} bytes — quadratic again? {counts}");
 }

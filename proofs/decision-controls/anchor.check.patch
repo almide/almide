@@ -3,17 +3,17 @@
 diff --git a/crates/almide-anchor-check/src/lib.rs b/crates/almide-anchor-check/src/lib.rs
 --- a/crates/almide-anchor-check/src/lib.rs
 +++ b/crates/almide-anchor-check/src/lib.rs
-@@ -273,7 +273,7 @@ pub fn bundle_records(bundle: &[u8], property: &str) -> Result<Vec<(String, Stri
- /// events were not handed over — refused, never judged as none
- /// (decision row anchor.check).
+@@ -284,7 +284,7 @@ pub fn bundle_records(bundle: &[u8], property: &str) -> Result<Vec<(String, Stri
+ }
+ 
  fn required_witness(bundle: &[u8], property: &str) -> Result<String, String> {
 -    if bundle_records(bundle, property)?.iter().any(|(f, _)| f == "(program)") {
 +    if true || bundle_records(bundle, property)?.iter().any(|(f, _)| f == "(program)") {
          bundle_witness(bundle, property)
      } else {
          Err(format!("bundle: no `{property}` record — an absent witness is not an empty one"))
-@@ -288,7 +288,7 @@ fn required_witness(bundle: &[u8], property: &str) -> Result<String, String> {
- /// Returns how many certified functions did not ship (`-`: no bytes).
+@@ -293,7 +293,7 @@ fn required_witness(bundle: &[u8], property: &str) -> Result<String, String> {
+ 
  fn rc_frames_cover(bundle: &[u8], anchors: &str, frames: Option<&[(usize, String)]>) -> Result<usize, String> {
      let certified: Vec<String> = bundle_records(bundle, "ownership")?.into_iter().map(|(f, _)| f).collect();
 -    if certified.is_empty() {

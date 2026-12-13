@@ -1,22 +1,9 @@
-//! A non-2xx answer is the response, not an err, on every leg, and its status
-//! is the code alone — no reason phrase (owner ruling 2026-10-17). wasi:http
-//! hands the guest a status code and no reason phrase, so a leg on it cannot
-//! spell one. The streaming clients that refused a non-2xx as
-//! `HTTP <status>: <body>` are gone (R-http-01): the call handle and `send`
-//! answer `ok` with the status and the body.
-//!
-//! The server answers every request `404` with a reason phrase no table
-//! would produce (`Gone Fishing`), so a leg that still renders the line's
-//! reason, or one that renders a table's, is visible. The handle and `send`
-//! run on native (`almide run`) and on the embedded lane
-//! (`almide run --target wasm`), and both print the expected bytes.
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-/// Read one request (head plus its Content-Length body) and answer 404.
 fn answer(mut s: TcpStream) {
     let _ = s.set_read_timeout(Some(Duration::from_secs(10)));
     let mut buf = Vec::new();
@@ -73,9 +60,6 @@ effect fn main() -> Unit = {{
     )
 }
 
-/// The handle (op 53) and the framed client (op 65) are served by different
-/// wasm hosts, so each runs as its own program: one artifact naming both is
-/// refused at check time (E081).
 const CALLS: &[(&str, &str)] = &[
     ("said(\"handle\", http.wait(http.start(http.new_request(\"GET\", url, \"\", []), { total_ms: 20000, idle_ms: 0 })!))", "handle ok 404 gone\n"),
     ("said(\"send\", http.send(http.new_request(\"GET\", url, \"\", [])))", "send ok 404 gone\n"),

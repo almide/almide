@@ -1,13 +1,3 @@
-//! A fused chain's source is borrowed or consumed by what the steps do with
-//! each ELEMENT, not by the combinator's `@consume(xs)` slot (#2287): a
-//! `Copy` element, or a heap element every receiving lambda only reads,
-//! leaves the source param `&[T]` and iterates it from a borrow — `.iter()`
-//! with `&T` binders when no element is ever cloned, `.iter().cloned()` when
-//! a `for` body still copies its binder; an element that is returned, built
-//! into the collected list or concatenated keeps the source owned, so the
-//! last-use caller moves and the chain moves each element out for free. A
-//! `for` loop over a list is the same iteration and follows the same rule.
-//! Both legs print the same thing.
 use std::process::Command;
 
 const PROGRAM: &str = r#"fn mapped(ns: List[Int]) -> List[Int] = ns |> list.map((n) => n * 2)
@@ -74,8 +64,6 @@ fn a_chain_source_is_borrowed_unless_a_step_needs_the_element_owned() {
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let rust = String::from_utf8_lossy(&out.stdout).into_owned();
 
-    // `Copy` elements: the source is a borrow whatever the step does, and a
-    // caller that reads its list twice clones nothing.
     for (name, sig, iter) in [
         ("mapped", "pub fn mapped(ns: &[i64])", "(ns).iter().cloned()"),
         ("total", "pub fn total(ns: &[i64])", "(ns).iter().cloned()"),
@@ -86,8 +74,6 @@ fn a_chain_source_is_borrowed_unless_a_step_needs_the_element_owned() {
     let s = fn_sig_and_body(&rust, "twice");
     assert!(s.starts_with("pub fn twice(xs: &[i64])") && !s.contains("clone"), "{s}");
 
-    // Heap elements every step only reads: the source is a borrow and the
-    // steps bind `&T` — no element is cloned, not even for `format!`.
     for (name, sig) in [
         ("lens", "pub fn lens(ws: &[AlmideString])"),
         ("interp", "pub fn interp(ws: &[AlmideString])"),
@@ -97,30 +83,21 @@ fn a_chain_source_is_borrowed_unless_a_step_needs_the_element_owned() {
         assert!(s.starts_with(sig) && s.contains("(ws).iter().map("), "{name}:\n{s}");
         assert!(!s.contains("clone"), "{name} must not clone an element it only reads:\n{s}");
     }
-    // A filter-family step off `.iter()` receives `&&T`: its prepared
-    // rebinding derefs once instead of cloning.
     let s = fn_sig_and_body(&rust, "kept");
     assert!(s.starts_with("pub fn kept(ws: &[AlmideString])") && s.contains("(ws).iter().filter(") && s.contains("= (*w);"), "{s}");
     assert!(!s.contains("clone"), "{s}");
     let s = fn_sig_and_body(&rust, "has");
     assert!(s.starts_with("pub fn has(ws: &[AlmideString], t: &str)") && s.contains("(ws).iter().any(") && s.contains("w.as_str()"), "{s}");
 
-    // An element that leaves the chain owned — concatenated, returned as the
-    // mapped value, collected by a filter — keeps the source consumed: the
-    // caller's last use moves the list and each element moves out for free.
     for (name, sig) in [
         ("shouted", "pub fn shouted(ws: AlmideList<AlmideString>)"),
         ("echo", "pub fn echo(ws: AlmideList<AlmideString>)"),
         ("long", "pub fn long(ws: AlmideList<AlmideString>)"),
     ] {
         let s = fn_sig_and_body(&rust, name);
-        // One `map` collected consumes through `map_owned`, which rewrites a
-        // unique block in place as std's in-place collect did.
         assert!(s.starts_with(sig) && (s.contains("(ws).into_iter()") || s.contains("AlmideList::map_owned(ws, ")), "{name}:\n{s}");
     }
 
-    // A `for` loop is the same iteration: a body that only reads its binder
-    // borrows the list; one that concatenates it needs it owned.
     let s = fn_sig_and_body(&rust, "loop_len");
     assert!(s.starts_with("pub fn loop_len(ws: &[AlmideString])") && s.contains("for w in ws.iter() {"), "{s}");
     let s = fn_sig_and_body(&rust, "joined");

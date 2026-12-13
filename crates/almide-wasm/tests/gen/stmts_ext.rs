@@ -1,7 +1,3 @@
-// Generator statement arms included into fuzz_differential's Gen impl
-// (split for the file-size discipline; `include!` splices ITEM-position
-// methods, so this file holds bare fns inside the enclosing impl).
-
 impl Gen {
     fn stmt_map_from_list(&mut self, depth: usize) {
         let name = self.fresh();
@@ -34,14 +30,8 @@ impl Gen {
         let name = lists[self.rng.below(lists.len())].clone();
         let v = self.expr(Ty::Int, depth.saturating_sub(1));
         self.line(&format!("list.push({name}, {v})"));
-        // Observe the mutation so pushes aren't dead code.
         self.line(&format!("println(int.to_string(list.len({name})))"));
     }
-    /// A BOUND range (C-238): sometimes head-only (the counting-path
-    /// deferral), sometimes measured right here — and the var is also
-    /// registered as a plain ListInt, so later statements may index or
-    /// iterate it, exercising the analysis' disqualifying shapes against
-    /// the interp's materializing answer.
     fn stmt_range_bind(&mut self) {
         let name = self.fresh();
         let lo = self.rng.below(5) as i64 - 1;
@@ -83,18 +73,11 @@ impl Gen {
         self.vars.push(Var { name: b, ty: Ty::Str, mutable: false });
     }
 
-    /// A map/filter → fold pipeline whose callbacks are sometimes PURE
-    /// (the fusion path) and sometimes PRINTING (the refusal path, where
-    /// the oracle's stage order — all maps, then all filters, then the
-    /// fold — must survive verbatim). Pins stage 58's soundness boundary
-    /// from both sides.
     fn stmt_fuse_pipeline(&mut self, depth: usize) {
         let name = self.fresh();
         let src = self.expr(Ty::ListInt, depth.saturating_sub(1));
         let x = self.fresh();
         let map_body = if self.rng.chance(30) {
-            // impure: the map callback prints each element — MUST refuse
-            // fusion and keep all-maps-first ordering.
             format!("{{\n    println(\"m${{{x}}}\")\n    {x} * 3 + 1\n  }}")
         } else {
             format!("{x} * 3 + 1")
@@ -112,11 +95,6 @@ impl Gen {
         self.vars.push(Var { name, ty: Ty::Int, mutable: false });
     }
 
-    /// Constant-divisor division/remainder over the EDGE domain (the
-    /// strength-reduction net, written BEFORE the optimization): known
-    /// literal divisors both signs, dividends spanning 0/±1/±MAX/MIN,
-    /// every result printed so the mul-shift path must agree with
-    /// i64.div_s/rem_s bit-for-bit, truncation toward zero included.
     fn stmt_div_edges(&mut self) {
         const DIVS: &[i64] = &[2, 3, 4, 5, 7, 8, 10, 16, 100, 999983, -2, -3, -7, -8, -100];
         let xs = [
@@ -134,18 +112,11 @@ impl Gen {
         self.line(&format!("println(int.to_string({x} / {d}) + \"|\" + int.to_string({x} % {d}))"));
     }
 
-    /// A deterministic-budget region whose loop length and declared
-    /// nanoseconds are RANDOM, so the fixed seed range lands on both
-    /// sides of the exhaustion boundary — the two legs must agree on
-    /// every verdict, EIP-150 nesting included (ALS-DT2).
     fn stmt_fuel_region(&mut self) {
         self.needs_effect = true;
         let name = self.fresh();
         let k = self.rng.below(9);
         let ns = self.rng.below(3 * (k + 6));
-        // BOTH cut placements (C-320: placement is unobservable) — the
-        // callee-loop shape and the direct-in-arm shape, which exercises
-        // the cut's exit-bookkeeping repair on every leg.
         if self.rng.chance(50) {
             self.needs_fuel_helper = true;
             self.line(&format!(
@@ -161,11 +132,6 @@ impl Gen {
         self.vars.push(Var { name, ty: Ty::Int, mutable: false });
     }
 
-
-    /// An fs ROUND TRIP in a temp dir — HOST-ORACLE MODE ONLY (the
-    /// reference interpreter abstains on host fs; the released native
-    /// binary referees instead). Every printed observable is path-free
-    /// and the content is seed-derived.
     fn stmt_fs_roundtrip(&mut self) {
         self.needs_effect = true;
         self.needs_fs = true;
@@ -190,10 +156,6 @@ impl Gen {
     fn expr_list(&mut self, depth: usize) -> String {
             match self.rng.below(8) {
                 6 => {
-                    // take/drop with counts spanning 0 / in-range /
-                    // past-len / NEGATIVE (take: whole list, drop: empty —
-                    // the v0 asymmetry; the stage-63 take inversion hid
-                    // because no generated program observed take's value).
                     let src = self.expr(Ty::ListInt, depth - 1);
                     let f = ["take", "drop"][self.rng.below(2)];
                     let n = [0i64, 1, 2, 9, -1][self.rng.below(5)];
@@ -205,9 +167,6 @@ impl Gen {
                     format!("list.insert({src}, {i}, {})", self.expr(Ty::Int, depth - 1))
                 }
                 5 => {
-                    // Slice — start is OFTEN 0 (the everyday form): mutant
-                    // 010's survival exposed that no exercised program
-                    // sliced from zero.
                     let src = self.expr(Ty::ListInt, depth - 1);
                     let a = self.rng.below(2);
                     let b = a + self.rng.below(4);
@@ -219,7 +178,6 @@ impl Gen {
                     format!("[{}]", items.join(", "))
                 }
                 1 => format!("({} + {})", self.expr(Ty::ListInt, depth - 1), self.expr(Ty::ListInt, depth - 1)),
-                // HOF callbacks — inlined lambdas over the new machinery.
                 2 => {
                     let p = self.fresh();
                     let src = self.expr(Ty::ListInt, depth - 1);
@@ -240,11 +198,7 @@ impl Gen {
             }
     }
 
-    /// C-319 shared-cell captures: a mutated var reaches through a
-    /// closure in BOTH directions — closure-side writes observed
-    /// outside, outside rebinds observed by later closure calls.
     fn stmt_cell_capture(&mut self) {
-        // E011: closure-side mutation demands an effect fn.
         self.needs_effect = true;
         let (v, f, x) = (self.fresh(), self.fresh(), self.fresh());
         let (a1, a2, a3) = (self.rng.below(9), self.rng.below(7), self.rng.below(7));

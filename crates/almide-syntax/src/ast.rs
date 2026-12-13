@@ -4,8 +4,6 @@ use crate::intern::Sym;
 #[path = "ast_json.rs"]
 mod json;
 
-// Almide AST types — mirrors src/ast.ts
-
 /// Unique expression identifier. Eliminates span-collision bugs in type lookups.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub struct ExprId(pub u32);
@@ -439,17 +437,17 @@ pub struct Param {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Visibility {
-    Public,   // default — anyone can access
-    Mod,      // same project only, not external packages
-    Local,    // this file only
+    Public,
+    Mod,
+    Local,
 }
 
 /// @extern(target, "module", "function") annotation for FFI declarations.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExternAttr {
-    pub target: Sym,     // "rust" or "ts"
-    pub module: Sym,     // e.g., "fast_lib"
-    pub function: Sym,   // e.g., "reverse"
+    pub target: Sym,
+    pub module: Sym,
+    pub function: Sym,
     /// `returns: promise` (#3371): the JS hook bound by
     /// `@extern(wasm, "js", ...)` answers with a Promise, so the generated
     /// JS host suspends on it through JSPI. Only that target/module takes
@@ -461,8 +459,8 @@ pub struct ExternAttr {
 /// @export(c, "symbol") annotation — export function with C ABI.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExportAttr {
-    pub target: Sym,     // "c"
-    pub symbol: Sym,     // e.g., "bridge_add"
+    pub target: Sym,
+    pub symbol: Sym,
     /// `returns: address` (#4519): an `@export(wasm, "sym", returns: address)`
     /// fn returning a Region crosses as the view's data address alone, one
     /// value in the memory's address width, instead of A1's `(ptr, len)`
@@ -732,8 +730,6 @@ impl Program {
     }
 }
 
-// ── Generic AST visitor ──
-
 /// Apply `f` to every `Expr` node reachable from a `Program`.
 pub fn visit_exprs_mut(program: &mut Program, f: &mut impl FnMut(&mut Expr)) {
     for decl in program.decls.iter_mut() { visit_decl_exprs_mut(decl, f); }
@@ -817,22 +813,18 @@ fn visit_pattern_exprs_mut(pat: &mut Pattern, f: &mut impl FnMut(&mut Expr)) {
     }
 }
 
-/// Visits each element of an expression slice (List/Tuple/Fan payloads).
 fn visit_exprs_slice_mut(exprs: &mut [Expr], f: &mut impl FnMut(&mut Expr)) {
     for e in exprs.iter_mut() { visit_expr_mut(e, f); }
 }
 
-/// Visits each key/value pair of a map literal.
 fn visit_map_entries_mut(entries: &mut [(Expr, Expr)], f: &mut impl FnMut(&mut Expr)) {
     for (k, v) in entries.iter_mut() { visit_expr_mut(k, f); visit_expr_mut(v, f); }
 }
 
-/// Visits each field value of a record literal (Record/SpreadRecord payloads).
 fn visit_field_inits_mut(fields: &mut [FieldInit], f: &mut impl FnMut(&mut Expr)) {
     for fi in fields.iter_mut() { visit_expr_mut(&mut fi.value, f); }
 }
 
-/// Visits pattern/guard/body of each match arm.
 fn visit_match_arms_mut(arms: &mut [MatchArm], f: &mut impl FnMut(&mut Expr)) {
     for arm in arms.iter_mut() {
         visit_pattern_exprs_mut(&mut arm.pattern, f);
@@ -841,12 +833,10 @@ fn visit_match_arms_mut(arms: &mut [MatchArm], f: &mut impl FnMut(&mut Expr)) {
     }
 }
 
-/// Visits a statement list (Block/ForIn/While bodies).
 fn visit_stmts_mut(stmts: &mut [Stmt], f: &mut impl FnMut(&mut Expr)) {
     for s in stmts.iter_mut() { visit_stmt_exprs_mut(s, f); }
 }
 
-/// Visits the embedded expressions of an interpolated string.
 fn visit_string_parts_mut(parts: &mut [StringPart], f: &mut impl FnMut(&mut Expr)) {
     for part in parts.iter_mut() {
         if let StringPart::Expr { expr: e } = part { visit_expr_mut(e, f); }
@@ -860,7 +850,6 @@ fn visit_string_parts_mut(parts: &mut [StringPart], f: &mut impl FnMut(&mut Expr
 pub fn visit_expr_mut(expr: &mut Expr, f: &mut impl FnMut(&mut Expr)) {
     f(expr);
     match &mut expr.kind {
-        // ── One child ──
         ExprKind::Member { object: e, .. } | ExprKind::TupleIndex { object: e, .. }
         | ExprKind::Unary { operand: e, .. } | ExprKind::Lambda { body: e, .. }
         | ExprKind::Try { expr: e } | ExprKind::Unwrap { expr: e }
@@ -870,7 +859,6 @@ pub fn visit_expr_mut(expr: &mut Expr, f: &mut impl FnMut(&mut Expr)) {
         | ExprKind::Scoped { body: e, .. }
         | ExprKind::TypeAscription { expr: e, .. } => visit_expr_mut(e, f),
 
-        // ── Two children, left to right ──
         ExprKind::Binary { left: a, right: b, .. } | ExprKind::Pipe { left: a, right: b }
         | ExprKind::Compose { left: a, right: b }
         | ExprKind::UnwrapOr { expr: a, fallback: b }
@@ -880,7 +868,6 @@ pub fn visit_expr_mut(expr: &mut Expr, f: &mut impl FnMut(&mut Expr)) {
             visit_expr_mut(b, f);
         }
 
-        // ── Three children ──
         ExprKind::If { cond: a, then: b, else_: c }
         | ExprKind::IfLet { scrutinee: a, then: b, else_: c, .. } => {
             visit_expr_mut(a, f);
@@ -888,13 +875,11 @@ pub fn visit_expr_mut(expr: &mut Expr, f: &mut impl FnMut(&mut Expr)) {
             visit_expr_mut(c, f);
         }
 
-        // ── A flat sequence of children ──
         ExprKind::List { elements: xs } | ExprKind::Tuple { elements: xs }
         | ExprKind::Fan { exprs: xs, .. } | ExprKind::FanSettle { arms: xs } => {
             visit_exprs_slice_mut(xs, f)
         }
 
-        // ── Name-tagged children ──
         ExprKind::MapLiteral { entries } => visit_map_entries_mut(entries, f),
         ExprKind::Record { fields, .. } => visit_field_inits_mut(fields, f),
         ExprKind::SpreadRecord { base, fields } => {
@@ -902,9 +887,6 @@ pub fn visit_expr_mut(expr: &mut Expr, f: &mut impl FnMut(&mut Expr)) {
             visit_field_inits_mut(fields, f);
         }
 
-        // ── The fan family: `f` is applied SHALLOWLY to the budget and the
-        //    body/arms (no recursion into their subtrees) — the pre-existing
-        //    contract, kept verbatim.
         ExprKind::FanBounded { budget, body } => {
             f(budget);
             f(body);
@@ -923,7 +905,6 @@ pub fn visit_expr_mut(expr: &mut Expr, f: &mut impl FnMut(&mut Expr)) {
             f(body);
         }
 
-        // ── Shapes with their own traversal order ──
         ExprKind::Call { callee, args, named_args, .. } => {
             visit_expr_mut(callee, f);
             visit_exprs_slice_mut(args, f);
@@ -941,7 +922,6 @@ pub fn visit_expr_mut(expr: &mut Expr, f: &mut impl FnMut(&mut Expr)) {
         }
         ExprKind::InterpolatedString { parts, .. } => visit_string_parts_mut(parts, f),
 
-        // ── No children ──
         ExprKind::Int { .. } | ExprKind::Float { .. } | ExprKind::String { .. } |
         ExprKind::Bool { .. } | ExprKind::Ident { .. } | ExprKind::TypeName { .. } |
         ExprKind::EmptyMap | ExprKind::Hole | ExprKind::Todo { .. } |
@@ -950,21 +930,18 @@ pub fn visit_expr_mut(expr: &mut Expr, f: &mut impl FnMut(&mut Expr)) {
     }
 }
 
-/// An optional child the fan family applies `f` to WITHOUT recursing.
 fn visit_opt_shallow_mut(e: &mut Option<Box<Expr>>, f: &mut impl FnMut(&mut Expr)) {
     if let Some(b) = e {
         f(b);
     }
 }
 
-/// A call's named arguments — the name plays no part in the walk.
 fn visit_named_args_mut(args: &mut [(Sym, Expr)], f: &mut impl FnMut(&mut Expr)) {
     for (_, a) in args.iter_mut() {
         visit_expr_mut(a, f);
     }
 }
 
-/// A block: every statement, then the tail expression if there is one.
 fn visit_block_mut(
     stmts: &mut [Stmt],
     tail: &mut Option<Box<Expr>>,
@@ -975,15 +952,6 @@ fn visit_block_mut(
         visit_expr_mut(e, f);
     }
 }
-
-// ── Read-only AST visitor (#1231) ──
-//
-// Mirror of `visit_expr_mut` for callers that only OBSERVE the tree (counting
-// uses, scanning for a node kind) — before this existed, every such caller had
-// to clone the subtree just to run the mutable walker. Identical traversal
-// order and identical shallow-visit contracts; keep the two families in
-// lockstep. Exhaustive with no wildcard, so a new `ExprKind` fails to compile
-// here until its shape is declared.
 
 fn visit_stmt_exprs(stmt: &Stmt, f: &mut impl FnMut(&Expr)) {
     match stmt {
@@ -1016,22 +984,18 @@ fn visit_pattern_exprs(pat: &Pattern, f: &mut impl FnMut(&Expr)) {
     }
 }
 
-/// Visits each element of an expression slice (List/Tuple/Fan payloads).
 fn visit_exprs_slice(exprs: &[Expr], f: &mut impl FnMut(&Expr)) {
     for e in exprs.iter() { visit_expr(e, f); }
 }
 
-/// Visits each key/value pair of a map literal.
 fn visit_map_entries(entries: &[(Expr, Expr)], f: &mut impl FnMut(&Expr)) {
     for (k, v) in entries.iter() { visit_expr(k, f); visit_expr(v, f); }
 }
 
-/// Visits each field value of a record literal (Record/SpreadRecord payloads).
 fn visit_field_inits(fields: &[FieldInit], f: &mut impl FnMut(&Expr)) {
     for fi in fields.iter() { visit_expr(&fi.value, f); }
 }
 
-/// Visits pattern/guard/body of each match arm.
 fn visit_match_arms(arms: &[MatchArm], f: &mut impl FnMut(&Expr)) {
     for arm in arms.iter() {
         visit_pattern_exprs(&arm.pattern, f);
@@ -1040,12 +1004,10 @@ fn visit_match_arms(arms: &[MatchArm], f: &mut impl FnMut(&Expr)) {
     }
 }
 
-/// Visits a statement list (Block/ForIn/While bodies).
 fn visit_stmts(stmts: &[Stmt], f: &mut impl FnMut(&Expr)) {
     for s in stmts.iter() { visit_stmt_exprs(s, f); }
 }
 
-/// Visits the embedded expressions of an interpolated string.
 fn visit_string_parts(parts: &[StringPart], f: &mut impl FnMut(&Expr)) {
     for part in parts.iter() {
         if let StringPart::Expr { expr: e } = part { visit_expr(e, f); }
@@ -1057,7 +1019,6 @@ fn visit_string_parts(parts: &[StringPart], f: &mut impl FnMut(&Expr)) {
 pub fn visit_expr(expr: &Expr, f: &mut impl FnMut(&Expr)) {
     f(expr);
     match &expr.kind {
-        // ── One child ──
         ExprKind::Member { object: e, .. } | ExprKind::TupleIndex { object: e, .. }
         | ExprKind::Unary { operand: e, .. } | ExprKind::Lambda { body: e, .. }
         | ExprKind::Try { expr: e } | ExprKind::Unwrap { expr: e }
@@ -1067,7 +1028,6 @@ pub fn visit_expr(expr: &Expr, f: &mut impl FnMut(&Expr)) {
         | ExprKind::Scoped { body: e, .. }
         | ExprKind::TypeAscription { expr: e, .. } => visit_expr(e, f),
 
-        // ── Two children, left to right ──
         ExprKind::Binary { left: a, right: b, .. } | ExprKind::Pipe { left: a, right: b }
         | ExprKind::Compose { left: a, right: b }
         | ExprKind::UnwrapOr { expr: a, fallback: b }
@@ -1077,7 +1037,6 @@ pub fn visit_expr(expr: &Expr, f: &mut impl FnMut(&Expr)) {
             visit_expr(b, f);
         }
 
-        // ── Three children ──
         ExprKind::If { cond: a, then: b, else_: c }
         | ExprKind::IfLet { scrutinee: a, then: b, else_: c, .. } => {
             visit_expr(a, f);
@@ -1085,13 +1044,11 @@ pub fn visit_expr(expr: &Expr, f: &mut impl FnMut(&Expr)) {
             visit_expr(c, f);
         }
 
-        // ── A flat sequence of children ──
         ExprKind::List { elements: xs } | ExprKind::Tuple { elements: xs }
         | ExprKind::Fan { exprs: xs, .. } | ExprKind::FanSettle { arms: xs } => {
             visit_exprs_slice(xs, f)
         }
 
-        // ── Name-tagged children ──
         ExprKind::MapLiteral { entries } => visit_map_entries(entries, f),
         ExprKind::Record { fields, .. } => visit_field_inits(fields, f),
         ExprKind::SpreadRecord { base, fields } => {
@@ -1099,9 +1056,6 @@ pub fn visit_expr(expr: &Expr, f: &mut impl FnMut(&Expr)) {
             visit_field_inits(fields, f);
         }
 
-        // ── The fan family: `f` is applied SHALLOWLY to the budget and the
-        //    body/arms (no recursion into their subtrees) — the pre-existing
-        //    contract, kept verbatim.
         ExprKind::FanBounded { budget, body } => {
             f(budget);
             f(body);
@@ -1120,7 +1074,6 @@ pub fn visit_expr(expr: &Expr, f: &mut impl FnMut(&Expr)) {
             f(body);
         }
 
-        // ── Shapes with their own traversal order ──
         ExprKind::Call { callee, args, named_args, .. } => {
             visit_expr(callee, f);
             visit_exprs_slice(args, f);
@@ -1138,7 +1091,6 @@ pub fn visit_expr(expr: &Expr, f: &mut impl FnMut(&Expr)) {
         }
         ExprKind::InterpolatedString { parts, .. } => visit_string_parts(parts, f),
 
-        // ── No children ──
         ExprKind::Int { .. } | ExprKind::Float { .. } | ExprKind::String { .. } |
         ExprKind::Bool { .. } | ExprKind::Ident { .. } | ExprKind::TypeName { .. } |
         ExprKind::EmptyMap | ExprKind::Hole | ExprKind::Todo { .. } |
@@ -1147,21 +1099,18 @@ pub fn visit_expr(expr: &Expr, f: &mut impl FnMut(&Expr)) {
     }
 }
 
-/// An optional child the fan family applies `f` to WITHOUT recursing.
 fn visit_opt_shallow(e: &Option<Box<Expr>>, f: &mut impl FnMut(&Expr)) {
     if let Some(b) = e {
         f(b);
     }
 }
 
-/// A call's named arguments — the name plays no part in the walk.
 fn visit_named_args(args: &[(Sym, Expr)], f: &mut impl FnMut(&Expr)) {
     for (_, a) in args.iter() {
         visit_expr(a, f);
     }
 }
 
-/// A block: every statement, then the tail expression if there is one.
 fn visit_block(
     stmts: &[Stmt],
     tail: &Option<Box<Expr>>,

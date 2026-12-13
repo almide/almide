@@ -1,19 +1,9 @@
-//! Programs that used to pass `almide check` and then fail to build (#899).
-//!
-//! `check` is offered as an editor/CI gate, so "check passes" has to mean "this
-//! builds". These three shapes broke that promise in three different ways: a
-//! rustc `E0282` on a generated generic call, the ConcretizeTypes COMPILER-BUG
-//! gate, and a rustc type error on a chained range. All three are now rejected
-//! at check (or parse) time.
-
 use almide::lexer::Lexer;
 use almide::parser::Parser;
 use almide::canonicalize;
 use almide::check::Checker;
 use almide::diagnostic::Level;
 
-/// Every reason this source is rejected before codegen — a parse error, or the
-/// checker's errors. `Vec::is_empty()` means the program was accepted.
 fn rejections(input: &str) -> Vec<String> {
     let tokens = Lexer::tokenize(input);
     let mut parser = Parser::new(tokens);
@@ -21,8 +11,6 @@ fn rejections(input: &str) -> Vec<String> {
         Ok(p) => p,
         Err(e) => return vec![e],
     };
-    // The parser recovers from a bad statement rather than aborting, so its own
-    // diagnostics live here even when `parse()` returns Ok.
     let parse_errors: Vec<String> = parser
         .errors
         .iter()
@@ -74,8 +62,6 @@ fn an_unconstrained_err_in_argument_position_is_rejected() {
 
 #[test]
 fn a_constructor_whose_context_pins_it_is_accepted() {
-    // The slot is decidable in every one of these, so the argument-position
-    // check must stay quiet.
     assert_accepted("fn main() -> Unit = { let x: Option[Int] = none\n  println(if option.is_none(x) then \"y\" else \"n\") }");
     assert_accepted("fn get() -> Option[Int] = none\nfn main() -> Unit = println(if option.is_none(get()) then \"y\" else \"n\")");
     assert_accepted("fn main() -> Unit = println(if option.is_none(some(1)) then \"y\" else \"n\")");
@@ -84,9 +70,6 @@ fn a_constructor_whose_context_pins_it_is_accepted() {
 
 #[test]
 fn a_constructor_in_match_arm_position_is_still_accepted() {
-    // `err(e) => err(e)` keeps a loose Ok slot the checker never pins and
-    // codegen resolves from the sibling arm — deliberately not this check's
-    // business, and a regression here would break the stdlib suite.
     assert_accepted(
         "fn main() -> Unit = {\n\
          \x20 let outer: Result[Int, String] = ok(42)\n\
@@ -128,7 +111,5 @@ fn ordinary_ranges_still_parse() {
     assert_accepted("fn main() -> Unit = println(int.to_string(list.len(0..<3)))");
     assert_accepted("fn main() -> Unit = println(int.to_string(list.len(0...3)))");
     assert_accepted("fn main() -> Unit = { for i in 0..<3 { println(int.to_string(i)) } }");
-    // A range whose bounds are themselves expressions must keep working — the
-    // rejection looks at the bound's SHAPE, not at the tokens around it.
     assert_accepted("fn main() -> Unit = { let n = 2\n  println(int.to_string(list.len(n - 1..<n + 2)))\n }");
 }

@@ -1,14 +1,3 @@
-//! A loop binder the body only borrows is bound `&String` off `.iter()`
-//! (#1673). Passing it to a generic key slot — `map.get`, `map.contains`,
-//! whose runtime twins take `k: &Q` with `K: Borrow<Q>` — must spell the
-//! naked binder: `&c` there is `&&String`, rustc resolves `Q = &String` and
-//! reports E0277 `String: Borrow<&String>` (#2256). A concrete `&String`
-//! slot deref-coerced the doubled borrow, which is why every other read of
-//! the binder built and only the map key did not.
-//!
-//! `almide check` is green for this program on every leg; the evidence is the
-//! native build, so the run goes through the default route, the pinned v0
-//! leg and wasm, and the emitted Rust is pinned to the naked spelling.
 use std::process::Command;
 
 const PROGRAM: &str = r#"fn count_chars(s: String) -> Map[String, Int] = {
@@ -69,17 +58,11 @@ fn borrowed_loop_binder_is_the_map_key_without_a_second_borrow() {
     let rust = String::from_utf8(emitted.stdout).unwrap();
     for (name, binder) in [("count_chars", "c"), ("count_words", "w")] {
         let body = fn_body(&rust, name);
-        // The binder keeps its per-element borrow ...
         assert!(body.contains(".iter()") && !body.contains(".cloned()"), "{name} lost its borrowed binder: {body}");
-        // ... and reaches the key slot as the reference it already is.
         assert!(body.contains(&format!("almide_rt_map_get(&counts, {binder})")), "{name}: {body}");
         assert!(!body.contains(&format!("&{binder},")) && !body.contains(&format!("&{binder})")), "{name} doubles the borrow: {body}");
     }
     assert!(fn_body(&rust, "count_words").contains("almide_rt_map_contains(&counts, w)"), "{}", fn_body(&rust, "count_words"));
-    // A range head — inline, or a let-bound range the walker keeps as a bare
-    // `Range<i64>` (#1857) — counts and binds an OWNED scalar even when the
-    // body only borrows it, so its key keeps the single `&`; a scalar list's
-    // binder is `&i64` off `.iter()` and passes as it is.
     let total = fn_body(&rust, "total");
     for spelling in ["for j in r.clone() {", "almide_rt_map_get(m, &j)", "for k in 0i64..n {", "almide_rt_map_get(m, &k)", ".iter() {", "almide_rt_map_get(m, i)"] {
         assert!(total.contains(spelling), "missing `{spelling}`:\n{total}");

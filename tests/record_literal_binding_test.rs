@@ -1,13 +1,3 @@
-//! #3290: an anonymous record literal bound by an UN-annotated `let` takes the
-//! nominal record its binding is later unified with (returned, passed, stored,
-//! chosen by an `if`). The checker typed the literal structurally, so with two
-//! modules declaring the same field set the binding took the FIRST one on both
-//! legs: native rustc E0308, wasm wall E082. `spec/integration/
-//! record_literal_binding` holds the package shapes and `spec/integration/
-//! modules/record_literal_binding_test.almd` the two-library shape (two path
-//! dependencies on the dependency-shaped leg). `almide test` runs one leg, so
-//! this net runs everything on both and demands one output.
-
 use std::path::PathBuf;
 use std::process::Command;
 

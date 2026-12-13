@@ -1,15 +1,3 @@
-//! A Rust-keyword fn name in a PACKAGE SUBMODULE (#1494, the #659 residue).
-//!
-//! #659 fixed the single-file case by raw-escaping a keyword fn name
-//! (`move` → `r#move`) at both the definition and the call. That escape ran
-//! BEFORE the module-origin mangle, so a submodule's `fn move` emitted
-//! `pub fn almide_rt_util_r#move(...)` — invalid Rust (`almide_rt_util_r` is
-//! a reserved literal prefix since Rust 2021) — while every call-emitting
-//! path mangled without escaping and asked for `almide_rt_util_move`. A
-//! prefixed symbol is never a keyword, so the escape now applies only to
-//! unprefixed names (`render_fn_safe_name`), and def and call agree by
-//! construction. Contract C-088 carries the submodule cell.
-
 use std::path::Path;
 use std::process::Command;
 
@@ -28,10 +16,6 @@ fn tools_available() -> bool {
     Command::new(almide_bin()).arg("--version").output().is_ok()
 }
 
-/// A package whose SUBMODULE defines fns named with Rust keywords, called
-/// qualified from main. The single-file spelling of the same thing is pinned
-/// by `spec/wasm_cross/reserved_keyword_fn.almd`; only the module-origin
-/// prefix path is at stake here.
 fn scratch(name: &str) -> std::path::PathBuf {
     let root = std::env::temp_dir().join(format!("almide-issue1494-{}", name));
     let _ = std::fs::remove_dir_all(&root);
@@ -54,8 +38,6 @@ fn scratch(name: &str) -> std::path::PathBuf {
     root
 }
 
-/// The exact reported repro: `almide build` used to die in rustc with
-/// "unknown prefix `almide_rt_util_r`" before any program output existed.
 #[test]
 fn keyword_fn_in_submodule_builds_and_runs_native() {
     if !tools_available() {
@@ -78,8 +60,6 @@ fn keyword_fn_in_submodule_builds_and_runs_native() {
     assert_eq!(stdout, "2\n42\n", "wrong output from built binary: {stdout}");
 }
 
-/// The wasm leg never had the keyword problem; pin that both legs agree so
-/// the fix cannot trade one target's validity for the other's.
 #[test]
 fn keyword_fn_in_submodule_matches_on_wasm() {
     if !tools_available() {

@@ -1,17 +1,3 @@
-//! The http client's error classes on three lanes (ADR-0023 step 2, C-328,
-//! C-370): native (`almide run`), the embedded wasm host (`almide run
-//! --target wasm`) and the stock WASI 0.3 component (`wasmtime run
-//! -S http=y`). Every failure a program can trigger without the network —
-//! a bad URL, a refused header, a closed port, a server that never answers,
-//! a TLS handshake against a server that does not speak TLS, a response
-//! past the size limit — must give the same stdout, stderr and exit code on
-//! all three. The texts come from one table in almide-rt-core
-//! (http_error_core.rs), which native and the embedded host render from and
-//! the p3 shim lays out as data; this test is what holds the three to it.
-//!
-//! The runtime floor is the pin policy's (wasmtime 46); below it the p3 leg
-//! skips, and under ALMIDE_EXPECT_TOOLS (CI) that is a failure.
-
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -29,7 +15,6 @@ fn almide_bin() -> String {
     "almide".to_string()
 }
 
-/// The installed wasmtime runs p3 components (the pin policy's floor, 46).
 fn wasmtime_runs_p3() -> bool {
     let Ok(o) = Command::new("wasmtime").arg("--version").output() else {
         assert!(std::env::var_os("ALMIDE_EXPECT_TOOLS").is_none(), "ALMIDE_EXPECT_TOOLS: wasmtime is not on PATH");
@@ -54,10 +39,8 @@ fn wasmtime_runs_p3() -> bool {
     true
 }
 
-/// What a leg observed: stdout, stderr, exit code.
 type Seen = (String, String, Option<i32>);
 
-/// Run `cmd` to completion under a 120 s watchdog.
 fn observe(mut cmd: Command, what: &str) -> Seen {
     let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect(what);
     let deadline = Instant::now() + Duration::from_secs(120);
@@ -76,7 +59,6 @@ fn observe(mut cmd: Command, what: &str) -> Seen {
     )
 }
 
-/// The three legs of `src`, each with `env` set: `[(leg, seen)]`.
 fn three_legs(src: &Path, env: &[(&str, &str)], scratch: &Path) -> Vec<(&'static str, Seen)> {
     let run = |extra: &[&str]| {
         let mut c = Command::new(almide_bin());
@@ -104,7 +86,6 @@ fn three_legs(src: &Path, env: &[(&str, &str)], scratch: &Path) -> Vec<(&'static
     legs
 }
 
-/// Every leg saw what native saw; native's stdout is returned.
 fn assert_same(name: &str, legs: &[(&'static str, Seen)]) -> String {
     let (_, native) = &legs[0];
     for (leg, seen) in &legs[1..] {
@@ -131,7 +112,6 @@ fn the_spec_fixtures_read_the_same_on_native_embedded_and_p3() {
         let out = assert_same(name, &three_legs(&dir.join(name), &[], scratch.path()));
         assert!(!out.contains("unexpected ok"), "{name}:\n{out}");
         assert_no_password(name, &out);
-        // C-418 (#4265): no character of the escape set reaches a text raw.
         let raw: Vec<String> = out
             .chars()
             .filter(|c| *c != '\n' && almide_base::err_text::almide_rt_errtext_is_escaped(*c))
@@ -141,13 +121,10 @@ fn the_spec_fixtures_read_the_same_on_native_embedded_and_p3() {
     }
 }
 
-/// C-328 (#4205): the redaction fixtures spell every userinfo password
-/// `s3cret`; no error text may show it.
 fn assert_no_password(name: &str, out: &str) {
     assert!(!out.contains("s3cret"), "{name}: a URL's password reached an error text:\n{out}");
 }
 
-/// A listener that accepts and never answers: the stalled server.
 fn stalled() -> u16 {
     let l = TcpListener::bind("127.0.0.1:0").expect("bind");
     let port = l.local_addr().expect("addr").port();
@@ -160,7 +137,6 @@ fn stalled() -> u16 {
     port
 }
 
-/// A listener that reads a request head and answers `reply`, then closes.
 fn answering(reply: Vec<u8>) -> u16 {
     let l = TcpListener::bind("127.0.0.1:0").expect("bind");
     let port = l.local_addr().expect("addr").port();
@@ -222,8 +198,6 @@ effect fn main() -> Unit = {{
     assert_eq!(out, want);
 }
 
-/// A listener that answers each request with the `Host` and every
-/// `Authorization` field it received (`|`-joined), and the target.
 fn auth_echo() -> u16 {
     let l = TcpListener::bind("127.0.0.1:0").expect("bind");
     let port = l.local_addr().expect("addr").port();
@@ -256,10 +230,6 @@ fn auth_echo() -> u16 {
 
 #[test]
 fn a_url_userinfo_is_sent_as_basic_credentials_on_native_embedded_and_p3() {
-    // C-328 (#4205): the userinfo never reaches the authority a lane dials;
-    // rt-core sends it as `Authorization: Basic` (percent-decoded, `user:`
-    // without a `:`) unless the caller sent one, and the p3 shim sends the
-    // same field value — so the host, the credentials and the target agree.
     if !wasmtime_runs_p3() {
         return;
     }
@@ -307,13 +277,6 @@ effect fn main() -> Unit = {{
     assert_eq!(out, want);
 }
 
-/// #4387 (C-328): a body that is not UTF-8 reads as native's lossy decode on
-/// every lane. The p3 component used to hand the server's bytes back as the
-/// String itself — `[97, 128, 98, 206]` where native reads
-/// `a\u{FFFD}b\u{FFFD}` — and `string.reverse` then walked the trailing lead
-/// byte's claimed continuation off the end of the block. The text, request
-/// and status forms all ride the decode; the reversed and lower-cased copies
-/// prove the String a program receives keeps the encoding invariant.
 #[test]
 fn a_non_utf8_body_reads_as_the_lossy_decode_on_native_embedded_and_p3() {
     if !wasmtime_runs_p3() {
@@ -353,13 +316,6 @@ effect fn main() -> Unit = {{
     assert_eq!(out, format!("get: {lossy} rev={rev} lower={lossy}\nrequest: {lossy} rev={rev} lower={lossy}\n"));
 }
 
-/// #4390 (C-328): a response header value that is not UTF-8 reads as
-/// native's lossy decode on every lane, and the cells after it stay where
-/// they belong. The p3 shim copied each `list<u8>` field value into the
-/// String raw (`[113, 128, 114]` where native reads `q\u{FFFD}r`) and counted
-/// its chars over the raw bytes. The truncated lead at the end of `X-Cut`
-/// and the header after it pin the char counts; the body cell keeps the
-/// server's bytes for `body_bytes` and decodes for `body`.
 #[test]
 fn a_non_utf8_header_value_reads_as_the_lossy_decode_on_native_embedded_and_p3() {
     if !wasmtime_runs_p3() {

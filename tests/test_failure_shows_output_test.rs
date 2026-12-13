@@ -1,15 +1,3 @@
-//! A failing test's report carries what the test printed (#2538).
-//!
-//! `almide test` used to render a recognised failure as the assertion alone and
-//! drop everything the test wrote with `println` / `eprintln`, so the values a
-//! user printed to find the bug never reached them — even with `-v`. Each leg
-//! is forced in turn: native (`--target native`), wasm (`--target wasm`), and
-//! the default lane (wasm first, native re-run for a failure).
-//!
-//! stdout is attributed per test (both harnesses bracket each test on stdout);
-//! stderr carries no per-test boundary, so it is shown for the whole file, and
-//! a passing file stays silent unless `--show-output` is passed.
-
 use std::path::Path;
 use std::process::Command;
 
@@ -28,15 +16,12 @@ fn wasmtime_available() -> bool {
     Command::new("wasmtime").arg("--version").output().is_ok_and(|o| o.status.success())
 }
 
-/// The issue's repro, verbatim.
 const FAILING: &str = "test \"eprintln inside a failing test\" {\n\
   eprintln(\"DEBUG: value is 42\")\n\
   println(\"STDOUT: value is 42\")\n\
   assert_eq(1, 2)\n\
 }\n";
 
-/// An assert in a plain `fn` ends the process (the T18 abort) instead of
-/// unwinding — the failing test is the one that never printed its verdict.
 const ABORTING: &str = "fn check(x: Int) -> Unit = {\n\
   assert_eq(x, 3)\n\
 }\n\

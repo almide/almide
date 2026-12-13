@@ -1,31 +1,3 @@
-//! #4339: a self-rebind `x = x` of a droppable `var` inside a loop.
-//!
-//! The Assign route (crates/almide-wasm/src/stmts.rs `lower_assign`) shares a
-//! borrowed Var rhs (`rc_inc_top`) BEFORE it releases the old occupant, so
-//! `x = x` nets to zero on one live block. The ownership witness once logged
-//! the two the other way round (release, then share). The release reached 0
-//! first, and on a line the owned-line probe (#3229) guards, the share then
-//! looked like a resurrection of a dead block. At a large trip count the
-//! loop's body is emitted unrolled onto the frame's owned line, so
-//! `almide-verify` rejected `main` (`REJECT ownership main`) and the wasm
-//! build refused to write a module whose bytes are balanced. At 3 iterations
-//! the body stayed in a branch the probe does not guard, which hid the
-//! recording order.
-//!
-//! Each program is judged on the structural wasm leg:
-//!   1. its stdout is the recorded one, with the allocation counters armed,
-//!      and the run ends with every block freed (`allocs == frees`, none
-//!      live): the bytes are balanced, so a reject is the recorder's;
-//!   2. every frame of the shipped emission pass carries an ownership
-//!      certificate the verifier accepts, and `main`'s is recorded (not
-//!      declined);
-//!   3. the bundle `almide verify --emit` writes, the one `almide build
-//!      --target wasm` judges, is CERTIFIED by the verifier's own bundle
-//!      reader.
-//!
-//! The control: the d-before-a recording is rejected by the same checker on
-//! a line it guards. That is the shape the old order produced.
-
 use std::process::Command;
 
 struct Probe {
@@ -34,7 +6,6 @@ struct Probe {
     stdout: &'static str,
 }
 
-/// The issue's program: a dead TypedBody built from the self-rebound var.
 const TYPED_1024: &str = r#"import http
 effect fn main() -> Unit = {
   var x: Bytes = bytes.zeros(200000)
@@ -52,10 +23,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// The stdlib inspection's calibration probe for `ffi.read` at k = 1024
-/// (`xtarget-fuzz inspect ffi.read --emit`, its `while i < 3` raised): the
-/// same self-rebind over a `Region`. The probes for ffi.region / len /
-/// is_writable / write / slice share the shape and were refused alike.
 const FFI_READ_1024: &str = r#"import ffi
 effect fn main() -> Unit = {
   var x: Region = (match ffi.alloc(200000) { ok(r) => r, err(e) => panic(e) })
@@ -122,7 +89,6 @@ fn ir_of(p: &Probe) -> almide::ir::IrProgram {
     almide::wasm_leg::lower_to_ir("self_rebind.almd", p.src).unwrap_or_else(|e| panic!("{}: front: {e}", p.label))
 }
 
-/// The wasm leg, in process, with the allocation counters armed.
 fn wasm_counted(p: &Probe) -> (String, i32, almide_wasm_run::AllocCount) {
     let ir = ir_of(p);
     let bytes = {
@@ -134,7 +100,6 @@ fn wasm_counted(p: &Probe) -> (String, i32, almide_wasm_run::AllocCount) {
     (r.stdout, r.exit, c)
 }
 
-/// The shipped emission pass's frames, `(function name, certificate)`.
 fn shipped_frames(p: &Probe) -> Vec<(String, String)> {
     let ir = ir_of(p);
     almide_wasm::witness::start_collecting();
@@ -144,14 +109,11 @@ fn shipped_frames(p: &Probe) -> Vec<(String, String)> {
     shipped.unwrap_or_else(|| panic!("{}: a pass shipped", p.label)).1
 }
 
-/// The bundle the CLI producer writes, judged by the verifier's bundle reader.
 fn bundle_outcome(p: &Probe) -> (almide_verify::bundle::Outcome, String) {
     let dir = tempfile::tempdir().expect("tempdir");
     let source = dir.path().join("self_rebind.almd");
     std::fs::write(&source, p.src).expect("source");
     let bundle = dir.path().join("self_rebind.bundle");
-    // The exit status is the verifier's when one is found beside the binary,
-    // 127 when not; either way `--emit` writes the bundle, judged here.
     let o = Command::new(env!("CARGO_BIN_EXE_almide"))
         .args(["verify", source.to_str().expect("path"), "--emit", bundle.to_str().expect("path")])
         .current_dir(dir.path())
@@ -166,7 +128,6 @@ fn bundle_outcome(p: &Probe) -> (almide_verify::bundle::Outcome, String) {
     (outcome, rejected.join(", "))
 }
 
-/// Every finding for one probe; empty when it holds.
 fn judge(p: &Probe) -> Vec<String> {
     let mut bad = Vec::new();
     let (out, exit, c) = wasm_counted(p);
@@ -201,9 +162,6 @@ fn a_self_rebound_var_in_a_loop_certifies_and_frees_every_block() {
     assert!(findings.is_empty(), "{}", findings.join("\n"));
 }
 
-/// The control: on an owned line (a top-level `i` first), a release that
-/// reaches 0 before the share is a resurrection, and the checker rejects it.
-/// The emitted order (share, then release) is accepted.
 #[test]
 fn the_release_before_share_order_is_what_the_checker_rejects() {
     let check = |w: &str| almide_verify::check(almide_verify::Property::Ownership, w.as_bytes());

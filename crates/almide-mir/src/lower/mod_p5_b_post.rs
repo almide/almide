@@ -1,9 +1,3 @@
-// the TCO rewrite's post-loop dispatch and loop-state inits, include!-spliced back
-// from mod_p5_b.rs at module level (a code move under the 800-line ceiling the
-// codopsy gate holds this crate to).
-
-/// The post-loop dispatch `if rk == 1 then base_1 else if … else base_N` —
-/// recomputes the hit base from the carried params.
 fn tco_post_dispatch(base_exprs: &[IrExpr], rk: VarId, ret_ty: &Ty) -> Option<IrExpr> {
     let mut post = base_exprs.last()?.clone();
     for (idx, base) in base_exprs.iter().enumerate().rev().skip(1) {
@@ -19,10 +13,6 @@ fn tco_post_dispatch(base_exprs: &[IrExpr], rk: VarId, ret_ty: &Ty) -> Option<Ir
     Some(post)
 }
 
-/// The loop-state init binds, in order: `[var idx = 0;] [var result = <empty>;]
-/// var rk = 0;`. The result accumulator (when used) starts at an empty value of
-/// the result type — a placeholder the first base case overwrites IN the loop;
-/// declared mutable so the in-loop base assigns it.
 fn tco_state_inits(
     idx_var: Option<VarId>,
     result_slot: Option<(VarId, IrExpr)>,
@@ -64,31 +54,18 @@ fn tco_state_inits(
     inits
 }
 
-/// A declared type's fields, resolved by the caller's layout registry: the
-/// names (empty for a tuple) and the instantiated field types.
 type TcoFieldsOf<'a> = &'a dyn Fn(&Ty) -> Option<(Vec<almide_lang::intern::Sym>, Vec<Ty>)>;
 
-/// How deep [`tco_slot_empty`] follows records nested in records.
 const TCO_SLOT_EMPTY_DEPTH: u8 = 8;
 
-/// A declared variant's constructors in declaration order, each with its
-/// instantiated payload types; `None` when the type is not a declared variant.
 type TcoCasesOf<'a> = &'a dyn Fn(&Ty) -> Option<Vec<(almide_lang::intern::Sym, Vec<Ty>)>>;
 
-/// The two declaration lookups [`tco_slot_empty`] reads.
 #[derive(Clone, Copy)]
 pub(crate) struct TcoDecls<'a> {
     pub(crate) fields_of: TcoFieldsOf<'a>,
     pub(crate) cases_of: TcoCasesOf<'a>,
 }
 
-/// The in-loop result slot's initial value: [`tco_empty_for`]'s, or — on the
-/// native render's owned slots only — a RECORD built fieldwise from its
-/// declaration, each field at its own empty value, or a declared VARIANT at
-/// its shallowest constructor whose payloads all have one. A placeholder like
-/// the others: a base overwrites the slot before the loop ends, and the
-/// overwrite drops it. `None` when a field has no empty value (the fn keeps
-/// its wall).
 fn tco_slot_empty(ty: &Ty, decls: TcoDecls<'_>, depth: u8) -> Option<IrExpr> {
     if let Some(e) = tco_empty_for(ty) {
         return Some(e);
@@ -97,8 +74,6 @@ fn tco_slot_empty(ty: &Ty, decls: TcoDecls<'_>, depth: u8) -> Option<IrExpr> {
         return None;
     }
     if let Some(cases) = (decls.cases_of)(ty) {
-        // Shallowest first: a recursive constructor declared before a leaf one
-        // must not be the placeholder's shape.
         return (0..depth).find_map(|d| {
             cases.iter().find_map(|(ctor, tys)| {
                 let args = tys.iter().map(|t| tco_slot_empty(t, decls, d)).collect::<Option<Vec<_>>>()?;

@@ -1,15 +1,6 @@
-//! #3327: an in-place mutator (`list.push`, `list.pop`, `m[k] = v`,
-//! a map remove, `list.clear`, `string.push`, a field assign, and a push two
-//! fields deep) on a field of a mutable module-level record lost its write in
-//! the MIR: the call-argument projection hoist bound `g.xs` to a temp and the
-//! mutator wrote the temp. Every shape — straight-line, in a loop, in a fold
-//! callback — must now write the global back: take the slot's old block
-//! (`__mg_take`) and store the new one into the slot, and the ownership
-//! verifier must accept the function.
-
 use almide_mir::{Op, PrimKind};
 
-const SLOT0: i64 = 8192; // `mg_slot_addr(0)`: `g` is the module's only `var`
+const SLOT0: i64 = 8192;
 
 fn writes_back(f: &almide_mir::MirFunction) -> bool {
     let takes = f.ops.iter().any(|op| matches!(op, Op::CallFn { name, .. } if name == "__mg_take"));

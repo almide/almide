@@ -3,8 +3,8 @@
 diff --git a/src/resolve.rs b/src/resolve.rs
 --- a/src/resolve.rs
 +++ b/src/resolve.rs
-@@ -890,7 +890,7 @@
- /// cannot load the name from two places. One decision for both lookups.
+@@ -718,7 +718,7 @@ fn find_package_src_dir(
+ 
  fn refuse_ambiguous_import(name: &str, base_dir: &Path, dep_paths: &[(project::PkgId, PathBuf)]) -> Result<(), String> {
      let dep_dirs: Vec<&PathBuf> = dep_paths.iter().filter(|(p, _)| p.name == name).map(|(_, d)| d).collect();
 -    if dep_dirs.is_empty() {

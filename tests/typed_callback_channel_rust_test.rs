@@ -1,17 +1,3 @@
-//! ADR-0021 step 3 (#2724): a lambda whose failure channel ε is a user type
-//! `E` lowers to a Rust closure returning `Result<_, E>` whose `?` converts
-//! nothing, and a lambda whose channel fell to `String` keeps the Debug
-//! `map_err` on each typed operand.
-//!
-//! The lowering reads the closure's OWN channel (`with_fn_err_ty` in
-//! `walker/expressions.rs`, #2722), so this test pins the outcome across the
-//! family rather than one rendering: every fallible core list HOF, a user HOF
-//! slot, a typed `let`, a nested callback, a guard's typed `err(..)`, and the
-//! `String` channel. Each program's generated Rust must compile with no
-//! warnings beyond the two classes every generated file carries (the runtime
-//! prelude's non-snake-case helper names and its unused macros), and must
-//! print exactly the pinned bytes.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -37,7 +23,6 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-/// Emit Rust, compile it warning-free, run it; the program's stdout.
 fn emit_compile_run(name: &str, src: &str) -> String {
     let dir = scratch(name);
     let almd = dir.join("main.almd");
@@ -180,9 +165,6 @@ fn main() -> Unit = {{
     );
 }
 
-/// ADR-0021 D2: a `-> T!` fn consuming the HOF result with `)!` prints the
-/// same Debug text as before — the channel falls to `String` and each typed
-/// operand keeps its Debug `map_err`. The bytes are 0.64.0's.
 #[test]
 fn a_string_channel_keeps_the_debug_text() {
     if !tools_available() {

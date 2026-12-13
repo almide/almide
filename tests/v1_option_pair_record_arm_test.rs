@@ -1,12 +1,5 @@
-//! `some((s, r))` as the value of a branch arm, where the pair holds a record
-//! (or a list beside a record): an Option of a heap pair with no in-place
-//! producer. The arm refused with "heap-result `if` outside the executable
-//! subset" although the bound spelling `{ let t = (s, r); some(t) }` lowered;
-//! the arm now binds the payload first, as `ok(..)` and `err(..)` already did.
 use std::process::Command;
 
-/// A pair of a string and a record, and of a list and a record, under `some`
-/// in an `if` arm and a `match` arm, read back by destructuring, and in a loop.
 const SHAPE: &str = r##"type Raw = { name: String, n: Int }
 
 fn mk(s: String, i: Int) -> Raw = { name: s + "!", n: i }
@@ -60,8 +53,6 @@ fn main() -> Unit = {
 
 const SHAPE_STDOUT: &str = "hello hello! 2\nnone\nnone\nhey? hey! 6\nnone\na,b c! 2\nnone\n1200001\n";
 
-/// Payloads that never needed the route: a string-and-int pair, a record from
-/// a call, and a pair of strings.
 const CONTROL: &str = r##"type Raw = { name: String, n: Int }
 
 fn mk(s: String, i: Int) -> Raw = { name: s + "!", n: i }

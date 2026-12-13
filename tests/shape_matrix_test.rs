@@ -1,52 +1,3 @@
-//! The shape-matrix gate (#3309): `almide check` accepts ⇒ the native leg
-//! builds and runs, the wasm leg builds and runs, and both print the bytes the
-//! cell must print (the interp votes too when it does not abstain).
-//!
-//! Between 2026-10-03 and 10-04 a user porting a real app hit eleven accepted
-//! programs that one leg could not build (#3283 #3286 #3287 #3290 #3296 #3297
-//! #3303 #3304 #3305 #3306 #3307). None was found by `spec/`, the cross-target
-//! fixtures or `tools/xtarget-fuzz`, because they sit on axes nothing varied:
-//! several modules / a path-dependency package, module `var` access sites, a
-//! top-level `let` of every value kind, names that collide with generated ones
-//! or differ only in case, several `mut` args, pattern bindings moved into an
-//! outer slot, and same-field records across modules. The cells are generated
-//! from those axes by `tests/shape_matrix/gen.rs` (the table of families is at
-//! its top); each cell has a stable name.
-//!
-//! Every cell knows its stdout by construction, so a leg is judged against it
-//! alone — two legs that agree on a wrong answer are both convicted.
-//!
-//! Known-open cells are listed in `proofs/shape-matrix-baseline.txt`, one row
-//! per cell: `<cell>  <column>  # #NNNN` (the open issue that will burn it).
-//! The gate fails on
-//!   * a failing cell that is not listed (a new bug — file it, list it),
-//!   * a listed cell that passes (the fix landed — delete the row),
-//!   * a listed cell that fails in a different set of columns than listed,
-//!   * a row naming no generated cell (renamed axis — re-key the row).
-//! CI runs a fixed quarter per PR (`SHAPE_MATRIX_SLICE=0/4` in the Rust test
-//! shards) and every cell nightly (`shape-matrix-nightly.yml`). A PR that
-//! fixes one of the listed issues should run the whole matrix locally
-//! (`cargo test --test shape_matrix_test`, about six minutes on four cores)
-//! and delete every row it burned — the PR slice only sees a quarter of them,
-//! and the nightly reports the rest as `PASSES BUT LISTED`.
-//! Rows only shrink, except with an open issue cited
-//! (`scripts/check-walled-real-growth.sh` with `LEDGER=` this file, in CI).
-//!
-//! Knobs (all optional):
-//!   SHAPE_MATRIX_SLICE=k/N   run only the cells whose name hashes to k mod N
-//!                            (the gate is still exact on the cells it ran)
-//!   SHAPE_MATRIX_FILTER=sub  run only cells whose name contains `sub`
-//!   SHAPE_MATRIX_JOBS=n      worker threads (default: min(cores, 4))
-//!   SHAPE_MATRIX_DIR=path    where cell projects are written (kept on failure)
-//!   SHAPE_MATRIX_LIST=1      print every cell name and exit
-//!   SHAPE_MATRIX_RESULTS=f   also write every cell's verdict to `f`
-//!                            (`<cell>\t<columns>\t<detail>\t<interp vote>`, one line per
-//!                            cell, detail newlines as ` | ` — the input a
-//!                            baseline refresh starts from)
-//!
-//! Every program run carries a timeout; a run that outlives it is a `*-hang`
-//! column, never a pass. The column vocabulary is [`COLUMNS`].
-
 #[path = "shape_matrix/gen.rs"]
 mod shapes;
 
@@ -59,9 +10,6 @@ use std::time::{Duration, Instant};
 
 const BASELINE: &str = "proofs/shape-matrix-baseline.txt";
 
-/// Budgets. A compile is not the program: rustc under a loaded CI runner can
-/// take seconds, so the build budget is generous; the programs themselves are
-/// a handful of statements.
 const CHECK_SECS: u64 = 60;
 const BUILD_SECS: u64 = 240;
 const RUN_SECS: u64 = 10;
@@ -83,7 +31,6 @@ struct Proc {
     timed_out: bool,
 }
 
-/// Spawn `cmd`, drain both pipes on threads, kill it at the deadline.
 fn run_timed(mut cmd: Command, secs: u64) -> Proc {
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     cmd.env("NO_COLOR", "1");
@@ -126,26 +73,10 @@ fn run_timed(mut cmd: Command, secs: u64) -> Proc {
     Proc { ok: code == Some(0) && !timed_out, code, stdout, stderr, timed_out }
 }
 
-/// The verdict columns. Each leg is judged ALONE against the cell's expected
-/// stdout, and BOTH legs are always run — a native failure must not hide a
-/// wasm one behind it — so a cell's verdict is the `+`-joined set of the
-/// columns it fails, in this order:
-///
-/// | column         | meaning                                                         |
-/// |----------------|-----------------------------------------------------------------|
-/// | `check`        | `almide check` rejected it: a generator bug (nothing else runs) |
-/// | `native-build` | `almide build` failed (rustc error, ICE, refusal)                |
-/// | `native-run`   | the binary exited non-zero or printed other bytes               |
-/// | `native-hang`  | the native build or run outlived its budget                      |
-/// | `wasm-build`   | `almide build --target wasm` failed (a wall counts: check accepted) |
-/// | `wasm-run`     | wasmtime exited non-zero or printed other bytes                 |
-/// | `wasm-hang`    | the wasm build or run outlived its budget                        |
-/// | `interp`       | the interp ran it (did not abstain) and printed other bytes     |
 const COLUMNS: [&str; 8] =
     ["check", "native-build", "native-run", "native-hang", "wasm-build", "wasm-run", "wasm-hang", "interp"];
 
 struct Verdict {
-    /// The failed columns, `+`-joined in [`COLUMNS`] order; empty = pass.
     columns: String,
     detail: String,
     interp_voted: bool,
@@ -159,9 +90,6 @@ fn first_lines(s: &str, n: usize) -> String {
     s.lines().take(n).collect::<Vec<_>>().join("\n")
 }
 
-/// The interp's vote: `Some(stdout)` when it ran the program to completion,
-/// `None` when it abstained (unsupported shape, a package layout it cannot
-/// resolve, a panic, or its own wall clock).
 fn interp_vote(entry: &Path) -> Option<String> {
     let entry = entry.to_path_buf();
     let (tx, rx) = std::sync::mpsc::channel();
@@ -177,8 +105,6 @@ fn interp_vote(entry: &Path) -> Option<String> {
     rx.recv_timeout(Duration::from_secs(INTERP_SECS)).ok().flatten()
 }
 
-/// Build + run one leg: `None` when it printed the expected bytes and exited
-/// 0, else `(column, detail)`.
 fn leg(
     target: &str,
     build: Proc,
@@ -212,7 +138,6 @@ fn judge(cell: &shapes::Cell, dir: &Path, scratch: &Path, wasm: bool) -> Verdict
         std::fs::write(&p, text).unwrap();
     }
     let entry = dir.join(&cell.entry);
-    // A project is built from its root (the dir holding `almide.toml`).
     let cwd = if cell.entry.contains("src/") { entry.parent().unwrap().parent().unwrap().to_path_buf() } else { dir.to_path_buf() };
     let almide_cmd = |args: &[&str]| {
         let mut c = Command::new(&almide);
@@ -254,7 +179,6 @@ fn judge(cell: &shapes::Cell, dir: &Path, scratch: &Path, wasm: bool) -> Verdict
     }
 }
 
-/// `cell -> (column, issue)` from the baseline.
 fn read_baseline() -> BTreeMap<String, (String, u32)> {
     let text = std::fs::read_to_string(repo_root().join(BASELINE)).unwrap_or_default();
     let mut rows = BTreeMap::new();
@@ -347,12 +271,10 @@ fn shape_matrix() {
             let results = results.clone();
             let root = root.clone();
             std::thread::spawn(move || {
-                // Each worker builds in its own scratch dir, so the native
-                // builds do not serialize on the shared build-dir lock.
                 let scratch = root.join(format!(".scratch-{w}"));
                 std::fs::create_dir_all(&scratch).unwrap();
                 #[cfg(unix)]
-                std::fs::set_permissions(&scratch, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap(); // closed run dir override (#4842)
+                std::fs::set_permissions(&scratch, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
                 loop {
                     let Some((i, cell)) = queue.lock().unwrap().pop() else { break };
                     let dir = root.join(format!("{i:04}-{}", cell.name.replace('/', "-")));

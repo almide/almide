@@ -1,8 +1,8 @@
 diff --git a/crates/almide-mir/src/render_native_loop.rs b/crates/almide-mir/src/render_native_loop.rs
-index 9a7742e7b5..13efe6ab1b 100644
+index b14e11b..e23f63e 100644
 --- a/crates/almide-mir/src/render_native_loop.rs
 +++ b/crates/almide-mir/src/render_native_loop.rs
-@@ -704,7 +704,7 @@ fn render_fn_move_op(st: &mut FnLoop<'_>, i: usize, op: &Op) -> Result<bool, Low
+@@ -572,7 +572,7 @@ fn render_fn_move_op(st: &mut FnLoop<'_>, i: usize, op: &Op) -> Result<bool, Low
                  && crate::render_native_move::last_use(func, i, args[0], NTy::Str, &st.borrows.arms) =>
          {
              st.tys.insert(*d, NTy::Res);
@@ -12,10 +12,10 @@ index 9a7742e7b5..13efe6ab1b 100644
          Op::SetLocal { local, src }
              if st.tys.get(src).is_some_and(|t| {
 diff --git a/crates/almide-mir/src/render_native_op_families.rs b/crates/almide-mir/src/render_native_op_families.rs
-index 79bc1852a2..132745c19a 100644
+index 2b9b243..aba7491 100644
 --- a/crates/almide-mir/src/render_native_op_families.rs
 +++ b/crates/almide-mir/src/render_native_op_families.rs
-@@ -227,8 +227,8 @@ fn render_result_carrier_op(op: &Op, s: OpSink<'_>) -> Result<bool, LowerError>
+@@ -200,8 +200,8 @@ fn render_result_carrier_op(op: &Op, s: OpSink<'_>) -> Result<bool, LowerError>
              args,
          } => {
              let src = match tys.get(&args[0]) {

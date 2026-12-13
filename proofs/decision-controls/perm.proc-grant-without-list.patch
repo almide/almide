@@ -3,7 +3,7 @@
 diff --git a/src/cli/mod.rs b/src/cli/mod.rs
 --- a/src/cli/mod.rs
 +++ b/src/cli/mod.rs
-@@ -186,7 +186,7 @@
+@@ -208,7 +208,7 @@ pub(crate) fn epoch15_category_note(
  
  pub fn proc_grant_of_every_command(proj: &crate::project::Project) -> Result<(), String> {
      let Ok(allowed) = crate::project::allowed_effects(&proj.permissions) else { return Ok(()) };

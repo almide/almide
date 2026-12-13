@@ -1,18 +1,5 @@
-//! A `!` in an operand of a destructuring bind's value, on the certified
-//! native render (#4640).
-//!
-//! `let (a, b) = f(x, g(y)!)` holds its propagation in a call argument. The
-//! operand hoist that brings such a `!` to its own `let` read plain binds,
-//! assignments and expression statements, not destructuring binds, so the `!`
-//! stayed inside the value: in a loop body the loop's error flag form declined
-//! it and the fn was refused.
-//!
-//! The program runs on the native leg under the ownership certificate, with no
-//! fallback to the standard codegen, and on wasm; both print the expected text.
 use std::process::Command;
 
-/// The destructuring bind inside a `match` arm of a `for` body, with a nested
-/// loop after it, on the ok path and an err path; and in straight-line code.
 const DESTRUCTURE_OPERAND: &str = r##"fn is_test(p: String) -> Bool = string.ends_with(p, "_test")
 
 fn lang_of(p: String) -> String? = if string.starts_with(p, "a") then some("A") else none

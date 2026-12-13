@@ -1,8 +1,3 @@
-//! Float32 uses the MIR's zero-extended binary32 bits in an i64 local. Keep
-//! that representation at calls, joins and aggregate slots; round each
-//! arithmetic operation in f32 before storing its bits. No MIR ownership,
-//! call-mode or bounds event is rewritten by this renderer.
-
 use crate::lower::LowerError;
 use crate::render_native::{as_f64_arg, var, wall, NTy, OpSink};
 use crate::{FBinOp, FCmpOp, FUnOp, Op, PrimKind, ValueId};
@@ -20,8 +15,6 @@ fn f32_arg(v: ValueId, tys: &BTreeMap<ValueId, NTy>) -> Result<String, LowerErro
     lane_arg(&lane(v, tys)?, NTy::I64)
 }
 
-/// The same representation boundary for primitive operations and declared
-/// runtime calls: an f64 local cannot stand in for low binary32 bits.
 pub(crate) fn lane_arg(code: &str, t: NTy) -> Result<String, LowerError> {
     match t {
         NTy::I64 => Ok(format!("f32::from_bits({code} as u32)")),
@@ -47,8 +40,6 @@ fn bin_expr(op: &FBinOp, a: &str, b: &str) -> Result<String, LowerError> {
         FBinOp::Mul => format!("{a} * {b}"),
         FBinOp::Div => format!("{a} / {b}"),
         FBinOp::CopySign => format!("({a}).copysign({b})"),
-        // Rust min/max select the non-NaN operand; wasm propagates
-        // NaN. Do not silently substitute the host's semantics.
         FBinOp::Min | FBinOp::Max => return Err(wall("native: Float32 min/max NaN semantics are not rendered")),
     })
 }
@@ -78,7 +69,6 @@ pub(crate) fn render(op: &Op, s: OpSink<'_>) -> Result<bool, LowerError> {
             (NTy::I64, format!("(({a}) as f32).to_bits() as i64"))
         }
         PrimKind::F32Promote => (NTy::F64, format!("{} as f64", f32_arg(args[0], s.tys)?)),
-        // Convert the integer directly: an intermediate f64 would round twice.
         PrimKind::IntToF32 => (NTy::I64, format!("({} as f32).to_bits() as i64", lane(args[0], s.tys)?)),
         PrimKind::F32Bits => (NTy::I64, lane(args[0], s.tys)?),
         PrimKind::F32Un(op) => {

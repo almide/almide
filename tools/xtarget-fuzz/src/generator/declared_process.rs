@@ -1,9 +1,3 @@
-//! The declared-targets probes of the process functions off the stock wasm
-//! leg (#5127, #5128, #5129): `process.current_exe` (`@targets(native)`),
-//! `process.output_bytes` and `process.spawn_detached` (`@targets(native,
-//! embedded)`). Every program states the stdout it must print, so each
-//! declared leg is checked against output.
-
 use std::fmt::Write as _;
 
 use super::identity::EXPECT_MARKER;
@@ -13,10 +7,8 @@ use crate::rng::SplitMix64;
 /// The functions this module probes.
 pub const RECIPES: &[&str] = &["process.current_exe", "process.output_bytes", "process.spawn_detached"];
 
-/// A command that does not exist: the spawn err path.
 const MISSING: &str = "/nonexistent/xtarget-fuzz-no-such-tool";
 
-/// Almide text shared by the parity programs and the diamond.
 const HELPERS: &str = r#"local fn kept(r: Result[process.ProcessBytes, String]) -> String = match r {
   ok(b) => "ok ${b.code} ${bytes.len(b.stdout)} ${bytes.len(b.stderr)} ${b.cut} ${bytes.to_list(bytes.slice(b.stdout, 0, 4))}",
   err(e) => if string.starts_with(e, "process.output_bytes(\"/nonexistent/") then "refused" else "err ${e}",
@@ -41,7 +33,6 @@ fn sized(n: u64, fill: u8) -> String {
     format!("bytes.from_list(list.repeat({fill}, {n}))")
 }
 
-/// What `kept` prints for `n` bytes of `fill` through `cat` under `max`.
 fn kept_line(n: u64, fill: u8, max: u64) -> String {
     let len = if max == 0 { n } else { n.min(max) };
     let cut = max > 0 && n > max;
@@ -49,7 +40,6 @@ fn kept_line(n: u64, fill: u8, max: u64) -> String {
     format!("ok 0 {len} 0 {cut} [{}]", head.join(", "))
 }
 
-/// One parity case of `func`: (the line it prints, the line it must print).
 fn case(func: &str, rng: &mut SplitMix64, c: u64) -> (String, String) {
     match func {
         "process.current_exe" => match rng.below(3) {
@@ -148,15 +138,10 @@ pub fn parity_program(func: &str, seed: u64, index: u64) -> String {
     s
 }
 
-/// The probed call on a payload of size `n` (an Almide expression of the
-/// value the loop adds up).
 fn measured(func: &str) -> &'static str {
     match func {
         "process.current_exe" => "string.len(process.current_exe()!)",
         "process.output_bytes" => "bytes.len(process.output_bytes(process.ProcessCommand { cmd: \"/bin/cat\", args: [] }, input, 0)!.stdout)",
-        // The child drops the meter's preload before it runs (`env -u`
-        // execs, so env's own exit writes no count): a detached child may
-        // end after this program, and its count would replace the program's.
         _ => "process.spawn_detached(process.ProcessCommand { cmd: \"/usr/bin/env\", args: [\"-u\", \"LD_PRELOAD\", \"-u\", \"MEMSHIM_OUT\", \"/bin/true\"] }, \"detached.log\")! * 0 + 1",
     }
 }

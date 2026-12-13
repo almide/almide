@@ -1,15 +1,3 @@
-//! bounded.shape-rules (owner ruling 2026-11-22): a stdlib fn's
-//! `@sized_by(p, …)` names the parameters its result's size is bounded by. A
-//! named Int is an amplifier: under @bounded a call handing it a run-time Int
-//! is refused (E075); a constant is admitted. A declaration naming only heap
-//! inputs is admitted with any Int (the Int indexes, it does not multiply).
-//!
-//! Nothing here is listed: the cases are ENUMERATED from the stdlib sources —
-//! every declared fn whose parameter types this test can write a value for
-//! (Int, String, Bytes, List[Int], a type variable), that takes no fn and is
-//! not an effect fn —
-//! so a fn declared tomorrow is covered the day it is declared. The fn and
-//! parameter names in the programs are fresh.
 use std::process::Command;
 
 #[path = "support/novel.rs"]
@@ -31,7 +19,6 @@ struct Declared {
     effect: bool,
 }
 
-/// `@sized_by(...)` declarations of the stdlib sources, with the fn under each.
 fn declared() -> Vec<Declared> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("stdlib");
     let mut out = Vec::new();
@@ -98,7 +85,6 @@ fn declared() -> Vec<Declared> {
     out
 }
 
-/// A value of `ty` this test can write, or None.
 fn value(ty: &str, int: &str) -> Option<String> {
     Some(match ty {
         "Int" => int.to_string(),
@@ -111,8 +97,6 @@ fn value(ty: &str, int: &str) -> Option<String> {
     })
 }
 
-/// The program calling `d` from a fresh @bounded fn whose Int parameter `n`
-/// is handed to every Int parameter named in `run_time` (the rest get `2`).
 fn program(d: &Declared, run_time: &[&str]) -> Option<String> {
     let g = novel::ident("sized");
     let n = novel::ident("n");
@@ -131,7 +115,6 @@ fn novel_a_declared_amplifier_is_refused_with_a_run_time_int_and_admitted_with_a
     assert!(all.len() >= 100, "the stdlib declares @sized_by on every heap+Int member; found {}", all.len());
     let mut amplifiers = 0;
     let mut bounded = 0;
-    // An effect fn is refused under @bounded before its shape is read (E076).
     for d in all.iter().filter(|d| !d.effect) {
         let int_named: Vec<&str> = d
             .params
@@ -144,7 +127,6 @@ fn novel_a_declared_amplifier_is_refused_with_a_run_time_int_and_admitted_with_a
         let Some(constant) = program(d, &[]) else { continue };
         let (ok, out) = check(&runtime);
         if int_named.is_empty() {
-            // bounded by its heap inputs: a run-time Int only indexes
             bounded += 1;
             assert!(!out.contains("E075"), "{}.{} is bounded by its inputs; E075 refused it:\n{runtime}\n{out}", d.module, d.name);
         } else {

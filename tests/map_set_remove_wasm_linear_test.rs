@@ -1,30 +1,3 @@
-//! #4208 — the FUNCTIONAL `map.remove` / `set.remove` is amortized O(1) on
-//! both legs, and every observable of a map or set it shrank is what it was.
-//!
-//! #3691 made the in-place map delete of a local var leave a hole on wasm,
-//! but the functional remove over a receiver whose credit the op holds — the
-//! fold callback `(m, i) => map.remove(m, i)` and the rebind
-//! `m = map.remove(m, k)` — still shifted the later entries and retired the
-//! block's index, so the next lookup scanned and the one after rebuilt it:
-//! O(n) per call, 2.3 s for 100k removals where native took 1 ms. Never a
-//! regression: that lane shifted from its first commit (7b38f6556, #3640),
-//! and #3691's gate timed only the in-place delete. Now a remove in TAIL position of
-//! its var's rebind or fold step (map_remove.rs `tail_removes_of`) holes the
-//! entry like the delete does, the var settles on every other read, and the
-//! fold's result settles once at the end.
-//!
-//! The semantics cell pins what must not move (EXPECTED is the native leg's
-//! output, which the pre-fix wasm leg matched byte for byte): the original
-//! a fold started from, removes under `if`, reads inside the fold body,
-//! rebinds interleaved with `set` / `get` / `len` / iteration, Int and String
-//! sets, removing everything, released heap values. The scaling cell times
-//! only the remove loop, at n and 4n in one run with the two collections
-//! worked in alternating chunks (#4644, support/scaling_ratio.rs): a linear
-//! remove takes ~4× per op, a constant one ~1×; the bound 2.5 sits between
-//! them.
-//! The linear control pins that the measure still sees ~4. Release-only (CI's
-//! release-only root step names this file); every run is capped.
-
 use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -95,10 +68,6 @@ const EXPECTED: &str = r#"50 100 [1, 3, 5, 7, 9] 636352595 609086271
 25 [("L1", [1, 1]), ("L3", [3, 3]), ("L5", [5, 5])] some([49, 49])
 "#;
 
-/// Build an n-entry map or set, then time removing every key: `mode` picks
-/// the fold over a map, the fold over a set, the map rebind loop or the set
-/// rebind loop. Keys go oldest-first (the shift's worst case) for the folds
-/// and newest-first (no shift, only the index retirement) for the rebinds.
 const SCALING: &str = r#"import env
 
 /// #4644: remove every key of an n-entry and a 4n-entry collection in ONE
@@ -241,17 +210,14 @@ effect fn main() -> Unit = {
 
 const MODES: [&str; 4] = ["map.remove in a fold", "set.remove in a fold", "m = map.remove(m, k)", "s = set.remove(s, x)"];
 
-/// The SCALING program's linear negative control (#4644).
 const LINEAR_MODE: usize = 4;
 
 fn label(mode: usize) -> &'static str {
     MODES.get(mode).copied().unwrap_or("linear control")
 }
 
-/// Wall-clock cap on one subprocess (a compile included).
 const PER_RUN_LIMIT: Duration = Duration::from_secs(180);
 
-/// `almide run [--target wasm] --release <file> -- <args>` under the cap.
 fn run_capped(file: &Path, wasm: bool, args: &[&str]) -> (i32, String, String) {
     let mut c = Command::new(env!("CARGO_BIN_EXE_almide"));
     c.arg("run").arg("--release").arg(file);
@@ -310,7 +276,6 @@ fn removes_keep_every_observable_on_both_legs() {
     }
 }
 
-/// Nanoseconds per remove at n and at 4n, measured in one run.
 fn ns_per_remove(file: &Path, wasm: bool, mode: usize, n: u64) -> (f64, f64) {
     let (m_s, n_s) = (mode.to_string(), n.to_string());
     let (code, out, err) = run_capped(file, wasm, &[&m_s, &n_s]);
@@ -341,11 +306,6 @@ fn four_times_the_collection_is_not_four_times_the_remove() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// #4644 negative control: the same measurement over a remove that IS linear
-/// (the whole map rebuilt without the key per removal, the SCALING
-/// program's mode 4) must read at or above the bound on both legs, so the
-/// judge cannot hide a linear remove. Smaller sizes keep the quadratic loop
-/// short; a linear op's ratio is ~4 at any n.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "times the remove loop: runs in CI's release-only root step")]
 fn a_linear_remove_still_reads_as_linear() {

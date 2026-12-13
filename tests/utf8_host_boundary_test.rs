@@ -1,17 +1,3 @@
-//! UTF-8 at the host boundary (#4005 A4): the evidence of the [[op]] rows of
-//! proofs/utf8-producers.toml.
-//!
-//! Every String the host hands the guest (an environment value, a file's text,
-//! a directory's names, a child's output, a response body) is a String block
-//! the wasm leg's readers step through by lead-byte widths. Each probe here puts
-//! bytes no UTF-8 holds where the host reads them, runs one program on every
-//! leg this machine has, and has the GUEST check what it received: each probe
-//! line is `<label> <bytes.is_valid_utf8 of the String it got>`, so a leg that
-//! hands over raw bytes prints `false` (and its stdout is not UTF-8 either).
-//!
-//! The legs whose rows are `open` (the stock preview-1 shim's environment,
-//! argv and directory names) are not run here: they fail today, and the fix
-//! that closes each row adds its leg to these probes.
 #![cfg(target_os = "linux")]
 
 use std::ffi::OsStr;
@@ -22,8 +8,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::Duration;
 
-/// Bytes no UTF-8 holds: FF, C0, a lone surrogate (ED A0 80) and a lead byte
-/// cut off by the end (E2 82).
 const BAD: &[u8] = b"a\xffb\xc0z\xed\xa0\x80q\xe2\x82";
 
 fn almide() -> String {
@@ -34,7 +18,6 @@ fn bad() -> &'static OsStr {
     OsStr::from_bytes(BAD)
 }
 
-/// The major version of the wasmtime on PATH, 0 when there is none.
 fn wasmtime_major() -> u32 {
     let Ok(o) = Command::new("wasmtime").arg("--version").output() else {
         return 0;
@@ -47,9 +30,7 @@ fn wasmtime_major() -> u32 {
 enum Leg {
     Native,
     Embedded,
-    /// `almide build --target wasm` on stock wasmtime: the preview-1 shims.
     Stock,
-    /// The WASI 0.3 component on stock wasmtime.
     P3,
 }
 
@@ -60,13 +41,8 @@ struct Probe<'a> {
     args: Vec<&'a OsStr>,
 }
 
-/// Run the probe on `leg`; `None` when this machine lacks the leg's runtime.
 fn run(p: &Probe<'_>, leg: Leg, scratch: &Path) -> Option<Output> {
     let mut c = match leg {
-        // Native: build in the test's own environment, then run the binary
-        // under the probe's. The build drives cargo, which refuses an
-        // environment or working directory that is not UTF-8 (TMPDIR, PWD),
-        // and the probe is about what the PROGRAM receives, not the build.
         Leg::Native => {
             let bin = scratch.join("probe-native");
             let built = Command::new(almide()).arg("build").arg(p.src).arg("-o").arg(&bin).output().expect("almide build");
@@ -114,8 +90,6 @@ fn run(p: &Probe<'_>, leg: Leg, scratch: &Path) -> Option<Output> {
     Some(c.output().expect("spawn"))
 }
 
-/// The probe's verdict lines on `leg`: every one `<label> true`, and every
-/// label of `labels` among them; panics with the leg's output otherwise.
 fn assert_valid(leg: Leg, out: &Output, labels: &[&str]) {
     let stdout = String::from_utf8(out.stdout.clone()).unwrap_or_else(|_| {
         panic!("{leg:?}: the guest printed bytes that are not UTF-8: {:?}", String::from_utf8_lossy(&out.stdout))
@@ -141,7 +115,6 @@ fn write(dir: &Path, name: &str, src: &str) -> PathBuf {
     p
 }
 
-/// The helpers every probe prints through: a String's verdict, a Result's.
 const SHOW: &str = r#"
 fn v(label: String, s: String) -> Unit = println("${label} ${bytes.is_valid_utf8(bytes.from_string(s))}")
 
@@ -156,9 +129,6 @@ fn vl(label: String, r: Result[List[String], String]) -> Unit = match r {
 }
 "#;
 
-/// env.get / env.vars / env.cwd / fs.temp_dir with an environment value, the
-/// working directory's name and TMPDIR all holding invalid bytes (ops 26, 77,
-/// 33, 28).
 #[test]
 fn environment_text_reaches_the_guest_valid() {
     let t = tempfile::tempdir().expect("tempdir");
@@ -193,8 +163,6 @@ effect fn main() -> Unit = {{
     }
 }
 
-/// env.args with an argument holding invalid bytes (op 29): the CLI may refuse
-/// the argument, but whatever reaches the guest is valid.
 #[test]
 fn argv_reaches_the_guest_valid_or_not_at_all() {
     let t = tempfile::tempdir().expect("tempdir");
@@ -222,9 +190,6 @@ effect fn main() -> Unit = {{
     }
 }
 
-/// fs.list_dir / walk / glob / root_list_dir and the temp creators over a
-/// directory holding a file whose name is invalid UTF-8 (ops 11, 23, 39, 122,
-/// 10, 21).
 #[test]
 fn directory_names_reach_the_guest_valid() {
     let t = tempfile::tempdir().expect("tempdir");
@@ -262,8 +227,6 @@ effect fn main() -> Unit = {{
     }
 }
 
-/// Every text reader over a file holding invalid bytes (ops 1, 12, 13, 24, 51,
-/// 52, 61, 62, 120): an err, or valid text, never the raw bytes.
 #[test]
 fn file_text_reaches_the_guest_valid() {
     let t = tempfile::tempdir().expect("tempdir");
@@ -314,8 +277,6 @@ effect fn main() -> Unit = {{
     }
 }
 
-/// A child process that writes invalid bytes (ops 80..=90): process.exec,
-/// output, and the streaming readers of a started child.
 #[test]
 fn child_output_reaches_the_guest_valid() {
     let t = tempfile::tempdir().expect("tempdir");
@@ -370,7 +331,6 @@ effect fn main() -> Unit = {{
     }
 }
 
-/// Serve `BAD` as the body of every reply on a loopback port.
 fn serve_bad() -> u16 {
     let l = TcpListener::bind("127.0.0.1:0").expect("bind");
     let port = l.local_addr().expect("addr").port();
@@ -398,8 +358,6 @@ fn serve_bad() -> u16 {
     port
 }
 
-/// A response whose body and header hold invalid bytes (ops 43..=49, 53..=59,
-/// 65): the text clients, the call handle, the full response.
 #[test]
 fn response_text_reaches_the_guest_valid() {
     let port = serve_bad();

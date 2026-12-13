@@ -1,20 +1,3 @@
-//! #3337 — a `mut` list parameter is written in place, not copied per call.
-//!
-//! The C-132 write-back site judged its var unique and then SHARED it into
-//! the call (+1, the callee's credit), so the callee met its buffer at rc 2
-//! and its first `xs[i] = v` copied the whole list. A block above the 512 KiB
-//! free-list ceiling is never reused, so `touch(buf, k)` on a 1M-Float list
-//! grew linear memory by 8 MB per call — 200 calls reached 2 GB, a few
-//! hundred more ran out of memory — where native peaks at a few MB. The site
-//! now MOVES the var into the call (writeback_move.rs): no share, the var
-//! emptied until the write-back rebinds it, so the callee meets rc 1.
-//!
-//! Each row runs its loop at N=2 and N=200 calls on a 70 000-slot list
-//! (560 KB, above the free-list ceiling, so ONE copy shows in the watermark)
-//! and pins the watermark growth between the two sizes below one list: no
-//! call copies. The expected stdout is native's, measured on the same
-//! programs (`almide run` vs `almide run --target wasm`).
-
 mod harness;
 use harness::run_wasm;
 
@@ -27,7 +10,6 @@ fn run(src: &str) -> (u64, String) {
 }
 
 const SLOTS: u32 = 70_000;
-/// One list's payload: a single per-call copy anywhere crosses it.
 const ONE_LIST: u64 = SLOTS as u64 * 8;
 
 fn program(fns: &str, decl: &str, call: &str, show: &str, n: u32) -> String {
@@ -36,8 +18,6 @@ fn program(fns: &str, decl: &str, call: &str, show: &str, n: u32) -> String {
     )
 }
 
-/// The row at N=2 and N=200: native's stdout, and a watermark that does
-/// not grow by a list between them.
 fn in_place(name: &str, fns: &str, decl: &str, call: &str, show: &str, (expect_2, expect_200): (&str, &str)) {
     let (h2, o2) = run(&program(fns, decl, call, show, 2));
     let (h200, o200) = run(&program(fns, decl, call, show, 200));
@@ -54,8 +34,6 @@ const FLOATS: &str = "var buf: List[Float] = list.repeat(0.0, 70000)";
 const INTS: &str = "var buf: List[Int] = list.repeat(0, 70000)";
 const SHOW: &str = r#""${buf[0]} ${buf[1]} ${t}""#;
 
-/// The issue's program, verbatim: 1M Floats × 200 calls stays near native
-/// (it reached 2 GB).
 #[test]
 fn the_issue_program_stays_near_native() {
     let src = r#"fn touch(mut xs: List[Float], i: Int) -> Unit = { xs[i] = xs[i] + 1.0 }
@@ -79,7 +57,6 @@ fn an_index_write_through_a_mut_param_is_in_place() {
     in_place(
         "String elements",
         fns,
-        // A String slot is 4 bytes: twice the slots for one list's bytes.
         r#"var buf: List[String] = list.repeat("x", 140000)"#,
         "tag(buf, k)",
         r#""${buf[0]} ${buf[1]} ${buf[2]} ${t}""#,
@@ -87,16 +64,12 @@ fn an_index_write_through_a_mut_param_is_in_place() {
     );
 }
 
-/// A fn that also returns a value hands back `(value, buffer)`: the
-/// destructured tuple is released right after the write-back, so the next
-/// call meets the buffer unshared.
 #[test]
 fn a_value_returning_mut_fn_is_in_place() {
     let fns = "fn bump(mut xs: List[Int], i: Int) -> Int = {\n  xs[i % 2] = xs[i % 2] + 1\n  xs[i % 2]\n}";
     in_place("tuple return", fns, INTS, "t = t + bump(buf, k)", SHOW, ("1 1 2\n", "100 100 10100\n"));
 }
 
-/// An effect callee under `!` (never erring) and with a value.
 #[test]
 fn an_effect_mut_fn_under_bang_is_in_place() {
     let fns = "effect fn bump(mut xs: List[Int], i: Int) -> Unit = { xs[i % 2] = xs[i % 2] + 1 }";
@@ -105,8 +78,6 @@ fn an_effect_mut_fn_under_bang_is_in_place() {
     in_place("effect tuple", fns, INTS, "t = t + bump(buf, k)!", SHOW, ("1 1 2\n", "100 100 10100\n"));
 }
 
-/// A `mut` param handed on to another `mut` call, as a statement and as
-/// the tail; two `mut` params at once; a loop inside the callee.
 #[test]
 fn nested_and_multi_mut_calls_are_in_place() {
     let bump = "fn bump(mut xs: List[Int], i: Int) -> Unit = { xs[i % 2] = xs[i % 2] + 1 }";
@@ -127,9 +98,6 @@ fn nested_and_multi_mut_calls_are_in_place() {
     in_place("loop in the callee", fns, INTS, "sweep(buf, k)", SHOW, ("1 1 0\n", "19900 19900 0\n"));
 }
 
-/// The move never lets a write show through an alias: one bound before the
-/// call in the caller, and one the callee binds itself, both keep the old
-/// value (C-033) — the callee's judge sees the alias's credit and copies.
 #[test]
 fn an_alias_still_keeps_its_value() {
     let src = r#"fn bump(mut xs: List[Int], i: Int) -> Unit = { xs[i] = xs[i] + 1 }
@@ -152,9 +120,6 @@ effect fn main() -> Unit = {
     assert_eq!(out, "1 99\n[99, 1] [0, 0]\n");
 }
 
-/// #3343: a closure-captured var (a C-319 cell) and a record field place
-/// move in too — the cell is emptied through its address, the field slot
-/// in the (unshared) record — so neither copies per call.
 #[test]
 fn a_captured_var_and_a_field_place_are_in_place() {
     let bump = "fn bump(mut xs: List[Int], i: Int) -> Unit = { xs[i % 2] = xs[i % 2] + 1 }";
@@ -186,8 +151,6 @@ fn a_captured_var_and_a_field_place_are_in_place() {
     );
 }
 
-/// The moves never let a write show through an alias of the captured var,
-/// of the field's block, or of the whole record (C-033).
 #[test]
 fn a_moved_cell_or_field_keeps_its_aliases() {
     let src = r#"type H = { xs: List[Int], n: Int }

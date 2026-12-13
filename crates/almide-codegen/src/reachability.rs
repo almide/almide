@@ -1,31 +1,8 @@
-//! Reachability-based dead-function elimination for WASM emit (#644).
-//!
-//! The post-compile `dce::eliminate_dead_code` cannot help when an UNREACHABLE
-//! function's body references a native-only intrinsic (e.g. a matrix Q8 op with
-//! no WASM runtime): emit panics while *compiling* that body, long before DCE
-//! runs. So we compute reachability over the IR *before* compilation and stub
-//! out the bodies that the entry surface can never reach. A module that merely
-//! imports another whose unused fns touch native-only code then compiles for
-//! WASM — matching the user's intuition ("I never call it") and the native
-//! target, which already compiles it fine (Rust's own linker drops the dead fn).
-//!
-//! Soundness contract: this set is an OVER-approximation of the truly-reachable
-//! functions — every name a call could resolve to is marked, so a function is
-//! pruned only when NONE of its registered names is reachable. A false prune
-//! would turn a working call into a runtime trap; a false keep merely compiles
-//! one extra body (and post-compile DCE stubs it anyway). When in doubt, keep.
-
 use std::collections::{HashSet, VecDeque};
 
 use almide_ir::visit::{walk_expr, IrVisitor};
 use almide_ir::{CallTarget, IrExpr, IrExprKind, IrProgram};
 
-/// Collect every function-name an expression tree could *call*: direct
-/// `Named`/`Module` call targets, `RuntimeCall` symbols, and the function names
-/// referenced as values (`FnRef`, lifted `ClosureCreate`). Module targets
-/// contribute BOTH the bare `func` and the `module.func` qualified key, because
-/// intra-module calls resolve via the qualified name while cross-module/lifted
-/// references resolve via the bare name (see `emit_call` in calls.rs).
 struct CallNameCollector<'a> {
     out: &'a mut HashSet<String>,
 }
@@ -47,7 +24,6 @@ impl IrVisitor for CallNameCollector<'_> {
             }
             _ => {}
         }
-        // Always recurse for nested calls (args, lambda bodies, match arms, …).
         walk_expr(self, expr);
     }
 }
@@ -56,9 +32,6 @@ fn add_target(target: &CallTarget, out: &mut HashSet<String>) {
     match target {
         CallTarget::Named { name } => {
             out.insert(name.to_string());
-            // `mod.func` written as a bare Named (the dotted-name fast path in
-            // emit_call) — record the bare tail too so it matches a fn registered
-            // under either spelling.
             if let Some(dot) = name.as_str().rfind('.') {
                 out.insert(name.as_str()[dot + 1..].to_string());
             }
@@ -67,8 +40,6 @@ fn add_target(target: &CallTarget, out: &mut HashSet<String>) {
             out.insert(func.to_string());
             out.insert(format!("{}.{}", module, func));
         }
-        // Method/Computed have no static callee name; their object/callee
-        // sub-expressions are walked by the visitor (args + receiver).
         CallTarget::Computed { .. } | CallTarget::Method { .. } => {}
     }
 }
@@ -84,9 +55,9 @@ pub fn registered_keys(module: Option<&str>, fname: &str) -> Vec<String> {
             let sanitized = fname.replace(' ', "_").replace('-', "_").replace('.', "_");
             let mod_ident = almide_base::names::module_ident(m);
             vec![
-                fname.to_string(),                               // bare alias
-                format!("{}.{}", m, fname),                      // qualified
-                format!("almide_rt_{}_{}", mod_ident, sanitized), // mangled symbol
+                fname.to_string(),
+                format!("{}.{}", m, fname),
+                format!("almide_rt_{}_{}", mod_ident, sanitized),
             ]
         }
     }
@@ -100,17 +71,10 @@ pub fn called_names(expr: &IrExpr) -> HashSet<String> {
     out
 }
 
-/// Collect the call-names directly referenced by a single root expression
-/// (a top-level `let` initializer, which `__init_globals` runs at startup).
 pub(super) fn names_called_in(expr: &IrExpr, out: &mut HashSet<String>) {
     CallNameCollector { out }.visit_expr(expr);
 }
 
-/// Compute the set of reachable function NAMES (all spellings) starting from
-/// `roots`, following call edges through `program.functions` and every
-/// `program.modules[*].functions` body. Lambda bodies are reached transitively
-/// because their parent function's body contains the `Lambda`/`ClosureCreate`
-/// node and the visitor walks into it.
 pub(super) fn compute_reachable_fn_names(
     program: &IrProgram,
     roots: impl IntoIterator<Item = String>,
@@ -119,11 +83,6 @@ pub(super) fn compute_reachable_fn_names(
     bfs_reachable(&by_name, roots)
 }
 
-/// Function-body indexing phase of `compute_reachable_fn_names`, extracted
-/// verbatim (cog>30 decomposition, sequential-phase pattern — the BFS
-/// phase below only reads this index, never mutates it back). Indexes
-/// every defined function body by all of its registered key spellings —
-/// a single body can be enqueued via any of its names.
 fn index_fn_bodies_by_name(program: &IrProgram) -> std::collections::HashMap<String, &IrExpr> {
     let mut by_name: std::collections::HashMap<String, &IrExpr> = std::collections::HashMap::new();
     for f in &program.functions {
@@ -142,8 +101,6 @@ fn index_fn_bodies_by_name(program: &IrProgram) -> std::collections::HashMap<Str
     by_name
 }
 
-/// BFS-worklist phase of `compute_reachable_fn_names`, extracted verbatim
-/// (cog>30 decomposition) — reads `by_name` read-only.
 fn bfs_reachable(
     by_name: &std::collections::HashMap<String, &IrExpr>,
     roots: impl IntoIterator<Item = String>,

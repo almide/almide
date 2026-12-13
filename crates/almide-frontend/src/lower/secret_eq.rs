@@ -1,13 +1,3 @@
-//! `==` / `!=` over a value holding a `Secret` (#4107, R-secret-03).
-//!
-//! The checker admits only Secrets whose payload has a constant-time
-//! comparison (`secret_type::constant_time_eq_fn`), inside records, tuples,
-//! options, results and lists (E103 refuses the rest). Here every such
-//! comparison is lowered once, before any leg: the Secret positions call the
-//! constant-time fn on the revealed payloads, and the positions around them
-//! compare as before. A synthesized walker per compared type keeps each
-//! operand evaluated once and lets every leg run the same IR.
-
 use super::LowerCtx;
 use crate::secret_type::{constant_time_eq_fn, holds_secret, secret_payload};
 use crate::types::{Ty, TypeConstructorId as TC};
@@ -27,8 +17,6 @@ fn lit_bool(v: bool) -> IrExpr {
 }
 
 impl LowerCtx<'_> {
-    /// `l == r` (or `!=`) when the operand type holds a Secret; None for
-    /// every other type, which lowers as before.
     pub(super) fn lower_secret_eq(&mut self, l: IrExpr, r: IrExpr, negate: bool) -> Option<IrExpr> {
         let ty = l.ty.clone();
         if !holds_secret(self.env, &ty) {
@@ -41,7 +29,6 @@ impl LowerCtx<'_> {
     fn secret_eq_expr(&mut self, a: IrExpr, b: IrExpr, ty: &Ty) -> IrExpr {
         if let Some(p) = secret_payload(ty) {
             let Some((m, f)) = constant_time_eq_fn(p) else {
-                // Refused by the checker (E103); never executed.
                 return lit_bool(false);
             };
             let hidden = |x: IrExpr| e_(IrExprKind::Member { object: Box::new(x), field: sym("hidden") }, p.clone());
@@ -81,8 +68,6 @@ impl LowerCtx<'_> {
                 acc
             }
             Ty::Applied(TC::Option, args) if args.len() == 1 => {
-                // Nested single-subject matches (not a match over the
-                // `(a, b)` pair): the shape every leg's MIR rung lowers.
                 let t = &args[0];
                 let (x, y) = (self.var_table.alloc(sym("_x"), t.clone(), Mutability::Let, None), self.var_table.alloc(sym("_y"), t.clone(), Mutability::Let, None));
                 let both = self.secret_eq_expr(e_(IrExprKind::Var { id: x }, t.clone()), e_(IrExprKind::Var { id: y }, t.clone()), t);
@@ -142,10 +127,6 @@ impl LowerCtx<'_> {
                 let el = self.secret_eq_expr(at(ga), at(gb), t);
                 let next_i = e_(IrExprKind::BinOp { op: BinOp::AddInt, left: Box::new(var(gi, &Ty::Int)), right: Box::new(e_(IrExprKind::LitInt { value: 1 }, Ty::Int)) }, Ty::Int);
                 let rec = e_(IrExprKind::Call { target: CallTarget::Named { name: go }, args: vec![var(ga, ty), var(gb, ty), next_i, var(gn, &Ty::Int)], type_args: vec![] }, Ty::Bool);
-                // The count is a parameter (`i < n` over two scalars, the
-                // condition the MIR rung resolves), and the element and the
-                // rest are bound before they are combined, so a mismatch
-                // never cuts the walk short.
                 let cond = e_(IrExprKind::BinOp { op: BinOp::Lt, left: Box::new(var(gi, &Ty::Int)), right: Box::new(var(gn, &Ty::Int)) }, Ty::Bool);
                 let (ge, gr) = (
                     self.var_table.alloc(sym("_e"), Ty::Bool, Mutability::Let, None),
@@ -170,7 +151,6 @@ impl LowerCtx<'_> {
                     }
                     acc
                 }
-                // A variant holding a Secret is E103 at check time.
                 _ => lit_bool(false),
             },
             Ty::Record { fields } | Ty::OpenRecord { fields } => {
@@ -182,7 +162,6 @@ impl LowerCtx<'_> {
                 }
                 acc
             }
-            // A map or set holding a Secret is E103 at check time.
             _ => lit_bool(false),
         };
         self.synthesized_fns.push(eq_fn(&self.var_table, name, vec![(a, ty.clone()), (b, ty.clone())], body));

@@ -1,16 +1,3 @@
-//! #5308: a closure shares the local it captures, whatever route it takes to
-//! where it is called and however the local is written. The verified native
-//! render decided both by a list that had gaps: `list.push(hooks, f)` was
-//! taken for a call that cannot keep `f`, so the local's buffer was lent to a
-//! `mut` parameter and the closure kept a stale copy; and `x[0] = v` was not
-//! taken for a write to a captured list. The standard codegen missed a write
-//! through a tuple slot or a nested field (`add(x.1)`, `add(x.r.xs)`). Each
-//! printed a wrong number with no error.
-//!
-//! One program per route, crossed with every write: after each write the
-//! closure must answer what the local itself answers. Each program runs as the
-//! standard codegen builds it, as `run` builds it on native, and on wasm.
-//! spec/lang/closure_in_container_sees_write_test.almd has the plain shapes.
 use std::path::Path;
 use std::process::{Command, Output};
 
@@ -23,7 +10,6 @@ fn text(out: &Output) -> String {
     format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
 }
 
-/// The output of the standard codegen's Rust for `main.almd`.
 fn standard(dir: &Path) -> Output {
     let emitted = almide(dir, &["emit", "main.almd"]);
     assert!(emitted.status.success(), "{}", text(&emitted));
@@ -87,7 +73,6 @@ fn hand(to: (() -> Int) -> Unit, f: () -> Int) -> Unit = to(f)
 
 "#;
 
-/// The local `x`, what the closure reads of it, and the writes.
 const LOCALS: &[(&str, &str, &[&str])] = &[
     ("var x = 5", "x", &["add_int(x)", "x = x + 1", "for i in 0..<2 {\n x = x + 1\n }", "if x > 0 then {\n x = 9\n } else ()"]),
     (
@@ -104,9 +89,6 @@ const LOCALS: &[(&str, &str, &[&str])] = &[
     ("var x = bytes.new()", "bytes.len(x)", &["bytes.push(x, 1)", "add_byte(x)"]),
 ];
 
-/// A program in which the closure takes the route `set_up` (its body spelled
-/// `READ`) and is called as `ask`: every local and write, each answer checked
-/// against the local's own.
 fn program(set_up: &str, ask: &str) -> String {
     let mut out = String::from(HELPERS);
     let mut main = String::new();
@@ -130,8 +112,6 @@ fn sees_every_write(set_up: &str, ask: &str) {
         LOCALS.iter().enumerate().flat_map(|(i, (_, _, w))| (0..w.len()).map(move |j| format!("{i}.{j} 0\n"))).collect();
     let mut routes = vec![("standard codegen", standard(dir.path()))];
     routes.push(("rust", almide(dir.path(), &["run", "main.almd"])));
-    // wasm cannot certify a closure that makes a closure, or one called out of
-    // a record read from a list; what it answers is still held here.
     routes.push(("wasm", almide(dir.path(), &["run", "main.almd", "--target", "wasm", "--allow-incomplete-verification"])));
     for (route, out) in routes {
         assert!(out.status.success(), "{route}: {}", text(&out));
@@ -194,8 +174,6 @@ fn prints(main: &str, expected: &str) -> String {
     String::from_utf8_lossy(&native.stderr).into_owned()
 }
 
-/// An element write the closure can miss is not only one spelled after it: the
-/// next iteration's, and one another closure makes.
 #[test]
 fn an_element_write_in_a_loop_or_a_closure() {
     prints(
@@ -244,9 +222,6 @@ effect fn main() -> Unit = {
     );
 }
 
-/// A list filled before the closure that reads it, or read by a callback, is
-/// no shared cell on the verified render: the closure's copy is exact, and the
-/// cell made the fill loop 3.7 times slower.
 #[test]
 fn a_fill_no_closure_can_miss_keeps_the_plain_list() {
     let trace = prints(

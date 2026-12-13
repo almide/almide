@@ -1,53 +1,3 @@
-//! A string or list accumulated through a record field or an interpolation
-//! extends in place (#3454).
-//!
-//! #3404 made `s = s + piece` move `s` into its own concat, so a `var`
-//! accumulator is linear. Two neighbouring shapes still copied the whole
-//! accumulated value on every step — 50k / 100k / 200k appends took
-//! 0.09 / 0.25 / 0.72 s:
-//!
-//! 1. **Field accumulator**: `b.text = b.text + "ab"` emitted
-//!    `AlmideConcat::concat(b.text.clone(), …)`. The overwrite kills the old
-//!    field value, so the borrow lowering now spells that one read
-//!    `std::mem::take(&mut b.text)` (the take a `mut` record param already
-//!    got, #3170) when `b` is a plain `let mut` local. List `+` the same.
-//! 2. **Interpolation accumulator**: `s = "${s}ab"` emitted
-//!    `format!("{}ab", s)`. When the FIRST piece is the overwritten place and
-//!    no later piece mentions it, the clone pass reads it as `s + "ab"` —
-//!    the same bytes — so the reassignment move (or the field take) applies.
-//!
-//! The negative cells pin where the copy must stay: a right side that reads
-//! the place twice (`b.text = b.text + b.text`, `s = "${s}+${s}"`), a place
-//! that is not the first piece (`s = "<${s}>"`), and a record a closure
-//! captures (a shared cell — the take would reach through the cell). If a
-//! positive assertion fails, one of the two rules is gone — fix the pass,
-//! don't relax the assertion. The perf cell runs N and 4N appends of each
-//! shape and requires the time ratio to stay under 5 (copying measured 10+).
-//!
-//! Design note. Every reference runtime does this append by reusing the left
-//! operand's buffer when nothing else can see it: Lean's
-//! `lean_string_append` grows `s1` in place when `lean_is_exclusive(s1)`
-//! (src/runtime/object.cpp), Roc's `strConcat` when `RocStr.isUnique()`
-//! (src/builtins/str.zig), Swift's `_StringGuts` append when
-//! `isUniqueNative` (StringGutsRangeReplaceable.swift), and Koka's FBIP /
-//! Perceus reuse (samples/learn/fip.kk) is the constructor-level form of the
-//! same idea. They decide uniqueness at RUN time from a refcount; native
-//! Almide strings are plain owned `String`s, so the decision is made at
-//! COMPILE time instead — the overwritten place is read once, as the left
-//! operand, so it is dead and can be moved (`AlmideConcat`'s owned impls
-//! already `push_str`). Alternatives considered: an `AlmideConcat` impl over
-//! `&mut String` (a new runtime surface for one shape), or rewriting the
-//! statement to `b.text.push_str(…)` in the walker (an ownership decision in
-//! the renderer, which the walker-reads-annotations gate forbids). Both
-//! rules are type-preserving rewrites of the same bytes; the wasm leg does
-//! not run these passes, and the cross-target fixture
-//! spec/wasm_cross/field_and_interp_accumulator.almd (C-105) pins that its
-//! output is unchanged. No compatibility impact: every program prints what
-//! it printed before.
-//!
-//! Skips cleanly when the `almide` binary is unavailable (CI builds it in the
-//! build step; locally run `cargo build --release` first).
-
 use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -146,7 +96,6 @@ xx0xxxx0xx0xx0xxxx0xx [1, 1, 1, 1]\n\
 ccc0\n\
 k kkkk\n";
 
-/// N appends through a record field (`field`) or an interpolation (`interp`).
 const PERF: &str = r#"import env
 
 type Buf = { text: String, n: Int }
@@ -179,9 +128,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// A directory of this call's own: the tests run in parallel and several of
-/// them call `emitted`, which writes its program and removes the directory,
-/// so a per-process name let one test delete another's source mid-build.
 fn scratch(tag: &str) -> std::path::PathBuf {
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -203,7 +149,6 @@ fn emitted() -> String {
     String::from_utf8_lossy(&output.stdout).to_string()
 }
 
-/// The body of `pub fn <name>(` up to the first column-zero `}`.
 fn body<'a>(rust: &'a str, name: &str) -> &'a str {
     let needle = format!("pub fn {name}(");
     let start = rust.find(&needle).unwrap_or_else(|| panic!("emitted Rust has no `{needle}`"));
@@ -268,7 +213,6 @@ fn the_program_prints_what_value_semantics_say() {
     assert_eq!(String::from_utf8_lossy(&output.stdout), EXPECTED);
 }
 
-/// Best of three wall-clock runs of `bin shape n`, checking the printed count.
 fn best_of_three(bin: &Path, shape: &str, n: u64, expect: u64) -> Duration {
     (0..3).map(|_| {
         let t = Instant::now();
@@ -292,15 +236,6 @@ fn four_times_the_appends_is_not_sixteen_times_the_time() {
         .output()
         .expect("spawn almide build");
     assert!(build.status.success(), "build failed:\n{}", String::from_utf8_lossy(&build.stderr));
-    // Measured A/B on the emitted Rust, release, best of three: the copying
-    // form took 0.25 s → 2.6 s for 100k → 400k appends (ratio 10.2–10.6 for
-    // both shapes; 16× in the limit), the in-place form 2.0 ms → 2.5 ms.
-    // At those sizes the process start dominates the in-place times, so a
-    // loaded CI runner's start-up jitter alone read as ratio 5.3 (develop
-    // 37635226175). The sizes are 4× larger so the work dominates: in-place
-    // is linear (≈ 4×; ~10 ms → ~50 ms locally at 1M → 4M) and copying is
-    // quadratic (→ 16×). The bound 8 is their geometric midpoint, 2× from
-    // each — the same margin the old bound kept under the copying ratio.
     let (n, big) = (400_000u64, 1_600_000u64);
     for (shape, per) in [("field", 1u64), ("interp", 2u64)] {
         let small = best_of_three(&bin, shape, n, n * per);

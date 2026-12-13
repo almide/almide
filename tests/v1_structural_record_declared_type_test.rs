@@ -1,17 +1,5 @@
-//! A record literal inside a tuple, bound before anything gives it a type:
-//! `let t = (s, { name: s, n: i })`, later returned as `(String, Raw)` or under
-//! `some`. The checker leaves the literal's type structural there, and the
-//! native render generated a struct for the structural spelling beside the
-//! declared record's own, so rustc refused the function under its declared
-//! signature (E0308) — after the render, where no other route is taken.
-//! A structural record type is the declared record it matches; the native
-//! render now spells it so and generates one type.
 use std::process::Command;
 
-/// The literal inside a pair: under `some` in a branch arm, returned whole,
-/// with its fields written out of declaration order, matching a generic
-/// declared record, read back by destructuring, displayed, compared, and in a
-/// loop.
 const SHAPE: &str = r##"type Raw = { name: String, n: Int }
 type Box[T] = { item: T, tag: String }
 
@@ -70,9 +58,6 @@ fn main() -> Unit = {
 
 const SHAPE_STDOUT: &str = "hello hello 2\nnone\nc c! 3\nRaw { name: \"c!\", n: 3 }\n4 w 5\ntrue\n3 box t\n(\"p\", Raw { name: \"p\", n: 9 })\n1200001\n";
 
-/// Records the rule must leave alone: the declared record's field names with
-/// other field types, and a shape no declared record has, each keeping a
-/// generated type of its own; and a literal the checker already typed.
 const CONTROL: &str = r##"type Raw = { name: String, n: Int }
 
 fn other(i: Int) -> (Int, { name: Int, n: Int }) = {
@@ -106,8 +91,6 @@ fn main() -> Unit = {
 
 const CONTROL_STDOUT: &str = "5 5 6\n{ n: 6, name: 5 }\nxyz xyz 3\n{ k: 3, label: \"xyz\" }\nRaw { name: \"d\", n: 1 }\n";
 
-/// The doc line the render writes above a struct generated for a structural
-/// record spelling.
 const STRUCTURAL_STRUCT: &str = "/// record `Record {";
 
 fn render(src: &str) -> String {

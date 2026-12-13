@@ -1,9 +1,3 @@
-//! #4819: a hidden character (C-418's table: bidi controls, zero-width and
-//! Tags-block characters, raw controls) never reaches compiler output raw.
-//! A parse error quoting the character it stopped at, and a test name written
-//! with a `\u{202E}` escape (so the file compiles), carried it raw into
-//! `almide check` and `almide test` (human and `--json`).
-
 use std::process::Command;
 
 const RLO: char = '\u{202E}';

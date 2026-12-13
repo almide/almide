@@ -1,17 +1,3 @@
-//! A module global holding Bytes (or a container of them) passed to a
-//! user fn.
-//!
-//! A global stores the RAW `Vec<u8>` shape (#617) and a bare read of it stays
-//! raw — what a runtime callee's `&Vec<u8>` parameter takes, but not a user
-//! fn's `&AlmideRcCow<Vec<u8>>`: `f(global)` failed with rustc E0308, natively
-//! only. An argument to a user callee that borrows such a global now takes the
-//! glued value (cloned first for an immutable global, a static place); a
-//! runtime callee keeps the raw borrow.
-//!
-//! In a module other than the entry, a call to the module's own fn is spelled
-//! as a runtime call (`almide_rt_<module>_<fn>`) and took the runtime callee's
-//! raw borrow: the same E0308. It now takes the user callee's glued one.
-
 use std::path::Path;
 use std::process::Command;
 
@@ -80,8 +66,6 @@ fn global_bytes_passed_to_user_fns_on_wasm() {
     assert!(out.contains(WANT), "wasm:\n{out}");
 }
 
-/// The same globals and fns in a non-entry module, called from inside it —
-/// where a call to the module's own fn is spelled `almide_rt_buf_<fn>`.
 const MODULE_SRC: &str = r#"
 var pending: Bytes = bytes.zeros(0)
 var chunks: List[Bytes] = []

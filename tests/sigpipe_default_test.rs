@@ -1,9 +1,3 @@
-//! #1950: a native binary whose reader closes early (`prog | head`) must end
-//! quietly under SIGPIPE, not panic with "failed printing to stdout: Broken
-//! pipe" (exit 101). Rust's std ignores SIGPIPE at startup; the native `main`
-//! wrapper restores the default disposition before the user's body runs, for
-//! an effect main and a plain main alike.
-
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -23,8 +17,6 @@ fn rustc_available() -> bool {
     Command::new("rustc").arg("--version").output().is_ok_and(|o| o.status.success())
 }
 
-/// Build `src`, run it with stdout piped, read two lines, close the pipe and
-/// wait: the process must stop through SIGPIPE (never a panic exit).
 fn assert_quiet_under_closed_pipe(name: &str, src: &str) {
     let dir = std::env::temp_dir().join(format!("almide-sigpipe-{}-{}", name, std::process::id()));
     std::fs::create_dir_all(&dir).expect("mkdir");
@@ -47,7 +39,6 @@ fn assert_quiet_under_closed_pipe(name: &str, src: &str) {
         let mut lines = BufReader::new(stdout).lines();
         assert_eq!(lines.next().unwrap().unwrap(), "1");
         assert_eq!(lines.next().unwrap().unwrap(), "2");
-        // The reader goes away here, like `head` exiting.
     }
     let out = child.wait_with_output().expect("wait");
     let stderr = String::from_utf8_lossy(&out.stderr);

@@ -1,25 +1,6 @@
-//! #4913: `almide build --target wasi` renders the program to Rust and
-//! compiles it with rustc for wasm32-wasip1, carrying the native runtime
-//! whole. `process.pid` reaches `std::process::id`, which wasm32-wasip1 has
-//! no implementation for: the module built, then aborted at run time with
-//! `no pids on this platform` (exit 134). The fn's row in
-//! proofs/target-availability.toml now declares the `rustc-wasip1` leg, and
-//! the route refuses a reachable call at check and build time with E081 and
-//! a `try:` line — decided from that declaration, not from the fn's name.
-//!
-//! Novel: build and check (text and `--json`) with `--target wasi` refuse the
-//! program. Controls: the same program checks and builds natively and runs;
-//! `check --target wasi` accepts it when the call is unreachable, and accepts
-//! a program on the same route that calls only env fns. The measurement:
-//! every declared `rustc-wasip1` row, built through the check's escape, still
-//! aborts on wasmtime (a row whose fn starts serving fails here as stale), and
-//! the env-only control runs — skipped without the wasm32-wasip1 target or
-//! wasmtime unless `ALMIDE_EXPECT_TOOLS` is set.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-/// The binary cargo built from this tree, never one on PATH.
 fn almide_bin() -> &'static str {
     env!("CARGO_BIN_EXE_almide")
 }
@@ -32,8 +13,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// The call sits in a fn nothing reaches: module-private, so no export
-/// roots it either (the reachability the wasm legs prune by).
 const PID_UNREACHED: &str = r#"import process
 
 local effect fn never_called() -> Int = process.pid()
@@ -104,7 +83,6 @@ fn a_wasi_check_that_reaches_process_pid_is_refused() {
         rows.lines().any(|l| l.contains("\"E081\"") && l.contains("process.pid") && l.contains("try: run it natively")),
         "check --json --target wasi: no E081 row with its hint:\n{rows}"
     );
-    // Control: the native check judges the same program clean.
     assert!(native.status.success(), "native check must accept it:\n{}", text(&native));
 }
 
@@ -143,7 +121,6 @@ fn wasi_tools() -> bool {
     wasip1 && wasmtime
 }
 
-/// The fns whose row declares the `rustc-wasip1` leg.
 fn declared_rows() -> Vec<String> {
     let toml = std::fs::read_to_string(format!("{}/proofs/target-availability.toml", env!("CARGO_MANIFEST_DIR"))).unwrap();
     toml.split("\n[[unavailable]]\n")
@@ -153,7 +130,6 @@ fn declared_rows() -> Vec<String> {
         .collect()
 }
 
-/// Build `src` for wasm32-wasip1 through the availability escape and run it.
 fn build_and_run_wasi(tag: &str, src: &str) -> (Output, Output) {
     let d = dir(tag, src);
     let b = almide(&d, &["build", "p.almd", "--target", "wasi", "-o", "p.wasm"], &[("ALMIDE_NO_AVAIL_CHECK", "1")]);
@@ -171,7 +147,6 @@ fn every_declared_rustc_wasip1_row_still_aborts_and_env_runs() {
         return;
     }
     for f in &rows {
-        // A new row brings its probe program here.
         let src = match f.as_str() {
             "process.pid" => PID,
             other => panic!("{other} declares the rustc-wasip1 leg but this test has no probe program for it"),

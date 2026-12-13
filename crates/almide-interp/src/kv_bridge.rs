@@ -1,14 +1,3 @@
-//! `kv`'s leaves for the interpreter (ADR-0020 §4, ADR-0040, #2699): the
-//! third vote on what a store answers. It is restated here over a map of the
-//! interp's own, on purpose independent of the store the two targets share
-//! (crates/almide-rt-core/src/kv_core.rs): the limits, the expiry, the texts
-//! of the errs and the operand's shape are all written a second time, so an
-//! agreement of the three legs is an agreement of two implementations.
-//!
-//! The interp runs one program on one thread, so a key taken for an update
-//! is never waited on and never taken over: `__begin` notes the key and
-//! `__commit` requires the note.
-
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
@@ -25,13 +14,11 @@ struct Entry {
     expires: Option<Instant>,
 }
 
-/// (store id, key).
 type At = (String, String);
 
 #[derive(Default)]
 struct Stores {
     entries: BTreeMap<At, Entry>,
-    /// The keys an update has begun and not committed.
     begun: BTreeSet<At>,
 }
 
@@ -47,13 +34,10 @@ thread_local! {
     static STORES: RefCell<Stores> = RefCell::new(Stores::default());
 }
 
-/// Forget every store of the previous program; a new interpreter starts with
-/// every store empty, as a new process does.
 pub(crate) fn reset() {
     STORES.with(|s| *s.borrow_mut() = Stores::default());
 }
 
-/// `<max_keys>,<max_key_bytes>,<max_value_bytes>,<max_bytes>,<ttl_ms>,<max_update_ms>`.
 fn limits(spec: &str) -> Option<Limits> {
     let fields: Vec<i64> = spec.split(',').map(|f| f.parse().ok()).collect::<Option<_>>()?;
     let [keys, key_bytes, value_bytes, bytes, ttl_ms, _update_ms] = fields.as_slice() else { return None };
@@ -67,7 +51,6 @@ fn limits(spec: &str) -> Option<Limits> {
     })
 }
 
-/// `<limits>;<chars in the id>\n<id><key>` as (limits, (id, key)).
 fn operand(a: &str) -> Option<(Limits, At)> {
     let (head, rest) = a.split_once('\n')?;
     let (spec, count) = head.split_once(';')?;
@@ -85,8 +68,6 @@ impl Stores {
         self.entries.get(at).filter(|e| e.expires.is_none_or(|t| t > now)).map(|e| &e.value)
     }
 
-    /// Why `value` cannot be stored at `at`, or none. What has expired in the
-    /// store is dropped first, so it never counts against a bound.
     fn refusal(&mut self, at: &At, value: &str, l: &Limits, now: Instant) -> Option<&'static str> {
         if at.1.len() > l.max_key_bytes {
             return Some(ERR_KEY);
@@ -119,7 +100,6 @@ fn read(value: Option<&String>) -> String {
     }
 }
 
-/// The leaves of stdlib/kv.almd that work on one key.
 enum Leaf {
     Get,
     Put,
@@ -128,8 +108,6 @@ enum Leaf {
     Commit,
 }
 
-/// One leaf of stdlib/kv.almd by its name, or none for a name that is not
-/// one.
 pub(crate) fn call(func: &str, a: &str, b: &str) -> Option<Result<String, String>> {
     let leaf = match func {
         "__scope" => {
@@ -172,8 +150,6 @@ pub(crate) fn call(func: &str, a: &str, b: &str) -> Option<Result<String, String
                 Ok(String::new())
             }
             Leaf::Commit => {
-                // `1` then the value, `0` to remove, empty to give the key
-                // back unchanged.
                 if b.is_empty() {
                     s.begun.remove(&at);
                     return Ok(String::new());
@@ -246,7 +222,6 @@ mod tests {
     #[test]
     fn a_write_past_a_limit_is_refused_and_changes_nothing() {
         reset();
-        // 2 keys, 4-byte keys, 8-byte values, 20 bytes in all.
         let l = "2,4,8,20,0,30000";
         assert_eq!(err("__put", &at(l, "12345"), "v"), ERR_KEY);
         assert_eq!(err("__put", &at(l, "k"), "123456789"), ERR_VALUE);

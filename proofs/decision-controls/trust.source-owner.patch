@@ -3,7 +3,7 @@
 diff --git a/src/trust.rs b/src/trust.rs
 --- a/src/trust.rs
 +++ b/src/trust.rs
-@@ -57,7 +57,7 @@
+@@ -31,7 +31,7 @@ pub fn owner_arg(arg: &str) -> Result<TrustPrefix, String> {
  /// Is `source` covered by `proj_owners` (`[trust] owners`, already
  /// validated) or by default?
  pub fn is_trusted(proj_owners: &[String], source: &GitSource) -> bool {

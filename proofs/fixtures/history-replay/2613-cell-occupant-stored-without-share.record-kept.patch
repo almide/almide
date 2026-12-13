@@ -1,10 +1,10 @@
 diff --git a/crates/almide-wasm/src/rc_ownership.rs b/crates/almide-wasm/src/rc_ownership.rs
-index a71559d630..ba1dcfe291 100644
+index 8b10fa9..8611685 100644
 --- a/crates/almide-wasm/src/rc_ownership.rs
 +++ b/crates/almide-wasm/src/rc_ownership.rs
-@@ -123,6 +123,9 @@ impl Emitter<'_> {
-             // container's drop freed the global's block while the global
-             // still named it, and the next allocation reused it.
+@@ -74,6 +74,9 @@ impl Emitter<'_> {
+         match &e.kind {
+             almide_ir::IrExprKind::Var { .. } if self.owned_call_marks.is_moving(e) => {}
              almide_ir::IrExprKind::Var { id } => {
 +                if self.cells.contains(id) {
 +                    return;

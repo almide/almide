@@ -1,21 +1,3 @@
-// fs_errno_classified (C-273, owner ruling 2026-10-17): the fs errnos whose
-// NUMBER or TEXT differs between the hosts the legs are compared on, each
-// CLASSIFIED to one errno-free text every leg answers — the shape
-// almide-rt-core's net_error_core gave socket errors. `fs.remove` of a
-// non-empty directory reads `fs.remove("d"): Directory not empty` natively on
-// linux and macos, on the embedded host, in the stock p1 artifact, in the p3
-// component and in the interp VFS alike.
-//
-// The text is the strerror wording every compared host shares, without the
-// `(os error N)` suffix (the number is what differs). The native legs
-// classify on `std::io::ErrorKind`, never on a platform's number; the wasm
-// renderers key the same rows on the WASI preview1 code.
-//
-// ONE source, two consumers: `almide_base::fs_errno` `include!`s it, and so
-// does `runtime/rs/src/fs.rs` (the embed resolver inlines it into the
-// generated runtime crate). Splice discipline: no `crate::` paths, no `mod`,
-// no `use` lines, every name prefixed `fs_` / `Fs` / `FS_`.
-
 /// One classified errno.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FsClassifiedErrno {

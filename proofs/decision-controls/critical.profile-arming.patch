@@ -3,7 +3,7 @@
 diff --git a/src/dispatch.rs b/src/dispatch.rs
 --- a/src/dispatch.rs
 +++ b/src/dispatch.rs
-@@ -170,10 +170,7 @@ fn critical_profile_grants(profile: Option<&str>, allow: &[String]) -> Option<Ve
+@@ -132,10 +132,7 @@ fn critical_profile_grants(profile: Option<&str>, allow: &[String]) -> Option<Ve
              None
          }
          Some("critical") => Some(expand_capability_grants(allow)),

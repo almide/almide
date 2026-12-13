@@ -1,35 +1,3 @@
-//! The driver for a program that serves (`http.serve`): it never returns on
-//! its own, so no rung can run it to its exit. The harness is its client
-//! instead (ADR-0027 D5 turned around: the fixture is the program, the
-//! harness is the peer). One session:
-//!
-//! 1. start the program at a port the harness chose (socket hosts read it
-//!    from [`PORT_ENV`]; `wasmtime serve` is given `--addr`);
-//! 2. send the session's fixed request sequence, one request per
-//!    connection, each read to the server's close. The first request is the
-//!    readiness proof: its connect retries while the program compiles and
-//!    binds, and once it is answered `http.serve` has armed its signal
-//!    handling (the #2692 shutdown fixture's rule). A kept plan
-//!    (`http.serve_keep_alive`, C-475) sends its sequence on ONE connection
-//!    instead: every answer is read by its own framing, and an answer that
-//!    closes the connection, or says it will, ends the session as a failure,
-//!    so no request of it ever pays for a connect ([`Conn`]);
-//! 3. stop the server with one SIGTERM. A socket host drains, flushes and
-//!    returns from `http.serve` (ADR-0020 §5.6), so its exit is part of
-//!    what is observed; the stock host's exit is the host's own.
-//!
-//! The observable is the client-side transcript: one line per response in
-//! C-367's terms — status code, the header set (names compared
-//! case-insensitively, the order kept within one name) and the de-framed
-//! body. The fields a host manages (`date`, `connection`, `keep-alive`,
-//! `transfer-encoding`, `content-length`) and the reason phrase are not
-//! values C-367 promises; each is printed as a verdict instead (ADR-0027
-//! D3): `date` is absent or an IMF-fixdate inside the request's window,
-//! the framing fields agree with the bytes received, and the reason phrase
-//! is in RFC 9112's grammar. A failed verdict prints what failed, so the
-//! comparison stays byte equality and a broken host field is never equal
-//! to a sound one.
-
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io::{Read, Write};
@@ -160,8 +128,6 @@ impl Plan {
         self.each().collect()
     }
 
-    /// The requests one at a time: a kept session may send thousands of
-    /// 256 KiB bodies, which are never all held at once.
     fn each(&self) -> Box<dyn Iterator<Item = Req>> {
         let bodies = |k: u64, n: u64| (0..k).map(move |i| sized(i, n));
         match *self {
@@ -218,13 +184,10 @@ pub fn plan_of(src: &str) -> Option<Plan> {
     }
 }
 
-/// The readiness request (and the first line of every sized session).
 fn ready() -> Req {
     Req::new("GET", "/", &[], b"")
 }
 
-/// The `i`th sized request: a POST whose body is `n` bytes. The bytes vary
-/// with the position so no layer can share one buffer between requests.
 fn sized(i: u64, n: u64) -> Req {
     let body: Vec<u8> = (0..n).map(|j| b'a' + ((i + j) % 26) as u8).collect();
     Req::new(
@@ -424,7 +387,6 @@ pub fn drive(
     };
 
     let mut transcript = String::new();
-    // The session's open connection, for a plan that keeps one.
     let mut open: Option<TcpStream> = None;
     for (i, req) in plan.each().enumerate() {
         let deadline = Instant::now() + if i == 0 { READY_CAP } else { STOP_CAP };
@@ -462,7 +424,6 @@ pub fn drive(
         }
     }
 
-    // Stop: one SIGTERM to the server.
     let target = if wrapped {
         child_of(child.id()).unwrap_or(child.id())
     } else {
@@ -533,9 +494,6 @@ enum Asked {
     Timeout(String),
 }
 
-/// One request, on the session's open connection or on a new one, and its
-/// answer read as [`Conn`] says. A kept connection that ended early is never
-/// replaced by a new one: that session has failed.
 fn ask(
     port: u16,
     open: &mut Option<TcpStream>,
@@ -551,21 +509,17 @@ fn ask(
         .saturating_duration_since(Instant::now())
         .max(Duration::from_secs(1));
     let _ = conn.set_read_timeout(Some(left));
-    // A server that answers before the body is all sent (413) may close
-    // first: what it answered is still on the socket.
     let _ = conn.write_all(&req.wire());
     if req.conn == Conn::Own {
         let mut out = Vec::new();
         return match conn.read_to_end(&mut out) {
             Ok(_) => Ok(out),
-            // A reset after a complete answer is still that answer.
             Err(_) if !out.is_empty() => Ok(out),
             Err(e) => Err(exited_or(child, Duration::ZERO, format!("no answer: {e}"))),
         };
     }
     let raw = match read_answer(&mut conn, req.conn != Conn::Kept) {
         Ok(raw) => raw,
-        // A server that trapped closes its connections as it exits.
         Err(why) => return Err(exited_or(child, EXIT_GRACE, why)),
     };
     said(req.conn, &raw).map_err(Asked::Timeout)?;
@@ -575,9 +529,6 @@ fn ask(
     Ok(raw)
 }
 
-/// A connection to the server. The connect retries until `deadline` while
-/// the server is still starting; a server that exits meanwhile is reported,
-/// not waited out.
 fn connect(port: u16, deadline: Instant, child: &mut Child) -> Result<TcpStream, Asked> {
     loop {
         match TcpStream::connect(("127.0.0.1", port)) {
@@ -600,11 +551,8 @@ fn connect(port: u16, deadline: Instant, child: &mut Child) -> Result<TcpStream,
     }
 }
 
-/// How long a server whose connection ended without an answer may take to
-/// be seen exiting.
 const EXIT_GRACE: Duration = Duration::from_secs(2);
 
-/// The server's exit, if it is gone within `grace`, else `why`.
 fn exited_or(child: &mut Child, grace: Duration, why: String) -> Asked {
     let until = Instant::now() + grace;
     loop {
@@ -618,9 +566,6 @@ fn exited_or(child: &mut Child, grace: Duration, why: String) -> Asked {
     }
 }
 
-/// One answer on a connection that may stay open, read by its own framing;
-/// with `closes`, the server's close must follow it. Every byte received is
-/// returned, so bytes past the answer fail its `framing` verdict.
 fn read_answer(conn: &mut impl Read, closes: bool) -> Result<Vec<u8>, String> {
     let mut raw = Vec::new();
     let mut chunk = [0u8; 16 << 10];
@@ -653,8 +598,6 @@ fn read_answer(conn: &mut impl Read, closes: bool) -> Result<Vec<u8>, String> {
     }
 }
 
-/// The bytes the answer at the start of `raw` takes, or None while its head
-/// is still incomplete. A socket host frames every answer by its length.
 fn answer_len(raw: &[u8]) -> Result<Option<usize>, String> {
     let Some(cut) = raw.windows(4).position(|w| w == b"\r\n\r\n") else {
         return Ok(None);
@@ -669,7 +612,6 @@ fn answer_len(raw: &[u8]) -> Result<Option<usize>, String> {
     }
 }
 
-/// What the answer says about the connection is what [`Conn`] promises.
 fn said(conn: Conn, raw: &[u8]) -> Result<(), String> {
     let fields = observe(raw)?.connection;
     let close = fields.len() == 1 && fields[0].eq_ignore_ascii_case("close");
@@ -705,8 +647,6 @@ fn signal(pid: u32, s: Signal) {
     }
 }
 
-/// The spawned process's child (a launcher's server), polled briefly: a
-/// launcher that execs nothing has none.
 fn child_of(pid: u32) -> Option<u32> {
     for _ in 0..100 {
         let out = Command::new("pgrep")
@@ -725,7 +665,6 @@ fn child_of(pid: u32) -> Option<u32> {
     None
 }
 
-/// SIGKILL the session's whole process group, then reap the child.
 fn kill_group(child: &mut Child) {
     #[cfg(unix)]
     unsafe {
@@ -761,8 +700,6 @@ pub struct Observed {
 /// Parse one HTTP/1.1 response read to the connection's close.
 pub fn observe(raw: &[u8]) -> Result<Observed, String> {
     let mut raw = raw;
-    // A `100 Continue` interim head comes before the response proper.
-    // A `100` with nothing after it was the final answer, and is read as one.
     while raw.starts_with(b"HTTP/1.1 100 ") {
         let cut = raw
             .windows(4)
@@ -785,8 +722,6 @@ pub fn observe(raw: &[u8]) -> Result<Observed, String> {
     let mut parts = status_line.splitn(3, ' ');
     let version = parts.next().unwrap_or_default().to_string();
     let status_token = parts.next().unwrap_or_default().to_string();
-    // Any integer is read as a value: what a host wrote is compared, and
-    // whether it is a status code at all is the `status` verdict.
     let status = status_token
         .parse::<i128>()
         .map_err(|_| format!("no status code in {status_line:?}"))?;
@@ -809,8 +744,6 @@ pub fn observe(raw: &[u8]) -> Result<Observed, String> {
         let (name, value) = line
             .split_once(':')
             .ok_or_else(|| format!("a header line without a colon: {line:?}"))?;
-        // RFC 9110 §5.1 / §5.5: a field name is a token, a field value holds
-        // no control byte but HTAB.
         if o.bad_field.is_none()
             && (!is_token(name) || value.bytes().any(|b| (b < 0x20 && b != b'\t') || b == 0x7f))
         {
@@ -833,10 +766,6 @@ pub fn observe(raw: &[u8]) -> Result<Observed, String> {
         .transfer_encoding
         .iter()
         .any(|v| v.to_ascii_lowercase().contains("chunked"));
-    // RFC 9110 §6.4.1: a 1xx, 204 or 304 has no content whatever its
-    // framing fields say (a 304's Content-Length describes the selected
-    // representation, §8.6); the bytes after its head are judged by the
-    // framing verdict.
     o.body = if o.bodiless() {
         Vec::new()
     } else if chunked {
@@ -846,7 +775,6 @@ pub fn observe(raw: &[u8]) -> Result<Observed, String> {
         .first()
         .and_then(|v| v.parse::<usize>().ok())
     {
-        // A length the bytes do not meet is the framing verdict's to report.
         rest[..n.min(rest.len())].to_vec()
     } else {
         rest.to_vec()
@@ -877,7 +805,6 @@ fn dechunk(mut rest: &[u8]) -> Result<Vec<u8>, String> {
 }
 
 impl Observed {
-    /// A status whose response has no content (RFC 9110 §6.4.1).
     fn bodiless(&self) -> bool {
         self.status == 204 || self.status == 304 || (100..200).contains(&self.status)
     }
@@ -914,9 +841,6 @@ impl Observed {
             self.content_length.as_slice(),
             self.transfer_encoding.as_slice(),
         ) {
-            // §6.4.1 / §8.6: nothing follows a bodiless head; a 304 may carry
-            // one Content-Length, a 1xx or 204 none, and none carries a
-            // Transfer-Encoding.
             (cl, te) if self.bodiless() => match (self.raw_body_len, cl, te) {
                 (0, [], []) => Ok(()),
                 (0, [n], []) if self.status == 304 && n.parse::<usize>().is_ok() => Ok(()),
@@ -955,8 +879,6 @@ impl Observed {
                 self.connection
             ))
         };
-        // RFC 9112 §4: reason-phrase = 1*( HTAB / SP / VCHAR / obs-text ),
-        // and it may be empty.
         let reason = if self
             .reason
             .bytes()
@@ -969,9 +891,6 @@ impl Observed {
                 self.reason
             ))
         };
-        // RFC 9112 §4: status-code = 3DIGIT; RFC 9110 §15: values outside
-        // 100..=599 are invalid, and a 1xx is interim, never the final answer
-        // (the client reads on for one that never comes).
         let status = if self.status_token.len() == 3
             && self.status_token.bytes().all(|b| b.is_ascii_digit())
             && (200..=599).contains(&self.status)
@@ -1030,7 +949,6 @@ pub fn imf_fixdate(s: &str) -> Option<i64> {
     if !(1..=31).contains(&day) || *h > 23 || *m > 59 || *sec > 60 {
         return None;
     }
-    // Days from the civil date (Howard Hinnant's algorithm).
     let y = if mon <= 2 { year - 1 } else { year };
     let era = y.div_euclid(400);
     let yoe = y - era * 400;
@@ -1038,7 +956,6 @@ pub fn imf_fixdate(s: &str) -> Option<i64> {
     let doy = (153 * mp + 2) / 5 + day - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     let days = era * 146097 + doe - 719468;
-    // The weekday must match the date.
     let wday = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"][days.rem_euclid(7) as usize];
     (wday == wd).then_some(days * 86400 + h * 3600 + m * 60 + sec)
 }
@@ -1237,8 +1154,6 @@ mod tests {
         );
     }
 
-    /// The kept plans ask what their closing twins ask, without asking to
-    /// close, so k and 2k kept requests differ by k requests and no connect.
     #[test]
     fn a_kept_plan_sends_its_twins_requests_on_one_connection() {
         let twin = |kept: Plan, own: Plan| {
@@ -1267,8 +1182,6 @@ mod tests {
             .all(|r| r.conn == Conn::Unkept));
     }
 
-    /// A stand-in server on one connection: it writes `answers` in turn, one
-    /// per request head it reads, then closes unless `hold`.
     fn one_connection(answers: &'static [&'static str], hold: bool) -> u16 {
         let l = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = l.local_addr().unwrap().port();
@@ -1285,10 +1198,8 @@ mod tests {
                 let _ = s.write_all(a.as_bytes());
             }
             if hold {
-                // Until the client closes.
                 let _ = s.read(&mut [0u8; 1]);
             }
-            // No other connection is answered: the listener goes here.
         });
         port
     }
@@ -1321,8 +1232,6 @@ mod tests {
         assert_eq!(s.transcript.lines().count(), 4, "{}", s.transcript);
     }
 
-    /// No kept request is ever paid for with a second connect: a server that
-    /// closes, or says it will, fails the session.
     #[test]
     fn a_kept_session_fails_when_the_server_does_not_keep_the_connection() {
         const OK: &str = "HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok";
@@ -1347,7 +1256,6 @@ mod tests {
         let quiet = b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok";
         assert!(said(Conn::Last, quiet).is_err() && said(Conn::Unkept, quiet).is_err());
         assert!(said(Conn::Kept, quiet).is_ok());
-        // Cut short, and an answer with bytes past it.
         assert!(read_answer(&mut &raw[..raw.len() - 1], true).is_err());
         let extra = [&quiet[..], b"X"].concat();
         let read = read_answer(&mut &extra[..], false).unwrap();
@@ -1360,7 +1268,6 @@ mod tests {
     }
 
     fn window() -> (SystemTime, SystemTime) {
-        // 2026-10-17T20:38:29Z ± 0.
         let t = UNIX_EPOCH + Duration::from_secs(1_792_269_509);
         (t, t)
     }
@@ -1407,8 +1314,6 @@ mod tests {
         let req = ready();
         let line = transcript_line(0, &req, raw, window());
         assert_eq!(line, "#0 GET / -> HTTP/1.1 418 [x-a: v; x-b: 1 | 2] body=ok (status ok, fields ok, date ok, framing ok, connection ok, reason ok)\n");
-        // The same answer from a host that writes no date, frames by chunks
-        // and has its own reason phrase is the same line.
         let other = b"HTTP/1.1 418 OK\r\nx-a: v\r\nTransfer-Encoding: chunked\r\nX-B: 1\r\nX-B: 2\r\nConnection: close\r\n\r\n1\r\no\r\n1\r\nk\r\n0\r\n\r\n";
         assert_eq!(transcript_line(0, &req, other, window()), line);
     }
@@ -1470,13 +1375,11 @@ mod tests {
                 "{l}"
             );
         }
-        // A `100` alone is the final answer, not an interim head to skip.
         assert!(
             line("100").contains("-> HTTP/1.1 100 [] body="),
             "{}",
             line("100")
         );
-        // An interim 100 before the final answer is skipped.
         let both = transcript_line(
             0,
             &req,
@@ -1493,7 +1396,6 @@ mod tests {
     fn a_bodiless_status_has_no_content_whatever_its_framing_fields_say() {
         let req = ready();
         let l = |raw: &[u8]| transcript_line(0, &req, raw, window());
-        // A 304 may name the representation's length; nothing follows it.
         assert!(verdicts_hold(&l(
             b"HTTP/1.1 304 Not Modified\r\nContent-Length: 2\r\n\r\n"
         )));
@@ -1553,14 +1455,8 @@ mod tests {
         assert_eq!(responses(&format!("{a}exit 0\n")), a);
     }
 
-    /// The driver against a stand-in server: a `sh` loop is not portable
-    /// enough, so the stand-in is this test binary's own thread serving the
-    /// port, and the "server process" is `sleep`, stopped by the SIGTERM.
-    /// Covers: the readiness retry (the listener binds late), one connection
-    /// per request read to close, the transcript, and the stop.
     #[test]
     fn a_session_retries_until_ready_sends_each_request_and_stops_the_server() {
-        // The listener binds late, as a server that compiles first does.
         let port = free_port();
         assert!(
             (20_000..30_000).contains(&port),
@@ -1576,7 +1472,6 @@ mod tests {
                 let (mut s, _) = l.accept().unwrap();
                 let mut buf = Vec::new();
                 let mut chunk = [0u8; 4096];
-                // Read the head (and whatever body came with it).
                 while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
                     let k = s.read(&mut chunk).unwrap();
                     if k == 0 {
@@ -1609,14 +1504,9 @@ mod tests {
         let lines: Vec<&str> = s.transcript.lines().collect();
         assert_eq!(lines.len(), n + 1);
         assert_eq!(lines[0], "#0 GET / -> HTTP/1.1 200 [] body=/ (status ok, fields ok, date ok, framing ok, connection ok, reason ok)");
-        // `sleep` dies of the SIGTERM: its exit is the signal, which a
-        // served program's would not be (a socket host returns from serve).
         assert_eq!(*lines.last().unwrap(), "exit signal 15");
     }
 
-    /// Under a launcher (`perf stat -- server`) the SIGTERM goes to the
-    /// launcher's child, and the launcher exits on its own when it ends: a
-    /// `sh` that runs `sleep` as a child and then `exit 7` stands in for it.
     #[test]
     fn a_wrapped_session_signals_the_launchers_child_and_the_launcher_reports() {
         let l = TcpListener::bind(("127.0.0.1", 0)).unwrap();

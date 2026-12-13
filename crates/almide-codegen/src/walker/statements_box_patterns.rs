@@ -1,28 +1,3 @@
-// Continuation of statements.rs: box-pattern unboxing (#610), match-arm
-// rendering, and IrPattern rendering (split out for the 800-line file cap).
-
-// ── #610: nested patterns through a `Box` ──
-//
-// Rust cannot pattern-match through a `Box` on stable (box-patterns are
-// unstable). A refutable pattern in a BOXED recursive field —
-// `Node(Leaf(a), Leaf(b))` where `Node`'s fields are `Box<Tree>` — used to render
-// `Tree::Node(Tree::Leaf(a), ..)`, which rustc rejects: the field is `Box<Tree>`,
-// not `Tree` (E0308). We rewrite the arm instead:
-//   * each boxed-nested position becomes a fresh `Box` binding in a FLAT pattern,
-//   * a `matches!` shape-guard verifies the nested structure (a non-match falls
-//     through to a later arm — refinement, exactly like the wasm emitter),
-//   * a `let-else` moves the value out of the box in the body and binds the inner
-//     names by value (matching the by-value `*box` convention of simple arms).
-// All stable since 1.65, edition-agnostic, any nesting depth. The recursive
-// constructor may itself sit under any wrapper (`some(Pair(Leaf(x), _))`,
-// a tuple, a non-recursive case's payload — #3174): the flattening walks the
-// whole pattern. With no boxed-nested position `unbox_arm_pattern` returns None
-// and the arm renders unchanged.
-
-/// A pattern in a boxed field position that must move out of the box: it is
-/// refutable (or holds a refutable part), so Rust would have to match through
-/// the `Box`. A binder or wildcard binds the box itself (BoxDeref derefs its
-/// reads); an as-pattern keeps that binding too.
 fn needs_unbox(p: &IrPattern) -> bool {
     match p {
         IrPattern::Wildcard | IrPattern::Bind { .. } | IrPattern::As { .. } => false,
@@ -46,10 +21,6 @@ fn qualify_ctor(ctx: &RenderContext, name: &str, subject: Option<&Ty>) -> String
     }
 }
 
-/// The type of a pattern's `i`-th sub-position under a value typed `ty`: an
-/// `Option` / `Result` / `List` argument or a tuple element. `Err` is the
-/// `Result`'s second argument. None when the walker cannot tell — the
-/// sub-pattern then qualifies by the bare case name alone.
 fn sub_pattern_ty(ty: Option<&Ty>, i: usize) -> Option<Ty> {
     match ty? {
         Ty::Applied(_, args) => args.get(i).cloned(),
@@ -58,10 +29,6 @@ fn sub_pattern_ty(ty: Option<&Ty>, i: usize) -> Option<Ty> {
     }
 }
 
-/// The declared type of payload position `field` (a tuple index or a record
-/// field name) of case `ctor`, under a value typed `ty` (#3176). A nested
-/// pattern has no subject of its own, so this is how it learns which of two
-/// same-named cases it names.
 fn case_field_ty(ctx: &RenderContext, ty: Option<&Ty>, ctor: &str, field: &str) -> Option<Ty> {
     let owner = match ty {
         Some(Ty::Named(n, _)) if ctx.ann.case_fields.contains_key(&(n.to_string(), ctor.to_string())) => n.to_string(),
@@ -71,19 +38,10 @@ fn case_field_ty(ctx: &RenderContext, ty: Option<&Ty>, ctor: &str, field: &str) 
         .iter().find(|(f, _)| f == field).map(|(_, t)| t.clone())
 }
 
-/// Is payload position `field` (a tuple index or a record field name) of case
-/// `ctor` boxed, for a value typed `ty`?
 fn is_boxed_field(ctx: &RenderContext, ty: Option<&Ty>, ctor: &str, field: &str) -> bool {
     super::case_field_is_boxed(ctx, ty, ctor, field)
 }
 
-/// `matches!`-shaped boolean that `access` (a reference to the boxed value,
-/// typed `ty` when known) structurally matches `pat`, deref-ing one box per
-/// level. The shape must carry EVERY refutable constraint the body's
-/// `let-else` will re-assert — the guard is the only thing standing between a
-/// non-matching value and the let-else's `unreachable!()` (#757: erasing a
-/// non-boxed inner tag like `Color::Red` to `_` let a `Black` node through the
-/// guard and panicked instead of falling through to the next arm).
 fn box_shape_guard(ctx: &RenderContext, pat: &IrPattern, ty: Option<&Ty>, access: &str, counter: &mut usize) -> String {
     let mut subs = Vec::new();
     let shape = guard_shape(ctx, pat, ty, counter, &mut subs);
@@ -94,11 +52,6 @@ fn box_shape_guard(ctx: &RenderContext, pat: &IrPattern, ty: Option<&Ty>, access
     }
 }
 
-/// Guard shape of a sub-pattern inside a `matches!` clause: bindings and
-/// wildcards impose no constraint (`_` — a real binding here would be dead and
-/// warn), literals and non-boxed constructors keep their refutable structure
-/// inline, and a boxed-nested sub-pattern binds a fresh var whose deref guard
-/// joins `subs` (Rust can't pattern-match through a `Box` on stable).
 fn guard_shape(ctx: &RenderContext, pat: &IrPattern, ty: Option<&Ty>, counter: &mut usize, subs: &mut Vec<String>) -> String {
     match pat {
         IrPattern::Wildcard | IrPattern::Bind { .. } => "_".to_string(),
@@ -134,20 +87,14 @@ fn guard_shape(ctx: &RenderContext, pat: &IrPattern, ty: Option<&Ty>, counter: &
                 .collect();
             format!("{} {{ {}, .. }}", qualified, shapes.join(", "))
         }
-        // ListPatternLowering rewrites list patterns before rendering reaches
-        // this point; nothing refutable can arrive here.
         IrPattern::List { .. } => "_".to_string(),
     }
 }
 
-/// Payload position `field` of case `ctor` under a value typed `ty`: whether
-/// it is boxed, and its declared type when known.
 fn slot_of(ctx: &RenderContext, ty: Option<&Ty>, ctor: &str, field: &str) -> (bool, Option<Ty>) {
     (is_boxed_field(ctx, ty, ctor, field), case_field_ty(ctx, ty, ctor, field))
 }
 
-/// One payload position in a guard shape ([`slot_of`]): a boxed position
-/// holding a refutable pattern binds a fresh box var and guards through it.
 fn guard_slot(ctx: &RenderContext, arg: &IrPattern, (boxed, arg_ty): (bool, Option<Ty>), counter: &mut usize, subs: &mut Vec<String>) -> String {
     if boxed && needs_unbox(arg) {
         let g = fresh_box_var(counter);
@@ -158,9 +105,6 @@ fn guard_slot(ctx: &RenderContext, arg: &IrPattern, (boxed, arg_ty): (bool, Opti
     }
 }
 
-/// Does `pat` (matched against a value typed `ty`) hold a refutable pattern
-/// in a boxed field position anywhere — at the top, or under a wrapper
-/// (`some(..)`, a tuple, another case's payload)?
 fn has_box_nest(ctx: &RenderContext, pat: &IrPattern, ty: Option<&Ty>) -> bool {
     let slot = |ctor: &str, field: &str, p: &IrPattern| {
         (is_boxed_field(ctx, ty, ctor, field) && needs_unbox(p))
@@ -180,16 +124,11 @@ fn has_box_nest(ctx: &RenderContext, pat: &IrPattern, ty: Option<&Ty>) -> bool {
     }
 }
 
-/// Accumulates the fresh-box-var counter, structural shape-guards, and box
-/// move-out binds of one arm's rewrite.
 #[derive(Default)]
 struct UnboxState {
     counter: usize,
     guards: Vec<String>,
     binds: Vec<String>,
-    /// The subject is matched by reference (a `&T` param or binder): a box
-    /// var is `&Box<T>`, so the shape guard looks through two derefs and
-    /// the move-out binds by reference (`&**b`) instead of moving (`*b`).
     borrowed: bool,
 }
 
@@ -198,19 +137,12 @@ impl UnboxState {
         if self.borrowed { format!("&**{v}") } else { format!("&*{v}") }
     }
     fn out_of_box(&self, v: &str) -> String {
-        // An owned `AlmideBox` moves its value out by call (#4252): it has a
-        // drop, so `*v` cannot move through it.
         if self.borrowed { format!("&**{v}") } else { format!("almide_box_take({v})") }
     }
 }
 
-/// A boxed position the flattening replaced by a fresh box var: the var, the
-/// pattern it must match once moved out, and that value's type when known.
 type Deferred<'p> = Vec<(String, &'p IrPattern, Option<Ty>)>;
 
-/// The FLAT spelling of `pat` (matched against a value typed `ty`): every
-/// refutable pattern in a boxed position is replaced by a fresh box var,
-/// queued in `deferred`. A sub-pattern with no boxed nest renders as before.
 fn flatten<'p>(ctx: &RenderContext, pat: &'p IrPattern, ty: Option<&Ty>, st: &mut UnboxState, deferred: &mut Deferred<'p>) -> String {
     if !has_box_nest(ctx, pat, ty) {
         return render_pattern_hinted(ctx, pat, ty);
@@ -257,10 +189,6 @@ fn flatten<'p>(ctx: &RenderContext, pat: &'p IrPattern, ty: Option<&Ty>, st: &mu
     }
 }
 
-/// Emit `let <flat pat> = <move_expr> else { unreachable!() };` to move the value
-/// out of its box and bind the inner names by value, recursing for deeper boxes.
-/// The guard has already verified the structure, so `else` is dead.
-/// `ty` is the boxed value's type, when known.
 fn box_extract(ctx: &RenderContext, pat: &IrPattern, ty: Option<&Ty>, move_expr: &str, st: &mut UnboxState) {
     let mut deferred = Vec::new();
     let flat = flatten(ctx, pat, ty, st, &mut deferred);
@@ -271,9 +199,6 @@ fn box_extract(ctx: &RenderContext, pat: &IrPattern, ty: Option<&Ty>, move_expr:
     }
 }
 
-/// A boxed-nested arm's rewrite: the flat pattern, the structural shape
-/// guards, the body's `let-else` move-outs, and — when the user guard reads a
-/// name only those move-outs bind — the binds the guard runs under (#3414).
 struct UnboxedArm {
     flat: String,
     guards: Vec<String>,
@@ -281,8 +206,6 @@ struct UnboxedArm {
     guard_binds: Vec<String>,
 }
 
-/// Every variable `pat` binds (a record field's shorthand is lowered to a
-/// `Bind` of its own).
 fn binder_vars(pat: &IrPattern, out: &mut Vec<VarId>) {
     match pat {
         IrPattern::Bind { var, .. } => out.push(*var),
@@ -300,15 +223,6 @@ fn binder_vars(pat: &IrPattern, out: &mut Vec<VarId>) {
     }
 }
 
-/// The binds a user guard needs when it reads a name bound inside a box
-/// (#3414): the body's move-outs only run AFTER the guard, so the guard used
-/// to name a variable not yet in scope (rustc E0425). A guard cannot move out
-/// of the matched value, so the guard re-destructures BY REFERENCE; on a
-/// by-value match each name it reads is then cloned to the by-value type the
-/// guard's rendering expects (a by-reference match binds references in the
-/// body too, so the names already have the guard's type).
-/// Which names the guard reads is `guard_read_vars` (`BorrowLoweringPass`):
-/// a binder is scoped to its own arm, so only this arm's guard can read it.
 fn guard_binds(ctx: &RenderContext, deferred: &Deferred<'_>, st: &UnboxState) -> Vec<String> {
     let mut inner = Vec::new();
     deferred.iter().for_each(|(_, sub, _)| binder_vars(sub, &mut inner));
@@ -331,8 +245,6 @@ fn guard_binds(ctx: &RenderContext, deferred: &Deferred<'_>, st: &UnboxState) ->
     out
 }
 
-/// Rewrite an arm whose pattern holds a boxed-nested refutable pattern, or
-/// None if the arm has no boxed-nested position (the common case → no rewrite).
 fn unbox_arm_pattern(ctx: &RenderContext, pat: &IrPattern, subject: Option<&Ty>, borrowed: bool, guard: Option<&IrExpr>)
     -> Option<UnboxedArm>
 {
@@ -352,8 +264,6 @@ fn unbox_arm_pattern(ctx: &RenderContext, pat: &IrPattern, subject: Option<&Ty>,
     let guard_binds = if guard.is_some() { guard_binds(ctx, &deferred, &st) } else { Vec::new() };
     Some(UnboxedArm { flat, guards: st.guards, binds: st.binds, guard_binds })
 }
-
-// ── Match arm rendering ──
 
 /// True when this match needs the refinement BACKSTOP arm: some arm was
 /// guard-lowered by the #610 box-pattern rewrite — a `matches!` shape-guard
@@ -391,9 +301,6 @@ pub fn subject_is_borrowed(ctx: &RenderContext, subject: &IrExpr) -> bool {
     }
 }
 
-/// #4296: the binding arm of a match over a `&str` view of its `String`
-/// subject whose binder `StrViewRebindPass` found wanted owned takes its own
-/// copy at the head of the arm, `let other: AlmideString = other.to_almide();`.
 fn str_view_rebind(ctx: &RenderContext, arm: &IrMatchArm) -> Option<String> {
     let var = match &arm.pattern {
         IrPattern::Bind { var, .. } | IrPattern::As { var, .. } => *var,
@@ -407,35 +314,19 @@ fn str_view_rebind(ctx: &RenderContext, arm: &IrMatchArm) -> Option<String> {
 }
 
 pub fn render_match_arm(ctx: &RenderContext, arm: &IrMatchArm, match_ty: &almide_lang::types::Ty, subject_ty: &almide_lang::types::Ty, borrowed: bool) -> String {
-    // #413/#3176: the arm's patterns are rendered against the SUBJECT's type,
-    // so a case name two enums share qualifies with the enum the value has,
-    // at the top level and at every nested position the type reaches.
-    // #610: a boxed-nested constructor pattern is rewritten to a flat pattern + a
-    // `matches!` shape-guard + `let-else` box move-outs in the body. None when the
-    // arm has no boxed-nested position (the common case → identical to before).
     let (pattern, shape_guards, box_binds, guard_binds) = match unbox_arm_pattern(ctx, &arm.pattern, Some(subject_ty), borrowed, arm.guard.as_ref()) {
         Some(u) => (u.flat, u.guards, u.binds, u.guard_binds),
         None => (render_pattern_hinted(ctx, &arm.pattern, Some(subject_ty)), Vec::new(), Vec::new(), Vec::new()),
     };
-    // err() in a match arm where the match type is NOT Result: early return.
-    // This handles `let x: T = match ... { none => err("msg") }` in
-    // functions returning Result — the err() doesn't contribute a T value,
-    // it exits the function with an error.
     let raw_body = if matches!(&arm.body.kind, IrExprKind::ResultErr { .. }) && !match_ty.is_result() {
         format!("return {}", render_expr(ctx, &arm.body))
     } else if matches!(&arm.body.kind, IrExprKind::Continue) {
-        // Arm position takes the bare keyword: the `continue_stmt` template is
-        // the STATEMENT spelling (`continue;`), whose `;` inside an arm is a
-        // parse error (`_ => continue;,` — the guard-let-in-a-loop else,
-        // #1543's sibling shape).
         "continue".to_string()
     } else if matches!(&arm.body.kind, IrExprKind::Break) {
         "break".to_string()
     } else {
         super::expressions::render_expr_owned(ctx, &arm.body)
     };
-    // The box move-outs (`let Tree::Leaf(a) = *__bx0 else …`) run FIRST in the
-    // arm body, then the original body sees the inner bindings.
     let rebind = str_view_rebind(ctx, arm);
     let body = if let Some(rebind) = rebind {
         format!("{{ {} {} }}", rebind, raw_body)
@@ -444,12 +335,8 @@ pub fn render_match_arm(ctx: &RenderContext, arm: &IrMatchArm, match_ty: &almide
     } else {
         format!("{{ {} {} }}", box_binds.join(" "), raw_body)
     };
-    // Append guards: the structural shape-guards (which must hold for the rewritten
-    // arm to apply, so a non-match falls through) then any user guard.
     let mut guard_conds = shape_guards;
     if let Some(ref guard) = arm.guard {
-        // The shape guards run first (`&&` short-circuits), so a guard's
-        // re-destructuring `let-else` only ever sees a value it matches.
         let g = render_expr(ctx, guard);
         guard_conds.push(if guard_binds.is_empty() { g } else { format!("{{ {} {} }}", guard_binds.join(" "), g) });
     }
@@ -466,9 +353,6 @@ pub fn render_pattern(ctx: &RenderContext, pat: &IrPattern) -> String {
     render_pattern_hinted(ctx, pat, None)
 }
 
-/// `render_pattern_hinted`'s `Literal` arm, extracted verbatim (cog>25
-/// decomposition). In patterns, literals must be bare (no `.to_string()`,
-/// no `i64` suffix for match).
 fn render_pattern_literal(ctx: &RenderContext, expr: &IrExpr) -> String {
     match &expr.kind {
         IrExprKind::LitStr { value } => {
@@ -481,7 +365,6 @@ fn render_pattern_literal(ctx: &RenderContext, expr: &IrExpr) -> String {
     }
 }
 
-/// `render_pattern_hinted`'s `Constructor` arm, extracted verbatim.
 fn render_pattern_constructor(ctx: &RenderContext, name: &str, args: &[IrPattern], subject: Option<&Ty>) -> String {
     let qualified = qualify_ctor(ctx, name, subject);
     if args.is_empty() {
@@ -494,13 +377,7 @@ fn render_pattern_constructor(ctx: &RenderContext, name: &str, args: &[IrPattern
     }
 }
 
-/// `render_pattern_hinted`'s `RecordPattern` arm, extracted verbatim.
 fn render_pattern_record(ctx: &RenderContext, name: &str, fields: &[almide_ir::IrFieldPattern], rest: bool, subject: Option<&Ty>) -> String {
-    // Qualify enum variant record patterns: Circle → Shape::Circle. A plain
-    // record pattern on a runtime-owned struct (`FileStat`, #1821) spells the
-    // runtime's reserved name.
-    // With no enum subject, a name the program declares as a struct is that
-    // struct's pattern, not a same-spelled case of another module (#2636).
     let enum_subject = subject.is_some_and(|t| super::names_enum(ctx, t));
     let struct_pattern = !enum_subject && ctx.ann.record_field_counts.contains_key(name);
     let qualified_name = if let Some(enum_name) = super::ctor_enum_for(ctx, name, subject).filter(|_| !struct_pattern) {
@@ -514,7 +391,6 @@ fn render_pattern_record(ctx: &RenderContext, name: &str, fields: &[almide_ir::I
                 let fty = case_field_ty(ctx, subject, name, f.name.as_str());
                 let field = ctx.field_ident(f.name.as_str());
                 let inner = render_pattern_hinted(ctx, p, fty.as_ref());
-                // `name: name` is rustc's non_shorthand_field_patterns warning.
                 if inner == field { field } else { format!("{}: {}", field, inner) }
             }
             None => ctx.field_ident(f.name.as_str()),
@@ -541,7 +417,6 @@ pub fn render_pattern_hinted(ctx: &RenderContext, pat: &IrPattern, subject: Opti
     match pat {
         IrPattern::Wildcard => template_or(ctx, "pattern_wildcard", &[], "_"),
         IrPattern::Bind { var, .. } => ctx.var_name(*var).to_string(),
-        // As-pattern (#1461): Rust's own `name @ pat` carries it 1:1.
         IrPattern::As { var, inner, .. } => {
             format!("{} @ {}", ctx.var_name(*var), render_pattern_hinted(ctx, inner, subject))
         }

@@ -1,10 +1,3 @@
-//! The rooted fs family's descriptor calls (#4084): `fs.root_*` reach the
-//! `fs.__root_*` intrinsics, one host op each, whose operand is
-//! `<root>\0<segments>`. The host (and the p1 fs service on a stock runtime)
-//! walks from the root without following a symlink and answers what the
-//! plain call on `<root>/<segments>` answers, so each op carries the PLAIN
-//! call's name for its errors (`fs.read_text`, ...).
-
 use almide_ir::IrExpr;
 
 use crate::emitter::Emitter;
@@ -18,7 +11,6 @@ pub(crate) const OP_ROOT_WRITE_TEXT: i32 = 124;
 pub(crate) const OP_ROOT_REMOVE: i32 = 125;
 
 impl Emitter<'_> {
-    /// `fs.__root_*`. Ok(None) = not handled here.
     pub(crate) fn lower_fs_root_call(&mut self, func: &str, args: &[IrExpr]) -> Result<Option<Option<Lowered>>, EmitError> {
         let out = match (func, args) {
             ("__root_read_text", [a]) => {

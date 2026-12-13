@@ -1,8 +1,3 @@
-/// Tail-call conversion makes immutable parameters into mutable loop slots.
-/// A closure must capture this invocation's parameter values, not a cell that
-/// later iterations overwrite (a closure accumulator would capture itself).
-/// Snapshot at closure construction, preserving intervening effects and the
-/// separate semantics of explicitly mutable parameters.
 fn snapshot_tco_captures(body: &mut IrExpr, params: &[almide_ir::IrParam], carried: &[bool], next: &mut u32) {
     use almide_ir::{IrMutVisitor, walk_expr_mut, Mutability};
     struct Snapshot<'a> { params: &'a [almide_ir::IrParam], carried: &'a [bool], next: &'a mut u32 }

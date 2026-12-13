@@ -41,9 +41,6 @@ pub fn desugar_loop_early_returns(program: &mut almide_ir::IrProgram) {
         }
         impl<'a> almide_ir::visit::IrVisitor for C<'a> {
             fn visit_expr(&mut self, e: &IrExpr) {
-                // A loop exit counts too (#3058): a `guard .. else break` /
-                // `else continue` is not a value return, and in a Unit fn its
-                // type alone would not tell them apart.
                 if matches!(e.kind, IrExprKind::Call { .. } | IrExprKind::Break | IrExprKind::Continue) {
                     *self.found = true;
                 }
@@ -64,8 +61,6 @@ pub fn desugar_loop_early_returns(program: &mut almide_ir::IrProgram) {
         IrExpr { kind: IrExprKind::Var { id: set }, ty: Ty::Bool, span: None, def_id: None }
     }
 
-    /// Guards in a value-producing branch still return from this function.
-    /// Lambda bodies have their own return boundary.
     fn has_scope_guard(value: &IrExpr) -> bool {
         struct Find(bool);
         impl almide_ir::IrVisitor for Find {
@@ -84,10 +79,6 @@ pub fn desugar_loop_early_returns(program: &mut almide_ir::IrProgram) {
         find.0
     }
 
-    /// Move a binding and its continuation into each value-producing leaf.
-    /// The initializer's block statements stay before the binding, exposing
-    /// their guards to the ordinary statement-scope early-return rewrite.
-    /// No placeholder value is bound on a path that returns early.
     fn bind_continuation(value: &IrExpr, binding: &IrStmt, rest: &[IrStmt]) -> Option<IrExpr> {
         let mut out = value.clone();
         match &mut out.kind {
@@ -108,8 +99,6 @@ pub fn desugar_loop_early_returns(program: &mut almide_ir::IrProgram) {
                 *expr = None;
             }
             _ => {
-                // A guard hidden in a call operand needs its own evaluation-
-                // order transform; do not leave it as a value-shaped exit.
                 if has_scope_guard(value) { return None; }
                 if almide_ir::diverge::diverges(value) {
                     return Some(unit_block(vec![IrStmt { span: value.span,
@@ -125,9 +114,6 @@ pub fn desugar_loop_early_returns(program: &mut almide_ir::IrProgram) {
         Some(out)
     }
 
-    /// Walk statement scopes, never closure bodies. Once any nested scope
-    /// returns, every following statement is skipped, including pure stores:
-    /// they may change the already captured result through shared state.
     fn rewrite_body(body: &mut Vec<IrStmt>, ret_ty: &Ty, set: almide_ir::VarId, val: almide_ir::VarId) -> Option<bool> {
         let mut rest = Vec::new();
         let mut changed = false;
@@ -142,8 +128,6 @@ pub fn desugar_loop_early_returns(program: &mut almide_ir::IrProgram) {
                 }
             }
             if let IrStmtKind::Guard { cond, mut else_ } = stmt.kind {
-                // A bare `none` carries no payload type of its own; in an Option
-                // fn it is the fn's `none` (the certified native render).
                 if crate::lower::owned_tco_slots()
                     && matches!(else_.kind, IrExprKind::OptionNone)
                     && matches!(ret_ty, Ty::Applied(TypeConstructorId::Option, _))
@@ -157,10 +141,6 @@ pub fn desugar_loop_early_returns(program: &mut almide_ir::IrProgram) {
                         kind: IrExprKind::LitBool { value: true }, ty: Ty::Bool, span: None, def_id: None,
                     } }, span: None },
                 ];
-                // `guard false else E` (what the front end leaves of a `guard let`
-                // else in a loop) always exits: on the certified native render the
-                // exit stands alone, with no constant `if` around it and none of
-                // the statements it can never reach.
                 let always = crate::lower::owned_tco_slots() && matches!(cond.kind, IrExprKind::LitBool { value: false });
                 stmt.kind = IrStmtKind::Expr { expr: if always { unit_block(exits) } else { IrExpr {
                     kind: IrExprKind::If { cond: Box::new(cond), then: Box::new(unit_block(rest)), else_: Box::new(unit_block(exits)) },
@@ -201,8 +181,6 @@ pub fn desugar_loop_early_returns(program: &mut almide_ir::IrProgram) {
                 Some(changed)
             }
             IrExprKind::Block { stmts, expr } => {
-                // A block's tail in statement position is also discarded;
-                // keep its effects but do not evaluate it after an exit.
                 if let Some(tail) = expr.take() {
                     stmts.push(IrStmt { span: tail.span, kind: IrStmtKind::Expr { expr: *tail } });
                 }
@@ -225,8 +203,6 @@ pub fn desugar_loop_early_returns(program: &mut almide_ir::IrProgram) {
 
     fn conjoin_flag(cond: &mut Box<IrExpr>, set: almide_ir::VarId) {
         let old = (**cond).clone();
-        // `and` is eager in Almide: an already returned loop must not
-        // evaluate its condition again, even when that condition has effects.
         **cond = IrExpr {
             kind: IrExprKind::If {
                 cond: Box::new(flag(set)),
@@ -244,10 +220,6 @@ pub fn desugar_loop_early_returns(program: &mut almide_ir::IrProgram) {
         } }, span: None });
     }
 
-    /// The `__lr_val` seed, read only once the flag is set: `err("")` for a
-    /// `Result[_, String]` fn (#3058: and, for a fn whose body returns its
-    /// value RAW — pure, or a never-err effect fn — the zero of a scalar,
-    /// `()`, or `""`).
     fn seed_for(ret_ty: &Ty, raw: bool) -> Option<IrExpr> {
         let lit = |kind: IrExprKind, ty: Ty| Some(IrExpr { kind, ty, span: None, def_id: None });
         match ret_ty {
@@ -268,15 +240,11 @@ pub fn desugar_loop_early_returns(program: &mut almide_ir::IrProgram) {
             Ty::Float => lit(IrExprKind::LitFloat { value: 0.0 }, Ty::Float),
             Ty::Unit => lit(IrExprKind::Unit, Ty::Unit),
             Ty::String => lit(IrExprKind::LitStr { value: String::new() }, Ty::String),
-            // The certified native render also seeds an Option return with `none`.
             Ty::Applied(TypeConstructorId::Option, _) if crate::lower::owned_tco_slots() => lit(IrExprKind::OptionNone, ret_ty.clone()),
             _ => None,
         }
     }
 
-    /// `for x in xs { body }` → `for x in xs { if __lr_set == false { body' } }`:
-    /// a for-in has no condition to conjoin, so the flag guards the body and
-    /// the remaining iterations run empty.
     fn rewrite_for_body(wbody: &mut Vec<IrStmt>, ret_ty: &Ty, set: almide_ir::VarId, val: almide_ir::VarId) -> bool {
         let mut wb = wbody.clone();
         if rewrite_body(&mut wb, ret_ty, set, val) != Some(true) {
@@ -308,7 +276,6 @@ pub fn desugar_loop_early_returns(program: &mut almide_ir::IrProgram) {
                 Mutability::Var,
                 None,
             );
-            // try the rewrite on a CLONE — commit only on success.
             let IrStmtKind::Expr { expr } = &mut stmts[wi].kind else { unreachable!() };
             match &mut expr.kind {
                 IrExprKind::While { cond, body: wbody } => {
@@ -328,7 +295,6 @@ pub fn desugar_loop_early_returns(program: &mut almide_ir::IrProgram) {
                 }
                 _ => continue,
             }
-            // binds BEFORE the loop
             stmts.insert(
                 wi,
                 IrStmt {
@@ -358,7 +324,6 @@ pub fn desugar_loop_early_returns(program: &mut almide_ir::IrProgram) {
                     span: None,
                 },
             );
-            // post-loop continuation → the else of the flag dispatch
             let post: Vec<IrStmt> = stmts.split_off(wi + 3);
             let old_tail = tail_e.clone();
             let mut else_block = if post.is_empty() {
@@ -387,12 +352,8 @@ pub fn desugar_loop_early_returns(program: &mut almide_ir::IrProgram) {
                 span: None,
                 def_id: None,
             };
-            return; // later loops were processed in the post-loop continuation
+            return;
         }
-        // No loop of this block exits. On the certified native render the fn's
-        // value may still come from a loop further down its tail chain — in an
-        // arm of a tail branch, where the exit lift (arm_exit.rs) puts the rest
-        // of the block.
         if crate::lower::owned_tco_slots() {
             rewrite_tail_arms(tail_e, ret_ty, raw, vt);
         }
@@ -410,8 +371,6 @@ pub fn desugar_loop_early_returns(program: &mut almide_ir::IrProgram) {
         }
     }
 
-    // #3058: a fn whose body returns its value RAW — a pure fn, or an effect
-    // fn that can never err (its ABI is the raw value) — takes a raw seed.
     let facts = almide_ir::effect_abi::effect_abi_facts(program);
     let almide_ir::IrProgram { functions, modules, var_table, .. } = program;
     for (module, func) in functions
@@ -444,18 +403,12 @@ pub fn desugar_loop_early_returns(program: &mut almide_ir::IrProgram) {
 pub fn hoist_spread_call_bases(program: &mut almide_ir::IrProgram) {
     use almide_ir::{IrExpr, IrExprKind, IrStmt, IrStmtKind, Mutability, VarTable};
 
-    /// Per-statement worker, extracted out of `rewrite_block`'s loop body (the loop
-    /// SKELETON — index bookkeeping + the insert — stays in `rewrite_block`; only the
-    /// "does this ONE statement need a spread-base hoist, and if so what" decision
-    /// moves here). A pure function of one `&mut IrStmt`, no state shared across
-    /// statements, so the split changes nothing observable.
     fn compute_spread_base_hoist(
         stmt: &mut IrStmt,
         vt: &mut VarTable,
     ) -> Option<(almide_ir::VarId, Ty, IrExpr)> {
         match &mut stmt.kind {
             IrStmtKind::Bind { value, .. } | IrStmtKind::Assign { value, .. } => {
-                // recurse into nested blocks first
                 rewrite_expr(value, vt);
                 let IrExprKind::SpreadRecord { base, .. } = &mut value.kind else { return None };
                 if !matches!(base.kind, IrExprKind::Call { .. }) {
@@ -499,7 +452,7 @@ pub fn hoist_spread_call_bases(program: &mut almide_ir::IrProgram) {
                         span: None,
                     },
                 );
-                i += 1; // skip the inserted bind; the rewritten stmt is next
+                i += 1;
             }
             i += 1;
         }

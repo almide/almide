@@ -1,19 +1,3 @@
-//! A streamed body read through the call handle (`http.start`, then
-//! `read_new` until `poll` answers — R-http-01 retired the callback clients)
-//! on native and on the embedded lane (`almide run --target wasm`): the same
-//! piece sequence, the same outcome, the same transport error texts.
-//!
-//! The loopback server paces its writes (80 ms between pieces), so each piece
-//! reaches the client as its own arrival and the delivery sequence is the
-//! server's, not the scheduler's:
-//!   /chunked   `Transfer-Encoding: chunked`, three chunks, the second ending
-//!              inside the two-byte `é` — the split character is delivered
-//!              whole, with the next chunk;
-//!   /length    a `Content-Length` body in two writes;
-//!   /silent    a head-less socket that never answers, for the call's
-//!              `idle_ms` limit, whose text is the handle's limit error on
-//!              both legs.
-//! A closed port is C-328's connect class.
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;

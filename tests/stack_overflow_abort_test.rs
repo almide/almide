@@ -1,23 +1,3 @@
-//! C-196 (ALS-T6): call-stack exhaustion is the defined abort — exactly
-//! `Error: stack overflow` on stderr and exit 1, with the stdout written
-//! before it kept — on native and on the embedded wasm host
-//! (`almide run --target wasm`). Before, native died with Rust's
-//! `thread 'main' has overflowed its stack` / `fatal runtime error: stack
-//! overflow, aborting` (SIGABRT, exit 134) and the embedded host printed
-//! `Error: wasm trap: call stack exhausted`.
-//!
-//! The depth each leg reaches is NOT compared: it is each target's own stack
-//! (C-196 declares it per target). A depth of 1e8 exhausts every leg's stack.
-//!
-//! Three shapes, one per native emitter path and one threaded:
-//! - `TRUST_SPINE`: a String recursion the v1 trust-spine render takes
-//!   (`almide-mir` render_native, the default native route).
-//! - `CODEGEN`: a record recursion that walls out of the v1 render, so the
-//!   standard codegen (and its runtime prelude) builds it.
-//! - `FAN`: the overflow happens inside a `fan` arm — natively on a spawned
-//!   worker thread (Rust's 2 MiB default stack), on wasm in the guest's
-//!   sequential evaluation.
-
 use std::process::Command;
 
 const TRUST_SPINE: &str = r#"fn grow(n: Int) -> String =

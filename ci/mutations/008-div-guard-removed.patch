@@ -1,18 +1,18 @@
 diff --git a/crates/almide-wasm/src/binop.rs b/crates/almide-wasm/src/binop.rs
-index f494e5916..3a1a9af0c 100644
+index 9c037b4..c58e670 100644
 --- a/crates/almide-wasm/src/binop.rs
 +++ b/crates/almide-wasm/src/binop.rs
-@@ -320,8 +320,7 @@ impl Emitter<'_> {
+@@ -268,8 +268,7 @@ impl Emitter<'_> {
                  let l = self.hold_i64()?;
                  self.f.instructions().local_set(r).local_set(l);
                  let mut i = self.f.instructions();
 -                i.local_get(r).i64_eqz().if_(BlockType::Empty);
 -                i.i32_const(div0 as i32).call(F_EPRINTLN_BLOCK).unreachable().end();
-+                let _ = div0; // [MUTANT: div guards removed]
++                let _ = div0;
                  if unsigned {
-                     // C-179: no overflow case exists in the unsigned lane.
                      i.local_get(l).local_get(r);
-@@ -339,10 +338,7 @@ impl Emitter<'_> {
+                     match op {
+@@ -283,10 +282,7 @@ impl Emitter<'_> {
                          Some((bits, true)) => -(1i64 << (bits - 1)),
                          _ => i64::MIN,
                      };
@@ -20,7 +20,7 @@ index f494e5916..3a1a9af0c 100644
 -                    i.local_get(r).i64_const(-1).i64_eq();
 -                    i.i32_and().if_(BlockType::Empty);
 -                    i.i32_const(ovf as i32).call(F_EPRINTLN_BLOCK).unreachable().end();
-+                    let _ = (min, ovf); // [MUTANT]
++                    let _ = (min, ovf);
                      i.local_get(l).local_get(r);
                      match op {
                          DivInt => i.i64_div_s(),

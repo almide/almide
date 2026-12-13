@@ -1,21 +1,3 @@
-//! V-7 (RESEARCH-verification.md; the requirements-matrix flight gap):
-//! the wasm leg's EXERCISED SURFACE as a committed, reviewed manifest.
-//!
-//! For every corpus fixture the backend can emit, walk its IR and record
-//! each construct actually lowered (expression kinds, operators, call
-//! targets, pattern shapes, statement kinds). The union is compared to
-//! `tests/golden/wasm-exercised-surface.txt`:
-//!
-//!   - a construct DISAPPEARING from the measured set is a FAILURE — the
-//!     silent-regression class the supported-count floor cannot see (a
-//!     lowering reroute that keeps fixtures green while a feature stops
-//!     being exercised);
-//!   - a NEW construct requires deliberately regenerating the golden
-//!     (`ALMIDE_UPDATE_SURFACE=1`), making surface growth a reviewed diff.
-//!
-//! The refused side of the matrix needs no second registry: the burn-up
-//! gate's reason histogram already names every wall precisely.
-
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
@@ -29,9 +11,6 @@ fn head(dbg: String) -> String {
     dbg.split(&[' ', '(', '{'][..]).next().unwrap_or("?").to_string()
 }
 
-/// `head(format!("{v:?}"))` without formatting the whole value: the writer
-/// refuses everything after the variant name, so `Debug` stops there. A full
-/// `{:?}` of every node printed each subtree once per ancestor (#4289).
 fn head_of(v: &impl std::fmt::Debug) -> String {
     struct Head(String);
     impl std::fmt::Write for Head {
@@ -70,9 +49,6 @@ fn record_pattern(p: &IrPattern, out: &mut BTreeSet<String>) {
 
 fn walk(e: &IrExpr, out: &mut BTreeSet<String>) {
     walk_node(e, out);
-    // Child recursion via the IR's own traversal (covers statement-held
-    // expressions too), identity-mapped over ONE owned copy: cloning at
-    // every level copied each subtree once per ancestor (#4289).
     let _ = e.clone().map_children(&mut |c| walk_owned(c, out));
 }
 
@@ -87,8 +63,6 @@ fn walk_node(e: &IrExpr, out: &mut BTreeSet<String>) {
         }
         IrExprKind::Call { target, .. } => {
             match target {
-                // Fixture-local fn/ctor names are noise, not surface —
-                // normalize; builtins and stdlib calls stay precise.
                 CallTarget::Named { name }
                     if matches!(name.as_str(), "println" | "eprintln") =>
                 {
@@ -169,9 +143,6 @@ fn exercised_surface_matches_golden() {
     let golden_set: BTreeSet<&str> = golden.lines().filter(|l| !l.is_empty()).collect();
     let measured_set: BTreeSet<&str> = measured.lines().filter(|l| !l.is_empty()).collect();
 
-    // Under the CI slice the measured surface is a 1-in-k corpus's: a
-    // construct it did not meet is not "lost" (the full run judges that), but
-    // a construct outside the golden is new whatever fixture showed it.
     assert!(!measured_set.is_empty(), "no construct measured — the sweep went blind");
     let lost: Vec<&&str> = if almide_corpus::full_run() {
         golden_set.difference(&measured_set).collect()

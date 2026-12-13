@@ -1,5 +1,3 @@
-//! The compiler primitive `fan.map`'s checked callback/result contract.
-//! Shared by frontend constraints and native runtime ABI validation.
 use super::Ty;
 
 pub fn map_callback(input: Ty, output: Ty) -> Ty {

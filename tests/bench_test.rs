@@ -1,9 +1,3 @@
-//! #1490 item 3: `almide bench` — verify-then-time with a median
-//! headline. The refusal is the load-bearing part: a workload whose
-//! output drifts between runs is measuring different work, and the bench
-//! must say so instead of averaging nonsense. The wasm leg keeps these
-//! tests rustc-free (the native leg shares every line but the runner).
-
 use std::path::Path;
 use std::process::Command;
 
@@ -71,8 +65,6 @@ fn drifting_output_is_refused_not_averaged() {
     );
 }
 
-/// #2980: the headline is `main` alone and the cold start is its own column,
-/// so startup is visible without being the gated quantity.
 #[test]
 fn the_headline_is_main_alone_and_cold_start_is_its_own_column() {
     if Command::new(almide_bin()).arg("--version").output().is_err() {
@@ -90,8 +82,6 @@ fn the_headline_is_main_alone_and_cold_start_is_its_own_column() {
     );
 }
 
-/// #2980: program arguments after `--` reach the benched program (the
-/// ledger sizes small rows with them).
 #[test]
 fn program_args_after_the_separator_reach_the_program() {
     if Command::new(almide_bin()).arg("--version").output().is_err() {

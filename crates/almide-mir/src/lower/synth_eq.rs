@@ -1,47 +1,8 @@
-// ─────────── recursive-eq: the synthesized per-type eq fn (the #791 brick) ───────────
-//
-// A `==` over a RECURSIVE variant (a payload that reaches the type itself —
-// `Node(Tree, Tree)` directly, or `BeginEnd { patterns: List[Pat] }` through a
-// list) cannot inline through `typed_slot_eq` (the static expansion never
-// terminates; the depth cap walled it). The executable form is a SYNTHESIZED
-// per-type helper the eq site CALLS:
-//
-//   fn __eq_<T>__<parent>(a: Ptr, b: Ptr) -> Bool     tag eq + tag-dispatched
-//                                                     per-field compares; a
-//                                                     self-typed field CALLS
-//                                                     the helper (recursion)
-//   fn __eq_list_<T>__<parent>(a: Ptr, b: Ptr) -> Bool  branchless length+fold:
-//                                                     `res = len_eq; n = la *
-//                                                     len_eq; loop { res &=
-//                                                     __eq_T(a[i], b[i]) }`
-//
-// The helpers ride the `lifted` rail (extra MirFunctions in the parent's
-// cluster) and are named per-PARENT so two functions' helpers never collide in
-// the assembled module. Ownership certs are trivially empty (params are
-// borrowed, every op is a scalar prim / a Bool-returning CallFn); the caps
-// fold sees the helper calls as unknown callees and taints honestly.
-//
-// The classify counter mirrors this via [`variant_needs_eq_helper`] +
-// [`eq_helper_call_count`] (exported below) — ONE predicate + ONE count shared
-// by the engine and the gate, so `mir == ir` holds by construction for the
-// single-eq-site shapes (a second site over the same type re-counts the helper
-// bodies on the IR side and only ever lands on the conservative `ir > mir`
-// taint, never the `mir > ir` breach).
-
 impl LowerCtx {
-    /// Does `tyname`'s layout reach ITSELF through any payload position the eq
-    /// engine descends (a direct variant field, a `List[T]` element, an
-    /// `Option[T]`/`Result[..]` payload)? Such a type cannot inline and takes
-    /// the synthesized-helper route. Pure over the layout registry — the
-    /// classify counter consults the same walk via `variant_layout_recursive`.
     pub(crate) fn variant_needs_eq_helper(&self, tyname: &str) -> bool {
         variant_layout_recursive(&self.variant_layouts, tyname)
     }
 
-    /// Take over the eq helpers a lifted lambda's sub-context synthesized. They are
-    /// named after the LAMBDA (the sub-context's `fn_name`), so only that context holds
-    /// them; the parent's function list carries them out beside its lifted lambdas.
-    /// Dropping them left the lambda calling a helper no module defines.
     pub(crate) fn absorb_synth_eq_fns(&mut self, fns: Vec<MirFunction>) {
         for f in fns {
             if !self.synth_eq_fns.iter().any(|g| g.name == f.name) {
@@ -58,10 +19,6 @@ impl LowerCtx {
         format!("__eq_list_{}__{}", sanitize_ty_ident(tyname), sanitize_ty_ident(&self.fn_name))
     }
 
-    /// A borrowed heap argument denotes the block, not its scalar address.
-    /// The recursive slot reader also supplies loaded handles, which already
-    /// denote the block. Undo only a direct Handle projection; never an offset
-    /// or arbitrary integer that could refer to an interior slot.
     fn eq_handle_arg(&self, v: ValueId) -> crate::CallArg {
         let base = self.ops.iter().rev().find_map(|op| match op {
             Op::Prim { kind: crate::PrimKind::Handle, dst: Some(d), args }
@@ -71,9 +28,6 @@ impl LowerCtx {
         crate::CallArg::Handle(base)
     }
 
-    /// Emit the Bool-returning helper call at an eq SITE (both operands are
-    /// heap slot values — i64 addresses or i32 loaded handles; the wasm render
-    /// wraps address-repr'd Handle args).
     pub(crate) fn emit_eq_helper_call(&mut self, name: String, lv: ValueId, rv: ValueId) -> ValueId {
         let dst = self.fresh_value();
         self.ops.push(Op::CallFn {
@@ -85,11 +39,6 @@ impl LowerCtx {
         dst
     }
 
-    /// Generate (once per parent fn) the tag-dispatch eq helper for variant
-    /// `tyname`. Returns `false` when a payload is outside the engine (the eq
-    /// site then walls — never wrong bytes). Recursion terminates because the
-    /// type is put IN `synth_eq_types` before its body lowers: a self-typed
-    /// field inside emits the helper CALL instead of regenerating.
     pub(crate) fn ensure_variant_eq_helper(
         &mut self,
         tyname: &str,
@@ -116,8 +65,6 @@ impl LowerCtx {
         let ha = sub.handle_of(ValueId(0));
         let hb = sub.handle_of(ValueId(1));
         let res = sub.variant_eq_from_handles(ha, hb, layout, 0);
-        // Absorb the nested helpers/types the sub generated (a field's List[T]
-        // helper, a mutually-recursive variant) whichever way this body went.
         for f in std::mem::take(&mut sub.synth_eq_fns) {
             if !self.synth_eq_fns.iter().any(|g| g.name == f.name) {
                 self.synth_eq_fns.push(f);
@@ -152,11 +99,6 @@ impl LowerCtx {
         }
     }
 
-    /// Generate (once per parent fn) the `List[T]` eq helper for a variant
-    /// element type: branchless `res = (la == lb); n = la * res; for i < n {
-    /// res &= __eq_T(a[i], b[i]) }` — a length mismatch runs zero iterations
-    /// and returns the false length-eq; matching lengths fold every element
-    /// (eq is pure, so the no-short-circuit fold is observation-equal).
     pub(crate) fn ensure_list_eq_helper(
         &mut self,
         elem_tyname: &str,
@@ -170,7 +112,6 @@ impl LowerCtx {
         if !self.ensure_variant_eq_helper(elem_tyname, elem_layout, elem_ty) {
             return false;
         }
-        // An element that reaches this list again has built the helper already.
         if self.synth_eq_fns.iter().any(|f| f.name == name) {
             return true;
         }
@@ -180,9 +121,6 @@ impl LowerCtx {
         true
     }
 
-    /// The helper key and slot types of an anonymous aggregate list element:
-    /// a tuple by its slot types, and on the native render an anonymous
-    /// record by its field names and types.
     pub(crate) fn anon_aggregate_eq_key(&self, elem: &Ty) -> Option<(String, Vec<Ty>)> {
         let spell = |parts: Vec<String>| parts.iter().map(|p| sanitize_ty_ident(p)).collect::<Vec<_>>().join("_");
         match elem {
@@ -204,14 +142,6 @@ impl LowerCtx {
         format!("__eq_list_rec_{}__{}", sanitize_ty_ident(key), sanitize_ty_ident(&self.fn_name))
     }
 
-    /// Generate (once per parent fn) the per-slot eq helper for RECORD `key` — the
-    /// body is the SAME declaration-order [`Self::aggregate_eq_from_handles`]
-    /// recursion the inline record eq uses, packaged as a callable fn so the
-    /// `List[record]` loop helper can invoke it per element. Returns `false` when
-    /// a field is outside the engine (the eq site then walls — never wrong bytes).
-    /// A record that reaches itself (through a `List[Self]` field) terminates the
-    /// same way the variant family does: the key joins `synth_eq_types` BEFORE the
-    /// body lowers, so the inner site emits the helper CALL instead of regenerating.
     pub(crate) fn ensure_record_eq_helper(&mut self, key: &str, ftys: &[Ty], ty: &Ty) -> bool {
         let name = self.record_eq_helper_name(key);
         let guard = format!("rec:{key}");
@@ -279,11 +209,6 @@ impl LowerCtx {
         )
     }
 
-    /// Generate (once per parent fn) the `Option[<record>]` ELEMENT eq helper —
-    /// the option layer over [`Self::ensure_record_eq_helper`]: tag eq (len@4),
-    /// the record compare GUARDED to both-Some (a None side's @12 is never
-    /// dereferenced), both-None equal. The `List[Option[record]]` loop helper
-    /// below calls this per element (#1134, the codec `lc: List[Inner?]` eq).
     fn ensure_opt_record_eq_helper(&mut self, key: &str, ftys: &[Ty], ty: &Ty) -> bool {
         use crate::{IntOp, PrimKind};
         let name = self.opt_record_eq_helper_name(key);
@@ -328,8 +253,6 @@ impl LowerCtx {
         true
     }
 
-    /// Generate (once per parent fn) the `List[Option[<record>]]` eq helper —
-    /// the shared branchless loop over the option-element helper above.
     pub(crate) fn ensure_list_opt_record_eq_helper(&mut self, key: &str, ftys: &[Ty], ty: &Ty) -> bool {
         let name = self.list_opt_record_eq_helper_name(key);
         if self.synth_eq_fns.iter().any(|f| f.name == name) {
@@ -338,7 +261,6 @@ impl LowerCtx {
         if !self.ensure_opt_record_eq_helper(key, ftys, ty) {
             return false;
         }
-        // An element that reaches this list again has built the helper already.
         if self.synth_eq_fns.iter().any(|f| f.name == name) {
             return true;
         }
@@ -356,10 +278,6 @@ impl LowerCtx {
         format!("__eq_list_ty_{}__{}", sanitize_ty_ident(&format!("{elem:?}")), sanitize_ty_ident(&self.fn_name))
     }
 
-    /// Generate (once per parent fn) the eq helper for an element type the native
-    /// render types exactly (#4806): the body is [`Self::typed_slot_eq`] over the two
-    /// borrowed params, the same engine an inline `==` of that type runs. Returns
-    /// `false` when the engine walls the type (the eq site then walls too).
     fn ensure_typed_eq_helper(&mut self, ty: &Ty) -> bool {
         let name = self.typed_eq_helper_name(ty);
         let guard = format!("ty:{ty:?}");
@@ -410,7 +328,6 @@ impl LowerCtx {
         true
     }
 
-    /// The `List[T]` loop helper over [`Self::ensure_typed_eq_helper`] (#4806).
     pub(crate) fn ensure_list_typed_eq_helper(&mut self, elem: &Ty) -> bool {
         let name = self.list_typed_eq_helper_name(elem);
         if self.synth_eq_fns.iter().any(|f| f.name == name) {
@@ -428,9 +345,6 @@ impl LowerCtx {
         true
     }
 
-    /// Generate (once per parent fn) the `List[<record>]` eq helper — the record
-    /// twin of [`Self::ensure_list_eq_helper`]: the identical branchless
-    /// length+fold loop, its per-element call routed to the record helper.
     pub(crate) fn ensure_list_record_eq_helper(&mut self, key: &str, ftys: &[Ty], ty: &Ty) -> bool {
         let name = self.list_record_eq_helper_name(key);
         if self.synth_eq_fns.iter().any(|f| f.name == name) {
@@ -439,7 +353,6 @@ impl LowerCtx {
         if !self.ensure_record_eq_helper(key, ftys, ty) {
             return false;
         }
-        // An element that reaches this list again has built the helper already.
         if self.synth_eq_fns.iter().any(|f| f.name == name) {
             return true;
         }
@@ -450,11 +363,6 @@ impl LowerCtx {
     }
 }
 
-/// The shared `List[T]` eq LOOP body — branchless `res = (la == lb); n = la *
-/// res; for i < n { res &= elem_call(a[i], b[i]) }` — parameterized only by the
-/// per-element eq callee (the variant helper or the record helper). Extracted
-/// verbatim from [`LowerCtx::ensure_list_eq_helper`] so the record twin cannot
-/// drift from the proven variant loop.
 fn synth_list_eq_loop_fn(name: String, elem_call: String, ty: &Ty) -> MirFunction {
     {
         let mut sub = LowerCtx { next_value: 2, ..Default::default() };
@@ -462,10 +370,8 @@ fn synth_list_eq_loop_fn(name: String, elem_call: String, ty: &Ty) -> MirFunctio
         let hb = sub.handle_of(ValueId(1));
         let la = sub.load_at_offset(ha, 4, crate::PrimKind::Load { width: 4 });
         let lb = sub.load_at_offset(hb, 4, crate::PrimKind::Load { width: 4 });
-        // res (loop-carried accumulator local) seeded with the length eq.
         let res = sub.fresh_value();
         sub.ops.push(Op::IntBinOp { dst: res, op: crate::IntOp::Eq, a: la, b: lb });
-        // n = la * res — 0 iterations on a length mismatch (res = 0).
         let n = sub.fresh_value();
         sub.ops.push(Op::IntBinOp { dst: n, op: crate::IntOp::Mul, a: la, b: res });
         let i = sub.fresh_value();
@@ -528,13 +434,6 @@ fn synth_list_eq_loop_fn(name: String, elem_call: String, ty: &Ty) -> MirFunctio
     }
 }
 
-/// Identifier-safe spelling of a type/fn name (`varlib.Pigment` → `varlib_Pigment`,
-/// test names carry spaces/1+1 — flattened the same way).
-///
-/// A non-ASCII character spells its code point (`住` → `_u4f4f_`) instead of
-/// folding to `_` (#1456): with the fold, every caseless type name of one
-/// length had the same skeleton (`住所` and `場所` were both `__`), so two
-/// distinct types shared one helper name. ASCII spellings are unchanged.
 pub(crate) fn sanitize_ty_ident(name: &str) -> String {
     let mut out = String::with_capacity(name.len());
     for c in name.chars() {
@@ -549,11 +448,6 @@ pub(crate) fn sanitize_ty_ident(name: &str) -> String {
     out
 }
 
-/// A GENERIC variant's per-instantiation (key, layout): substitute the layout
-/// generics with the use-site args (`Tree[Int]` → `Leaf(Int) | Node(Tree[Int],
-/// Tree[Int])`) and suffix the helper key with the args. A non-generic layout
-/// passes through under its bare name. The classify counter runs the SAME
-/// substitution (`eq_helper_call_count` takes the full `Ty`).
 pub(crate) fn instantiate_variant_layout(
     tyname: &str,
     layout: &crate::lower::VariantLayout,
@@ -639,15 +533,10 @@ pub fn variant_layout_recursive(layouts: &crate::lower::VariantLayouts, tyname: 
 /// the transitive type set, each counted once. Must match the generator above
 /// op-for-op; a drift shows up as a `mir > ir` breach in the corpus gate.
 pub fn eq_helper_call_count(layouts: &crate::lower::VariantLayouts, ty: &Ty) -> usize {
-    // Collect the transitive helper set — variants reached through
-    // helper-routed positions (self-typed fields, List[variant] elements) —
-    // over the INSTANTIATED layouts (a generic payload's field types are
-    // substituted exactly as the generator does), plus which instantiations
-    // need the list helper.
     let mut variant_set: Vec<String> = Vec::new();
     let mut list_set: Vec<String> = Vec::new();
     let mut queue: Vec<Ty> = vec![ty.clone()];
-    let mut total = 1; // the eq site's own helper call
+    let mut total = 1;
     while let Some(t) = queue.pop() {
         let Some(n) = named_variant(layouts, &t) else { continue };
         let Some(layout) = layouts.by_type.get(&n).cloned() else { continue };
@@ -661,7 +550,7 @@ pub fn eq_helper_call_count(layouts: &crate::lower::VariantLayouts, ty: &Ty) -> 
             collect_helper_types(layouts, fty, &mut queue, &mut list_set);
         }
     }
-    total += list_set.len(); // each list helper's ONE element call
+    total += list_set.len();
     total
 }
 
@@ -703,9 +592,6 @@ fn named_variant(layouts: &crate::lower::VariantLayouts, ty: &Ty) -> Option<Stri
     layouts.by_type.contains_key(&n).then_some(n)
 }
 
-/// The CallFn count for a `List[E]` field: one call for a variant-element
-/// list-helper, one for an element the module-eq table covers (`list.eq_int` /
-/// `eq_str` / … / `eq_opt_int` / the nested forms), none otherwise.
 fn list_eq_call_count(layouts: &crate::lower::VariantLayouts, es: &[Ty]) -> usize {
     use almide_lang::types::constructor::TypeConstructorId as TC;
     if es.len() != 1 {
@@ -724,15 +610,13 @@ fn list_eq_call_count(layouts: &crate::lower::VariantLayouts, es: &[Ty]) -> usiz
     usize::from(module_eq)
 }
 
-/// The CallFn count `typed_slot_eq` emits for ONE field compare inside a
-/// generated helper body — mirrors the engine's field arms exactly.
 fn field_eq_call_count(layouts: &crate::lower::VariantLayouts, fty: &Ty) -> usize {
     use almide_lang::types::constructor::TypeConstructorId as TC;
     if matches!(fty, Ty::String) || crate::lower::is_value_ty(fty) {
         return 1;
     }
     if named_variant(layouts, fty).is_some() {
-        return 1; // the helper call (self or mutual — both routed by the in-progress set)
+        return 1;
     }
     if let Ty::Applied(TC::List, es) = fty {
         return list_eq_call_count(layouts, es);
@@ -777,11 +661,6 @@ pub fn scalar_core_eq_module(ty: &Ty) -> Option<&'static str> {
     }
 }
 
-/// A synthesized comparison has the same borrowed operand type as its
-/// checked equality expression. Preserve it on both MIR parameters, including
-/// recursive helpers that have no source-level function declaration.
-/// A helper's render-only type table: the payload reads its body declared,
-/// under its two parameters' operand type.
 fn eq_helper_types(mut body: std::collections::BTreeMap<ValueId, String>, ty: &Ty) -> std::collections::BTreeMap<ValueId, String> {
     body.extend(eq_param_types(ty));
     body

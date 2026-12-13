@@ -1,18 +1,7 @@
-//! A top-level `let` that names a function (`let inc = inc1`) is that
-//! function at every use.
-//!
-//! The checked initializer is the function's eta form, `(x) => inc1(x)`:
-//! total, capture-free and stateless, so reading the `let` can be neither
-//! observed nor fail. A call through it becomes the direct call; a value use
-//! gets its own copy of the eta form, with fresh binders, which the closure
-//! paths lift like a lambda written in place. Without this the use is a
-//! global read of a function value, which no lowering path materializes as a
-//! callable block (#3388's `inc`).
 use almide_ir::{visit_mut::{walk_expr_mut, IrMutVisitor}, CallTarget, IrExpr, IrExprKind, IrProgram, VarId, VarTable};
 use almide_lang::intern::Sym;
 use std::collections::HashMap;
 
-/// `(p1, …, pn) => name(p1, …, pn)`: the function `name` itself.
 fn eta_target(e: &IrExpr) -> Option<Sym> {
     let IrExprKind::Lambda { params, body, .. } = &e.kind else { return None };
     let IrExprKind::Call { target: CallTarget::Named { name }, args, type_args } = &body.kind else { return None };
@@ -23,7 +12,6 @@ fn eta_target(e: &IrExpr) -> Option<Sym> {
 
 pub(crate) fn expand(ir: &mut IrProgram) {
     let mut aliases: HashMap<VarId, (Sym, IrExpr)> = HashMap::new();
-    // A chain (`let a = f`, `let b = a`) resolves in as many rounds as it is long.
     loop {
         let before = aliases.len();
         for t in ir.top_lets.iter().filter(|t| !t.mutable) {
@@ -57,7 +45,6 @@ impl Rewrite<'_> {
         }
     }
 
-    /// The alias's eta form over binders of its own.
     fn fresh_eta(&mut self, eta: &IrExpr) -> IrExprKind {
         let mut kind = eta.kind.clone();
         if let IrExprKind::Lambda { params, body, lambda_id } = &mut kind {

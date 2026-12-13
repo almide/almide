@@ -1,4 +1,3 @@
-//! Unit tests for Core-IR → MIR lowering (extracted from lower.rs).
 #![allow(clippy::all)]
 
     use super::*;

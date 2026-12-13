@@ -1,21 +1,9 @@
-//! Program text for the inspection of a function declared on fewer than
-//! every target (`inspect/declared.rs`): its `@targets(...)` in
-//! `stdlib/<module>.almd` names the targets it exists on (owner ruling
-//! 2026-12-09), and the inspection measures exactly those. Every parity
-//! program states its expected stdout in its own source (`// @expect` lines,
-//! the identity family's marker), so each declared leg is judged against it,
-//! one leg or several. The probes themselves are written per module
-//! (`declared_process.rs`, `declared_fs.rs`); this module lists them and
-//! sends each function to its module's.
-
 use super::Project;
 
 /// The functions this module has probes for. A function declared on fewer
 /// targets that is not here is reported as not inspectable, never passed.
 pub const RECIPES: &[&str] = &["process.current_exe", "process.output_bytes", "process.spawn_detached", "fs.append_text_private"];
 
-/// The module whose probes `func` has. The inspection asks only for a
-/// function in [`RECIPES`].
 fn module_of(func: &str) -> Module {
     if func.starts_with("process.") {
         Module::Process
@@ -70,9 +58,6 @@ pub fn diamond_expected(func: &str) -> String {
 mod tests {
     use super::*;
 
-    /// A function with probes in its own module is listed here too: one that
-    /// is not is reported as not inspectable (fs.append_text_private once
-    /// was, its probes written and dispatched but never listed).
     #[test]
     fn every_module_probe_is_listed() {
         let modules = [super::super::declared_process::RECIPES, &["fs.append_text_private"]];

@@ -1,12 +1,3 @@
-//! #3294: on `--target wasm` every k-byte member of the bytes append family
-//! (`append_*_{le,be}`, `append_u8`, `append_bool`, `append_bytes`, `push`)
-//! built a fresh `len + k` block and copied the payload on every call, so a
-//! buffer built by appending was quadratic and ran out of memory near 640 KB
-//! (160 000 × `append_f32_le`). They now share `$bytes_push`'s amortized growth.
-//!
-//! Pinned: the 160k-append loops complete with the right length, and the whole
-//! family's bytes — edge values, NaN, aliasing snapshot, a `mut` parameter —
-//! are identical to native's.
 use std::process::Command;
 
 fn almide() -> String {
@@ -103,7 +94,5 @@ fn the_whole_family_writes_the_bytes_native_writes() {
     let (ok, wasm, err) = run(FAMILY, true);
     assert!(ok, "wasm run failed:\n{err}");
     assert_eq!(wasm, native, "wasm bytes must equal native bytes");
-    // The snapshot taken before the writers kept its length: the growth
-    // never writes through a shared block.
     assert!(native.starts_with("65\n123\n"), "{native}");
 }

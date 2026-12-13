@@ -1,10 +1,7 @@
-// The 3.14-style literals are arbitrary float fixtures, not math consts.
 #![allow(clippy::approx_constant)]
 use almide::ir::*;
 use almide::types::Ty;
 use almide::ast::Span;
-
-// ---- VarTable ----
 
 #[test]
 fn var_table_alloc_and_get() {
@@ -49,8 +46,6 @@ fn var_table_default() {
     assert_eq!(vt.len(), 0);
 }
 
-// ---- VarId ----
-
 #[test]
 fn var_id_equality() {
     assert_eq!(VarId(0), VarId(0));
@@ -63,11 +58,9 @@ fn var_id_hash() {
     let mut set = HashSet::new();
     set.insert(VarId(0));
     set.insert(VarId(1));
-    set.insert(VarId(0)); // duplicate
+    set.insert(VarId(0));
     assert_eq!(set.len(), 2);
 }
-
-// ---- Mutability ----
 
 #[test]
 fn mutability_equality() {
@@ -75,8 +68,6 @@ fn mutability_equality() {
     assert_eq!(Mutability::Var, Mutability::Var);
     assert_ne!(Mutability::Let, Mutability::Var);
 }
-
-// ---- BinOp / UnOp ----
 
 #[test]
 fn binop_equality() {
@@ -90,8 +81,6 @@ fn unop_equality() {
     assert_eq!(UnOp::NegInt, UnOp::NegInt);
     assert_ne!(UnOp::NegInt, UnOp::Not);
 }
-
-// ---- IrExpr construction ----
 
 #[test]
 fn ir_expr_lit_int() {
@@ -178,8 +167,6 @@ fn ir_expr_unop() {
     assert!(matches!(expr.kind, IrExprKind::UnOp { op: UnOp::Not, .. }));
 }
 
-// ---- IrPattern ----
-
 #[test]
 fn ir_pattern_wildcard() {
     let p = IrPattern::Wildcard;
@@ -237,8 +224,6 @@ fn ir_pattern_ok_err() {
     assert!(matches!(err, IrPattern::Err { .. }));
 }
 
-// ---- CallTarget ----
-
 #[test]
 fn call_target_named() {
     let t = CallTarget::Named { name: "println".into() };
@@ -255,8 +240,6 @@ fn call_target_module() {
         assert_eq!(func, "trim");
     }
 }
-
-// ---- IrStmt ----
 
 #[test]
 fn ir_stmt_bind() {
@@ -304,8 +287,6 @@ fn ir_stmt_comment() {
     assert!(matches!(stmt.kind, IrStmtKind::Comment { .. }));
 }
 
-// ---- IrFunction ----
-
 #[test]
 fn ir_function_construction() {
     let f = IrFunction {
@@ -352,8 +333,6 @@ fn ir_function_effect() {
     assert!(f.is_effect);
 }
 
-// ---- IrProgram ----
-
 #[test]
 fn ir_program_construction() {
     let prog = IrProgram {
@@ -373,8 +352,6 @@ fn ir_program_construction() {
     assert_eq!(prog.var_table.len(), 0);
 }
 
-// ---- IrStringPart ----
-
 #[test]
 fn ir_string_part_lit() {
     let part = IrStringPart::Lit { value: "hello".into() };
@@ -388,8 +365,6 @@ fn ir_string_part_expr() {
     };
     assert!(matches!(part, IrStringPart::Expr { .. }));
 }
-
-// ---- IrMatchArm ----
 
 #[test]
 fn ir_match_arm() {
@@ -411,8 +386,6 @@ fn ir_match_arm_with_guard() {
     };
     assert!(arm.guard.is_some());
 }
-
-// ---- IrExprKind variants ----
 
 #[test]
 fn ir_expr_list() {
@@ -477,8 +450,6 @@ fn ir_expr_hole() {
     };
     assert!(matches!(expr.kind, IrExprKind::Hole));
 }
-
-// ---- collect_unused_var_warnings ----
 
 fn make_program_with_vars(vars: Vec<(&str, Option<Span>, bool)>) -> IrProgram {
     let mut var_table = VarTable::new();
@@ -564,11 +535,6 @@ fn unused_var_warning_basic() {
 
 #[test]
 fn unused_var_warning_named_callee_suppressed() {
-    // #1158: a fn-typed binding invoked BY NAME (`let f = adder(3); f(5)`)
-    // lowers its call with a name-only `CallTarget::Named` — no VarId, so
-    // `compute_use_counts` cannot credit the binding. The warning pass must
-    // treat a named-callee match as a use, not tell the author `f` is unused
-    // on the line before they call it.
     let mut prog = make_program_with_vars(vec![
         ("f", Some(Span { line: 3, col: 7, end_col: 8 }), false),
     ]);

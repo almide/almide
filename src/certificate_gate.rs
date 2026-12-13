@@ -1,22 +1,3 @@
-//! The wasm build gate's judge (#4011, #4836): the `almide-verify` LIBRARY's
-//! verdict on the certificate bundle a build recorded and the bytes it pins.
-//!
-//! Owner ruling 2026-11-24: the verifier runs in process on every wasm route
-//! (`build`, `run`, `test`, `bench`, the core module of a component), so a
-//! build can never ship unjudged because no `almide-verify` binary was
-//! installed. The verifier crate links no compiler crate
-//! (crates/almide-verify/Cargo.toml), so what judges here is the same
-//! independent code the standalone binary runs; `almide verify` still execs
-//! that binary.
-//!
-//! Every outcome that is not an accept is a refusal: a bundle the verifier
-//! cannot read (an unknown property, record or version), one that pins no
-//! artifact or other bytes, one with no witness, or one with a REJECTed
-//! witness. INCOMPLETE (every witness accepted, some function declared
-//! uncertified) is refused too unless the caller passes `allow_incomplete`
-//! (`--allow-incomplete-verification`, owner ruling 2026-11-24, C-462): then
-//! it passes and the caller reports every uncertified function.
-
 use almide_verify::bundle::{self, Outcome};
 
 /// A certificate the judge let through.
@@ -50,7 +31,6 @@ pub fn judge(bundle_text: &[u8], shipped: &[u8], allow_incomplete: bool) -> Resu
     let pinned = bundle::artifact_matches(artifact, shipped);
     let (verdicts, outcome) = bundle::verify(&parsed);
     let outcome = if pinned { outcome } else { Outcome::Rejected };
-    // Every defined body of the module is a function the verdict names.
     let uncovered = almide_verify::coverage::judge(&parsed, Some(shipped)).err();
     let outcome = if uncovered.is_some() { Outcome::Rejected } else { outcome };
     match outcome {

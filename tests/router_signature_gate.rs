@@ -1,29 +1,3 @@
-//! The router signature gate (#2184).
-//!
-//! Every stdlib call the incumbent wasm leg lowers passes through the
-//! `*_call_name` routers (`crates/almide-mir/src/lower/mod_p4_*.rs`), which pick
-//! a typed twin or decline; a decline falls through to the plain `module.func`
-//! name. Nothing checked that the name they emitted was one the call's types
-//! could actually reach: the self-host impls are all declared `Int`-typed, and a
-//! closure that returns a handle through a slot declared `(Int) -> Int` is a
-//! `call_indirect` type mismatch at run time (#2154) — invisible to the wasm
-//! validator, so the artifact shipped as verified.
-//!
-//! This gate drives the routers over the whole declared stdlib surface
-//! instantiated on a small type lattice and asserts, for every instantiation:
-//!
-//! 1. the FINAL name (after `registry_sig::refuse_unless_fits`, the #2184
-//!    inversion at the routers' single caller) either is a `_x` refusal twin,
-//!    is unregistered (the render walls it as unlinked), or resolves in
-//!    `self_host_registry` to a signature whose repr classes accept the
-//!    argument types;
-//! 2. the `_x` refusal twin of every surface function is itself unlinked —
-//!    a registered `_x` would turn a refusal into a mislink;
-//! 3. the number of instantiations where the routers ALONE would have mislinked
-//!    (the safety net fired) is ratcheted: it may only go down. Each is a
-//!    router that leans on the net instead of choosing a typed twin or its own
-//!    `_x`; the table this test prints names them.
-
 use std::collections::{BTreeMap, HashMap};
 
 use almide_frontend::stdlib::{lookup_sig, module_functions};
@@ -34,11 +8,6 @@ use almide_lang::types::{substitute, FnSig, Ty};
 use almide_mir::lower::registry_sig::{refuse_unless_fits, registry_signature, signature_fit, Fit};
 use almide_mir::lower::{routers_call_name, RouterHints};
 
-/// Instantiations (over the surface below) where the routers' own verdict does
-/// not fit the registered signature and the caller-side inversion is what
-/// refuses it. Shrink-only, and already at its floor: the two holes the first
-/// sweep found (`map.map`, `result.map_err`) were closed in their routers.
-/// Raising it means a router regressed to leaning on the net.
 const ROUTER_HOLE_CEILING: usize = 0;
 
 fn list(t: Ty) -> Ty {
@@ -51,8 +20,6 @@ fn record() -> Ty {
     Ty::Record { fields: vec![(sym("x"), Ty::Int), (sym("y"), Ty::String)] }
 }
 
-/// The lattice from the issue: scalars, a tuple, a record, scalar- and
-/// heap-element lists, scalar- and heap-payload options.
 fn lattice() -> Vec<Ty> {
     vec![
         Ty::Int,
@@ -68,14 +35,10 @@ fn lattice() -> Vec<Ty> {
     ]
 }
 
-/// The reduced lattice for signatures with three or more generics (keeps the
-/// product bounded while still crossing every repr class).
 fn small_lattice() -> Vec<Ty> {
     vec![Ty::Int, Ty::String, Ty::Tuple(vec![Ty::Int, Ty::String].into()), list(Ty::Int), option(Ty::Int)]
 }
 
-/// Every instantiation of `sig`'s generics over the lattice, as
-/// (arg types, result type).
 fn instantiations(sig: &FnSig) -> Vec<(Vec<Ty>, Ty)> {
     let pool = if sig.generics.len() >= 3 { small_lattice() } else { lattice() };
     let mut bindings: Vec<HashMap<_, Ty>> = vec![HashMap::new()];
@@ -109,14 +72,11 @@ struct Row {
     raw_fit: Fit,
 }
 
-/// Route every surface function on every lattice instantiation.
 fn sweep() -> Vec<Row> {
     let mut rows = Vec::new();
     for module in STDLIB_MODULES {
         for func in module_functions(module) {
             let Some(mut sig) = lookup_sig(module, func) else { continue };
-            // A parameter spelled by the module's own type alias (`handler:
-            // HttpHandler`) is the aliased type at every call: route on that.
             for (_, t) in sig.params.iter_mut() {
                 if let Ty::Named(n, a) = t
                     && a.is_empty()
@@ -138,13 +98,6 @@ fn sweep() -> Vec<Row> {
     rows
 }
 
-/// An argument as lowering hands it to the routers: every `effect (A) -> B`
-/// fn type (at any depth) in its runtime carrier `(A) -> Result[B, String]`
-/// (#1055, `normalize_effect_fn_types`), as the registered impl's declared
-/// signature also reads it (`stdlib_fn_ir_signatures`). Left in effect form,
-/// an effect callback returning a scalar (`effect (String, String, Int) ->
-/// Bool`) read as a scalar-returning slot against the impl's
-/// carrier-returning one.
 fn effect_carrier(ty: &Ty) -> Ty {
     match ty.map_children(&effect_carrier) {
         Ty::Fn { params, ret, is_effect: true } => {
@@ -154,11 +107,6 @@ fn effect_carrier(ty: &Ty) -> Ty {
     }
 }
 
-/// The callback a v1 / wasm leg actually routes: `almide_ir::entry_split`
-/// spreads a tuple-taking callback (`((K, V)) -> R`) into separate
-/// parameters before either leg lowers it, when the self-hosted body
-/// registered for the surface declares that many parameters at that position.
-/// The sweep routes the same adapted types, read from the same declaration.
 fn spread_entry_callbacks(module: &str, func: &str, mut args: Vec<Ty>) -> Vec<Ty> {
     let Some(decl) = registry_signature(&format!("{module}.{func}")) else { return args };
     for (i, arg) in args.iter_mut().enumerate() {
@@ -200,8 +148,6 @@ fn every_emitted_name_is_a_refusal_or_fits_its_registered_signature() {
         rows.len(),
         rows.len() - fits - unregistered
     );
-    // The registry must actually resolve for the check to mean anything: a
-    // table that lowered nothing would report every name unregistered.
     assert!(fits > 100, "the registry resolved only {fits} instantiation(s) — the signature table went blind");
     let escaped: Vec<_> = rows
         .iter()
@@ -238,8 +184,6 @@ fn every_refusal_twin_is_unlinked() {
 fn router_holes_are_ratcheted() {
     let rows = sweep();
     let holes: Vec<_> = rows.iter().filter(|r| matches!(r.raw_fit, Fit::Mismatch(_))).collect();
-    // One line per (function, routed name, reason shape) so the table names
-    // routers, not instantiations.
     let mut table: BTreeMap<String, usize> = BTreeMap::new();
     for r in &holes {
         let Fit::Mismatch(why) = &r.raw_fit else { unreachable!() };
@@ -256,8 +200,6 @@ fn router_holes_are_ratcheted() {
     for (k, n) in &table {
         eprintln!("  {n:4}  {k}");
     }
-    // Pinned exactly: the ceiling is zero, so any hole is a rise, and a lower
-    // number does not exist — the ratchet has already been driven to its end.
     assert_eq!(
         holes.len(),
         ROUTER_HOLE_CEILING,
@@ -267,7 +209,6 @@ fn router_holes_are_ratcheted() {
 
 #[test]
 fn the_2154_shape_is_refused_by_the_router_itself() {
-    // `list.sort_by(entries, ((w, c)) => (0 - c, w))` — a tuple element, a tuple key.
     let elem = Ty::Tuple(vec![Ty::String, Ty::Int].into());
     let key = Ty::Tuple(vec![Ty::Int, Ty::String].into());
     let f = Ty::Fn { params: vec![elem.clone()], ret: Box::new(key), is_effect: false };

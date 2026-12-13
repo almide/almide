@@ -1,18 +1,4 @@
-//! The list `==` cells (#4006): `list.__eq_{int,float,bool,str}` in
-//! stdlib/list.almd, each an `@intrinsic` over runtime/rs/src/list.rs and each
-//! the generic the self-hosted `list.eq_*` body of its element type
-//! specializes, so the certified native render serves a list `==` from the
-//! declared floor.
-//!
-//! The family's completeness rule is the repr cells' (tests/list_repr_cells_test.rs):
-//! one cell per lane-scalar element type (Int, Float, Bool) and String. A list
-//! of String-bearing containers (`List[List[String]]`, `List[String?]`) has no
-//! String-suffixed cell: its self-hosted body specializes the one generic cell
-//! `list.__eq_any[A]`, so the element type is a type argument, not a `_str` twin
-//! (#1460's ratchet, scripts/check-str-twin-ratchet.sh).
-
 const CELLS: &[(&str, &str)] = &[
-    // (cell, the self-hosted body that specializes it; its call name is `list.eq_<cell>`)
     ("int", "list_eq_int"),
     ("float", "list_eq_float"),
     ("bool", "list_eq_bool"),
@@ -41,8 +27,6 @@ fn every_cell_is_declared_specialized_and_on_the_native_floor() {
     }
 }
 
-/// The String-bearing nested bodies reach the native render through the one
-/// generic cell, and no String-suffixed nested cell is declared.
 #[test]
 fn nested_string_bodies_specialize_the_generic_cell() {
     let list = std::fs::read_to_string("stdlib/list.almd").unwrap();
@@ -70,7 +54,6 @@ fn main() -> Unit = {
 }
 "#;
 
-/// What v0, the certified native render and wasm print (measured on all three).
 const EXPECTED: &str = "TFF\nTFT\nTF\nTFT\nTFTF\n";
 
 #[test]
@@ -93,7 +76,7 @@ fn both_backends_print_every_cell_identically() {
     assert_eq!(String::from_utf8_lossy(&native.stdout), EXPECTED, "native");
     let wasm = std::process::Command::new(bin).args(["run", "--target", "wasm"]).arg(&src).output().unwrap();
     if String::from_utf8_lossy(&wasm.stderr).contains("wasmtime") && !wasm.status.success() {
-        return; // no wasm runner on this host
+        return;
     }
     assert!(wasm.status.success(), "wasm: {}", String::from_utf8_lossy(&wasm.stderr));
     assert_eq!(String::from_utf8_lossy(&wasm.stdout), EXPECTED, "wasm");

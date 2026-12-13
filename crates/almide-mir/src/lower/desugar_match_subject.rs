@@ -1,8 +1,3 @@
-/// Is `e` a PURE, freely-duplicable match subject — a `Var` or a literal? `build_match_chain`
-/// inlines such a subject into EACH literal arm's `==` test (no re-eval cost / effect). A
-/// non-pure subject (a CALL) inlined per arm would be EVALUATED once per arm — wrong if it has
-/// effects, wasteful always, and it makes the MIR carry N subject-calls where the source had one
-/// (a `mir > ir` caps-gate breach). [`desugar_match_subject_hoist`] lifts those to a single eval.
 fn is_pure_match_subject(e: &IrExpr) -> bool {
     matches!(
         &e.kind,
@@ -14,17 +9,6 @@ fn is_pure_match_subject(e: &IrExpr) -> bool {
     )
 }
 
-/// HOIST a non-pure (call) subject of a NON-VARIANT `match` (the `build_match_chain` literal-arm
-/// shape) into a single `let __m = subject` and rewrite the match to dispatch on `Var(__m)` — so
-/// the subject call is EVALUATED ONCE, not duplicated into each arm's `==` test. This is both a
-/// correctness fix (a side-effecting subject must run once) and the alignment that keeps the caps
-/// gate exact: `count_ir_calls` then sees ONE subject call (matching the MIR's one), so `mir <= ir`
-/// holds for a resolved cross-module/self-pkg call subject (`match q.kind(x) { "a" => .., .. }`).
-/// Applied in the SHARED [`desugar_heap_branches`] so the lowering and the count gate agree.
-/// FIRES ONLY for a non-variant match (Int/String/Bool literal arms) whose subject is non-pure —
-/// a variant (Option/Result/ADT) match already evaluates its subject once (`bind_subject` /
-/// `try_lower_variant_value_match`), so it is left untouched (no v0-corpus shape changes). Recurses
-/// into block stmts / tails / if & match arms so a nested such match is hoisted too.
 fn desugar_match_subject_hoist(body: &IrExpr, next_var: &mut u32) -> Option<IrExpr> {
     if let IrExprKind::Match { subject, arms } = &body.kind {
         if let Some(absorbed) = absorb_block_match_subject(body, subject, arms) {
@@ -34,7 +18,6 @@ fn desugar_match_subject_hoist(body: &IrExpr, next_var: &mut u32) -> Option<IrEx
             return Some(hoist_match_subject(body, subject, arms, next_var));
         }
     }
-    // Recurse into the structural positions a match can hide in.
     match &body.kind {
         IrExprKind::Block { .. } => hoist_subject_in_block(body, next_var),
         IrExprKind::If { .. } => hoist_subject_in_if(body, next_var),
@@ -43,12 +26,6 @@ fn desugar_match_subject_hoist(body: &IrExpr, next_var: &mut u32) -> Option<IrEx
     }
 }
 
-/// `match { stmts; e } { arms }  ≡  { stmts; match e { arms } }` — a BLOCK subject
-/// absorbs the match, as a call absorbs a block argument (`hoist_block_call_args`).
-/// Exact: the statements run before any arm either way, and VarIds are unique, so
-/// no arm can see a binding it did not see before. The C-132 call site of a can-err
-/// `mut`-param callee (`match f(xs) { … }`, #3121) is that block — the write-back
-/// `{ let (r, b) = match f(xs) {…}; xs = b; r }`.
 fn absorb_block_match_subject(
     body: &IrExpr,
     subject: &IrExpr,
@@ -72,10 +49,6 @@ fn absorb_block_match_subject(
     })
 }
 
-/// Does this match need the single-eval subject hoist? A NON-VARIANT literal
-/// match with a non-pure subject fires; a variant subject (Option/Result/user
-/// ADT) goes through the variant path (single-eval), NOT `build_match_chain` —
-/// left alone UNLESS the subject is one of the hoistable call shapes.
 fn match_subject_needs_hoist(subject: &IrExpr, arms: &[almide_ir::IrMatchArm]) -> bool {
     use almide_lang::types::constructor::TypeConstructorId as TC;
     use almide_lang::types::Ty;
@@ -86,10 +59,6 @@ fn match_subject_needs_hoist(subject: &IrExpr, arms: &[almide_ir::IrMatchArm]) -
     let has_literal_arm = arms
         .iter()
         .any(|a| matches!(a.pattern, almide_ir::IrPattern::Literal { .. }));
-    // A TUPLE-typed CALL subject destructured by tuple patterns (`match bytes.next_u32_be(b, p)
-    // { (some(n), q) => …, (none, _) => … }` — the checked cursor reads): the tuple-pattern
-    // routes dispatch on a tracked VAR, so bind the call once and match the var (evaluation
-    // count and order unchanged — the subject ran exactly once before the arms either way).
     let tuple_call_subject = matches!(subject.ty, Ty::Tuple(_))
         && matches!(subject.kind, IrExprKind::Call { .. })
         && arms.iter().any(|a| matches!(a.pattern, almide_ir::IrPattern::Tuple { .. }));
@@ -99,14 +68,6 @@ fn match_subject_needs_hoist(subject: &IrExpr, arms: &[almide_ir::IrMatchArm]) -
         || tuple_call_subject
 }
 
-/// A heap Option/Result `if` as the match subject — `match (if c then f(x)
-/// else ok(d)) { ok(v) => …, err(e) => … }`, what `(if c then f(x) else
-/// ok(d))!` is once its `!` is a match. The branch's merge is a value no arm
-/// dispatch can read (the statement match refused it as an untracked subject
-/// with a call- or assignment-bearing arm); bound to a `let` first, the
-/// branch bind splits the match into each arm, where the subject is that
-/// arm's own tracked call result or constructor. The subject runs once before
-/// the arms either way.
 fn is_branch_carrier_subject(subject: &IrExpr) -> bool {
     use almide_lang::types::constructor::TypeConstructorId as TC;
     use almide_lang::types::Ty;
@@ -115,12 +76,6 @@ fn is_branch_carrier_subject(subject: &IrExpr) -> bool {
         && is_heap_ty(&subject.ty)
 }
 
-/// The call shapes hoisted EVEN for an Option/Result subject: a COMPUTED call
-/// (funcref / `Op::CallIndirect`) cannot lower INLINE through the variant path
-/// (which materializes only a Var / Named / Module subject), so `let $t =
-/// f(x); match $t` makes the bind's heap-result CallIndirect + seeded
-/// read-shape lower the match (the `fan.map` traverse `match f(x) { ok/err }`
-/// shape).
 fn is_hoistable_call_subject(subject: &IrExpr) -> bool {
     use almide_lang::types::constructor::TypeConstructorId as TC;
     use almide_lang::types::Ty;
@@ -129,42 +84,24 @@ fn is_hoistable_call_subject(subject: &IrExpr) -> bool {
         IrExprKind::Call { target: almide_ir::CallTarget::Computed { .. }, .. }
     ) || matches!(
         &subject.kind,
-        // `fan.map` (a compiler intrinsic lowered to a self-host Result call) as a match subject —
-        // hoist it so the bind seeds its cap-as-tag read-shape, then `match $t { ok/err }` lowers
-        // (its auto-`!` desugars to exactly this match).
         IrExprKind::Call { target: almide_ir::CallTarget::Module { module, func, .. }, .. }
             if module.as_str() == "fan" && func.as_str() == "map"
     ) || matches!(
         &subject.kind,
-        // `regex.find(...)` (a self-host Option[String] call) as a match subject —
-        // hoist so the bind seeds its materialized-Option read-shape, then
-        // `match $t { some/none }` lowers (the regex-corpus match shape).
         IrExprKind::Call { target: almide_ir::CallTarget::Module { module, func, .. }, .. }
             if module.as_str() == "regex" && (func.as_str() == "find" || func.as_str() == "captures")
     ) || matches!(
         &subject.kind,
-        // A HEAP-accumulator `list.fold` (the Option-returning `list.fold_ols` route) as a
-        // match subject — a HOF call with a closure arg cannot materialize inline through
-        // the variant path; hoist so the BIND's self-host HOF linkage + seeded
-        // materialized-Option read-shape make `match $t { some/none }` lower
-        // (is_balanced's paren-stack fold).
         IrExprKind::Call { target: almide_ir::CallTarget::Module { module, func, .. }, .. }
             if module.as_str() == "list"
                 && func.as_str() == "fold"
                 && matches!(&subject.ty, Ty::Applied(TC::Option, _))
     ) || matches!(
         &subject.kind,
-        // #1904: a HEAP `??` as a match subject (`match p ?? ("k", 1) { (s, n) => f(s) }`)
-        // is an UNTRACKED heap value the variant/tuple match path cannot both-arms
-        // linearize over a call-bearing arm; the let-bound heap `??` lowers (#1943),
-        // so hoist it and dispatch on the tracked temp.
         IrExprKind::UnwrapOr { .. } if is_heap_ty(&subject.ty)
     )
 }
 
-/// The REWRITE: `let __m = subject; match __m { … }` (arms unchanged — they
-/// reference the subject only through the desugar's `subject.clone()`, now the
-/// cheap Var).
 fn hoist_match_subject(
     body: &IrExpr,
     subject: &IrExpr,
@@ -202,9 +139,6 @@ fn hoist_match_subject(
     }
 }
 
-/// The BLOCK recursion of [`desugar_match_subject_hoist`]: each stmt's value
-/// (Bind / Expr / Assign — the value-bearing stmts a match can sit in), then
-/// the tail. Verbatim.
 fn hoist_subject_in_block(body: &IrExpr, next_var: &mut u32) -> Option<IrExpr> {
     let IrExprKind::Block { stmts, expr } = &body.kind else {
         unreachable!("caller matched a block")
@@ -249,7 +183,6 @@ fn hoist_subject_in_block(body: &IrExpr, next_var: &mut u32) -> Option<IrExpr> {
     None
 }
 
-/// The IF recursion of [`desugar_match_subject_hoist`]: then, then else. Verbatim.
 fn hoist_subject_in_if(body: &IrExpr, next_var: &mut u32) -> Option<IrExpr> {
     let IrExprKind::If { cond, then, else_ } = &body.kind else {
         unreachable!("caller matched an if")
@@ -281,8 +214,6 @@ fn hoist_subject_in_if(body: &IrExpr, next_var: &mut u32) -> Option<IrExpr> {
     None
 }
 
-/// The MATCH-ARM recursion of [`desugar_match_subject_hoist`] (a match whose
-/// own subject did NOT fire): each arm body. Verbatim.
 fn hoist_subject_in_arms(body: &IrExpr, next_var: &mut u32) -> Option<IrExpr> {
     let IrExprKind::Match { subject, arms } = &body.kind else {
         unreachable!("caller matched a match")
@@ -302,8 +233,6 @@ fn hoist_subject_in_arms(body: &IrExpr, next_var: &mut u32) -> Option<IrExpr> {
     None
 }
 
-/// Count the occurrences of `var` (as an `IrExprKind::Var`) inside `e` — a local use-count for the
-/// inline desugar below (the global var_table.use_count is post-lowering, unavailable here).
 fn count_var_uses(e: &IrExpr, var: VarId) -> usize {
     use almide_ir::visit::{walk_expr, IrVisitor};
     struct C {
@@ -325,14 +254,6 @@ fn count_var_uses(e: &IrExpr, var: VarId) -> usize {
     c.n
 }
 
-/// Is `var`'s ONLY occurrence in `e` the SUBJECT of a VARIANT (Option/Result/ADT) `match` with NO
-/// literal-pattern arm? Walks `e` and, for the one `Var(var)`, requires it sits directly under such a
-/// `Match { subject }`. A use anywhere else (a match ARM, an arg, an operand) returns false — so the
-/// inline below never moves the bound value into a position that would re-evaluate it or change
-/// ownership. CRUCIAL: the VARIANT-subject + NO-literal-arm gate keeps this DISJOINT from
-/// `desugar_match_subject_hoist`, which deliberately HOISTS a LITERAL-arm match's call subject into a
-/// `let` — inlining THAT back would ping-pong the fixpoint forever (a stack overflow). The two desugars
-/// own non-overlapping match shapes.
 fn sole_use_is_match_subject(e: &IrExpr, var: VarId) -> bool {
     use almide_ir::visit::{walk_expr, IrVisitor};
     use almide_lang::types::constructor::TypeConstructorId as TC;
@@ -346,9 +267,9 @@ fn sole_use_is_match_subject(e: &IrExpr, var: VarId) -> bool {
     };
     struct C<'a> {
         var: VarId,
-        ok: bool,        // the one occurrence is an inlinable-variant-match subject
-        bad: bool,       // a non-(inlinable-match-subject) occurrence was seen
-        subjects: Vec<usize>, // ptr-identity of subjects of inlinable variant matches
+        ok: bool,
+        bad: bool,
+        subjects: Vec<usize>,
         pred: &'a dyn Fn(&[almide_ir::IrMatchArm], &Ty) -> bool,
     }
     impl IrVisitor for C<'_> {
@@ -396,9 +317,6 @@ pub fn desugar_inline_single_use_match_subject(body: &IrExpr) -> Option<IrExpr> 
     let IrExprKind::Block { stmts, expr: tail } = &body.kind else {
         return None;
     };
-    // Find a `let p = <expr>` whose `p` is used EXACTLY ONCE — as a match subject — in everything that
-    // FOLLOWS it (the later stmts + the tail). (A use BEFORE the bind is impossible — `p` is not yet in
-    // scope — so counting the suffix is the whole live range.)
     let (i, p, value) = stmts.iter().enumerate().find_map(|(i, s)| match &s.kind {
         IrStmtKind::Bind { var, value, mutability: almide_ir::Mutability::Let, .. } => {
             let rest_stmts = &stmts[i + 1..];
@@ -407,8 +325,6 @@ pub fn desugar_inline_single_use_match_subject(body: &IrExpr) -> Option<IrExpr> 
             if uses != 1 {
                 return None;
             }
-            // The sole use must be a match subject in EXACTLY the position it occurs (the rest stmts OR
-            // the tail). Check both — exactly one holds (uses == 1).
             let in_rest = rest_stmts.iter().any(|s| stmt_sole_use_is_match_subject(s, *var));
             let in_tail = tail.as_ref().map(|t| sole_use_is_match_subject(t, *var)).unwrap_or(false);
             if in_rest || in_tail {
@@ -419,8 +335,6 @@ pub fn desugar_inline_single_use_match_subject(body: &IrExpr) -> Option<IrExpr> 
         }
         _ => None,
     })?;
-    // Substitute `p` → `<expr>` in the FOLLOWING stmts + tail, drop the bind. `<expr>` lands exactly in
-    // the (sole) match-subject slot.
     let mut new_stmts: Vec<IrStmt> = stmts[..i].to_vec();
     for s in &stmts[i + 1..] {
         new_stmts.push(almide_ir::substitute::substitute_var_in_stmt(s, p, &value));
@@ -436,7 +350,6 @@ pub fn desugar_inline_single_use_match_subject(body: &IrExpr) -> Option<IrExpr> 
     })
 }
 
-/// `count_var_uses` over a STATEMENT's value-bearing children (Bind/Assign/Expr/…).
 fn count_var_uses_in_stmt(s: &IrStmt, var: VarId) -> usize {
     use almide_ir::visit::{walk_stmt, IrVisitor};
     struct C {
@@ -458,7 +371,6 @@ fn count_var_uses_in_stmt(s: &IrStmt, var: VarId) -> usize {
     c.n
 }
 
-/// `sole_use_is_match_subject` over a STATEMENT's value-bearing children (same variant-only gate).
 fn stmt_sole_use_is_match_subject(s: &IrStmt, var: VarId) -> bool {
     use almide_ir::visit::{walk_stmt, IrVisitor};
     use almide_lang::types::constructor::TypeConstructorId as TC;
@@ -522,8 +434,6 @@ pub fn desugar_inline_tail_accumulator(body: &IrExpr) -> Option<IrExpr> {
     if !is_heap_ty(&value.ty) {
         return None;
     }
-    // Only a self-append-shaped value (`acc + …`) — the accumulator case the TCO needs; avoids
-    // inlining an arbitrary call (which could move a side effect into the tail).
     if !matches!(
         &value.kind,
         IrExprKind::BinOp {

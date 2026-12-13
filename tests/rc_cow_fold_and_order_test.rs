@@ -1,14 +1,3 @@
-//! #3555: two native compile failures over `Bytes` / `Matrix` values, which
-//! render as `AlmideRcCow`:
-//! - a `list.fold` with such an accumulator, passed straight to a
-//!   by-reference parameter, let rustc infer the accumulator from the raw
-//!   `Vec<u8>` parameter type (E0308); the fold now names its accumulator type;
-//! - `list.min` / `max` / `sort` over `List[Bytes]` needed `Ord` on
-//!   `AlmideRcCow` (E0277); it now orders by the value, the same
-//!   lexicographic, prefix-first order `bytes.compare` documents.
-//!
-//! Both were found by the inspection harness's parity campaign once it built
-//! `Bytes` values.
 use std::process::Command;
 
 const FOLD_ARG: &str = r#"effect fn main() -> Unit = {
@@ -51,8 +40,6 @@ fn a_fold_over_a_bytes_or_matrix_accumulator_passes_straight_to_a_borrowed_param
 
 #[test]
 fn bytes_values_order_lexicographically_with_a_prefix_first_on_native() {
-    // wasm refuses `list.min` / `sort` over Bytes at check time
-    // (`list-cmp-elem:Scalar(Bytes)`), so this pins the native leg only.
     let expected = "[] [2, 1]\n[[], [1, 255, 3], [2], [2, 0, 9], [2, 1]]\n2\n";
     assert_eq!(run("order", ORDER, false), expected, "native");
 }

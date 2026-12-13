@@ -1,5 +1,3 @@
-// Argument, tuple, and record members whose comments cannot stay inline need
-// physical lines; an inline `/* */` leaves the container on one line (#1404).
 fn fmt_commented_members(out: &mut String, members: &[(Option<&str>, &Expr)], close: char, depth: usize) -> bool {
     if !members.iter().any(|(_, e)| has_own_line_leading_comments(e.id) || has_continuation_comments(e.id)) { return false; }
     out.push('\n');

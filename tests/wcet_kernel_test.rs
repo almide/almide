@@ -1,10 +1,3 @@
-//! #569: the WCET reference kernel's emitted Rust keeps the
-//! analyzer-facing properties the story documents — a statically bounded
-//! loop with NO allocation, no formatting, and no cloning in the kernel
-//! fns' bodies. The story is docs/project/WCET-STORY.md; the kernel is
-//! examples/pid-kernel.almd. Cross-target value identity of the kernel is
-//! asserted too (both legs print the same settled worst-output scalar).
-
 use std::path::Path;
 use std::process::Command;
 
@@ -19,8 +12,6 @@ fn almide_bin() -> String {
     "almide".to_string()
 }
 
-/// The emitted text between `pub fn <name>` and its closing brace at
-/// column 0 — crude but stable for the kernel's flat fns.
 fn fn_body<'a>(code: &'a str, name: &str) -> &'a str {
     let start = code
         .find(&format!("pub fn {name}"))
@@ -51,7 +42,6 @@ fn pid_kernel_emission_stays_wcet_shaped() {
             );
         }
     }
-    // The loop bound is the compile-time literal, not a computed value.
     assert!(
         fn_body(&code, "run_loop").contains("for _i in 1i64..=steps"),
         "run_loop lost its literal-bounded for shape"
@@ -73,7 +63,6 @@ fn pid_kernel_is_cross_target_identical() {
         .output()
         .expect("spawn");
     if !wasm.status.success() {
-        // wasmtime absent on this machine — the native half still ran.
         return;
     }
     assert_eq!(

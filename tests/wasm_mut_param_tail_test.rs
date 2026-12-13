@@ -1,14 +1,3 @@
-//! A user fn whose `mut b: Bytes` param is handed on to a stdlib `mut` call in
-//! tail position (`fn setf(mut b: Bytes, i: Int, v: Float) = bytes.put_f32_le(b,
-//! i * 4, v)`), on both legs (#4580).
-//!
-//! The wasm leg lowered that tail `bytes.put_f32_le` as a plain call: the frame
-//! shared `b` into it (rc 2) and released its own credit only after it
-//! returned, so the callee's copy-on-write judge copied the whole buffer on
-//! every call. A 20 MB buffer written a million times never finished. The call
-//! now keeps its tail position and the dying param moves in. The values must
-//! not change: a caller that still holds the old buffer still sees it.
-
 use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -51,8 +40,6 @@ effect fn main() -> Unit = {
 
 const WANT: &str = "1 0 2 3 6 0 3 16\n";
 
-/// 200,000 calls of the helper on a 20 MB buffer: 4 TB of copying when each
-/// call copies the buffer (minutes), milliseconds when none does.
 const SCALE: &str = r#"
 fn setf(mut b: Bytes, i: Int, v: Float) -> Unit = bytes.put_f32_le(b, i * 4, v)
 
@@ -95,9 +82,6 @@ fn mut_param_tail_call_keeps_its_values_on_wasm() {
     assert!(out.contains(WANT), "wasm:\n{out}");
 }
 
-/// The wasm run must not scale with the buffer: built first, then run under a
-/// deadline far above the fixed time (milliseconds) and far below the copying
-/// one (minutes on a CI runner).
 #[test]
 fn mut_param_tail_call_does_not_copy_the_buffer_on_wasm() {
     let file = source_file("scale", SCALE);
@@ -133,8 +117,6 @@ fn mut_param_tail_call_does_not_copy_the_buffer_on_wasm() {
     assert!(text.contains("2 6\n"), "wasm:\n{text}");
 }
 
-/// A `mut` Map param written by index in the callee (`{ m[k] = v }`): the
-/// wasm leg took the functional copy of the whole map on every call (#4580).
 const MAP_SRC: &str = r#"
 fn put(mut m: Map[Int, Int], k: Int, v: Int) -> Unit = { m[k] = v }
 

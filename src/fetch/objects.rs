@@ -1,7 +1,3 @@
-//! From a verified pack to a [`PackageTree`]: the commit's tree, walked
-//! entry by entry. A git tree mode IS the entry kind, so a symlink or a
-//! submodule is refused here by type, before anything is written.
-
 use super::pack::{Kind, Objects};
 use crate::package_tree::{EntryKind, PackageFormatError, PackageTree};
 

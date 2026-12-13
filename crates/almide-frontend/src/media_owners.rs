@@ -1,17 +1,3 @@
-//! Media-type ownership (ADR-0032 D4, D7): which media types a `Body` type
-//! owns, and which are script-capable. Everything here is read off
-//! declarations, never off a list in this file:
-//!
-//! - `@media_owns(patterns…)` on a type's media fn says the type owns those
-//!   patterns, so `http.typed` cannot label bytes as one of them;
-//! - `@script_capable(patterns…)` in `stdlib/html.almd` is the one
-//!   declaration of the types a browser runs script in. Owning one of those
-//!   outside the stdlib needs the application's grant (`[trust] media`).
-//!
-//! Patterns follow RFC 6839: `*` as the type is any type, and a subtype
-//! `*<suffix>` is any longer subtype ending in `<suffix>` (`*/*+xml`).
-//! Shared by the checker (E117, E118) and the driver's grant survey.
-
 use crate::ast;
 
 /// The attribute that declares a type's owned media patterns.
@@ -23,7 +9,6 @@ pub const SCRIPT_CAPABLE_ATTR: &str = "script_capable";
 /// writes (`fn T.media_type(self)`, ADR-0032 Q24).
 pub const BODY_PROTOCOL: &str = "Body";
 pub const MEDIA_REQUIREMENT: &str = "media_type";
-/// The module holding the `@script_capable` declaration.
 const SCRIPT_CAPABLE_MODULE: &str = "html";
 
 /// One `@media_owns` pattern: the pattern (lowercased), the fn declaring it,
@@ -122,13 +107,11 @@ pub fn overlap(a: &str, b: &str) -> bool {
         (None, None) => asub == bsub,
         (Some(s), None) => bsub.len() > s.len() && bsub.ends_with(s),
         (None, Some(s)) => asub.len() > s.len() && asub.ends_with(s),
-        // Two suffixes share a longer subtype exactly when one ends with the other.
         (Some(s), Some(t)) => s.ends_with(t) || t.ends_with(s),
     };
     types && subtypes
 }
 
-/// An RFC 9110 `token` character.
 fn is_tchar(c: char) -> bool {
     c.is_ascii_alphanumeric() || "!#$%&'*+-.^_`|~".contains(c)
 }

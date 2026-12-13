@@ -1,6 +1,3 @@
-/// Codegen snapshot tests: verify generated Rust output doesn't regress.
-/// Uses `insta` for snapshot management. Run `cargo insta review` to update.
-
 use almide::lexer::Lexer;
 use almide::parser::Parser;
 use almide::canonicalize;
@@ -27,31 +24,16 @@ fn compile_to_rust(src: &str) -> String {
     }
 }
 
-/// Extract just the user code (after the runtime preamble).
 fn user_code(full: &str) -> &str {
-    // The runtime preamble ends before the first `pub fn` or `fn` declaration
-    // that isn't part of a trait/impl block.
-    // The emitter marks the end of the preamble (`RT_BOUNDARY_MARKER`); the
-    // runtime modules live in a module of their own above it since #4345,
-    // so the last `macro_rules!` no longer bounds the runtime's fns.
     if let Some(pos) = full.find(codegen::RT_BOUNDARY_MARKER) {
         let rest = &full[pos + codegen::RT_BOUNDARY_MARKER.len()..];
         let hit = rest.find("\npub fn ").or_else(|| rest.find("\nfn ")).map(|p| p + 1);
         return hit.map_or(rest, |p| &rest[p..]).trim();
     }
-    // Simple heuristic: find the last `macro_rules!` line and take everything after.
     if let Some(pos) = full.rfind("macro_rules!") {
         let after_macro = &full[pos..];
         if let Some(newline) = after_macro.find('\n') {
             let rest = &full[pos + newline + 1..];
-            // Skip blank lines and runtime code until we hit user code.
-            // User functions start with `pub fn` at column 0. Earlier
-            // versions relied on `\npub fn ` matching (leading newline),
-            // which silently dropped the first user fn when the preamble
-            // shrank enough that `rest` starts directly with `pub fn ...`
-            // — notably after Stage 4c migrated the fs / process stdlib
-            // types out of the unconditional preamble. Accept both
-            // forms: "at start of rest" AND "after a newline".
             let hit = if rest.starts_with("pub fn ") || rest.starts_with("fn ") {
                 Some(0)
             } else {
@@ -74,8 +56,6 @@ macro_rules! assert_rust {
     }};
 }
 
-// ── Basic functions ─────────────────────────────────────────────
-
 #[test]
 fn snapshot_simple_add() {
     assert_rust!("simple_add", r#"
@@ -96,8 +76,6 @@ fn snapshot_if_else() {
 fn abs(x: Int) -> Int = if x < 0 then -x else x
     "#);
 }
-
-// ── Pattern matching ────────────────────────────────────────────
 
 #[test]
 fn snapshot_match_option() {
@@ -124,16 +102,12 @@ fn to_string(c: Color) -> String =
     "#);
 }
 
-// ── Effect functions ────────────────────────────────────────────
-
 #[test]
 fn snapshot_effect_fn() {
     assert_rust!("effect_fn", r#"
 effect fn parse_int(s: String) -> Int = int.parse(s)!
     "#);
 }
-
-// ── List operations ─────────────────────────────────────────────
 
 #[test]
 fn snapshot_list_map() {
@@ -151,8 +125,6 @@ fn positives(xs: List[Int]) -> List[Int] =
     "#);
 }
 
-// ── Records ─────────────────────────────────────────────────────
-
 #[test]
 fn snapshot_record() {
     assert_rust!("record", r#"
@@ -165,8 +137,6 @@ fn translate(p: Point, dx: Int, dy: Int) -> Point =
     "#);
 }
 
-// ── Lambda / closures ───────────────────────────────────────────
-
 #[test]
 fn snapshot_lambda() {
     assert_rust!("lambda", r#"
@@ -176,8 +146,6 @@ fn main() -> Unit = println("${apply((x) => x + 1, 41)}")
     "#);
 }
 
-// ── String interpolation ────────────────────────────────────────
-
 #[test]
 fn snapshot_string_interp() {
     assert_rust!("string_interp", r#"
@@ -185,8 +153,6 @@ fn describe(name: String, age: Int) -> String =
   "${name} is ${int.to_string(age)} years old"
     "#);
 }
-
-// ── Pipe chains ─────────────────────────────────────────────────
 
 #[test]
 fn snapshot_pipe_chain() {
@@ -198,8 +164,6 @@ fn process(xs: List[Int]) -> Int =
     |> list.fold(0, (acc, x) => acc + x)
     "#);
 }
-
-// ── Test blocks ─────────────────────────────────────────────────
 
 #[test]
 fn snapshot_test_block() {

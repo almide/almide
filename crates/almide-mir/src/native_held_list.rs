@@ -1,19 +1,6 @@
-//! A list held unchanged while an element read from it is lent (#4661, no
-//! perf loss). `let a = list.get(xs, i) ?? value.null()` over a local list
-//! `xs` copied the element (a whole Value tree per read) where v0 lends it;
-//! the lent form (`Option<&A>`, `render_native_borrow_read::borrowed_options`)
-//! needs the list alive and unwritten for as long as anything borrowed from
-//! the element is read — what rustc checks of the render, so the conditions
-//! here are the conservative side of it: a local qualifies only inside a
-//! loop that reads it on every round, so the render never releases it early.
-
 use crate::{CallArg, IntOp, MirFunction, Op, PrimKind, ValueId};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The list `v` the call at `at` reads into the Option `d` stays alive and
-/// unwritten until the last read of anything borrowed from `d`: a param the
-/// function borrows and never rebinds, or a local that only reads and whose
-/// release comes after that last read.
 pub(crate) fn held_while_lent(func: &MirFunction, v: ValueId, at: usize, d: ValueId, root: &BTreeMap<ValueId, ValueId>) -> bool {
     let rebinds = |x: ValueId| {
         func.ops.iter().any(|o| matches!(o, Op::SetLocal { local, .. } | Op::Consume { v: local } | Op::MakeUnique { v: local } if *local == x))
@@ -26,9 +13,6 @@ pub(crate) fn held_while_lent(func: &MirFunction, v: ValueId, at: usize, d: Valu
         return false;
     }
     let Some(end) = lent_extent(func, at, d) else { return false };
-    // The render releases a local after its last read; a loop that reads it
-    // on every round (this call) and opened after it keeps it alive to the
-    // loop's end, where the lent reads must all have ended.
     let Some((_, loop_end)) = enclosing_loop(func, at).filter(|&(s, _)| s > def_at) else { return false };
     if end >= loop_end {
         return false;
@@ -48,10 +32,6 @@ pub(crate) fn held_while_lent(func: &MirFunction, v: ValueId, at: usize, d: Valu
     })
 }
 
-/// The last op index reading anything borrowed from the Option `d` defined at
-/// `at`: its payload reads, their copies and addresses, and the joins they
-/// feed — stretched to the end of every loop that opened after `at` and
-/// reads one of them. `None` when a join feeds a value the scan cannot follow.
 fn lent_extent(func: &MirFunction, at: usize, d: ValueId) -> Option<usize> {
     let mut taint: BTreeSet<ValueId> = BTreeSet::from([d]);
     let mut joins: Vec<Option<ValueId>> = Vec::new();
@@ -88,8 +68,6 @@ fn lent_extent(func: &MirFunction, at: usize, d: ValueId) -> Option<usize> {
     Some(stretch_to_loops(func, at, last))
 }
 
-/// `last`, or the end of the loop that opened after `at` and holds it: a
-/// read inside such a loop runs again on the next round.
 fn stretch_to_loops(func: &MirFunction, at: usize, last: usize) -> usize {
     let mut open = Vec::new();
     let mut stretched = last;
@@ -107,7 +85,6 @@ fn stretch_to_loops(func: &MirFunction, at: usize, last: usize) -> usize {
     stretched
 }
 
-/// The innermost `(LoopStart, LoopEnd)` around op `at`.
 fn enclosing_loop(func: &MirFunction, at: usize) -> Option<(usize, usize)> {
     let mut open = Vec::new();
     let mut best: Option<(usize, usize)> = None;
@@ -127,8 +104,6 @@ fn enclosing_loop(func: &MirFunction, at: usize) -> Option<(usize, usize)> {
     best
 }
 
-/// `op` only reads the list `v`: lent to a call that does not take or write
-/// it, its address, a load through it, a scalar slot read.
 fn only_reads(op: &Op, v: ValueId, root: &BTreeMap<ValueId, ValueId>) -> bool {
     match op {
         Op::CallFn { name, args, .. } => args.iter().enumerate().all(|(k, a)| match a {

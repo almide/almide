@@ -1,22 +1,3 @@
-//! #2119: the direct WASI 0.2 component's HOST-DRIVEN out-of-memory takes
-//! C-197's form — `Error: out of memory` on stderr, exit 1 — and not a raw
-//! trap.
-//!
-//! `cabi_realloc` is where a host-produced value lands in guest memory, and
-//! it used to answer a refused `memory.grow` by calling `wasi:cli/exit`.
-//! That call is inadmissible: the canonical ABI runs realloc inside the
-//! lowering window, where the component may not call imports (wasmtime
-//! `component/func.rs`: "while this is running the component is forbidden
-//! from calling imports"; the lowered-import trampoline's `check_may_leave`
-//! traps `CannotLeaveComponent`). So the abort came out as
-//! `wasm trap: cannot leave component instance` with exit 134 — a raw trap
-//! naming the component's structure for what was a memory shortage.
-//!
-//! The shims now RESERVE each landing before the import that produces it,
-//! in ordinary guest code where the abort is admissible. This test pins
-//! both directions: the defined line and exit 1 must appear, and the trap
-//! wording and its exit code must not.
-
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -36,10 +17,6 @@ fn wasmtime_available() -> bool {
     Command::new("wasmtime").arg("--version").output().is_ok_and(|o| o.status.success())
 }
 
-/// Each `io.read_line` takes one op-35 blocking-read whose bytes land via
-/// `cabi_realloc`, and the bump region is never freed — so the frontier
-/// climbs with the input regardless of what the program keeps. Under a cap
-/// this is the shortest route to a host-driven exhaustion.
 const DRAIN: &str = r#"import io
 
 effect fn count(n: Int) -> Int = {
@@ -50,9 +27,6 @@ effect fn count(n: Int) -> Int = {
 effect fn main() -> Unit = println(int.to_string(count(0)!))
 "#;
 
-/// 1 MiB: well past the program's own working set and well under the input
-/// the frontier accumulates, so the cap decides the run rather than the
-/// machine.
 const CAP: &str = "1048576";
 
 fn build(dir: &Path, heap_cap: Option<&str>) -> PathBuf {
@@ -92,8 +66,6 @@ fn run(component: &Path, stdin: &str) -> (String, String, Option<i32>) {
         .stderr(Stdio::piped())
         .spawn()
         .expect("spawn wasmtime");
-    // A run that aborts partway stops reading, so the write ends in a
-    // broken pipe — that IS the expected shape here, not a harness error.
     let _ = child.stdin.as_mut().expect("stdin").write_all(stdin.as_bytes());
     drop(child.stdin.take());
     let o = child.wait_with_output().expect("wait wasmtime");
@@ -104,8 +76,6 @@ fn run(component: &Path, stdin: &str) -> (String, String, Option<i32>) {
     )
 }
 
-/// 20k short lines: ~1.2 MB of input, so the never-freed landing region
-/// crosses a 1 MiB cap partway through the drain.
 fn input() -> String {
     "x".repeat(60).to_string() + "\n"
 }
@@ -126,8 +96,6 @@ fn host_driven_exhaustion_in_the_component_is_the_defined_abort() {
         "expected C-197's line on stderr, got:\nstdout={stdout}\nstderr={stderr}"
     );
     assert_eq!(code, Some(1), "expected exit 1, got {code:?}; stderr={stderr}");
-    // The regression's exact shape: a host call from inside the canonical
-    // ABI's lowering window. Its absence is what the reservation buys.
     assert!(
         !stderr.contains("cannot leave component instance"),
         "the landing still calls an import from the lowering window:\n{stderr}"

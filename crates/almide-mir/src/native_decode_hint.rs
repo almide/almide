@@ -1,20 +1,3 @@
-//! Slot-hinted field reads in a derived `T.decode` on the native render.
-//!
-//! An object is an insertion-ordered list of pairs, so a field read scans it
-//! and decoding an n-field record costs O(n²) key compares. The derive knows
-//! each field's place in the declaration and stamps the key order on the fn
-//! (`@codec_slots`); a document `T.encode` wrote carries its keys in that
-//! order. The standard render hands each borrowed read that place
-//! (`pass_decode_slot_hint.rs`) and the runtime's `_at` form tries it first,
-//! then scans as before — the same value and the same two error texts on
-//! every document. Here the borrowing twin of such a read renders through
-//! that `_at` form too.
-//!
-//! A read is hinted when it sits in a fn carrying `@codec_slots`, reads that
-//! fn's own document parameter, its key is a string literal naming a declared
-//! slot, and its result is held through the borrowing twin
-//! (`render_native_borrow_read::borrowed_results`). Any other read keeps the
-//! scan.
 use crate::{CallArg, Init, MirFunction, Op, ValueId};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -24,7 +7,6 @@ thread_local! {
     static HINTS: RefCell<BTreeMap<ValueId, usize>> = const { RefCell::new(BTreeMap::new()) };
 }
 
-/// The declared key order of every derived decode of `ir`, for this render.
 pub(crate) struct Scope(BTreeMap<String, Vec<String>>);
 
 impl Scope {
@@ -46,9 +28,6 @@ fn codec_slots(f: &almide_ir::IrFunction) -> Option<Vec<String>> {
     }).collect()
 }
 
-/// Record the hinted reads of the function about to render: each borrowed
-/// floor result (`borrowed`) read from the document parameter under a
-/// literal key the fn's declared slots name, with that slot.
 pub(crate) fn set(func: &MirFunction, borrowed: &BTreeSet<ValueId>) {
     let hints = SLOTS.with(|s| s.borrow().get(&func.name).map(|slots| hints(func, borrowed, slots))).unwrap_or_default();
     HINTS.with(|h| *h.borrow_mut() = hints);
@@ -69,12 +48,10 @@ fn hints(func: &MirFunction, borrowed: &BTreeSet<ValueId>, slots: &[String]) -> 
     }).collect()
 }
 
-/// The declared slot of the hinted read `d` of the function being rendered.
 pub(crate) fn slot(d: ValueId) -> Option<usize> {
     HINTS.with(|h| h.borrow().get(&d).copied())
 }
 
-/// `expr` with `, <slot>` appended to the arguments of its call `symbol(…)`.
 pub(crate) fn with_slot(expr: &str, symbol: &str, slot: usize) -> Option<String> {
     let open = expr.find(&format!("{symbol}("))? + symbol.len() + 1;
     let (mut depth, mut quoted, mut escaped) = (1usize, false, false);
@@ -119,7 +96,6 @@ mod tests {
         };
         let borrowed = BTreeSet::from([v(2), v(4), v(5)]);
         let got = hints(&func, &borrowed, &["a".to_string(), "b".to_string()]);
-        // v4: not a slot; v5: not the document; v6: not held through the twin.
         assert_eq!(got, BTreeMap::from([(v(2), 1)]));
     }
 }

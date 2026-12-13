@@ -1,18 +1,5 @@
-//! The spelling the docs teach for a bounded store — its limits written in
-//! the call, as a spread over the default:
-//! `kv.store_with_limits(name, { ...kv.limits(), max_keys: 2 })` — on native
-//! and on the embedded wasm host, which must print the same lines.
-//!
-//! The `spec/` fixtures build their limits in a fn instead. The certified
-//! lowering takes a spread over a call only where a `let` binds it (#4999),
-//! and `spec/` is the corpus that lowering is measured on, so the taught
-//! spelling runs here: at the top level, for both kinds of store, and inside
-//! a fn.
-
 use std::process::Command;
 
-/// `ALMIDE_BIN` lets the cells run against another build; the default is this
-/// workspace's binary.
 fn almide() -> String {
     std::env::var("ALMIDE_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_almide").to_string())
 }

@@ -1,11 +1,3 @@
-//! Literal immutable Int globals as known divisors. Such a global holds
-//! exactly two values over a module's life: zero until main's prelude
-//! stores it (an exported function may run before that), and its literal
-//! ever after. So a division by one tests the global for zero — the
-//! pre-initialization abort, unchanged — and otherwise divides by the
-//! literal itself, with the literal's strength reductions and without the
-//! overflow guard a nonzero non-minus-one divisor makes dead. The literals
-//! 0, -1 and MIN stay on the guarded runtime path.
 use almide_ir::top_let_storage::{GVar, build_global_tables_spaced};
 use almide_ir::{IrExprKind, IrProgram};
 use almide_types::types::Ty;

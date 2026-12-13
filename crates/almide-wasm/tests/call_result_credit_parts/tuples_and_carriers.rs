@@ -1,13 +1,3 @@
-// call_result_credit.rs, part 2 (include!-spliced: the 800-line file discipline).
-// The rows over a destructured tuple, a carrier turned into an Option, and
-// operands bound before one that propagates.
-
-/// #2515 — `let (a, b) = <owned tuple>`: the destructure read the fields out
-/// of a subject nobody owned, so the tuple and everything it held stayed at
-/// rc 1 forever (160 B per call with a fresh 64 B buffer inside). The owned
-/// subject is now named first (`let t = mk(i); let (a, b) = t`, arg_temps.rs),
-/// so the Bind route owns it and the frame exit releases it; the binds stay
-/// borrowed views of its fields, exactly as they are under a written-out name.
 fn destructure_program(n: u32, body: &str) -> String {
     format!(
         r#"fn mkt(v: Int) -> (Bytes, Int) = (bytes.zeros(64), v)
@@ -69,9 +59,6 @@ fn an_owned_tuple_destructure_releases_the_tuple_and_its_contents() {
     assert!(leaked.is_empty(), "B per call leaked: {leaked:?}");
 }
 
-/// #2515, the BORROWED-subject cell: a destructure of a var the frame
-/// already owns must neither take nor spend a credit on it — it stays at
-/// today's (flat) count; an over-release would read freed memory here.
 #[test]
 fn a_borrowed_tuple_destructure_keeps_its_subject() {
     let g = growth_in(
@@ -84,10 +71,6 @@ fn a_borrowed_tuple_destructure_keeps_its_subject() {
     assert_eq!(g, 0, "borrowed destructure: {g} B per call");
 }
 
-/// #2516 — `f(x)?` over an OWNED carrier: the some-cell receives the
-/// payload's credit (the carrier's spine is released under it, #2509), so
-/// the node is owned and the bind must not add the conservative `+1` that
-/// left the cell at rc 1 forever (144 B per call).
 fn to_option_program(n: u32, body: &str) -> String {
     format!(
         r#"effect fn mko(v: Int) -> Bytes = if v % 3 == 2 then err("skip") else ok(bytes.zeros(64))
@@ -122,10 +105,6 @@ fn an_owned_carrier_to_option_releases_the_some_cell() {
     assert_eq!(g, 0, "owned `?`: {g} B per call leaked");
 }
 
-/// #2516 / #2969, the BORROWED-carrier cell: the some-cell shares the payload
-/// of a carrier some other holder releases (its own `+1`), so the cell is an
-/// owned value like the owned-carrier one — the bind takes it without a
-/// second credit and the frame releases it, payload share included.
 #[test]
 fn a_borrowed_carrier_to_option_releases_the_some_cell() {
     let g = growth_in(
@@ -138,11 +117,6 @@ fn a_borrowed_carrier_to_option_releases_the_some_cell() {
     assert_eq!(g, 0, "borrowed `?`: {g} B per call leaked");
 }
 
-/// A `!` in a LATER operand of a call or a map literal returns while the
-/// operands before it are already evaluated. Their credits — a produced
-/// block's own, or the `+1` an owning parameter takes for a variable — were
-/// held by the operand stack alone and never released: one block per failed
-/// call. The high-water mark must not grow with the number of failures.
 fn later_operand_err_program(n: u32, body: &str) -> String {
     format!(
         r#"effect fn word(x: String) -> String = {{
@@ -188,7 +162,6 @@ fn a_later_operand_that_propagates_releases_the_operands_before_it() {
     for f in ["produced", "variable", "nested", "module_op", "map_entry"] {
         let failing = format!("    total = total + (match {f}(\"stop\") {{ ok(v) => v, err(_) => 1 }})");
         flat_in(later_operand_err_program, &format!("{f} (err)"), &failing, "1000", "8000");
-        // The ok path is the control: the same sites, nothing propagating.
         let passing = format!("    total = total + (match {f}(\"s\") {{ ok(_) => 2, err(_) => 1 }})");
         flat_in(later_operand_err_program, &format!("{f} (ok)"), &passing, "2000", "16000");
     }

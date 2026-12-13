@@ -1,18 +1,3 @@
-//! A call that lends a `Bytes` to a user fn's `mut` param while another of its
-//! arguments reads the same buffer through a call (`setf(buf, i, getf(buf, i)
-//! + 1.0)`), on both legs (#4594).
-//!
-//! The wasm call site moved the buffer into the `mut` param only when no
-//! other argument mentioned it beyond a scalar index or field read; a call
-//! reading it counted as a mention, so the buffer was shared into the call
-//! (rc 2) and the callee's copy-on-write judge copied all of it on every call.
-//! A call that only lends the buffer to a borrowed param of a callee that can
-//! neither write it nor keep it (no `mut` param, no closure argument, no
-//! module-level variable in its reach) now lets the move happen. The values
-//! must not change: an alias bound before the call keeps the old buffer, and a
-//! reader that stashes the buffer in a module-level `var` still sees the value
-//! from before the write.
-
 use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -60,10 +45,6 @@ effect fn main() -> Unit = {
 
 const WANT: &str = "1 1 13 4 2 2 3\n";
 
-/// 50,000 calls on a 20 MB buffer, each reading the buffer in an argument:
-/// a terabyte of copying when each call copies the buffer (minutes),
-/// milliseconds when none does. `a` threads a `mut` param (m1), `v` makes
-/// the calls on a local `var` (m3).
 const SCALE: &str = r#"
 import env
 
@@ -117,9 +98,6 @@ fn mut_param_arg_read_keeps_its_values_on_wasm() {
     assert!(out.contains(WANT), "wasm:\n{out}");
 }
 
-/// Each leg must not scale with the buffer: built first, then run under a
-/// deadline far above the fixed time (milliseconds) and far below the copying
-/// one (minutes on a CI runner).
 fn assert_no_copy(target: Option<&str>, mode: &str) {
     let leg = target.unwrap_or("native");
     let file = source_file(&format!("scale-{leg}-{mode}"), SCALE);

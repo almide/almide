@@ -1,29 +1,27 @@
 diff --git a/crates/almide-mir/src/pipeline_native_render.rs b/crates/almide-mir/src/pipeline_native_render.rs
-index 5250923aec..36fa9830b2 100644
+index b326cb2..d1570b9 100644
 --- a/crates/almide-mir/src/pipeline_native_render.rs
 +++ b/crates/almide-mir/src/pipeline_native_render.rs
-@@ -561,6 +561,12 @@ fn render_native_parts_for(prepare: impl FnOnce() -> Result<almide_ir::IrProgram
-     // Op::MakeUnique => {}`), so this is a no-op cleanup here, kept only so both
-     // legs run the identical target-agnostic MIR pass list.
+@@ -451,6 +451,11 @@ fn render_native_parts_for(prepare: impl FnOnce() -> Result<almide_ir::IrProgram
+     let mut sigs = native_sigs_with_linked(&ir, &functions, &linked, &record_layouts, &variant_layouts)?;
+     insert_native_probe_charges(&ir, &mut functions, &mut sigs);
      crate::alias_safety::elide_unaliased_make_unique(&mut functions);
-+    // RE-INJECTED (#4006 drill): a pass loses each function's last release.
 +    for f in &mut functions {
 +        if let Some(k) = f.ops.iter().rposition(|op| matches!(op, crate::Op::Drop { .. })) {
 +            f.ops.remove(k);
 +        }
 +    }
-     // A loop slot that only re-points at its own payloads borrows the param.
      crate::native_borrowed_slots::rewrite(&mut functions, &sigs);
-     // #4006 class P: a heap param its body takes over becomes a move param,
+     let before_modes = functions.clone();
+     crate::native_move_params::rewrite(&mut functions, &own, &sigs);
 diff --git a/crates/almide-mir/src/render_native.rs b/crates/almide-mir/src/render_native.rs
-index c809fc3ae2..e516423fba 100644
+index 31eced3..8075597 100644
 --- a/crates/almide-mir/src/render_native.rs
 +++ b/crates/almide-mir/src/render_native.rs
-@@ -232,6 +232,10 @@ fn verify_ownership_or_wall(func: &MirFunction) -> Result<(), LowerError> {
+@@ -149,6 +149,9 @@ fn verify_ownership_or_wall(func: &MirFunction) -> Result<(), LowerError> {
              let _ = writeln!(err, "  [{i}] {op:?}");
          }
      }
-+    // RE-INJECTED (#4006 drill): the Rust mirror is bypassed.
 +    if !func.name.is_empty() {
 +        return Ok(());
 +    }

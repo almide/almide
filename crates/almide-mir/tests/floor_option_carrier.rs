@@ -1,10 +1,3 @@
-//! A declared floor call returning a scalar Option (`list.first` over an
-//! Int list, `bytes.get`, `string.to_codepoint`) binds the native
-//! `Option<i64>` carrier, so its `?? d` window renders through the carrier
-//! reads (#4006 family B). The rewrite used to seed Options from user
-//! declarations only, so these windows reached the render as raw
-//! `Prim Handle` over an `Opt` value and walled.
-
 fn render(src: &str) -> String {
     almide_mir::pipeline::try_render_rust_source(src).unwrap_or_else(|e| panic!("walled: {e:?}"))
 }

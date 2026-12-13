@@ -1,9 +1,3 @@
-//! Small scalar-fn inlining on the structural leg (#2980, src/inline_calls.rs).
-//! Each case is a way an inlined call could stop behaving like the call it
-//! replaced; each runs on the wasm leg and on the interpreter (the
-//! definition), and pins the expected text, so a bug in both legs cannot
-//! agree silently. `ALMIDE_INLINE_OFF` is the pass's A/B switch.
-
 mod harness;
 use harness::run_wasm;
 
@@ -24,8 +18,6 @@ fn check(name: &str, src: &str, expected: &str) {
     assert_eq!(stdout, expected, "{name}: both legs agree on the wrong text");
 }
 
-/// Arguments evaluate once each, left to right, before the body — even when
-/// the callee reads a param twice or never.
 #[test]
 fn arguments_keep_call_order_and_count() {
     check(
@@ -46,9 +38,6 @@ effect fn main() -> Unit = {
     );
 }
 
-/// A trapping argument to a param read only on the untaken branch still
-/// traps (#2947, the fixture int_div_by_zero_inlined_arg on this pass): the
-/// shared speculation rule binds it instead of substituting it.
 #[test]
 fn a_trapping_argument_to_an_unread_param_still_traps() {
     let src = r#"fn den(x: Int) -> Int = x - x
@@ -66,8 +55,6 @@ fn main() -> Unit = {
     assert_ne!(exit, 0, "division by zero must abort, got stdout {stdout:?}");
 }
 
-/// Nested tiny callees, lets inside them, and a callee used in a `let` and in
-/// an operand position.
 #[test]
 fn nested_callees_and_their_lets() {
     check(
@@ -91,7 +78,6 @@ effect fn main() -> Unit = {
     );
 }
 
-/// A `scoped fn` keeps its call (its region window is an obligation, #1997).
 #[test]
 fn a_scoped_fn_is_not_inlined_and_still_answers() {
     check(
@@ -106,9 +92,6 @@ effect fn main() -> Unit = {
     );
 }
 
-/// A read-only byte-buffer param (#4550): the predicate inlines with the
-/// caller's own buffer substituted, reading it after the caller grew it and
-/// at the edges of the room test (the negative and past-the-end positions).
 #[test]
 fn a_byte_view_param_reads_the_callers_buffer() {
     check(
@@ -128,9 +111,6 @@ effect fn main() -> Unit = {
     );
 }
 
-/// A stdlib conversion's specialization inlines at a `module.fn(..)` site of
-/// the main program (#4550): `float.from[S: Numeric]` on an Int and on a
-/// sized int, inside a caller that itself inlines.
 #[test]
 fn a_portable_module_fn_inlines_across_spaces() {
     check(
@@ -151,9 +131,6 @@ effect fn main() -> Unit = {
     );
 }
 
-/// Collection forwarders may expose a chain only when every argument is
-/// still evaluated once in its original order. A reordered body keeps the
-/// ordinary call (the caller's order precedes the body's order).
 #[test]
 fn collection_forwarders_preserve_argument_effects() {
     check("inl_collection_forward", r#"

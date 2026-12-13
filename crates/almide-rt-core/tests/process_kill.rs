@@ -1,6 +1,3 @@
-//! C-417 (#4125): process.kill validates before the syscall, so a
-//! pid that names a process group or "every process" never reaches kill(2),
-//! and a failed kill(2) answers a fixed errno text.
 use almide_rt_core::process_core::almide_proc_kill;
 use std::sync::atomic::{AtomicUsize, Ordering};
 

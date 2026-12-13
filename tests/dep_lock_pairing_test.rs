@@ -1,27 +1,9 @@
-//! Every `almide.lock` entry records the commit of the dependency it names
-//! — #2529.
-//!
-//! `update_lock_file` paired the manifest's DIRECT dependency list to the
-//! walk's result by position. The walk is the flattened graph and pushes a
-//! dependency before recursing into its own, so the two only lined up while
-//! nothing had transitive dependencies. As soon as one did, every later direct
-//! dependency was shifted by one and had another package's commit written
-//! under its own url.
-//!
-//! The lock then named a real repository beside a commit that repository does
-//! not contain, so the very next build failed for everyone — the same false
-//! `(git, ref, commit)` triple as #2523 and #2522, but produced where the
-//! entry is WRITTEN rather than where it is looked up. #2522 tightened the
-//! lookup to `(name, git, ref)`, and all three match here: only the value is
-//! another package's. A lookup key cannot catch a wrong value.
-
 #[path = "support/git_host.rs"]
 mod git_host;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// The URL `repo` is served at by the test binary's git host.
 fn src_url(repo: &Path) -> String {
     git_host::shared().url_of(repo)
 }
@@ -58,8 +40,6 @@ fn dep_line(name: &str, repo: &Path) -> String {
     format!("{name} = {{ git = \"{}\", tag = \"v1.0.0\" }}", src_url(repo))
 }
 
-/// A package exporting one function, optionally depending on other packages,
-/// committed and tagged `v1.0.0`. Answers the tagged commit.
 fn commit_package(root: &Path, pkg: &str, deps: &[String]) -> (PathBuf, String) {
     let repo = root.join(pkg);
     std::fs::create_dir_all(repo.join("src")).expect("mkdir");
@@ -109,8 +89,6 @@ fn check(proj: &Path, home: &Path) -> (bool, String) {
     (out.status.success(), String::from_utf8_lossy(&out.stderr).to_string())
 }
 
-/// Two direct dependencies where the FIRST has a transitive dependency of its
-/// own — the shape that shifts the positional pairing by one.
 #[test]
 fn a_direct_dep_after_one_with_transitive_deps_records_its_own_commit() {
     if !tools_available() {
@@ -125,8 +103,6 @@ fn a_direct_dep_after_one_with_transitive_deps_records_its_own_commit() {
     let (lib, lib_commit) = commit_package(&root, "fizz_lib", &[]);
     let (mid, mid_commit) = commit_package(&root, "fizz_mid", &[dep_line("fizz_lib", &lib)]);
     let (other, other_commit) = commit_package(&root, "fizz_other", &[]);
-    // The walk is [fizz_mid, fizz_lib, fizz_other]; the manifest list is
-    // [fizz_mid, fizz_other]. Position puts fizz_lib's commit under fizz_other.
     assert_ne!(lib_commit, other_commit);
 
     let proj = root.join("proj");
@@ -162,9 +138,6 @@ fn a_direct_dep_after_one_with_transitive_deps_records_its_own_commit() {
     assert_eq!(commit_of(&entries, "fizz_lib"), lib_commit, "the package fizz_mid pulled in is locked at its own commit");
     assert_eq!(entries.len(), 3, "the lock carries every walked package: {entries:?}");
 
-    // The consequence, not just the record: a lock naming a commit its
-    // repository does not contain cannot be fetched by anyone, including the
-    // machine that wrote it.
     let (ok, stderr) = check(&proj, &home);
     assert!(
         ok,
@@ -173,19 +146,6 @@ fn a_direct_dep_after_one_with_transitive_deps_records_its_own_commit() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-// ── #2532: the lock records what MVS selected, not what the manifest asked ──
-//
-// The root asks for `raise_foo@v1.0.0`; `raise_mid@v1.0.0` asks for
-// `raise_foo@v1.1.0`. MVS builds v1.1.0. The lock used to record the root's
-// REQUEST (`ref = "v1.0.0"` and v1.0.0's commit): a true triple, but not the
-// one that was built, so reading the lock could not say what was compiled.
-// Decision (2026-09-28): the lock records the resolved result — the selected
-// version's ref and that version's commit, as Cargo.lock does. The request
-// lives only in almide.toml.
-
-/// `raise_foo` with one commit per version, each tagged `v<ver>`. Version
-/// 1.1.0 and later export `since_1_1`, so a build that type-checks against it
-/// proves the raised version is the one compiled. Answers each tag's commit.
 fn commit_versioned_foo(root: &Path, versions: &[&str]) -> (PathBuf, Vec<String>) {
     let repo = root.join("raise_foo");
     std::fs::create_dir_all(repo.join("src")).expect("mkdir");
@@ -248,8 +208,6 @@ fn a_dependency_raised_by_mvs_is_locked_at_the_version_that_was_built() {
 
     let proj = root.join("proj");
     std::fs::create_dir_all(proj.join("src")).expect("mkdir");
-    // `since_1_1` exists only from 1.1.0: the check passing is itself the
-    // proof that the raised version is what gets compiled.
     std::fs::write(
         proj.join("src").join("main.almd"),
         "import io\nimport raise_foo\nimport raise_mid\n\n\
@@ -258,7 +216,6 @@ fn a_dependency_raised_by_mvs_is_locked_at_the_version_that_was_built() {
     .expect("write entry");
     write_consumer(&proj, &tagged("raise_foo", &foo, "v1.0.0"), &dep_line("raise_mid", &mid));
 
-    // 1. The raise: the lock names v1.1.0 and v1.1.0's commit.
     let (ok, stderr) = check(&proj, &home);
     assert!(ok, "the first check should succeed:\n{stderr}");
     let entries = lock_entries(&proj);
@@ -270,7 +227,6 @@ fn a_dependency_raised_by_mvs_is_locked_at_the_version_that_was_built() {
          request (v1.0.0 = {c10}) — #2532"
     );
     assert_eq!(foo_entry.git.to_string(), src_url(&foo));
-    // An unraised dependency is locked at its own request, as before.
     let mid_entry = entry(&entries, "raise_mid");
     assert_eq!((mid_entry.ref_name.as_str(), mid_entry.commit.as_str()), ("v1.0.0", mid_commit.as_str()));
     let request = entry(&entries, "raise_foo@v1.0.0");
@@ -278,12 +234,9 @@ fn a_dependency_raised_by_mvs_is_locked_at_the_version_that_was_built() {
     assert_eq!(entries.len(), 3, "the lock carries every walked fetch: {entries:?}");
     let first = std::fs::read(proj.join("almide.lock")).expect("read lock");
 
-    // 2. A lock whose ref is ABOVE the manifest's request is not drift: a warm
-    //    re-run accepts it and leaves it byte-identical…
     let (ok, stderr) = check(&proj, &home);
     assert!(ok, "a warm re-run must accept the resolved lock:\n{stderr}");
     assert_eq!(std::fs::read(proj.join("almide.lock")).expect("read lock"), first, "warm re-run changed the lock");
-    //    …and so does a cold cache, which must fetch the locked commit.
     let cold = root.join("home-cold");
     std::fs::create_dir_all(&cold).expect("mkdir");
     let (ok, stderr) = check(&proj, &cold);
@@ -308,16 +261,12 @@ fn a_dependency_raised_by_mvs_is_locked_at_the_version_that_was_built() {
     assert!(ok, "the run after deleting the old lock:\n{stderr}");
     assert_eq!(std::fs::read(proj.join("almide.lock")).expect("read lock"), first, "the lock was not rewritten to the resolved record");
 
-    // 4. Changing the manifest's request re-resolves. Above the transitive
-    //    requirement there is no raise, and the lock names the request itself.
     write_consumer(&proj, &tagged("raise_foo", &foo, "v1.2.0"), &dep_line("raise_mid", &mid));
     let (ok, stderr) = check(&proj, &home);
     assert!(ok, "the check after raising the request should succeed:\n{stderr}");
     let entries = lock_entries(&proj);
     let foo_entry = entry(&entries, "raise_foo");
     assert_eq!((foo_entry.ref_name.as_str(), foo_entry.commit.as_str()), ("v1.2.0", c12.as_str()));
-    //    And back down: the request drops below the transitive one, so MVS
-    //    raises it again and the lock returns to the resolved v1.1.0 record.
     write_consumer(&proj, &tagged("raise_foo", &foo, "v1.0.0"), &dep_line("raise_mid", &mid));
     let (ok, stderr) = check(&proj, &home);
     assert!(ok, "the check after lowering the request should succeed:\n{stderr}");

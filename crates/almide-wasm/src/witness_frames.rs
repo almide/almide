@@ -1,8 +1,3 @@
-//! The collection sink's READ side (#2754, #2759), split from witness.rs for
-//! the file budget: the pass / shipped / context markers the emitter pushes,
-//! and the `take*` readers that split the drained sink back into frames by
-//! emission pass.
-
 use super::{push, sink, Cert};
 
 /// Every frame the sweep collected, over EVERY emission pass (the pass
@@ -15,9 +10,6 @@ pub fn take() -> Vec<(String, String)> {
 /// context)` — the context is empty for a frame the gate turned away.
 pub type PassFrame = (usize, String, String, String);
 
-/// The raw sink split into frames: every frame with its pass and context
-/// (its certificate not rendered yet), and the shipped pass's marker value
-/// (`None`: nothing shipped).
 fn parse(raw: Vec<(String, Cert)>) -> (Vec<(usize, String, Cert, String)>, Option<String>) {
     let shipped = raw.iter().rev().find(|(n, _)| n == SHIPPED_MARK).and_then(|(_, p)| p.text()).map(str::to_string);
     let mut out = Vec::new();
@@ -38,17 +30,10 @@ fn drain() -> Vec<(String, Cert)> {
     sink().lock().expect("witness sink").take().unwrap_or_default()
 }
 
-/// The sink's pass boundaries (#2754). `emit_program` emits in up to three
-/// passes — the first over the WHOLE linked registry graph, the next over
-/// the reachable set, a third when the bounded-line rewrites fired — and
-/// ships one of them. A frame only an earlier pass emitted (a dead linked
-/// stdlib body) is not in the artifact, so a per-program verdict reads the
-/// SHIPPED pass. The markers use a name no function can spell.
 const PASS_MARK: &str = "\u{0}pass";
 const SHIPPED_MARK: &str = "\u{0}shipped";
 pub(super) const CONTEXT_MARK: &str = "\u{0}context";
 
-/// Both markers go through `push`, a no-op unless a sweep collects.
 pub(crate) fn mark_pass(pass: usize) {
     crate::witness::modes::begin_pass(pass);
     crate::witness::bounds::begin_pass(pass);
@@ -81,7 +66,6 @@ pub fn take_with_shipped() -> (Frames, Frames) {
 pub fn take_shipped() -> Option<(usize, Frames)> {
     let (all, shipped) = parse(drain());
     let shipped: usize = shipped?.parse().ok()?;
-    // Only the shipped pass's certificates are rendered (`Cert`).
     let frames = all.into_iter().filter(|f| f.0 == shipped).map(|(_, n, c, _)| (n, c.render())).collect();
     Some((shipped, frames))
 }

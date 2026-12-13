@@ -1,4 +1,3 @@
-//! Decoder scratch storage must be reused across calls (#2046).
 mod harness;
 
 #[test]

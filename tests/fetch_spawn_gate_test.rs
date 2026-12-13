@@ -1,21 +1,3 @@
-//! ADR-0035 D2 gate: nothing on the dependency fetch path starts a process
-//! except the one typed ssh launcher, and the launcher takes no string.
-//!
-//! The fetch path is every file under `src/fetch/` (a new file there is
-//! covered without touching this test) and the files the fetch is driven
-//! from: `src/project_fetch.rs`, `src/git_source.rs`, `src/package_tree.rs`
-//! and `src/trust.rs`. In those, any use of a process API — the `Command`
-//! type, a `spawn` / `exec` / `fork` call, `CommandExt` — is a violation,
-//! except inside `fn launch` in `src/fetch/ssh.rs`. That `launch` must exist,
-//! must take a `&GitSource`, and no parameter of it may be a string, an OS
-//! string, a path or a collection of them: every argv element it builds then
-//! comes from a typed field that cannot be an option.
-//!
-//! Negative controls (in this file): the checker is run on the real sources
-//! (clean), on the real `project_fetch.rs` with a `Command::new("git")`
-//! added, and on `ssh.rs` with a `String` parameter added to `launch`; both
-//! must be reported.
-
 use std::path::PathBuf;
 
 use syn::visit::{self, Visit};
@@ -24,7 +6,6 @@ fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
-/// `(path relative to the crate, source)` of every fetch-path file.
 fn fetch_path_sources() -> Vec<(String, String)> {
     let mut files: Vec<PathBuf> = std::fs::read_dir(root().join("src/fetch"))
         .expect("src/fetch/")
@@ -47,13 +28,10 @@ fn fetch_path_sources() -> Vec<(String, String)> {
 const LAUNCHER_FILE: &str = "src/fetch/ssh.rs";
 const LAUNCHER_FN: &str = "launch";
 
-/// A path segment that is a process API: the std process builder and its
-/// extension trait, and the raw libc entry points.
 fn is_process_path(ident: &str) -> bool {
     matches!(ident, "Command" | "CommandExt" | "fork" | "vfork" | "execv" | "execvp" | "execve" | "posix_spawn" | "posix_spawnp")
 }
 
-/// A method that starts or replaces a process (on whatever builder).
 fn is_process_method(ident: &str) -> bool {
     matches!(ident, "spawn" | "exec" | "pre_exec")
 }
@@ -64,7 +42,6 @@ fn is_cfg_test(attrs: &[syn::Attribute]) -> bool {
 
 struct Finder<'a> {
     file: &'a str,
-    /// The enclosing fn, while inside one.
     in_fn: Vec<String>,
     out: Vec<String>,
 }
@@ -83,7 +60,6 @@ impl Finder<'_> {
 }
 
 impl<'ast> Visit<'ast> for Finder<'_> {
-    /// A `#[cfg(test)]` module is not on the fetch path.
     fn visit_item_mod(&mut self, m: &'ast syn::ItemMod) {
         if !is_cfg_test(&m.attrs) {
             visit::visit_item_mod(self, m);
@@ -133,8 +109,6 @@ impl<'ast> Visit<'ast> for Finder<'_> {
     }
 }
 
-/// A type that can carry text or a path: refused in the launcher's
-/// parameters.
 fn stringish(ty: &syn::Type) -> bool {
     let text = quote::quote!(#ty).to_string().replace(' ', "");
     ["String", "str", "OsStr", "OsString", "Path", "PathBuf", "Cow", "Vec", "[", "dynAsRef", "implAsRef", "Into", "ToString", "Display"]
@@ -142,7 +116,6 @@ fn stringish(ty: &syn::Type) -> bool {
         .any(|w| text.contains(w))
 }
 
-/// Every violation in `sources`.
 fn violations(sources: &[(String, String)]) -> Vec<String> {
     let mut out = Vec::new();
     let mut launcher_seen = false;
@@ -196,7 +169,6 @@ fn negative_control_a_git_spawn_on_the_fetch_path_is_reported() {
     pf.push_str("\nfn sneaky() { let _ = std::process::Command::new(\"git\").arg(\"ls-remote\").output(); }\n");
     let v = violations(&sources);
     assert!(v.iter().any(|l| l.contains("src/project_fetch.rs") && l.contains("Command") && l.contains("sneaky")), "{v:?}");
-    // A spawn in another fn of the launcher's own file is reported too.
     let mut sources = fetch_path_sources();
     let (_, ssh) = sources.iter_mut().find(|(f, _)| f == LAUNCHER_FILE).unwrap();
     ssh.push_str("\nfn other() { let _ = Command::new(\"sh\").spawn(); }\n");
@@ -219,10 +191,6 @@ fn negative_control_a_string_parameter_on_the_launcher_is_reported() {
     assert!(v.iter().any(|l| l.contains("String")) && v.iter().any(|l| l.contains("does not take a `&GitSource`")), "{v:?}");
 }
 
-/// The launcher's argv, end to end: a stub `ssh` first on PATH records its
-/// arguments and serves the repository with `git upload-pack`, so an
-/// `ssh://` dependency is fetched through exactly one process whose argv
-/// ends ssh's options with `--` before the host.
 #[cfg(unix)]
 #[test]
 fn an_ssh_source_runs_one_ssh_with_typed_argv() {
@@ -263,9 +231,6 @@ fn an_ssh_source_runs_one_ssh_with_typed_argv() {
     std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
     std::fs::write(app.join("src/main.almd"), "import lib\neffect fn main() -> Unit = println(lib.word())\n").unwrap();
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
-    // The scp-like form keeps git's meaning — a path relative to the remote
-    // user's home, sent without a leading `/` — and its own canonical print;
-    // the `ssh://` form is absolute. Each gets its own home (cache) and lock.
     for (written, port_args, remote, locked) in [
         ("git@git.example.org:team/lib.git", &[][..], "git-upload-pack 'team/lib.git'", "git@git.example.org:team/lib"),
         ("ssh://git@git.example.org:2222/team/lib", &["-p", "2222"][..], "git-upload-pack '/team/lib'", "ssh://git@git.example.org:2222/team/lib"),

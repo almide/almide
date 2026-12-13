@@ -1,12 +1,3 @@
-//! A wasm wall renders as E082 plus the ONE machine-readable `wall:` line the
-//! nightly fuzzer's honest-wall classifier keys on. (The #931 headline /
-//! rewrite-hint / caret rendering was the retired incumbent renderer's
-//! `WallShape` machinery; the structural leg's wall names its reason and the
-//! function it came from, #2807.)
-//!
-//! Skips cleanly when the `almide` binary is unavailable (CI builds it in the
-//! build step; locally run `cargo build --release` first).
-
 use std::path::Path;
 use std::process::Command;
 
@@ -25,12 +16,6 @@ fn tool_available() -> bool {
     Command::new(almide_bin()).arg("--version").output().is_ok()
 }
 
-/// Every wall's stderr must carry the ONE machine-readable line the nightly
-/// fuzzer's honest-wall classifier keys on: `wall: <reason>` (the shared
-/// `almide::WASM_WALL_MARKER`). The human diagnostic may be reworked freely;
-/// dropping this line turns every honest wall into a phantom
-/// WasmBuildFailure finding and fails the night on subset debt — which is
-/// exactly what happened when #931 reworked the old `wall: {e:?}` form.
 fn assert_wall_marker_line(stderr: &str) {
     let marker_lines: Vec<&str> = stderr
         .lines()
@@ -47,8 +32,6 @@ fn assert_wall_marker_line(stderr: &str) {
     assert!(!reason.trim().is_empty(), "empty wall reason in marker line:\n{stderr}");
 }
 
-/// A shape the wasm leg refuses on purpose (an unreachable typed hole, C-268;
-/// tests/wasm_wall_e082_test.rs pins the refusal's spelling).
 const WALLED_SHAPE: &str = r#"fn later(n: Int) -> Int = todo("later")
 
 effect fn main() -> Unit = {
@@ -78,7 +61,6 @@ fn a_wasm_wall_is_e082_with_the_marker_line() {
     assert!(!output.status.success(), "a walled build must fail, got success.\nstderr: {stderr}");
     assert!(!wrote, "a walled build must leave no artifact behind");
     assert!(stderr.contains("error[E082]"), "the wall is E082:\n{stderr}");
-    // No second leg to name: the message is about the one wasm leg.
     assert!(!stderr.contains("incumbent") && !stderr.contains("both wasm legs"), "{stderr}");
     assert_wall_marker_line(&stderr);
 }

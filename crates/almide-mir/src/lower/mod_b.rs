@@ -1,9 +1,3 @@
-
-/// Does the BRIDGED module-side type agree with the main-side REFERENCE entry's
-/// type, treating the reference side's `Unknown` as a wildcard STRUCTURALLY
-/// (`Option[Unknown]` agrees with `Option[Cfg]` — the un-inferred synthesized
-/// ref vs the refined module truth)? A concrete mismatch still refuses (the
-/// honest unbound wall, never a wrong-typed alias).
 fn bridged_ref_ty_agrees(bridged: &Ty, reference: &Ty) -> bool {
     match (bridged, reference) {
         (_, Ty::Unknown) => true,
@@ -14,12 +8,6 @@ fn bridged_ref_ty_agrees(bridged: &Ty, reference: &Ty) -> bool {
     }
 }
 
-/// Refine an UNANNOTATED top-let's Unknown(-payload) type from its OPTION-ctor
-/// initializer: `let MAYBE = some(Cfg { .. })` leaves the declared ty `Unknown`
-/// (or the checker's partial `Option[Unknown]`) while the ctor's PAYLOAD expr
-/// carries its real inferred type — `Option[payload.ty]` is the structural
-/// truth, never a guess. Any other shape returns `None` (untouched).
-// Named (codopsy cc) — a pure classification, no logic change.
 fn is_unknown_option_payload_ty(ty: &Ty) -> bool {
     use almide_lang::types::constructor::TypeConstructorId;
     match ty {
@@ -43,10 +31,6 @@ pub fn refine_option_toplet_ty(ty: &Ty, init: &almide_ir::IrExpr) -> Option<Ty> 
 }
 
 pub fn build_variant_layouts(type_decls: &[almide_ir::IrTypeDecl]) -> VariantLayouts {
-    // Fold-with-append-only-accumulator split (codopsy8 complexity sweep): each `decl` is
-    // processed independently and only APPENDS to `out` (never reads back an earlier
-    // decl's contribution) — the established "fold is safer than router" pattern
-    // (round5/round7/round8). Pure text-move, no logic change.
     let mut out = VariantLayouts::default();
     for decl in type_decls {
         build_variant_layouts_for_decl(decl, &mut out);
@@ -54,11 +38,6 @@ pub fn build_variant_layouts(type_decls: &[almide_ir::IrTypeDecl]) -> VariantLay
     out
 }
 
-/// Extracted from `build_variant_layouts` (codopsy8 complexity sweep, per-decl phase):
-/// a plain RECORD's field defaults ride the same map, keyed by the record TYPE name
-/// (`AllDefault()` — the paren-empty ctor fills them in `try_lower_record_construct`; a
-/// variant record-ctor keys by owner and CTOR name in [`build_variant_layouts_variant_decl`]).
-/// Verbatim.
 fn build_variant_layouts_for_decl(decl: &almide_ir::IrTypeDecl, out: &mut VariantLayouts) {
     use almide_ir::IrTypeDeclKind;
     if let IrTypeDeclKind::Record { fields } = &decl.kind {
@@ -79,9 +58,6 @@ fn build_variant_layouts_for_decl(decl: &almide_ir::IrTypeDecl, out: &mut Varian
     build_variant_layouts_variant_decl(decl, cases, out);
 }
 
-/// Extracted from `build_variant_layouts` (codopsy8 complexity sweep, the `Variant` arm of
-/// the per-decl phase): builds one type's [`VariantLayout`] (all its constructor cases +
-/// the shared slot count) and registers each ctor's owning type. Verbatim.
 fn build_variant_layouts_variant_decl(
     decl: &almide_ir::IrTypeDecl,
     cases: &[almide_ir::IrVariantDecl],
@@ -103,17 +79,11 @@ fn build_variant_layouts_variant_decl(
         VariantLayout {
             generics,
             cases: case_layouts,
-            // slot 0 is the tag; slots 1.. are the widest constructor's fields, so all
-            // constructors of the type share one block size (uniform alloc + sound `==`).
             slot_count: 1 + max_arity,
         },
     );
 }
 
-/// Extracted from `build_variant_layouts_variant_decl` (codopsy8 complexity sweep): one
-/// constructor CASE's field list, by ctor kind. A `Record` case ALSO registers its field
-/// defaults (keyed by owner + CTOR name, unlike the plain-record arm above which keys by TYPE
-/// name). Verbatim.
 fn build_variant_layouts_case_fields(
     owner: &str,
     case: &almide_ir::IrVariantDecl,
@@ -122,8 +92,6 @@ fn build_variant_layouts_case_fields(
     use almide_ir::IrVariantKind;
     match &case.kind {
         IrVariantKind::Unit => Vec::new(),
-        // A tuple constructor's positional fields get the same `_0`, `_1`, …
-        // synthetic names v0 assigns, so field identity is shared across backends.
         IrVariantKind::Tuple { fields } => fields
             .iter()
             .enumerate()
@@ -181,8 +149,6 @@ pub fn lower_function_all_with_globals(
     variant_layouts: &VariantLayouts,
 ) -> Result<Vec<MirFunction>, LowerError> {
     let out = lower_function_all_impl(func, globals, global_inits, record_layouts, variant_layouts);
-    // Debug aid (wasm-leg parity with the native rungs' ALMIDE_DUMP_MIR):
-    // `ALMIDE_DUMP_WMIR=<substr>` prints the lowered op stream of matching fns.
     if let (Some(pat), Ok(ms)) = (almide_base::env::var("ALMIDE_DUMP_WMIR"), &out) {
         if func.name.as_str().contains(&pat) {
             for m in ms {

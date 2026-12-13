@@ -1,17 +1,3 @@
-//! #4388: `almide run` on either target survives an environment, a cwd and
-//! an argument that are not UTF-8, and agrees with the binary `almide build`
-//! makes. `env.get` of a variable whose value is not UTF-8 answers `none`
-//! on native (`std::env::var(..).ok()`) and on the embedded wasm host, and
-//! `env.vars` leaves it out on both (C-133).
-//!
-//! #4391 (C-449, C-450): an argument and a directory entry name that are
-//! not UTF-8 read as their lossy decode on every leg, and stock wasmtime's
-//! refusal of such a name is a classified error.
-//!
-//! Negative control: before #4388, `std::env::vars()` in the run caches'
-//! keys (src/cli/crate_inputs.rs, src/cli/wasm_run_cache.rs) panicked, so
-//! both legs exited 101 before compiling. `std::env::args()` in
-//! src/main.rs did the same for an argument.
 #![cfg(unix)]
 
 use std::ffi::OsStr;
@@ -38,7 +24,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// (exit code, stdout, stderr) of `cmd`.
 fn seen(cmd: &mut Command) -> (Option<i32>, String, String) {
     let o = cmd.output().expect("spawn");
     (o.status.code(), String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned())
@@ -74,12 +59,8 @@ fn a_non_utf8_variable_reads_as_none_on_run_native_run_wasm_and_the_built_binary
     }
 }
 
-/// The C-449 fixture: `env.args` as hex, `env.get` / `env.vars` of
-/// `T4391_BAD` and `T4391_OK`.
 const ARGS_FIXTURE: &str = include_str!("../spec/embedded_cross/env_non_utf8_host_text.almd");
 
-/// What every leg prints for the fixture given `a\x80b` as its argument and
-/// as `T4391_BAD`'s value: the argument's lossy decode, the variable unread.
 const ARGS_WANT: &str = "args=[\"[97, 239, 191, 189, 98]\"]\nbad none\nok some fine\nlisted bad=false ok=true\n";
 
 #[test]
@@ -99,8 +80,6 @@ fn a_non_utf8_cwd_never_panics_and_an_argument_reads_as_its_lossy_decode() {
         assert!(!err.contains("panicked"), "cwd, {target:?}:\n{err}");
         assert_eq!((code, out.as_str()), (Some(0), "hi\n"), "cwd, {target:?}:\n{err}");
     }
-    // #4391: an argument that is not UTF-8 is its lossy decode on the built
-    // binary and under `almide run` on both targets — never exit 101.
     let src = t.path().join("args.almd");
     std::fs::write(&src, ARGS_FIXTURE).unwrap();
     let bin = t.path().join("args");
@@ -127,12 +106,8 @@ fn a_non_utf8_cwd_never_panics_and_an_argument_reads_as_its_lossy_decode() {
     }
 }
 
-/// The C-450 fixture: names that are not UTF-8, made by the shell, listed
-/// by `fs.list_dir`, `fs.walk` and `fs.glob`.
 const NAMES_FIXTURE: &str = include_str!("../spec/embedded_cross/fs_non_utf8_entry_names.almd");
 
-/// A directory holding `f\x80g`, `ok`, `é` and `\x80z`, or `None` on a
-/// filesystem that refuses a name that is not UTF-8 (APFS answers EILSEQ).
 fn non_utf8_dir(root: &std::path::Path) -> Option<std::path::PathBuf> {
     let d = root.join("names");
     std::fs::create_dir(&d).unwrap();
@@ -150,8 +125,6 @@ fn a_non_utf8_entry_name_lists_as_its_lossy_decode_and_stock_wasmtime_refuses_it
     let t = tempfile::tempdir().expect("scratch");
     let src = t.path().join("names.almd");
     std::fs::write(&src, NAMES_FIXTURE).unwrap();
-    // Sorted by the DECODED bytes, as native sorts what it decoded: `é`
-    // (C3 A9) before `\u{FFFD}z` (EF BF BD 7A), the reverse of the raw order.
     let probe = tempfile::tempdir().expect("probe");
     let want = if non_utf8_dir(probe.path()).is_some() {
         let ls = "[\"f\u{FFFD}g\", \"ok\", \"é\", \"\u{FFFD}z\"]";
@@ -170,8 +143,6 @@ fn a_non_utf8_entry_name_lists_as_its_lossy_decode_and_stock_wasmtime_refuses_it
         assert!(!err.contains("panicked"), "{target:?}:\n{err}");
         assert_eq!((code, out.as_str()), (Some(0), want.as_str()), "{target:?}:\n{err}");
     }
-    // The stock artifact on wasmtime: its `fd_readdir` refuses the directory
-    // (WASI `ilseq`), and each call answers the classified error by name.
     if non_utf8_dir(t.path()).is_none() {
         return;
     }

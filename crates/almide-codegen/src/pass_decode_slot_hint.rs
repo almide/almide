@@ -1,26 +1,3 @@
-//! DecodeSlotHintPass (#1679, slot-indexed field lookup): hand every field
-//! read in a DERIVED `T.decode` the declaration index of its field.
-//!
-//! An object is an insertion-ordered association list, so
-//! `almide_rt_value_field` is a linear scan and decoding an n-field record is
-//! O(n²) key compares. The derive knows where each field sits in the
-//! declaration — and `T.encode` writes keys in that order, so a round-tripped
-//! (or declaration-ordered hand-written) document carries them there too. The
-//! derive stamps the key order on the fn as `@codec_slots("k0", "k1", …)`;
-//! this pass turns each borrowed `&(almide_rt_value_field(_v, "k_i"))?` in
-//! that body into `&(almide_rt_value_field_at(_v, "k_i", i))?`, and the
-//! walker's borrow fold renders that as `almide_rt_value_field_ref_at(_v,
-//! "k_i", i)?` exactly as it renders the plain shape as `_ref` — the runtime
-//! tries `pairs[i]` first and falls back to the scan, so the value and the
-//! two error strings (C-084) are the same on every document.
-//!
-//! Scope: only a fn carrying `@codec_slots` (the derive is its sole author),
-//! only the borrowed-lookup shape, and only a lookup on that fn's `Value`
-//! parameter with a literal key that is one of the declared slots. A
-//! `value.get` a user writes stays on the plain path. Native only: the
-//! wasm leg neither reads the attribute nor carries the `_at` symbol, so its
-//! output is untouched.
-
 use almide_base::intern::sym;
 use almide_ir::*;
 use almide_ir::visit_mut::{IrMutVisitor, walk_expr_mut, walk_stmt_mut};
@@ -38,7 +15,6 @@ impl NanoPass for DecodeSlotHintPass {
     fn name(&self) -> &str { "DecodeSlotHint" }
     fn targets(&self) -> Option<Vec<Target>> { Some(vec![Target::Rust]) }
 
-    /// The hinted lookup keeps the borrowed shape the error-frame pass reads.
     fn depends_on(&self) -> Vec<&'static str> { vec!["BuiltinLowering"] }
     fn run_before(&self) -> Vec<&'static str> { vec!["DecodeErrFrame", "NormalizeRuntimeCalls"] }
 
@@ -56,7 +32,6 @@ impl NanoPass for DecodeSlotHintPass {
     }
 }
 
-/// The declared key order of a derived decode, or `None` for any other fn.
 fn codec_slots(func: &IrFunction) -> Option<Vec<String>> {
     let attr = func.attrs.iter().find(|a| a.name.as_str() == SLOTS_ATTR)?;
     attr.args.iter().map(|a| match &a.value {
@@ -80,8 +55,6 @@ struct Rewriter {
 }
 
 impl Rewriter {
-    /// `_v` or `&_v`, the shapes the document parameter takes as a call
-    /// argument on either side of BorrowInsertion.
     fn is_doc(&self, e: &IrExpr) -> bool {
         match &e.kind {
             IrExprKind::Var { id } => *id == self.doc,
@@ -90,7 +63,6 @@ impl Rewriter {
         }
     }
 
-    /// The key literal, bare or as the `&str` borrow BorrowInsertion wraps it in.
     fn slot_of(&self, args: &[IrExpr]) -> Option<usize> {
         if args.len() != 2 || !self.is_doc(&args[0]) { return None; }
         let key = match &args[1].kind {
@@ -108,10 +80,6 @@ impl Rewriter {
 impl IrMutVisitor for Rewriter {
     fn visit_expr_mut(&mut self, expr: &mut IrExpr) {
         walk_expr_mut(self, expr);
-        // Only the borrowed-lookup shape, `&(almide_rt_value_field(_v, "k"))?`
-        // — the one the walker folds into `_ref` today and into `_ref_at`
-        // with the hint. A defaulted field reads its lookup as a `match`
-        // subject instead and keeps the plain scan.
         let IrExprKind::Borrow { expr: borrowed, as_str: false, mutable: false } = &mut expr.kind else { return };
         let IrExprKind::Try { expr: tried } = &mut borrowed.kind else { return };
         let (is_field, args) = match &mut tried.kind {

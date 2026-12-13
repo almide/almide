@@ -1,22 +1,3 @@
-//! `@deprecated` — the migration channel.
-//!
-//! When the language moves, a generator that learned the old spelling keeps
-//! writing it. A diagnostic that only says "no such function" costs a whole
-//! retry to guess the fix from; one that names the replacement is a repair
-//! instruction the model can apply in a single edit. That difference is the
-//! mission metric, so the deprecation carries the replacement and the
-//! compiler classifies the edit rather than making the reader do it.
-//!
-//! ```almide
-//! @deprecated(since = 3, use = "string.trim_start")
-//! pub fn trim_left(s: String) -> String = string.trim_start(s)
-//! ```
-//!
-//! `since` is the DIALECT EPOCH the deprecation landed in
-//! (`proofs/dialect-epochs.toml`), not a release — the same currency a file's
-//! `@dialect(N)` stamp records, so a stale file and the reason it is stale are
-//! denominated the same way.
-
 use almide_lang::ast;
 
 /// A parsed `@deprecated` attribute.
@@ -195,9 +176,6 @@ mod tests {
         assert_eq!(parse(&[]), Ok(None));
     }
 
-    /// Every rejection the type promises, asserted. A deprecation the
-    /// compiler silently ignores is worse than none: the author believes
-    /// callers are being warned.
     #[test]
     fn every_malformed_shape_is_rejected() {
         assert_eq!(
@@ -249,8 +227,6 @@ mod tests {
         assert!(classify(Some(&a), Some(&b)).is_mechanical());
     }
 
-    /// Parameter names differ but types do not — still mechanical. Naming a
-    /// parameter differently changes nothing at a call site.
     #[test]
     fn parameter_names_do_not_make_an_edit_non_mechanical() {
         let mut b = sig(vec![Ty::String], Ty::String, false);

@@ -1,16 +1,3 @@
-//! The four shapes of an `almide test` run must be mutually distinguishable (#2084).
-//!
-//! Before this, the summary counted FILES and never tests, so a run that
-//! executed nothing rendered byte-identical to a run where everything passed —
-//! a `.almd` file that lost its `test` block during a refactor kept reporting as
-//! a passing test file, forever.
-//!
-//! The zeroes are not one case. A `--run` pattern that excluded everything
-//! says so (`N filtered out`, "the --run pattern matched no test") and, since
-//! #4264, exits 5 like "there was nothing to run" — a mistake that exits 5, distinct from 1 so a script can tell it from a real
-//! failure without parsing prose (pytest's precedent; `.github/workflows/
-//! almide-pkg-ci.yml` used to grep the message for exactly this).
-
 use std::path::Path;
 use std::process::{Command, Output};
 
@@ -37,8 +24,6 @@ test \"beta also passes\" {\n\
 
 const NO_TESTS: &str = "fn main() -> Unit = println(\"no tests here\")\n";
 
-/// Each case gets its own directory so the "no test file at all" shape is real
-/// rather than simulated.
 fn run(dir: &Path, args: &[&str]) -> (i32, String) {
     let out: Output = Command::new(almide_bin())
         .args(args)
@@ -72,9 +57,6 @@ fn a_real_pass_reports_the_tests_it_ran() {
     assert!(!out.contains("filtered out"), "nothing was filtered:\n{out}");
 }
 
-/// A filter that selects nothing ran nothing, and exits 5 (#4264): a green
-/// zero-test run is how a mistyped CI filter hid. The count still says what
-/// the pattern excluded, and the message says the PATTERN matched nothing.
 #[test]
 fn a_filter_matching_nothing_exits_5_and_says_what_it_excluded() {
     let dir = case_dir("filtered", &[("a_test.almd", TWO_TESTS)]);
@@ -86,7 +68,6 @@ fn a_filter_matching_nothing_exits_5_and_says_what_it_excluded() {
     assert_eq!(code, 0, "--allow-no-tests opts out:\n{out}");
 }
 
-/// The shape that used to report "All 1 test file(s) passed" with exit 0.
 #[test]
 fn a_named_file_with_no_test_block_is_not_a_pass() {
     let dir = case_dir("notests", &[("a.almd", NO_TESTS)]);
@@ -104,8 +85,6 @@ fn a_directory_with_no_test_files_takes_the_same_verdict() {
     assert!(out.contains("0 tests in 0 files"), "{out}");
 }
 
-/// Both "nothing to run" shapes opt out through one flag — the property that
-/// let `almide-pkg-ci.yml` drop its twelve-line message grep.
 #[test]
 fn allow_no_tests_opts_both_empty_shapes_out() {
     let dir = case_dir("allowed", &[("a.almd", NO_TESTS)]);
@@ -118,8 +97,6 @@ fn allow_no_tests_opts_both_empty_shapes_out() {
     }
 }
 
-/// 5 rather than 1, so "nothing ran" is separable from "tests failed" without
-/// reading the output.
 #[test]
 fn the_empty_verdict_is_distinct_from_a_test_failure() {
     let failing = "fn main() -> Unit = println(\"x\")\n\ntest \"beta fails\" {\n  assert_eq(1, 2)\n}\n";
@@ -131,7 +108,6 @@ fn the_empty_verdict_is_distinct_from_a_test_failure() {
     assert_ne!(fail_code, empty_code);
 }
 
-/// `--json` consumers get the same distinction without a summary line to read.
 #[test]
 fn json_carries_the_per_file_counts() {
     let dir = case_dir("json", &[("a_test.almd", TWO_TESTS)]);

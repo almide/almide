@@ -1,6 +1,3 @@
-// `include!`d part of wasi_p3.rs (codopsy max-lines split, mechanical text move —
-// shares the parent module's imports and items; nothing here is pub beyond the parent).
-
 /// `host_ops` is the emitted module's op set (the build path's audit
 /// input): the http block ships when it reaches ops 43..=49, and each env
 /// service import when it names op 26 / 29 / 36.
@@ -18,8 +15,6 @@ pub fn to_p3_service(bytes: &[u8], host_ops: &[i32]) -> anyhow::Result<Vec<u8>> 
 fn to_p3_shaped(bytes: &[u8], host_ops: &[i32], service: bool) -> anyhow::Result<Vec<u8>> {
     let wants_http = host_ops.iter().any(|op| (43..=49).contains(op) || *op == 65 || http_call_served(*op));
     let http_types = wants_http || service;
-    // The vendored WIT first: the fs shim's layout facts derive from it,
-    // so a WIT/shim drift refuses to emit instead of corrupting stores.
     let mut resolve = wit_parser::Resolve::default();
     for (name, text) in [
         ("clocks.wit", include_str!("../wit/p3/deps/clocks/package.wit")),
@@ -36,8 +31,6 @@ fn to_p3_shaped(bytes: &[u8], host_ops: &[i32], service: bool) -> anyhow::Result
     let pkg = resolve
         .push_str("world.wit", include_str!("../wit/p3/world.wit"))
         .map_err(|e| anyhow::anyhow!("wit world: {e}"))?;
-    // The http-importing world only when the module's op set reaches the
-    // http family — a non-http component must not demand `-S http=y`.
     let world_name = if service {
         "p3-service"
     } else if wants_http {
@@ -51,8 +44,6 @@ fn to_p3_shaped(bytes: &[u8], host_ops: &[i32], service: bool) -> anyhow::Result
     let abi = fs_abi(&resolve, world)?;
     let habi = if http_types { Some(http_abi(&resolve, world)?) } else { None };
     let sabi = if service { Some(serve_abi(&resolve, world)?) } else { None };
-    // UDP and name lookup (#4306): the sockets block ships when the op set
-    // names the udp family; the serve world imports no sockets.
     let wants_udp = host_ops.iter().any(|op| almide_wasm::host_ops::UDP.contains(op));
     let wants_tcp = host_ops.iter().any(|op| tcp_served(*op));
     let wants_net = wants_udp || wants_tcp;
@@ -60,7 +51,6 @@ fn to_p3_shaped(bytes: &[u8], host_ops: &[i32], service: bool) -> anyhow::Result
         anyhow::bail!("the serve export reaches wasi:sockets, which its world does not import (check_service refuses it)");
     }
     let nabi = if wants_net { Some(net_abi(&resolve, world)?) } else { None };
-    // The stat result's WIT-derived footprint must fit its park slot.
     assert!(STATRET + abi.stat_size <= MSG2, "STATRET reaches the messages");
 
     let parsed = parse_module(bytes)?;
@@ -96,7 +86,6 @@ fn to_p3_shaped(bytes: &[u8], host_ops: &[i32], service: bool) -> anyhow::Result
     };
     let (env, n_env) = EnvImports::plan(host_ops, env_base, wants_http);
     let (net, n_net) = NetImports::plan(host_ops, n_env);
-    // The http call handle (ADR-0023 §4.3): its cancels and timer, last.
     let (hci, n_hc) = HcImports::plan(host_ops, n_net, net);
     if service && hci.is_some() {
         anyhow::bail!("the serve export reaches the http call handle, which its shim does not serve (check_service refuses it)");
@@ -104,8 +93,6 @@ fn to_p3_shaped(bytes: &[u8], host_ops: &[i32], service: bool) -> anyhow::Result
     let t = P3Types::new(&mut types);
     let net_types = net.map(|_| NetFns::types(&mut types));
     let hc_types = hci.map(|_| HcFns::types(&mut types));
-    // An armed module's counters (#2407) get the exit report the core host
-    // would print (wasi_p3_alloc.rs); a shipped module has none.
     let alloc = if service { None } else { AllocGlobals::find(&exports, heap_global) };
     let t_void = alloc.map(|_| type_index(&mut types, &[], &[]));
     let import_list = base_import_list(&t);
@@ -134,8 +121,6 @@ fn to_p3_shaped(bytes: &[u8], host_ops: &[i32], service: bool) -> anyhow::Result
     blocks.push(&env_import_list);
     blocks.push(&net_import_list);
     blocks.push(&hc_import_list);
-    // The fs service (#3140): its page sits right past the park, and its
-    // imports the artifact does not already carry follow the env block.
     let has = |m: &str, n: &str| blocks.iter().flat_map(|b| b.iter()).any(|(_, bm, bn, _)| *bm == m && *bn == n);
     let fs = P3Fs::plan(host_ops, (park + PARK_SPAN) as u32, &resolve, world, &abi, &has)?;
     if service && fs.is_some() {
@@ -145,10 +130,6 @@ fn to_p3_shaped(bytes: &[u8], host_ops: &[i32], service: bool) -> anyhow::Result
     let n_imports = n_hc + fs.as_ref().map_or(0, |f| f.splice.fresh_imports());
     let shift = n_imports - 5;
     let shim_base = n_imports + n_funcs;
-    // Shim order mirrors the almide.* import order (println, eprintln,
-    // exit, fs_call, host_read), then cabi_realloc, run, callback, the
-    // #2119 reservation pair, `$await`, and the optional http and env
-    // shims.
     let f_realloc = shim_base + 5;
     let f_run = shim_base + 6;
     let f_callback = shim_base + 7;
@@ -156,14 +137,10 @@ fn to_p3_shaped(bytes: &[u8], host_ops: &[i32], service: bool) -> anyhow::Result
     let f_alloc = shim_base + 9;
     let f_eprintln = shim_base + 1;
     let f_await = shim_base + 10;
-    // The env.set overlay log (#3223): its first page past the fs page, its
-    // three globals past the environment cache.
     let ovl = P3Overlay::plan(env, park + PARK_SPAN + fs_span, global_count + 13);
     let span = PARK_SPAN + fs_span + ovl.map_or(0, |_| crate::wasi::env_overlay::OVERLAY_BYTES);
     let f_http = wants_http.then_some(shim_base + 11);
     let f_env = env.any().then_some(shim_base + 11 + u32::from(wants_http));
-    // The http error helpers (ADR-0023 step 2) follow the env service,
-    // which an http program always ships (its limits are read from it).
     let http_fns = f_env.filter(|_| wants_http).map(|fe| HttpErrFns {
         quote: fe + 1,
         err: fe + 2,
@@ -172,27 +149,23 @@ fn to_p3_shaped(bytes: &[u8], host_ops: &[i32], service: bool) -> anyhow::Result
     });
     let after_http = shim_base + 11 + u32::from(wants_http) + u32::from(env.any()) + 4 * u32::from(http_fns.is_some());
     let f_report = alloc.map(|_| after_http);
-    // The fs service's functions come last, after every optional shim.
     let serve_first = after_http + u32::from(alloc.is_some());
     let serve_fns = service.then_some(ServeFns { op: serve_first, handle: serve_first + 1, cell: serve_first + 2 });
-    // The net shim and its helpers (#4306), then the fs service's.
     let net_first = serve_first + 3 * u32::from(service);
     let net_fns = net.map(|_| NetFns::at(net_first));
     let hc_first = net_first + NetFns::COUNT * u32::from(net.is_some());
     let hc_fns = hci.map(|_| HcFns::at(hc_first));
     let fs_first = hc_first + HcFns::COUNT * u32::from(hci.is_some());
 
-    // Globals: originals, then plen, ppos, the stream state: stdout/stderr
-    // writable ends + completion futures, stdin readable + its future.
     let (g_plen, g_ppos) = (global_count, global_count + 1);
     let (g_out_tx, g_out_fut) = (global_count + 2, global_count + 3);
     let (g_err_tx, g_err_fut) = (global_count + 4, global_count + 5);
     let (g_in_rx, g_in_fut) = (global_count + 6, global_count + 7);
-    let g_wset = global_count + 8; // the ONE waitable set (lazy, -1)
-    let g_slots = global_count + 9; // fan slot-table base (0 = unallocated)
-    let g_slotn = global_count + 10; // slot high-water mark
-    let (g_env, g_envn) = (global_count + 11, global_count + 12); // cached environment list
-    let fs_first_global = global_count + 13 + 3 * u32::from(ovl.is_some()); // the fs service's own globals
+    let g_wset = global_count + 8;
+    let g_slots = global_count + 9;
+    let g_slotn = global_count + 10;
+    let (g_env, g_envn) = (global_count + 11, global_count + 12);
+    let fs_first_global = global_count + 13 + 3 * u32::from(ovl.is_some());
     let mut globals = GlobalSection::new();
     for (idx, (gt, i32v, i64v, f64v)) in parsed_globals.iter().enumerate() {
         let init = if idx as u32 == heap_global {
@@ -207,26 +180,23 @@ fn to_p3_shaped(bytes: &[u8], host_ops: &[i32], service: bool) -> anyhow::Result
         globals.global(*gt, &init);
     }
     let mutable_i32 = GlobalType { val_type: ValType::I32, mutable: true, shared: false };
-    globals.global(mutable_i32, &ConstExpr::i32_const(0)); // plen
-    globals.global(mutable_i32, &ConstExpr::i32_const(0)); // ppos
+    globals.global(mutable_i32, &ConstExpr::i32_const(0));
+    globals.global(mutable_i32, &ConstExpr::i32_const(0));
     for _ in 0..7 {
-        globals.global(mutable_i32, &ConstExpr::i32_const(-1)); // stream state + g_wset
+        globals.global(mutable_i32, &ConstExpr::i32_const(-1));
     }
-    globals.global(mutable_i32, &ConstExpr::i32_const(0)); // g_slots
-    globals.global(mutable_i32, &ConstExpr::i32_const(0)); // g_slotn
-    globals.global(mutable_i32, &ConstExpr::i32_const(-1)); // g_env (unfetched)
-    globals.global(mutable_i32, &ConstExpr::i32_const(0)); // g_envn
+    globals.global(mutable_i32, &ConstExpr::i32_const(0));
+    globals.global(mutable_i32, &ConstExpr::i32_const(0));
+    globals.global(mutable_i32, &ConstExpr::i32_const(-1));
+    globals.global(mutable_i32, &ConstExpr::i32_const(0));
     P3Overlay::emit_globals(ovl, &mut globals);
     if let Some(f) = &fs {
         f.splice.emit_globals(&mut globals);
     }
-    // The service's globals, where the fs service's would start (the
-    // export carries no fs service).
     let serve_globals = service.then(|| {
         ServeGlobals::emit(&mut globals);
         ServeGlobals::at(fs_first_global)
     });
-    // The net shim's globals, last.
     let net_globals = net.map(|_| {
         let ng = NetGlobals::at(globals.len());
         NetGlobals::emit(&mut globals);
@@ -262,16 +232,12 @@ fn to_p3_shaped(bytes: &[u8], host_ops: &[i32], service: bool) -> anyhow::Result
     for ti in &func_types {
         functions.function(*ti);
     }
-    // `$reserve` shares `exit`'s `(i32) -> ()` shape and `$alloc` shares
-    // `cabi_realloc`'s, so the pair adds no type-section entry.
-    // `$await` shares `future.read`'s `(i32, i32) -> i32` shape.
     for ti in [
         t.print, t.print, t.exit, t.fs, t.hread, t.realloc, t.status, t.callback, t.exit, t.realloc,
         t.fut_read,
     ] {
         functions.function(ti);
     }
-    // shim_http, then shim_env — both on the almide fs_call ABI.
     for _ in 0..(u32::from(wants_http) + u32::from(env.any())) {
         functions.function(t.fs);
     }
@@ -283,7 +249,6 @@ fn to_p3_shaped(bytes: &[u8], host_ops: &[i32], service: bool) -> anyhow::Result
     if let Some(tv) = t_void {
         functions.function(tv);
     }
-    // The service's op shim, its export and the lossy cell writer.
     if service {
         for ti in [t.fs, t.call, t.rw] {
             functions.function(ti);
@@ -295,8 +260,6 @@ fn to_p3_shaped(bytes: &[u8], host_ops: &[i32], service: bool) -> anyhow::Result
     if let Some(ht) = &hc_types {
         HcFns::declare(&mut functions, t.fs, ht);
     }
-    // The fs service's shipped functions, last; its dispatcher is what
-    // shim_fs_call forwards the fs ops to.
     let svc = fs.as_ref().zip(fs_types.as_ref()).map(|(f, ft)| FsService {
         f: f.splice.declare(&mut functions, ft, fs_first),
         ops: f.forwarded.clone(),
@@ -305,7 +268,6 @@ fn to_p3_shaped(bytes: &[u8], host_ops: &[i32], service: bool) -> anyhow::Result
     let mut memories = MemorySection::new();
     memories.memory(MemoryType {
         minimum: old_mem_min + span / 65536,
-        // #1729: carry the heap-cap maximum through, span-shifted.
         maximum: old_mem_max.map(|m| m.max(old_mem_min) + span / 65536),
         memory64: false,
         shared: false,
@@ -328,7 +290,6 @@ fn to_p3_shaped(bytes: &[u8], host_ops: &[i32], service: bool) -> anyhow::Result
     let mut code = CodeSection::new();
     let mut remap = Remap { shim_base, shift };
     for b in bodies {
-        // Armed, a trap's exit goes through `$exit`, which reports first.
         code.function(&reencode_body(&b, &mut remap, if f_report.is_some() { shim_base + 2 } else { I_EXIT })?);
     }
     let g = P3Globals {
@@ -385,8 +346,6 @@ fn to_p3_shaped(bytes: &[u8], host_ops: &[i32], service: bool) -> anyhow::Result
     });
     p3_fs_emit(fs.as_ref().zip(fs_types.as_ref()).zip(fs_to.as_ref()), &mut code, &mut data, (g_env, g_envn))?;
 
-    // Elements re-encode through the Remap (#1716): the import shift must
-    // move funcref table entries too (#1688's silent class).
     let mut element_sec = wasm_encoder::ElementSection::new();
     for e in elements {
         use wasm_encoder::reencode::Reencode as _;
@@ -423,9 +382,6 @@ fn to_p3_shaped(bytes: &[u8], host_ops: &[i32], service: bool) -> anyhow::Result
         .section(&element_sec)
         .section(&code)
         .section(&data);
-    // The p1 build's last pass (#3136): drop the shims, helper slots,
-    // imports and globals nothing the exports reach names, before the
-    // component encode reads the core module's imports.
     let mut core = crate::wasi::prune(&m.finish())?;
     wasmparser::validate(&core)?;
 
@@ -446,9 +402,6 @@ fn to_p3_shaped(bytes: &[u8], host_ops: &[i32], service: bool) -> anyhow::Result
     Ok(component)
 }
 
-/// The optional shims after `$await`, in function-index order: the http
-/// client (when the op set reaches 43..=49), the env service, then the
-/// http error helpers.
 fn push_optional_shims(
     code: &mut CodeSection,
     g: P3Globals,
@@ -484,10 +437,6 @@ pub fn validate_baseline(component: &[u8]) -> anyhow::Result<()> {
         .map_err(|e| anyhow::anyhow!("the p3 component needs a builtin outside the WASI 0.3 baseline: {e}"))
 }
 
-/// The import section in declaration order — the base table, then the
-/// optional http and env blocks — each entry asserted against the index
-/// it must land on (an `I_*` drift fails loudly here rather than as a
-/// mis-wired call). Extracted from `to_p3` (codopsy cc 22).
 fn build_import_section(blocks: &[&[(u32, &str, &str, u32)]]) -> ImportSection {
     let mut imports = ImportSection::new();
     for (k, (want, m, n, t)) in blocks.iter().flat_map(|b| b.iter()).enumerate() {
@@ -497,8 +446,6 @@ fn build_import_section(blocks: &[&[(u32, &str, &str, u32)]]) -> ImportSection {
     imports
 }
 
-/// The canonical-ABI core types every p3 module declares (import shapes and
-/// the shim signatures), by role — one place, so `to_p3` reads them by name.
 #[derive(Clone, Copy)]
 struct P3Types {
     exit: u32,
@@ -539,7 +486,6 @@ struct P3Types {
 
 impl P3Types {
     fn new(types: &mut Vec<(Vec<ValType>, Vec<ValType>)>) -> Self {
-        // Canonical-ABI core types.
         let t_exit = type_index(types, &[ValType::I32], &[]);
         let t_call = type_index(types, &[ValType::I32], &[ValType::I32]);
         let t_new = type_index(types, &[], &[ValType::I64]);
@@ -552,14 +498,12 @@ impl P3Types {
         let t_drop = type_index(types, &[ValType::I32], &[]);
         let t_retptr = type_index(types, &[ValType::I32], &[]);
         let t_random = type_index(types, &[ValType::I64, ValType::I32], &[]);
-        // Shim types (the almide.* signatures) + realloc + run + callback.
         let t_print = type_index(types, &[ValType::I32, ValType::I32], &[]);
         let t_fs = type_index(types, &[ValType::I32; 5], &[ValType::I64]);
         let t_hread = type_index(types, &[ValType::I32], &[]);
         let t_realloc = type_index(types, &[ValType::I32; 4], &[ValType::I32]);
         let t_status = type_index(types, &[], &[ValType::I32]);
         let t_callback = type_index(types, &[ValType::I32; 3], &[ValType::I32]);
-        // fs read-surface core shapes (sync lowers).
         let t_open = type_index(types, &[ValType::I32; 7], &[]);
         let t_stat = type_index(types, &[ValType::I32; 5], &[]);
         let t_rvs = type_index(
@@ -568,32 +512,22 @@ impl P3Types {
             &[],
         );
         let t_aopen = type_index(types, &[ValType::I32; 2], &[ValType::I32]);
-        // write-via-stream: (self, stream, offset:i64) -> future — the future
-        // returns DIRECTLY (1 flat result), as stdio's write-via-stream.
         let t_wvs = type_index(
             types,
             &[ValType::I32, ValType::I32, ValType::I64],
             &[ValType::I32],
         );
-        // append-via-stream: (self, stream) -> future.
         let t_avs = type_index(types, &[ValType::I32; 2], &[ValType::I32]);
-        // path ops: (self, ptr, len, retptr).
         let t_pathop = type_index(types, &[ValType::I32; 4], &[]);
         let t_ws_new = type_index(types, &[], &[ValType::I32]);
         let t_ws_join = type_index(types, &[ValType::I32; 2], &[]);
         let t_ws_wait = type_index(types, &[ValType::I32; 2], &[ValType::I32]);
-        // http client core shapes (#1710 PR B).
         let t_set4 = type_index(types, &[ValType::I32; 4], &[ValType::I32]);
         let t_set5 = type_index(types, &[ValType::I32; 5], &[ValType::I32]);
         let t_consume = type_index(types, &[ValType::I32; 3], &[]);
-        // [method]fields.append(self, name ptr/len, value ptr/len, retptr) —
-        // `result<_, header-error>` carries a payload, so it lands via retptr.
         let t_append = type_index(types, &[ValType::I32; 6], &[]);
-        // monotonic-clock.wait-for(duration) — a sync lower of the async func.
         let t_wait = type_index(types, &[ValType::I64], &[]);
-        // request-options setters: (self, option<duration> as (disc, u64), retptr).
         let t_opt_set = type_index(types, &[ValType::I32, ValType::I32, ValType::I64, ValType::I32], &[]);
-        // The http error helpers: $http_quote, $http_err, $http_hdr_check, $http_env_num.
         let t_quote = type_index(types, &[ValType::I32; 4], &[ValType::I32]);
         let t_herr = type_index(types, &[ValType::I32; 11], &[ValType::I64]);
         let t_hcheck = type_index(types, &[ValType::I32; 4], &[ValType::I32]);
@@ -602,19 +536,12 @@ impl P3Types {
     }
 }
 
-/// The import table, POSITION-CHECKED against the I_* constants: the
-/// list is the single source of order, and a drifted constant fails
-/// the build of every artifact instead of silently calling the wrong
-/// host function.
 fn base_import_list(t: &P3Types) -> Vec<(u32, &'static str, &'static str, u32)> {
     let cli_out = "wasi:cli/stdout@0.3.0";
     let cli_err = "wasi:cli/stderr@0.3.0";
     let cli_in = "wasi:cli/stdin@0.3.0";
     let fs_types = "wasi:filesystem/types@0.3.0";
     let list = vec![
-        // `exit-with-code(u8)` (@since 0.3.0, no feature gate): the whole
-        // byte, so `process.exit(code)` keeps its code (C-350); every
-        // defined-failure site passes 1, which `exit(err)` also meant.
         (I_EXIT, "wasi:cli/exit@0.3.0", "exit-with-code", t.exit),
         (I_OUT_CALL, cli_out, "write-via-stream", t.call),
         (I_OUT_NEW, cli_out, "[stream-new-0]write-via-stream", t.new),
@@ -663,7 +590,6 @@ fn base_import_list(t: &P3Types) -> Vec<(u32, &'static str, &'static str, u32)> 
     list
 }
 
-/// The http client block (#1710 PR B), appended after the base table.
 fn http_import_list(t: &P3Types) -> Vec<(u32, &'static str, &'static str, u32)> {
     let http_types = "wasi:http/types@0.3.0";
     let http_client = "wasi:http/client@0.3.0";

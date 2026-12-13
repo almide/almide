@@ -1,13 +1,11 @@
 diff --git a/crates/almide-mir/src/native_move_params.rs b/crates/almide-mir/src/native_move_params.rs
-index 7d9ba7fe99..256dba5cc7 100644
+index e532814..f35c3af 100644
 --- a/crates/almide-mir/src/native_move_params.rs
 +++ b/crates/almide-mir/src/native_move_params.rs
-@@ -567,6 +567,18 @@ fn move_at_sites(func: &MirFunction, owned: &Modes<'_>) -> MirFunction {
+@@ -442,6 +442,16 @@ fn move_at_sites(func: &MirFunction, owned: &Modes<'_>) -> MirFunction {
              f.ops.insert(call + 1 + n, Op::Consume { v });
              f.call_moves.insert(call + 1 + n);
          }
-+        // RE-INJECTED (#4006 class P drill): the call's result is released
-+        // before the copy the moved slot is rebound to.
 +        if let Op::CallFn { dst: Some(r), .. } = f.ops[call] {
 +            let copy = (call + 1..f.ops.len()).find(|&k| matches!(f.ops[k], Op::Dup { src, .. } if src == r));
 +            let rel = (call + 1..f.ops.len()).find(|&k| matches!(f.ops[k], Op::Drop { v } if v == r));
@@ -21,10 +19,10 @@ index 7d9ba7fe99..256dba5cc7 100644
          i = call + 1;
      }
      f
-@@ -774,12 +786,9 @@ fn solve_modes<'t>(
+@@ -592,12 +602,8 @@ fn solve_modes<'t>(
+             return Some((functions.to_vec(), owned));
+         }
          for (f, before) in next.iter_mut().zip(functions) {
-             // The join releases sunk into the arms first, so an arm's call takes
-             // the slot over (judged once); the plain body if the mirror refuses.
 -            let sunk = move_at_sites(&sink_join_releases(f, &owned), &owned);
 -            let accepted = no_new_violations(before, &sunk) && !newly_poisoned(before, &sunk);
 -            let moved = if accepted { sunk } else { move_at_sites(f, &owned) };
@@ -32,20 +30,18 @@ index 7d9ba7fe99..256dba5cc7 100644
 -                return None;
 -            }
 +            let moved = move_at_sites(&sink_join_releases(f, &owned), &owned);
-+            // RE-INJECTED (#4006 class P drill): the Rust mirror is bypassed.
 +            let _ = (before, no_new_violations, newly_poisoned);
              *f = moved;
          }
          Some((next, owned))
 diff --git a/crates/almide-mir/src/render_native.rs b/crates/almide-mir/src/render_native.rs
-index c809fc3ae2..e516423fba 100644
+index 31eced3..8075597 100644
 --- a/crates/almide-mir/src/render_native.rs
 +++ b/crates/almide-mir/src/render_native.rs
-@@ -232,6 +232,10 @@ fn verify_ownership_or_wall(func: &MirFunction) -> Result<(), LowerError> {
+@@ -149,6 +149,9 @@ fn verify_ownership_or_wall(func: &MirFunction) -> Result<(), LowerError> {
              let _ = writeln!(err, "  [{i}] {op:?}");
          }
      }
-+    // RE-INJECTED (#4006 drill): the Rust mirror is bypassed.
 +    if !func.name.is_empty() {
 +        return Ok(());
 +    }

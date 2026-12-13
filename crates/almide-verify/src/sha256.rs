@@ -1,12 +1,3 @@
-//! SHA-256 (FIPS 180-4), for the bundle's `artifact` record (#2760).
-//!
-//! The verifier stays dependency-free (Cargo.toml says why), so the digest
-//! is written out here rather than linked: a bundle names the artifact by
-//! this hash, and the verifier recomputes it from the file it is handed. The
-//! producer computes the same digest with a different implementation (the
-//! `sha2` crate), and `proofs/structural-wall.sh` cross-checks both against
-//! `shasum -a 256` — three implementations, one number.
-
 const K: [u32; 64] = [
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
     0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
@@ -59,7 +50,6 @@ pub fn digest(data: &[u8]) -> [u8; 32] {
     for block in blocks.by_ref() {
         compress(&mut h, block);
     }
-    // Padding: 0x80, zeros, then the bit length as a big-endian u64.
     let rest = blocks.remainder();
     let mut tail = [0u8; 128];
     tail[..rest.len()].copy_from_slice(rest);
@@ -85,8 +75,6 @@ pub fn hex(data: &[u8]) -> String {
 mod tests {
     use super::hex;
 
-    // FIPS 180-4 / NIST CSRC example vectors, plus the two padding edges
-    // (55 bytes fits one block, 56 needs a second).
     #[test]
     fn the_nist_vectors_and_the_padding_edges() {
         assert_eq!(hex(b""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");

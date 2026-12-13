@@ -1,20 +1,3 @@
-//! Declared target availability (owner ruling 2026-12-09): a stdlib function
-//! states the targets it exists on with `@targets(...)` on its declaration in
-//! `stdlib/<module>.almd` (crates/almide-types `stdlib_info::targets`). A
-//! program built for a target outside that set is refused before it runs,
-//! with E081 and a reason that says where the function runs.
-//!
-//! The stdlib may declare it (E085 refuses it elsewhere), so the programs
-//! below carry their module under `--stdlib-authority`, the flag a harness
-//! uses to build a modified copy of a stdlib source.
-//!
-//! The last tests hold the declarations the stdlib ships to
-//! proofs/target-availability.toml: a leg outside a declared set is a leg the
-//! availability sweep measures as refused, so the matrix has a row for it of
-//! a class that means "not on this leg" (`native-only-forever` or
-//! `host-capability`), and a declared fn has no such row on a leg inside its
-//! set.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -25,8 +8,6 @@ fn write(path: PathBuf, body: &str) {
     std::fs::write(path, body).expect("write");
 }
 
-/// A project whose module `limited` declares `@targets(<decl>)` on `f`, and
-/// whose `main` prints `limited.f(21)`.
 fn project(name: &str, decl: &str) -> PathBuf {
     let root = std::env::temp_dir().join(format!("almide-declared-targets-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
@@ -84,8 +65,6 @@ fn a_function_declared_native_is_refused_on_every_wasm_target() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// `linux` is the native build for Linux alone (ADR-0044), whatever machine
-/// makes it: the system is the target triple's, else this host's.
 #[test]
 fn a_function_declared_linux_is_refused_on_every_other_native_target() {
     let root = project("linux", "linux");
@@ -101,7 +80,6 @@ fn a_function_declared_linux_is_refused_on_every_other_native_target() {
         let o = almide(&root, true, &["check", "src/main.almd", "--target", target]);
         assert!(text(&o).contains("`limited.f` exists only on the native target for Linux"), "{target}: {}", text(&o));
     }
-    // Plain `check` is the language check every target shares.
     assert!(almide(&root, true, &["check", "src/main.almd"]).status.success());
     let o = almide(&root, true, &["run", "src/main.almd"]);
     if cfg!(target_os = "linux") {
@@ -112,8 +90,6 @@ fn a_function_declared_linux_is_refused_on_every_other_native_target() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// A test file its declarations keep off this host is skipped and counted as
-/// skipped on the native lane too, never failed and never passed.
 #[test]
 fn a_test_declared_off_this_host_is_a_declared_skip() {
     let root = project("linux-test", "linux");
@@ -133,9 +109,6 @@ fn a_test_declared_off_this_host_is_a_declared_skip() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// A program for several systems keeps an entry file for each: the refusal is
-/// about what the entry reaches, and a grant the other entry uses is not an
-/// unused one.
 #[test]
 fn an_entry_file_per_system_shares_one_manifest() {
     let root = project("entries", "linux");
@@ -173,7 +146,6 @@ fn the_declaration_is_the_stdlibs_and_reads_only_its_words() {
     assert_ne!(o.status.code(), Some(0), "{t}");
     assert!(t.contains("E085") && t.contains("@targets on fn 'f' outside the stdlib"), "{t}");
     let _ = std::fs::remove_dir_all(&root);
-    // A declaration that does not read refuses the call on every route.
     let root = project("typo", "nativ");
     for args in [&["check", "src/main.almd", "--target", "wasm"][..], &["check", "src/main.almd", "--target", "native"][..]] {
         let o = almide(&root, true, args);
@@ -184,15 +156,10 @@ fn the_declaration_is_the_stdlibs_and_reads_only_its_words() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// The swept legs a declaration answers for: the stock build and Almide's
-/// host (the structural leg measures the emitter, `rustc-wasip1` is
-/// measured by hand).
 const SWEPT: &[&str] = &["stock-p1", "embedded"];
 
-/// The classes a row may give a leg a declaration leaves out.
 const OUTSIDE: &[&str] = &["native-only-forever", "host-capability"];
 
-/// fn -> leg -> class, from the matrix text.
 fn matrix(text: &str) -> std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>> {
     let mut out = std::collections::BTreeMap::new();
     let mut blocks: Vec<String> = Vec::new();
@@ -220,7 +187,6 @@ fn matrix(text: &str) -> std::collections::BTreeMap<String, std::collections::BT
     out
 }
 
-/// What is wrong between a declaration and its matrix rows, if anything.
 fn agreement_problems(declared: &[(String, Targets)], matrix_text: &str) -> Vec<String> {
     let rows = matrix(matrix_text);
     let mut out = Vec::new();
@@ -259,14 +225,11 @@ fn the_agreement_refuses_its_negative_controls() {
     let native = Targets::parse_args("native").unwrap();
     let row = |legs: &str, class: &str| format!("schema = 3\n\n[[unavailable]]\nfn = \"m.f\"\nlegs = [{legs}]\nclass = \"{class}\"\n\n[ratchet]\nclass = \"x\"\n");
     let decl = |t: Targets| vec![("m.f".to_string(), t)];
-    // Agreeing rows.
     assert!(agreement_problems(&decl(host), &row("\"stock-p1\"", "host-capability")).is_empty());
     assert!(agreement_problems(&decl(native), &row("\"stock-p1\", \"embedded\"", "native-only-forever")).is_empty());
     assert!(agreement_problems(&decl(Targets::ALL), "schema = 3\n").is_empty());
-    // A leg outside the declaration with no row, or with a pending class.
     assert_eq!(agreement_problems(&decl(host), "schema = 3\n").len(), 1);
     assert_eq!(agreement_problems(&decl(native), &row("\"stock-p1\"", "native-only-forever")).len(), 1);
     assert_eq!(agreement_problems(&decl(host), &row("\"stock-p1\"", "pending-port")).len(), 1);
-    // A leg inside the declaration the matrix calls native-only-forever.
     assert_eq!(agreement_problems(&decl(host), &row("\"stock-p1\", \"embedded\"", "native-only-forever")).len(), 1);
 }

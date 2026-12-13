@@ -1,33 +1,3 @@
-//! Recursion in the self-hosted stdlib must not grow with the input's length.
-//!
-//! The stdlib bodies in `stdlib/*.almd` run on every leg, and nothing about a
-//! call like `string.index_of(s, "x")` tells the caller that the library
-//! recurses. So a body that recurses once per byte, element or repetition
-//! turns an ordinary input into a stack overflow — at a size that differs per
-//! leg (wasmtime's stack is far smaller than native's 8 MB), which makes it a
-//! cross-target divergence as well as a crash:
-//!
-//! - #2291 `string.index_of` / `string.count_matches(s, "")`: `__cp_count` was
-//!   `step + __cp_count(..)`, one frame per byte of the prefix — wasm trapped
-//!   past ~16 KB while native answered.
-//! - #2306 `list.iterate` and the fallible carriers behind
-//!   `list.map(xs, (x) => f(x)!)!`: `[x] + self(..)` and
-//!   `match self(..) { ok(rest) => .. }`, one frame per element — wasm trapped
-//!   at ~10,000 elements, native at ~50,000.
-//!
-//! A tail self-call is fine: both legs turn it into a loop. This gate finds
-//! every NON-tail call inside a recursive group — a self-call, or a call
-//! between functions of one file that reach each other — and requires each
-//! one to be listed in `BOUNDED` with the reason its depth does not follow the
-//! input's length (digits of an Int, nesting of a document, ...). A new
-//! input-length recursion therefore fails here, in `cargo test`, instead of on
-//! a user's 20 KB file. A listed call that no longer exists fails too, so the
-//! list only shrinks.
-//!
-//! Scope: calls by bare name within one file (how every stdlib helper is
-//! called). Recursion through a module-qualified name or across files is not
-//! seen; none exists today.
-
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
 
@@ -35,38 +5,20 @@ use almide::ast::{visit_expr, Decl, Expr, ExprKind, Stmt};
 use almide::lexer::Lexer;
 use almide::parser::Parser;
 
-/// One frame per decimal digit: `n / 10` each level, so at most 19 for an Int.
 const DIGITS: &str = "one frame per decimal digit of an Int (n / 10 per level): at most 19";
-/// Nested JSON: one frame per level of array/object nesting in the text.
 const JSON_NESTING: &str = "one frame per level of array/object nesting in the JSON text, not per element";
-/// Nested TOML values: one frame per level of array/inline-table nesting,
-/// which `toml.parse` refuses past 1000 (`__tm_max_depth`).
 const TOML_NESTING: &str = "one frame per level of array/inline-table nesting in the TOML text, not per element; refused past 1000";
-/// Nested `Value`: one frame per level of array/object nesting.
 const VALUE_NESTING: &str = "one frame per level of array/object nesting in the Value, not per element";
-/// A JSON path: one frame per segment of the path.
 const PATH_SEGMENTS: &str = "one frame per segment of the JSON path, not per element of the document";
-/// A directory tree / glob: one frame per path segment.
 const DIR_DEPTH: &str = "one frame per directory level / path segment, not per directory entry";
-/// The regex engine's backtracking. It used to stack a native frame per choice
-/// point — one per repetition under a repeated group, the input-length
-/// recursion #2307 — and this list carried a `REGEX_BACKTRACK` entry for each
-/// of those calls. #2307 moved the choice points into an explicit arena, the
-/// entries went stale, and the gate made the fix delete them. What is left of
-/// the engine's own nesting is the arena's growth:
 const ARENA_DOUBLING: &str =
     "one frame per doubling of the backtracking arena: log2 of its final size, not the input's length";
-/// The Pike VM's compiler (#4019) and its can-match-empty test walk the
-/// pattern text: alternatives, sequences and copies of a counted group are tail
-/// loops, and the only frames kept are the ones a group's body nests inside.
 const PATTERN_NESTING: &str =
     "a few frames per level of group nesting in the PATTERN text, not per input character, piece or repetition count; regex.new refuses nesting past 250 (C-395)";
 
-/// A merge sort: one frame per halving of the list, so log2 of its length.
 const HALVING: &str = "one frame per halving of the list (n / 2 per level): log2 of its length, at most 63";
 
 const BOUNDED: &[(&str, &str, &str, &str)] = &[
-    // (file, function, non-tail callee, why its depth does not follow the input's length)
     ("bytes.almd", "merge_sort_with", "merge_sort_with", HALVING),
     ("datetime_format.almd", "__iso_digits", "__iso_digits", DIGITS),
     ("float_to_string.almd", "__sf_pow10_small", "__sf_pow10_small",
@@ -118,12 +70,8 @@ const BOUNDED: &[(&str, &str, &str, &str)] = &[
     ("set_to_string.almd", "__sts_fill_neg", "__sts_fill_neg", DIGITS),
     ("string.almd", "merge_sort_with", "merge_sort_with", HALVING),
     ("value_core.almd", "__varr_eq", "value_eq", VALUE_NESTING),
-    // value.remove_path and set_path's pure walk (stdlib/value.almd, #4220):
-    // one frame per step of the Path, the JSON path walk's bound.
     ("value.almd", "__set_steps", "__set_steps", PATH_SEGMENTS),
     ("value.almd", "__remove_steps", "__remove_steps", PATH_SEGMENTS),
-    // set_path's pure nesting probe stops at its budget (at most 1000
-    // levels, the JSON depth cap), whatever the Value holds.
     ("value.almd", "__nests_past", "__nests_past", VALUE_NESTING),
     ("value_core.almd", "__vobj_eq", "value_eq", VALUE_NESTING),
     ("value_core.almd", "__drop_value", "__vdrop_arr", VALUE_NESTING),
@@ -140,11 +88,6 @@ const BOUNDED: &[(&str, &str, &str, &str)] = &[
     ("value_core.almd", "json_stringify_pretty_at", "__vsp_obj", VALUE_NESTING),
 ];
 
-/// Every expression in TAIL position of `e`, assuming `e` itself is: the
-/// branches of an `if`, the arms of a `match`, a block's final expression and
-/// its `guard ... else` exits, through parens and ascriptions. A call's
-/// arguments, a `match` subject, a `let` value, an operand, a lambda body, a
-/// loop body and anything under `!` / `ok(..)` are not tail.
 fn tail_positions(e: &Expr, out: &mut HashSet<*const Expr>) {
     out.insert(e as *const Expr);
     match &e.kind {
@@ -167,15 +110,12 @@ fn tail_positions(e: &Expr, out: &mut HashSet<*const Expr>) {
                 tail_positions(last, out);
             }
         }
-        // `x |> f(y)` is the call `f(x, y)`: the call node is the pipe's right side.
         ExprKind::Pipe { right, .. } => tail_positions(right, out),
         ExprKind::Paren { expr } | ExprKind::TypeAscription { expr, .. } => tail_positions(expr, out),
         _ => {}
     }
 }
 
-/// Calls in `body` to a function named in `names`: (callee, call node). A pipe
-/// into a bare name (`x |> f`) counts as a call whose node is that name.
 fn local_calls(body: &Expr, names: &BTreeSet<&'static str>) -> Vec<(&'static str, *const Expr)> {
     let mut out = Vec::new();
     visit_expr(body, &mut |e| match &e.kind {
@@ -198,7 +138,6 @@ fn local_calls(body: &Expr, names: &BTreeSet<&'static str>) -> Vec<(&'static str
     out
 }
 
-/// Strongly connected components of the call graph (Tarjan).
 fn components(graph: &BTreeMap<&'static str, BTreeSet<&'static str>>) -> Vec<BTreeSet<&'static str>> {
     struct St<'g> {
         graph: &'g BTreeMap<&'static str, BTreeSet<&'static str>>,
@@ -257,7 +196,6 @@ fn components(graph: &BTreeMap<&'static str, BTreeSet<&'static str>>) -> Vec<BTr
     st.out
 }
 
-/// The non-tail calls inside a recursive group of `source`: (function, callee).
 fn non_tail_recursive_calls(file: &str, source: &str) -> BTreeSet<(&'static str, &'static str)> {
     let tokens = Lexer::tokenize(source);
     let mut parser = Parser::new(tokens);
@@ -350,7 +288,6 @@ fn stdlib_recursion_depth_is_bounded_or_declared() {
     );
 }
 
-/// The detector itself: each shape it must see, and each it must not.
 #[test]
 fn detector_classifies_tail_and_non_tail_calls() {
     let source = r#"

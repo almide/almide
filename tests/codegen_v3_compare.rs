@@ -1,28 +1,16 @@
-//! Comparison test: codegen v3 walker output vs existing emit_rust/emit_ts
-//!
-//! Strategy:
-//! 1. Parse + type-check a simple .almd snippet
-//! 2. Lower to IR
-//! 3. Render with the new walker (template-driven)
-//! 4. Render with the existing emitters
-//! 5. Compare key patterns (not exact match — walker doesn't have all passes yet)
-
 use almide::codegen::template;
 use almide::codegen::walker::{self, RenderContext};
 use almide::ir::*;
 use almide::types::Ty;
 
-/// Helper: build a minimal IrProgram by hand for testing.
 fn make_test_program() -> IrProgram {
     let mut var_table = VarTable::new();
 
-    // fn find_price(products: List[Product], target: String) -> Int
     let v_products = var_table.alloc_source("products".into(), Ty::list(Ty::String), Mutability::Let, None);
     let v_target = var_table.alloc_source("target".into(), Ty::String, Mutability::Let, None);
     let v_p = var_table.alloc_source("p".into(), Ty::String, Mutability::Let, None);
     let v_x = var_table.alloc_source("x".into(), Ty::Int, Mutability::Let, None);
 
-    // Body: match list.find(products, (p) => p == target) { some(x) => x, none => 0 }
     let find_call = IrExpr {
         kind: IrExprKind::Call {
             target: CallTarget::Module {
@@ -135,7 +123,6 @@ fn test_walker_rust_output() {
     let ctx = RenderContext::new(&templates, &program.var_table);
     let output = walker::render_program(&ctx, &program);
 
-    // Check key patterns exist in Rust output
     assert!(output.contains("fn find_value"), "should have function declaration");
     assert!(output.contains("products"), "should have param name");
     assert!(output.contains("target"), "should have param name");
@@ -150,7 +137,6 @@ fn test_walker_rust_output() {
 
 #[test]
 fn test_walker_option_some_divergence() {
-    // The core test: same IR, different output for some(x)
     let mut var_table = VarTable::new();
     let v = var_table.alloc_source("value".into(), Ty::Int, Mutability::Let, None);
 
@@ -166,7 +152,6 @@ fn test_walker_option_some_divergence() {
         span: None, def_id: None,
     };
 
-    // Rust: Some(value)
     let rust_templates = template::rust_templates();
     let rust_ctx = RenderContext::new(&rust_templates, &var_table);
     let rust_out = walker::render_expr(&rust_ctx, &some_expr);
@@ -191,9 +176,6 @@ fn test_walker_result_divergence() {
         span: None, def_id: None,
     };
 
-    // Rust: a turbofish carries the checker-resolved Result type so rustc never
-    // re-infers the phantom error param (which fails as E0282 when the surrounding
-    // call leaves it unconstrained, e.g. `result.unwrap_or(ok(..), default)`).
     let rust_templates = template::rust_templates();
     let rust_ctx = RenderContext::new(&rust_templates, &var_table);
     assert_eq!(walker::render_expr(&rust_ctx, &ok_expr), "Ok::<AlmideString, AlmideString>(data)");
@@ -216,9 +198,6 @@ fn test_walker_concat_type_dispatch() {
         span: None, def_id: None,
     };
 
-    // Rust: AlmideConcat::concat(a, b) — the owned String impl extends in
-    // place (push_str), so a TCO-moved accumulator keeps its capacity; the
-    // old format!("{}{}") arm reallocated on every step.
     let rust_templates = template::rust_templates();
     let rust_ctx = RenderContext::new(&rust_templates, &var_table);
     let rust_out = walker::render_expr(&rust_ctx, &concat);
@@ -249,7 +228,6 @@ fn test_walker_if_formatting() {
         span: None, def_id: None,
     };
 
-    // Rust: if cond { ... } else { ... }  (no parens around cond)
     let rust_templates = template::rust_templates();
     let rust_ctx = RenderContext::new(&rust_templates, &var_table);
     let rust_out = walker::render_expr(&rust_ctx, &if_expr);

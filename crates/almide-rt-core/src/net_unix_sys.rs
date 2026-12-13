@@ -1,15 +1,3 @@
-// net_unix_sys (#3620): the ONE sanctioned `unsafe` site of almide-rt-core —
-// the four descriptor syscalls std has no safe form of on stable Rust:
-// sendmsg / recvmsg with SCM_RIGHTS control messages, poll, and fcntl's
-// close-on-exec. Everything else about Unix sockets and shared-memory files
-// (the table of held descriptors, accept, connect, the file reads and writes,
-// close) is safe std code in net_unix_core.rs, which `include!`s this file.
-//
-// Why here and not in each consumer: the embedded wasm host (almide-wasm-run)
-// takes the workspace's `forbid(unsafe_code)` and cannot carry a copy, and two
-// copies would be two behaviours. So this crate denies `unsafe` (its own
-// lints, Cargo.toml) instead of forbidding it, and this one module is allowed
-// it; tests/net_unix_core.rs fails if `unsafe` appears in any other file or a
 // block here lacks its SAFETY line.
 //
 // Every raw descriptor passed in is borrowed from an `OwnedFd` the caller's
@@ -65,8 +53,6 @@ mod almide_unix_sys {
     #[cfg(not(target_os = "linux"))]
     const SOL_SOCKET: i32 = 0xffff;
     const SCM_RIGHTS: i32 = 1;
-    /// MSG_NOSIGNAL on send (a closed peer is an error, not SIGPIPE) and
-    /// MSG_CMSG_CLOEXEC on receive, where the platform has them.
     #[cfg(target_os = "linux")]
     const SEND_FLAGS: i32 = 0x4000;
     #[cfg(not(target_os = "linux"))]
@@ -75,7 +61,6 @@ mod almide_unix_sys {
     const RECV_FLAGS: i32 = 0x4000_0000;
     #[cfg(not(target_os = "linux"))]
     const RECV_FLAGS: i32 = 0;
-    /// Control-message alignment: size_t on Linux, 4 bytes on the BSDs.
     const CMSG_ALIGN: usize = std::mem::size_of::<CmsgLen>();
     const CMSG_HDR: usize = (std::mem::size_of::<CmsgLen>() + 8 + CMSG_ALIGN - 1) & !(CMSG_ALIGN - 1);
 
@@ -107,7 +92,6 @@ mod almide_unix_sys {
         CMSG_HDR + ((fds * 4 + CMSG_ALIGN - 1) & !(CMSG_ALIGN - 1))
     }
 
-    /// One SCM_RIGHTS control message carrying `fds`.
     fn rights_message(fds: &[i32]) -> std::vec::Vec<u8> {
         let mut control = ::std::vec![0u8; cmsg_space(fds.len())];
         let len = (CMSG_HDR + fds.len() * 4) as CmsgLen;
@@ -133,8 +117,6 @@ mod almide_unix_sys {
         if w == 8 { u64::from_ne_bytes(lb) as usize } else { u32::from_ne_bytes([lb[0], lb[1], lb[2], lb[3]]) as usize }
     }
 
-    /// The descriptors of every SCM_RIGHTS message in the first `total`
-    /// bytes of `control`.
     fn rights_in(control: &[u8], total: usize) -> std::vec::Vec<i32> {
         let w = std::mem::size_of::<CmsgLen>();
         let mut at = 0usize;

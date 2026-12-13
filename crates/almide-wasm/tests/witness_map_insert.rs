@@ -1,12 +1,3 @@
-//! #2758 (#1696 step 4) — the `m[k] = v` statement (`IrStmtKind::MapInsert`)
-//! in the structural witness. Its in-place window (map_inplace.rs) is the
-//! one in-place map insert takes: the key and the value go through
-//! `lower_arg` under `Retain` (a borrowed handle shares, an owned one moves
-//! into the map), and the var's block is rebound (`witness_mut_rebind`: the
-//! old credit released, the block now in the slot held). The write-back
-//! fallback (a cell, a `mut` parameter) is the in-place insert form's, which
-//! rebinds the var the same way. No new event letter.
-
 use std::collections::BTreeMap;
 
 fn witnesses(fixture: &str) -> BTreeMap<String, String> {
@@ -23,8 +14,6 @@ fn accepted(cert: &str) -> bool {
     almide_verify::check(almide_verify::Property::Ownership, cert.as_bytes())
 }
 
-/// The frames that declined `stmt:MapInsert` before the statement was
-/// admitted. One `main` now stops at a later bucket (`forin-map`).
 const FRAMES: [(&str, &str); 10] = [
     ("declaration_literal_domain", "main"),
     ("map_entries_reclaim", "counter"),
@@ -40,7 +29,6 @@ const FRAMES: [(&str, &str); 10] = [
 
 #[test]
 fn a_map_index_write_witnesses_through_the_in_place_window() {
-    // ONE test: the witness sink is process-global.
     let mut by_fixture: BTreeMap<&str, BTreeMap<String, String>> = BTreeMap::new();
     for (f, _) in FRAMES {
         by_fixture.entry(f).or_insert_with(|| witnesses(f));
@@ -54,16 +42,10 @@ fn a_map_index_write_witnesses_through_the_in_place_window() {
             assert!(accepted(cert), "{f}/{name}: the portable checker must accept {cert:?}");
         }
     }
-    // `var m = map.new(); for i in 0..<n { m[i * stride] = i }; m`: the map
-    // is loop-carried; each iteration receives the block, reads it (`b`),
-    // and the window's rebind releases it (`ibd`) and holds the block now
-    // in the slot, which the iteration hands on.
     let build = &by_fixture["map_index_order"]["build"];
     assert_eq!(build, "im\n\nim\n\nibd\nibamd\n");
     let counter = &by_fixture["map_entries_reclaim"]["counter"];
     assert!(counter.starts_with("ibd\nibd\nim\nibabdbd\n"), "{counter:?}");
-    // A rebind that forgets the old block's release, or releases it twice,
-    // is refused.
     for (bad, what) in [("im\n\nim\n\nib\nibamd\n", "old block kept"), ("im\n\nim\n\nibdd\nibamd\n", "old block released twice")] {
         assert!(!accepted(bad), "{what}: the checker must refuse {bad:?}");
     }

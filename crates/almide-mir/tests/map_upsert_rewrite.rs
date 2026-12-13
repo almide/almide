@@ -1,10 +1,3 @@
-//! `m[k] = e(map.get(m, k) ?? d)` is ONE keyed operation on the native
-//! render (`native_map_upsert`): a `map.upsert` whose update closure is `e`
-//! over the slot's value and whose `init` is `e(d)`. Spelled literally it is
-//! a `map.get` followed by a `map.set` of the same key — two probes per
-//! update. Every refused shape below keeps that two-step form: `init` runs on
-//! every call, so the rule admits only what is total and cannot observe `m`.
-
 fn render(src: &str) -> String {
     let src = src.to_string();
     std::thread::Builder::new()
@@ -15,7 +8,6 @@ fn render(src: &str) -> String {
         .expect("join")
 }
 
-/// The rendered `main` of a program whose loop body is `update`.
 fn main_with(decls: &str, map_ty: &str, items: &str, update: &str) -> String {
     let code = render(&format!(
         "let bonus = 3\n\nfn main() -> Unit = {{\n  let step = 2\n  var total = 0\n  {decls}\n  var m: {map_ty} = map.new()\n  \
@@ -30,8 +22,6 @@ fn count(main: &str, call: &str) -> usize {
     main.lines().filter(|l| l.contains(call)).count()
 }
 
-/// The separate writes of `main`: a `map.set`, consuming or in place, the
-/// key handed over or by reference.
 fn sets(main: &str) -> usize {
     count(main, "almide_rt_map_set(") + count(main, "almide_rt_map_set_mut(") + count(main, "almide_rt_map_set_mut_by_ref(")
 }

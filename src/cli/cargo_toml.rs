@@ -1,9 +1,3 @@
-//! The `Cargo.toml` of a generated crate: the template, the runtime crates
-//! it always declares, and the `[native-deps]` it gains per target (#3350).
-//! Part of the native build recipe — `build_environment_key` hashes this
-//! file's source into every cache key.
-
-/// Cargo.toml template for generated Rust projects (without HTTP/TLS).
 pub(super) const GENERATED_CARGO_TOML: &str = r#"[package]
 name = "almide-out"
 version = "0.1.0"
@@ -48,25 +42,8 @@ lto = true
 codegen-units = 1
 "#;
 
-/// The runtime part of a v1 trust-spine render (#4006), built as a crate of
-/// its own. Owner ruling 2026-11-02: the runtime — the shared string buffer
-/// and the runtime bodies the render takes along — is compiled as v0 compiles
-/// its runtime rlib, without debug assertions (std's ub_checks inside every
-/// runtime loop cost a string scan 1.29x the standard build), and with
-/// overflow checks pinned off; the program's own code keeps `[profile.dev]`
-/// unchanged, its debug assertions included. The runtime's `unsafe` stays
-/// judged by Miri and ASan on the single-file render
-/// (`scripts/miri-asan-slice.sh`).
 pub(super) const RT_CRATE: &str = almide_mir::render_native::RT_MOD;
 
-/// The manifest lines the program crate gains when its runtime is split out.
-///
-/// Neither crate carries debug info, as v0's rustc fast path compiles both its
-/// runtime rlib and the program without `-g`: a certified render binds every
-/// value to its own `let`, and each `let` opens a nested debug scope, so a long
-/// straight-line `main` (thousands of bindings) overflowed LLVM's recursive
-/// DWARF scope walk — rustc died with SIGSEGV even at `line-tables-only` — and
-/// the debug info was most of the cold build's extra cost over v0 (#3829).
 pub(super) fn runtime_crate_manifest_lines() -> String {
     format!(
         "\n[dependencies.{RT_CRATE}]\npath = \"{RT_CRATE}\"\n\n\
@@ -78,19 +55,11 @@ pub(super) fn runtime_crate_manifest_lines() -> String {
     )
 }
 
-/// The runtime crate's own manifest.
 pub(super) fn runtime_crate_manifest(runtime: &str) -> String {
     let base = format!("[package]\nname = \"{RT_CRATE}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\npath = \"src/lib.rs\"\n");
-    // Dependencies belong to the crate containing their uses. Declaring TLS
-    // only on the program does not make it visible inside the split runtime.
     build_cargo_toml(&base, &generated_crate_deps(runtime, &[]))
 }
 
-/// Split a render's runtime module out: `(program, runtime crate root)`, or
-/// `None` for a render without one (a fan program keeps a single crate, its
-/// output macros and exit routing reaching the runtime's items). The program
-/// keeps the `pub use` of the runtime that follows the module, now naming the
-/// crate.
 pub(super) fn split_runtime_crate(code: &str) -> Option<(String, String)> {
     use almide_mir::render_native::{RT_MOD_BEGIN, RT_MOD_END};
     let b = code.find(RT_MOD_BEGIN)?;
@@ -101,21 +70,10 @@ pub(super) fn split_runtime_crate(code: &str) -> Option<(String, String)> {
     Some((program, format!("{body}\n")))
 }
 
-/// Does the generated code use a runtime module whose source needs a crate?
-/// (The cdylib/bin/test fast paths that skip cargo ask exactly this.)
 pub(super) fn needs_runtime_crates(rs_code: &str) -> bool {
     !almide_codegen::runtime_crate_deps(rs_code).is_empty()
 }
 
-/// Every crate dependency of a generated project, on EVERY build route (bin,
-/// `--cdylib`, `--repr-c`, test, `almide run`, #3346): `[native-deps]` first
-/// (the user's spelling of a crate wins), then the runtime's
-/// (`almide_codegen::runtime_crate_deps`) minus any crate the user already
-/// declared for every target — so declaring `flate2` yourself (the #3346
-/// workaround) never writes a second `flate2` key. A user crate declared only
-/// under `[target.'cfg(...)'.native-deps]` (#3350) does not stand in for the
-/// runtime's: the runtime needs it on every target, so both are written, one
-/// in `[dependencies]` and one in that target's table (Cargo merges them).
 pub(super) fn generated_crate_deps(rs_code: &str, native_deps: &[crate::project::NativeDep]) -> Vec<crate::project::NativeDep> {
     let mut deps = native_deps.to_vec();
     for (name, spec) in almide_codegen::runtime_crate_deps(rs_code) {
@@ -126,10 +84,6 @@ pub(super) fn generated_crate_deps(rs_code: &str, native_deps: &[crate::project:
     deps
 }
 
-/// The Cargo.toml table a native dep is written under: `[dependencies]`, or
-/// `[target.<key>.dependencies]` for a `[target.<key>.native-deps]` entry
-/// (#3350). The key is quoted as a TOML literal string — a `cfg(...)` holds
-/// `"` — or as a basic string when it also holds `'`.
 fn dependency_table_header(target: Option<&str>) -> String {
     match target {
         None => "[dependencies]".to_string(),
@@ -138,9 +92,6 @@ fn dependency_table_header(target: Option<&str>) -> String {
     }
 }
 
-/// The byte range of the table `header` opens in `toml` — from just after
-/// the header line to the next table header (or the end) — or `None` when
-/// `toml` has no such table.
 fn table_body(toml: &str, header: &str) -> Option<std::ops::Range<usize>> {
     let mut offset = 0;
     let mut start = None;
@@ -157,18 +108,12 @@ fn table_body(toml: &str, header: &str) -> Option<std::ops::Range<usize>> {
     start.map(|s| s..toml.len())
 }
 
-/// Does `body` (a table's lines) assign `name`?
 fn assigns(body: &str, name: &str) -> bool {
     body.lines().any(|l| {
         l.trim_start().strip_prefix(name).is_some_and(|rest| rest.trim_start().starts_with('='))
     })
 }
 
-/// Write `dep` into its table of `toml` ([`dependency_table_header`]): at the
-/// end of the table, so deps keep the order they are given in; creating the
-/// table at the end of the file when absent. A crate the table already
-/// declares is left as it is — the base template may carry it (e.g. rayon in
-/// the ML profile), and a second key is a Cargo hard error (#646).
 pub(super) fn insert_cargo_dep(toml: &mut String, dep: &crate::project::NativeDep) {
     let header = dependency_table_header(dep.target.as_deref());
     let line = if dep.spec.starts_with('{') {
@@ -182,8 +127,6 @@ pub(super) fn insert_cargo_dep(toml: &mut String, dep: &crate::project::NativeDe
     match table_body(toml, &header) {
         Some(body) if assigns(&toml[body.clone()], &dep.name) => {}
         Some(body) => {
-            // After the table's last entry, before the blank lines that
-            // separate it from the next table.
             let last = body.start + toml[body.clone()].trim_end().len();
             let at = if last == body.start {
                 body.start
@@ -196,15 +139,7 @@ pub(super) fn insert_cargo_dep(toml: &mut String, dep: &crate::project::NativeDe
     }
 }
 
-/// `--cfg almide_par` enables the rayon-backed parallel runtime paths. The cfg
-/// follows the DEPENDENCY: inject it only when the generated project's Cargo.toml
-/// declares rayon (e.g. via `[native-deps]` — the nn repos do) — the base template
-/// carries no external crates (#739), so an unconditional cfg would make ANY
-/// matrix-using program fail to resolve `rayon::prelude` (E0433). Without the cfg
-/// the runtime compiles its serial side, exactly like the raw-rustc test harness.
 pub(super) fn inject_almide_par_if_rayon(cmd: &mut std::process::Command, project_dir: &std::path::Path) {
-    // Only an unconditional rayon counts: one under a `[target.…]` table
-    // (#3350) is absent on other targets, where the cfg would break the build.
     let has_rayon = std::fs::read_to_string(project_dir.join("Cargo.toml"))
         .map(|t| table_body(&t, "[dependencies]").is_some_and(|body| assigns(&t[body], "rayon")))
         .unwrap_or(false);
@@ -216,9 +151,6 @@ pub(super) fn inject_almide_par_if_rayon(cmd: &mut std::process::Command, projec
     }
 }
 
-/// Build a Cargo.toml string by writing each native dep into its table:
-/// `[dependencies]`, or `[target.<key>.dependencies]` for a target-specific
-/// one (#3350). See [`insert_cargo_dep`].
 pub(super) fn build_cargo_toml(base_toml: &str, native_deps: &[crate::project::NativeDep]) -> String {
     let mut toml = base_toml.to_string();
     for dep in native_deps {
@@ -249,8 +181,6 @@ mod tests {
         NativeDep { name: name.into(), spec: spec.into(), target: target.map(str::to_string) }
     }
 
-    /// The `(table, name, spec)` triples of a generated manifest, read back as
-    /// TOML — what Cargo will see, not what the text looks like.
     fn deps_of(manifest: &str) -> Vec<(String, String, String)> {
         let doc: toml::Table = toml::from_str(manifest).unwrap_or_else(|e| panic!("not TOML ({e}):\n{manifest}"));
         let mut out = Vec::new();
@@ -302,9 +232,6 @@ mod tests {
         assert!(got.contains(&(odd.into(), "odd".into(), "\"1\"".into())), "{manifest}");
     }
 
-    /// The runtime's crates (#3346) compose with target tables: a user crate
-    /// declared only for one target does not stand in for the runtime's
-    /// unconditional one, while an unconditional user crate still does.
     #[test]
     fn a_runtime_crate_is_declared_for_every_target_even_when_the_user_gates_one() {
         let code = "fn f() { almide_rt_zlib_deflate(); }";
@@ -320,10 +247,6 @@ mod tests {
         assert_eq!(flate[0].2, "\"1.0.30\"", "the user's spelling wins");
     }
 
-    /// A dependency package's native deps are written into the finished
-    /// manifest one at a time (`CrateInputs::apply`): into the right table,
-    /// never twice, and a name that merely CONTAINS a declared one (the old
-    /// `contains` check skipped `rand` because of `rand_core`) still lands.
     #[test]
     fn a_dependency_packages_native_deps_join_the_right_tables() {
         let mut manifest = build_cargo_toml(GENERATED_CARGO_TOML, &[dep("rand_core", "0.6", None), dep("jni", "0.21", Some(ANDROID))]);

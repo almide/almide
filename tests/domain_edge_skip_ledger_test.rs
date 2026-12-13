@@ -1,29 +1,3 @@
-//! The domain-edge matrix must not skip a signature SILENTLY (#2402).
-//!
-//! `tools/domain_edge_matrix.py` skips a slot whose parameter or return type
-//! it cannot synthesize, and used to print only the COUNT. For `json` that
-//! count was 12, nobody read it back, and it held the path-index signature
-//! (now `value.index(p: Path, i: Int)`) — the one that carried #2396 (a
-//! wasm-only i32 truncation of the path index). The skipped population is now named in the tool's coverage
-//! line, written to `proofs/domain-edges.toml` as `[[skip]]` rows, and
-//! `scripts/check-domain-edges.sh` diffs it both ways: a skip that APPEARS is
-//! coverage lost and fails; a declared skip that becomes buildable must have
-//! its row deleted.
-//!
-//! This is the negative test for that direction. It forges a copy of
-//! `stdlib/value.almd` in which the PUBLIC `value.index` takes a parameter type
-//! the tables do not know (`Widget`), points the tool at the forged directory,
-//! and asserts that (1) the coverage line names `value.index(i)` with the
-//! reason, and (2) the gate exits non-zero naming it as an UNDECLARED skip.
-//! The forged fn keeps a public name on purpose: a self-host helper would be
-//! attributed to the "outside the public surface" list rather than a skip, and
-//! the failure this guards against is a type leaving the tables under a
-//! signature the matrix is supposed to measure.
-//!
-//! The positive control runs the same steps on the real `stdlib/` and expects
-//! the gate to pass with `value.index(i)` exercised — so a broken harness cannot
-//! report a vacuous red.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -51,7 +25,6 @@ fn python_available() -> bool {
     Command::new("python3").arg("--version").output().is_ok()
 }
 
-/// Run the tool in `--skips-only` mode over `stdlib_dir`, scoped to value.
 fn measure(bin: &str, stdlib_dir: &Path, out: &Path) -> String {
     let p = Command::new("python3")
         .arg(repo().join("tools/domain_edge_matrix.py"))
@@ -78,7 +51,6 @@ fn measure(bin: &str, stdlib_dir: &Path, out: &Path) -> String {
     stdout
 }
 
-/// Diff a measured JSON against the committed ledger, scoped to value.
 fn gate(measured: &Path) -> (bool, String) {
     let p = Command::new("bash")
         .arg(repo().join("scripts/check-domain-edges.sh"))
@@ -104,7 +76,6 @@ fn a_forged_unbuildable_public_signature_is_named_and_fails_the_gate() {
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).unwrap();
 
-    // Forge: the PUBLIC `value.index` now takes a type the tables cannot build.
     let src = std::fs::read_to_string(repo().join("stdlib/value.almd")).unwrap();
     let needle = "fn index(p: Path, i: Int) -> Path =";
     assert!(

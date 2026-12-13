@@ -1,28 +1,8 @@
-// The native self-host link (#4006) — include!-spliced into `pipeline.rs`
-// through pipeline_native_rungs.rs, sharing that module's imports.
-//
-// A stdlib call the program makes by a registry CALL name (`list.get_str`,
-// `__list_concat_rc`, …) is served by a pure-Almide body that DECLARES itself
-// (`@implements`, `self_host_registry::self_host_runtime()` — the table the
-// wasm leg and the interp oracle link from). The native render links the same
-// bodies: each one is lowered to MIR from its embedded source, under its
-// registry IMPL name (the name the meter plan keys its entry exemption on),
-// and every call site is retargeted from the call name to that impl name.
-// The linked functions go through the same subset check, ownership
-// verification and certificate as user functions — a linked body is
-// certified, not trusted. A refused body walls unless every path to it is
-// cut by a declared native_hof runtime call. Those calls keep the existing
-// trusted-runtime boundary and must pass its per-site checks and witness.
-
-/// The module a registry source is checked as: the one module every entry
-/// names, if any (`self_host_source_to_ir`, and the declared signature table
-/// in registry_sig.rs, which must name and type its fns the same way).
 pub(crate) fn self_host_owner<'a>(entries: &[(&str, &'a str)]) -> Option<&'a str> {
     let mut modules = entries.iter().filter_map(|(_, call)| call.split_once('.').map(|(m, _)| m));
     modules.next().filter(|first| modules.all(|m| m == *first))
 }
 
-/// One linked registry source: its IR (signatures, Result shapes) and layouts.
 struct LinkedSelfHost {
     ir: almide_ir::IrProgram,
     record_layouts: crate::lower::RecordLayouts,
@@ -30,11 +10,6 @@ struct LinkedSelfHost {
     renames: std::collections::BTreeMap<String, String>,
 }
 
-/// Lower ONE registry source the way the interp oracle does: checked as its
-/// owning module (the one module every entry names, if any) and lowered in
-/// stdlib mode, so its internal prims are admitted. The registry signature
-/// table (registry_sig.rs) reads the same lowering, so both see one name per
-/// impl (#4685).
 pub(crate) fn self_host_source_to_ir(
     source: &str,
     entries: &[(&str, &'static str)],
@@ -47,23 +22,13 @@ pub(crate) fn self_host_source_to_ir(
     Ok(almide_frontend::lower::lower_stdlib_program(&prog, &checker.env, &checker.type_map))
 }
 
-/// The registry's call table: call name → (source, impl name), and source →
-/// its entries. The first registry entry of a call name wins. Whether the
-/// native runtime floor already serves a call (it then keeps that route) is
-/// asked per call the program makes ([`served_natively`]), not per registry
-/// entry: the floor's answer derives the call's runtime closure, and doing that
-/// for every registry entry was half of a small program's `almide build`
-/// (#4595).
 type SelfHostCallTable = (
     std::collections::BTreeMap<&'static str, (&'static str, &'static str)>,
     std::collections::BTreeMap<&'static str, &'static [(&'static str, &'static str)]>,
 );
 
-/// Build the [`SelfHostCallTable`] from `self_host_runtime()`.
 fn self_host_call_table() -> SelfHostCallTable {
     use std::collections::BTreeMap;
-    // call name → (source, impl name); impl name → source.
-    // A call the native runtime floor already serves keeps that route.
     let mut by_call: BTreeMap<&'static str, (&'static str, &'static str)> = BTreeMap::new();
     let mut entries_of: BTreeMap<&'static str, &'static [(&'static str, &'static str)]> = BTreeMap::new();
     for (src, pairs) in crate::mir_ops::self_host_runtime() {
@@ -75,16 +40,12 @@ fn self_host_call_table() -> SelfHostCallTable {
     (by_call, entries_of)
 }
 
-/// Does the native render serve `call` itself (a shim, the runtime floor, or
-/// the list-concat lowering)? Such a call keeps that route and is never
-/// retargeted onto a self-host body.
 fn served_natively(call: &str) -> bool {
     crate::render_native_shims::shim(call).is_some()
         || crate::native_floor::declared(call).is_some()
         || crate::native_list_ops::is_list_concat(call)
 }
 
-/// The link's working state across its fixpoint rounds.
 type NativeHostResults = std::collections::BTreeMap<String, std::collections::BTreeSet<crate::ValueId>>;
 
 struct SelfHostLinker<'u> {
@@ -100,20 +61,15 @@ struct SelfHostLinker<'u> {
 }
 
 impl SelfHostLinker<'_> {
-    /// A name clash walls at the user fn that holds the name.
     fn clash(&self, name: &str) -> LowerError {
         let span = self.user_ir.functions.iter().find(|f| f.name.as_str() == name).and_then(|f| f.body.span);
         LowerError::at(span, format!("native: the self-host body `{name}` shares its name with a user fn"))
     }
 
-    /// Retarget one undefined call name onto its impl name. `Ok(None)` = not a
-    /// registry call (left as is); `Ok(Some((src, impl)))` = served by `src`.
     fn retarget_call(
         &mut self,
         name: &mut String,
     ) -> Result<Option<(&'static str, String)>, LowerError> {
-        // A registry call the declared floor serves keeps that route, even
-        // where a linked source carries a body of the same name.
         if self.by_call.contains_key(name.as_str()) && crate::native_floor::declared(name).is_some() {
             return Ok(None);
         }
@@ -127,14 +83,12 @@ impl SelfHostLinker<'_> {
             None => match self.linked_srcs.iter().find(|(_, &i)| {
                 self.linked[i].ir.functions.iter().any(|g| g.name.as_str() == name.as_str())
             }) {
-                // A sibling helper of an already-linked body.
                 Some((&src, _)) => Ok(Some((src, name.clone()))),
                 None => Ok(None),
             },
         }
     }
 
-    /// Retarget registry call names onto impl names, and collect what is missing.
     fn collect_wanted(
         &mut self,
         functions: &mut [crate::MirFunction],
@@ -143,8 +97,6 @@ impl SelfHostLinker<'_> {
         let mut wanted: Vec<(&'static str, String)> = Vec::new();
         for f in functions.iter_mut() {
             for op in &mut f.ops {
-                // Preserve the source host's cap-as-tag layout before retargeting
-                // this particular call to a linked implementation name.
                 if let crate::Op::CallFn { name, dst: Some(dst), .. } = op {
                     if crate::native_result_rewrite::host_uses_cap_tag(name) {
                         self.host_results.entry(f.name.clone()).or_default().insert(*dst);
@@ -163,7 +115,6 @@ impl SelfHostLinker<'_> {
         Ok(wanted)
     }
 
-    /// The index of `src`'s linked IR, lowering it on first use.
     fn source_index(&mut self, src: &'static str) -> Result<usize, LowerError> {
         if let Some(&i) = self.linked_srcs.get(src) {
             return Ok(i);
@@ -182,7 +133,6 @@ impl SelfHostLinker<'_> {
         Ok(self.linked.len() - 1)
     }
 
-    /// Link ONE wanted impl fn (and the helpers its lowering emits).
     fn link_one(
         &mut self,
         functions: &mut Vec<crate::MirFunction>,
@@ -198,7 +148,6 @@ impl SelfHostLinker<'_> {
         let at = self.source_index(src)?;
         let sh = &self.linked[at];
         let Some(func) = sh.ir.functions.iter().find(|g| g.name.as_str() == impl_fn) else {
-            // Left unresolved: the render walls on the call itself.
             self.done.insert(impl_fn);
             return Ok(());
         };
@@ -222,7 +171,6 @@ impl SelfHostLinker<'_> {
         let all = match lowered {
             Ok(all) => all,
             Err(error) => {
-                // A failed attempt must not seed another function's type facts.
                 crate::render_native_rec::restore_link_checkpoint(recs);
                 crate::lambda_sigs::restore(lambdas);
                 crate::option_blocks::restore(options);
@@ -243,9 +191,6 @@ impl SelfHostLinker<'_> {
     }
 }
 
-/// A linked source's internal mutable calls need the ordinary write-back
-/// transform too. Its registered entries are already called from lowered
-/// MIR, so refuse any entry ABI change instead of silently changing callers.
 fn prepare_self_host_mutable_values(
     ir: &mut almide_ir::IrProgram,
     entries: &[(&str, &str)],
@@ -267,10 +212,6 @@ fn prepare_self_host_mutable_values(
     Ok(())
 }
 
-/// Registry sources are checked in their own scope. Preserve that scope when
-/// a user function (or another linked source) has the same spelling. Rewrite
-/// local references with definitions; registry call names are mapped by the
-/// linker using the returned table. Non-conflicting programs keep their names.
 fn namespace_self_host_conflicts(
     ir: &mut almide_ir::IrProgram,
     occupied: &std::collections::BTreeSet<String>,
@@ -355,8 +296,6 @@ mod native_self_host_preparation_tests {
     }
 }
 
-/// Link every registry body the program (transitively) calls. Returns the
-/// linked sources, for the signature table and the Result rewrite.
 fn link_native_self_host(
     functions: &mut Vec<crate::MirFunction>,
     user_ir: &almide_ir::IrProgram,

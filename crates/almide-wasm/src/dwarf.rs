@@ -1,23 +1,3 @@
-//! #1315: the recorded lines as DWARF custom sections of the SHIPPED module.
-//!
-//! The "DWARF for WebAssembly" convention (the one LLVM/Emscripten emit and
-//! Chrome DevTools, wasmtime and lldb read): 32-bit addresses, and an
-//! address is a byte offset from the start of the Code section's CONTENTS
-//! (the function-count LEB included). A function's `DW_AT_low_pc` is the
-//! start of its body (its locals vector, right after the body-size LEB),
-//! `DW_AT_high_pc` its length; the line rows address instructions.
-//!
-//! The record names instructions by ordinal in the EMITTED module; the
-//! bytes that ship may be a re-encoding of it (the stock-WASI transform
-//! renumbers calls, puts `proc_exit` in front of every `unreachable`, prunes
-//! dead functions). Each recorded function is found in the shipped module
-//! through `def_map` (the transform's defined-function map), and its
-//! instructions are aligned to the shipped ones in order, an inserted
-//! instruction taking the line of the instruction it was inserted before. A
-//! function whose alignment fails ships without rows (counted in
-//! [`DwarfStats::skipped`]) — a row that names the wrong line is worse than
-//! none.
-
 use std::collections::hash_map::DefaultHasher;
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
@@ -29,7 +9,6 @@ use gimli::{constants, Encoding, Format, LineEncoding, LittleEndian};
 
 use super::{FnLines, LineTable, Loc};
 
-/// The DWARF version written: 4 is what every wasm consumer reads.
 const DWARF_VERSION: u16 = 4;
 
 /// What [`attach_dwarf`] reads.
@@ -64,10 +43,8 @@ pub struct DwarfStats {
 }
 
 struct Body {
-    /// Absolute offsets: the body's start (its locals) and end.
     start: usize,
     end: usize,
-    /// (absolute offset, operator kind) per instruction.
     ops: Vec<(usize, u64)>,
 }
 
@@ -97,8 +74,6 @@ fn parse(bytes: &[u8]) -> Result<Parsed, String> {
             }
             Payload::CodeSectionStart { unchecked_range, .. } => p.code_start = unchecked_range.start as usize,
             Payload::CodeSectionEntry(body) => {
-                // `range()` is the body after its size LEB: the locals
-                // vector first, which is the function's address.
                 let range = body.range();
                 let mut ops = body.get_operators_reader().map_err(|e| e.to_string())?;
                 let mut v = Vec::new();
@@ -114,8 +89,6 @@ fn parse(bytes: &[u8]) -> Result<Parsed, String> {
     Ok(p)
 }
 
-/// `src` instructions in order inside `dst` (which may hold more): the
-/// position of each, or `None` when `dst` is not such a superset.
 fn align(src: &[u64], dst: &[u64]) -> Option<Vec<usize>> {
     let mut j = 0;
     let mut out = Vec::with_capacity(src.len());
@@ -132,7 +105,6 @@ fn align(src: &[u64], dst: &[u64]) -> Option<Vec<usize>> {
     Some(out)
 }
 
-/// One shipped function's rows: (offset from its body start, position).
 struct Seq<'a> {
     f: &'a FnLines,
     start: u64,
@@ -156,7 +128,6 @@ fn sequence<'a>(f: &'a FnLines, em: &Parsed, sh: &Parsed, def_map: Option<&[Opti
     let at = align(&src_kinds, &dst_kinds)?;
     let mut rows: Vec<(u64, Option<Loc>)> = Vec::new();
     for (k, loc) in f.ops.iter().enumerate() {
-        // An instruction inserted in front of `k` takes `k`'s line.
         let first = if k == 0 { 0 } else { at[k - 1] + 1 };
         let off = (dst.ops[first].0 - dst.start) as u64;
         let same = rows.last().is_some_and(|(_, l)| same_line(l, loc));
@@ -175,7 +146,6 @@ fn same_line(a: &Option<Loc>, b: &Option<Loc>) -> bool {
     }
 }
 
-/// The file a var space's source lives in.
 fn file_of(t: &LineTable, space: u32, entry: &str) -> String {
     match t.units.get(space as usize).map(String::as_str) {
         None | Some("") => entry.to_string(),

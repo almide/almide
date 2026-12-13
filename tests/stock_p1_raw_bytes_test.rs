@@ -1,21 +1,3 @@
-//! #4391 (C-449, C-450): the stock WASI preview-1 artifact never turns host
-//! bytes that are not UTF-8 into a String, whatever runtime hosts it.
-//! wasmtime refuses such an argument or variable before the module starts,
-//! and refuses a directory holding such a name (`ilseq`), so this test is the
-//! host that does not: its own `wasi_snapshot_preview1` imports hand the
-//! artifact the raw bytes, and the program must read what native reads.
-//!
-//! - `env.args`: an argument's lossy decode;
-//! - `env.get`: `none` for a variable whose value is not UTF-8 (C-133);
-//! - `env.vars`: that variable left out (C-439);
-//! - `fs.list_dir` / `fs.walk` / `fs.glob`: each name's lossy decode, sorted
-//!   by the decoded bytes (C-272's order), the walk still descending by the
-//!   raw name;
-//! - `env.cwd` / `fs.temp_dir`: the lossy decode of `PWD` / `TMPDIR`.
-//!
-//! Negative control: before #4391 the guest and the fs service copied the
-//! bytes raw — the argument printed `[97, 128, 98]`, `env.get` answered
-//! `some`, and the names listed raw in raw order.
 #![cfg(all(unix, feature = "embedded-host"))]
 
 use std::collections::HashMap;
@@ -32,9 +14,6 @@ fn almide() -> &'static str {
     env!("CARGO_BIN_EXE_almide")
 }
 
-/// The host's whole world: argv, environ, and directories by their path
-/// under the root preopen (fd 3, "/"): `Ok(names)` lists, `Err(errno)` is
-/// what `fd_readdir` answers for it.
 #[derive(Clone, Default)]
 struct World {
     argv: Vec<Vec<u8>>,
@@ -42,7 +21,6 @@ struct World {
     dirs: HashMap<Vec<u8>, Result<Vec<Vec<u8>>, i32>>,
 }
 
-/// Write `strs` NUL-terminated at `buf` and their addresses at `ptrs`.
 fn put_strings(mem: &mut [u8], ptrs: usize, buf: usize, strs: &[Vec<u8>]) {
     let mut at = buf;
     for (k, s) in strs.iter().enumerate() {
@@ -61,8 +39,6 @@ fn get32(m: &[u8], at: usize) -> usize {
     u32::from_le_bytes(m[at..at + 4].try_into().unwrap()) as usize
 }
 
-/// `fd_readdir`'s dirents for `names` from entry `cookie` on, as many as fit
-/// in `cap` bytes (the last one may be cut, as the spec allows).
 fn dirents(names: &[Vec<u8>], cookie: usize, cap: usize) -> Vec<u8> {
     let mut out = Vec::new();
     for (k, n) in names.iter().enumerate().skip(cookie) {
@@ -83,8 +59,6 @@ fn memory(c: &mut Caller<'_, ()>) -> Memory {
     }
 }
 
-/// One preview-1 import over `w`; every one the test does not serve answers
-/// ENOSYS (52).
 fn serve(name: &str, w: &World, fds: &Mutex<HashMap<usize, Vec<u8>>>, out: &Mutex<Vec<u8>>, m: &mut [u8], params: &[Val]) -> Result<i32, String> {
     let p = |k: usize| params[k].unwrap_i32() as u32 as usize;
     let sizes = |strs: &[Vec<u8>]| (strs.len() as u32, strs.iter().map(|s| s.len() as u32 + 1).sum::<u32>());
@@ -128,7 +102,6 @@ fn serve(name: &str, w: &World, fds: &Mutex<HashMap<usize, Vec<u8>>>, out: &Mute
             m[p(0)..p(0) + p(1)].fill(0);
             0
         }
-        // The root preopen, fd 3 named "/"; none past it.
         "fd_prestat_get" if p(0) == 3 => {
             m[p(1)..p(1) + 4].fill(0);
             put32(m, p(1) + 4, 1);
@@ -139,7 +112,6 @@ fn serve(name: &str, w: &World, fds: &Mutex<HashMap<usize, Vec<u8>>>, out: &Mute
             m[p(1)] = b'/';
             0
         }
-        // path_open(fd, dirflags, path, len, oflags, rights, inherit, fdflags, *fd)
         "path_open" => {
             let path = m[p(2)..p(2) + p(3)].to_vec();
             if !w.dirs.contains_key(&path) {
@@ -152,7 +124,6 @@ fn serve(name: &str, w: &World, fds: &Mutex<HashMap<usize, Vec<u8>>>, out: &Mute
             0
         }
         "fd_close" => 0,
-        // fd_readdir(fd, buf, len, cookie, *used)
         "fd_readdir" => {
             let path = fds.lock().unwrap().get(&p(0)).cloned().ok_or("readdir of an unopened fd")?;
             let cookie = params[3].unwrap_i64() as usize;
@@ -166,8 +137,6 @@ fn serve(name: &str, w: &World, fds: &Mutex<HashMap<usize, Vec<u8>>>, out: &Mute
                 Err(e) => *e,
             }
         }
-        // path_filestat_get(fd, flags, path, len, *filestat): a listed
-        // directory is a directory (3), anything else a regular file (4).
         "path_filestat_get" => {
             let path = m[p(2)..p(2) + p(3)].to_vec();
             m[p(4)..p(4) + 64].fill(0);
@@ -179,7 +148,6 @@ fn serve(name: &str, w: &World, fds: &Mutex<HashMap<usize, Vec<u8>>>, out: &Mute
     })
 }
 
-/// Run `wasm` on the raw-bytes host `w`: (stdout, exit code).
 fn run_raw(wasm: &[u8], w: World) -> (String, i32) {
     let engine = Engine::default();
     let module = Module::new(&engine, wasm).expect("module");
@@ -217,7 +185,6 @@ fn run_raw(wasm: &[u8], w: World) -> (String, i32) {
     (stdout, code)
 }
 
-/// Build `src` as the stock artifact (and, with `native`, the binary too).
 fn build(dir: &std::path::Path, src: &str, native: bool) -> (std::path::PathBuf, Vec<u8>) {
     let file = dir.join("app.almd");
     std::fs::write(&file, src).unwrap();
@@ -284,7 +251,6 @@ fn the_stock_artifact_lists_non_utf8_names_and_paths_as_their_lossy_decode() {
     let names = vec![b"f\x80g".to_vec(), b"ok".to_vec(), "é".as_bytes().to_vec(), b"\x80z".to_vec(), b"sub\x80".to_vec()];
     let mut dirs = HashMap::new();
     dirs.insert(b"d".to_vec(), Ok(names));
-    // A directory whose name is not UTF-8: the walk descends by the RAW path.
     dirs.insert(b"d/sub\x80".to_vec(), Ok(vec![b"in".to_vec()]));
     dirs.insert(b"bad".to_vec(), Err(i32::from(almide_base::fs_errno::FS_HOST_ILSEQ_WASI)));
     let world = World {
@@ -292,7 +258,6 @@ fn the_stock_artifact_lists_non_utf8_names_and_paths_as_their_lossy_decode() {
         env: vec![b"PWD=/w\x80".to_vec(), b"TMPDIR=/t\xC3".to_vec()],
         dirs,
     };
-    // Each name decoded, then sorted by the decoded bytes, as native does.
     let (f, ok, e, z, sub) = ("[102, 239, 191, 189, 103]", "[111, 107]", "[195, 169]", "[239, 191, 189, 122]", "[115, 117, 98, 239, 191, 189]");
     let path = |n: &str| format!("\"[47, 100, 47, {}\"", &n[1..]);
     let sub_in = "\"[47, 100, 47, 115, 117, 98, 239, 191, 189, 47, 105, 110]\"";

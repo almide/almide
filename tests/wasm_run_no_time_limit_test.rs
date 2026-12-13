@@ -1,18 +1,3 @@
-//! #2615: `almide run` has no time limit on either target. The embedded
-//! wasm host used to arm the in-process TEST runner's 30 s epoch watchdog
-//! on the product path too, so a program native ran to completion in 36 s
-//! died on wasm with `Error: wasm trap: interrupt` (and every loop header
-//! paid the epoch check). The watchdog is harness equipment now: only the
-//! in-process test runner arms it, and `ALMIDE_WASM_WATCHDOG_SECS` sets its
-//! period.
-//!
-//! The test keeps its runtime short by lowering that period to 1 s on the
-//! `almide run` child: a product run that arms the harness watchdog again —
-//! the only way a watchdog is armed — traps on this ~4 s program; a product
-//! run with no limit prints what native prints. The elapsed-time floor is
-//! the control: it proves the run really outlived the 1 s the knob names,
-//! so the pass is not a fast program slipping under the watchdog.
-
 use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -28,9 +13,6 @@ fn almide_bin() -> String {
     "almide".to_string()
 }
 
-/// ~4 s on either leg (Apple M-series, release build): a tail-recursive
-/// loop the structural wasm leg renders, with a result that depends on
-/// every step so no leg can skip the work.
 const SRC: &str = "fn spin(i: Int, n: Int, acc: Int) -> Int =
   if i >= n then acc else spin(i + 1, n, (acc * 31 + i) % 1000003)
 

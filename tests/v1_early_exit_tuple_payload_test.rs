@@ -1,19 +1,5 @@
-//! A `!` whose ok payload is a tuple holding heap values other than Strings — a
-//! variant, a record, a list, a map, an Option, a nested tuple — leaves the
-//! function by the early return on the certified native render (#4640), in a
-//! loop body, an `if` arm, an arm's value and a call argument. The err leaves
-//! as the callee's own carrier when callee and fn share one type, and as a
-//! fresh err of the fn's type otherwise: a generated carrier's, the scalar-Ok
-//! built-in carrier's (`Result[Int, String]`) or the String-Ok built-in
-//! carrier's (`Result[String, String]`).
-//!
-//! Each program calls its fn on inputs that stay on the ok path and on inputs
-//! that reach the err, and runs on the native leg under the ownership
-//! certificate with no fallback to the standard codegen, and on wasm.
 use std::process::Command;
 
-/// The program on the native leg under the ownership certificate with no
-/// fallback to the standard codegen, and on wasm: both print `expected`.
 fn renders_and_agrees(name: &str, source: &str, expected: &str) {
     let dir = tempfile::tempdir().expect("scratch");
     let file = dir.path().join(format!("{name}.almd"));
@@ -29,7 +15,6 @@ fn renders_and_agrees(name: &str, source: &str, expected: &str) {
     }
 }
 
-/// A `(variant, Int)` payload as an `if` arm's value; the fn's carrier is a generated one, so the err leaves as a fresh err of this fn's type.
 const TREE_INT_ARM_VALUE: &str = r##"type Tree =
   | Leaf(Int)
   | Node(Tree, Tree)
@@ -82,7 +67,6 @@ effect fn main() -> Unit = {
 }
 "##;
 
-/// A `(List[String], Bool)` payload as an `if` arm's value; the fn returns `Result[Int, String]`, the scalar-Ok built-in carrier.
 const STRS_BOOL_SCALAR_CARRIER: &str = r##"type Tree =
   | Leaf(Int)
   | Node(Tree, Tree)
@@ -135,7 +119,6 @@ effect fn main() -> Unit = {
 }
 "##;
 
-/// A `(List[variant], record)` payload as an `if` arm's value; the fn returns `Result[String, String]`, the String-Ok built-in carrier.
 const TREES_REC_STRING_CARRIER: &str = r##"type Tree =
   | Leaf(Int)
   | Node(Tree, Tree)
@@ -188,7 +171,6 @@ effect fn main() -> Unit = {
 }
 "##;
 
-/// A `(List[(String, variant)], variant)` payload handed to a call as its argument, with a variant error type.
 const PAIRS_TREE_CALL_ARG: &str = r##"type Tree =
   | Leaf(Int)
   | Node(Tree, Tree)
@@ -236,7 +218,6 @@ effect fn main() -> Unit = {
 }
 "##;
 
-/// A `((String, variant), Int)` payload as an `if` arm's value; callee and fn have one type, so the carrier is handed back as it stands.
 const NESTED_SAME_TYPE: &str = r##"type Tree =
   | Leaf(Int)
   | Node(Tree, Tree)
@@ -289,7 +270,6 @@ effect fn main() -> Unit = {
 }
 "##;
 
-/// A `(Map[String, Int], String)` payload destructured in a `while` body, with a variant error type and heap locals live at the exit.
 const MAP_STR_WHILE: &str = r##"type Tree =
   | Leaf(Int)
   | Node(Tree, Tree)
@@ -344,7 +324,6 @@ effect fn main() -> Unit = {
 }
 "##;
 
-/// An `(Option[String], Int)` payload as an `if` arm's value under the scalar-Ok built-in carrier, with heap locals live at the exit.
 const OPTION_ARM_VALUE: &str = r##"type Tree =
   | Leaf(Int)
   | Node(Tree, Tree)
@@ -397,7 +376,6 @@ effect fn main() -> Unit = {
 }
 "##;
 
-/// A `(record, Int)` payload destructured in an `if` arm inside a loop, with a variant error type.
 const RECORD_IF_ARM: &str = r##"type Tree =
   | Leaf(Int)
   | Node(Tree, Tree)
@@ -452,7 +430,6 @@ effect fn main() -> Unit = {
 }
 "##;
 
-/// An `(Int, variant, String)` payload bound whole in a `for` body, with a variant error type.
 const TRIPLE_FOR_BODY: &str = r##"type Tree =
   | Leaf(Int)
   | Node(Tree, Tree)

@@ -1,22 +1,4 @@
-// The scalar-loop Result delivery of LowerCtx, include!-spliced back from mod_p3.rs.
 impl LowerCtx {
-    /// Extracted from [`Self::lower_stmt_assign_scalar_loop`] (codopsy r2, #852): the
-    /// `ResultOk`/`ResultErr` arm's repr dispatch — decides which Result-block builder
-    /// (cap-tag str vs len-as-tag Ok/Err) materializes the delivered base value.
-    /// `value` is the reassigned constructor; `expr` is its payload.
-    ///
-    /// Repr dispatch: a HEAP-Ok Result (`Result[String,_]` — base64
-    /// decode_chunks) is the cap-tag block `materialize_result_str`
-    /// builds; a SCALAR-Ok Result (`Result[Int,String]` — the
-    /// early-return `res` accumulator) is the LEN-AS-TAG family, so
-    /// routing it through the str builder emitted a scalar payload
-    /// into a handle slot — invalid wasm (i32/i64 mismatch) that
-    /// ESCAPED the render wall (probe-confirmed). Build len-tag:
-    /// Ok → `materialize_result_ok` (len 0, scalar @12); Err →
-    /// `materialize_opt_str_some` (len 1, owned String @12 — the
-    /// same physical block `try_lower_result_err_variant_ctor`
-    /// uses; the slot's bind-time tracking already frees slot-0
-    /// on the Err path via DropListStr).
     fn lower_scalar_loop_result_delivery(
         &mut self,
         value: &IrExpr,

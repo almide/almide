@@ -1,47 +1,16 @@
-//! Borrowed loop slots on the native render (#3550 carries, no perf loss).
-//!
-//! The loop conversion of a self tail call carries a heap parameter in an
-//! owned slot: `Dup s = p` on entry, a rebind `Dup n = child; Drop s;
-//! SetLocal s = n` per round, and a release after the loop. The standard
-//! codegen recurses on `&p` instead. When the slot only ever takes payloads
-//! read out of itself and everything else only reads it, it needs no
-//! reference of its own: each value it takes is a part of the caller's
-//! argument, which the caller keeps alive and unchanged for the whole call.
-//! Such a slot becomes the borrowed parameter itself, re-pointed at the
-//! payload — no copy on entry (so the caller copies nothing either), no copy
-//! per round, no release.
-//!
-//! A slot qualifies when:
-//! * its parameter is a record or variant, named by one op only: its copy
-//!   into the slot, at the top level of the body;
-//! * every other op naming the slot reads it — its handle, a scalar slot
-//!   read, an argument a call only borrows — or releases it;
-//! * every rebind takes a copy chain of a payload read through the slot's own
-//!   handle in an arm whose tag test proves the variant (so the payload is a
-//!   real part of the block, never a fallback), and the chain's copies are
-//!   named by the chain and their releases only.
-//!
-//! The rewrite drops the entry copy (the slot value IS the parameter), the
-//! chain copies with their releases, and every release of the slot. The
-//! ownership certificate sees a borrowed parameter that is re-pointed at its
-//! own payloads and never released, acquired or moved.
-
 use crate::render_native::{NativeSigKind, NativeSigs};
 use crate::{CallArg, MirFunction, Op, PrimKind, ValueId};
 use std::collections::{BTreeMap, BTreeSet};
 
 thread_local! {
-    /// fn name → its borrowed slots (the parameters re-pointed in place).
     static SLOTS: std::cell::RefCell<BTreeMap<String, BTreeSet<ValueId>>> =
         const { std::cell::RefCell::new(BTreeMap::new()) };
 }
 
-/// The borrowed slots of `f` (empty unless [`rewrite`] made some).
 pub(crate) fn of(f: &MirFunction) -> BTreeSet<ValueId> {
     SLOTS.with(|m| m.borrow().get(&f.name).cloned().unwrap_or_default())
 }
 
-/// Rewrite every qualifying slot of every function.
 pub(crate) fn rewrite(functions: &mut [MirFunction], sigs: &NativeSigs) {
     SLOTS.with(|m| m.borrow_mut().clear());
     for f in functions.iter_mut() {
@@ -58,8 +27,6 @@ pub(crate) fn rewrite(functions: &mut [MirFunction], sigs: &NativeSigs) {
             let mut slots = before.clone();
             slots.insert(s);
             SLOTS.with(|m| m.borrow_mut().insert(f.name.clone(), slots));
-            // Each payload the slot takes must render as a reference into
-            // the caller's block, or the rebind would change the slot's type.
             let reads = crate::render_native_borrow_read::borrow_reads(&g);
             if payloads.iter().all(|p| reads.contains(p)) {
                 *f = g;
@@ -76,7 +43,6 @@ fn values(op: &Op) -> Vec<ValueId> {
     out
 }
 
-/// Nesting depth before each op.
 fn depths(f: &MirFunction) -> Vec<i32> {
     let mut d = 0i32;
     f.ops
@@ -94,8 +60,6 @@ fn depths(f: &MirFunction) -> Vec<i32> {
         .collect()
 }
 
-/// `f` with parameter `k`'s slot rewritten, when it qualifies: the new
-/// function, the slot's value and the payloads its rebinds take.
 fn borrow_slot(f: &MirFunction, k: usize) -> Option<(MirFunction, ValueId, Vec<ValueId>)> {
     let p = f.params[k].value;
     let named: Vec<usize> = (0..f.ops.len()).filter(|&i| values(&f.ops[i]).contains(&p)).collect();
@@ -123,11 +87,8 @@ fn borrow_slot(f: &MirFunction, k: usize) -> Option<(MirFunction, ValueId, Vec<V
     Some((g, s, plan.rebinds.values().copied().collect()))
 }
 
-/// What the rewrite of one slot removes and re-points.
 struct Plan {
-    /// Op indices that go: the slot's releases, the chain copies and theirs.
     removed: BTreeSet<usize>,
-    /// A rebind's op index → the payload read the slot now points at.
     rebinds: BTreeMap<usize, ValueId>,
 }
 
@@ -174,8 +135,6 @@ fn plan(f: &MirFunction, s: ValueId) -> Option<Plan> {
     (!rebinds.is_empty()).then_some(Plan { removed, rebinds })
 }
 
-/// Whether the call `name(args)` only lends `s` (never in a position the
-/// callee writes, never as a scalar).
 fn only_lends(name: &str, args: &[CallArg], s: ValueId) -> bool {
     args.iter().enumerate().all(|(k, a)| match a {
         CallArg::Scalar(v) => *v != s,
@@ -184,8 +143,6 @@ fn only_lends(name: &str, args: &[CallArg], s: ValueId) -> bool {
     })
 }
 
-/// [`plan`]'s chain copies: named by the chain, the rebind and their
-/// releases only; each release joins `removed`.
 fn chain_releases(
     f: &MirFunction,
     chain_values: &BTreeSet<ValueId>,
@@ -206,8 +163,6 @@ fn chain_releases(
     Some(())
 }
 
-/// `v` as a chain of copies (`Dup`) of a payload read (`LoadHandle`): the
-/// payload read and the copies.
 fn payload_chain(f: &MirFunction, mut v: ValueId, defs: &BTreeMap<ValueId, usize>) -> Option<(ValueId, Vec<ValueId>)> {
     let mut chain = Vec::new();
     loop {

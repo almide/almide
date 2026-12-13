@@ -1,10 +1,3 @@
-//! Fan Lowering Pass — strip auto-try (?) from fan spawn closures.
-//!
-//! Fan expressions run in spawn closures which return raw Result.
-//! The auto-try (?) is applied at the join point by the walker, not inside the closure.
-//! This pass strips any Try nodes that StdlibLoweringPass inserted
-//! inside Fan expressions and fan.map/fan.race/fan.any lambda arguments.
-
 use almide_ir::*;
 use almide_base::Sym;
 
@@ -22,16 +15,6 @@ pub fn strip_fan_auto_try(program: &mut IrProgram) {
     }
 }
 
-/// #599: the Ok-adapter (`ok_adapt_thunk_list`) only descends into an INLINE
-/// `[...]` literal at the fan call site. When a race/any/settle thunk list is
-/// bound to a `let` first — `let ts = [...]; fan.race(ts)` — the call's arg is
-/// a `Var`, the adapter's `_ => arg` passthrough leaves the thunks as the
-/// uniform `Rc<dyn Fn>` repr, and the runtime bound (Send+Sync `Fn()->Result`
-/// native / Result-shaped indirect-call sig wasm) is never satisfied → native
-/// invalid-Rust ICE, wasm trap. A runtime re-wrap (list.map) cannot satisfy the
-/// native Send+Sync bound, so we adapt STRUCTURALLY at the BINDING: collect the
-/// VarIds used as a race/any/settle arg-0, then Ok-adapt the `List` value of
-/// every matching `let` bind (so it reaches the call already adapted).
 fn adapt_var_thunk_lists(body: &mut IrExpr) {
     use almide_ir::visit::{IrVisitor, walk_expr};
     use almide_ir::visit_mut::{IrMutVisitor, walk_stmt_mut};
@@ -147,20 +130,10 @@ pub fn mark_inline_fans(program: &mut IrProgram) {
     program.codegen_annotations.inline_fans = out;
 }
 
-/// Whether an expression's executable closure (ADR-0020 §3.2: the fns it
-/// calls or names, transitively) reaches an `@ordered` stdlib fn (ADR-0024
-/// D3). The table is the stdlib's own attribute, read through
-/// `stdlib_info::is_ordered_stdlib_fn`; user fns are followed by name within
-/// the program and across its modules, each at most once per query.
 struct OrderedReach<'a> {
-    /// (module, fn) → body; `None` is the entry program.
     fns: std::collections::HashMap<(Option<Sym>, Sym), &'a IrFunction>,
-    /// The user module names, to tell a module call from a stdlib call.
     modules: std::collections::HashSet<Sym>,
-    /// Memo per fn: does its body reach an ordered op.
     memo: std::cell::RefCell<std::collections::HashMap<(Option<Sym>, Sym), bool>>,
-    /// The module fn each minted call symbol names, recorded where it was
-    /// minted (`CodegenAnnotations::minted_call_symbols`).
     minted: &'a std::collections::HashMap<Sym, (Sym, Sym)>,
 }
 
@@ -197,36 +170,23 @@ impl<'a> OrderedReach<'a> {
                     _ => None,
                 };
                 match (target, &e.kind) {
-                    // A stdlib intrinsic is already its runtime symbol here.
                     (_, IrExprKind::RuntimeCall { symbol, .. }) => {
                         if almide_lang::stdlib_info::is_ordered_runtime_symbol(symbol.as_str()) {
                             self.hit = true;
                         }
                     }
                     (Some(CallTarget::Named { name }), _) | (_, IrExprKind::FnRef { name }) => {
-                        // A bodied module fn is called by the symbol a pass
-                        // minted for it (`almide_rt_env_set`, #4200): the
-                        // record names the fn, whose own `@ordered` mark and
-                        // body answer.
                         if self.reach.minted_reaches_ordered(*name) || self.reach.fn_reaches_ordered(self.module, *name) {
                             self.hit = true;
                         }
                     }
                     (Some(CallTarget::Module { module, func, .. }), _) => {
-                        // The stdlib's own `@ordered` mark first: a bodied
-                        // stdlib fn (`env.set` over `__set`, #4200) can sit
-                        // in the program's modules, and its mark is the answer.
                         if almide_lang::stdlib_info::is_ordered_stdlib_fn(module.as_str(), func.as_str())
                             || (self.reach.modules.contains(module) && self.reach.fn_reaches_ordered(Some(*module), *func))
                         {
                             self.hit = true;
                         }
                     }
-                    // #4856: a callee this walk cannot see the body of — a fn
-                    // VALUE (a parameter, a captured local, a field) or a method
-                    // the checker left unresolved — may be an `@ordered` fn.
-                    // Unknown is ordered: the arm is serialized. A lambda literal
-                    // or a named fn reference is walked where it stands.
                     (Some(CallTarget::Computed { callee }), _)
                         if !matches!(callee.kind, IrExprKind::Lambda { .. } | IrExprKind::FnRef { .. }) =>
                     {
@@ -245,16 +205,11 @@ impl<'a> OrderedReach<'a> {
         w.hit
     }
 
-    /// A fn by name: the current module's, else the entry program's. A fn
-    /// still on the stack (recursion) answers false for that edge; its own
-    /// answer is memoised once its body is fully walked.
     fn fn_reaches_ordered(&self, module: Option<Sym>, name: Sym) -> bool {
         let key = if self.fns.contains_key(&(module, name)) { (module, name) } else { (None, name) };
         self.body_reaches_ordered(key)
     }
 
-    /// A minted call symbol: the fn the record names, by its declaration —
-    /// the stdlib's `@ordered` mark, else its body (in that module only).
     fn minted_reaches_ordered(&self, symbol: Sym) -> bool {
         let Some(&(module, func)) = self.minted.get(&symbol) else { return false };
         almide_lang::stdlib_info::is_ordered_stdlib_fn(module.as_str(), func.as_str()) || self.body_reaches_ordered((Some(module), func))
@@ -294,9 +249,6 @@ pub fn route_send_free_twins(program: &mut IrProgram) -> bool {
         }
     }
     impl Route<'_> {
-        /// A closure literal is judged by its captures (its own `Fn` type is
-        /// the raw closure, which is `Send` when they are); any other argument
-        /// by its type — a closure VALUE is an `Rc<dyn Fn>`.
         fn arg_holds_rc(&self, arg: &IrExpr) -> bool {
             if !super::pass_rust_lowering::is_closure_literal(arg) {
                 return ty_holds_rc(&arg.ty, &self.decls, &mut Vec::new());
@@ -321,9 +273,6 @@ pub fn route_send_free_twins(program: &mut IrProgram) -> bool {
     r.changed
 }
 
-/// Does a value of `ty` hold an `Rc`-backed leaf on the native leg? A named
-/// type is looked through its declaration once per path (`seen`), so a
-/// recursive type terminates.
 fn ty_holds_rc(ty: &almide_lang::types::Ty, decls: &[&IrTypeDecl], seen: &mut Vec<almide_base::intern::Sym>) -> bool {
     use almide_lang::types::{Ty, constructor::TypeConstructorId as TC};
     match ty {
@@ -354,16 +303,11 @@ fn decl_holds_rc(kind: &IrTypeDeclKind, decls: &[&IrTypeDecl], seen: &mut Vec<al
     }
 }
 
-// Note: fan.map/race/any come through as CallTarget::Module { module: "fan" }.
-// The walker renders these, but the lambda args may still have Try nodes.
-// This pass strips Try from lambdas that are arguments to fan.* calls.
-
 fn rewrite_expr(expr: IrExpr, inside_fan: bool) -> IrExpr {
     let ty = expr.ty.clone();
     let span = expr.span;
 
     let kind = match expr.kind {
-        // Fan block: mark children as inside_fan, strip top-level Try from each expr
         IrExprKind::Fan { exprs } => IrExprKind::Fan {
             exprs: exprs.into_iter().map(|e| {
                 let e = strip_try_top(e);
@@ -372,8 +316,6 @@ fn rewrite_expr(expr: IrExpr, inside_fan: bool) -> IrExpr {
             }).collect(),
         },
 
-        // Fan module calls (fan.map, fan.race, fan.any, etc.): strip Try from lambda args
-        // Matches both Module { "fan" } (before StdlibLowering) and Named { "almide_rt_fan_*" } (after)
         IrExprKind::Call { target: CallTarget::Module { ref module, ref func, .. }, .. }
             if module == "fan" =>
         {
@@ -407,7 +349,6 @@ fn rewrite_expr(expr: IrExpr, inside_fan: bool) -> IrExpr {
             }
         }
 
-        // Inside fan: strip Try/Unwrap/ToOption nodes (spawn closures return raw Result)
         IrExprKind::Try { expr: inner } if inside_fan => {
             return rewrite_expr(*inner, true);
         }
@@ -417,24 +358,13 @@ fn rewrite_expr(expr: IrExpr, inside_fan: bool) -> IrExpr {
         IrExprKind::ToOption { expr: inner } if inside_fan => {
             return rewrite_expr(*inner, true);
         }
-        // `a ?? b` is NOT auto-try (#2246): it is the user's own fallback, and
-        // its value type is `T`, not the `Result`/`Option` the join unwraps.
-        // Stripping it — as the March 2026 operator sweep did mechanically —
-        // handed `total(list.get(xs, 0) ?? [])` an `Option<Vec<_>>` where the
-        // callee takes `&[_]` (native E0308 behind a green check; wasm kept
-        // the fallback). It rewrites like any other node, children included.
 
-        // A `Call` is the one remaining node with a rule of its own: its target
-        // may itself hold a fan lambda.
         IrExprKind::Call { target, args, type_args } => IrExprKind::Call {
             target: rewrite_target(target, inside_fan),
             args: args.into_iter().map(|a| rewrite_expr(a, inside_fan)).collect(),
             type_args,
         },
 
-        // Every other node just needs its children rewritten, which
-        // `map_children` does exhaustively — statement bodies included, via
-        // `IrStmt::map_exprs`.
         other => return IrExpr { kind: other, ty, span, def_id: None }
             .map_children(&mut |e| rewrite_expr(e, inside_fan)),
     };
@@ -451,16 +381,10 @@ fn rewrite_target(target: CallTarget, inside_fan: bool) -> CallTarget {
         CallTarget::Computed { callee } => CallTarget::Computed {
             callee: Box::new(rewrite_expr(*callee, inside_fan)),
         },
-        // No IrExpr children — total by construction (new variant = compile error).
         other @ (CallTarget::Named { .. } | CallTarget::Module { .. }) => other,
     }
 }
 
-/// #3462: an arm the frontend scoped as the thunk `(() => ok(body))()` (its
-/// body propagates with `!`) runs as that thunk's body: the spawn / inline
-/// closure already IS a zero-arg closure, so the body's `?` ends the arm with
-/// its Err and the join's `?` reports the lowest-index one (C-199). Its
-/// markers stay — they are the arm's propagation, not the join's auto-try.
 fn is_arm_thunk(arm: &IrExpr) -> bool {
     matches!(&arm.kind, IrExprKind::Call { target: CallTarget::Computed { callee }, args, .. }
         if args.is_empty() && thunk_body(callee).is_some())
@@ -473,9 +397,6 @@ fn peel_arm_thunk(arm: IrExpr) -> IrExpr {
     }
 }
 
-/// The zero-arg lambda a callee evaluates to, seen through the closure
-/// representation (`RcWrap`) and the capture binds `CaptureClone` puts in
-/// front of it (`{ let __cap_0 = x.clone(); RcWrap(lambda) }`).
 fn thunk_body(callee: &IrExpr) -> Option<&IrExpr> {
     match &callee.kind {
         IrExprKind::Lambda { params, body, .. } if params.is_empty() => Some(body),
@@ -485,8 +406,6 @@ fn thunk_body(callee: &IrExpr) -> Option<&IrExpr> {
     }
 }
 
-/// The callee with its lambda replaced by the lambda's body; the capture
-/// binds stay in front of it, so the body still reads them.
 fn peel_thunk(callee: IrExpr) -> IrExpr {
     match callee.kind {
         IrExprKind::Lambda { body, .. } => *body,
@@ -499,20 +418,15 @@ fn peel_thunk(callee: IrExpr) -> IrExpr {
     }
 }
 
-/// Strip top-level Try wrapper (fan spawn closures return raw Result).
 fn strip_try_top(expr: IrExpr) -> IrExpr {
     match expr.kind {
         IrExprKind::Try { expr: inner }
         | IrExprKind::Unwrap { expr: inner }
         | IrExprKind::ToOption { expr: inner } => *inner,
-        // A top-level `?? d` stays too (#2246): stripped, an arm typed `T` by
-        // the checker would return the `Result` and the join would PROPAGATE
-        // the error the user asked to default.
         _ => expr,
     }
 }
 
-/// Rewrite a fan.map/race/any argument — strip Try inside lambdas and thunk lists.
 fn rewrite_fan_arg(arg: IrExpr) -> IrExpr {
     let ty = arg.ty.clone();
     let span = arg.span;
@@ -535,20 +449,10 @@ fn rewrite_fan_arg(arg: IrExpr) -> IrExpr {
     }
 }
 
-
-/// The fan APIs whose FIRST argument is a thunk LIST with a
-/// `Fn() -> Result[T, String]` runtime bound.
 fn thunk_list_method(name: &str) -> bool {
     matches!(name, "race" | "any" | "settle")
 }
 
-/// #514: the race/any/settle runtimes (both targets) require thunks that
-/// return `Result[T, String]` — native's `Vec<impl Fn() -> Result<T,_>>`
-/// bound, wasm's `(env: i32) -> i32` indirect-call signature. A PURE thunk
-/// (`fn() -> Int`) satisfied the CHECKER but broke each backend in its own
-/// way: native emitted invalid Rust (E0271), wasm trapped with an indirect
-/// call type mismatch. Adapt once, here, for both: wrap every non-Result
-/// thunk so it returns `Ok(value)`.
 fn ok_adapt_thunk_list(arg: IrExpr) -> IrExpr {
     let ty = arg.ty.clone();
     let span = arg.span;
@@ -573,7 +477,6 @@ fn ok_adapt_thunk(el: IrExpr) -> IrExpr {
     let ok_ty = Ty::result((**ret).clone(), Ty::String);
     let fn_ty = Ty::Fn { is_effect: false, params: vec![], ret: Box::new(ok_ty.clone()) };
     match el.kind {
-        // A literal pure lambda: wrap its BODY — no new call frame needed.
         IrExprKind::Lambda { params: ps, body, lambda_id } => IrExpr {
             kind: IrExprKind::Lambda {
                 params: ps,
@@ -587,7 +490,6 @@ fn ok_adapt_thunk(el: IrExpr) -> IrExpr {
             },
             ty: fn_ty, span, def_id: None,
         },
-        // A fn ref / stored closure value: synthesize `() => ok(el())`.
         _ => {
             let ret_ty = (**ret).clone();
             let call = IrExpr {

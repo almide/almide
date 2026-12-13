@@ -1,28 +1,3 @@
-//! The address shapes of a body's raw `prim.load*` / `prim.store*` calls
-//! (#4005 A4). Each address is read as an affine sum over the body's
-//! immutable `let`s and classified by what a bounds certificate needs to
-//! hold it in its block:
-//!
-//! - `hdr-local` / `hdr-param`: `B + c` with `c + w <= 12`, B a block handle
-//!   (`prim.handle(x)`, through `let`s) or an Int parameter. A header word:
-//!   liveness only (`blk`).
-//! - `slot-local` / `slot-param`: `B + c + Σ k·W` with `c >= 12`: a payload
-//!   slot, which needs a test of its index against a count of B's block.
-//! - `ptr-param`: an Int parameter plus an index with no payload offset — a
-//!   pointer into a sub-range the caller formed (a range fact).
-//! - `ptr-walk`: a mutable local pointer.
-//! - `other`: any other shape (an address loaded from memory, a computed
-//!   table offset): the counted class, driven down by rewriting the body.
-//!
-//! Nothing here is trusted: it names what is to be certified and counts what
-//! is not yet. `ALMIDE_PRIM_SHAPE_LOG=<path>` appends one line per site of
-//! every body the emitter lowered (module, function, site, op, shape), and of
-//! every body it declined (shape `declined`, then the reason). Each line is
-//! buffered under its emission pass; the pass that SHIPS is written, so the
-//! log names what the artifact contains — or, under
-//! `ALMIDE_LINK_ALL_SELF_HOST`, the first pass, which lowers every linked
-//! body (the census of what any program could link).
-
 use almide_ir::visit::{IrVisitor, walk_expr, walk_stmt};
 use almide_ir::{BinOp, CallTarget, IrExpr, IrExprKind, IrStmt, IrStmtKind, Mutability, VarId};
 use std::collections::{HashMap, HashSet};
@@ -61,7 +36,6 @@ impl Lin {
     }
 }
 
-/// The prim memory ops and their access width in bytes.
 pub(crate) fn mem_op(func: &str) -> Option<(u32, bool)> {
     Some(match func {
         "load8" => (1, false),
@@ -171,8 +145,6 @@ impl Ctx<'_> {
         if let Some(p) = rest.iter().position(|(k, t)| *k == 1 && t == base) {
             rest.remove(p);
         }
-        // Every index term scales a counter by a positive stride; another
-        // block's handle among them is not an index.
         if rest.iter().any(|(k, t)| *k <= 0 || matches!(t, Atom::Handle(_))) {
             return "other";
         }
@@ -195,7 +167,6 @@ fn passes() -> &'static std::sync::Mutex<(usize, std::collections::BTreeMap<usiz
     P.get_or_init(Default::default)
 }
 
-/// An emission pass begins (witness_frames.rs `mark_pass`).
 pub(crate) fn begin_pass(pass: usize) {
     if let Ok(mut g) = passes().lock() {
         if pass == 1 {
@@ -205,7 +176,6 @@ pub(crate) fn begin_pass(pass: usize) {
     }
 }
 
-/// Pass `pass` shipped: write its lines (the first pass's under link-all).
 pub(crate) fn shipped(pass: usize) {
     let Some(path) = almide_base::env::var("ALMIDE_PRIM_SHAPE_LOG") else { return };
     let pick = if almide_base::env::flag("ALMIDE_LINK_ALL_SELF_HOST") { 1 } else { pass };
@@ -216,9 +186,6 @@ pub(crate) fn shipped(pass: usize) {
     }
 }
 
-/// Log the shape of every prim memory op in `body` (see the module doc).
-/// A body the emitter declined (`declined`: its reason) logs each site as
-/// `declined`, the reason in a sixth column.
 pub(crate) fn log_fn(name: &str, module: Option<&str>, params: &[VarId], body: &IrExpr, declined: Option<&str>) {
     if almide_base::env::var("ALMIDE_PRIM_SHAPE_LOG").is_none() {
         return;

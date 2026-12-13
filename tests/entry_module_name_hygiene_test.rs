@@ -1,15 +1,3 @@
-//! A user module named `__entry` is a module, not the entry program (#3485).
-//!
-//! The checker's top-let pre-pass told the entry program from a module by the
-//! module NAME `__entry`. A user file `__entry.almd` is a module of that name,
-//! so its refreshed top-let types were adopted, unqualified, onto the entry's
-//! same-named lets: the entry's `let total = int.parse("5") ?? 0` was typed
-//! `Float` (rustc E0308 natively, an E082 wall on wasm), and an entry
-//! `let total = "ab" + "cd"` was typed `Int` (a false E001 at `println`).
-//! The entry is now known by a scope tag, and its pre-pass runs under a
-//! pseudo-module no identifier spells. Each program runs on both legs and
-//! against a `zentry` twin, so a collision shows as a divergence.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -17,8 +5,6 @@ fn almide_bin() -> String {
     std::env::var("ALMIDE_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_almide").to_string())
 }
 
-/// `(module source, entry source, expected stdout)`, written for a module
-/// named `__entry`.
 const FLOAT_OVER_INT: (&str, &str, &str) = (
     "let total = float.parse(\"1.5\") ?? 0.0\n\nfn show() -> String = \"${total}\"\n",
     "import __entry\n\nlet total = int.parse(\"5\") ?? 0\n\neffect fn main() -> Unit = {\n  println(__entry.show())\n  println(\"${total}\")\n}\n",
@@ -31,7 +17,6 @@ const INT_OVER_STRING: (&str, &str, &str) = (
     "12\nabcd\n",
 );
 
-/// Write the two-file project with the module named `module`; the entry path.
 fn project(dir: &Path, case: (&str, &str, &str), module: &str) -> PathBuf {
     let (module_src, entry_src, _) = case;
     std::fs::write(dir.join(format!("{module}.almd")), module_src).expect("module");

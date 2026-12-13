@@ -1,24 +1,3 @@
-//! A typed-error `!` inside a `list.map` callback, with the map's result
-//! consumed by VALUE (`let r = ...; match r { ... }`) rather than by `)!`:
-//! whatever `almide check` accepts in this family, the native build compiles
-//! and runs (#2722, ADR-0021 step 1).
-//!
-//! On 0.64.0 two holes let this family pass check and die in rustc:
-//!
-//! - an `err(..)` match arm joins as `Never`, so its payload was never judged
-//!   against the error type the match produces — `err(e)` with `e: String`
-//!   re-wrapped into a `-> T!E` fn was E0308 in rustc, while the same two ctors
-//!   as `if` branches were already E001 at check time;
-//! - the closure body's `!` compared its operand's error with the ENCLOSING
-//!   fn's error type, not the closure's own `String` channel, so a typed `!`
-//!   inside a callback in a `-> T!E` fn lost its Debug `map_err` — E0277
-//!   "`?` couldn't convert the error to `String`".
-//!
-//! The test pins the agreement, not one verdict: every program is put to
-//! `almide check`, and every program check accepts is built and run natively
-//! with its stdout compared. When ADR-0021 step 2 lets the rejected shapes
-//! type-check, they must still build.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -62,8 +41,6 @@ fn step(acc: Int, x: Int) -> Int!E = {
 }
 ";
 
-/// The callback spellings: none is the canonical `(x) => f(x)!`, so every one
-/// keeps the typed `!` inside a closure body.
 const CALLBACKS: &[(&str, &str)] = &[
     ("match_leaf", "(x) => match x { 0 => 0, _ => step(0, x)! }"),
     ("if_leaf", "(x) => if x == 0 then 0 else step(0, x)!"),
@@ -72,7 +49,6 @@ const CALLBACKS: &[(&str, &str)] = &[
     ("operand", "(x) => step(0, x)! + 0"),
 ];
 
-/// Consumed by value and converted: the String error is read as a String.
 fn converting(cb: &str) -> String {
     format!(
         "{PRELUDE}
@@ -101,8 +77,6 @@ fn main() -> Unit = {{
     )
 }
 
-/// Consumed by value and re-wrapped unchanged into the typed-error fn: the
-/// shape of #2722. Its `err(e)` arm carries whatever the callback's channel is.
 fn rewrapping(cb: &str) -> String {
     format!(
         "{PRELUDE}
@@ -122,9 +96,6 @@ fn main() -> Unit = {{
     )
 }
 
-/// Check, and when check accepts, build + run natively. Returns `None` for a
-/// program check rejects, else the program's stdout — a build failure after an
-/// accepting check is the bug this test exists for and fails the test.
 fn check_then_run(name: &str, src: &str) -> Option<String> {
     let path = write_case(name, src);
     let (checked, check_out) = run(&["check"], &path);
@@ -151,8 +122,6 @@ fn a_converted_value_consumption_checks_and_runs() {
         eprintln!("skip: almide binary or cargo unavailable");
         return;
     }
-    // `Neg(-2)` is 7 characters: the callback's String channel carries the
-    // typed error's Debug text, which `err(s)` then reads.
     for (name, cb) in CALLBACKS {
         let out = check_then_run(&format!("convert-{name}"), &converting(cb))
             .unwrap_or_else(|| panic!("{name}: check rejected a well-typed program"));
@@ -168,17 +137,11 @@ fn an_unchanged_rewrap_never_passes_check_and_fails_the_build() {
     }
     for (name, cb) in CALLBACKS {
         if let Some(out) = check_then_run(&format!("rewrap-{name}"), &rewrapping(cb)) {
-            // Accepted only once the callback's channel carries `E` itself
-            // (ADR-0021 step 2); the typed error then arrives unconverted.
             assert_eq!(out, "ok([1, 0])\nerr(Neg(-2))", "{name}: stdout");
         }
     }
 }
 
-/// ADR-0021: the fs streaming walkers' fallible carriers share one channel
-/// with the walk's own read error, which is a `String` — a typed callback
-/// there erases, and propagating it into a typed-error fn must be a check
-/// error, not the rustc E0277 an `E`-generic declaration led to.
 #[test]
 fn an_fs_walker_callback_channel_is_string() {
     if !tools_available() {
@@ -208,10 +171,6 @@ effect fn main() -> Unit = {{
     assert_eq!(check_then_run("fs-string", &body("", "String")).as_deref(), Some("err(\"Neg(-2)\")"));
 }
 
-/// An operand still a bare variable at its `!` (a `let`-bound lambda's
-/// unannotated parameter) is judged once solving decides it: a `String` error
-/// into a callback whose channel the typed fn pins is a check error, not the
-/// rustc E0277 it was when the operand's link to the channel was dropped.
 #[test]
 fn a_let_bound_callback_param_operand_is_judged_once_decided() {
     if !tools_available() {

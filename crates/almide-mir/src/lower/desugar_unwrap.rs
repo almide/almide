@@ -24,8 +24,6 @@ pub fn desugar_effect_unwrap(
     desugar_effect_unwrap_inner(body, &mut next_var, unit_main, ret_is_result)
 }
 
-/// A tiny read-scan: does the expression tree reference `var`? (The unit-discard
-/// normalization's "never read" gate.)
 struct VarUse<'a> {
     var: VarId,
     found: &'a mut bool,
@@ -47,10 +45,6 @@ fn desugar_effect_unwrap_inner(
 ) -> Option<IrExpr> {
     
     use almide_lang::types::Ty;
-    // Late rewrites (notably a nested fan join) can create a constructor
-    // around a statement block after program-level normalization. Expose
-    // those statements before propagating !, preserving the constructor
-    // only on the successful continuation.
     if matches!(&body.kind, IrExprKind::ResultOk { expr } | IrExprKind::ResultErr { expr }
         | IrExprKind::OptionSome { expr } if matches!(expr.kind, IrExprKind::Block { .. })) {
         let mut normalized = body.clone();
@@ -59,80 +53,27 @@ fn desugar_effect_unwrap_inner(
                 .or(Some(normalized));
         }
     }
-    // A `!` in a FOR-IN ITERABLE HEAD (`for row in list.get(XS, 0)! { … }` — #1168):
-    // hoist it FIRST into `let $t = <head>!; for row in $t { … }` (exactly the manual
-    // workaround, automated), so the stmt scan below sees an ordinary bind-`!` and the
-    // continuation machinery takes over. Without this the head fell through to the
-    // call-argument lowering, whose wall named a position ("call-argument") that a
-    // plain argument does not even trip — the diagnosis cost the issue documents.
     if let Some(rewritten) = hoist_for_in_head_unwrap(body, next_var) {
         return desugar_effect_unwrap_inner(&rewritten, next_var, unit_main, ret_is_result)
             .or(Some(rewritten));
     }
     let IrExprKind::Block { stmts, expr: tail } = &body.kind else {
-        // An EXPRESSION-FORM body (`effect fn f(..) -> Result[..] = list.get(xs, i)!`) is kept
-        // BARE by the frontend — no Block wrapper — so the tail-position machinery below never
-        // saw it and the bare Option-`!` fell straight to the wrong-repr pass-through (the same
-        // confirmed wrong-value bug the Block-tail case has). The body IS the tail: delegate the
-        // bare-Unwrap case directly. Gated to exactly that shape — any other non-Block body
-        // keeps today's behavior untouched.
-        // The void `main` navigates EVERY blockless body the same way: a body that IS a
-        // `!`-bearing loop, or the `match` an earlier let-`!` rewrite left as the whole body
-        // (its Ok arm holding a `!`-bearing loop) — `desugar_tail_effect_unwrap` reaches
-        // each arm's block / loop.
         if unit_main || matches!(&body.kind, IrExprKind::Unwrap { .. } | IrExprKind::Try { .. } | IrExprKind::If { .. } | IrExprKind::Match { .. }) {
             return desugar_tail_effect_unwrap(body, next_var, unit_main, ret_is_result);
         }
         return None;
     };
     for (i, s) in stmts.iter().enumerate() {
-        // A TOP-LEVEL effect-`!` — the WHOLE stmt value is `Unwrap { f() }`:
-        //   let-bind `let x = f()!` → the Ok-arm binds `x` to the payload
-        //   bare stmt `f()!`        → the Ok-arm discards the (Unit/None) payload (`_`)
-        // The desugar is repr-AGNOSTIC: it admits Option-`!` and Result-`!` uniformly — the same
-        // `err(e) => err(e), ok(x) => cont` skeleton lowers through the shared variant-match path for
-        // both (Option=none/some, Result=err/ok positionally, one len-as-tag repr). HOLE-1 (the
-        // record-Ok recursive-drop leak) is gated NOT here but at the match-LOWERING mechanism
-        // (`try_lower_variant_value_match` excludes a record-Ok subject from the str-result/
-        // `heap_elem_lists` tracking via `is_record_result_ty`, so it rolls back → walls cleanly),
-        // because identifying a record-Ok payload needs the record-layout registry the desugar lacks.
-        // `Try` is the frontend's auto-`?` on an UN-annotated bind of a declared-Result
-        // effect call (`let v = declared_result()`) — the same monadic coercion as a
-        // spelled-out `!`, so both desugar identically. (A Try left unhandled emitted a
-        // bare dst-less `(call $f)` whose Result handle stayed on the wasm stack —
-        // effect_assign_unwrap's `unannotated=` leg, 2026-07-03.)
         let Some((inner, ok_pat)) = stmt_effect_unwrap_target(s) else { continue };
-        // A UNIT Ok payload bound to a NEVER-READ var (`let _ = fs.write(p, s)!` — the
-        // frontend gives `_` a real VarId) is semantically a discard: normalize it to the
-        // Wildcard arm (exactly the statement-`!` shape above), so the statement
-        // result-match parser dispatches it instead of declining on a Unit-typed bind.
-        // Gated on ty == Unit AND the continuation (rest stmts + tail) never referencing
-        // the var — a genuinely-read unit var keeps its bind.
         let ok_pat = normalize_unit_discard(ok_pat, &stmts[i + 1..], tail.as_deref());
-        // An Option-`!` admits BOTH scalar and heap Some payloads: a heap payload binds
-        // as a @12 BORROW over the tracked subject (the heap_elem_lists discipline the
-        // Option match machinery already proves — matrix_misc's `list.get(chunks, 0)!`
-        // Matrix payload); an untracked/unliftable shape still walls honestly at the
-        // match layer (rollback → the untracked-subject wall, never wrong bytes).
         if let Ty::Applied(almide_lang::types::constructor::TypeConstructorId::Option, a) = &inner.ty {
             if a.len() != 1 {
                 continue;
             }
         }
-        // R2 probe: the STMT-position continuation rewrite is exactly what the
-        // one Return rule replaces — skip it so the `!` reaches the rule (or
-        // walls). The pass's OTHER jobs (the tail-position navigation below,
-        // the for-in head hoist above) are NOT position-continuation
-        // machinery and must keep running: they shape non-`!` returns too, and
-        // gating the whole pass walled fns that carry no `!` at all.
         if crate::lower::bang_return_probe() {
             continue;
         }
-        // The continuation = the rest of the block `{ stmts[i+1..]; tail }`, typed as the whole body
-        // (it produces the fn's return). RECURSE so a LATER `!` in the continuation also desugars.
-        // A pattern binder is a borrowed payload, not the mutable slot of
-        // `var x = f()!`. Retain that slot as an explicit binding in the Ok
-        // continuation so later assignments preserve existing aliases.
         let mut rest = stmts[i + 1..].to_vec();
         let ok_pat = if matches!(&s.kind, IrStmtKind::Bind { mutability: almide_ir::Mutability::Var, .. }) {
             mutable_unwrap_binding(ok_pat, &mut rest, next_var, s.span)
@@ -145,9 +86,6 @@ fn desugar_effect_unwrap_inner(
         };
         let cont =
             desugar_effect_unwrap_inner(&cont, next_var, unit_main, ret_is_result).unwrap_or(cont);
-        // `build_unwrap_match` declines a non-convertible err-type mismatch (the propagated
-        // Result's err differs from the fn's and is not the List[String]→String join class):
-        // leave the `!` bind in place so it walls honestly downstream, never a punned payload.
         let Some(m) = build_unwrap_match(inner, ok_pat, cont, body, next_var, unit_main) else {
             continue;
         };
@@ -158,17 +96,11 @@ fn desugar_effect_unwrap_inner(
             def_id: body.def_id,
         });
     }
-    // The void `main`'s `!`-bearing LOOP statement: its `!` aborts, so the loop body
-    // takes the same die continuation (`desugar_unit_main_loop`, desugar_loop_b.rs).
     if unit_main {
         if let Some(r) = desugar_unit_main_block_loops(body, next_var, ret_is_result) {
             return Some(r);
         }
     }
-    // No TOP-LEVEL stmt-`!` in this block — RECURSE INTO THE TAIL. A tail `if`/`match`/block is a
-    // RETURN position whose arm bodies may carry a stmt-`!` (porta_init's `else { … fs.write(p,c)!;
-    // … }`, signal_instance's nested if-arms). `desugar_tail_effect_unwrap` navigates that control
-    // flow and applies the SAME gated stmt-`!` rewrite inside each arm/tail block.
     if let Some(t) = tail.as_deref() {
         if let Some(nt) = desugar_tail_effect_unwrap(t, next_var, unit_main, ret_is_result) {
             return Some(IrExpr {
@@ -182,20 +114,7 @@ fn desugar_effect_unwrap_inner(
     None
 }
 
-/// The stmt shapes the effect-`!` desugar fires on: a let-bind `let x = f()!`
-/// (the Ok-arm binds `x` to the payload) or a bare stmt `f()!` (the Ok-arm
-/// discards the payload). `Try` is the frontend's auto-`?` on an un-annotated
-/// bind of a declared-Result effect call — the same monadic coercion as a
-/// spelled-out `!`, so both desugar identically.
-/// The #1168 head hoist: the FIRST `for … in <expr>! { … }` statement in the
-/// block becomes `let $t = <expr>!; for … in $t { … }`. Only a TOP-LEVEL
-/// `Unwrap`/`Try` head (an operand-nested `!` keeps its own path); one hoist per
-/// call — the caller recurses, so every head in the block is reached. `None` =
-/// no such head (the common case, zero-cost).
 fn hoist_for_in_head_unwrap(body: &IrExpr, next_var: &mut u32) -> Option<IrExpr> {
-    // An EXPRESSION-FORM body that IS the for (`effect fn main() -> Unit = { for … }`
-    // reaches the lowering as the bare `ForIn` node, no Block wrapper): wrap it into
-    // a single-statement Block and hoist there.
     if matches!(&body.kind, IrExprKind::ForIn { iterable, .. }
         if matches!(iterable.kind, IrExprKind::Unwrap { .. } | IrExprKind::Try { .. }))
     {
@@ -220,9 +139,6 @@ fn hoist_for_in_head_unwrap(body: &IrExpr, next_var: &mut u32) -> Option<IrExpr>
         matches!(&e.kind, IrExprKind::ForIn { iterable, .. }
             if matches!(iterable.kind, IrExprKind::Unwrap { .. } | IrExprKind::Try { .. }))
     };
-    // The for may also be the block TAIL (`{ for row in f()! { … } }` — a
-    // single-statement body): hoist it the same way, the loop becoming the
-    // last STATEMENT with a Unit tail.
     let tail_hit = matches!(tail.as_deref(), Some(t) if is_unwrap_head_for(t));
     let idx = match stmts
         .iter()
@@ -335,12 +251,6 @@ fn stmt_effect_unwrap_target(s: &IrStmt) -> Option<(IrExpr, almide_ir::IrPattern
     }
 }
 
-/// A UNIT Ok payload bound to a NEVER-READ var (`let _ = fs.write(p, s)!` —
-/// the frontend gives `_` a real VarId) is semantically a discard: normalize
-/// it to the Wildcard arm (exactly the statement-`!` shape), so the statement
-/// result-match parser dispatches it instead of declining on a Unit-typed
-/// bind. Gated on ty == Unit AND the continuation (rest stmts + tail) never
-/// referencing the var — a genuinely-read unit var keeps its bind.
 fn normalize_unit_discard(
     ok_pat: almide_ir::IrPattern,
     rest: &[IrStmt],
@@ -374,21 +284,6 @@ fn normalize_unit_discard(
     }
 }
 
-/// Build the nested-match `match inner { err(e) => err(e), ok(<ok_pat>) => <cont> }` at the enclosing
-/// fn's `Result[_, String]` return type (`body.ty`). The err-arm is a REAL move-out `err(e) => err(e)`
-/// (NOT a strip): a fresh `e: String` bound by the Err-pattern, reconstructed as `ResultErr` at the
-/// return type. The continuation nests ONLY in the ok-arm. Shared by the stmt-position and the
-/// tail/return-position (`desugar_tail_effect_unwrap`) rewrites.
-/// Build the UNIT-MAIN fail-arm body: v0's main wrapper prints `Error: <msg>` to STDERR and
-/// exits 1 — main is declared `-> Unit` (the void convention: an `err(…)` arm value would be
-/// silently DISCARDED), so the arm aborts through the prim floor instead:
-/// `prim.die(prim.handle(<full line>))` ($__die = STDERR write + proc_exit(1), the
-/// math_int precedent). `msg` is either the static line (Option-`!`: "Error:
-/// none\n") or a bound payload Var (Result-`!`: a `let $m = "Error: " + e + "\n"` bind
-/// precedes the die and the die consumes $m's handle — the arm's scope-end drop after the
-/// never-returning die balances the cert, exactly the checked-overflow abort shape).
-/// Build the whole unit-main die BLOCK for a DYNAMIC String payload `e`:
-/// `{ let $m = "Error: " + e + "\n"; prim.die(prim.handle($m)) }` — the v0 main-err line.
 fn build_main_die_line(payload: IrExpr, at: &IrExpr, next_var: &mut u32) -> IrExpr {
     use almide_ir::BinOp;
     use almide_lang::types::Ty;
@@ -413,9 +308,6 @@ fn build_main_die_line(payload: IrExpr, at: &IrExpr, next_var: &mut u32) -> IrEx
         span: at.span,
         def_id: None,
     };
-    // SPLIT form (`let $h = prim.handle($m); prim.die($h)`): a NESTED `prim.handle(<Var>)`
-    // inside a match ARM declines at the arm's prim lowering (the top-level form is fine) —
-    // the split is the shape the arm path proves.
     let h_var = VarId(*next_var);
     *next_var += 1;
     let handle_call = IrExpr {
@@ -541,14 +433,6 @@ fn build_main_die(msg: IrExpr, body: &IrExpr) -> IrExpr {
     }
 }
 
-/// The OPTION-subject fail/continue match of [`build_unwrap_match`]
-/// (`int8.from_checked(v)!` — the sized_conversion family): the fail arm is
-/// `none => err("none")` (v0's unwrap-of-none message, oracle: `Error: none`,
-/// exit 1) — or the propagated `none` itself in an Option-returning pure fn
-/// (#1067), or main's die line — and the continuation binds under the SOME
-/// pattern. Option's len-as-tag polarity is OPPOSITE Result's (Some = len 1,
-/// Err = len 1), so reusing the Ok/Err skeleton would fire the fail arm on the
-/// SUCCESS value. Verbatim.
 fn build_option_unwrap_match(
     inner: IrExpr,
     ok_pat: almide_ir::IrPattern,
@@ -560,7 +444,6 @@ fn build_option_unwrap_match(
     use almide_lang::types::constructor::TypeConstructorId;
     use almide_lang::types::Ty;
         let none_body = if unit_main {
-            // main is void — abort with v0's whole line instead of a discarded err().
             build_main_die(
                 IrExpr {
                     kind: IrExprKind::LitStr { value: "Error: none\n".into() },
@@ -571,11 +454,6 @@ fn build_option_unwrap_match(
                 body,
             )
         } else if matches!(&body.ty, Ty::Applied(TypeConstructorId::Option, _)) {
-            // #1067: in an OPTION-returning pure fn, `!` on a none propagates
-            // the none ITSELF. Manufacturing err("none") here typed the fail
-            // arm as a Result inside an Option-returning fn — native rustc
-            // E0277, and the wasm leg read the mistyped block back as
-            // some("none"), a silent wrong value the lift's probe caught.
             IrExpr {
                 kind: IrExprKind::OptionNone,
                 ty: body.ty.clone(),
@@ -627,22 +505,12 @@ fn build_unwrap_match(
     }
     let e_var = VarId(*next_var);
     *next_var += 1;
-    // TYPE-DRIVEN err propagation (2026-07-17): bind the Err payload at ITS OWN type — the
-    // old unconditional `Ty::String` bind type-punned every non-String err. A same-type err
-    // passes through unchanged; a List[String] err into a String-err fn joins ", " (exactly
-    // v0's `.map_err(|errs| errs.join(", "))?` — `result.collect/collect_map(..)!`); any
-    // typed err into a String channel carries its repr text (`erased_err_text`, ADR-0021 D2);
-    // any other mismatch DECLINES so the `!` walls honestly downstream. The SAME conversion
-    // lives in `desugar_let_unwrap` — the lowering chain reaches that one first (via
-    // `desugar_heap_branches`), this one first in the counted `desugar_all` order — so the
-    // call counts agree on both sides (mir == ir, the caps-gate contract).
     let inner_err_ty = match &inner.ty {
         Ty::Applied(TypeConstructorId::Result, a) if a.len() == 2 => a[1].clone(),
         _ => Ty::String,
     };
     let fn_err_ty = match &body.ty {
         Ty::Applied(TypeConstructorId::Result, a) if a.len() == 2 => a[1].clone(),
-        // main / a lifted effect body: the synthetic Result errs String.
         _ => Ty::String,
     };
     let e_ref = IrExpr {
@@ -685,9 +553,6 @@ fn build_unwrap_match(
         return None;
     };
     let err_body = if unit_main {
-        // main is void — build the full line (`let $m = "Error: " + e + "\n"`) then abort.
-        // `payload` is String here by construction (main's fn_err defaults String, so a
-        // same-type pass-through IS a String and the join class produces one).
         build_main_die_line(payload, body, next_var)
     } else {
         IrExpr {

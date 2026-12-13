@@ -1,20 +1,5 @@
-//! A read-only `if` that selects between two live list or String values
-//! borrows the chosen one on native instead of copying it (#3532).
-//!
-//! The v1 render realized each arm's `Dup` as `.clone()` (`.to_vec()` from a
-//! borrowed param), and the let-bound form was lifted into a helper that took
-//! both lists and returned an owned copy, so a loop that picked one of two
-//! lists per iteration copied a whole list every time: O(n) per `list.len`
-//! on native, flat on wasm. The pins below hold the emitted shape of the
-//! issue's program on both native renderers (the v1 render `almide build` /
-//! `run` ship, and the walker `--target rust` / `almide test` use), and run
-//! programs where a source is written or moved while the selection is still
-//! live, which must keep their copy and their output.
-
 use std::process::Command;
 
-/// The issue's program: both selections are only read, and both sources
-/// outlive them.
 const SELECT: &str = r#"effect fn main() -> Unit = {
   let x: List[Int] = list.range(0, 20000)
   let x2: List[Int] = list.range(0, 20000)
@@ -31,7 +16,6 @@ const SELECT: &str = r#"effect fn main() -> Unit = {
 }
 "#;
 
-/// A String selection, and a selection inside a fn whose sources are params.
 const SELECT_STR_AND_PARAMS: &str = r#"fn pick(c: Bool, a: List[Int], b: List[Int]) -> Int = {
   var n = 0
   var i = 0
@@ -58,8 +42,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// A source is rebound and written in place while the selection is live:
-/// the selection must still read the value it chose.
 const SOURCE_WRITTEN_WHILE_LIVE: &str = r#"effect fn main() -> Unit = {
   var x = list.range(0, 3)
   let x2 = list.range(0, 2)
@@ -88,11 +70,6 @@ const SOURCE_WRITTEN_WHILE_LIVE: &str = r#"effect fn main() -> Unit = {
 }
 "#;
 
-/// The same reads as test blocks, for the walker leg `almide test` runs:
-/// selections over `let` locals that borrow, one whose source moves while it
-/// is live, the written-source program above, and selections over a
-/// selection, a loop binder and a head-read binder (each arm's `&` must type
-/// alike, so a binder already bound by reference stays a copy).
 const WALKER_TESTS: &str = r#"fn lens(n: Int) -> List[Int] = {
   let x = list.range(0, 3)
   let x2 = list.range(0, 2)
@@ -200,7 +177,6 @@ test "a head binder selection" {
 }
 "#;
 
-/// The body of `fn main` in a render.
 fn main_body(rust: &str) -> &str {
     let start = rust.find("fn main()").unwrap_or_else(|| panic!("no fn main:\n{rust}"));
     let rest = &rust[start..];
@@ -213,7 +189,6 @@ fn render(src: &str) -> String {
         .unwrap_or_else(|e| panic!("the v1 native render walled: {e:?}"))
 }
 
-/// `(stdout, stderr)` of `almide run` on `target`, with the route note on.
 fn run(program: &str, target: &str) -> (String, String) {
     let dir = tempfile::tempdir().expect("tempdir");
     let source = dir.path().join("main.almd");
@@ -228,7 +203,6 @@ fn run(program: &str, target: &str) -> (String, String) {
     (String::from_utf8_lossy(&out.stdout).to_string(), stderr)
 }
 
-/// The walker's render of `program` (`--target rust`).
 fn walker_render(program: &str) -> String {
     let dir = tempfile::tempdir().expect("tempdir");
     let source = dir.path().join("main.almd");
@@ -241,7 +215,6 @@ fn walker_render(program: &str) -> String {
     String::from_utf8_lossy(&out.stdout).to_string()
 }
 
-/// The body of the walker's rendered fn `name`.
 fn walker_fn<'a>(rust: &'a str, name: &str) -> &'a str {
     let start = rust.find(&format!("fn {name}(")).unwrap_or_else(|| panic!("no fn {name}:\n{rust}"));
     let rest = &rust[start..];

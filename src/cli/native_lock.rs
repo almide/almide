@@ -1,54 +1,16 @@
-//! `almide-native.lock` (ADR-0046 D3, D4): the crates a build's
-//! `[native-deps]` resolve to, locked as a fact anyone can re-check.
-//!
-//! **What is locked.** The `[native-deps]` and `[target.<platform>.native-deps]`
-//! of the building package and of every dependency package the build reaches
-//! — the crates [`super::crate_inputs::CrateInputs`] writes into the generated
-//! crate — resolved as one Cargo package of their own. The program's code
-//! does not enter it: the crates the inlined runtime needs follow the stdlib
-//! modules a program happens to call, so a lock of the generated crate itself
-//! would differ between two entries of one package, and between `build` and
-//! `test`. Cargo locks every platform's crates whatever the build's target,
-//! so a target table is locked on every host.
-//!
-//! **The format** is Cargo's own `Cargo.lock`, byte for byte as cargo wrote
-//! it: every crate of the closure with its version, its source and, for a
-//! registry crate, the sha256 of its `.crate`. Cargo reads it back, and so
-//! can any tool that reads a `Cargo.lock`.
-//!
-//! **How it is kept**, as `almide.lock` is: the first build writes it at the
-//! package root; a later build resolves with it, so cargo keeps every locked
-//! version, and rewrites it only when `[native-deps]` change what it holds.
-//! The generated crate is then built from it (its `Cargo.lock` starts as
-//! this file). Under `--locked` a missing lock is refused, and so is a lock
-//! that resolving would change; nothing is written.
-
 use super::cargo_toml::{build_cargo_toml, insert_cargo_dep};
 use crate::project::NativeDep;
 use std::path::Path;
 
-/// The lock's file name, beside `almide.toml` and `almide.lock`.
 pub(super) const LOCK_FILE: &str = "almide-native.lock";
 
-/// The name of the package the lock is the resolution of. It is the lock's
-/// root entry, and its `dependencies` are the declared crates.
 const LOCK_PACKAGE: &str = "almide-native-deps";
 
-/// The lock of a build whose package is at `root`: `own` is the package's
-/// `[native-deps]` (target tables included), `deps` the dependency packages'.
-/// `None` when the build declares no native crate.
-///
-/// Resolves (or confirms) the lock, writes it when it changed and the run is
-/// not `--locked`, and returns the lock the build is to use.
 pub(super) fn settle(root: &Path, own: &[NativeDep], deps: &[NativeDep]) -> Result<Option<NativeLock>, String> {
     let bytes = settle_bytes(root, own, deps)?;
     Ok(bytes.map(|bytes| NativeLock { root: root.to_path_buf(), bytes }))
 }
 
-/// `almide-native.lock` as a build uses it: the generated crate starts from
-/// it ([`NativeLock::seed`]), its full lock is resolved and held to it before
-/// anything is compiled ([`NativeLock::resolve_and_check`]), and cargo then
-/// builds with `--locked`.
 #[derive(Debug)]
 pub(super) struct NativeLock {
     root: std::path::PathBuf,
@@ -60,18 +22,11 @@ impl NativeLock {
         &self.bytes
     }
 
-    /// Start the generated crate in `project_dir` from the lock.
     pub(super) fn seed(&self, project_dir: &Path) -> Result<(), String> {
         let path = project_dir.join("Cargo.lock");
         std::fs::write(&path, &self.bytes).map_err(|e| format!("failed to write {}: {e}", path.display()))
     }
 
-    /// Before the generated crate in `project_dir` (seeded, its manifest
-    /// written) is compiled: resolve its full lock with `cargo update
-    /// --workspace`, which runs no build script and no proc-macro, then hold
-    /// it to this lock ([`Self::check_resolved`]). The caller then builds
-    /// with `--locked`, so cargo compiles exactly the lock checked here: no
-    /// crate the lock does not name has its build-time code run.
     pub(super) fn resolve_and_check(&self, project_dir: &Path) -> Result<(), String> {
         let mut cmd = super::rustc_floor::cargo_command()?;
         cmd.args(["update", "--workspace", "--quiet"]).current_dir(project_dir);
@@ -85,15 +40,6 @@ impl NativeLock {
         self.check_resolved(project_dir)
     }
 
-    /// The resolved `Cargo.lock` of the generated crate in `project_dir`
-    /// holds every crate this lock holds (its root entry aside) with the
-    /// same name, version, source and checksum; the runtime's crates may be
-    /// there besides. Seeding alone does not promise it: cargo changes a
-    /// locked entry when a requirement no longer holds (a path crate whose
-    /// version moved, the runtime's crates asking for another version), and
-    /// a resolution recorded as settled is not re-run. A difference fails the
-    /// build, naming each crate, and the record is dropped so the next build
-    /// without `--locked` resolves anew.
     pub(super) fn check_resolved(&self, project_dir: &Path) -> Result<(), String> {
         let built_path = project_dir.join("Cargo.lock");
         let built = std::fs::read(&built_path).map_err(|e| format!("failed to read {}: {e}", built_path.display()))?;
@@ -152,10 +98,6 @@ fn settle_bytes(root: &Path, own: &[NativeDep], deps: &[NativeDep]) -> Result<Op
     Ok(Some(resolved))
 }
 
-/// The manifest the lock resolves: the declared crates, written into their
-/// tables exactly as the generated crate's manifest writes them
-/// (`build_cargo_toml` for the package's own, `insert_cargo_dep` for the
-/// dependency packages').
 fn lock_manifest(own: &[NativeDep], deps: &[NativeDep]) -> String {
     let base = format!(
         "[package]\nname = \"{LOCK_PACKAGE}\"\nversion = \"0.0.0\"\nedition = \"2021\"\npublish = false\n\n\
@@ -168,19 +110,9 @@ fn lock_manifest(own: &[NativeDep], deps: &[NativeDep]) -> String {
     toml
 }
 
-/// Resolve `manifest` starting from `stored` with `cargo update
-/// --workspace`, which keeps every locked crate whose requirement still
-/// holds and resolves only what changed (all of it when there is no lock),
-/// and return the lock cargo wrote. The work is done in a private scratch
-/// directory per package root; nothing is written at the root here.
-///
-/// A pair of manifest and lock that cargo has already left unchanged is
-/// recorded there, and is not resolved again: a rebuild whose
-/// `[native-deps]` did not change makes no cargo call and no network access.
 fn resolve(root: &Path, manifest: &str, stored: Option<&[u8]>) -> Result<Vec<u8>, String> {
     let dir = scratch_dir(root);
     std::fs::create_dir_all(&dir).map_err(|e| format!("failed to create {}: {e}", dir.display()))?;
-    // Two builds of one package (parallel test workers) resolve in turn.
     let _flock = super::build_dir::BuildDirLock::acquire(&dir)?;
     let stamp_path = dir.join("resolved");
     if let Some(lock) = stored {
@@ -214,8 +146,6 @@ fn resolve(root: &Path, manifest: &str, stored: Option<&[u8]>) -> Result<Vec<u8>
     Ok(lock)
 }
 
-/// What a resolution's record is keyed by: the manifest, the lock, and the
-/// toolchain whose cargo resolved them.
 fn stamp(manifest: &str, lock: &[u8]) -> String {
     format!(
         "{:016x}:{:016x}:{:016x}",
@@ -225,8 +155,6 @@ fn stamp(manifest: &str, lock: &[u8]) -> String {
     )
 }
 
-/// The `--locked` refusal of a lock that resolving would change, naming
-/// each crate that would come or go.
 fn drift_text(stored: &[u8], resolved: &[u8]) -> String {
     let (before, after) = (entries(stored), entries(resolved));
     let mut changes: Vec<String> = after.iter().filter(|e| !before.contains(e)).map(|e| format!("+{} {}", e.name, e.version)).collect();
@@ -243,10 +171,6 @@ fn drift_text(stored: &[u8], resolved: &[u8]) -> String {
     )
 }
 
-/// One `[[package]]` of a lock, by what identifies the crate built: name,
-/// version, source and `.crate` checksum (empty when the entry has none, as
-/// a path crate's has neither). Its `dependencies` list follows from the
-/// others and from the manifest, and is not compared.
 #[derive(Debug, PartialEq)]
 struct Entry {
     name: String,
@@ -255,7 +179,6 @@ struct Entry {
     checksum: String,
 }
 
-/// Every `[[package]]` of a lock. A lock that is not TOML has none.
 fn entries(lock: &[u8]) -> Vec<Entry> {
     let Ok(value) = String::from_utf8_lossy(lock).parse::<toml::Table>() else { return Vec::new() };
     let Some(packages) = value.get("package").and_then(toml::Value::as_array) else { return Vec::new() };
@@ -269,7 +192,6 @@ fn entries(lock: &[u8]) -> Vec<Entry> {
         .collect()
 }
 
-/// The private scratch directory `root`'s lock is resolved in.
 fn scratch_dir(root: &Path) -> std::path::PathBuf {
     let root_key = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     super::build_dir::cache_base()
@@ -277,8 +199,6 @@ fn scratch_dir(root: &Path) -> std::path::PathBuf {
         .join(format!("{:016x}", super::hash64(root_key.to_string_lossy().as_bytes())))
 }
 
-/// Drop the record that `root`'s lock is settled, so the next resolution
-/// runs cargo again.
 fn forget_resolution(root: &Path) {
     let dir = scratch_dir(root);
     if let Ok(_flock) = super::build_dir::BuildDirLock::acquire(&dir) {
@@ -286,8 +206,6 @@ fn forget_resolution(root: &Path) {
     }
 }
 
-/// Replace `path` with `bytes` through a sibling file and a rename, so a
-/// reader never sees half a lock.
 fn write_replacing(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let tmp = path.with_file_name(format!(".{LOCK_FILE}.{}", std::process::id()));
     std::fs::write(&tmp, bytes).map_err(|e| format!("failed to write {}: {e}", tmp.display()))?;
@@ -305,8 +223,6 @@ mod tests {
         NativeDep { name: name.into(), spec: spec.into(), target: target.map(str::to_string) }
     }
 
-    /// The package's own crates, its target tables and the dependency
-    /// packages' crates are all in the manifest the lock resolves.
     #[test]
     fn the_lock_manifest_holds_every_declared_crate_in_its_table() {
         let own = [dep("itoa", "1", None), dep("jni", "0.21", Some("cfg(target_os = \"android\")"))];
@@ -321,7 +237,6 @@ mod tests {
     const LOCK_A: &str = "version = 4\n\n[[package]]\nname = \"almide-native-deps\"\nversion = \"0.0.0\"\ndependencies = [\n \"itoa\",\n]\n\n\
                           [[package]]\nname = \"itoa\"\nversion = \"1.0.11\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"aa\"\n";
 
-    /// A crate that would come and one that would go are both named.
     #[test]
     fn a_drifted_lock_is_refused_naming_what_would_change() {
         let lock_b = LOCK_A.replace("1.0.11", "1.0.15");
@@ -330,7 +245,6 @@ mod tests {
         assert!(text.contains("--locked writes no lock") && text.contains(LOCK_FILE), "{text}");
     }
 
-    /// A checksum is part of the entry: the same version from other bytes is a change.
     #[test]
     fn a_changed_checksum_is_a_change() {
         let lock_b = LOCK_A.replace("checksum = \"aa\"", "checksum = \"bb\"");
@@ -345,10 +259,6 @@ mod tests {
         assert!(!td.path().join(LOCK_FILE).exists());
     }
 
-    /// The generated crate's resolved lock is held to the lock entry by
-    /// entry: the runtime's extra crates and a changed root entry pass; a
-    /// changed version, a changed checksum and a dropped crate each fail,
-    /// naming the crate.
     #[test]
     fn the_resolved_crate_holds_every_locked_crate() {
         let td = tempfile::TempDir::new().unwrap();

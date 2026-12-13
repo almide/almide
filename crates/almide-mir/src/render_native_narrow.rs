@@ -1,44 +1,17 @@
-//! #4006: a narrow integer `var` lives in its own Rust type.
-//!
-//! The render carries every integer in the i64 lane, and a narrow value
-//! crosses a call boundary in its real type (`narrow_abi_wrapper`). A mutable
-//! local that holds one — an `Int32` loop accumulator — stayed an `i64`, so
-//! its loop-carried value was sign-extended on every step and the optimizer
-//! reduced the loop in the wide form: `int32_recurrence` ran 1.12x the
-//! standard codegen, which declares the local `i32` (same loop, measured with
-//! the one local hand-narrowed: 1.00x).
-//!
-//! A local reassigned by `SetLocal` whose every value is a narrow integer of
-//! one kind — the result of a narrow ring op, a call returning that kind,
-//! the identity re-wrap of one, or a constant in its range — is declared in
-//! that type. Every read widens it back with `as i64`,
-//! every write narrows with `as`: exact both ways, since each value it is ever
-//! given already fits the type. The kind is read off the MIR's narrow ops and
-//! the signature table, never off a type or a name. Integer locals carry no
-//! ownership, so the certificate is the one the MIR already has.
-//!
-//! A local is kept on the lane wherever its rendered text is not a plain
-//! declaration, whole-line assignment and reads (a binding, a borrow taken
-//! mutably, a string on the line): the respelling never guesses.
-
 use crate::render_native::{var, NativeSigKind, NativeSigs};
 use crate::{IntOp, MirFunction, Op, PrimKind, ValueId};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// `rendered` with every narrow mutable local of `func` respelled.
 pub(crate) fn narrow_locals(func: &MirFunction, sigs: &NativeSigs, rendered: String) -> String {
     narrow_local_kinds(func, sigs)
         .into_iter()
         .fold(rendered, |text, (v, ty)| respell(&text, &var(v), ty).unwrap_or(text))
 }
 
-/// A narrow integer kind: (bits, signed).
 type Kind = (u8, bool);
 
-/// Not a narrow kind: a value no narrow kind describes.
 const WIDE: Kind = (64, true);
 
-/// One value a local can be given.
 #[derive(Clone, Copy)]
 enum Src {
     Narrow(Kind),
@@ -46,10 +19,6 @@ enum Src {
     Wide,
 }
 
-/// The narrow kind of each mutable local all of whose values are of it.
-///
-/// A local given another local's value is kept wide: its values are known
-/// only through that local's, and no program has needed the chase.
 fn narrow_local_kinds(func: &MirFunction, sigs: &NativeSigs) -> BTreeMap<ValueId, &'static str> {
     let params: BTreeSet<ValueId> = func.params.iter().map(|p| p.value).collect();
     let mut def: BTreeMap<ValueId, Src> = BTreeMap::new();
@@ -65,8 +34,6 @@ fn narrow_local_kinds(func: &MirFunction, sigs: &NativeSigs) -> BTreeMap<ValueId
             Op::CallFn { name, .. } => {
                 sigs.get(name.as_str()).and_then(|(_, r)| (*r).and_then(narrow_kind)).map_or(Src::Wide, Src::Narrow)
             }
-            // The identity a fused re-wrap left (`native_narrow_rewrite`): its
-            // operand is the ring op's own result, never a local.
             Op::IntBinOp { op: IntOp::Or, a, b, .. } if a == b => def.get(a).copied().unwrap_or(Src::Wide),
             _ => Src::Wide,
         };
@@ -89,12 +56,10 @@ fn narrow_local_kinds(func: &MirFunction, sigs: &NativeSigs) -> BTreeMap<ValueId
         .collect()
 }
 
-/// The narrow kind of a signature kind, if it is one.
 fn narrow_kind(k: NativeSigKind) -> Option<Kind> {
     if let NativeSigKind::Narrow { bits, signed } = k { Some((bits, signed)) } else { None }
 }
 
-/// A value's kind (a constant has none of its own) and constant.
 fn view(s: Src) -> (Option<Kind>, Option<i64>) {
     match s {
         Src::Narrow(k) => (Some(k), None),
@@ -103,14 +68,11 @@ fn view(s: Src) -> (Option<Kind>, Option<i64>) {
     }
 }
 
-/// Whether the constant `c` is a value of kind `k`.
 fn fits(k: Kind, c: i64) -> bool {
     let (half, s) = (1i128 << (k.0 - 1), i128::from(k.1));
     (-half * s..=half * (2 - s) - 1).contains(&i128::from(c))
 }
 
-/// `text` with the local `name` declared as `ty`, or `None` where its text is
-/// not one declaration, whole-line assignments and plain reads.
 fn respell(text: &str, name: &str, ty: &str) -> Option<String> {
     let decl = format!("let mut {name}: i64 = ");
     let assign = format!("{name} = ");
@@ -141,8 +103,6 @@ fn respell(text: &str, name: &str, ty: &str) -> Option<String> {
     (decls == 1).then_some(out)
 }
 
-/// `code` with each read of `name` widened to the lane; `None` at an
-/// occurrence that is not a plain read.
 fn widen_reads(code: &str, name: &str) -> Option<String> {
     let is_ident = |c: char| c.is_ascii_alphanumeric() || c == '_';
     let mut out = String::with_capacity(code.len());
@@ -151,7 +111,6 @@ fn widen_reads(code: &str, name: &str) -> Option<String> {
         let (before, after) = (&rest[..at], &rest[at + name.len()..]);
         out.push_str(before);
         rest = after;
-        // Part of a longer identifier: not this local.
         let joined = out.chars().next_back().is_some_and(is_ident) | after.chars().next().is_some_and(is_ident);
         let trail = after.trim_start();
         let writes = trail.starts_with(':')
@@ -195,7 +154,6 @@ mod tests {
         assert!(widen_reads("print!(\"{}\", v0);", "v0").is_none());
         assert!(widen_reads("if c { v0 = 1; }", "v0").is_none());
         assert_eq!(widen_reads("v10 + v01 + v0", "v0").unwrap(), "v10 + v01 + (v0 as i64)");
-        // two declarations: not one local's text
         assert!(respell("let mut v0: i64 = 1;\nlet mut v0: i64 = 2;\n", "v0", "i8").is_none());
     }
 }

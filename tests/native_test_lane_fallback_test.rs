@@ -1,15 +1,3 @@
-//! #4956 (owner ruling 2026-11-27): a test program the verified native render
-//! walls is built through the standard codegen, as `almide build` and `almide
-//! run` build it and as v0.69.1's test lane did, with their note under `-v`.
-//! From a71e577aec to this change the native test lane and `--json` refused
-//! such a file (`native v1 test render: Unsupported(..)`) while the wasm lane
-//! and `run` ran it: 30 dojo task-bank programs failed that way.
-//!
-//! `converter` below walls on the v1 render today (a heap-result `if` built
-//! into an Option a returned closure captures). When the v1 render covers it,
-//! the file stays a passing test on every lane; only the note goes away. (The
-//! spread-record tail tuple this file first used is certified since #4958.)
-
 use std::process::Command;
 
 const PROGRAM: &str = r#"type Stock = { sku: String, lots: List[Int] }

@@ -54,42 +54,16 @@ pub use catalogue::{
 
 use crate::rng::SplitMix64;
 
-/// Relative weight of type-directed synthesis.
 const SYNTHESIS_WEIGHT: u32 = 7;
-/// Relative weight of corpus mutation.
 const MUTATION_WEIGHT: u32 = 3;
-/// Relative weight of the self-checking identity family (#1332), against
-/// the OTHER two combined — i.e. `3 / (10 + 3)` ≈ 23% of a mixed campaign.
 const IDENTITY_WEIGHT: u32 = 3;
-/// Weight of the composition family among the NON-identity draws: with
-/// synthesis + mutation at 10, roughly one program in four of that share.
 const COMPOSITION_WEIGHT: u32 = 3;
-/// Weight of the shape family (#3309) among the draws neither identity nor
-/// composition claimed: with synthesis + mutation at 10, one in six.
 const SHAPE_WEIGHT: u32 = 2;
 
-/// Salt for the shape family's own sub-stream — the composition family's
-/// discipline: its roll touches no other family's stream, so every archived
-/// identity / composition seed keeps replaying, and only some former
-/// synthesis / mutation indices now belong to this family.
 const SHAPE_STREAM_SALT: u64 = 0x3309_0AC1_E5EE_D503;
 
-/// Salt for the composition family's own RNG sub-stream, split off exactly
-/// like the identity family's: the family roll must not touch the main
-/// stream (archived synthesis/mutation seeds keep replaying), and it must
-/// not touch the identity stream either (archived identity seeds keep
-/// replaying). The only indices that change meaning are the ones this
-/// family now claims.
 const COMPOSITION_STREAM_SALT: u64 = 0xC0DE_0AC1_E5EE_D502;
 
-/// Salt for the identity family's own RNG sub-stream.
-///
-/// The family decision is drawn from `for_program(seed ^ SALT, index)`,
-/// NOT from the program's main stream, for one reason: every draw added
-/// to the main stream re-keys it, so `(seed, index)` would stop
-/// regenerating the program a previously recorded finding was minimized
-/// from. Splitting the decision off keeps the pre-#1332 synthesis and
-/// mutation streams byte-identical, so archived seeds still replay.
 const IDENTITY_STREAM_SALT: u64 = 0x1332_0AC1_E5EE_D501;
 
 /// Which families a campaign draws from. Recorded in every finding's
@@ -331,7 +305,6 @@ impl Engine {
     pub fn focus(mut self, focus: &str) -> Result<Self, String> {
         for (i, sig) in self.catalogue.iter_mut().enumerate() {
             if format!("{}.{}", sig.module, sig.func) == focus {
-                // A weight-0 function (a host-decided result) is drawn only here.
                 sig.weight = sig.weight.max(1).saturating_mul(FOCUS_BOOST);
                 self.focus.get_or_insert(i);
             }
@@ -382,8 +355,6 @@ impl Engine {
 
     /// Deterministically generate program `index` of campaign `seed`.
     pub fn generate(&self, seed: u64, index: u64) -> Generated {
-        // The identity family draws from its OWN sub-stream — see
-        // IDENTITY_STREAM_SALT for why the main stream must stay untouched.
         let mut alt = SplitMix64::for_program(seed ^ IDENTITY_STREAM_SALT, index);
 
         let mut comp = SplitMix64::for_program(seed ^ COMPOSITION_STREAM_SALT, index);
@@ -402,16 +373,11 @@ impl Engine {
                 if alt.pick_weighted(&[SYNTHESIS_WEIGHT + MUTATION_WEIGHT, IDENTITY_WEIGHT]) == 1 {
                     return self.identity(&mut alt);
                 }
-                // The composition roll comes AFTER the identity roll and
-                // from its own stream, so every identity index keeps its
-                // program; only some former synthesis/mutation indices
-                // now belong to this family.
                 if comp.pick_weighted(&[SYNTHESIS_WEIGHT + MUTATION_WEIGHT, COMPOSITION_WEIGHT])
                     == 1
                 {
                     return self.composition(&mut comp);
                 }
-                // Same discipline again, one roll later and on its own stream.
                 if shape_rng.pick_weighted(&[SYNTHESIS_WEIGHT + MUTATION_WEIGHT, SHAPE_WEIGHT]) == 1
                 {
                     return Self::shape(&mut shape_rng, seed, index);
@@ -419,9 +385,6 @@ impl Engine {
             }
         }
 
-        // Byte-for-byte what it was before #1332: the synthesis / mutation
-        // split reads the main stream in exactly the same order, so an
-        // archived `(seed, index)` still regenerates its program.
         let mut rng = SplitMix64::for_program(seed, index);
         let use_mutation =
             !self.corpus.is_empty() && rng.pick_weighted(&[SYNTHESIS_WEIGHT, MUTATION_WEIGHT]) == 1;
@@ -430,14 +393,11 @@ impl Engine {
             if let Some(g) = mutate::mutate_one(&mut rng, &self.corpus, &self.catalogue) {
                 return g;
             }
-            // Fall through to synthesis on mutation failure.
         }
 
         program::synthesize_focused(&mut rng, &self.catalogue, self.focus)
     }
 
-    /// One program of the self-checking identity family, carrying both its
-    /// by-construction oracle and the plan the shrinker needs.
     fn identity(&self, rng: &mut SplitMix64) -> Generated {
         let plan = identity::plan(rng);
         let (source, expected) = identity::render(&plan);
@@ -452,7 +412,6 @@ impl Engine {
         }
     }
 
-    /// One program of the self-checking composition family.
     fn composition(&self, rng: &mut SplitMix64) -> Generated {
         let plan = composition::plan(rng);
         let (source, expected) = composition::render(&plan);
@@ -467,7 +426,6 @@ impl Engine {
         }
     }
 
-    /// One project of the shape family, judged by construction.
     fn shape(rng: &mut SplitMix64, seed: u64, index: u64) -> Generated {
         let mut next = || rng.next_u64();
         let cell = shape::random_cell(&mut next, &format!("shape/{seed}/{index}"));
@@ -491,19 +449,12 @@ impl Engine {
 mod tests {
     use super::*;
 
-    /// Re-parse a generated program; returns whether the parser accepted
-    /// it. (Full type-checking is exercised by the oracle's `check` rung,
-    /// not in a unit test — the parser gate alone catches the bulk of
-    /// generator syntax bugs.)
     fn parses(src: &str) -> bool {
         let tokens = almide::lexer::Lexer::tokenize(src);
         let mut parser = almide::parser::Parser::new(tokens);
         parser.parse().is_ok()
     }
 
-    /// The catalogue must extract a substantial signature surface from
-    /// the bundled stdlib — a regression to near-zero would silently
-    /// gut detection power.
     #[test]
     fn catalogue_is_populated() {
         let catalogue = build_catalogue();
@@ -512,7 +463,6 @@ mod tests {
             "catalogue unexpectedly small: {}",
             catalogue.len()
         );
-        // Spot-check a divergence-prone signature is present and weighted.
         let to_upper = catalogue
             .iter()
             .find(|s| s.module == "string" && s.func == "to_upper")
@@ -520,9 +470,6 @@ mod tests {
         assert!(to_upper.weight > 1, "to_upper should be boosted");
     }
 
-    /// An `@input_sink` (`http.decode_json`) is not catalogued: its type
-    /// parameter takes only a user-declared input type (row 22, E110), which
-    /// the generator's universe does not hold.
     #[test]
     fn an_input_sink_is_not_catalogued() {
         let catalogue = crate::generator::catalogue::build();
@@ -531,9 +478,6 @@ mod tests {
             .any(|s| s.module == "http" && s.func == "decode_json"));
     }
 
-    /// Synthesis-only generation must always emit parseable source. This
-    /// runs against a catalogue but an empty corpus so only the
-    /// type-directed path is exercised.
     #[test]
     fn synthesized_programs_parse() {
         let catalogue = build_catalogue();
@@ -548,15 +492,8 @@ mod tests {
         }
     }
 
-    /// The mixed campaign must actually draw the self-checking family at
-    /// roughly its declared weight. A regression to zero would leave the
-    /// nightly differential-only again — green, and blind to exactly the
-    /// class #1332 exists to catch — with nothing else failing.
     #[test]
     fn the_mixed_campaign_draws_the_identity_family() {
-        // No corpus root ⇒ mutation is unavailable, which is fine: the
-        // question is only whether the identity interception fires, and it
-        // is decided before the corpus is ever consulted.
         let engine = Engine::with_family(std::path::Path::new("/nonexistent"), Family::All);
         const N: u64 = 600;
         let mut identity = 0usize;
@@ -589,7 +526,6 @@ mod tests {
                 );
             }
         }
-        // The composition roll happens on the non-identity share only.
         let comp_share = composition as f64 / (N as usize - identity) as f64;
         let comp_declared = COMPOSITION_WEIGHT as f64
             / (SYNTHESIS_WEIGHT + MUTATION_WEIGHT + COMPOSITION_WEIGHT) as f64;
@@ -597,7 +533,6 @@ mod tests {
             (comp_share - comp_declared).abs() < 0.06,
             "composition share {comp_share:.3} strayed from the declared {comp_declared:.3}"
         );
-        // The shape roll happens on what neither identity nor composition took.
         let shape_share = shape as f64 / (N as usize - identity - composition) as f64;
         let shape_declared =
             SHAPE_WEIGHT as f64 / (SYNTHESIS_WEIGHT + MUTATION_WEIGHT + SHAPE_WEIGHT) as f64;
@@ -614,8 +549,6 @@ mod tests {
         );
     }
 
-    /// The shape family regenerates byte-identically from `(seed, index)`,
-    /// and its projects are multi-file often enough to be worth the family.
     #[test]
     fn shape_projects_are_deterministic_and_multi_module() {
         let engine = Engine::with_family(std::path::Path::new("/nonexistent"), Family::Shape);
@@ -650,8 +583,6 @@ mod tests {
         );
     }
 
-    /// `(seed, index)` must map to a byte-identical program every time —
-    /// the reproducibility contract the whole findings pipeline rests on.
     #[test]
     fn generation_is_deterministic() {
         let catalogue = build_catalogue();

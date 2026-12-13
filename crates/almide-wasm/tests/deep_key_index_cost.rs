@@ -1,28 +1,8 @@
-//! #4887 — a Set element or Map key of a record, variant or tuple type
-//! (a "deep key") took the linear `$scan_deep` walk on every insert and
-//! lookup, so building a set of n distinct records was O(n²) on wasm
-//! (40,000 BigInts: 4.21 s). Such a key now takes the hash index when its
-//! type qualifies (map_index_deep.rs).
-//!
-//! The gate is an exact COUNT, no clock: wasmtime fuel (one unit per
-//! operator) of the build-and-probe alone — the probe minus the same probe
-//! with no set — at n and 4n. Linear predicts a ratio of ~4, the scan ~16;
-//! the line is 6. The answers pin the set's observables on both sizes.
-//!
-//! The flood case builds a set of tuples crafted to share their first 14
-//! hash bits, so every key starts its probe at the same slot: the block
-//! must leave the hash index for the ordered one (#4104) ordered by the
-//! tuple's own total order, and stay O(n log n). The hash is mirrored here,
-//! and its constants are checked against map_index_deep.rs, so a changed
-//! hash cannot quietly stop colliding.
-
 const DEEP_MUL: u64 = 0x9E37_79B9_7F4A_7C15;
 const DEEP_SHIFT: u32 = 29;
 const DEEP_SEED: u64 = 0x243F_6A88_85A3_08D3;
 const HASH_STR_MUL: u64 = 0x9E37_79B1;
 
-/// The deep hash of the tuple `(a, b)` of two Ints, as the emitted
-/// `$named_hashty` computes it.
 fn tuple_hash(a: i64, b: i64) -> u32 {
     let mut acc = DEEP_SEED;
     for x in [a as u64, b as u64] {
@@ -43,7 +23,6 @@ fn the_mirrored_hash_is_the_emitters() {
     assert!(idx.contains("HASH_STR_MUL: u64 = 0x9E37_79B1"), "the fold constant moved: update this test's mirror");
 }
 
-/// (fuel consumed, result) of `probe()` in the library build of `src`.
 fn fuel_of(src: &str) -> (u64, i64) {
     let ir = almide_spine::s5::lower_to_ir("deep_key_index_cost.almd", src).expect("front");
     let (bytes, _) = almide_wasm::emit_library_with_ops(&ir).expect("emit");
@@ -67,9 +46,6 @@ const RECORDS: &str = r#"type Point = { x: Int, name: String }
 type Shape = | Dot | Box(Int, Int) | Named(String, List[Int])
 "#;
 
-/// Build a set of n distinct records and a map keyed by n distinct variant
-/// values, then probe both. `built = false` runs the same list work with
-/// no set or map, to subtract.
 fn records_probe(n: u32, built: bool) -> String {
     let body = if built {
         r#"let s = set.from_list(pts)
@@ -92,7 +68,6 @@ fn records_probe(n: u32, built: bool) -> String {
     .replace("@N@", &n.to_string())
 }
 
-/// The fuel of the build and probes alone at n, and the probe's answer.
 fn records_fuel(n: u32) -> (u64, i64) {
     let (with, out) = fuel_of(&records_probe(n, true));
     let (without, base) = fuel_of(&records_probe(n, false));
@@ -115,7 +90,6 @@ fn a_set_of_records_and_a_map_of_variants_build_in_linear_fuel() {
     assert!(ratio <= 6.0, "deep-key set and map fuel grew {ratio:.2}x for 4x the keys ({small} -> {large}): linear predicts ~4, the scan ~16");
 }
 
-/// n tuples `(0, b)` whose hashes share their low 14 bits.
 fn colliding_tuples(n: usize) -> Vec<i64> {
     (0i64..).filter(|b| tuple_hash(0, *b) & 0x3FFF == 0).take(n).collect()
 }
@@ -153,7 +127,6 @@ fn flood_fuel(n: usize) -> (u64, i64) {
 #[test]
 fn colliding_tuple_keys_leave_the_hash_index_for_the_ordered_one() {
     const N: usize = 600;
-    // The crafted keys do collide under the mirrored hash.
     assert!(colliding_tuples(N).iter().all(|b| tuple_hash(0, *b) & 0x3FFF == 0));
     let (small, out_s) = flood_fuel(N);
     let (large, out_l) = flood_fuel(4 * N);

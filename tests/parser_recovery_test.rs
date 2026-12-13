@@ -1,12 +1,3 @@
-//! ALS-D2: the parser-recovery nodes (`ExprKind::Error` / `Stmt::Error`) are
-//! RECOVERY VOCABULARY — they exist so one parse error does not hide the rest
-//! of a file's diagnostics, and they must NEVER appear in an accepted
-//! program. Both directions asserted:
-//!  - the whole spec/wasm_cross corpus (accepted, both-target-executed
-//!    programs) parses with ZERO recovery nodes;
-//!  - a deliberately broken file recovers: its parse yields diagnostics AND
-//!    keeps parsing past the error (the following declaration is still seen).
-
 use almide::lexer::Lexer;
 use almide::parser::Parser;
 
@@ -24,9 +15,6 @@ fn parse_source(src: &str) -> (almide::ast::Program, Vec<String>) {
 }
 
 fn count_error_nodes(program: &almide::ast::Program) -> usize {
-    // Serialize the AST and count the recovery variants structurally — the
-    // serde names are the enum variant tags, so a new nesting position cannot
-    // silently escape this count.
     let json = serde_json::to_string(program).expect("serialize AST");
     json.matches("\"Error\"").count()
 }
@@ -61,8 +49,6 @@ fn accepted_corpus_contains_zero_recovery_nodes() {
 
 #[test]
 fn broken_file_recovers_past_the_error() {
-    // The first fn has a parse error in its body; the SECOND fn must still be
-    // seen (recovery continued), and diagnostics must be non-empty.
     let src = "fn broken() -> Int = (1 +\n\nfn after() -> Int = 42\n";
     let (program, errors) = parse_source(src);
     assert!(

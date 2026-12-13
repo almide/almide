@@ -3,9 +3,9 @@
 diff --git a/crates/almide-codegen/src/pass_fan_lowering.rs b/crates/almide-codegen/src/pass_fan_lowering.rs
 --- a/crates/almide-codegen/src/pass_fan_lowering.rs
 +++ b/crates/almide-codegen/src/pass_fan_lowering.rs
-@@ -256,7 +256,7 @@
-     /// A minted call symbol: the fn the record names, by its declaration —
-     /// the stdlib's `@ordered` mark, else its body (in that module only).
+@@ -211,7 +211,7 @@ impl<'a> OrderedReach<'a> {
+     }
+ 
      fn minted_reaches_ordered(&self, symbol: Sym) -> bool {
 -        let Some(&(module, func)) = self.minted.get(&symbol) else { return false };
 +        let Some(&(module, func)) = self.minted.get(&symbol).filter(|_| false) else { return false };

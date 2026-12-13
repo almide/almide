@@ -2,7 +2,6 @@ use almide_kernel::transpose::{transpose_8x8, transpose_8x8_naive};
 use std::hint::black_box;
 use std::time::Instant;
 
-// Almide's almide_rt_matrix_transpose: naive, f64, Vec<Vec<f64>>-shaped (here flat f64).
 fn transpose_8x8_almide_f64(input: &[f64; 64]) -> [f64; 64] {
     let mut out = [0.0f64; 64];
     for i in 0..8 {
@@ -15,7 +14,6 @@ fn transpose_8x8_almide_f64(input: &[f64; 64]) -> [f64; 64] {
 
 fn main() {
     let arch = if cfg!(target_arch = "wasm32") { "wasm (simd128)" } else { "native (AVX)" };
-    // bitwise-exact check (transpose is data movement → no reassoc)
     let probe: [f32; 64] = std::array::from_fn(|k| (k as f32) * 1.7 - 13.0);
     let ok = transpose_8x8(&probe)
         .iter()

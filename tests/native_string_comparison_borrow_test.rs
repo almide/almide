@@ -1,4 +1,3 @@
-//! String comparison borrows stable operands without changing effect order.
 use std::process::Command;
 
 #[test]

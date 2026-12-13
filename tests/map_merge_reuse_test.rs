@@ -1,14 +1,3 @@
-//! #3643: `map.merge` is declared `@reuse(a)`, so a left operand at its last
-//! use — the rhs of `m = map.merge(m, …)`, a fold's accumulator, a self tail
-//! call's argument — is extended in place natively through the owned twin
-//! `almide_rt_map_merge_owned` instead of cloned whole per step (the stdlib
-//! inspection measured the native rebind shapes at about 480 instructions per
-//! entry of the left map, per call).
-//!
-//! VALUES: the shapes that must still copy — a left map shared with an alias,
-//! a holder or a closure, a right operand that is the left map or an alias of
-//! it — are `spec/wasm_cross/map_merge_in_place.almd`; its outputs below are
-//! the pre-change compiler's, both legs.
 use std::process::Command;
 
 const SOURCE: &str = r#"fn small(i: Int) -> Map[Int, Int] = map.from_list([(i % 7, 0 - i), (1000000 + i, i)])

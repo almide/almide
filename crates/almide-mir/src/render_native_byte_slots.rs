@@ -1,5 +1,3 @@
-//! Byte buffers use byte offsets, independently of the eight-byte value slots.
-//! Every byte touched by a multi-byte primitive carries a bounds event.
 use super::*;
 
 pub(super) fn render(
@@ -98,7 +96,6 @@ pub(super) fn render(
     Some(Ok(true))
 }
 
-/// A byte buffer of `len` bytes, zeroed, as the block `dst`.
 fn render_alloc(
     st: &AddrState,
     tys: &mut BTreeMap<ValueId, NTy>,
@@ -123,8 +120,6 @@ fn render_alloc(
     Some(Ok(true))
 }
 
-/// The little-endian read of `width` bytes of `b` at `at` (`bytes`: the
-/// bytes, listed).
 fn load_expr(width: u8, b: &str, at: &str, bytes: &str) -> String {
     match width {
         1 => format!("{b}[{at}] as i64"),

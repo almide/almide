@@ -1,27 +1,21 @@
 diff --git a/crates/almide-wasm/src/emitter_values.rs b/crates/almide-wasm/src/emitter_values.rs
-index 214b12aa5..b8cac91d0 100644
+index 2aa44f4..e009727 100644
 --- a/crates/almide-wasm/src/emitter_values.rs
 +++ b/crates/almide-wasm/src/emitter_values.rs
-@@ -131,21 +131,7 @@ impl Emitter<'_> {
+@@ -121,15 +121,7 @@ impl Emitter<'_> {
                          .i32_store(slot_memarg(ENV_DROP_OFF));
                      for (v, t, off, is_cell) in &captures {
                          let (idx, _) = self.locals[v];
 -                        self.f.instructions().local_get(hb).local_get(idx);
 -                        self.witness_capture(idx, *t, *is_cell);
 -                        if *is_cell {
--                            // the local already holds the cell address; the
--                            // env co-owns the cell (+1, released by its glue)
 -                            self.f.instructions().call(F_INC).local_get(idx);
 -                            self.f.instructions().i32_store(slot_memarg(*off));
 -                        } else {
--                            // The env is a holder: a captured handle takes +1,
--                            // released by the env's drop glue (#2010) — a
--                            // tail-called closure returning its capture read
--                            // the frame's released local (fuzz 20260909).
 -                            self.share_handle_top(*t);
 -                            self.store_ty_slot(*t, *off);
 -                        }
-+                        let _ = (idx, t, off, is_cell); // [MUTANT: captures not stored]
++                        let _ = (idx, t, off, is_cell);
                      }
                      self.f.instructions().local_get(hb);
                      self.release_i32();

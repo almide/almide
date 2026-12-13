@@ -1,17 +1,3 @@
-//! StrMapKeyPass: a String-keyed insert-or-update whose key is an owned copy
-//! of a borrowed string (`k.to_string()`) takes the key borrowed, and copies
-//! it only when the key is new.
-//!
-//! Target: Rust only. Runs last, on the final IR.
-//!
-//! `map.set(m, k, v)` and `map.upsert(m, k, init, f)` consume their key, so
-//! a key read from a `&str` — a borrow-inferred param, a `split_once` slice
-//! (`SliceBinders`) — reaches them as `k.to_string()`: one allocation per
-//! call, freed again whenever the key is already present, which is every call
-//! but the first in a counting or aggregation loop. The `_str` twins take
-//! `&str` and copy it on insertion only. Same entries, same order, same
-//! values: only the number of copies changes.
-
 use almide_base::intern::sym;
 use almide_ir::*;
 use almide_ir::visit_mut::{walk_expr_mut, IrMutVisitor};
@@ -24,7 +10,6 @@ pub struct StrMapKeyPass;
 impl NanoPass for StrMapKeyPass {
     fn name(&self) -> &str { "StrMapKey" }
     fn targets(&self) -> Option<Vec<Target>> { Some(vec![Target::Rust]) }
-    /// Reads the `.to_string()` BorrowLowering and SliceBinders spell.
     fn depends_on(&self) -> Vec<&'static str> { vec!["BorrowLowering", "SliceBinders"] }
 
     fn run(&self, mut program: IrProgram, _target: Target) -> PassResult {
@@ -47,7 +32,6 @@ impl NanoPass for StrMapKeyPass {
     }
 }
 
-/// The borrowed-key twin of a consuming insert-or-update (key = arg 1).
 fn str_key_twin(symbol: &str) -> Option<&'static str> {
     match symbol {
         "almide_rt_map_set" => Some("almide_rt_map_set_str"),
@@ -56,7 +40,6 @@ fn str_key_twin(symbol: &str) -> Option<&'static str> {
     }
 }
 
-/// `v.to_string()` of a String-typed variable: the variable itself.
 fn owned_copy_of_var(e: &IrExpr) -> Option<&IrExpr> {
     let IrExprKind::Call { target: CallTarget::Method { object, method }, args, .. } = &e.kind else { return None };
     let is_copy = method.as_str() == "to_string" && args.is_empty();

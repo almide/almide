@@ -1,21 +1,3 @@
-//! A test instrument: the system allocator under a switchable allocation
-//! pressure (#3143). Nothing in the compiler installs it — a determinism
-//! gate's test binary does (`#[global_allocator]`), and lives here only
-//! because the crates that own those gates forbid `unsafe`.
-//!
-//! The emitter's output must not depend on which addresses the allocator
-//! hands out. It once did: a side table keyed by an IR node's address gave
-//! a dropped temporary's fact to the next node allocated there, and a
-//! node rebuilt right after its twin was dropped lands on the twin's
-//! address every time under a LIFO free list — so one heap history is
-//! not a test. [`Pressure::Quarantine`] holds every freed block in a ring
-//! of [`RING`] before really freeing it, so an address is not handed
-//! straight back; [`Pressure::Ballast`] takes and holds a pseudo-random
-//! block on every fifth allocation, so size classes fill in another order.
-//! Layouts are never changed — only WHEN a block is really freed and what
-//! else the heap holds — so a pressure can be switched on mid-process
-//! without a free ever disagreeing with its allocation.
-
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::UnsafeCell;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
@@ -54,17 +36,13 @@ static MODE: AtomicU8 = AtomicU8::new(0);
 static LOCK: AtomicBool = AtomicBool::new(false);
 static COUNT: AtomicUsize = AtomicUsize::new(0);
 
-/// A held block: (address, size, align).
 type Block = (usize, usize, usize);
 
-/// Held blocks, and the next slot to replace.
 struct Held(UnsafeCell<([Block; RING], usize)>);
 // SAFETY: every access goes through `park`, under LOCK.
 unsafe impl Sync for Held {}
 static HELD: Held = Held(UnsafeCell::new(([(0, 0, 0); RING], 0)));
 
-/// Park a block in the ring; the block it displaces comes back for the
-/// caller to really free (outside the lock).
 fn park(block: Block) -> Block {
     while LOCK.compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
         std::hint::spin_loop();
@@ -98,7 +76,6 @@ unsafe impl GlobalAlloc for PressureAlloc {
         if MODE.load(Ordering::Relaxed) == Pressure::Ballast as u8 {
             let n = COUNT.fetch_add(1, Ordering::Relaxed);
             if n.is_multiple_of(5) {
-                // A splitmix64 scramble: sizes 16..=1024 in no order.
                 let mut h = (n as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
                 h ^= h >> 31;
                 h = h.wrapping_mul(0x94D0_49BB_1331_11EB);

@@ -1,55 +1,3 @@
-//! The structural leg's NAME-TOTALITY and CAPABILITY witnesses (#2759,
-//! #1696 step 4), projected from finished module bytes.
-//!
-//! The ownership witness is recorded while instructions are emitted
-//! (witness.rs). These two are properties of the whole module, so they are
-//! read off the bytes after emission, with a wasm decoder
-//! (`wasmparser`, the validator the route already runs):
-//!
-//! - NAMES (`proofs/NameTotality.v`, `check_names_cert`): every index the
-//!   code references is defined. One MODULE witness per index space shared
-//!   by all functions — functions, globals, types, tables, data and element
-//!   segments (`defined = 0 .. size`); its used side collects every
-//!   reference in every body, and for functions also the element segments,
-//!   the exports and the start function. One witness PER FUNCTION
-//!   covers its locals (`0 .. params + declared locals` vs every
-//!   `local.get/set/tee`). Memory indices are NOT witnessed (the module has
-//!   one memory; the validator, not the kernel, checks a memarg names it).
-//!
-//! - CAPABILITIES (`proofs/CapabilityBound.v` flat, `CapabilityReach.v`
-//!   graph): a function's DIRECT capabilities are the host operations its
-//!   body calls — `almide.println` / `eprintln` are console output, each
-//!   `almide.fs_call` is the capability of its op number (the first
-//!   argument, read as an `i32.const` from the operand stack at the call; an
-//!   op the stack does not show as a constant, or an op the table below does
-//!   not know, is [`SENTINEL`], which no function declares), and a program
-//!   `@extern(wasm, ..)` import is [`cap::FOREIGN`], plus
-//!   [`cap::FOREIGN_EFFECT`] when the extern is declared `effect fn`. `exit` and `host_read`
-//!   (the transfer of a result an op already produced) carry none. The
-//!   CALL GRAPH is every `call` / `return_call` / `ref.func` to a defined
-//!   function plus, for `call_indirect`, every element-segment function of
-//!   the site's type that no body is recorded creating; a created closure is
-//!   instead an edge from its CREATOR (`PassDecls::creations`), so a fn that
-//!   only calls a closure argument reaches [`cap::PARAMETRIC`], not the
-//!   closure's capabilities, which its creator's bound must hold. A plain fn
-//!   may make an `effect (..) -> T` closure without performing what it does
-//!   (#5231), so one it makes that answers the effect carrier is charged
-//!   past it: to the nearest effect fns the value goes back to, and to every
-//!   body on the way, or called from there, that calls a function value of
-//!   its type (`hand_on`). A
-//!   function's DECLARED bound comes from its source
-//!   (witness_decls.rs): a plain `fn` declares the console output (it never
-//!   reads, ADR-0022: stdin and argv readers are `effect fn`), an `effect fn` every
-//!   modeled capability; a function the source does not
-//!   declare (a runtime routine, a helper, a lifted lambda) gets the least
-//!   bound its own reach needs, and the graph checker holds every caller to
-//!   it. `check_prog_cert` therefore accepts only if no source-declared
-//!   function's transitive reach leaves its declaration.
-//!
-//! The projector is the UNTRUSTED producer, like the recorder: its op table,
-//! its stack reading and the declaration table are what the checker's
-//! verdict is relative to (proofs/TOR.md names them).
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use wasmparser::{
@@ -111,17 +59,7 @@ pub mod cap {
 /// in every tainted node made one call-graph witness run for minutes.
 pub const SENTINEL: u32 = 9;
 
-/// What an `effect fn` declares: every modeled capability.
 const EFFECT_BOUND: &[u32] = &[0, 1, 2, 3, 4, 5, 6, 7, 8, cap::PROC, cap::FOREIGN_EFFECT, cap::PARAMETRIC, cap::KV, cap::WASM];
-/// What a plain `fn` declares: the console output. `println` is admitted in
-/// any function (ADR-0022: a plain `fn` writes and aborts, never reads).
-/// Stdin, files, the clock, entropy, the environment, the network and an
-/// effect-declared foreign import need `effect fn` — `io.read_byte` /
-/// `io.read_n_bytes` were plain `fn` stdin readers until #3248 and this bound
-/// admitted them. FOREIGN reached through a pure-declared extern is admitted:
-/// the checker lets a plain `fn` call one, and the bound says the same.
-/// A closure argument's capabilities are its creator's (effect polymorphism,
-/// the closure carries them), so the parametric reach is admitted too.
 const PURE_BOUND: &[u32] = &[cap::STDOUT, cap::FOREIGN, cap::PARAMETRIC];
 
 /// The capabilities one `almide.fs_call` op reaches: its family's declared
@@ -131,10 +69,8 @@ pub fn op_caps(op: i32) -> &'static [u32] {
     crate::host_ops::caps_of(op).unwrap_or(&[SENTINEL])
 }
 
-/// What one function body references and reaches.
 #[derive(Default, Debug)]
 struct Body {
-    /// Params + declared locals.
     locals: u32,
     locals_used: BTreeSet<u32>,
     funcs: BTreeSet<u32>,
@@ -143,27 +79,20 @@ struct Body {
     tables: BTreeSet<u32>,
     data: BTreeSet<u32>,
     elems: BTreeSet<u32>,
-    /// Type indices of its `call_indirect` sites.
     indirect: BTreeSet<u32>,
-    /// Each `almide.fs_call` site's op, `None` when not a visible constant.
     fs_ops: Vec<Option<i32>>,
 }
 
-/// A decoded module: the index spaces and every body.
 #[derive(Default, Debug)]
 struct Module {
-    /// Function imports, `(module, name)`, in index order.
     imports: Vec<(String, String)>,
-    /// Type index of each defined function.
     func_types: Vec<u32>,
     types: Vec<Option<FuncType>>,
     globals: u32,
     tables: u32,
     data: u32,
     elems: u32,
-    /// Functions named by an element segment.
     elem_funcs: BTreeSet<u32>,
-    /// Functions named by an export or the start section.
     roots: BTreeSet<u32>,
     bodies: Vec<Body>,
 }
@@ -182,7 +111,6 @@ fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
-/// Decode `bytes`, scanning every body with the validator's stack view.
 fn decode(bytes: &[u8]) -> Result<Module, String> {
     let mut m = Module::default();
     let mut validator = Validator::new();
@@ -203,7 +131,6 @@ fn decode(bytes: &[u8]) -> Result<Module, String> {
     Ok(m)
 }
 
-/// The module-level facts of one section.
 fn section(m: &mut Module, payload: &Payload<'_>) -> Result<(), String> {
     match payload {
         Payload::TypeSection(r) => type_section(m, r)?,
@@ -270,13 +197,6 @@ fn element_section(m: &mut Module, r: &wasmparser::ElementSectionReader<'_>) -> 
     Ok(())
 }
 
-/// One body: its references, and each `fs_call` site's op constant.
-///
-/// The operand stack is modeled one slot per value: a slot holds the
-/// constant an `i32.const` pushed, and every other instruction marks the
-/// slots it writes (its results, per the validator's arity) unknown. The
-/// validator's own stack height keeps the model aligned through control
-/// flow and unreachable code.
 fn scan_body(
     mut fv: FuncValidator<ValidatorResources>,
     body: &FunctionBody<'_>,
@@ -316,7 +236,6 @@ fn scan_body(
     Ok(b)
 }
 
-/// Record every index `op` names.
 fn note_refs(b: &mut Body, op: &Operator<'_>) {
     use Operator::*;
     match op {
@@ -364,7 +283,6 @@ fn ids(xs: impl IntoIterator<Item = u32>) -> String {
     set.iter().map(u32::to_string).collect::<Vec<_>>().join(" ")
 }
 
-/// The index spaces the module witnesses cover, in output order.
 const SPACES: [&str; 6] = ["funcs", "globals", "types", "tables", "data", "elems"];
 
 /// The name-totality witnesses of a module: one `(module:<space>)`
@@ -515,8 +433,6 @@ pub fn caps_allowed(decls: &PassDecls, allow: Option<&[String]>) -> Result<(Vec<
     Ok((flat, condensed_graph(&direct, &callees, &bound)))
 }
 
-/// The declaration table's indices renumbered into the bytes' index space
-/// (the declare post-pass map).
 struct DeclIndex<'d> {
     stubs: &'d [u32],
     n_imports: u32,
@@ -530,7 +446,6 @@ impl<'d> DeclIndex<'d> {
         DeclIndex { stubs: &decls.stubs, n_imports, base_imports: n_imports - decls.stubs.len() as u32, bodies: m.bodies.len() }
     }
 
-    /// A pre-declare index's position among the defined functions.
     fn defined(&self, pre: u32) -> Option<usize> {
         crate::imports::remap_index(pre, self.stubs, self.base_imports)
             .checked_sub(self.n_imports)
@@ -538,8 +453,6 @@ impl<'d> DeclIndex<'d> {
             .filter(|&j| j < self.bodies)
     }
 
-    /// A declared import is pure when its extern's source declaration is a
-    /// plain `fn`; any other foreign import carries FOREIGN_EFFECT too.
     fn pure_import(&self, decls: &PassDecls, f: u32) -> bool {
         f.checked_sub(self.base_imports)
             .and_then(|k| decls.stub_declared.get(k as usize))
@@ -549,8 +462,6 @@ impl<'d> DeclIndex<'d> {
 
 type Declarations = (BTreeMap<usize, (String, Declared)>, BTreeMap<usize, u32>);
 
-/// Each defined function's source declaration and its fuel meter's clock
-/// reads, by defined position.
 fn source_declarations(ix: &DeclIndex<'_>, decls: &PassDecls) -> Declarations {
     let mut declared = BTreeMap::new();
     let mut meter = BTreeMap::new();
@@ -564,11 +475,6 @@ fn source_declarations(ix: &DeclIndex<'_>, decls: &PassDecls) -> Declarations {
     (declared, meter)
 }
 
-/// The host capabilities one body calls directly. The first `meter_reads`
-/// meter-clock reads (op [`OP_METER_CLOCK`], monotonic since #3781) are the fuel meter's deadline test,
-/// which the declaration table charges to the region opener, not this frame
-/// (witness_decls.rs, `DeclFn::meter_clock_reads`, #3041): they name no
-/// capability here. Any read beyond that count is the source's.
 fn direct_caps(m: &Module, b: &Body, meter_reads: u32, pure_import: &dyn Fn(u32) -> bool) -> BTreeSet<u32> {
     let mut out = BTreeSet::new();
     for &f in b.funcs.iter().filter(|&&f| (f as usize) < m.imports.len()) {
@@ -604,12 +510,8 @@ fn direct_caps(m: &Module, b: &Body, meter_reads: u32, pure_import: &dyn Fn(u32)
     out
 }
 
-/// The fuel meter's clock read (`fs_meta.rs` `OP_METER_CLOCK`).
 const OP_METER_CLOCK: i32 = crate::fs_meta::OP_METER_CLOCK;
 
-/// Each function's declared bound: its source declaration when it has one,
-/// else the least set covering its direct capabilities and its callees'
-/// bounds (a fixpoint — the call graph has cycles).
 fn least_bounds(
     direct: &[BTreeSet<u32>],
     callees: &[BTreeSet<usize>],
@@ -619,9 +521,6 @@ fn least_bounds(
     let fixed = |j: usize| {
         declared.get(&j).map(|(_, d)| match d {
             Declared::Pure => PURE_BOUND.iter().copied().collect::<BTreeSet<u32>>(),
-            // An `effect fn` admits whatever a plain `fn` does ([`PURE_BOUND`]):
-            // an abort's console output, which no manifest name spells, and
-            // FOREIGN, no host effect of its own. The manifest bounds the rest.
             Declared::Effect => EFFECT_BOUND
                 .iter()
                 .copied()
@@ -644,7 +543,6 @@ fn least_bounds(
     bound
 }
 
-/// The direct capabilities of every function reachable from `start`.
 fn reach(direct: &[BTreeSet<u32>], callees: &[BTreeSet<usize>], start: usize) -> Vec<u32> {
     let mut seen = vec![false; direct.len()];
     let mut stack = vec![start];

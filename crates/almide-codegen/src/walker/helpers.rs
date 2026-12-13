@@ -1,32 +1,19 @@
-//! Utility functions for the walker: template fallback, statement termination,
-//! type inspection helpers, and loop control detection.
-
 use almide_ir::*;
 use almide_lang::types::Ty;
 use super::RenderContext;
 
-/// The sub-space of the reserved `__almide_` prefix ([`super::HYGIENE_PREFIX`])
-/// that compiler-temp IR vars render in (#3333). No template-spelled binder
-/// starts with it (pinned by a test), and no user name reaches `__almide_` at all.
 pub(crate) const SYNTHETIC_VAR_PREFIX: &str = "__almide_ir";
 
-/// The Rust spelling of a compiler-temp var: `__almide_ir{k}_{rest}`, where
-/// `k` counts the name's leading underscores. Injective (k and rest give the
-/// name back), and free of the inner `__` runs rustc's snake-case lint rejects.
 pub(crate) fn synthetic_ident(name: &str) -> String {
     let rest = name.trim_start_matches('_');
     format!("{SYNTHETIC_VAR_PREFIX}{}_{rest}", name.len() - rest.len())
 }
 
 impl RenderContext<'_> {
-    /// A fn param's Rust spelling: a source param keeps its escaped name, a
-    /// temp param (a synthesized fn's) is spelled like every read of its var.
     pub(crate) fn param_ident(&self, p: &IrParam) -> String {
         if self.var_table.get(p.var).synthetic { self.var_name(p.var) } else { super::escape_rust_ident(p.name.as_str(), self.templates) }
     }
 
-    /// `id` is a compiler temp whose IR name starts with `prefix` — never a
-    /// user binding that merely spells it (`var __cap_0 = x`, #3333).
     pub(crate) fn is_temp_named(&self, id: VarId, prefix: &str) -> bool {
         let info = self.var_table.get(id);
         info.synthetic && info.name.as_str().starts_with(prefix)
@@ -174,10 +161,6 @@ pub fn render_body_content(ctx: &RenderContext, expr: &almide_ir::IrExpr) -> Str
 
 /// Render a Fn type as Rc<dyn Fn(...) -> T> (for Fn types inside collections — cloneable)
 pub fn render_type_rc_fn(ctx: &RenderContext, ty: &Ty) -> String {
-    // A boxed closure VALUE (RcWrap) uses the same all-`Rc<dyn Fn>` rendering as a
-    // field: a nested returned closure must be `Rc<dyn Fn>` (Clone), not
-    // `Box<dyn Fn>` — a closure-returning-closure result is cloned at call sites,
-    // and `Box<dyn Fn>` is not `Clone` (E0599).
     render_type_field_fn(ctx, ty)
 }
 
@@ -214,11 +197,6 @@ pub fn render_type_box_fn(ctx: &RenderContext, ty: &Ty, bounds: &str) -> String 
     }
 }
 
-/// Join tuple element texts for Rust emission — literals, types, and
-/// patterns alike. A 1-tuple MUST keep a trailing comma: `(x)` is a
-/// parenthesized scalar in Rust, not a tuple, so emitting `let t: (i64) =
-/// (5i64);` silently scalarized `t` and the subsequent `t.0` was rustc
-/// E0610 (#1267).
 pub(crate) fn tuple_elems_join<S: AsRef<str>>(parts: &[S]) -> String {
     match parts {
         [single] => format!("{},", single.as_ref()),
@@ -226,7 +204,6 @@ pub(crate) fn tuple_elems_join<S: AsRef<str>>(parts: &[S]) -> String {
     }
 }
 
-/// True if `ty` mentions a function type anywhere (directly or nested).
 pub(super) fn ty_mentions_fn(ty: &Ty) -> bool {
     match ty {
         Ty::Fn { .. } => true,
@@ -237,14 +214,8 @@ pub(super) fn ty_mentions_fn(ty: &Ty) -> bool {
     }
 }
 
-/// Render a type for a STORAGE position (struct/record field, variant payload),
-/// rendering every `Fn` — directly or nested inside a `List`/`Map`/`Tuple`/
-/// `Option`/`Result` — as `Rc<dyn Fn(...) -> T>` rather than `impl Fn` (which is
-/// illegal in field types, E0562) or `Box<dyn Fn>` (not `Clone`). Fn-free
-/// subtrees fall through to the normal `render_type`.
-pub fn render_type_field_fn(ctx: &RenderContext, ty: &Ty) -> String {
+pub(crate) fn render_type_field_fn(ctx: &RenderContext, ty: &Ty) -> String {
     use almide_lang::types::constructor::TypeConstructorId as TCI;
-    // Fast path: no closure anywhere → render normally.
     if !ty_mentions_fn(ty) {
         return super::types::render_type(ctx, ty);
     }
@@ -279,9 +250,6 @@ pub fn render_type_field_fn(ctx: &RenderContext, ty: &Ty) -> String {
             let (ok, err) = (rf(&args[0]), rf(&args[1]));
             tmpl("type_result", &[("ok", ok.as_str()), ("err", err.as_str())], format!("Result<{}, {}>", ok, err))
         }
-        // Set[Fn] is rejected at typecheck (E016); render conservatively if reached.
-        // Other Fn-containing shapes (e.g. a user generic over a closure) are rare —
-        // fall back to render_type, which at least keeps the container correct.
         _ => super::types::render_type(ctx, ty),
     }
 }
@@ -299,9 +267,6 @@ mod tests {
         assert!(rendered.iter().all(|r| !r.trim_start_matches('_').contains("__")));
     }
 
-    /// The temp sub-space is the compiler's alone: no template or walker
-    /// literal spells a binder in it (#3333). A binder added there would
-    /// share an identifier with a temp.
     #[test]
     fn no_spelled_binder_enters_the_temp_space() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));

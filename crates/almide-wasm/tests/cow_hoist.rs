@@ -1,11 +1,3 @@
-//! Value semantics under the per-loop-entry copy-on-write judge (#2150,
-//! src/cow_hoist.rs). A loop that reaches a list only through element reads
-//! and stores judges it once per loop ENTRY instead of once per store; each
-//! case below is a way that could let a store land in a block someone else
-//! still holds. Every case runs on the wasm leg and on the interpreter (the
-//! definition, ARCHITECTURE.md §6.6), and pins the expected text as well, so
-//! a bug in both legs cannot agree silently.
-
 mod harness;
 use harness::run_wasm;
 
@@ -21,8 +13,6 @@ fn check(name: &str, src: &str, expected: &str) {
     assert_eq!(run.stdout, expected, "{name}: both legs agree on the wrong text");
 }
 
-/// A list shared BEFORE the loop: the first store copies, the alias keeps
-/// the old contents, and every later store goes to the copy.
 #[test]
 fn an_alias_taken_before_the_loop_keeps_its_contents() {
     check(
@@ -43,8 +33,6 @@ fn an_alias_taken_before_the_loop_keeps_its_contents() {
     );
 }
 
-/// An alias taken INSIDE the loop, between stores: the scan must refuse the
-/// list (it is read as a value there), so every store judges again.
 #[test]
 fn an_alias_taken_inside_the_loop_is_not_written_through() {
     check(
@@ -65,9 +53,6 @@ fn an_alias_taken_inside_the_loop_is_not_written_through() {
     );
 }
 
-/// The inner loop re-enters after the outer loop shared the list again: its
-/// flag must be cleared on EVERY entry, or the second entry's first store
-/// would write through the snapshot.
 #[test]
 fn a_nested_loop_re_judges_on_every_entry() {
     check(
@@ -90,8 +75,6 @@ fn a_nested_loop_re_judges_on_every_entry() {
     );
 }
 
-/// Handle elements: the replaced element's credit is still released per
-/// store, and the swap through a temporary reads before it writes.
 #[test]
 fn string_elements_are_swapped_and_released_per_store() {
     check(
@@ -114,9 +97,6 @@ fn string_elements_are_swapped_and_released_per_store() {
     );
 }
 
-/// Two lists in one loop, one element-only and one handed to a call: the
-/// first is judged once, the second per store, and neither leaks into the
-/// other.
 #[test]
 fn two_lists_one_escaping() {
     check(
@@ -145,10 +125,6 @@ fn main() -> Unit = {
     );
 }
 
-/// The pre-judge (#2980): a counting loop whose first statement-level store
-/// is certain judges once in its preheader. Reads before that store, in the
-/// first iteration and after, see the list's own contents, and the alias
-/// taken before the loop keeps the old ones.
 #[test]
 fn a_prejudged_loop_reads_before_its_first_store() {
     check(
@@ -168,8 +144,6 @@ fn a_prejudged_loop_reads_before_its_first_store() {
     );
 }
 
-/// An empty range runs no iteration, so the preheader judges nothing: the
-/// shared list is neither copied nor written.
 #[test]
 fn an_empty_range_does_not_judge() {
     check(
@@ -189,8 +163,6 @@ fn an_empty_range_does_not_judge() {
     );
 }
 
-/// A `break` before the store makes the store uncertain, so the loop keeps
-/// the per-entry flag; the alias still keeps its contents either way.
 #[test]
 fn a_break_before_the_store_keeps_the_flag() {
     check(
@@ -210,9 +182,6 @@ fn a_break_before_the_store_keeps_the_flag() {
     );
 }
 
-/// An enclosing loop's flag and an inner pre-judged loop on the same list:
-/// the outer loop's own store after the inner loop sees the flag the
-/// preheader set, and the snapshot taken before the outer loop is untouched.
 #[test]
 fn an_inner_prejudge_sets_the_outer_flag() {
     check(

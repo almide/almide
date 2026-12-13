@@ -1,27 +1,3 @@
-//! The fallibility-polymorphic HOF matrix (ADR-0006 D1, #3163).
-//!
-//! ADR-0006's rule is one sentence: "if the callback is `!`, the HOF is `!`".
-//! The checker realises it by name — a call whose callback propagates
-//! (`(x) => f(x)!`, or a named fn declared `-> T!`) is rewritten before
-//! inference to the module's `__fallible_<hof>` carrier, which short-circuits
-//! on the FIRST err in the container's iteration order (list order; a `Map` /
-//! `Set` iterates in insertion order on every target).
-//!
-//! The rule held for seven `list` cells while the diagnostics said "the core
-//! list HOFs accept fallible callbacks natively", so `list.all(xs, (x) =>
-//! p(x)!)` was rejected under a hint that said it was accepted (#3163). This
-//! table is now the ONE place the family lives: the checker's rewrite, the
-//! dead-carrier guard, the hints, the interpreter's HOF allowlist and the
-//! matrix gate (`tests/list_fallible_family_gate_test.rs`) all read it, so a
-//! cell cannot be accepted in one place and refused in another.
-//!
-//! Completeness rule (asserted by the gate): every public fn of `list`, `map`,
-//! `set`, `option` and `result` that takes a callback is EITHER a row of
-//! [`FALLIBLE_HOFS`] — and `stdlib/<module>.almd` declares its
-//! `__fallible_<hof>` carrier — OR a row of [`TOTAL_ONLY_HOFS`] with the
-//! reason the fallible form does not apply. The fs streaming walkers have
-//! their own matrix (`tests/fs_streaming_family_gate_test.rs`).
-
 /// `(module, hof)` — each instantiates `module.__fallible_<hof>` when its
 /// callback is fallible.
 pub const FALLIBLE_HOFS: &[(&str, &str)] = &[

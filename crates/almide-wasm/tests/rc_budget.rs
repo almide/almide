@@ -1,24 +1,6 @@
-//! The RC arc's acceptance FLOOR (#1587, W-8 doctrine), landed BEFORE
-//! the mechanism: a churn program allocates ~8 KB per iteration and
-//! drops every block immediately, so its LIVE set is tiny while its
-//! CUMULATIVE allocation is ~90 MB.
-//!
-//!   - Under today's bump-only allocator the cumulative total is the
-//!     footprint: the run OOMs under a 16 MiB budget — with the DEFINED
-//!     C-197 surface (exit 1, "Error: out of memory"), never a raw trap.
-//!   - Under a 256 MiB budget the same program completes: the small
-//!     budget's failure is the budget's doing, not the program's.
-//!
-//! When RC + block reuse land, the 16 MiB case FLIPS to completing —
-//! this test goes red exactly then, and re-ratifying `BUMP_ONLY = false`
-//! turns both cases into the grain-shaped pair: fits-under-small-budget
-//! (reclamation works) + must-OOM-under-tiny-budget (the gate is not
-//! vacuous). The flip is the arc's acceptance event, pinned executable.
-
 mod harness;
 use almide_wasm_run::run_wasm_capped;
 
-/// Today's memory model: bump, no reclamation. The RC arc flips this.
 const BUMP_ONLY: bool = false;
 
 const CHURN: &str = r#"fn main() -> Unit = {
@@ -56,7 +38,6 @@ fn churn_under_small_budget() {
             r.stderr
         );
     } else {
-        // The RC acceptance shape: reclamation makes the live set fit.
         assert_eq!(r.exit, 0, "RC reclamation must fit 16 MiB: {}", r.stderr);
         assert_eq!(r.stdout, "9990000\n");
     }
@@ -71,11 +52,6 @@ fn churn_under_large_budget_completes() {
     assert_eq!(r.stdout, "9990000\n");
 }
 
-/// Anti-vacuous twin (W-8: "小さい予算では OOM する対のケース"): a program
-/// whose LIVE set exceeds the budget must take the defined OOM
-/// regardless of how good reclamation gets — nothing dead exists to
-/// reclaim. (The original 128 KiB churn twin died of success: RC-5's
-/// share-at-bind + class reuse fit the whole churn inside 128 KiB.)
 #[cfg_attr(debug_assertions, ignore = "budget sweep is release-only (CI: release-shape job)")]
 #[test]
 fn live_set_over_budget_always_ooms() {

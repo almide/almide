@@ -1,13 +1,3 @@
-//! #3153: a record literal written through a cross-module type alias builds
-//! the record the alias names. `spec/integration/alias_record_literal` holds
-//! both broken shapes: `term.T { n: 3 }` through `type T = state.T`, which the
-//! checker typed as the alias and then reported E013 "no fields" at the first
-//! field access, and `render.Bar { … }` in a sibling submodule through `type
-//! Bar = findbar.Bar`, which passed the checker and lowered to a bare `Bar`
-//! the generated Rust does not declare (rustc E0422). The second shape fails
-//! only on the native leg, and `almide test` runs the wasm leg first, so this
-//! net runs the project's `src/main.almd` on both legs and demands one output.
-
 use std::path::PathBuf;
 use std::process::Command;
 

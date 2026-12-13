@@ -1,16 +1,3 @@
-//! A cloned repository's `almide.toml` cannot drive the reader's terminal
-//! (#4126, security table row 21). A key or string holding a control or
-//! bidirectional-control character (the set C-418 escapes in runtime error
-//! texts) is refused when the manifest is read, so no manifest text reaches a
-//! diagnostic or a `Built …` line with one: before, `"\e]0;pwn\a\e[2Kfake" = 1`
-//! landed verbatim in `warning: unknown key …` from `almide check` (setting the
-//! terminal title and erasing the line), and a package name with escapes was
-//! printed raw by `almide build`.
-//!
-//! Every case runs the real CLI and asserts on the bytes of both streams: no
-//! byte below 0x20 other than `\n`, no DEL, no C1 or bidi control. The refusal
-//! itself shows the offending text escaped.
-
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
@@ -39,8 +26,6 @@ fn run(dir: &PathBuf, args: &[&str]) -> Output {
         .expect("spawn almide")
 }
 
-/// The characters that move or hide text when printed, found in `bytes`
-/// (`\n` is the stream's own line break and is allowed).
 fn terminal_controls(bytes: &[u8]) -> Vec<String> {
     String::from_utf8_lossy(bytes)
         .chars()
@@ -60,9 +45,6 @@ fn assert_clean(what: &str, out: &Output) {
     }
 }
 
-/// The forms #4126's comment probed, raw bytes and TOML escapes alike: an
-/// unknown top-level key, a `[package]` name, a dependency name, a string
-/// value, and a bidi control.
 const CASES: &[(&str, &str)] = &[
     (
         "unknown-key-raw",
@@ -82,8 +64,6 @@ const CASES: &[(&str, &str)] = &[
     ),
     (
         "string-value",
-        // A free-text value may hold a newline or a tab (src/project.rs
-        // `refuse_control_text`); every other control is refused.
         "[package]\nname = \"app\"\ndescription = \"line\\u001b[2K\\rINFO: forged\"\n",
     ),
     (
@@ -104,8 +84,6 @@ fn a_manifest_text_with_a_terminal_control_is_refused_and_never_printed_raw() {
             let what = format!("{tag}: almide {}", args.join(" "));
             assert!(!out.status.success(), "{what}: the manifest was accepted");
             let stderr = String::from_utf8_lossy(&out.stderr);
-            // TOML itself refuses a raw C0 byte in a string; everything else is
-            // the manifest reader's refusal.
             let toml_refused =
                 tag.ends_with("-raw") && stderr.contains("almide.toml is read as TOML");
             assert!(
@@ -124,8 +102,6 @@ fn a_manifest_text_with_a_terminal_control_is_refused_and_never_printed_raw() {
     }
 }
 
-/// The refusal shows the text with C-418's escapes, so the reader can see
-/// what is there.
 #[test]
 fn the_refusal_shows_the_text_escaped() {
     let dir = project("shown", CASES[1].1);
@@ -139,8 +115,6 @@ fn the_refusal_shows_the_text_escaped() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The control for the tests above: an ordinary manifest — non-ASCII text,
-/// quotes and backslashes included — is read as before.
 #[test]
 fn an_ordinary_manifest_is_read_as_before() {
     let dir = project(

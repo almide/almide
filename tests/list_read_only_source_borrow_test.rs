@@ -1,30 +1,9 @@
-//! #3397: a list op whose work is bounded by a range of its source must BORROW
-//! the source on the native target, never clone it.
-//!
-//! `list.slice(cs, i, j)` was emitted as `almide_rt_list_slice(cs.clone(), i, j)`
-//! (and `list.take` / `list.drop` the same), so a loop of three-element slices
-//! of a 50 000-element list cloned the whole list per call: 4 s native against
-//! 0 ms on wasm, and 24 s for `take` + `drop`. The op only reads its source, so
-//! the runtime takes `&[T]` and copies just the elements it returns.
-//!
-//! Family rule (the matrix this gate holds):
-//! - RANGE ops — the result is a sub-range, a single element or a scalar, or the
-//!   op can stop early — borrow: no `@consume(xs)` in `stdlib/list.almd`, a `&`
-//!   first parameter in `runtime/rs/src/list.rs`, and an emitted call with no
-//!   `.clone()` / `.to_vec()` of a source that is used afterwards.
-//! - An op may consume (`@consume(xs)`) only when its work already visits every
-//!   source element, so one clone costs no more than the op itself (map, zip,
-//!   enumerate, …), or when it reuses the buffer in place (insert, update, …).
-//!   That set is `MAY_CONSUME`; a new `@consume` outside it fails here, so the
-//!   choice is made on purpose rather than by copying a neighbour.
-
 use std::process::Command;
 
 fn almide() -> String {
     std::env::var("ALMIDE_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_almide").to_string())
 }
 
-/// Range ops, each with a call on the source `cs` (a `List[String]`).
 const RANGE_OPS: &[(&str, &str)] = &[
     ("slice", "list.len(list.slice(cs, 1, 3))"),
     ("take", "list.len(list.take(cs, 2))"),
@@ -49,29 +28,17 @@ const RANGE_OPS: &[(&str, &str)] = &[
     ("join", "string.len(list.join(cs, \",\"))"),
 ];
 
-/// Expected value of each `RANGE_OPS` call on `["a", "a", "b", "c"]`.
 const EXPECTED: &[i64] = &[2, 2, 2, 2, 2, 2, 2, 3, 2, 1, 1, 1, 1, 0, 2, 1, 1, 0, 4, 0, 7];
 
-/// Callback ops stream fusion may turn into an iterator chain.
 const FUSED: &[&str] = &["find", "find_index", "any", "all"];
 
-/// Ops allowed to take their source by value: they visit every element (the
-/// result holds them all, or folds over them all) or reuse the buffer.
 const MAY_CONSUME: &[&str] = &[
     "map", "filter", "filter_map", "flat_map", "fold", "reduce", "scan", "partition", "group_by",
-    // `group_count` is the native render's one-pass spelling of `group_by`
-    // followed by each group's length: it hands every element to the key fn.
     "group_count",
-    // `sort_by_float` is `sort_by`'s Float-key native declaration: it sorts the
-    // buffer it is handed in place, keying every element once.
     "sort_by", "sort_by_float", "unique_by", "enumerate", "zip", "zip_with", "intersperse", "shuffle",
     "insert", "remove_at", "update",
 ];
 
-/// Each call of list.`op` in `code` as (callee with its `(`, first argument):
-/// the runtime fn `almide_rt_list_<op>(`, or the monomorphized instance
-/// `almide_rt_list___almd_mono<N>_<op>__<T>(` of a protocol-generic op
-/// (`list.join[T: Text]` reaches its intrinsic through that instance).
 fn call_sites<'a>(code: &'a str, op: &str) -> Vec<(&'a str, &'a str)> {
     let mut out = Vec::new();
     let direct = format!("almide_rt_list_{op}(");
@@ -97,7 +64,6 @@ fn root() -> &'static str {
     env!("CARGO_MANIFEST_DIR")
 }
 
-/// `(runtime symbol suffix, has @consume(xs))` for every list intrinsic.
 fn list_intrinsics() -> Vec<(String, bool)> {
     let src = std::fs::read_to_string(format!("{}/stdlib/list.almd", root())).unwrap();
     let mut out = Vec::new();
@@ -177,7 +143,6 @@ fn range_ops_emit_a_borrow_of_a_used_afterwards_source() {
     let out = Command::new(almide()).args([src.to_str().unwrap(), "--target", "rust"]).output().unwrap();
     assert!(out.status.success(), "emit failed:\n{}", String::from_utf8_lossy(&out.stderr));
     let rust = String::from_utf8_lossy(&out.stdout);
-    // The user fns: `probe` (cs is a param) and `main` (cs is a local read again after).
     let user: String = ["pub fn probe(", "pub fn __almide_main("]
         .iter()
         .filter_map(|h| rust.find(h).map(|i| rust[i..].split("\n}\n").next().unwrap().to_string()))
@@ -187,14 +152,11 @@ fn range_ops_emit_a_borrow_of_a_used_afterwards_source() {
         user.contains("pub fn probe(") && user.contains("pub fn __almide_main("),
         "the emitted Rust lost `probe` or `__almide_main`"
     );
-    // Fused or not, nothing in the two bodies copies the whole source.
     for whole in ["cs.clone(", "cs.to_vec(", "(cs).clone(", "(cs).to_vec("] {
         assert!(!user.contains(whole), "a range op copies its whole source on native: `{whole}` (#3397)\n{user}");
     }
     for &(op, _) in RANGE_OPS {
         let sites = call_sites(&user, op);
-        // A fusable op may become an iterator chain over the source instead
-        // (no runtime call — the chain borrows); every other op is a call.
         assert!(
             sites.len() >= 2 || (sites.is_empty() && FUSED.contains(&op)),
             "list.{op}: expected one runtime call in `probe` and one in `__almide_main`, found {}",
@@ -220,33 +182,12 @@ fn range_ops_emit_a_borrow_of_a_used_afterwards_source() {
     );
 }
 
-// ── #3398: move the source at its last use ──────────────────────────────────
-//
-// Borrowing the source costs a clone of every element the op KEEPS. Where the
-// source is not read again — its last use, or a temporary — that is pure loss:
-// 2× on a `list.drop(xs, 1)` tail recursion over strings. Each op below has an
-// `_owned` twin in the runtime that takes the source by value and moves the
-// kept elements; the clone pass (and TailCallOpt, for its loop params) leaves
-// the source a bare `Var` where its last-use analysis allows a move, and
-// BorrowLowering calls the twin there (`crates/almide-codegen/src/owned_source.rs`).
-//
-// Family rule: every range op whose result is a sub-list of its source
-// (`-> List[A]`) has a twin, and so does `find` (it may move its hit out).
-// The single-element reads (`get`, `first`, `last`) copy one element
-// at most and the nested-list ops (`window`, `chunk`) copy elements
-// into several results anyway: neither gains from a move, so neither has one.
-
 use almide_codegen::owned_source::owned_twins;
 
-/// Ops with a twin beyond the sub-list rule.
 const TWIN_EXTRA: &[&str] = &["find"];
 
-/// The point edits (#3533): not range ops, but `@reuse` with a twin that
-/// writes into the source it owns. Their values and cost are pinned by
-/// list_point_edit_reuse_test.rs; here they take the same twin-shape rules.
 const POINT_EDITS: &[&str] = &["set", "swap"];
 
-/// The declared return type of `list.<op>` in `stdlib/list.almd`.
 fn stdlib_return_type(op: &str) -> String {
     let src = std::fs::read_to_string(format!("{}/stdlib/list.almd", root())).unwrap();
     let head = format!("fn {op}");
@@ -257,7 +198,6 @@ fn stdlib_return_type(op: &str) -> String {
 
 #[test]
 fn every_sub_list_range_op_has_an_owned_twin_that_takes_the_source_by_value() {
-    // The map twins (`almide_rt_map_*`) are gated by map_owned_twin_test.rs.
     let list_twins: Vec<(&str, &str)> = owned_twins()
         .filter(|(b, _)| b.starts_with("almide_rt_list_"))
         .collect();
@@ -292,9 +232,6 @@ fn every_sub_list_range_op_has_an_owned_twin_that_takes_the_source_by_value() {
     }
 }
 
-/// One local per twin op, read once before the op and never after: the op is
-/// its last use. Plus a borrow-then-move pair, and the two tail-recursion
-/// shapes (TCO loop params: `list.drop(xs, 1)` and a `[x, ..rest]` pattern).
 fn last_use_program() -> String {
     "fn is_a(s: String) -> Bool = s == \"a\"\n\
      \n\
@@ -350,7 +287,6 @@ fn emit_rust(name: &str, src: &str) -> (tempfile::TempDir, std::path::PathBuf, S
     (dir, path, rust)
 }
 
-/// The body of `pub fn <name>(` in emitted Rust.
 fn fn_body<'a>(rust: &'a str, name: &str) -> &'a str {
     let head = format!("pub fn {name}(");
     let i = rust.find(&head).unwrap_or_else(|| panic!("the emitted Rust lost `{head}`"));
@@ -364,8 +300,6 @@ fn a_range_op_at_its_sources_last_use_moves_it_into_the_owned_twin() {
     for (_, owned) in owned_twins().filter(|(b, _)| b.starts_with("almide_rt_list_")) {
         let op = owned.strip_prefix("almide_rt_list_").unwrap().strip_suffix("_owned").unwrap();
         let moved = format!("{owned}(s_{op}");
-        // `find` with a lambda may fuse into an iterator chain that consumes
-        // the source instead (`(s_find).into_iter()`): a move all the same.
         let fused_move = op == "find" && main.contains(&format!("(s_{op}).into_iter()"));
         assert!(
             main.contains(&moved) || fused_move,
@@ -375,10 +309,8 @@ fn a_range_op_at_its_sources_last_use_moves_it_into_the_owned_twin() {
             assert!(!main.contains(&copy), "list.{op} copies a source it could move: `{copy}`\n{main}");
         }
     }
-    // Read again after the first op: borrowed there, moved at the second.
     assert!(main.contains("almide_rt_list_take(&both"), "a source read again must stay borrowed\n{main}");
     assert!(main.contains("almide_rt_list_drop_owned(both"), "the source's last use must move it\n{main}");
-    // The tail-recursion shapes: the loop param moves into the drop that rebinds it.
     for f in ["by_drop", "by_rest"] {
         let body = fn_body(&rust, f);
         assert!(
@@ -396,13 +328,6 @@ fn a_range_op_at_its_sources_last_use_moves_it_into_the_owned_twin() {
     );
 }
 
-/// #3519: a later argument that reads the source only as a scalar
-/// (`list.len(xs)`, `list.is_empty(xs)`) is bound first, so a source dead
-/// after the call still moves into the owned twin — in a loop param (`walk`,
-/// the issue's 7× head/tail recursion) and in a local (`dead`). `kept` reads
-/// its source again after the call, so it must still borrow; `other` reads it
-/// in a later argument through a non-scalar op, which is not bound early and
-/// keeps today's borrow.
 fn scalar_later_arg_program() -> String {
     "fn walk(xs: List[List[Int]], k: Int) -> Int =\n\
      \x20 if list.len(xs) == 0 then k else walk(list.slice(xs, 1, list.len(xs)), k + 1)\n\
@@ -445,23 +370,6 @@ fn a_scalar_read_of_the_source_in_a_later_argument_still_lets_it_move() {
     );
 }
 
-/// The tail recursion of #3398 over 2000 elements, timed against its own
-/// control in the same binary: `moved` drops at the source's last use (the
-/// owned twin, no element cloned), `kept` reads the source once more after the
-/// drop, which keeps it borrowed and clones every kept element. Both are
-/// O(n²) element moves; only `kept` allocates per element.
-///
-/// #4227: the timed binary is the one built from the emitted Rust the two
-/// shape asserts read. `almide run` ships the v1 render whenever the program
-/// is inside its subset, so timing it measured a renderer this test does not
-/// inspect; and the elements were `String`s, whose clone is a reference-count
-/// bump since ADR-0013, so `kept` stopped allocating per element and the ratio
-/// collapsed (moved 158 ms vs kept 180 ms). Each element is now a 64-Int list,
-/// whose clone allocates and copies 512 bytes while a move shifts 24, compiled
-/// with `-O` as a release build is (8-Int elements measured only 365 ms vs
-/// 1368 ms: the owned twin's `drain` shifts the tail, so both sides are O(n²)
-/// and only the per-element cost separates them).
-/// The gate is a RATIO, so a slow machine moves both sides.
 #[test]
 fn perf_tail_recursion_moves_instead_of_cloning() {
     if Command::new("rustc").arg("--version").output().is_err() {
@@ -517,12 +425,6 @@ fn perf_tail_recursion_moves_instead_of_cloning() {
     );
 }
 
-/// #3870: a read-only selection (`let a = if c then xs else xs`, #3532) binds
-/// `a` as `&xs`, and it decided so while the range op that follows still
-/// borrowed `xs`. The op is `xs`'s last use, so the clone walk then moved
-/// `xs` into the owned twin while `a` was still read afterwards: rustc E0505
-/// on a program `almide check` accepts. One local per list twin, each chosen
-/// by a selection that is read after the op.
 const SELECTED_SOURCE_OPS: &[(&str, &str)] = &[
     ("take", "list.len(list.take(SRC, 2))"),
     ("drop", "list.len(list.drop(SRC, 1))"),
@@ -547,7 +449,6 @@ fn a_source_a_selection_still_borrows_is_not_moved_into_the_owned_twin() {
             "list.{op} has an owned twin but no row in SELECTED_SOURCE_OPS (#3870)"
         );
     }
-    // One fn per op: a selection alone in its fn, as the shrunk finding has it.
     let mut fns = String::new();
     let mut main = String::new();
     for (op, call) in SELECTED_SOURCE_OPS {

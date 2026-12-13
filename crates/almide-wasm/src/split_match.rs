@@ -1,50 +1,11 @@
-//! A `match` over `string.split_once(s, sep)` that destructures the pair
-//! in place never builds the pair (front_desugar.rs pass 5).
-//!
-//! On this leg `(String, String)?` is two heap blocks — the option cell and
-//! the tuple — around the two pieces, and a `match` that immediately takes
-//! the pieces apart released both blocks again: four allocations per call
-//! where the pieces are the only values the program ever reads (onebrc's
-//! `step` / `parse_tenths`: 8 of its 17 allocations per line). Native keeps
-//! both on the stack; Koka gets the same from its value representation
-//! (`dataReprIsValue`, ../almide-references/koka/src/Backend/C/FromCore.hs:
-//! a small sum or tuple is a C struct, never a heap cell). This leg has no
-//! value representation for sums — Lean's `[unbox]` result attribute is the
-//! cautionary twin, declared and "currently has no effect"
-//! (lean4/src/Lean/Compiler/IR/UnboxResult.lean) — so the case is resolved
-//! at the one call whose constructor the leg knows statically, the
-//! case-of-known-constructor step of Lean's simplifier (`simpCasesOnCtor?`,
-//! lean4/src/Lean/Compiler/LCNF/Simp/Main.lean) applied through the callee:
-//!
-//!   match string.split_once(s, sep) { some((a, b)) => A, none => B }
-//!   =>
-//!   { let __at = string."split_once#at"(s, sep)
-//!     if __at >= 0 then { let a = string."split_once#head"(s, __at)
-//!                         let b = string."split_once#tail"(s, sep, __at)
-//!                         A }
-//!     else B }
-//!
-//! The three ops are the split_once kernel cut in three (string_ext.rs,
-//! byte-for-byte the self-hosted body: the FIRST byte occurrence, an empty
-//! separator hits at 0). Their names carry a `#`, which no source can
-//! spell, so no program reaches them but through this rewrite. `s` and
-//! `sep` are read more than once, so any operand that is not a plain read
-//! is bound first, in operand order. `a` / `b` become ordinary `let`s that
-//! own their piece (the frame releases them like any local); a wildcard
-//! element builds no piece. Arms with a guard, a nested pattern, or a
-//! third arm keep the call.
-
 use almide_base::intern::sym;
 use almide_ir::{BinOp, CallTarget, IrExpr, IrExprKind, IrMatchArm, IrPattern, IrStmt, IrStmtKind, Mutability, VarTable};
 use almide_types::types::Ty;
 
-/// The op names the rewrite emits (string_ext.rs lowers them).
 pub(crate) const AT: &str = "split_once#at";
 pub(crate) const HEAD: &str = "split_once#head";
 pub(crate) const TAIL: &str = "split_once#tail";
 
-/// The two binders of the `some((a, b))` arm (None = wildcard), its body,
-/// and the `none` arm's body — when `arms` is the destructuring shape.
 fn shape(arms: &[IrMatchArm]) -> Option<([Option<(almide_ir::VarId, Ty)>; 2], &IrExpr, &IrExpr)> {
     let [x, y] = arms else { return None };
     if x.guard.is_some() || y.guard.is_some() {
@@ -80,12 +41,10 @@ fn bind(var: almide_ir::VarId, ty: Ty, value: IrExpr) -> IrStmt {
     IrStmt { kind: IrStmtKind::Bind { var, mutability: Mutability::Let, ty, value }, span }
 }
 
-/// A plain read: evaluating it twice is evaluating it once.
 fn plain(e: &IrExpr) -> bool {
     matches!(e.kind, IrExprKind::Var { .. } | IrExprKind::LitStr { .. })
 }
 
-/// Rewrite `e` in place when it is the shape; `true` when it was.
 pub(crate) fn rewrite(vars: &mut VarTable, e: &mut IrExpr) -> bool {
     let IrExprKind::Match { subject, arms } = &e.kind else { return false };
     let IrExprKind::Call { target: CallTarget::Module { module, func, .. }, args, .. } = &subject.kind else {
@@ -98,7 +57,6 @@ pub(crate) fn rewrite(vars: &mut VarTable, e: &mut IrExpr) -> bool {
     let (some_body, none_body) = (some_body.clone(), none_body.clone());
     let (span, ty) = (e.span, e.ty.clone());
     let mut stmts = Vec::new();
-    // The operands, each read in place when plain, else bound once.
     let mut operand = |a: &IrExpr, stmts: &mut Vec<IrStmt>| -> IrExpr {
         if plain(a) {
             return a.clone();

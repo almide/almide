@@ -1,12 +1,3 @@
-//! `fs.copy(p, q)` where `p` and `q` name the same file leaves it intact.
-//!
-//! `std::fs::copy` opens its destination truncating before it reads the
-//! source, so native and the embedded host emptied the file and reported ok;
-//! the stock p1 artifact (its self-hosted copy reads first) left it whole.
-//! Found by the ADR-0027 sandbox campaign (`xtarget-fuzz run --focus fs.copy`):
-//! `fs.copy("bin.dat", "bin.dat")` left a 0-byte file on native only. The
-//! same file under another spelling (`./a.txt`, `sub/../a.txt`) is the same
-//! file.
 use std::path::{Path, PathBuf};
 use std::process::Command;
 

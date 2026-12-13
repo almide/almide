@@ -1,8 +1,3 @@
-//! #3752: the ADR-0001 clock types can be spelled in annotations — a `let`,
-//! a parameter, a return type — and such a program builds and runs on both
-//! legs. Every annotation was E029 "unknown type"; once the checker accepted
-//! them, the annotated operands still carried the checker's tag past the
-//! clock firewall (an IR-verify ICE on `x + x`, a wasm `bind-ty:Named` wall).
 use std::process::Command;
 
 const SRC: &str = r#"fn twice(x: Duration) -> Duration = x + x

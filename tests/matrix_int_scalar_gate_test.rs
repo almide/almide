@@ -1,29 +1,17 @@
-//! #2894 gate: `m * k` admits an `Int` scalar (the frontend's ScaleMatrix
-//! dispatch), and every leg must scale by its value. Native handed the i64
-//! to the f64 runtime scale and failed rustc, after `check` had passed. The
-//! retired incumbent wasm leg, which the default route fell back to, handed
-//! it to `matrix.scale` unconverted and scaled by its bit pattern read as a
-//! float. Each cell runs natively and on the wasm leg, and must print the
-//! exact product.
-
 use std::process::Command;
 
-/// `ALMIDE_BIN` runs the cells against another build (A/B); the default is
-/// this workspace's binary.
 fn almide() -> String {
     std::env::var("ALMIDE_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_almide").to_string())
 }
 
 #[test]
 fn a_matrix_scaled_by_an_int_prints_the_product_on_every_leg() {
-    // (the scaling expression over `a`, and the lists it must print)
     let cells = [
         ("2 * a", "[[2, 4], [6, 8]]"),
         ("a * 2", "[[2, 4], [6, 8]]"),
         ("a * k", "[[3, 6], [9, 12]]"),
         ("k * a", "[[3, 6], [9, 12]]"),
         ("a * (k - 4)", "[[-1, -2], [-3, -4]]"),
-        // Float scalars, the control the Int cells are measured against.
         ("a * 0.5", "[[0.5, 1], [1.5, 2]]"),
         ("2.0 * a", "[[2, 4], [6, 8]]"),
     ];

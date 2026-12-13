@@ -1,49 +1,13 @@
-//! The runtime routines the proof script transcribes, held to the bodies
-//! that ship.
-//!
-//! `proofs/StructuralDecode.v` carries the instruction sequences of four
-//! routines (`inc_bytes`, `dec_bytes`, `free_bytes`, `alloc_bytes`) and
-//! proves that they decode to the trees its realization theorems are about.
-//! `proofs/check-structural-bytes.sh` holds the emitter's output to those
-//! lists. A module ships after two more passes (the stock-WASI transform and
-//! the prune), so the lists are read here and compared with the shipped
-//! bodies, and every difference those passes may make is spelled out:
-//!
-//! - a function index or a global index may be renumbered, the same way at
-//!   every place in the four bodies (the proof's decoder takes them from a
-//!   naming);
-//! - the constant in front of the out-of-memory report's call may be any
-//!   address (the proof's decoder takes that immediate as a parameter; the
-//!   lists carry the probe value `0` there);
-//! - `i32.const 1; call <the imported proc_exit>` may stand in front of an
-//!   `unreachable` (the stock-WASI transform puts it in front of every one).
-//!
-//! Any other difference refuses the module. The four bodies are the function
-//! the anchor file names as `alloc`, the `rcfns` line's rc_inc, and the two
-//! its `proved` line names (the flat release, then the free routine); the
-//! flat release's one call must name that free routine.
-//!
-//! TRUSTED: the two callees of `$alloc` no body is given for (the
-//! out-of-memory report and the exit); that the lists in the proof script
-//! are the ones its theorems are about (the Rocq kernel re-checks that on
-//! every build).
-
 use std::collections::HashMap;
 
 use wasmparser::{BinaryReader, Operator as Op, OperatorsReader, Parser, Payload, TypeRef};
 
 use crate::decode::Body;
 
-// The proof script, as this crate's build script snapshots it under the
-// package (#3361): `scripts/check-build-inputs-in-package.sh --regen` holds
-// the snapshot equal to `proofs/StructuralDecode.v`.
 const PROOF: &str = include_str!("generated/StructuralDecode.v");
 
-/// The anchor file's `proved` line: the flat release and the free routine, as
-/// function indices of the shipped module (`None`: the routine did not ship).
 pub(crate) type ProvedLine = (Option<u32>, Option<u32>);
 
-/// The bytes of the proof script's `<name>_bytes` list.
 fn list(name: &str) -> Result<Vec<u8>, String> {
     let head = format!("Definition {name}_bytes : list Z :=");
     let rest = PROOF.split_once(head.as_str()).map(|(_, r)| r).ok_or_else(|| format!("proved: the proof script has no `{name}_bytes`"))?;
@@ -56,7 +20,6 @@ fn list(name: &str) -> Result<Vec<u8>, String> {
         .collect()
 }
 
-/// The instructions `bytes` encode (a body without its locals vector).
 fn instructions(bytes: &[u8]) -> Result<Vec<Op<'_>>, String> {
     let mut r = OperatorsReader::new(BinaryReader::new(bytes, 0));
     let mut out = Vec::new();
@@ -66,8 +29,6 @@ fn instructions(bytes: &[u8]) -> Result<Vec<Op<'_>>, String> {
     Ok(out)
 }
 
-/// How the shipped module renumbers what the proof's lists name, and the
-/// import the transform's exit calls name.
 #[derive(Default)]
 struct Renames {
     funcs: HashMap<u32, u32>,
@@ -75,8 +36,6 @@ struct Renames {
     exit: Option<u32>,
 }
 
-/// `proved` is `shipped` under `map`: the same answer as every earlier place,
-/// and no two proved indices on one shipped index.
 fn renamed(map: &mut HashMap<u32, u32>, proved: u32, shipped: u32) -> bool {
     match map.get(&proved) {
         Some(&s) => s == shipped,
@@ -101,14 +60,11 @@ pub struct Differences {
     pub exits: usize,
 }
 
-/// `shipped` is the proof's `proved`, up to the three differences of the
-/// module header.
 fn held(name: &str, shipped: &[Op<'_>], proved: &[Op<'_>], imports: u32, r: &mut Renames) -> Result<Differences, String> {
     let differs = |j: usize, i: usize, what: String| format!("proved: `${name}` is not the proof's `{name}_bytes` at instruction {j} of the list ({i} of the shipped body): {what}");
     let mut d = Differences::default();
     let mut i = 0;
     for (j, p) in proved.iter().enumerate() {
-        // The stock-WASI transform's exit call in front of a trap.
         if matches!(p, Op::Unreachable) {
             if let (Some(Op::I32Const { value: 1 }), Some(Op::Call { function_index })) = (shipped.get(i), shipped.get(i + 1)) {
                 if *function_index >= imports {
@@ -133,7 +89,6 @@ fn held(name: &str, shipped: &[Op<'_>], proved: &[Op<'_>], imports: u32, r: &mut
                 d.globals += usize::from(a != b);
                 renamed(&mut r.globals, *b, *a)
             }
-            // The out-of-memory report's argument: the probe immediate.
             (Op::I32Const { value }, Op::I32Const { value: 0 }) if matches!(proved.get(j + 1), Some(Op::Call { .. })) => {
                 d.addresses += usize::from(*value != 0);
                 true
@@ -151,7 +106,6 @@ fn held(name: &str, shipped: &[Op<'_>], proved: &[Op<'_>], imports: u32, r: &mut
     Ok(d)
 }
 
-/// The field names of the module's function imports, by function index.
 fn import_names(wasm: &[u8]) -> Result<Vec<String>, String> {
     let mut out = Vec::new();
     for payload in Parser::new(0).parse_all(wasm) {
@@ -167,8 +121,6 @@ fn import_names(wasm: &[u8]) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-/// Every defined function's instruction bytes (its code entry after the
-/// locals vector, through its final `end`), in position order.
 fn code_bytes(wasm: &[u8]) -> Result<Vec<&[u8]>, String> {
     let mut out = Vec::new();
     for payload in Parser::new(0).parse_all(wasm) {
@@ -180,9 +132,7 @@ fn code_bytes(wasm: &[u8]) -> Result<Vec<&[u8]>, String> {
     Ok(out)
 }
 
-/// A named routine as it ships: its role, its function index, and its
-/// instruction bytes.
-pub type Shipped = (&'static str, u32, Vec<u8>);
+pub(crate) type Shipped = (&'static str, u32, Vec<u8>);
 
 /// The routines the anchor file names, as they ship, and the index of the
 /// import named `proc_exit` when the module has one. This is what the proof
@@ -208,10 +158,6 @@ pub fn shipped_routines(wasm: &[u8], anchors: &str) -> Result<(Vec<Shipped>, Opt
     Ok((out, exit))
 }
 
-/// Hold the routines the anchor file names to the proof script's lists:
-/// `alloc`, the rc_inc `inc`, and the `proved` line's flat release and free
-/// routine. Answers the routines held, each with where it is not its list
-/// byte for byte. `imports` is the module's count of imported functions.
 pub(crate) fn check_proved_routines(
     wasm: &[u8],
     bodies: &[Body<'_>],
@@ -232,7 +178,6 @@ pub(crate) fn check_proved_routines(
         let bytes = list(name)?;
         n.push((name, held(name, &b.ops, &instructions(&bytes)?, imports, &mut r)?));
     }
-    // The flat release frees through the routine held as `$free`.
     if dec.is_some() {
         let bytes = list("dec")?;
         let callee = instructions(&bytes)?.iter().find_map(|o| match o {
@@ -258,8 +203,6 @@ pub(crate) fn check_proved_routines(
 mod tests {
     use super::*;
 
-    /// The proof's own list as the shipped body, after `edit`, against the
-    /// list; `imports` imported functions, a fresh renaming.
     fn against(name: &str, imports: u32, edit: impl FnOnce(&mut Vec<Op<'_>>)) -> Result<(), String> {
         let bytes = list(name).unwrap();
         let proved = instructions(&bytes).unwrap();
@@ -319,14 +262,12 @@ mod tests {
         .unwrap();
     }
 
-    /// `i32.const 1; call f` in front of the body's first trap.
     fn exit_call(s: &mut Vec<Op<'_>>, f: u32) {
         let trap = at(s, |o| matches!(o, Op::Unreachable));
         s.insert(trap, Op::Call { function_index: f });
         s.insert(trap, Op::I32Const { value: 1 });
     }
 
-    /// `ops` with every global read renumbered to `g`.
     fn reading_global<'a>(ops: &[Op<'a>], g: u32) -> Vec<Op<'a>> {
         ops.iter()
             .cloned()
@@ -373,7 +314,6 @@ mod tests {
 
     #[test]
     fn the_out_of_memory_address_may_differ_and_the_exit_code_may_not() {
-        // The report's argument is the probe immediate `0` in front of a call.
         against("alloc", 0, |s| {
             for k in 0..s.len() - 1 {
                 if matches!((&s[k], &s[k + 1]), (Op::I32Const { value: 0 }, Op::Call { .. })) {
@@ -391,9 +331,6 @@ mod tests {
 
     #[test]
     fn one_renaming_serves_all_four_bodies() {
-        // `$inc` and the flat release read the same global: a module that
-        // renumbers it one way in one body and another way in the other is
-        // refused.
         let (ib, db) = (list("inc").unwrap(), list("dec").unwrap());
         let (inc, dec) = (instructions(&ib).unwrap(), instructions(&db).unwrap());
         let mut r = Renames::default();

@@ -1,7 +1,3 @@
-//! AlmideStr against `String`: sharing, copy-on-write, the unique view, and
-//! a differential run of random edits over handles that share blocks. CI also
-//! runs this file under Miri, which checks the raw block handling: no
-//! use-after-free, leak, out-of-bounds or aliasing violation.
 use almide_str::{AlmideStr, AlmideStrStatic};
 use std::collections::{BTreeSet, HashMap};
 
@@ -163,7 +159,6 @@ fn conversions_round_trip() {
     assert_eq!(AlmideStr::from('ß'), "ß");
 }
 
-/// A tiny deterministic generator, so the differential run needs no dependency.
 struct Lcg(u64);
 impl Lcg {
     fn next(&mut self, n: usize) -> usize {
@@ -226,7 +221,7 @@ fn the_header_is_sixteen_bytes_and_capacity_survives_every_edit_path() {
     assert_eq!(std::mem::size_of::<almide_str::AlmideStrHeader>(), 16);
     let mut s = AlmideStr::with_capacity(10);
     assert_eq!((s.len(), s.capacity()), (0, 10));
-    s.push_str("abc"); // the handle's fast path
+    s.push_str("abc");
     assert_eq!((s.len(), s.capacity()), (3, 10));
     {
         let mut u = s.unique();
@@ -234,7 +229,7 @@ fn the_header_is_sixteen_bytes_and_capacity_survives_every_edit_path() {
         u.push('h');
     }
     assert_eq!((s.as_str(), s.capacity()), ("abcdefgh", 10));
-    s.push_str("ijklmnop"); // grows
+    s.push_str("ijklmnop");
     assert_eq!(s.as_str(), "abcdefghijklmnop");
     assert!(s.capacity() >= 16);
     let cap = s.capacity();
@@ -358,8 +353,6 @@ fn retaining_utf8_ranges_reuses_unique_capacity_and_preserves_aliases() {
 
 #[test]
 fn invalid_retained_ranges_panic_before_mutation() {
-    // The reversed range is spelled as a struct literal: it is meant to be
-    // empty-and-invalid here, which the range syntax would be linted for.
     let reversed = std::ops::Range { start: 3, end: 2 };
     for range in [1..2, 0..1, 0..10, reversed] {
         let mut text = AlmideStr::from("éAz");
@@ -393,9 +386,6 @@ fn unique_ascii_case_edits_preserve_unicode_capacity_and_shared_handles() {
     assert!(empty.is_empty());
 }
 
-/// #4761: a unique block keeps a retained prefix where it is (only the
-/// length changes) and moves an inner range to its start; a shared block
-/// is left to its other owner either way.
 #[test]
 fn retain_range_truncates_a_unique_prefix_in_place_and_moves_an_inner_range() {
     let mut s = AlmideStr::from("aé東🦀z");

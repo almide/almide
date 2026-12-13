@@ -15,8 +15,6 @@ impl Parser {
         Ok(pattern)
     }
 
-    /// #4818: a pattern nests like an expression, so it draws on the same
-    /// `nesting` budget (C-440) — unbounded, a deep one overflowed the stack.
     fn parse_pattern_inner(&mut self) -> Result<Pattern, String> {
         self.enter_depth()?;
         let result = self.parse_pattern_at_depth();
@@ -37,9 +35,6 @@ impl Parser {
         Err(self.pattern_expected_error())
     }
 
-    /// The patterns a single leading token selects: `_`, `none`, the
-    /// `some`/`ok`/`err` wrappers, and the `(…)` / `[…]` bracket forms. `None`
-    /// means the head is not one of them.
     fn parse_structural_pattern(&mut self) -> Option<Result<Pattern, String>> {
         if self.check(TokenType::Underscore) {
             self.advance();
@@ -61,16 +56,12 @@ impl Parser {
         if self.check(TokenType::LParen) {
             return Some(self.parse_tuple_or_paren_pattern());
         }
-        // List pattern: [], [a], [a, b, ...]
         if self.check(TokenType::LBracket) {
             return Some(self.parse_list_pattern());
         }
         None
     }
 
-    /// The literal patterns: a negative numeric (`-1`, `-3.14`), a plain
-    /// int/float/string, or a bool keyword. `Ok(None)` means the head is not a
-    /// literal; an `Err` is a real parse failure inside one.
     fn parse_literal_pattern(&mut self) -> Result<Option<Pattern>, String> {
         if self.check(TokenType::Minus)
             && self.peek_at(1).map(|t| matches!(t.token_type, TokenType::Int | TokenType::Float)).unwrap_or(false)
@@ -93,8 +84,6 @@ impl Parser {
         }))
     }
 
-    /// The name-headed patterns: a constructor (`Ctor`), a module-qualified
-    /// constructor (`binary.Unreachable`), or a plain binder.
     fn parse_name_pattern(&mut self) -> Option<Result<Pattern, String>> {
         if self.check(TokenType::TypeName) {
             return Some(self.parse_constructor_pattern());
@@ -105,9 +94,6 @@ impl Parser {
         if self.check(TokenType::Ident) {
             let name = sym(&self.current().value);
             self.advance();
-            // As-pattern (#1461): `name @ pattern` binds the whole value
-            // while the inner pattern destructures it. `@` binds tighter
-            // than the arm-level `|` — parenthesize an or-alternative.
             if self.check(TokenType::At) {
                 self.advance();
                 let inner = match self.parse_pattern() {
@@ -167,8 +153,6 @@ impl Parser {
         let mut rest: Option<Option<Sym>> = None;
         if !self.check(TokenType::RBracket) {
             loop {
-                // `..`/`..name` (#1461): the rest form, LAST position only
-                // — a suffix after it has no lowering and refuses here.
                 if self.check(TokenType::DotDot) {
                     self.advance();
                     let name = if self.check(TokenType::Ident) {
@@ -202,7 +186,7 @@ impl Parser {
 
     fn parse_negative_literal_pattern(&mut self) -> Result<Pattern, String> {
         let span = Some(self.current_span());
-        self.advance(); // skip -
+        self.advance();
         let operand = self.parse_primary()?;
         Ok(Pattern::Literal {
             value: Box::new(Expr::new(self.next_id(), span, ExprKind::Unary {
@@ -213,28 +197,16 @@ impl Parser {
 
     fn parse_qualified_constructor_pattern(&mut self) -> Result<Pattern, String> {
         let module = self.advance_and_get_sym();
-        self.advance(); // skip '.'
-        // Merge into a single constructor name for downstream resolution
+        self.advance();
         let ctor = self.advance_and_get_sym();
         let name = sym(&format!("{}.{}", module, ctor));
         self.parse_constructor_pattern_with_name(name)
     }
 
-    /// Builds the "Expected pattern" error, including targeted hints for
-    /// common LLM-imported patterns from other languages. DotDotDot / DotDot
-    /// in list-pattern position = rest spread (Rust / JS). Colon-Colon = cons
-    /// pattern (Haskell / OCaml / Elm). Both don't exist in Almide list
-    /// patterns; point to the idiomatic recursion form using list.first /
-    /// list.drop.
     fn pattern_expected_error(&self) -> String {
         let tok = self.current();
         let hint: String = match (&tok.token_type, tok.value.as_str()) {
             (_, "=>") => "\n  Hint: Missing pattern before '=>'. Use '_' for wildcard, or a variable name".into(),
-            // #1677: `ok(_) => c = c + 1` — the arm body parsed as `c`, the
-            // parser moved on to the next arm, and `=` is where it noticed.
-            // The broken rule is the statement/expression boundary, not
-            // pattern syntax — name it, or the hint sends the reader to
-            // enumerate patterns (the one thing that was right).
             (TokenType::Eq, _) => "\n  Hint: assignment is a statement, not an expression — a match arm that assigns needs a block body:\n    ok(_) => { c = c + 1 }".into(),
             (TokenType::DotDotDot, _) | (TokenType::DotDot, _) => {
                 "\n  Hint: the rest form is spelled with TWO dots and lives inside a list pattern: `[h, ..t]` binds the tail, `[h, ..]` ignores it.\n\

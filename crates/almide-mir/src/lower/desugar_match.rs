@@ -38,7 +38,6 @@ pub fn desugar_scalar_tuple_literal_match(body: &IrExpr) -> Option<IrExpr> {
                 return;
             }
             let span = e.span.clone();
-            // Hoist each component ONCE into a fresh scalar temp.
             let mut stmts = Vec::with_capacity(elements.len());
             let mut temp_refs = Vec::with_capacity(elements.len());
             for c in elements {
@@ -60,7 +59,6 @@ pub fn desugar_scalar_tuple_literal_match(body: &IrExpr) -> Option<IrExpr> {
                     def_id: None,
                 });
             }
-            // One arm → (condition over the temps, body with bind prefixes).
             let arm_parts: Vec<(Option<IrExpr>, IrExpr)> = arms
                 .iter()
                 .map(|a| {
@@ -120,8 +118,6 @@ pub fn desugar_scalar_tuple_literal_match(body: &IrExpr) -> Option<IrExpr> {
                     (cond, body_e)
                 })
                 .collect();
-            // Right-fold into the if-chain; the FIRST unconditional arm (or the last arm)
-            // terminates the chain as the else (later arms are unreachable by first-match).
             let mut chain: Option<IrExpr> = Option::None;
             for (cond, body_e) in arm_parts.into_iter().rev() {
                 chain = Some(match (cond, chain.take()) {
@@ -181,8 +177,6 @@ pub fn desugar_scalar_guard_match(body: &IrExpr) -> Option<IrExpr> {
             if arms.len() < 2 {
                 return;
             }
-            // Every arm but the last must be a GUARDED Bind/Wildcard; the last an UNGUARDED
-            // Bind/Wildcard catch-all. Literal/ctor patterns stay for the other paths.
             let (last, init) = arms.split_last().expect("arms.len() >= 2, guarded above, so split_last() is Some");
             if last.guard.is_some()
                 || !matches!(last.pattern, IrPattern::Wildcard | IrPattern::Bind { .. })
@@ -232,7 +226,6 @@ pub fn desugar_scalar_guard_match(body: &IrExpr) -> Option<IrExpr> {
                     expr.clone()
                 }
             };
-            // Right-fold the guarded arms over the catch-all body.
             let mut chain = arm_expr(last, &last.body);
             for arm in init.iter().rev() {
                 chain = IrExpr {
@@ -261,19 +254,6 @@ pub fn desugar_scalar_guard_match(body: &IrExpr) -> Option<IrExpr> {
     v.changed.then_some(out)
 }
 
-
-/// Read-only pre-scan: would [`desugar_grouped_variant_match`] fire anywhere
-/// in the region this fixpoint level OWNS? The branch fixpoint re-runs that
-/// row at every level of the nested-arms recursion, and a whole-subtree
-/// clone+walk per level made a deep continuation chain quadratic (#1220).
-/// The probe calls the SAME decision fn as the rewrite, so the two cannot
-/// drift; ids minted into the scratch counter are discarded (the firing
-/// decision never depends on the counter's value).
-///
-/// Exactness: the mutating pass rewrites post-order over the same region, so
-/// its FIRST rewrite happens at a node whose subtree is still the original —
-/// a node this probe also fires on. Conversely a probe hit means SOME owned
-/// node fires on the original tree, so the mutating pass reports `changed`.
 fn grouped_variant_match_fires(body: &IrExpr, layouts: &crate::lower::VariantLayouts) -> bool {
     use almide_ir::visit::{walk_expr, IrVisitor};
     struct P<'a> {
@@ -296,7 +276,6 @@ fn grouped_variant_match_fires(body: &IrExpr, layouts: &crate::lower::VariantLay
         }
     }
     let mut p = P { layouts, fires: false };
-    // Root-level check, then the owned region only.
     if let IrExprKind::Match { subject, arms } = &body.kind {
         let mut scratch = 0u32;
         if group_option_result_arms(subject, arms, &mut scratch, layouts).is_some() {
@@ -311,17 +290,6 @@ fn grouped_variant_match_fires(body: &IrExpr, layouts: &crate::lower::VariantLay
     p.fires
 }
 
-/// Visit the sub-regions of a branch-fixpoint subtree ROOT that the deep rows
-/// own, SKIPPING the child positions `desugar_nested_branch_arms` (the last
-/// `BRANCH_PASSES` row) hands to the FULL inner fixpoint: `If` arms, `Match`
-/// arm bodies, and the `Block` tail. Every row runs inside those regions when
-/// the recursion reaches them, so a deep row re-walking them from an ancestor
-/// level only re-verified an already-normalized subtree — once per ancestor,
-/// the O(n²) residual of #1220. The skip applies at the ROOT node only:
-/// deeper occurrences of these shapes (e.g. a `Match` inside a `Bind` value,
-/// or under a `BinOp` operand, whose recursion applies a restricted rewrite
-/// rather than the full row pipeline) are NOT fixpoint-covered and their
-/// whole subtree is handed to `f`.
 fn for_each_owned_region<'e>(root: &'e IrExpr, f: &mut impl FnMut(&'e IrExpr)) {
     match &root.kind {
         IrExprKind::If { cond, .. } => f(cond),
@@ -343,8 +311,6 @@ fn for_each_owned_region<'e>(root: &'e IrExpr, f: &mut impl FnMut(&'e IrExpr)) {
                 }
             }
         }
-        // Any other root shape has no fully-fixpointed child region — hand
-        // the whole subtree over.
         _ => f(root),
     }
 }

@@ -1,15 +1,3 @@
-//! A git dependency's `native/` modules come from the SAME checkout as its
-//! `.almd` sources: the commit `almide.lock` pins (#3094).
-//!
-//! Module resolution fetched the locked commit, while native injection
-//! re-fetched the manifest entry without the lock and got the branch head.
-//! On a fresh machine (or after `almide clean`) a locked dependency whose
-//! branch had moved built the head's Rust modules against the locked
-//! commit's `@extern` declarations, with exit 0.
-//!
-//! The dependency is a local git repository served by `support/git_host.rs`,
-//! and `HOME` is redirected so the dependency cache is this test's own.
-
 #[path = "support/git_host.rs"]
 mod git_host;
 
@@ -41,8 +29,6 @@ fn real_home_dir(var: &str, below_home: &str) -> PathBuf {
     })
 }
 
-/// `almide run src/main.almd` in `app`, with the dependency cache under
-/// `home` and cargo/rustup still found where they really are.
 fn run(root: &Path) -> String {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_almide"));
     cmd.current_dir(root.join("app"))
@@ -78,15 +64,12 @@ fn a_locked_git_dependency_builds_its_natives_from_the_locked_commit() {
         "import nat\n\neffect fn main() -> Unit = println(int.to_string(nat.number()))\n",
     );
 
-    // First build: resolves `main` to commit one and writes the lock.
     assert_eq!(run(&root), "1\n", "baseline");
     assert!(root.join("app/almide.lock").exists(), "the first build writes almide.lock");
 
-    // The branch moves on; only the native module changes.
     write(repo.join("native/natval.rs"), &native_rs(2));
     git(&repo, &["commit", "-q", "-am", "two"]);
 
-    // A fresh machine: no dependency cache, no build cache, the lock kept.
     let _ = std::fs::remove_dir_all(root.join("home"));
     let _ = std::fs::remove_dir_all(root.join(".run"));
     assert_eq!(run(&root), "1\n", "the natives came from the branch head, not the locked commit");

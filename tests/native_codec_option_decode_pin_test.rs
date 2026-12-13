@@ -1,21 +1,3 @@
-//! NATIVE-leg regression pin for #1713 (0.60.0 regression, the "check green
-//! must build" class).
-//!
-//! A derived `Codec` type living in an imported module, with an Option-of-heap
-//! field (`Option[List[Record]] = none` is the reported shape), infers its
-//! decode's `&Value` borrow only in fixed-point round 1 — round 0 runs before
-//! the generated option workers' signatures exist. The MIRROR sig keys a
-//! cross-module call site resolves through (`Thing.decode` et al.) were
-//! `or_insert`-frozen at round 0's `Own`, so the definition emitted
-//! `decode(_v: &Value)` while the call site kept passing `Value` by value —
-//! rustc E0308 on a program `check` had accepted.
-//!
-//! The wasm leg never had the bug (`almide test` runs there — A/B-verified:
-//! the pre-fix 0.61.0 binary passes a spec/ fixture of this same shape), so
-//! per the tests/native_mut_param_pins_test.rs doctrine this pins at the
-//! compiler level on the NATIVE target; spec/stdlib/codec_field_matrix_test
-//! pins the cross-target field semantics.
-
 use std::io::Write;
 use std::path::Path;
 use std::process::Command;
@@ -31,8 +13,6 @@ fn almide_bin() -> String {
     "almide".to_string()
 }
 
-/// Write `files` under a temp package dir, `almide run` (NATIVE target) the
-/// first one, assert it prints `expected`.
 fn run_prints(name: &str, files: &[(&str, &str)], expected: &str) {
     let dir = std::env::temp_dir().join(format!("almd_codec_opt_pin_{name}_{}", std::process::id()));
     std::fs::create_dir_all(dir.join("src")).unwrap();
@@ -109,12 +89,6 @@ type Thing: Codec = {
     );
 }
 
-/// #2052 (0.62.0, the same "check green must build" class, single module).
-/// The `T?` × {record with a default field, record without, list, primitive}
-/// matrix on one derived decode, the outer record itself carrying a default
-/// (so its own decode uses `__decode_default_*`), and a third level wrapping
-/// the whole thing in an Option. Before the fix the record-with-default cell
-/// emitted `decode_option_custom(_v, ..)` with `_v: &AlmideValue` — E0308.
 #[test]
 fn option_field_matrix_with_defaulted_records_builds_native() {
     run_prints(

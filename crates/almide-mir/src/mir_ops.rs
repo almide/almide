@@ -1,25 +1,10 @@
-//! The per-op VALUE tables of the MIR — which `ValueId`s an op reads, touches
-//! or defines — and the linked-call check. These were
-//! the incumbent WAT renderer's (`render_wasm*`, deleted by #2761); the MIR
-//! well-formedness gate, the registry-signature lookup and the corpus
-//! classifier are the code that stays and reads them. Exhaustive matches, so a
-//! NEW `Op` variant breaks the build here until it joins a table.
-
 use crate::{CallArg, Init, MirFunction, MirProgram, Op, ValueId};
 use std::collections::BTreeSet;
 
 pub use almide_lang::self_host_registry::self_host_runtime;
 
-/// The slot take of a mutable global or a shared cell: the lowering emits it
-/// as an `Op::CallFn` with the slot's address, and every render serves it
-/// inline (no body links it). The one declaration of the name; the lowering,
-/// the native slot passes, the linked-call check and the call-mode witness's
-/// served set read it from here (#4828).
 pub(crate) const MG_TAKE: &str = "__mg_take";
 
-/// The compiler-injected accessors: `Op::CallFn` targets the lowering itself
-/// emits and every render serves inline. A callee is admitted by membership
-/// here, never by the shape of its name.
 pub(crate) const INJECTED_ACCESSORS: &[&str] = &[MG_TAKE];
 
 /// The names of `Op::CallFn` targets (and generated-drop targets) that resolve
@@ -44,16 +29,6 @@ pub fn unlinked_call_names(prog: &MirProgram) -> BTreeSet<String> {
 }
 
 pub(crate) fn defined_value(op: &Op) -> Option<ValueId> {
-    // EXHAUSTIVE on purpose (#777): the old `_ => None` catch-all meant a new
-    // defining Op variant silently reported "defines nothing", which is the
-    // kind of registry drift F3 is about — every consumer of this fn (DCE,
-    // region passes, the def-before-use gate) would quietly treat the value as
-    // never-defined. A new variant is now a compile error here.
-    //
-    // `SetLocal` is deliberately NOT a definition: it REASSIGNS an existing
-    // slot (MIR is not single-assignment across loop iterations), and the
-    // passes keyed on "the op that created this value" must not match it. The
-    // def-before-use gate accounts for it separately as a redefinition.
     match op {
         Op::Alloc { dst, .. }
         | Op::Dup { dst, .. }
@@ -103,9 +78,6 @@ pub(crate) fn defined_value(op: &Op) -> Option<ValueId> {
     }
 }
 
-
-/// is an ordinary read. An `IfThen`'s `dst` is the definition, not a read; the
-/// `Else`/`EndIf` `val`s are reads (they feed the enclosing if-result).
 pub(crate) fn op_reads(op: &Op, out: &mut Vec<ValueId>) {
     let _args_vals = |args: &[CallArg], out: &mut Vec<ValueId>| {
         for a in args {
@@ -158,9 +130,6 @@ pub(crate) fn op_reads(op: &Op, out: &mut Vec<ValueId>) {
     }
 }
 
-/// The flow/call half of [`op_reads`] — Pure, the call family, lists,
-/// arithmetic, prims and the control markers. Split from the data half
-/// (alloc/const/dup/drop) purely along op families; arm bodies verbatim.
 fn op_reads_flow(op: &Op, out: &mut Vec<ValueId>) {
     let args_vals = |args: &[CallArg], out: &mut Vec<ValueId>| {
         for a in args {
@@ -195,7 +164,6 @@ fn op_reads_flow(op: &Op, out: &mut Vec<ValueId>) {
         }
         Op::Prim { args, .. } => out.extend(args.iter().copied()),
         Op::IfThen { cond, .. } => out.push(*cond),
-        // `Return` READS its returned value exactly like an arm-result marker.
         Op::Else { val } | Op::EndIf { val } | Op::Return { val } => {
             if let Some(v) = val {
                 out.push(*v);
@@ -207,9 +175,6 @@ fn op_reads_flow(op: &Op, out: &mut Vec<ValueId>) {
             out.push(*local);
             out.push(*src);
         }
-        // The data half's families — handled by the caller; listed (not `_`)
-        // so a NEW Op variant still breaks the build until it joins one half
-        // (the exhaustiveness the occurrence walk depends on).
         Op::Charge { .. } | Op::ChargeDyn { .. } | Op::Alloc { .. } | Op::Const { .. }
         | Op::ConstInt { .. } | Op::FuncRef { .. } | Op::Dup { .. } | Op::Drop { .. }
         | Op::DropListStr { .. } | Op::DropValue { .. } | Op::DropListValue { .. }
@@ -223,10 +188,6 @@ fn op_reads_flow(op: &Op, out: &mut Vec<ValueId>) {
     }
 }
 
-/// The value an op defines (binds), if any.
-/// Every [`ValueId`] an op touches (dst + all operands), exhaustively — the
-/// generic occurrence walk the render-level peepholes (#806 step 3b) use to
-/// prove a value is single-use before fusing its def into its use site.
 pub(crate) fn op_values(op: &Op, out: &mut Vec<ValueId>) {
     let _args_vals = |args: &[CallArg], out: &mut Vec<ValueId>| {
         for a in args {
@@ -285,17 +246,12 @@ pub(crate) fn op_values(op: &Op, out: &mut Vec<ValueId>) {
     }
 }
 
-/// The flow/call half of [`op_values`] — Pure, the call family, lists,
-/// arithmetic, prims and the control markers. Split from the data half
-/// (alloc/const/dup/drop) purely along op families; arm bodies verbatim.
-/// Push an optional destination value, if the op has one.
 fn push_opt(out: &mut Vec<ValueId>, v: Option<ValueId>) {
     if let Some(v) = v {
         out.push(v);
     }
 }
 
-/// A call's args: an immediate and a label name no MIR value.
 fn push_call_arg_values(args: &[CallArg], out: &mut Vec<ValueId>) {
     for a in args {
         match a {
@@ -339,9 +295,6 @@ fn op_values_flow(op: &Op, out: &mut Vec<ValueId>) {
         Op::Else { val } | Op::EndIf { val } | Op::Return { val } => push_opt(out, *val),
         Op::LoopBreakUnless { cond } => out.push(*cond),
         Op::LoopStart | Op::LoopEnd => {}
-        // The data half's families — handled by the caller; listed (not `_`)
-        // so a NEW Op variant still breaks the build until it joins one half
-        // (the exhaustiveness the occurrence walk depends on).
         Op::Charge { .. } | Op::ChargeDyn { .. } | Op::Alloc { .. } | Op::Const { .. }
         | Op::ConstInt { .. } | Op::FuncRef { .. } | Op::Dup { .. } | Op::Drop { .. }
         | Op::DropListStr { .. } | Op::DropValue { .. } | Op::DropListValue { .. }

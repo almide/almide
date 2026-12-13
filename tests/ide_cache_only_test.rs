@@ -1,13 +1,3 @@
-//! `almide query` looks at a project without being asked to build it, so it
-//! resolves dependencies cache-only (#4128): `query outline` and `query doc` on a
-//! file of a project never clone the dependencies its manifest names and never
-//! write `almide.lock`. The LSP's `didOpen` has the same rule
-//! (`tests/lsp_test.rs`); this pins the CLI.
-//!
-//! The dependency is a local git repository a fetch WOULD clone successfully,
-//! so a fetch is visible: a checkout under `$HOME/.almide/cache` and a lock.
-//! Control: a plain `almide check` in the same project fetches and locks.
-
 #[path = "support/git_host.rs"]
 mod git_host;
 
@@ -18,7 +8,6 @@ fn almide() -> &'static str {
     env!("CARGO_BIN_EXE_almide")
 }
 
-/// A project in `app` whose one dependency is a tagged git repository in `repo`.
 fn project(root: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
     let repo = root.join("repo");
     let home = root.join("home");

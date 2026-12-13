@@ -1,31 +1,12 @@
-//! A field of the caller's record lent to an in-out param (`f(st.budget)`,
-//! `crate::native_inout`): the call lends the field's place (`&mut st.f1`),
-//! so the callee writes the caller's field, as the source's `mut` argument
-//! names that place (C-132).
-//!
-//! The MIR passes the argument as a read of the field (`LoadHandle` of the
-//! record's heap slot), which the render would spell as a copy. Where that
-//! read's one use is the in-out position and nothing touches the record
-//! between, the read IS the place: [`note_function`] notes it, [`lends`]
-//! renders nothing for it, and [`arg`] lends `&mut place`. A field read at an
-//! in-out position that cannot lend its place is refused: writing a
-//! detached copy would drop the callee's writes.
-
 use crate::{CallArg, MirFunction, Op, ValueId};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 thread_local! {
-    /// The field reads of the fn being rendered that lend their place, and
-    /// the place once the read renders.
     static LENT: RefCell<BTreeMap<ValueId, Option<String>>> = const { RefCell::new(BTreeMap::new()) };
-    /// The field reads at an in-out position that lend no place.
     static REFUSED: RefCell<BTreeSet<ValueId>> = const { RefCell::new(BTreeSet::new()) };
 }
 
-/// Note `func`'s field reads (`LoadHandle` of a record's heap field) whose
-/// one use is an in-out argument: lent where neither the record nor the read
-/// is touched between the read and the call, refused otherwise.
 pub(crate) fn note_function(func: &MirFunction) {
     let roots = crate::render_native_borrow_read::roots(func);
     let mut lent = BTreeMap::new();
@@ -45,8 +26,6 @@ pub(crate) fn note_function(func: &MirFunction) {
     REFUSED.with(|m| *m.borrow_mut() = refused);
 }
 
-/// Whether the field read `d` lends its place (`place`, as the read
-/// renders it): the read then renders nothing.
 pub(crate) fn lends(d: ValueId, place: &str) -> bool {
     LENT.with(|m| match m.borrow_mut().get_mut(&d) {
         Some(slot) => {
@@ -57,19 +36,14 @@ pub(crate) fn lends(d: ValueId, place: &str) -> bool {
     })
 }
 
-/// The place the read `v` lends ([`lends`]).
 fn lent_place(v: ValueId) -> Option<String> {
     LENT.with(|m| m.borrow().get(&v).cloned().flatten())
 }
 
-/// Whether `v` is a field read at an in-out position that lends no place:
-/// one noted lent whose read rendered another way is refused too.
 fn refused_copy(v: ValueId) -> bool {
     REFUSED.with(|m| m.borrow().contains(&v)) || LENT.with(|m| m.borrow().get(&v).is_some_and(Option::is_none))
 }
 
-/// The index of the one call that reads `dst`, at an in-out position and at
-/// no other: every other read of `dst` is its release.
 fn in_out_use(func: &MirFunction, at: usize, dst: ValueId) -> Option<usize> {
     let mut call = None;
     let mut reads = Vec::new();
@@ -95,8 +69,6 @@ fn in_out_use(func: &MirFunction, at: usize, dst: ValueId) -> Option<usize> {
     call
 }
 
-/// No op strictly between `from` and `to` reads any of `vs` (the record
-/// and its field view stay as the copy saw them up to the call).
 fn untouched_between(func: &MirFunction, from: usize, to: usize, vs: &[ValueId]) -> bool {
     let mut reads = Vec::new();
     func.ops[from + 1..to].iter().all(|op| {
@@ -106,8 +78,6 @@ fn untouched_between(func: &MirFunction, from: usize, to: usize, vs: &[ValueId])
     })
 }
 
-/// The in-out argument the copy `v` renders as: its lent place, or a wall
-/// for a field copy that lends none; `None` for any other value.
 pub(crate) fn arg(name: &str, v: ValueId) -> Option<Result<String, crate::lower::LowerError>> {
     if let Some(place) = lent_place(v) {
         return Some(Ok(format!("&mut {place}")));

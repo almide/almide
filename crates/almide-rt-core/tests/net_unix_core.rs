@@ -1,9 +1,3 @@
-//! The unix-socket and shared-memory core (#3620): one table of the
-//! descriptors a run holds, which both native (per thread) and the embedded
-//! wasm host (per run) keep. These pin what the table itself decides — a
-//! descriptor the run does not hold is refused before any system call, and
-//! closing a socket closes the descriptors it received that were never taken
-//! — and the crate's one sanctioned `unsafe` site.
 #![cfg(unix)]
 
 use almide_rt_core::net_unix_core::AlmideUnixTables;
@@ -40,7 +34,6 @@ fn closing_a_socket_closes_the_descriptors_it_received_and_nobody_took() -> Resu
     assert_eq!(t.unix_recv(s, 4)?, b"x");
     let held_before = t.held();
     t.unix_close(s)?;
-    // s and the one descriptor that arrived on it.
     assert_eq!(t.held(), held_before - 2);
     for fd in [c, l, a] {
         t.unix_close(fd)?;
@@ -75,16 +68,10 @@ fn received_descriptors_are_held_once_taken() -> Result<(), String> {
     Ok(())
 }
 
-/// The descriptors this process has open, counted from /dev/fd (both Linux and
-/// macOS list one entry per open descriptor there).
 fn open_descriptors() -> usize {
     std::fs::read_dir("/dev/fd").map(|d| d.count()).unwrap_or(0)
 }
 
-/// #4124: a peer that sends a descriptor with every message cannot fill the
-/// program's descriptor table through a socket the program only reads. At
-/// most `MAX_FDS` (28) received descriptors wait untaken per socket; the
-/// ones that arrive while 28 wait are closed on receipt, never held.
 #[test]
 fn received_descriptors_waiting_untaken_are_bounded_per_socket() -> Result<(), String> {
     let path = sock_path("flood");
@@ -108,8 +95,6 @@ fn received_descriptors_waiting_untaken_are_bounded_per_socket() -> Result<(), S
         held_before + 28,
         "the table holds 28 waiting descriptors, no more"
     );
-    // Other tests in this binary run on other threads and open a few
-    // descriptors of their own: the slack covers them, not the 272 extra.
     assert!(
         most <= open_before + 28 + 16,
         "open descriptors grew from {open_before} to {most}"
@@ -120,7 +105,6 @@ fn received_descriptors_waiting_untaken_are_bounded_per_socket() -> Result<(), S
     let _ = std::fs::remove_file(&file);
     let got = t.unix_take_fds(s);
     assert_eq!(got.len(), 28);
-    // Taken, the queue has room again.
     peer.unix_send(c, b"y", &[a])?;
     assert_eq!(t.unix_recv(s, 1)?, b"y");
     assert_eq!(t.unix_take_fds(s).len(), 1);
@@ -128,8 +112,6 @@ fn received_descriptors_waiting_untaken_are_bounded_per_socket() -> Result<(), S
     Ok(())
 }
 
-/// #4123: a read's `len` is an upper bound, never an allocation size: 2^62
-/// answers the bytes there are instead of aborting the process.
 #[test]
 fn a_huge_read_length_answers_the_bytes_there_are() -> Result<(), String> {
     let path = sock_path("huge");
@@ -151,15 +133,9 @@ fn a_huge_read_length_answers_the_bytes_there_are() -> Result<(), String> {
     Ok(())
 }
 
-/// `unsafe` is denied crate-wide (the workspace forbids it; this crate's own
-/// lints deny it so ONE module can be sanctioned): the descriptor syscalls
-/// std has no safe form of (sendmsg / recvmsg with SCM_RIGHTS, poll, fcntl)
-/// live in net_unix_sys.rs, fs_beneath_sys.rs and proc_detach_sys.rs (the
 /// double fork of process.spawn_detached), alone, every block under a SAFETY line.
 #[test]
 fn unsafe_lives_in_the_one_sanctioned_module() -> std::io::Result<()> {
-    // Every .rs file under src/, subdirectories included (src/generated/
-    // holds the inlined snapshots, #3361): a directory is walked, not read.
     let mut files = Vec::new();
     let mut dirs = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
     while let Some(dir) = dirs.pop() {

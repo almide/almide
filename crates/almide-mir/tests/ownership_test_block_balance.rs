@@ -1,32 +1,6 @@
-//! Ownership balance for TEST-BLOCK bodies — the class the kernel-proven
-//! checker caught and nothing local did.
-//!
-//! `proofs/corpus-wall.sh` hands every in-profile function's ownership
-//! certificate to the Coq-extracted checker, which accepts iff the refcount
-//! run neither faults nor leaks. That checker needs an opam/coqc toolchain, so
-//! in a working copy without one the whole PCC chain is skipped — the local
-//! `WALL OK` / `RATCHET OK` lines say nothing about it. A leak reachable only
-//! from a `test` block stayed invisible that way until a push went red.
-//!
-//! The shape: inside a test block the L9 fork keeps `!` as UNWRAP instead of
-//! instantiating the fallible HOF form, so `list.map(xs, (x) => f(x)!)` takes
-//! `lower_scalar_ok_payload_unwrap` — which built the callee's heap `Result`,
-//! read the scalar payload at @12, and returned WITHOUT releasing the block.
-//! One abandoned Result per element, and the witness was a bare `i`.
-//!
-//! This mirrors the Coq `check` (proofs/OwnershipChecker.v): `i`/`a` = +1,
-//! `d`/`m` = −1, `r` = −1 valid only at rc 1, `b` = a use needing rc > 0,
-//! `(..)` = a loop body that must PRESERVE rc, `{a|b}` = a one-shot branch
-//! whose arms must AGREE. It is a pre-flight, not the trusted checker — the
-//! `mirrors_the_kernel_examples` test below pins it against the same examples
-//! the extracted checker self-tests on, so drift shows up here rather than in
-//! CI.
-
 mod common;
 use common::reject_reason;
 
-/// The same witnesses the extracted checker self-tests on in CI. If the Coq
-/// semantics move, this fails first and names the drift.
 #[test]
 fn mirrors_the_kernel_examples() {
     for (w, accept) in [
@@ -48,8 +22,6 @@ fn mirrors_the_kernel_examples() {
 #[test]
 fn test_block_bodies_own_every_heap_object_they_acquire() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    // The L9 fixture is the one that surfaced the leak; it is a `test`-only
-    // shape, so `debug_dump_mir` (which skips test fns) cannot see it.
     let source = std::fs::read_to_string(root.join("spec/lang/fallible_lambda_test.almd"))
         .expect("read the L9 fixture");
     let certs =

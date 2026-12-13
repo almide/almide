@@ -3,7 +3,7 @@
 diff --git a/src/cli/mod.rs b/src/cli/mod.rs
 --- a/src/cli/mod.rs
 +++ b/src/cli/mod.rs
-@@ -178,6 +178,9 @@
+@@ -175,6 +175,9 @@ fn warn_unwritten_table(refused: &[grant_gate::Refusal], proj: &crate::project::
  
  pub(crate) fn check_permissions(ir: &almide::ir::IrProgram, proj: &crate::project::Project, kind: RunKind) -> Result<(), String> {
      almide::wasm_leg::leave_out(Vec::new());

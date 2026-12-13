@@ -1,12 +1,3 @@
-//! A closure that cannot outlive its frame borrows the heap parameters it
-//! captures on the native render (#4700): the copy its co-own `Dup` stands
-//! for is the parameter itself. A closure that leaves its frame keeps its own
-//! copy, and one copied out of a borrowed closure inside the callee owns every
-//! capture (`__AlmdClosure<'static>`).
-//!
-//! Each program prints one fixed text on the native render (ownership
-//! certificate required, rendered by the certified render itself) and on wasm.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -20,7 +11,6 @@ fn scratch(tag: &str) -> PathBuf {
     dir
 }
 
-/// (stdout, stderr) of `almide run <src>` on `target`, the certificate required.
 fn run(src: &Path, target: Option<&str>) -> (String, String) {
     let mut cmd = Command::new(almide());
     cmd.arg("run").arg(src).env("ALMIDE_CERTIFY_OWNERSHIP", "fail");
@@ -31,8 +21,6 @@ fn run(src: &Path, target: Option<&str>) -> (String, String) {
     (String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
 }
 
-/// `source` prints `expected` on the native render and on wasm; the native
-/// build is the certified render's own, and it lends a capture iff `lends`.
 fn prints(tag: &str, source: &str, expected: &str, lends: bool) {
     let rust = match almide_mir::pipeline::try_render_rust_source(source) {
         Ok(r) => r,
@@ -125,8 +113,6 @@ fn a_returned_closure_keeps_its_own_copy() {
     prints("returned", RETURNED, "hi2\n", false);
 }
 
-/// The callee keeps the closure it is lent: the copy it stores owns every
-/// capture, so the lending frame may end first.
 const KEPT_BY_THE_CALLEE: &str = r##"fn keep(f: (Int) -> String) -> List[(Int) -> String] = {
   let first = f(0)
   if first == "" then [] else [f, f]

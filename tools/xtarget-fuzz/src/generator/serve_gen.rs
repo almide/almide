@@ -1,22 +1,3 @@
-//! Program text for the served inspection (`xtarget-fuzz inspect
-//! http.serve` and `http.serve_keep_alive`, driven by `oracle/serve.rs`).
-//!
-//! A served probe is serve-shaped (`proofs/target-availability.toml`,
-//! #2659): `main` binds the port and makes one `http.serve` call, so the
-//! same source runs natively, on the embedded lane and — built with
-//! `almide build --target wasm` — under `wasmtime serve`. The app is a
-//! top-level fn, so it is instance-closed (ADR-0020 §5.2).
-//!
-//! The handler (`f`) is the input the criteria vary:
-//! - parity: [`synthesize_handler`], a generated handler — request readers
-//!   bound first, then type-directed terms over them from the pure
-//!   catalogue down to an `HttpResponse`, and in a quarter of them an
-//!   `err` branch (C-367's `500 Internal error: <m>`);
-//! - complexity: [`CONSTANT_APP`], whose own work is the same at every
-//!   size, so what grows with the body is `http.serve`'s;
-//! - alloc and diamond: [`PROBE_APP`], which reads every request reader,
-//!   sets headers and takes the err path on one route.
-
 use super::catalogue::Signature;
 use super::term::{gen_expr, Builder, ScopeVar, START_FUEL};
 use super::types::GenType;
@@ -72,9 +53,6 @@ pub fn served_program(header: &str, app: &str, call: &Call) -> String {
     served_program_via(header, app, call.func, &call.more, "")
 }
 
-/// [`served_program`] with `main` calling `callee` (a diamond path's
-/// wrapper, `left.call`) with `more` after the port and the app, after
-/// `uses` (its `import self.<path>` lines).
 fn served_program_via(header: &str, app: &str, callee: &str, more: &str, uses: &str) -> String {
     let body = format!(
         "{app}\neffect fn main() -> Unit = {{\n  let port = env.get(\"{}\") ?? \"0\"\n  {callee}(int.parse(port) ?? 0, app{more})!\n}}\n",
@@ -120,8 +98,6 @@ pub fn diamond_projects(header: &str, app: &str, call: &Call) -> Vec<super::Proj
         .collect()
 }
 
-/// The request readers a generated handler starts from: each is bound
-/// with probability 1/2, so a handler reads a different subset.
 const READERS: &[(&str, &str, fn() -> GenType)] = &[
     ("method", "http.method(req)", || GenType::String),
     ("path", "http.path(req)", || GenType::String),
@@ -142,7 +118,6 @@ const READERS: &[(&str, &str, fn() -> GenType)] = &[
     }),
 ];
 
-/// Goal types of the extra bindings a handler computes before its answer.
 fn extra_goal(rng: &mut SplitMix64) -> GenType {
     match rng.below(5) {
         0 => GenType::Int,
@@ -173,16 +148,10 @@ pub fn handler_catalogue(catalogue: &[Signature]) -> Vec<Signature> {
         .collect()
 }
 
-/// Status codes a handler answers with most of the time: in the reason
-/// table and out of it, the bodyless ones (1xx, 204, 304) and a redirect.
-/// The rest of the time the status is a generated Int, whatever it is: the
-/// handler's domain is every `HttpResponse` the stdlib can build.
 const STATUSES: &[i64] = &[
     200, 201, 204, 301, 304, 400, 404, 418, 422, 299, 500, 503, 599, 103,
 ];
 
-/// Header names a `set_header` uses most of the time (tokens, in mixed
-/// case, one a host manages); the rest of the time a generated String.
 const HEADER_NAMES: &[&str] = &[
     "x-a",
     "X-Token",
@@ -192,10 +161,6 @@ const HEADER_NAMES: &[&str] = &[
     "Content-Length",
 ];
 
-/// The response: a catalogue-directed term (a third of the time), or
-/// `http.response` / `http.with_headers` over a status and terms of the
-/// handler's scope (the request readers), then up to two `set_header` /
-/// `set_status` steps.
 fn gen_response(b: &mut Builder) -> String {
     let status = |b: &mut Builder| -> String {
         if b.rng.chance(1, 4) {
@@ -333,7 +298,6 @@ mod tests {
         assert!(kept.ends_with("  http.serve_keep_alive(int.parse(port) ?? 0, app, { ...http.serve_limits(), host: \"127.0.0.1\" }, -1)!\n}\n"), "{kept}");
     }
 
-    /// Only `base.call` names the served function on the wrapped paths.
     #[test]
     fn a_kept_diamond_passes_the_limits_where_the_call_is_made() {
         let ps = diamond_projects(&Plan::KeptScript.header(), PROBE_APP, &Call::keep_alive(9));
@@ -390,8 +354,6 @@ mod tests {
         let gen = |seed| synthesize_handler(&mut SplitMix64::for_program(7, seed), &cat);
         assert_eq!(gen(3), gen(3));
         let many: Vec<String> = (0..400).map(gen).collect();
-        // A pure handler reaches no effect, not even through a nominal's
-        // template (the fixture address is read with `env.get`).
         for h in &many {
             assert!(
                 !h.contains("env.") && !h.contains("http.start(") && !h.contains("net."),

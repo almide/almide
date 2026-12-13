@@ -23,9 +23,6 @@ pub fn almide_rt_matrix_to_bytes_f32_le(m: &AlmideMatrix) -> AlmideList<u8> {
     out.into()
 }
 
-// f64 -> IEEE half bits, round-to-nearest-even straight from the f64 (no f32
-// double rounding); overflow is +-inf, a NaN is the canonical quiet 0x7E00.
-// stdlib/matrix_shape.almd's self-host runs the same integer steps.
 fn almide_f64_to_f16_bits(x: f64) -> u16 {
     let bits = x.to_bits();
     let sign = ((bits >> 63) as u16) << 15;
@@ -35,14 +32,13 @@ fn almide_f64_to_f16_bits(x: f64) -> u16 {
         return if mant != 0 { 0x7E00 } else { sign | 0x7C00 };
     }
     if exp == 0 {
-        return sign; // f64 subnormals are far below the f16 range
+        return sign;
     }
-    let e = exp - 1023 + 15; // the f16 biased exponent
-    let m = (1u64 << 52) | mant; // 53-bit significand
-    // A normal result keeps 11 significant bits; a subnormal keeps fewer.
+    let e = exp - 1023 + 15;
+    let m = (1u64 << 52) | mant;
     let shift = if e >= 1 { 42 } else { 42 + (1 - e) };
     if shift > 53 {
-        return sign; // below half the smallest subnormal
+        return sign;
     }
     let q = m >> shift;
     let r = m & ((1u64 << shift) - 1);
@@ -52,7 +48,6 @@ fn almide_f64_to_f16_bits(x: f64) -> u16 {
     if out >= 0x7C00 { sign | 0x7C00 } else { sign | out as u16 }
 }
 
-// to_bytes_f16_le (R-matrix): row-major half floats, 2 bytes each, rounded.
 pub fn almide_rt_matrix_to_bytes_f16_le(m: &AlmideMatrix) -> AlmideList<u8> {
     let mut out: AlmideList<u8> = AlmideList::with_capacity(m.data.len() * 2);
     for v in m.data.iter() {
@@ -62,9 +57,6 @@ pub fn almide_rt_matrix_to_bytes_f16_le(m: &AlmideMatrix) -> AlmideList<u8> {
 }
 
 pub fn almide_rt_matrix_from_bytes_f64_le(data: &AlmideList<u8>, offset: i64, rows: i64, cols: i64) -> Option<AlmideMatrix> {
-    // #1503: negative dims clamp to the empty matrix (C-034/C-161), a negative
-    // offset is OOB by definition, and the window is judged buffer-side
-    // (C-341) — same discipline as the f32/f16 loaders in matrix.rs.
     let (r, c) = almide_rt_matrix_dims(rows, cols);
     let need = r * c * 8;
     if !almide_rt_matrix_window_fits(data.len(), offset, need) {
@@ -109,12 +101,9 @@ pub fn almide_rt_matrix_mul_scaled(a: &AlmideMatrix, alpha: f64, b: &AlmideMatri
     almide_rt_matrix_scale(&almide_rt_matrix_mul(a, b), alpha)
 }
 
-// append_rows: row-wise concat — used for KV-cache accumulation.
 pub fn almide_rt_matrix_append_rows(a: &AlmideMatrix, b: &AlmideMatrix) -> AlmideMatrix {
     if a.is_empty() { return b.clone(); }
     if b.is_empty() { return a.clone(); }
-    // Row-wise concat needs one width: a different one left the flat store
-    // ragged (its assertion panic, exit 101).
     almide_rt_matrix_shape_eq(b.cols, a.cols);
     let mut out = AlmideList::<AlmideList<f64>>::with_capacity(a.len() + b.len());
     out.extend(a.iter().map(|r| AlmideList::from(r)));
@@ -122,14 +111,6 @@ pub fn almide_rt_matrix_append_rows(a: &AlmideMatrix, b: &AlmideMatrix) -> Almid
     out.into()
 }
 
-// concat_rows (R-matrix-11): append_rows folded over the list, so an empty
-// member is skipped and two non-empty members of different widths abort.
-// Generic over the element so a list of shared (AlmideRcCow) matrices passes
-// as it is, with no per-call-site element unwrapping.
-// One pass into one buffer (#4770): folding append_rows copied the whole
-// accumulator per member. The fold's answer is kept exactly: before the
-// first non-empty member the accumulator is the last member seen; after it,
-// each non-empty member's width is checked against it and its rows appended.
 pub fn almide_rt_matrix_concat_rows<M: std::ops::Deref<Target = AlmideMatrix>>(xs: &[M]) -> AlmideMatrix {
     let Some(first) = xs.iter().position(|m| !m.is_empty()) else {
         return xs.last().map_or_else(|| mk(0, 0, std::vec::Vec::new()), |m| (**m).clone());
@@ -147,8 +128,6 @@ pub fn almide_rt_matrix_concat_rows<M: std::ops::Deref<Target = AlmideMatrix>>(x
     mk(rows, cols, data)
 }
 
-// zip_with (R-matrix-09): f over same-position elements; any shape mismatch
-// aborts (the R-matrix-05 rule), never a truncation to the overlap.
 pub fn almide_rt_matrix_zip_with(a: &AlmideMatrix, b: &AlmideMatrix, f: std::rc::Rc<dyn Fn(f64, f64) -> f64>) -> AlmideMatrix {
     almide_rt_matrix_shape_eq(a.rows, b.rows);
     almide_rt_matrix_shape_eq(a.cols, b.cols);

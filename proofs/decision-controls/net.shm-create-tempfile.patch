@@ -3,7 +3,7 @@
 diff --git a/crates/almide-rt-core/src/net_unix_core.rs b/crates/almide-rt-core/src/net_unix_core.rs
 --- a/crates/almide-rt-core/src/net_unix_core.rs
 +++ b/crates/almide-rt-core/src/net_unix_core.rs
-@@ -380,7 +380,8 @@ pub const ALMIDE_O_TMPFILE: i32 = 0o20_200_000;
+@@ -329,7 +329,8 @@ pub const ALMIDE_O_TMPFILE: i32 = 0o20_200_000;
  #[doc(hidden)]
  pub fn almide_shm_open_in(dir: &std::path::Path) -> std::io::Result<std::fs::File> {
      use std::os::unix::fs::OpenOptionsExt;

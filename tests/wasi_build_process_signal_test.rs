@@ -1,21 +1,6 @@
-//! #4907: `almide build --target wasi` of a program that imports `process`
-//! failed in rustc with E0308. The native runtime is carried into the build
-//! whole, and its signal syscall (`almide_process_signal`, the `send` that
-//! `process.kill` hands the core) had a body only for unix and Windows, so on
-//! wasm32-wasip1 the function returned `()`. Every target without signals now
-//! gets a body that fails with ENOSYS.
-//!
-//! The novel case builds the program for wasm32-wasip1 and runs it: the build
-//! succeeds and `process.kill` returns its fixed error text with ENOSYS. The
-//! control is the same program built natively, where the same call reaches
-//! kill(2) and answers ESRCH (pid 2147483647 is past every kernel's pid range,
-//! so no process has it). Skips when the wasm32-wasip1 Rust target or
-//! wasmtime is missing, unless `ALMIDE_EXPECT_TOOLS` is set.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// The binary cargo built from this tree, never one on PATH.
 fn almide_bin() -> &'static str {
     env!("CARGO_BIN_EXE_almide")
 }
@@ -82,7 +67,6 @@ fn a_wasi_build_of_a_process_program_compiles_and_kill_fails_cleanly() {
     assert!(stdout.ends_with("done\n"), "{stdout}");
 }
 
-/// Control: natively the same call reaches kill(2), which finds no process.
 #[cfg(unix)]
 #[test]
 fn the_same_program_built_natively_reaches_kill() {

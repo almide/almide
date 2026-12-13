@@ -1,12 +1,3 @@
-//! #3465: two MIR desugars that moved a `!` out of its scope.
-//!
-//! - `desugar_beta_reduce` inlined `((x) => f(x)!)(a)`, so the `!` exited the
-//!   ENCLOSING fn instead of yielding the lambda's Err. It now declines, and
-//!   the application walls.
-//! - `desugar_fan_block` chained `let $v = arm!` binds, so an Err in arm 1
-//!   skipped arm 2. C-199 (ADR-0024) says every arm runs and the lowest-index
-//!   Err wins: the arms now all run, then the `!`s settle in list order.
-
 fn lowered(src: &str) -> Vec<almide_mir::MirFunction> {
     almide_mir::pipeline::lowered_functions(src).expect("reaches the MIR lowering")
 }
@@ -17,7 +8,6 @@ fn ops_of(funcs: &[almide_mir::MirFunction], name: &str) -> Vec<String> {
     f.ops.iter().map(|op| format!("{op:?}")).collect()
 }
 
-/// The op index of the call to `callee`, and its result ValueId as printed.
 fn call_of(ops: &[String], callee: &str) -> (usize, String) {
     let needle = format!("name: \"{callee}\"");
     let i = ops.iter().position(|o| o.starts_with("CallFn") && o.contains(&needle))
@@ -30,7 +20,6 @@ const CHECK: &str = "effect fn check(x: Int) -> Int = {\n  if x > 0 then err(\"b
 
 #[test]
 fn beta_reduce_declines_a_lambda_that_propagates() {
-    // Inlined, the `!` exits `run` with "bad" and skips the match and the print.
     let src = format!(
         "{CHECK}effect fn run() -> Int = {{\n  let m = match ((x) => check(x)!)(5) {{\n    ok(v) => v,\n    err(_) => 7,\n  }}\n  println(\"after lambda m=${{m}}\")\n  ok(m)\n}}\n\
          effect fn main() -> Unit = {{\n  match run() {{\n    ok(v) => println(\"v=${{v}}\"),\n    err(e) => println(\"run failed: ${{e}}\"),\n  }}\n}}\n"
@@ -51,7 +40,6 @@ fn beta_reduce_still_inlines_a_lambda_without_bang() {
 
 #[test]
 fn fan_runs_every_arm_before_the_first_err_exits() {
-    // `first` errs; `second` prints. C-199: `second` still runs.
     let src = format!(
         "{CHECK}effect fn second(x: Int) -> Int = {{\n  println(\"second ran\")\n  ok(x + 1)\n}}\n\
          effect fn main() -> Unit = {{\n  let (a, b) = fan {{ check(1), second(2) }}\n  println(\"${{a}} ${{b}}\")\n}}\n"
@@ -64,9 +52,6 @@ fn fan_runs_every_arm_before_the_first_err_exits() {
 
 #[test]
 fn fan_settles_the_lowest_index_err_first() {
-    // Both Result arms err; the plain middle arm runs between them. Every call
-    // precedes the first tag test, and arm 1's Result is tested first. (In `main`:
-    // a non-main fn destructuring the fan walls on its tail match today.)
     let src = format!(
         "{CHECK}fn plain(x: Int) -> Int = x * 2\n\
          effect fn other(x: Int) -> Int = {{\n  if x > 0 then err(\"other\") else ok(x)\n}}\n\
@@ -86,7 +71,6 @@ fn fan_settles_the_lowest_index_err_first() {
     assert!(check_tested < other_tested, "arm 3's Err would win over arm 1's:\n{ops:#?}");
 }
 
-/// Every function of a spec file, by name, must lower (no wall).
 fn assert_all_lower(path: &str, src: &str) {
     let ir_names: Vec<String> = {
         let funcs = lowered(src);
@@ -102,8 +86,6 @@ fn assert_all_lower(path: &str, src: &str) {
 
 #[test]
 fn fan_record_form_lowers_on_v1() {
-    // #1388 / C-386: `fan { a: e1!, b: e2! }` is the tuple-form fan of its fields
-    // destructured into the record literal; a field's `!` settles like a tuple arm's.
     assert_all_lower("spec/lang/fan_record_test.almd", include_str!("../../../spec/lang/fan_record_test.almd"));
     assert_all_lower("spec/lang/fan_test.almd", include_str!("../../../spec/lang/fan_test.almd"));
 }
@@ -122,8 +104,6 @@ fn fan_record_field_runs_every_arm_before_the_first_err_exits() {
 
 #[test]
 fn nested_fan_field_runs_inner_arms_before_the_outer_err_exits() {
-    // The nested fan is a scoped thunk arm; it runs in its turn (both inner arms),
-    // and the outer field's Err (lower index) is settled before the inner ones.
     let src = format!(
         "{CHECK}effect fn second(x: Int) -> Int = {{\n  println(\"second ran\")\n  ok(x + 1)\n}}\n\
          effect fn other(x: Int) -> Int = {{\n  if x > 0 then err(\"other\") else ok(x)\n}}\n\

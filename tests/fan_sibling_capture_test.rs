@@ -1,4 +1,3 @@
-//! #2061: each implicit fan closure owns its read-only captures before spawning.
 use std::process::Command;
 
 #[test]

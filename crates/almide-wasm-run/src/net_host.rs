@@ -1,50 +1,17 @@
-//! The embedded host's net ops (#3620), served with the SAME cores native
-//! runs, so handle and descriptor numbering, bytes and every err text agree
-//! with native by construction:
-//!
-//! - ops 91..=103, the tcp family (the net/tcp design step 2), over
-//!   `almide_rt_core::net_core` (runtime/rs/src/net.rs includes it verbatim);
-//!   they retire when the embedded host runs the WASI 0.3 component (ADR-0023
-//!   step 7), whose wasi:sockets serves tcp;
-//! - ops 104..=116, Unix-domain sockets and shared-memory files, over
-//!   `almide_rt_core::net_unix_core` — see net_unix_host.rs, which carries
-//!   their retirement commitment (the same step 7);
-//! - ops 140..=145, UDP and name lookup (#4306), over the same net core —
-//!   bind, local port, send_to, recv_from, close and lookup_host; they
-//!   retire with the tcp ops, when wasi:sockets/udp and ip-name-lookup serve
-//!   them. A datagram wait runs on a clone of the socket outside the run's
-//!   lock, as native's does, so one fan arm waiting never stalls another.
-//!
-//! The tables belong to ONE run (a field of the run's `Host`), not to the
-//! process or the thread: `almide test` runs files on worker threads, and
-//! one file's handles must not reach another. Dropping them with the run
-//! closes every socket and descriptor, as process exit does natively.
-//!
-//! Tcp operands are stdlib/net_wasm.almd's decimal text: the handle (or the
-//! host) in `a`; the port, length, milliseconds or `<len>\n<ms>` in `b`,
-//! except `tcp_write`, whose `b` is the raw bytes. `udp_send_to`'s `a` is
-//! `<sock>\n<port>\n<host>` and its `b` the datagram; `udp_recv_from` answers
-//! `<port> <ip>\n` then the datagram's bytes; `lookup_host` one address per
-//! line.
-
 use std::sync::Mutex;
 
 use almide_rt_core::net_core::AlmideNetTables;
 use almide_rt_core::net_unix_core::AlmideUnixTables;
 
-/// The first and last net op (tcp, then unix / shm).
-/// Both families are declared in `almide_wasm::host_ops` (#4338).
 pub(crate) const OP_FIRST: i32 = *almide_wasm::host_ops::TCP.start();
 pub(crate) const OP_LAST: i32 = crate::net_unix_host::OP_LAST;
 const TCP_LAST: i32 = *almide_wasm::host_ops::TCP.end();
 const _: () = assert!(TCP_LAST + 1 == crate::net_unix_host::OP_FIRST);
-/// The udp and name-lookup ops (#4306).
 pub(crate) const UDP_FIRST: i32 = *almide_wasm::host_ops::UDP.start();
 pub(crate) const UDP_LAST: i32 = *almide_wasm::host_ops::UDP.end();
 const OP_UDP_SEND_TO: i32 = almide_wasm::host_ops::nth(almide_wasm::host_ops::UDP, 2);
 const OP_UDP_RECV_FROM: i32 = almide_wasm::host_ops::nth(almide_wasm::host_ops::UDP, 3);
 
-/// One run's net state.
 #[derive(Default)]
 pub(crate) struct NetRun {
     tcp: AlmideNetTables,
@@ -52,9 +19,6 @@ pub(crate) struct NetRun {
 }
 
 impl NetRun {
-    /// An `http.serve` handler call starts / returns / aborts (#4203): the
-    /// shared cores record what it opens and close it on an abort.
-    /// The records are per thread; the guest and its host calls run on one.
     pub(crate) fn request_begin(&mut self) {
         almide_rt_core::net_core::almide_net_request_begin();
         almide_rt_core::net_unix_core::almide_unix_request_begin();
@@ -112,7 +76,6 @@ fn call(t: &mut AlmideNetTables, op: i32, a: &str, b: &[u8]) -> Result<Vec<u8>, 
     }
 }
 
-/// `<sock>\n<port>\n<host>`: the host last, so every byte of it survives.
 fn sock_port_host(a: &str) -> Result<(i64, i64, &str), String> {
     let mut parts = a.splitn(3, '\n');
     let (Some(sock), Some(port), Some(host)) = (parts.next(), parts.next(), parts.next()) else {
@@ -121,9 +84,6 @@ fn sock_port_host(a: &str) -> Result<(i64, i64, &str), String> {
     Ok((int(sock)?, int(port)?, host))
 }
 
-/// A datagram op: the socket is checked and cloned under the run's lock,
-/// then the send or the wait runs on the clone with the lock released —
-/// native's `almide_net_udp_io`, so the err order and texts match too.
 fn datagram(t: &Mutex<NetRun>, op: i32, a: &str, b: &[u8]) -> Result<Vec<u8>, String> {
     let (h, rest) = if op == OP_UDP_SEND_TO {
         let (h, port, host) = sock_port_host(a)?;
@@ -144,8 +104,6 @@ fn datagram(t: &Mutex<NetRun>, op: i32, a: &str, b: &[u8]) -> Result<Vec<u8>, St
     }
 }
 
-/// The `fs_call` form: status 0 = ok, 1 = err, the answer parked for
-/// `host_read`.
 pub(crate) fn dispatch(t: &Mutex<NetRun>, op: i32, a: &str, b: &[u8]) -> (i64, Vec<u8>) {
     let r = if op == OP_UDP_SEND_TO || op == OP_UDP_RECV_FROM {
         datagram(t, op, a, b)

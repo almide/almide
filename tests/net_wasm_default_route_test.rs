@@ -1,11 +1,3 @@
-//! `almide build --target wasm` routes a program whose op set names a socket
-//! op (the tcp and udp families, `almide_wasm::host_ops::SOCKET_FAMILIES`) to
-//! the WASI 0.3 component without a flag — WASI preview 1 has no sockets — and
-//! prints the network grant it needs, as an `http.serve` program builds as the
-//! serve export. A program with no socket op builds the preview 1 module it
-//! built before; `ALMIDE_BASELINE_BIN` (a compiler from before the route)
-//! makes that a byte comparison. A socket program that also names an op the
-//! p3 shim cannot serve is refused at build time and at `check` time alike.
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
@@ -23,8 +15,6 @@ fn build(bin: &str, src: &Path, out: &Path) -> Output {
         .expect("almide build")
 }
 
-/// The wasm binary header: a core module is version 1, a component is the
-/// component-model layer (version 0x0d, layer 1).
 fn is_component(bytes: &[u8]) -> bool {
     bytes.get(4..8) == Some(&[0x0d, 0x00, 0x01, 0x00][..])
 }
@@ -69,9 +59,6 @@ const PLAIN_PROGRAMS: &[(&str, &str)] = &[
     ("clock", "effect fn main() -> Unit = {\n  println(\"${datetime.now_ms() >= 0}\")\n}\n"),
 ];
 
-/// A program with no socket op builds the preview 1 core module, prints no
-/// sockets note, and (with `ALMIDE_BASELINE_BIN`) is byte-identical to what
-/// the compiler before the route built.
 #[test]
 fn a_program_with_no_socket_op_builds_the_artifact_it_built_before() {
     let scratch = tempfile::tempdir().expect("tempdir");
@@ -108,9 +95,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// The negative control: a socket op does not carry an op the p3 shim cannot
-/// serve (the unix family: WASI has no Unix sockets) into an artifact — the
-/// build refuses it, and so does `check --target wasm`, as before the route.
 #[test]
 fn a_socket_program_with_an_unserved_op_is_refused_at_build_and_check() {
     let scratch = tempfile::tempdir().expect("tempdir");

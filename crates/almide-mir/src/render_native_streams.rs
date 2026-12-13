@@ -1,42 +1,6 @@
-//! A list built only to be walked, walked as its producer's stream (#4612).
-//!
-//! `string.split(s, ",") |> list.map(f)` builds the pieces as a list, one
-//! block per piece, and the map loop then reads each piece once and drops the
-//! list: a short line paid a list and a block per piece for slices of `s` it
-//! already had. After the counted loops are spelled as iterators
-//! (`render_native_loops`), such a loop reads
-//!
-//! ```text
-//! let mut vS: Vec<AlmideString> = …almide_str_list(SYMBOL(ARGS));
-//! drop(vA);                                   // an argument released early
-//! let mut vN: i64 = vS.len() as i64;          // the list's length, if read
-//! vR.extend(vS.iter().enumerate().map(|(vI, __e_vI)| { … &(*__e_vI)[..] … }));
-//! drop(vS);
-//! ```
-//!
-//! When the runtime body `SYMBOL` has a streaming twin (`SYMBOL_iter`,
-//! [`crate::native_floor::stream_twin`]: the same params, an iterator of the
-//! items the body collects — the body is the twin collected), the loop walks
-//! the twin instead: the list is never built, its length is the stream's
-//! count, and an argument the twin borrows is released after the loop rather
-//! than before it. Nothing here names a stdlib fn; the twin is the property,
-//! declared once beside the body.
-//!
-//! The loop must read the element only as the stream yields it: a string
-//! element only through `&(*e)[..]` (the twin yields the `&str` itself), an
-//! Int element only as `(*e)` (the twin yields the Int, so `(*e)` becomes
-//! `e`). The list must be named by nothing but its declaration, its length
-//! reads before the loop, the loop head and the `drop` right after the loop
-//! (or none: the list then lives to scope end, named by no later line), and
-//! each argument — a local this function owns, never a borrow — by nothing
-//! between the list's declaration and the loop's end but its own early
-//! release. Anything else stays as rendered.
-
 use crate::native_floor::StreamItem;
 use crate::render_native_loops::{indent_of, is_note, is_var, let_parts, mentions};
 
-/// Rewrite every loop of one rendered function body that walks a list its
-/// producer could have streamed.
 pub(crate) fn streamed_sources(mut lines: Vec<String>) -> Vec<String> {
     let heads: Vec<usize> = (0..lines.len()).filter(|&h| lines[h].contains(".iter().enumerate()")).collect();
     for &h in heads.iter().rev() {
@@ -47,8 +11,6 @@ pub(crate) fn streamed_sources(mut lines: Vec<String>) -> Vec<String> {
     lines
 }
 
-/// The loop head at `lines[h]`: its source list, its element name, and the
-/// line closing the loop.
 fn loop_head(lines: &[String], h: usize) -> Option<(String, String, usize)> {
     let head = lines[h].trim();
     let ind = indent_of(&lines[h]);
@@ -69,8 +31,6 @@ fn loop_head(lines: &[String], h: usize) -> Option<(String, String, usize)> {
     (indent_of(&lines[e]) == ind && lines[e].trim() == close).then(|| (src.to_string(), elem, e))
 }
 
-/// `SYMBOL(ARGS)` (inside the string-list wrapper or bare) → the symbol and
-/// its argument texts, each a value name, a borrow of one, or a string literal.
 fn producer_call(rhs: &str) -> Option<(&str, Vec<&str>)> {
     let call = rhs
         .strip_prefix("crate::almide_str_block::almide_str_list(")
@@ -104,10 +64,7 @@ fn producer_call(rhs: &str) -> Option<(&str, Vec<&str>)> {
     args.iter().all(simple).then_some((symbol, args))
 }
 
-/// One loop to rewrite: the lines it touches, by index into the function.
 struct Plan {
-    /// The source list's declaration, the loop head, its closing line, and
-    /// the `drop` of the list right after it (none: it lives to scope end).
     d: usize,
     h: usize,
     e: usize,
@@ -115,10 +72,7 @@ struct Plan {
     src: String,
     elem: String,
     item: StreamItem,
-    /// `TWIN(ARGS)`.
     call: String,
-    /// The list's length reads; those that only size the collected list,
-    /// with that list's declaration; the arguments' early releases.
     lens: Vec<usize>,
     sized: Vec<(usize, usize)>,
     released: Vec<usize>,
@@ -126,8 +80,6 @@ struct Plan {
 
 fn stream_at(lines: &[String], h: usize) -> Option<Vec<String>> {
     let (src, elem, e) = loop_head(lines, h)?;
-    // The list dies at the loop: released right after it, or at scope end
-    // (no later line names it, checked below).
     let dl = (e + 1..lines.len()).find(|&k| !is_note(&lines[k])).filter(|&k| lines[k].trim() == format!("drop({src});"));
     let d = (0..h).rev().find(|&k| let_parts(&lines[k]).is_some_and(|(v, _, _)| v == src))?;
     let (_, _, rhs) = let_parts(&lines[d])?;
@@ -143,8 +95,6 @@ fn stream_at(lines: &[String], h: usize) -> Option<Vec<String>> {
     Some(render(lines, &Plan { d, h, e, dl, src, elem, item, call, lens, sized, released }))
 }
 
-/// The list is named only by its declaration `d`, its length reads before
-/// the loop head `h` (returned), the head and its drop `dl`.
 fn length_reads(lines: &[String], (d, h, dl): (usize, usize, Option<usize>), src: &str) -> Option<Vec<usize>> {
     let len_read = format!("{src}.len() as i64");
     let mut lens = Vec::new();
@@ -160,7 +110,6 @@ fn length_reads(lines: &[String], (d, h, dl): (usize, usize, Option<usize>), src
     Some(lens)
 }
 
-/// The loop `body` reads the element only as the stream yields it.
 fn reads_element_as_yielded(body: &[String], elem: &str, item: StreamItem) -> bool {
     let star = format!("(*{elem})");
     let read = match item {
@@ -170,12 +119,6 @@ fn reads_element_as_yielded(body: &[String], elem: &str, item: StreamItem) -> bo
     !body.iter().any(|l| mentions(&l.replace(&read, ""), elem))
 }
 
-/// Each argument is a value this function owns outright: a local declared
-/// with an owned type. A borrow (`&…`, a cell guard's reference) may name a
-/// block something else writes while the loop runs, which the built list
-/// never saw; an owned local named by nothing during the loop cannot change.
-/// Between the declaration `d` and `end`, each is named only by its own early
-/// release (returned: it moves after the loop).
 fn early_releases(lines: &[String], d: usize, end: usize, args: &[&str]) -> Option<Vec<usize>> {
     let vars: Vec<&str> = args.iter().map(|a| a.strip_prefix('&').unwrap_or(a)).filter(|a| is_var(a)).collect();
     let owned = |v: &str| {
@@ -198,9 +141,6 @@ fn early_releases(lines: &[String], d: usize, end: usize, args: &[&str]) -> Opti
     Some(released)
 }
 
-/// The length read at `lines[k]` when its one use sizes a collected list
-/// (that list's declaration): the list then grows as the stream fills it,
-/// rather than walking the stream twice to count it.
 fn sizing_only(lines: &[String], k: usize) -> Option<(usize, usize)> {
     let (v, _, _) = let_parts(&lines[k])?;
     let reserve = format!("{{ let mut r = AlmideList::new(); if r.try_reserve_exact({v}.max(0) as usize).is_err() {{");
@@ -264,11 +204,9 @@ mod tests {
         let got = run(SPLIT_MAP);
         assert!(got.contains("v28.extend(almide_rt_string_split_iter(&v21, \",\").enumerate().map(|(v30, __e_v30)| {"), "{got}");
         assert!(got.contains("let mut v27: i64 = almide_rt_string_split_iter(&v21, \",\").count() as i64;"), "{got}");
-        // A length that only sizes the collected list is not counted.
         let sized = run(&SPLIT_MAP.replace("let mut v28: AlmideList<AlmideString> = AlmideList::new();", "let mut v28: AlmideList<AlmideString> = { let mut r = AlmideList::new(); if r.try_reserve_exact(v27.max(0) as usize).is_err() { eprintln!(\"Error: out of memory\"); almide_host_exit(1); } r };"));
         assert!(!sized.contains("v27") && sized.contains("let mut v28: AlmideList<AlmideString> = AlmideList::new();"), "{sized}");
         assert!(!got.contains("let mut v23") && !got.contains("drop(v23)"), "{got}");
-        // The argument is released after the loop, not before it.
         let at = got.find("drop(v21);").expect("released");
         assert!(at > got.find("}));").unwrap(), "{got}");
     }
@@ -286,8 +224,6 @@ mod tests {
 
     #[test]
     fn a_producer_over_a_borrow_is_kept() {
-        // The block behind a borrow may be written while the loop runs
-        // (a shared cell): the list was read before any such write.
         let src = r#"    let mut v12: &AlmdRec2 = v11;
     let mut v17: AlmideList<i64> = almide_rt_bytes_to_list(v12);
     for (v20, __e_v20) in v17.iter().enumerate() {
@@ -318,7 +254,6 @@ mod tests {
         let got = run(src);
         assert!(got.contains("for (v53, __e_v53) in almide_rt_bytes_to_list_iter(&v64).enumerate() {"), "{got}");
         assert!(got.contains("let mut v66: i64 = __e_v53;") && !got.contains("v65"), "{got}");
-        // A list left to scope end streams too; one read again does not.
         let scoped = src.replace("    drop(v65);", "    let mut v80: i64 = v70;");
         assert!(run(&scoped).contains("almide_rt_bytes_to_list_iter(&v64).enumerate()"), "{scoped}");
         let read_later = src.replace("    drop(v65);", "    let mut v80: i64 = v65.len() as i64;");

@@ -1,18 +1,4 @@
 // @contract: C-385
-//! The client owns the request body's framing, on every lane: a caller's
-//! `Content-Length` header (any case) is dropped and the client writes the
-//! length of the body it sends — the Fetch standard's forbidden request
-//! header and Go's net/http (`Request.Header`'s Content-Length is ignored;
-//! the length comes from the body). Before, native wrote the caller's value
-//! beside its own (two disagreeing lengths on the wire, a malformed request)
-//! while wasi:http enforced the declared length against the body and the
-//! embedded lane answered `err(... (HTTP-request-body-size))`.
-//!
-//! The server is a loopback echo that reports how the request was framed:
-//! `ok` when every Content-Length it received equals the body length and no
-//! Transfer-Encoding arrived (or there is no length and no body), else
-//! `MISMATCH` with the values. A `content-length: 0` on an empty body is
-//! framing-equivalent to none (the p3 shim sends it for an empty PATCH).
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -20,7 +6,6 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-/// Read one request and describe its framing: `(request line, framing, body)`.
 fn read_request(s: &mut TcpStream) -> (String, String, String) {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
@@ -47,7 +32,6 @@ fn read_request(s: &mut TcpStream) -> (String, String, String) {
     };
     let cls = field("content-length");
     let tes = field("transfer-encoding");
-    // The FIRST length frames the read, as a lenient server would.
     let len = cls
         .first()
         .and_then(|v| v.parse::<usize>().ok())
@@ -73,7 +57,6 @@ fn read_request(s: &mut TcpStream) -> (String, String, String) {
     (first, framing, String::from_utf8_lossy(body).into_owned())
 }
 
-/// Echo `<method>|<framing>|<body>` until the test ends; `/status/404` answers 404.
 fn serve() -> u16 {
     let l = TcpListener::bind("127.0.0.1:0").expect("bind");
     let port = l.local_addr().expect("addr").port();
@@ -101,8 +84,6 @@ fn serve() -> u16 {
     port
 }
 
-/// The framed family (request / send, and send read as raw body bytes), served on native,
-/// the embedded lane and stock p3.
 fn framed_program(port: u16) -> String {
     let base = format!("http://127.0.0.1:{port}");
     format!(
@@ -127,8 +108,6 @@ effect fn main() -> Unit = {{
     )
 }
 
-/// The call handle (start, then read_new until poll answers), served on
-/// native and the embedded lane: the body is read as it arrives.
 fn stream_program(port: u16) -> String {
     let base = format!("http://127.0.0.1:{port}");
     format!(
@@ -184,7 +163,6 @@ fn embedded(file: &Path) -> (String, String, Option<i32>) {
     observe(c)
 }
 
-/// Build `file` as a WASI 0.3 component and run it on stock wasmtime.
 fn p3(file: &Path, scratch: &Path) -> (String, String, Option<i32>) {
     let wasm = scratch.join("http_framing.wasm");
     let built = Command::new(env!("CARGO_BIN_EXE_almide"))
@@ -210,7 +188,6 @@ fn p3(file: &Path, scratch: &Path) -> (String, String, Option<i32>) {
     observe(c)
 }
 
-/// wasmtime runs p3 components from 46 on (the pin policy's floor).
 fn wasmtime_runs_p3() -> bool {
     let Ok(o) = Command::new("wasmtime").arg("--version").output() else {
         assert!(
@@ -254,8 +231,6 @@ fn a_caller_content_length_is_dropped_on_native_and_the_embedded_lane() {
     std::fs::write(&file, framed_program(port)).expect("write");
     let native = native(&file);
     let embedded = embedded(&file);
-    // Native is pinned to the client-framed answer, so a fix that moved
-    // both legs to the malformed request cannot pass.
     assert_eq!(
         (native.0.as_str(), native.2),
         (FRAMED_EXPECTED, Some(0)),

@@ -1,20 +1,12 @@
-
-/// Collect stdlib module names referenced by CallTarget::Module in the IR.
-/// Scans all functions and modules (including transitive deps).
 fn collect_stdlib_modules(program: &IrProgram) -> std::collections::HashSet<String> {
     let mut used = std::collections::HashSet::new();
 
-    // Router: dispatches to a group helper by expr kind. Each helper handles
-    // an independent subset of `IrExprKind` and returns whether it matched —
-    // `used` is a write-only accumulator (no arm ever reads back what an
-    // earlier arm wrote), so grouping is behavior-preserving.
     fn scan_expr(expr: &IrExpr, used: &mut std::collections::HashSet<String>) {
         if scan_expr_calls(expr, used) { return; }
         if scan_expr_control(expr, used) { return; }
         scan_expr_containers(expr, used);
     }
 
-    // Call-like nodes: the only arms that can add a module name to `used`.
     fn scan_expr_calls(expr: &IrExpr, used: &mut std::collections::HashSet<String>) -> bool {
         match &expr.kind {
             IrExprKind::Call { target, args, .. } => {
@@ -28,7 +20,6 @@ fn collect_stdlib_modules(program: &IrProgram) -> std::collections::HashSet<Stri
                 true
             }
             IrExprKind::RuntimeCall { symbol, args } => {
-                // Extract module from runtime symbol: almide_rt_{module}_{fn}
                 if let Some(rest) = symbol.as_str().strip_prefix("almide_rt_") {
                     if let Some(pos) = rest.find('_') {
                         used.insert(rest[..pos].to_string());
@@ -41,13 +32,11 @@ fn collect_stdlib_modules(program: &IrProgram) -> std::collections::HashSet<Stri
         }
     }
 
-    // Control-flow nodes: recurse into sub-blocks/statements/arms.
     fn scan_expr_control(expr: &IrExpr, used: &mut std::collections::HashSet<String>) -> bool {
         if scan_expr_block_like(expr, used) { return true; }
         scan_expr_loop_like(expr, used)
     }
 
-    // Block/If/Match: nodes that carry statement lists or arms.
     fn scan_expr_block_like(expr: &IrExpr, used: &mut std::collections::HashSet<String>) -> bool {
         match &expr.kind {
             IrExprKind::Block { stmts, expr: tail } => {
@@ -71,7 +60,6 @@ fn collect_stdlib_modules(program: &IrProgram) -> std::collections::HashSet<Stri
         }
     }
 
-    // Lambda/ForIn/While: nodes with a body and (for loops) an iterable/cond.
     fn scan_expr_loop_like(expr: &IrExpr, used: &mut std::collections::HashSet<String>) -> bool {
         match &expr.kind {
             IrExprKind::Lambda { body, .. } => { scan_expr(body, used); true }
@@ -89,15 +77,11 @@ fn collect_stdlib_modules(program: &IrProgram) -> std::collections::HashSet<Stri
         }
     }
 
-    // Plain container/wrapper nodes: straight recursive descent, no module
-    // names to record here.
     fn scan_expr_containers(expr: &IrExpr, used: &mut std::collections::HashSet<String>) {
         if scan_expr_wrappers(expr, used) { return; }
         scan_expr_collections(expr, used);
     }
 
-    // Single/dual-child wrapper nodes: unwrap-like variants, UnOp, IndexAccess,
-    // Range, UnwrapOr — each recurses directly into its 1-2 sub-expressions.
     fn scan_expr_wrappers(expr: &IrExpr, used: &mut std::collections::HashSet<String>) -> bool {
         match &expr.kind {
             IrExprKind::UnOp { operand, .. } => { scan_expr(operand, used); true }
@@ -113,13 +97,11 @@ fn collect_stdlib_modules(program: &IrProgram) -> std::collections::HashSet<Stri
         }
     }
 
-    // Collection-literal nodes: recurse over a list/map of sub-expressions.
     fn scan_expr_collections(expr: &IrExpr, used: &mut std::collections::HashSet<String>) {
         if scan_expr_seq_literals(expr, used) { return; }
         scan_expr_keyed_literals(expr, used);
     }
 
-    // BinOp/List/Tuple/Fan/Record: sequence-shaped literals and BinOp.
     fn scan_expr_seq_literals(expr: &IrExpr, used: &mut std::collections::HashSet<String>) -> bool {
         match &expr.kind {
             IrExprKind::BinOp { left, right, .. } => { scan_expr(left, used); scan_expr(right, used); true }
@@ -132,7 +114,6 @@ fn collect_stdlib_modules(program: &IrProgram) -> std::collections::HashSet<Stri
         }
     }
 
-    // StringInterp/SpreadRecord/MapLiteral: keyed/mixed literal forms.
     fn scan_expr_keyed_literals(expr: &IrExpr, used: &mut std::collections::HashSet<String>) {
         match &expr.kind {
             IrExprKind::StringInterp { parts } => {
@@ -169,15 +150,9 @@ fn collect_stdlib_modules(program: &IrProgram) -> std::collections::HashSet<Stri
     used
 }
 
-/// Replace every inference TypeVar (?N) still in the IR with `Ty::Unknown`.
-/// A surviving TypeVar indicates a type checker bug — codegen cannot reliably
-/// generate correct code without concrete types, so it is erased here rather
-/// than carried into the backends.
 fn resolve_inference_typevars(program: &mut IrProgram) {
     use crate::types::Ty;
     fn resolve_ty(ty: &mut Ty) {
-        // Nothing to erase in a subtree with no variable: skipped from its
-        // cache, so a shared subtree is not copied (ADR-0030 D5).
         if !ty.has_infer_var() {
             return;
         }
@@ -191,11 +166,6 @@ fn resolve_inference_typevars(program: &mut IrProgram) {
             _ => {}
         }
     }
-    // Router: dispatches to a group helper by expr kind after resolving the
-    // node's own `.ty`. Each helper handles an independent subset of
-    // `IrExprKind` and returns whether it matched — every arm only WRITES
-    // through its `&mut` sub-expressions (no arm reads back what an earlier
-    // arm wrote), so grouping is behavior-preserving.
     fn resolve_expr(expr: &mut IrExpr) {
         resolve_ty(&mut expr.ty);
         if resolve_expr_calls(expr) { return; }
@@ -203,7 +173,6 @@ fn resolve_inference_typevars(program: &mut IrProgram) {
         resolve_expr_containers(expr);
     }
 
-    // Call/Lambda/BinOp: call-like and operator nodes.
     fn resolve_expr_calls(expr: &mut IrExpr) -> bool {
         match &mut expr.kind {
             IrExprKind::Call { args, .. } => { for a in args { resolve_expr(a); } true }
@@ -217,7 +186,6 @@ fn resolve_inference_typevars(program: &mut IrProgram) {
         }
     }
 
-    // Match/If/Block/ForIn/While: nodes that carry statement lists or arms.
     fn resolve_expr_control(expr: &mut IrExpr) -> bool {
         match &mut expr.kind {
             IrExprKind::Match { subject, arms, .. } => {
@@ -248,13 +216,11 @@ fn resolve_inference_typevars(program: &mut IrProgram) {
         }
     }
 
-    // Plain container/wrapper nodes: straight recursive descent.
     fn resolve_expr_containers(expr: &mut IrExpr) {
         if resolve_expr_wrappers(expr) { return; }
         resolve_expr_collections(expr);
     }
 
-    // Single-child unwrap-like variants and Member/OptionalChain.
     fn resolve_expr_wrappers(expr: &mut IrExpr) -> bool {
         match &mut expr.kind {
             IrExprKind::ResultOk { expr: e } | IrExprKind::ResultErr { expr: e }
@@ -271,8 +237,6 @@ fn resolve_inference_typevars(program: &mut IrProgram) {
         }
     }
 
-    // List/Tuple/Fan/UnwrapOr/Record/IndexAccess/Range/StringInterp:
-    // multi-child collection-literal and dual-child nodes.
     fn resolve_expr_collections(expr: &mut IrExpr) {
         match &mut expr.kind {
             IrExprKind::List { elements } | IrExprKind::Tuple { elements } | IrExprKind::Fan { exprs: elements } => {
@@ -298,7 +262,6 @@ fn resolve_inference_typevars(program: &mut IrProgram) {
             _ => {}
         }
     }
-    // Resolve all remaining inference TypeVars → Unknown
     for func in &mut program.functions {
         resolve_expr(&mut func.body);
         resolve_ty(&mut func.ret_ty);
@@ -354,27 +317,15 @@ fn lower_module_with(
     versioned_name: Option<String>,
     keep_tests: bool,
 ) -> IrModule {
-    // #3504: a user module's fns spelled into the compiler's fn-name space are
-    // escaped as the entry program's are (#3483); registration recorded them
-    // under this module's key.
     let escaped = escaped_module_fns(env, name);
     let mut ir_prog = lower_program_with_prefix(prog, env, type_map, Some(name), escaped, keep_tests);
-    // An imported module's `test` blocks belong to that module's own test run,
-    // never to the importer's build (#2550). Kept here, the native leg flattened
-    // them into the importer's test binary as `almide_rt_<mod>___test_*` and
-    // libtest ran them under the importer's path; the wasm leg's runner already
-    // took only the entry program's tests. Dropping them at the module's lowering
-    // makes both legs agree: a file's test run is exactly that file's tests.
     if !keep_tests {
         ir_prog.functions.retain(|f| !f.is_test);
     }
-    // Set module_origin on top_let VarInfo — walker prefixes at emit time.
-    // IR names stay clean (no ALMIDE_RT_ mangling in the IR).
     let mod_ident = almide_base::names::module_ident(versioned_name.as_deref().unwrap_or(name));
     for tl in &ir_prog.top_lets {
         ir_prog.var_table.entries[tl.var.0 as usize].module_origin = Some(mod_ident.clone());
     }
-    // Collect exports: public functions, types, constants
     let mut exports = Vec::new();
     for func in &ir_prog.functions {
         if matches!(func.visibility, IrVisibility::Public) && !func.is_test {
@@ -400,12 +351,10 @@ fn lower_module_with(
         top_lets: std::mem::take(&mut ir_prog.top_lets),
         var_table: std::mem::take(&mut ir_prog.var_table),
         exports,
-        imports: Vec::new(), // populated during import resolution (future)
+        imports: Vec::new(),
     }
 }
 
-/// The bare source names of module `name`'s fns that registration marked for
-/// the #3483 escape (`TypeEnv::escaped_module_fns`, #3504).
 fn escaped_module_fns(env: &TypeEnv, name: &str) -> std::collections::HashSet<Sym> {
     env.escaped_module_fns
         .iter()
@@ -413,16 +362,6 @@ fn escaped_module_fns(env: &TypeEnv, name: &str) -> std::collections::HashSet<Sy
         .collect()
 }
 
-// ── Function lowering ───────────────────────────────────────────
-
-/// A borrowed view of the `fn` declaration being lowered.
-///
-/// The fields used to be thirteen positional parameters, three adjacent pairs of
-/// which shared a type: `effect` and `r#async` are both `&Option<bool>`, and
-/// `extern_attrs` / `export_attrs` / `attrs` are all attribute slices. Swapping
-/// any pair type-checks, so the positional form made a silent
-/// `effect`/`async` transposition a live possibility at every call site. Named
-/// fields make the same mistake a compile error.
 pub(super) struct FnToLower<'a> {
     pub name: &'a str,
     pub params: &'a [ast::Param],
@@ -437,11 +376,6 @@ pub(super) struct FnToLower<'a> {
     pub module_prefix: Option<&'a str>,
 }
 
-/// #3060: the declared return is the width of the body's tail, the same way a
-/// `let` annotation is the width of its value — a literal there (through `if`
-/// / `match` arms, block tails, `some` / `ok` / `err` payloads and lambda
-/// bodies) takes it, or native spells `7i64` in an `-> i32` fn. An effect fn's
-/// body may also yield its lifted carrier (`ok(3)` in `-> Int16`).
 fn coerce_fn_tail_literals(ctx: &LowerCtx, body: &mut IrExpr, ret_ty: &Ty, is_effect: bool) {
     statements::coerce_literal_to_sized(body, ret_ty, ctx.env);
     if is_effect && !ret_ty.is_result() {
@@ -456,19 +390,11 @@ fn lower_fn(ctx: &mut LowerCtx, decl: &FnToLower<'_>) -> IrFunction {
     } = *decl;
     ctx.push_scope();
 
-    // Set up protocol bounds and const params for this function's generics
     let saved_pb = std::mem::take(&mut ctx.protocol_bounds);
     let saved_cp = std::mem::take(&mut ctx.const_param_vars);
     register_generic_protocol_bounds(ctx, generics);
 
     let mut ir_params = lower_const_param_ir_params(ctx, generics, span);
-    // #1577: the fn's own generic letters shadow same-named TYPE bindings
-    // while its signature resolves. Without the overlay, `fn go[Q](c: Q)`
-    // with a visible type named `Q` (an imported module's — post-#1574 the
-    // bare alias survives registration) resolved the param to the NOMINAL
-    // type; mono then saw no type-var in any param, never specialized the
-    // fn, and the call site dangled on both targets. Const-param letters
-    // are VALUE names, not type vars, so they stay out of the overlay.
     let env_ref = ctx.env;
     let generic_overlay = generic_typevar_overlay(env_ref, generics);
     let sig_types = generic_overlay.as_ref().unwrap_or(&env_ref.types);
@@ -505,12 +431,6 @@ fn lower_fn(ctx: &mut LowerCtx, decl: &FnToLower<'_>) -> IrFunction {
     }
 }
 
-/// The signature-resolution type map for a GENERIC fn: `env.types` copied
-/// with each non-const generic letter mapped to `Ty::TypeVar` — the letter
-/// SHADOWS a same-named visible type for the declaration, exactly as the
-/// checker's enter_generics scopes it (#1577; the lowering twin of #1574's
-/// registration rule). `None` for a fn with no type-var generics — the
-/// caller then resolves against `env.types` directly, clone-free.
 fn generic_typevar_overlay(env: &TypeEnv, generics: &Option<Vec<ast::GenericParam>>) -> Option<HashMap<Sym, Ty>> {
     let gs = generics.as_ref()?;
     let letters: Vec<Sym> = gs
@@ -533,14 +453,11 @@ fn generic_typevar_overlay(env: &TypeEnv, generics: &Option<Vec<ast::GenericPara
     Some(overlay)
 }
 
-// Set up protocol bounds for this function's generics (non-const-param
-// bounds only — const params are handled separately below).
 fn register_generic_protocol_bounds(ctx: &mut LowerCtx, generics: &Option<Vec<ast::GenericParam>>) {
     if let Some(gs) = generics {
         for g in gs {
             if let Some(bounds) = &g.bounds {
                 if !bounds.is_empty() {
-                    // Check if this is a const param (scalar type bound)
                     let is_const = bounds.len() == 1
                         && crate::canonicalize::registration::SCALAR_TYPE_NAMES.contains(&bounds[0].as_str());
                     if !is_const {
@@ -552,8 +469,6 @@ fn register_generic_protocol_bounds(ctx: &mut LowerCtx, generics: &Option<Vec<as
     }
 }
 
-// Const generic params (a single scalar-type bound, e.g. `[N: Int]`) become
-// implicit leading IrParams instead of type parameters.
 fn lower_const_param_ir_params(ctx: &mut LowerCtx, generics: &Option<Vec<ast::GenericParam>>, span: &Option<ast::Span>) -> Vec<IrParam> {
     let mut ir_params = Vec::new();
     if let Some(gs) = generics {
@@ -577,20 +492,7 @@ fn lower_const_param_ir_params(ctx: &mut LowerCtx, generics: &Option<Vec<ast::Ge
     ir_params
 }
 
-// A bare `self` first param is sugar for `self: Self` (see registration.rs
-// and check/mod.rs's matching fixes). `Self` only stays an unresolved
-// placeholder inside a `protocol { ... }` declaration; on a real
-// convention method it must lower to the enclosing type, or codegen
-// emits the literal (nonexistent) Rust type `Self`.
-/// `sig_types` is the type map signature resolution runs against — the plain
-/// `env.types` for a non-generic fn, or [`generic_typevar_overlay`]'s copy
-/// with the fn's own generic letters mapped to `TypeVar` (#1577).
 fn lower_fn_value_params(ctx: &mut LowerCtx, name: &str, params: &[ast::Param], module_prefix: Option<&str>, span: &Option<ast::Span>, sig_types: &HashMap<Sym, Ty>) -> Vec<IrParam> {
-    // The receiver resolves through the same canonicalizer as a written
-    // annotation (the checker's `check_fn_body` does the same): a bare
-    // `Ty::Named(ty_name)` typed `fn Value.triple(self)` on the entry
-    // program's `type Value` as the STDLIB's `Value` (#1828), and a module's
-    // `fn Cfg.get(self)` as a bare `Cfg` the name repair had to complete.
     let receiver_ty = name.split_once('.').map(|(ty_name, _)| {
         crate::canonicalize::resolve::resolve_type_expr_in(
             &ast::TypeExpr::Simple { name: sym(ty_name) }, Some(sig_types), module_prefix,
@@ -617,15 +519,7 @@ fn lower_fn_value_params(ctx: &mut LowerCtx, name: &str, params: &[ast::Param], 
     ir_params
 }
 
-// For module functions, look up the module-prefixed name first (e.g.,
-// "option.unwrap_or") to avoid picking up a user function with the same
-// bare name.
 fn resolve_fn_ret_ty(ctx: &LowerCtx, name: &str, module_prefix: Option<&str>, body: &ast::Expr) -> Ty {
-    // Scope-aware (#1597's wrong-source family): `env.functions` keys module
-    // fns PREFIXED and root fns bare, so a MODULE fn whose prefixed lookup
-    // misses must fall to the body's inferred type — the bare key can only
-    // name a ROOT fn, and grabbing it here would type this fn's return from
-    // an unrelated same-named function.
     let sig = match module_prefix {
         Some(p) => ctx.env.functions.get(&sym(&format!("{}.{}", p, name))),
         None => ctx.env.functions.get(&sym(name)),
@@ -637,8 +531,6 @@ fn resolve_fn_ret_ty(ctx: &LowerCtx, name: &str, module_prefix: Option<&str>, bo
     }
 }
 
-// Strip const params from generics (they became runtime params above).
-// If only const params remain, generics becomes None (non-generic function).
 fn strip_const_param_generics(generics: &Option<Vec<ast::GenericParam>>) -> Option<Vec<ast::GenericParam>> {
     generics.as_ref().map(|gs| {
         let remaining: Vec<_> = gs.iter().filter(|g| {
@@ -650,10 +542,6 @@ fn strip_const_param_generics(generics: &Option<Vec<ast::GenericParam>>) -> Opti
     }).flatten()
 }
 
-// Resolve mut params: from `mut` keyword and @mutating(param_name) annotation
 fn resolve_mutated_params(params: &[ast::Param], attrs: &[ast::Attribute]) -> Vec<usize> {
-    // One reading of a declaration's `mut` positions (`mut p` plus
-    // `@mutating(p)`), shared with every consumer that asks about a callee it
-    // did not lower (#2948): a lowered fn and its declaration must agree.
     almide_ir::mut_args::declared_mut_positions(params, attrs)
 }

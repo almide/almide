@@ -23,7 +23,6 @@ pub enum CtorElemClass {
 /// the len-loop (its wrapper needs `DropWrapperRec`), so it stays walled.
 pub fn lenlist_elem_class(elem_ty: &Ty) -> Option<CtorElemClass> {
     use almide_lang::types::constructor::TypeConstructorId;
-    // A one-level-exact HEAP payload: freeing it with ONE rc_dec is exact (no owned interior).
     let flat_heap = |t: &Ty| {
         matches!(t, Ty::String)
             || matches!(t, Ty::Applied(TypeConstructorId::List, a)

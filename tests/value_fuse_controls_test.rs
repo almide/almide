@@ -1,15 +1,3 @@
-//! Where the optimizer's Value fusion (almide-optimize `value_fuse.rs`) fires
-//! and where it must not, and that firing never changes what a program
-//! prints or how it exits.
-//!
-//! Each program is lowered twice — as built, and with the pass switched off
-//! (`ALMIDE_VALUE_FUSE_OFF`) — and run on the wasm leg both ways and on the
-//! native leg as built: the three runs must agree byte for byte, exit code
-//! included. Whether the pass fired is read off the linked IR: a document
-//! read off its text is a `json.__spans` call (one per document), a direct
-//! writer a `__almd_json_text_<fn>` twin and the absence of the
-//! `json.stringify` call it replaced.
-
 use std::process::{Command, Output};
 
 fn bin() -> String {
@@ -38,7 +26,6 @@ fn lowered(path: &str, off: bool) -> Seen {
     assert!(out.status.success(), "emit {path}: {}", String::from_utf8_lossy(&out.stderr));
     let ir = String::from_utf8_lossy(&out.stdout).replace("\": \"", "\":\"");
     let root = &ir[..ir.rfind("\"modules\"").unwrap_or(ir.len())];
-    // A helper is named where it is defined and where it is called: count names.
     let distinct = |prefix: &str| -> usize {
         root.match_indices(prefix)
             .map(|(i, _)| root[i..].split('"').next().unwrap_or(""))
@@ -52,8 +39,6 @@ fn lowered(path: &str, off: bool) -> Seen {
     }
 }
 
-/// Runs `src` with and without the pass, requires the same output and exit
-/// code, and returns what the pass built.
 fn check(name: &str, src: &str) -> Seen {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join(format!("{name}.almd"));
@@ -119,14 +104,11 @@ fn the_round_trip_reads_and_writes_without_the_tree() {
         ),
     );
     assert_eq!((seen.readers, seen.twins), (1, 1));
-    // The only stringify left is none: the array writer took the document.
     assert_eq!(seen.stringify_calls, 0);
 }
 
 #[test]
 fn a_refused_document_reads_through_the_parser() {
-    // Every text here is one the directed reader refuses or the parser
-    // rejects; the answers are the tree's either way.
     let seen = check(
         "refusals",
         &program(
@@ -151,8 +133,6 @@ fn main() -> Unit = {
     assert_eq!(seen.readers, 1);
 }
 
-/// One reader program: `body` is the body of `fn read(text: String) -> String`,
-/// run over a document of every kind of value, a refused one and no document.
 fn reader(name: &str, extra: &str, body: &str) -> Seen {
     check(
         name,
@@ -176,13 +156,6 @@ fn main() -> Unit = {{
     )
 }
 
-/// The `value.get_*` family against the leaf kinds. The completeness rule:
-/// a member that answers a scalar is a leaf read (`get_int`, `get_float`,
-/// `get_bool`, `get_string`); `get_array` is fused as the rows of a row
-/// site and nowhere else; `get_object` and a bare `get` hand out a piece of
-/// the tree, and the `as_*` family answers a Result that names the kind it
-/// found, so a document read through one of them is built. Every program
-/// reads the same keys of the same documents, one key per kind of value.
 #[test]
 fn the_accessor_family_is_fused_by_matrix() {
     let keys = ["i", "f", "b", "s", "n", "a", "o", "none"];
@@ -198,7 +171,6 @@ fn the_accessor_family_is_fused_by_matrix() {
             keys.iter().map(|k| format!("(match value.{acc} {{ ok(x) => {show}, err(e) => e }})").replace("KEY", k)).collect();
         format!("  let d = json.parse(text) ?? value.null()\n  {}", cells.join(" + \",\" + "))
     };
-    // (accessor, how its answer is shown, documents read off the text)
     let leaves = [
         ("get_int", "\"${x}\"", 1),
         ("get_float", "\"${float.to_bits(x)}\"", 1),
@@ -222,7 +194,6 @@ fn the_accessor_family_is_fused_by_matrix() {
         let seen = reader(&format!("matrix_as_{i}"), "", &whole(acc, show));
         assert_eq!(seen.readers, 0, "value.{acc}: the Result names the kind found, the tree is built");
     }
-    // get_array as the rows of a row site, one leaf of each kind under it.
     let seen = reader(
         "matrix_rows",
         "",
@@ -238,10 +209,7 @@ fn the_accessor_family_is_fused_by_matrix() {
 
 #[test]
 fn the_shapes_a_document_is_read_through() {
-    // (name, body, documents read off the text)
     let shapes = [
-        // An object root read at several paths, through `??`, `match`, an
-        // alias and a reader function.
         (
             "object_root",
             r#"  let d = json.parse(text) ?? value.null()
@@ -253,7 +221,6 @@ fn the_shapes_a_document_is_read_through() {
   "${value.get_int(d, "i") ?? 0} ${value.get_float(d, "f") ?? 0.0} ${s} ${score(d)} ${value.get_bool(d, "b") == none}""#,
             1,
         ),
-        // The parse spelled as a match; a fold straight over the rows.
         (
             "match_and_fold",
             r#"  let d = match json.parse(text) {
@@ -264,8 +231,6 @@ fn the_shapes_a_document_is_read_through() {
   "${n} ${value.get_int(d, "i") ?? 0}""#,
             1,
         ),
-        // Two sites over the same rows, one of them in a loop: the scan
-        // runs once, where the parse ran.
         (
             "rows_twice_and_in_a_loop",
             r#"  let d = json.parse(text) ?? value.null()
@@ -277,7 +242,6 @@ fn the_shapes_a_document_is_read_through() {
   "${a} ${total}""#,
             1,
         ),
-        // The text is not a variable, and a variable reassigned after the parse.
         (
             "text_expression",
             r#"  var t = text
@@ -287,14 +251,12 @@ fn the_shapes_a_document_is_read_through() {
   "${value.get_int(d, "i") ?? 0} ${value.get_int(e, "i") ?? 0} ${t}""#,
             2,
         ),
-        // An unbound parse under a row site.
         (
             "inline_rows",
             r#"  let col = (value.as_array(json.parse(text) ?? value.null()) ?? []) |> list.map((x) => value.get_int(x, "i") ?? -1)
   "${col}""#,
             1,
         ),
-        // any / all / count over the rows: no list of them is built.
         (
             "predicates",
             r#"  let d = json.parse(text) ?? value.null()
@@ -338,10 +300,7 @@ effect fn main() -> Unit = {
 
 #[test]
 fn a_document_used_as_a_tree_keeps_its_tree() {
-    // (name, extra functions, body): each use here needs the tree, or a
-    // second row array, and the whole document is built.
     let controls = [
-        // The document itself is written out.
         (
             "escapes",
             "",
@@ -349,14 +308,12 @@ fn a_document_used_as_a_tree_keeps_its_tree() {
   let col = (value.as_array(d) ?? []) |> list.map(score)
   "${col} ${json.stringify(d)}""#,
         ),
-        // A key computed at run time.
         (
             "dynamic_key",
             "fn key_of(n: Int) -> String = if n > 0 then \"i\" else \"s\"\n",
             r#"  let d = json.parse(text) ?? value.null()
   "${value.get_int(d, key_of(1)) ?? 0}""#,
         ),
-        // The rows are handed back as Values.
         (
             "rows_handed_back",
             "",
@@ -364,7 +321,6 @@ fn a_document_used_as_a_tree_keeps_its_tree() {
   let kept = (value.get_array(d, "data") ?? []) |> list.filter((x) => (value.get_int(x, "i") ?? 0) > 1)
   "${list.len(kept)}""#,
         ),
-        // The callback uses its element whole.
         (
             "element_whole",
             "",
@@ -372,7 +328,6 @@ fn a_document_used_as_a_tree_keeps_its_tree() {
   let col = (value.get_array(d, "data") ?? []) |> list.map((x) => "${value.get_int(x, "i") ?? 0}" + json.stringify(x))
   "${col}""#,
         ),
-        // Two different arrays read by rows.
         (
             "two_row_arrays",
             "",
@@ -381,14 +336,12 @@ fn a_document_used_as_a_tree_keeps_its_tree() {
   let b = (value.get_array(d, "items") ?? []) |> list.map((x) => value.get_int(x, "i") ?? 0)
   "${a} ${b}""#,
         ),
-        // A function that is not a reader: it hands its Value on.
         (
             "not_a_reader",
             "fn through(v: Value) -> Int = list.len(value.as_array(v) ?? [])\n",
             r#"  let d = json.parse(text) ?? value.null()
   "${through(d)} ${value.get_int(d, "i") ?? 0}""#,
         ),
-        // A reassignable document.
         (
             "var_document",
             "",
@@ -397,14 +350,12 @@ fn a_document_used_as_a_tree_keeps_its_tree() {
   d = value.null()
   "${n} ${value.get_int(d, "i") ?? 0}""#,
         ),
-        // A parse whose failure is something other than null.
         (
             "other_fallback",
             "",
             r#"  let d = json.parse(text) ?? value.int(3)
   "${value.get_int(d, "i") ?? 0} ${value.as_int(d) ?? 0}""#,
         ),
-        // An alias that escapes.
         (
             "alias_escapes",
             "",
@@ -418,8 +369,6 @@ fn a_document_used_as_a_tree_keeps_its_tree() {
     }
 }
 
-/// The switch reaches every command that compiles: `emit` (every test
-/// here), `build` and `test` — the module each produces is the unfused one.
 #[test]
 fn the_switch_is_honoured_by_build_and_test() {
     let dir = tempfile::tempdir().unwrap();
@@ -456,13 +405,9 @@ test "reads" {
         assert!(run.status.success(), "test: {}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
         String::from_utf8_lossy(&run.stdout).into_owned() + &String::from_utf8_lossy(&run.stderr)
     };
-    // `almide test` reports the size of the module it ran.
     assert_ne!(tested(false), tested(true), "`almide test` built the same module with the switch on and off");
 }
 
-/// The row-site rule leans on the `list` module being written over an
-/// element type throughout: a function of it that named Value could tell
-/// its elements apart without the callback.
 #[test]
 fn no_list_function_is_written_over_value() {
     let dir = format!("{}/stdlib", env!("CARGO_MANIFEST_DIR"));
@@ -470,8 +415,6 @@ fn no_list_function_is_written_over_value() {
     for entry in std::fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
-        // The module's declarations; `list_*.almd` are its runtime bodies,
-        // one per element representation, and name theirs.
         if name != "list.almd" {
             continue;
         }
@@ -581,8 +524,6 @@ fn main() -> Unit = {
 "#,
         ),
     );
-    // Only `mixed` has a twin: its unclean strings are holes the runtime
-    // writer fills, its key spellings are clean.
     assert_eq!(seen.twins, 1);
 }
 
@@ -603,12 +544,6 @@ fn a_lone_tree_written_once_is_left_to_the_runtime_writer() {
     assert_eq!((seen.twins, seen.stringify_calls), (0, 3));
 }
 
-/// Objects past 64 keys are answered by the reader (its duplicate test moves
-/// to a probe-bounded key table there), a repeat at any position — the 65th
-/// key, the last of 1,500, inside a nested object, an outer key after a big
-/// inner object closes — still refuses so the parser's error stands; 1,024
-/// keys that share a 31-multiplier hash (blocks of "Aa" / "BB") are read.
-/// Answers match the unfused run and the native leg.
 #[test]
 fn objects_past_64_keys_are_read_and_their_repeats_refused() {
     let seen = check(

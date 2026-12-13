@@ -1,9 +1,3 @@
-// The NATIVE rung pipeline — the `try_render_rust_source` entry and its
-// gates: the per-fn signature-subset PRECISION WALL, the T1-3 Result-window
-// rewrite, the SIG-KIND table, and the `ALMIDE_DUMP_MIR` debug dump.
-// include!-spliced into `pipeline.rs` next to the wasm-side pipeline_c.rs,
-// so it shares that module's imports (the pipeline_b/pipeline_c precedent).
-
 /// NATIVE leg of the trust spine (#764, rung 1): lower `.almd` source through the
 /// SAME Perceus MIR the wasm leg uses and render it to native Rust — `Dup` as
 /// `.clone()`, `Drop` erased to Rust's scope-end drop, the runtime boundary mapped
@@ -18,9 +12,6 @@ pub fn debug_dump_mir(source: &str) -> Result<String, LowerError> {
     let ir = source_to_ir_with(source, &[])?;
     let globals = std::collections::HashMap::new();
     let global_inits = std::collections::HashMap::new();
-    // The REAL pipeline's layout registries — without them a record literal
-    // lowers as an Opaque skeleton and a field read walls (the very first
-    // rung-5 records probe misread that as a lowering gap).
     let record_layouts = crate::lower::build_record_layouts(&ir.type_decls);
     let variant_layouts = crate::lower::build_variant_layouts(&ir.type_decls);
     let mut out = String::new();
@@ -43,28 +34,17 @@ pub fn debug_dump_mir(source: &str) -> Result<String, LowerError> {
     Ok(out)
 }
 
-/// The per-fn PRECISION WALL of [`try_render_rust_source`] (rung 2): the
-/// native renderer types a heap `Repr::Ptr` param/result by DECLARED type,
-/// so any signature outside the rung subset walls here, where the
-/// Almide-level `Ty` is still visible (`MirParam` carries only reprs).
 fn native_sig_subset_check(
     func: &almide_ir::IrFunction,
     record_layouts: &crate::lower::RecordLayouts,
     variant_layouts: &crate::lower::VariantLayouts,
 ) -> Result<(), LowerError> {
-    // PRECISION WALL (rung 2): the native renderer types a heap `Repr::Ptr`
-    // param/result as a STRING — only sound when the DECLARED type says so.
-    // Any signature outside {Int, Bool, String, Unit-ret} walls here, where
-    // the Almide-level `Ty` is still visible (`MirParam` carries only reprs).
     use almide_lang::types::Ty;
     use almide_lang::types::constructor::TypeConstructorId;
     let is_scalar_list = |t: &Ty| {
         matches!(t, Ty::Applied(TypeConstructorId::List, a)
             if a.len() == 1 && matches!(a[0], Ty::Int | Ty::Bool))
     };
-    // Rung-5 records slab: an ALL-SCALAR record is layout-identical to a
-    // scalar list (the DynList block), so its params/returns ride the same
-    // `&[i64]`/`Vec<i64>` convention on native.
     let is_scalar_record = |t: &Ty| -> bool {
         let Ty::Named(n, args) = t else { return false };
         if !args.is_empty() { return false; }
@@ -72,8 +52,6 @@ fn native_sig_subset_check(
             .get(n.as_str())
             .is_some_and(|(_, ftys)| ftys.iter().all(|(_, ft)| !crate::lower::is_heap_ty(ft)))
     };
-    // A FLAT variant (every ctor scalar-only) is likewise one slot block
-    // (tag@0, payload@1+) — same `&[i64]` convention (rung-5 variants slab).
     let is_flat_variant = |t: &Ty| -> bool {
         let Ty::Named(n, args) = t else { return false };
         if !args.is_empty() { return false; }
@@ -81,27 +59,16 @@ fn native_sig_subset_check(
             layout.cases.iter().all(|c| c.fields.iter().all(|(_, ft)| !crate::lower::is_heap_ty(ft)))
         })
     };
-    // Rung-5 closures slab: a SCALAR closure type (`(Int) -> Int` — every param
-    // and the return scalar) travels as its env block (`Vec<i64>`: [fnidx,
-    // drop-header, captures…]); invocation dispatches through the generated
-    // `__almd_ci_*` tables. Heap-param/-return closures stay wasm-only.
     let is_typed_fn = |t: &Ty| matches!(t, Ty::Fn { .. }) && native_sig_kind(t, record_layouts, variant_layouts).is_some();
     let is_scalar_fn = |t: &Ty| {
         matches!(t, Ty::Fn { is_effect: _, params, ret }
             if params.iter().all(|p| matches!(p, Ty::Int | Ty::Bool))
                 && matches!(**ret, Ty::Int | Ty::Bool))
     };
-    // T1-3: Result[scalar, String] returns ride a dedicated native
-    // carrier (NTy::Res — Rust Result<i64, String>). String-Ok payloads
-    // stay walled (their tag/payload windows are ambiguous with Err's).
     let is_native_result = is_native_result_ty;
-    // #4006 List[String] slab: an owned `Vec<AlmideString>` / a borrowed
-    // `&[AlmideString]` (the slot block's handles, rendered by the address
-    // algebra in render_native_addr.rs).
     let is_str_list = |t: &Ty| {
         matches!(t, Ty::Applied(TypeConstructorId::List, a) if a.len() == 1 && matches!(a[0], Ty::String))
     };
-    // #4006 A5: a record with heap fields that has a generated struct.
     let is_struct_record = |t: &Ty| {
         matches!(t, Ty::Named(n, args) if args.is_empty() && crate::render_native_rec::rec_index(n.as_str()).is_some())
             || matches!(t, Ty::Bytes | Ty::Matrix)
@@ -145,31 +112,13 @@ fn native_sig_subset_check(
     Ok(())
 }
 
-
-/// #3550: a self call left in tail position after lowering — the MIR loop
-/// conversion (`try_tco_rewrite`) declined the shape — with a heap argument.
-/// The argument is released AFTER the call (`CallFn`, then `Drop`), so the
-/// call is not a jump and the function recurses frame by frame, overflowing
-/// at a depth the wasm leg runs in constant stack. The standard codegen
-/// loop-converts it (`TailCallOptPass`), so the program walls onto it.
-/// A self call whose result is used further (non-tail recursion) is not
-/// refused: no leg turns that into a loop.
 fn recurses_on_a_heap_arg(f: &crate::MirFunction) -> bool {
     let borrowed_loops = crate::native_borrowed_tco::sites(f);
     crate::native_borrowed_tco::tail_calls(f).iter().any(|i| !borrowed_loops.contains(i))
 }
 
-/// T1-3: rewrite the stereotyped Result block windows onto the native
-/// carrier prims (NTy::Res). Native-leg only — the wasm renderer never sees
-/// these ops. Runs BEFORE verification/render (both are downstream).
-/// The synthesized slot initializer's name: the shared lowering already
-/// knows it (an assignment inside it skips the old-value take of a heap slot).
 const SLOT_INIT: &str = "__mg_init";
 
-/// `__mg_init`: every slot-held top-level binding (a mutable `var`, or a `let`
-/// that must run eagerly) assigned its initializer, in declaration order,
-/// through the same slot-routed assignment user code uses. `None` when the
-/// program holds no such binding.
 fn synthesize_slot_init(ir: &almide_ir::IrProgram) -> Option<almide_ir::IrFunction> {
     let stmts: Vec<almide_ir::IrStmt> = ir
         .top_lets
@@ -209,20 +158,14 @@ fn synthesize_slot_init(ir: &almide_ir::IrProgram) -> Option<almide_ir::IrFuncti
     })
 }
 
-/// A `Result` whose Ok payload is a native scalar (Int, Bool, Float as its
-/// bits, Unit as 0) and whose Err is a String: the T1-3 carrier
-/// `Result<i64, AlmideString>` (#4006 family C widened it past Int | Bool).
 fn is_native_result_ty(t: &almide_lang::types::Ty) -> bool {
     crate::render_native_rec::scalar_carrier_kind(t) == Some(crate::render_native::NTy::Res)
 }
 
-/// `Result[String, String]`: the String-Ok carrier `Result<AlmideString,
-/// AlmideString>` (#4006 family C).
 fn is_string_result_ty(t: &almide_lang::types::Ty) -> bool {
     crate::render_native_rec::scalar_carrier_kind(t) == Some(crate::render_native::NTy::ResStr)
 }
 
-/// #4006 family C: rewrite every String-Ok Result window onto its carrier.
 fn rewrite_native_result_str_windows(ir: &almide_ir::IrProgram, functions: &mut [crate::MirFunction]) {
     rewrite_native_result_str_windows_over(ir.functions.iter(), functions);
 }
@@ -253,7 +196,6 @@ fn rewrite_native_result_str_windows_over<'a>(
     }
 }
 
-/// The generated heap Option/Result carrier a declared type stands for.
 fn heap_carrier_of(t: &almide_lang::types::Ty) -> Option<u16> {
     use almide_lang::types::constructor::TypeConstructorId;
     use almide_lang::types::Ty;
@@ -263,7 +205,6 @@ fn heap_carrier_of(t: &almide_lang::types::Ty) -> Option<u16> {
         .filter(|i| crate::render_native_addr::is_carrier(*i))
 }
 
-/// The generated `AlmideMap` alias a declared map type stands for.
 fn native_set_of(t: &almide_lang::types::Ty) -> Option<u16> {
     crate::render_native_rec::is_native_set(t)
         .then(|| crate::render_native_rec::rec_index(&crate::render_native_rec::tuple_key(t)))
@@ -280,21 +221,16 @@ fn native_map_of(t: &almide_lang::types::Ty) -> Option<u16> {
         .filter(|i| crate::render_native_rec::map_kinds(*i).is_some())
 }
 
-/// The values of `f` whose declared type is a generated heap carrier.
 fn heap_carrier_values(ir: &almide_ir::IrProgram, f: &crate::MirFunction) -> std::collections::BTreeSet<crate::ValueId> {
     heap_carrier_values_in(&|name: &str| ir.functions.iter().find(|d| d.name.as_str() == name), f)
 }
 
-/// [`heap_carrier_values`] over any declaration lookup.
 fn heap_carrier_values_in<'a>(
     decl: &dyn Fn(&str) -> Option<&'a almide_ir::IrFunction>,
     f: &crate::MirFunction,
 ) -> std::collections::BTreeSet<crate::ValueId> {
     let sig = |name: &str| -> Option<crate::render_native_addr::CarrierSig> {
         if let Some(d) = decl(name) {
-            // Read the same effect ABI facts installed for lowering. A can-err
-            // effect returning a heap value has Result[T, String] on every
-            // exit; its Err must not be rewritten as a scalar Result.
             let ret = if crate::lower::AUTO_WRAP_ABI_FNS.with(|s| s.borrow().contains(d.name.as_str())) {
                 almide_lang::types::Ty::result(d.ret_ty.clone(), almide_lang::types::Ty::String)
             } else {
@@ -302,8 +238,6 @@ fn heap_carrier_values_in<'a>(
             };
             return Some((d.params.iter().map(|p| heap_carrier_of(&p.ty)).collect(), heap_carrier_of(&ret)));
         }
-        // Lifted callbacks carry their checked signature in lambda_sigs,
-        // including heap Result payloads. Their leading env is no carrier.
         let (params, ret) = crate::lambda_sigs::get(name)?;
         Some((std::iter::once(None).chain(params.iter().map(heap_carrier_of)).collect(), heap_carrier_of(&ret)))
     };
@@ -311,11 +245,6 @@ fn heap_carrier_values_in<'a>(
     crate::render_native_addr::carrier_values(f, &own, &sig).into_keys().collect()
 }
 
-/// A LIFTED effect fn: declared `-> Int | Bool | Unit` (not a Result), whose
-/// body can err, so its compiled ABI is the wrapped `Result[T, String]`
-/// carrier on this leg. A never-err one returns its raw value (#3058), and
-/// the entry `main` keeps its own exit convention (the same exclusion
-/// `effect_abi_facts` makes for the auto-wrap ABI).
 fn returns_lifted_carrier(f: &almide_ir::IrFunction) -> bool {
     use almide_lang::types::Ty;
     f.is_effect
@@ -327,28 +256,16 @@ fn returns_lifted_carrier(f: &almide_ir::IrFunction) -> bool {
         && !crate::lower::is_never_err_lifted(f.name.as_str())
 }
 
-/// An `Option` whose payload is one of the native scalar kinds (Int, Bool,
-/// Float): the `Option<i64>` carrier (#4006 family B), read off the type.
 fn is_scalar_option(t: &almide_lang::types::Ty) -> bool {
     crate::render_native_rec::scalar_carrier_kind(t) == Some(crate::render_native::NTy::Opt)
 }
 
-/// #4006 family B: rewrite every scalar-Option window onto the native
-/// carrier prims. The Option values are seeded from the declared types: a
-/// call to a fn returning a scalar Option, and a param declared as one.
 fn rewrite_native_option_windows(ir: &almide_ir::IrProgram, linked: &[LinkedSelfHost], functions: &mut [crate::MirFunction]) {
-    // The declarations: the program's, and every linked self-host source's.
     let declared = || ir.functions.iter().chain(linked.iter().flat_map(|l| l.ir.functions.iter()));
     let mut option_fns: std::collections::BTreeSet<String> = declared()
         .filter(|f| is_scalar_option(&f.ret_ty))
         .map(|f| f.name.as_str().to_string())
         .collect();
-    // A declared floor call whose declaration returns a scalar Option
-    // (`Int?`, or the element `A?` of its `List[A]` param) binds the same
-    // `Option<i64>` carrier (`native_floor::render_call`), so its `??` /
-    // `match` windows are this carrier's too. An element Option over a
-    // String list walls at the floor render, and every carrier read refuses
-    // a value not typed `Opt`.
     for f in functions.iter() {
         for op in &f.ops {
             if let crate::Op::CallFn { name, .. } = op {
@@ -376,8 +293,6 @@ fn rewrite_native_option_windows(ir: &almide_ir::IrProgram, linked: &[LinkedSelf
                 .filter(|(dp, _)| is_scalar_option(&dp.ty))
                 .map(|(_, mp)| mp.value)
                 .collect(),
-            // A lifted lambda declares its params where the lowering lifts
-            // it (`crate::lambda_sigs`), after its env param.
             None => match crate::lambda_sigs::get(&f.name) {
                 Some((ps, _)) if ps.len() + 1 == f.params.len() => ps
                     .iter()
@@ -399,31 +314,17 @@ fn rewrite_native_result_windows(ir: &almide_ir::IrProgram, functions: &mut [cra
     rewrite_native_result_windows_over(ir.functions.iter(), functions, &NativeHostResults::new())
 }
 
-/// [`rewrite_native_result_windows`] over the declarations of several
-/// programs (the user program and every linked self-host source).
 fn rewrite_native_result_windows_over<'a>(
     decls: impl Iterator<Item = &'a almide_ir::IrFunction>,
     functions: &mut [crate::MirFunction],
     host_results: &NativeHostResults,
 ) {
-// T1-3: rewrite the stereotyped Result block windows onto the native
-// carrier prims (NTy::Res). Native-leg only — the wasm renderer never
-// sees these ops. Runs BEFORE verification/render (both are downstream).
 {
     let decl_list: Vec<&almide_ir::IrFunction> = decls.collect();
     let result_fns: std::collections::BTreeSet<String> = decl_list
         .iter()
         .filter(|f| {
             is_native_result_ty(&f.ret_ty)
-                // A LIFTED effect fn (declared `-> Int|Bool`, `effect`) has
-                // the same wrapped carrier ABI on this leg — the native
-                // pipeline runs no never-err strip, so every lifted call
-                // site reads the stereotyped consumer windows. Declared
-                // ret_ty alone misses them (the lift lives in the ABI, not
-                // the signature), which left the windows unrewritten and
-                // the verifier flagging the raw LoadHandle as UseAfterFree.
-                // A NEVER-ERR one returns its raw scalar instead: the shared
-                // chain settled every call site against that (#3058).
                 || returns_lifted_carrier(f)
         })
         .map(|f| f.name.as_str().to_string())
@@ -549,8 +450,6 @@ pub fn lowered_functions(source: &str) -> Result<Vec<crate::MirFunction>, LowerE
     Ok(out)
 }
 
-/// An initializer whose value does not depend on WHEN it is evaluated: no
-/// call, and no operator that can abort (#4006, the top-level-let rule).
 fn total_const_init(e: &almide_ir::IrExpr, top_vars: &std::collections::HashSet<almide_ir::VarId>) -> bool {
     use almide_ir::{BinOp, IrExprKind};
     match &e.kind {

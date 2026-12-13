@@ -1,13 +1,3 @@
-//! #2807: a structural-leg wall says WHERE it came from.
-//!
-//! The wall's reason string (`ty-mismatch:…`, `expr:Continue`) is a census key
-//! and carries no location; `almide_wasm::decline_site::last()` is the side
-//! channel the CLI prints as `--> in fn `name` (…, line N)`. The shape used
-//! here is a `continue` inside a VALUE-position block, a decline the structural
-//! leg records as `expr:Continue` today (the statement-position forms lower
-//! since #2745). If that shape starts lowering, swap in any other declined
-//! expression: the assertion is about the location, not the reason.
-
 use almide_wasm::decline_site::{self, DeclineSite};
 
 const SRC: &str = "fn keep(xs: List[String]) -> Int = {
@@ -55,8 +45,6 @@ fn the_site_renders_module_and_line() {
 
 #[test]
 fn a_top_let_site_renders_as_a_top_let() {
-    // #2807: `main` lowers every module's top-let initializers; a wall there is
-    // the top-let's, in ITS module — never an entry-file line of `main`.
     let s = DeclineSite { function: "rules.BINDS".into(), module: Some("rules".into()), line: Some(1167), top_let: true };
     assert_eq!(s.to_string(), "top-level let `rules.BINDS` (module `rules`, line 1167)");
 }

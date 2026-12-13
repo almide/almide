@@ -1,19 +1,3 @@
-//! #3669: a metered program (`fan.bounded` / `fan.min` / `fan.timeout`) that
-//! walls the whole-program native v1 render is built by the standard codegen
-//! with the v1-rendered regions linked in. Two claims:
-//!
-//!   1. The splice route meters exactly like the whole-program route. With
-//!      `ALMIDE_FORCE_METER_SPLICE=1` a program that renders whole takes the
-//!      splice route anyway, and every observable (stdout, stderr, exit code)
-//!      of the unit-exact boundary fixtures must be unchanged: a spend that
-//!      moved by one unit moves a printed boundary.
-//!   2. A region that is itself outside the v1 subset is refused by name —
-//!      building it without its meter would change which arm wins.
-//!
-//! The cross-target gate (`spec/wasm_cross/fan_race_walled_program.almd`) is
-//! the native == wasm evidence for a program that takes the splice route on
-//! its own.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -32,11 +16,8 @@ fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("spec/wasm_cross/{name}.almd"))
 }
 
-/// The announcement an inherited route switch prints — proof the forced run
-/// read the switch, i.e. reached the metered route decision.
 const FORCED: &str = "ALMIDE_FORCE_METER_SPLICE is set";
 
-/// (exit code, stdout, stderr without the route announcement, announced?)
 fn run_native(path: &Path, force_splice: bool) -> (Option<i32>, String, String, bool) {
     let mut cmd = Command::new(almide_bin());
     cmd.arg("run").arg(path);
@@ -76,10 +57,6 @@ fn the_region_splice_meters_like_the_whole_program_render() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// #3673: a region outside the v1 subset is no longer refused — the standard
-/// codegen meters it itself — and the verbose note says which meter ran and
-/// why the splice could not (fan_region_floor_test.rs holds its charges to
-/// the wasm leg's).
 #[test]
 fn a_region_outside_the_v1_subset_is_metered_by_the_standard_codegen() {
     let dir = std::env::temp_dir().join(format!("almide-fan-meter-splice-{}", std::process::id()));
@@ -97,17 +74,11 @@ fn a_region_outside_the_v1_subset_is_metered_by_the_standard_codegen() {
     assert_eq!(out.status.code(), Some(0), "stdout={stdout:?} stderr={stderr:?}");
     assert_eq!(stdout, "2\n");
     assert!(
-        // `string.split`, the String-list reverse and `list.sum` joined the
-        // declared native floor (#4006), so the region walls on `list.chunk`.
         stderr.contains("its regions metered by the standard codegen") && stderr.contains("list.chunk"),
         "the note must name the meter that ran, and why the region splice could not: {stderr}"
     );
 }
 
-/// #3790 (ADR-0028 E): a single-call body's argument runs inside the region,
-/// so an argument outside the v1 subset puts the region on the standard
-/// codegen meter, and that meter charges the argument's work: 1002 units for
-/// `heavy(1000)` admit the body at 3006 ns and cut it at 3003 ns, as on wasm.
 #[test]
 fn a_single_call_bodys_argument_is_charged_by_the_standard_codegen_meter() {
     let dir = std::env::temp_dir().join(format!("almide-fan-meter-args-{}", std::process::id()));

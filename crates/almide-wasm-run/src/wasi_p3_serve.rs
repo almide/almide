@@ -1,103 +1,39 @@
-// `include!`d part of wasi_p3.rs: the stock serve export (#2659, ADR-0020
-// §5.4, ADR-0023 §3.3, C-375) — shares the parent module's imports and items.
-//
-// `to_p3_service` builds a serve-shaped program as a `wasi:http/handler@0.3.0`
-// component that `wasmtime serve` runs with no flags. The guest's serve loop
-// is the one the embedded lane runs (stdlib/http_serve.almd over ops
-// 70..=72); here the SHIM answers those ops guest-side, from the request the
-// export was called with:
-//
-//   handle(request)            the async-lifted export (callback never
-//                              reached, as `run`'s): backpressure.inc — one
-//                              handler in flight per instance; the request
-//                              read (method, path-with-query, headers, the
-//                              body stream) and native's limits applied —
-//                              414 / 431 / 413 answered here, the handler not
-//                              called; else the request framed for op 71 and
-//                              `main` called (the build rewrote it to
-//                              `http.serve(0, app)`, so it evaluates the app
-//                              and serves exactly this request); the reply
-//                              frame op 72 left becomes the response:
-//                              task.return, then the body stream and the
-//                              trailers future; stdout / stderr drained;
-//                              backpressure.dec.
-//   op 70 bind                 ok: the host owns the address.
-//   op 71 next                 the framed request once, then no request — the
-//                              guest's loop ends and `main` returns.
-//   op 72 reply                the response cells and the body bytes beside
-//                              them (#4311), copied for `handle`.
-//   op 75 run                  err ("not served"): the guest runs its loop
-//                              itself (#4203; the host's own 500 answers a
-//                              trap and the instance is discarded).
-//
-// Each request runs in an arena (#3444): `handle` saves the guest
-// allocator's state and the shim's heap-pointing caches on entry and
-// restores them once the response, its trailers and the streams are done,
-// so the shim's buffers (the header list, the body, the frames, the reply)
-// and everything the guest allocated for the request (the parsed request,
-// the app's response, the top-lets `main` evaluates) are taken back at
-// once. A reused instance's heap use is the largest request's, not the sum.
-//
-// The request reaches the guest as native's server core reads it: header
-// values, the target and the body decoded as UTF-8 with replacement (Rust's
-// `from_utf8_lossy`, the maximal-subpart rule), headers in the host's order.
-// A body that decoding changed is also sent as it arrived, in a last cell
-// `/<hex>` (#5230), the embedded host's frame.
-
-// The service import block, appended after the http block (indices follow
-// IMPORTS_HTTP; position-checked by `serve_import_list`).
-const S_BP_INC: u32 = IMPORTS_HTTP; // $root [backpressure-inc]
-const S_BP_DEC: u32 = IMPORTS_HTTP + 1; // $root [backpressure-dec]
-const S_GET_METHOD: u32 = IMPORTS_HTTP + 2; // [method]request.get-method (retptr)
-const S_GET_PATH: u32 = IMPORTS_HTTP + 3; // [method]request.get-path-with-query (retptr)
-const S_GET_HEADERS: u32 = IMPORTS_HTTP + 4; // [method]request.get-headers
-const S_REQ_CONSUME: u32 = IMPORTS_HTTP + 5; // [static]request.consume-body (retptr)
-const S_REQ_CB_FNEW: u32 = IMPORTS_HTTP + 6; // [future-new-0] of request.consume-body
-const S_REQ_CB_FWRITE: u32 = IMPORTS_HTTP + 7; // [async-lower][future-write-0]
-const S_REQ_CB_FDROPW: u32 = IMPORTS_HTTP + 8; // [future-drop-writable-0]
-const S_REQ_BODY_READ: u32 = IMPORTS_HTTP + 9; // [async-lower][stream-read-1]
-const S_REQ_BODY_DROPR: u32 = IMPORTS_HTTP + 10; // [stream-drop-readable-1]
-const S_REQ_TRL_DROPR: u32 = IMPORTS_HTTP + 11; // [future-drop-readable-2]
-const S_RESP_NEW: u32 = IMPORTS_HTTP + 12; // [static]response.new (retptr)
-const S_RESP_SNEW: u32 = IMPORTS_HTTP + 13; // [stream-new-0] of response.new
-const S_RESP_SWRITE: u32 = IMPORTS_HTTP + 14; // [async-lower][stream-write-0]
-const S_RESP_SDROPW: u32 = IMPORTS_HTTP + 15; // [stream-drop-writable-0]
-const S_RESP_FNEW: u32 = IMPORTS_HTTP + 16; // [future-new-1] (trailers)
-const S_RESP_FWRITE: u32 = IMPORTS_HTTP + 17; // [async-lower][future-write-1]
-const S_RESP_FDROPW: u32 = IMPORTS_HTTP + 18; // [future-drop-writable-1]
-const S_RESP_RFUT_DROPR: u32 = IMPORTS_HTTP + 19; // [future-drop-readable-2] (the response's result)
-const S_SET_STATUS: u32 = IMPORTS_HTTP + 20; // [method]response.set-status-code
-const S_TASK_RETURN: u32 = IMPORTS_HTTP + 21; // [export]wasi:http/handler [task-return]handle
+const S_BP_INC: u32 = IMPORTS_HTTP;
+const S_BP_DEC: u32 = IMPORTS_HTTP + 1;
+const S_GET_METHOD: u32 = IMPORTS_HTTP + 2;
+const S_GET_PATH: u32 = IMPORTS_HTTP + 3;
+const S_GET_HEADERS: u32 = IMPORTS_HTTP + 4;
+const S_REQ_CONSUME: u32 = IMPORTS_HTTP + 5;
+const S_REQ_CB_FNEW: u32 = IMPORTS_HTTP + 6;
+const S_REQ_CB_FWRITE: u32 = IMPORTS_HTTP + 7;
+const S_REQ_CB_FDROPW: u32 = IMPORTS_HTTP + 8;
+const S_REQ_BODY_READ: u32 = IMPORTS_HTTP + 9;
+const S_REQ_BODY_DROPR: u32 = IMPORTS_HTTP + 10;
+const S_REQ_TRL_DROPR: u32 = IMPORTS_HTTP + 11;
+const S_RESP_NEW: u32 = IMPORTS_HTTP + 12;
+const S_RESP_SNEW: u32 = IMPORTS_HTTP + 13;
+const S_RESP_SWRITE: u32 = IMPORTS_HTTP + 14;
+const S_RESP_SDROPW: u32 = IMPORTS_HTTP + 15;
+const S_RESP_FNEW: u32 = IMPORTS_HTTP + 16;
+const S_RESP_FWRITE: u32 = IMPORTS_HTTP + 17;
+const S_RESP_FDROPW: u32 = IMPORTS_HTTP + 18;
+const S_RESP_RFUT_DROPR: u32 = IMPORTS_HTTP + 19;
+const S_SET_STATUS: u32 = IMPORTS_HTTP + 20;
+const S_TASK_RETURN: u32 = IMPORTS_HTTP + 21;
 const IMPORTS_SERVE: u32 = IMPORTS_HTTP + 22;
 
-/// Native's server limits (almide-rt-core's http_server_core): the request
-/// and header line (8 KiB, `414` / `431` beyond, the CRLF counted), the
-/// header count (100, `431` beyond) and `http.serve`'s body (1 MiB, `413`).
 const SERVE_MAX_LINE: i32 = 8 * 1024;
 const SERVE_MAX_HEADERS: i32 = 100;
 const SERVE_MAX_BODY: i32 = 1 << 20;
 
-/// The service statics sit in the http text page, past the client's texts
-/// (checked at emit time).
 const SERVE_TEXT: u64 = HTTP_TEXT + 32768;
-/// The task.return buffer when `result<response, error-code>` does not
-/// flatten: the stat/send result slot, idle once the handler returned.
 const SERVE_TRBUF: u64 = STATRET;
 
-/// Canonical-ABI facts the service shim reads and writes through — derived
-/// from the vendored WIT, never hand-counted (the fs_abi doctrine).
 struct ServeAbi {
-    /// Per `method` case, in discriminant order: the upper-cased name, or
-    /// `None` for `other(string)`.
     method_names: Vec<Option<String>>,
-    /// Offset of `other(string)`'s (ptr, len) from the discriminant.
     method_payload: u64,
-    /// Offset of `option<string>`'s (ptr, len).
     opt_payload: u64,
-    /// task.return's core params for `result<response, error-code>`: the
-    /// flattened list, or one pointer when it does not flatten.
     tr_params: Vec<ValType>,
-    /// The response handle's offset in the indirect result.
     tr_payload: u64,
 }
 
@@ -135,28 +71,21 @@ fn serve_abi(resolve: &wit_parser::Resolve, world: wit_parser::WorldId) -> anyho
     Ok(ServeAbi { method_names, method_payload, opt_payload, tr_params, tr_payload })
 }
 
-/// A static frame or text in the service blob.
 #[derive(Clone, Copy)]
 struct ServePiece {
     at: i32,
     len: i32,
 }
 
-/// The service statics, laid out at `park + SERVE_TEXT`.
 struct ServeTexts {
     blob: Vec<u8>,
     base: u64,
-    /// One (ptr, len) pair per `method` case, in discriminant order.
     method_table: i32,
-    /// The answers native's server core gives a request it refuses: the
-    /// status, its reason as the body, `Content-Type: text/plain` and the
-    /// core's `X-Content-Type-Options: nosniff` default (C-407) — as cells.
     r413: ServePiece,
     r414: ServePiece,
     r431: ServePiece,
     connection: ServePiece,
     content_length: ServePiece,
-    /// 20 bytes of decimal scratch.
     digits: i32,
 }
 
@@ -196,19 +125,13 @@ impl ServeTexts {
     }
 }
 
-/// The service's globals: where `handle` parks the framed request for op 71
-/// and where op 72 leaves the reply.
 #[derive(Clone, Copy)]
 struct ServeGlobals {
-    /// 0 idle, 1 request framed, 2 request handed out, 3 reply left.
     state: u32,
     req_ptr: u32,
     req_len: u32,
     rep_ptr: u32,
     rep_len: u32,
-    /// The reply's body bytes, which op 72 hands beside the frame (#4311):
-    /// the frame's body cell is empty, so a body that is not UTF-8 crosses
-    /// exactly.
     body_ptr: u32,
     body_len: u32,
 }
@@ -236,7 +159,6 @@ impl ServeGlobals {
     }
 }
 
-/// The service import block, position-checked against the S_* constants.
 fn serve_import_list(t: &P3Types, t_bp: u32, t_tr: u32) -> Vec<(u32, &'static str, &'static str, u32)> {
     let ht = "wasi:http/types@0.3.0";
     let list = vec![
@@ -267,7 +189,6 @@ fn serve_import_list(t: &P3Types, t_bp: u32, t_tr: u32) -> Vec<(u32, &'static st
     list
 }
 
-/// The service functions' indices.
 #[derive(Clone, Copy)]
 struct ServeFns {
     op: u32,
@@ -275,17 +196,12 @@ struct ServeFns {
     cell: u32,
 }
 
-/// `(op, a_ptr, a_len, b_ptr, b_len) -> i64`: ops 70..=72 and 75, guest-side.
 fn shim_serve_op(g: P3Globals, s: ServeGlobals) -> Function {
     let (op, a_ptr, a_len, b_ptr, b_len) = (0u32, 1u32, 2u32, 3u32, 4u32);
     let p = 5u32;
     let mut f = Function::new([(1, ValType::I32)]);
     let mut i = f.instructions();
-    // Nothing parked unless op 71 hands the request out: the guest may read
-    // the park after any answer, and a stale length would copy the last
-    // request over its heap.
     i.i32_const(0).global_set(g.g_plen);
-    // op 71: the framed request once, then no request.
     i.local_get(op).i32_const(71).i32_eq().if_(BlockType::Empty);
     i.global_get(s.state).i32_const(1).i32_eq().if_(BlockType::Empty);
     i.i32_const(2).global_set(s.state);
@@ -295,35 +211,25 @@ fn shim_serve_op(g: P3Globals, s: ServeGlobals) -> Function {
     i.end();
     i.i64_const(0).return_();
     i.end();
-    // op 72: copy the reply cells out of the guest's string.
     i.local_get(op).i32_const(72).i32_eq().if_(BlockType::Empty);
     i.i32_const(0).i32_const(0).i32_const(1).local_get(a_len).call(g.f_alloc).local_set(p);
     i.local_get(p).local_get(a_ptr).local_get(a_len).memory_copy(0, 0);
     i.local_get(p).global_set(s.rep_ptr);
     i.local_get(a_len).global_set(s.rep_len);
-    // The body's bytes, copied as they are (#4311).
     i.i32_const(0).i32_const(0).i32_const(1).local_get(b_len).call(g.f_alloc).local_set(p);
     i.local_get(p).local_get(b_ptr).local_get(b_len).memory_copy(0, 0);
     i.local_get(p).global_set(s.body_ptr);
     i.local_get(b_len).global_set(s.body_len);
     i.i32_const(3).global_set(s.state);
     i.end();
-    // op 75 (#4203): err, "not served" — the export runs one request per
-    // instance and the host discards an instance that traps, so the guest
-    // runs its loop itself.
     i.local_get(op).i32_const(75).i32_eq().if_(BlockType::Empty);
     i.i64_const(1 << 32).return_();
     i.end();
-    // op 70 (and 72's answer): ok.
     i.i64_const(0);
     i.end();
     f
 }
 
-/// `(dst, src, len) -> end`: one guest list frame, `[u32 n][n bytes]`, of
-/// `src[..len]` decoded as UTF-8 with replacement — Rust's
-/// `String::from_utf8_lossy`: each maximal invalid subpart becomes one
-/// U+FFFD. `dst` needs room for `4 + 3 * len` bytes.
 fn shim_serve_cell() -> Function {
     let (dst, src, len) = (0u32, 1u32, 2u32);
     let (o, ix, b, need, lo, hi, j, k, c) = (3u32, 4u32, 5u32, 6u32, 7u32, 8u32, 9u32, 10u32, 11u32);
@@ -338,15 +244,12 @@ fn shim_serve_cell() -> Function {
     i.local_get(ix).local_get(len).i32_ge_u().br_if(1);
     byte_at(&mut i, ix);
     i.local_set(b);
-    // ASCII: copied as is.
     i.local_get(b).i32_const(0x80).i32_lt_u().if_(BlockType::Empty);
     i.local_get(o).local_get(b).i32_store8(mem8(0));
     i.local_get(o).i32_const(1).i32_add().local_set(o);
     i.local_get(ix).i32_const(1).i32_add().local_set(ix);
     i.br(1);
     i.end();
-    // The lead byte's sequence length and its second byte's range (the
-    // Unicode well-formed table, RFC 3629 §4).
     i.i32_const(0).local_set(need);
     i.i32_const(0x80).local_set(lo);
     i.i32_const(0xBF).local_set(hi);
@@ -368,8 +271,6 @@ fn shim_serve_cell() -> Function {
         i.i32_const(h).local_set(hi);
         i.end();
     }
-    // j walks the continuation bytes: the first within [lo, hi], the rest
-    // within [0x80, 0xBF]; k counts them; it stops at the first misfit.
     i.local_get(ix).i32_const(1).i32_add().local_set(j);
     i.i32_const(0).local_set(k);
     i.block(BlockType::Empty).loop_(BlockType::Empty);
@@ -387,7 +288,6 @@ fn shim_serve_cell() -> Function {
     i.local_get(need).i32_eqz();
     i.local_get(k).local_get(need).i32_lt_u();
     i.i32_or().if_(BlockType::Empty);
-    // Invalid: one U+FFFD for the maximal subpart [ix, j).
     i.local_get(o).i32_const(0xEF).i32_store8(mem8(0));
     i.local_get(o).i32_const(0xBF).i32_store8(mem8(1));
     i.local_get(o).i32_const(0xBD).i32_store8(mem8(2));
@@ -404,7 +304,6 @@ fn shim_serve_cell() -> Function {
     f
 }
 
-/// `handle`'s locals, by role.
 struct HandleLocals;
 impl HandleLocals {
     const REQ: u32 = 0;
@@ -447,25 +346,18 @@ impl HandleLocals {
     const HEAD: u32 = 37;
     const S64: u32 = 38;
     const I32S: u32 = 37;
-    /// The arena's saved words, past `S64` (ServeArena::LOCALS of them).
     const ARENA: u32 = 39;
 }
 
-/// Split the `stream.new` / `future.new` pair in `S64`: tx = high half,
-/// rx = low half (the sync-streams.wast packing).
 fn split_pair(i: &mut wasm_encoder::InstructionSink<'_>, tx: u32, rx: u32) {
     use HandleLocals as L;
     i.local_get(L::S64).i64_const(32).i64_shr_u().i32_wrap_i64().local_set(tx);
     i.local_get(L::S64).i32_wrap_i64().local_set(rx);
 }
 
-/// Read the request: method, path-with-query, the header list, the body
-/// stream — and native's limits, which set `REJ_PTR`/`REJ_LEN` to the
-/// refusal's frame.
 fn serve_read_request(i: &mut wasm_encoder::InstructionSink<'_>, g: P3Globals, abi: &ServeAbi, t: &ServeTexts) {
     use HandleLocals as L;
     let ret = (g.park + RET) as i32;
-    // The method: a named case from the table, `other(string)` its payload.
     i.local_get(L::REQ).i32_const(ret).call(S_GET_METHOD);
     i.i32_const(ret).i32_load8_u(mem8(0)).local_set(L::K);
     let other = abi.method_names.iter().position(Option::is_none).unwrap_or(usize::MAX) as i32;
@@ -477,7 +369,6 @@ fn serve_read_request(i: &mut wasm_encoder::InstructionSink<'_>, g: P3Globals, a
     i.local_get(L::TMP).i32_load(mem(0)).local_set(L::M_PTR);
     i.local_get(L::TMP).i32_load(mem(4)).local_set(L::M_LEN);
     i.end();
-    // HEAD gets no body (native's core: RFC 9110 §9.3.2).
     i.local_get(L::M_LEN).i32_const(4).i32_eq().if_(BlockType::Result(ValType::I32));
     for (k, ch) in b"HEAD".iter().enumerate() {
         i.local_get(L::M_PTR).i32_load8_u(mem8(k as u64)).i32_const(*ch as i32).i32_eq();
@@ -487,7 +378,6 @@ fn serve_read_request(i: &mut wasm_encoder::InstructionSink<'_>, g: P3Globals, a
     }
     i.else_().i32_const(0).end();
     i.local_set(L::HEAD);
-    // The target: path-with-query (none reads as empty).
     i.i32_const(0).local_set(L::T_LEN);
     i.i32_const(0).local_set(L::T_PTR);
     i.local_get(L::REQ).i32_const(ret).call(S_GET_PATH);
@@ -495,21 +385,17 @@ fn serve_read_request(i: &mut wasm_encoder::InstructionSink<'_>, g: P3Globals, a
     i.i32_const(ret).i32_load(mem(abi.opt_payload)).local_set(L::T_PTR);
     i.i32_const(ret).i32_load(mem(abi.opt_payload + 4)).local_set(L::T_LEN);
     i.end();
-    // The headers: copied out, the fields resource dropped.
     i.local_get(L::REQ).call(S_GET_HEADERS).local_set(L::FIELDS);
     i.local_get(L::FIELDS).i32_const(ret).call(I_HTTP_COPY_ALL);
     i.i32_const(ret).i32_load(mem(0)).local_set(L::H_LIST);
     i.i32_const(ret).i32_load(mem(4)).local_set(L::H_N);
     i.local_get(L::FIELDS).call(I_HTTP_FIELDS_DROP);
-    // The body: consume-body moves the request.
     i.call(S_REQ_CB_FNEW).local_set(L::S64);
     split_pair(i, L::CB_TX, L::N);
     i.local_get(L::REQ).local_get(L::N).i32_const(ret).call(S_REQ_CONSUME);
     i.i32_const(ret).i32_load(mem(0)).local_set(L::BODY_RX);
     i.i32_const(ret).i32_load(mem(4)).local_set(L::TRLFUT);
 
-    // Native's order: the request line (414), the header lines (431), the
-    // body (413).
     i.i32_const(0).local_set(L::REJ_PTR);
     i.local_get(L::M_LEN).local_get(L::T_LEN).i32_add().i32_const(12).i32_add();
     i.i32_const(SERVE_MAX_LINE).i32_gt_u().if_(BlockType::Empty);
@@ -533,7 +419,6 @@ fn serve_read_request(i: &mut wasm_encoder::InstructionSink<'_>, g: P3Globals, a
     i.end();
     i.local_get(L::K).i32_const(1).i32_add().local_set(L::K);
     i.br(0).end().end();
-    // The body, counted as it arrives: past the limit, 413.
     i.i32_const(0).local_set(L::TOTAL);
     i.local_get(L::REJ_PTR).i32_eqz().if_(BlockType::Empty);
     i.i32_const(0).i32_const(0).i32_const(8).i32_const(65536).call(g.f_alloc).local_set(L::BUF);
@@ -549,8 +434,6 @@ fn serve_read_request(i: &mut wasm_encoder::InstructionSink<'_>, g: P3Globals, a
     i.local_get(L::BUF).local_get(L::TOTAL).i32_add();
     i.local_get(L::CAP).local_get(L::TOTAL).i32_sub();
     i.call(S_REQ_BODY_READ);
-    // `(count << 4) | status`: the end is the status, never a zero count
-    // (#2955).
     i.call(g.f_await).local_set(L::N);
     i.local_get(L::TOTAL).local_get(L::N).i32_const(4).i32_shr_u().i32_add().local_set(L::TOTAL);
     i.local_get(L::TOTAL).i32_const(SERVE_MAX_BODY).i32_gt_u().if_(BlockType::Empty);
@@ -561,8 +444,6 @@ fn serve_read_request(i: &mut wasm_encoder::InstructionSink<'_>, g: P3Globals, a
     i.local_get(L::N).i32_const(15).i32_and().br_if(1);
     i.br(0).end().end();
     i.end();
-    // Retire the body: its readables dropped, `ok` written into the
-    // consume-body result future (the client shim's `http_body_retire`).
     i.local_get(L::BODY_RX).call(S_REQ_BODY_DROPR);
     i.local_get(L::TRLFUT).call(S_REQ_TRL_DROPR);
     i.i32_const(ret).i64_const(0).i64_store(mem64(16));
@@ -605,16 +486,11 @@ fn serve_raw_body_cell(i: &mut wasm_encoder::InstructionSink<'_>) {
     i.end();
 }
 
-/// Frame the request for op 71 — `[method, target, body, k1, v1, …]` as
-/// guest list frames, each decoded with replacement — and run `main`; the
-/// reply it leaves becomes `CUR..END`.
 fn serve_run_guest(i: &mut wasm_encoder::InstructionSink<'_>, g: P3Globals, s: ServeGlobals, fns: ServeFns, main: u32) {
     use HandleLocals as L;
     let entry = |i: &mut wasm_encoder::InstructionSink<'_>, field: u64| {
         i.local_get(L::H_LIST).local_get(L::K).i32_const(16).i32_mul().i32_add().i32_load(mem(field));
     };
-    // size = 12 + 5 + 2 * body + 3 * (m + t + body) + Σ (8 + 3 * (name + value)): a
-    // replaced byte grows to the three of U+FFFD.
     i.local_get(L::M_LEN).local_get(L::T_LEN).i32_add().local_get(L::TOTAL).i32_add();
     i.i32_const(3).i32_mul().i32_const(12 + 5).i32_add();
     i.local_get(L::TOTAL).i32_const(1).i32_shl().i32_add().local_set(L::SIZE);
@@ -647,8 +523,6 @@ fn serve_run_guest(i: &mut wasm_encoder::InstructionSink<'_>, g: P3Globals, s: S
     i.local_get(L::OUT).global_get(s.req_ptr).i32_sub().global_set(s.req_len);
     i.i32_const(1).global_set(s.state);
     i.call(main);
-    // `main` returns once the loop has answered the request; one that did
-    // not leave a reply is a guest defect the host answers 500 for.
     i.global_get(s.state).i32_const(3).i32_ne().if_(BlockType::Empty);
     i.unreachable();
     i.end();
@@ -659,15 +533,10 @@ fn serve_run_guest(i: &mut wasm_encoder::InstructionSink<'_>, g: P3Globals, s: S
     i.global_get(s.body_len).local_set(L::B_LEN);
 }
 
-/// Parse the reply cells at `CUR..END` (status, body, then header pairs;
-/// http_framed CHAR-count lengths) into a response, return it, then write its
-/// body and trailers. A guest reply's body cell is empty and its body is op
-/// 72's bytes, already in `B_PTR..B_LEN` (#4311).
 fn serve_respond(i: &mut wasm_encoder::InstructionSink<'_>, g: P3Globals, abi: &ServeAbi, t: &ServeTexts) {
     use HandleLocals as L;
     let ret = (g.park + RET) as i32;
     let cell = |i: &mut wasm_encoder::InstructionSink<'_>| http_frame_cell(i, L::CUR, L::CELL_LEN, L::END, L::TMP, L::DIGIT);
-    // The status: a decimal cell.
     cell(i);
     i.i32_const(0).local_set(L::STATUS);
     i.block(BlockType::Empty).loop_(BlockType::Empty);
@@ -676,23 +545,16 @@ fn serve_respond(i: &mut wasm_encoder::InstructionSink<'_>, g: P3Globals, abi: &
     i.local_get(L::TMP).i32_load8_u(mem8(0)).i32_const(48).i32_sub().i32_add().local_set(L::STATUS);
     i.local_get(L::TMP).i32_const(1).i32_add().local_set(L::TMP);
     i.br(0).end().end();
-    // The body cell. A guest reply leaves it empty: its bytes came beside the
-    // frame (#4311) and are already in B_PTR / B_LEN. The shim's own answers
-    // (413 / 414 / 431) carry their text in it.
     cell(i);
     i.local_get(L::CUR).local_get(L::TMP).i32_ne().if_(BlockType::Empty);
     i.local_get(L::TMP).local_set(L::B_PTR);
     i.local_get(L::CUR).local_get(L::TMP).i32_sub().local_set(L::B_LEN);
     i.end();
-    // No body for HEAD, 1xx, 204 and 304 (native's core).
     i.local_get(L::HEAD);
     i.local_get(L::STATUS).i32_const(100).i32_ge_u().local_get(L::STATUS).i32_const(200).i32_lt_u().i32_and().i32_or();
     i.local_get(L::STATUS).i32_const(204).i32_eq().i32_or();
     i.local_get(L::STATUS).i32_const(304).i32_eq().i32_or();
     i.local_set(L::NOBODY);
-    // The header pairs, in order; the handler's `Connection` field is
-    // dropped (the host owns the connection, as native's core does). A field
-    // the host refuses (one it manages) answers header-error and is left out.
     i.call(I_HTTP_FIELDS_NEW).local_set(L::FIELDS);
     i.block(BlockType::Empty).loop_(BlockType::Empty);
     i.local_get(L::CUR).local_get(L::END).i32_ge_u().br_if(1);
@@ -701,7 +563,6 @@ fn serve_respond(i: &mut wasm_encoder::InstructionSink<'_>, g: P3Globals, abi: &
     i.local_get(L::CUR).local_get(L::TMP).i32_sub().local_set(L::KEY_LEN);
     i.local_get(L::CUR).local_get(L::END).i32_ge_u().br_if(1);
     cell(i);
-    // key == "connection", ASCII case-insensitively.
     i.local_get(L::KEY_LEN).i32_const(t.connection.len).i32_eq().if_(BlockType::Result(ValType::I32));
     i.i32_const(1);
     for k in 0..t.connection.len as u64 {
@@ -715,13 +576,11 @@ fn serve_respond(i: &mut wasm_encoder::InstructionSink<'_>, g: P3Globals, abi: &
     i.i32_const(ret).call(I_HTTP_FIELDS_APPEND);
     i.end();
     i.br(0).end().end();
-    // Content-Length for a response with a body, as native writes it.
     i.local_get(L::NOBODY).i32_eqz().if_(BlockType::Empty);
     http_decimal_i32(i, t.digits, L::B_LEN, (L::TMP, L::DIGIT, L::CELL_LEN, L::K));
     i.local_get(L::FIELDS).i32_const(t.content_length.at).i32_const(t.content_length.len);
     i.i32_const(t.digits).local_get(L::DIGIT).i32_const(ret).call(I_HTTP_FIELDS_APPEND);
     i.end();
-    // response.new(headers, contents?, trailers) → (response, result future).
     i.call(S_RESP_FNEW).local_set(L::S64);
     split_pair(i, L::F_TX, L::F_RX);
     i.i32_const(0).local_set(L::S_RX);
@@ -734,7 +593,6 @@ fn serve_respond(i: &mut wasm_encoder::InstructionSink<'_>, g: P3Globals, abi: &
     i.i32_const(ret).i32_load(mem(0)).local_set(L::RESP);
     i.i32_const(ret).i32_load(mem(4)).local_set(L::RFUT);
     i.local_get(L::RESP).local_get(L::STATUS).call(S_SET_STATUS).drop();
-    // task.return(ok(response)): the host now reads the body.
     if abi.tr_params.len() == 1 {
         let buf = (g.park + SERVE_TRBUF) as i32;
         i.i32_const(buf).i32_const(0).i32_store8(mem8(0));
@@ -755,8 +613,6 @@ fn serve_respond(i: &mut wasm_encoder::InstructionSink<'_>, g: P3Globals, abi: &
         }
         i.call(S_TASK_RETURN);
     }
-    // The body (each write through `$await`; a reader gone ends it), then
-    // the trailers future `ok(none)`.
     i.local_get(L::NOBODY).i32_eqz().if_(BlockType::Empty);
     i.block(BlockType::Empty).loop_(BlockType::Empty);
     i.local_get(L::B_LEN).i32_eqz().br_if(1);
@@ -777,7 +633,6 @@ fn serve_respond(i: &mut wasm_encoder::InstructionSink<'_>, g: P3Globals, abi: &
     i.local_get(L::RFUT).call(S_RESP_RFUT_DROPR);
 }
 
-/// `n` in decimal at `at`, no padding; `DIGIT` = its length.
 fn http_decimal_i32(i: &mut wasm_encoder::InstructionSink<'_>, at: i32, n: u32, (tmp, digit, rest, cur): (u32, u32, u32, u32)) {
     i.local_get(n).local_set(tmp);
     i.i32_const(1).local_set(digit);
@@ -798,14 +653,12 @@ fn http_decimal_i32(i: &mut wasm_encoder::InstructionSink<'_>, at: i32, n: u32, 
     i.br(0).end().end();
 }
 
-/// `(request) -> status`: the async-lifted `wasi:http/handler.handle`.
 fn shim_serve_handle(g: P3Globals, s: ServeGlobals, fns: ServeFns, (abi, t, arena): (&ServeAbi, &ServeTexts, &ServeArena), main: u32) -> Function {
     use HandleLocals as L;
     let mut f = Function::new([(L::I32S, ValType::I32), (1, ValType::I64), (ServeArena::LOCALS, ValType::I32)]);
     debug_assert_eq!(L::S64, L::I32S + 1);
     debug_assert_eq!(L::ARENA, L::S64 + 1);
     let mut i = f.instructions();
-    // One handler in flight per instance: the guest is not re-entrant.
     i.call(S_BP_INC);
     arena.open(&mut i);
     serve_read_request(&mut i, g, abi, t);
@@ -816,9 +669,6 @@ fn shim_serve_handle(g: P3Globals, s: ServeGlobals, fns: ServeFns, (abi, t, aren
     serve_run_guest(&mut i, g, s, fns, main);
     i.end();
     serve_respond(&mut i, g, abi, t);
-    // Drain stdout and stderr: each completion future read once the stream
-    // ends, so every line of this request reached the host; the next
-    // request opens them afresh.
     for (g_tx, g_fut, drop_import, read_import) in [
         (g.g_out_tx, g.g_out_fut, I_OUT_DROP_TX, I_OUT_FUT_READ),
         (g.g_err_tx, g.g_err_fut, I_ERR_DROP_TX, I_ERR_FUT_READ),
@@ -835,7 +685,7 @@ fn shim_serve_handle(g: P3Globals, s: ServeGlobals, fns: ServeFns, (abi, t, aren
     }
     arena.close(&mut i);
     i.call(S_BP_DEC);
-    i.i32_const(0); // EXIT: the task is complete.
+    i.i32_const(0);
     i.end();
     f
 }

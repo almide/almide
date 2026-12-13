@@ -1,20 +1,3 @@
-//! `[permissions] native` (#4093): a dependency that brings native code is
-//! refused unless the root `almide.toml` grants it — by name for the root's
-//! own dependency entry, by origin (git source or directory) for a package
-//! reached through another dependency (#4834).
-//!
-//! A dependency's `native/*.rs` is copied into the generated crate, its
-//! `[native-deps]` crates are added to the generated `Cargo.toml` (so their
-//! `build.rs` and proc macros run), and an `@extern(rust, "path", "fn")` fn
-//! is spliced in as a call to `path::fn` — all measured before this change,
-//! all of it compiled and run by cargo with no grant. Each case below builds
-//! a small tree of path packages and drives the real binary.
-//!
-//! Layout: `nat` has `native/natval.rs` bound by an `@extern(rust)` fn;
-//! `mid` imports `nat` and has no native code of its own; `ext` has only an
-//! `@extern(rust)` fn naming a `std` path, no `native/`; `crates` declares
-//! `[native-deps]`.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -41,9 +24,6 @@ fn scratch(name: &str) -> PathBuf {
     root
 }
 
-/// An app at `root/<name>` depending on `deps` (`name = path`), with
-/// `[permissions] native = grants` when `grants` is `Some`, whose `main`
-/// prints `expr` and whose test asserts it equals `expected`.
 fn app(root: &Path, name: &str, deps: &[&str], grants: Option<&[&str]>, expr: &str, expected: &str) -> PathBuf {
     let dir = root.join(name);
     let mut toml = format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n\n[dependencies]\n");
@@ -82,8 +62,6 @@ fn stderr(o: &Output) -> String {
     String::from_utf8_lossy(&o.stderr).into_owned()
 }
 
-/// `run`, `build`, `build --target wasm` and `test` all exit 1 with the
-/// refusal for `dep`; returns the `run` stderr.
 fn assert_refused_everywhere(dir: &Path, root: &Path, dep: &str) -> String {
     let bin = root.join("out-bin");
     let wasm = root.join("out.wasm");
@@ -146,15 +124,10 @@ fn a_granted_native_dependency_builds_runs_and_tests() {
 #[test]
 fn a_transitive_ungranted_native_dependency_is_refused() {
     let root = scratch("transitive");
-    // Granting the direct dependency does not grant what it pulls in.
     let dir = app(&root, "app", &["mid"], Some(&["mid"]), "mid.twice()", "84");
     let err = assert_refused_everywhere(&dir, &root, "nat");
     assert!(err.contains("`nat` (required by another dependency)"), "not marked transitive:\n{err}");
-    // A package reached through another dependency is granted by its
-    // origin (#4834): the hint names its directory, relative to the root.
     assert!(err.contains("native = [\"mid\", \"../nat\"]"), "the grant line drops the existing grant or names no origin:\n{err}");
-    // Granting it by name does not: the name covers only the root's own
-    // dependency entry of that name.
     let dir = app(&root, "app", &["mid"], Some(&["nat"]), "mid.twice()", "84");
     let o = almide(&dir, &root, &["run", "src/main.almd"]);
     assert_eq!(o.status.code(), Some(1), "a transitive package was granted by its name:\n{}", stderr(&o));
@@ -186,11 +159,6 @@ fn an_extern_rust_fn_without_native_dir_and_native_deps_are_native_code() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// #4809: the scan reads every directory the module resolver loads modules
-/// from. A dependency's `@extern(rust)` in `src/native/`, `src/target/` or a
-/// dot-directory was skipped by the scan while the resolver still loaded it,
-/// so the ungranted extern built and ran. Each is now refused, the extern
-/// named at its file; granted, the same tree builds and runs.
 #[test]
 fn an_extern_in_any_source_directory_the_resolver_loads_is_native_code() {
     let root = scratch("dirs");

@@ -1,10 +1,3 @@
-//! #2393: accumulating into a Map by functional update — `m = map.set(m, k, v)`
-//! in a `for` or `while`, and the `list.fold` callback form — must move the
-//! receiver into `almide_rt_map_set`, never clone it. v0.66.0 emitted
-//! `almide_rt_map_set(big.clone(), …)`, so every step copied the whole map:
-//! 32,000 string-keyed entries took 7.88 s of user time on native (macOS
-//! arm64) against 0.00 s on v0.67.0. The emitted call is the pin; the run
-//! checks the result stays right.
 use std::process::Command;
 
 const SOURCE: &str = r#"fn by_fold(xs: List[Int]) -> Map[String, Int] =

@@ -1,13 +1,3 @@
-//! An Option's payload read inside its `some` arm, used only by reading,
-//! renders on native v1 as a reference into the Option — no copy.
-//!
-//! `fn width(o: Bytes?) -> Int = match o { some(b) => bytes.len(b), none => 1 }`
-//! copied the whole buffer out of the Option on every call
-//! (`match &v0 { Some(v) => v.clone(), .. }`): one allocation and a memcpy
-//! per call where the standard codegen bumps a refcount. The Result's in-arm
-//! read already took a reference; the Option's now does too, for a record
-//! payload, a String and a list.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -21,7 +11,6 @@ fn scratch(tag: &str) -> PathBuf {
     dir
 }
 
-/// (stdout, stderr) of the native `almide run <src>`, the certificate required.
 fn run(src: &Path, alloc: bool) -> (String, String) {
     let mut cmd = Command::new(almide());
     cmd.arg("run").arg(src).env("ALMIDE_CERTIFY_OWNERSHIP", "fail");
@@ -32,8 +21,6 @@ fn run(src: &Path, alloc: bool) -> (String, String) {
     (String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
 }
 
-/// Three readers of an Option's payload, each called `n` times on the same
-/// `some` value.
 fn readers(n: usize) -> String {
     format!(
         r#"fn width(o: Bytes?) -> Int = match o {{
@@ -65,7 +52,6 @@ effect fn main() -> Unit = {{
     )
 }
 
-/// The text of `fn <name>(` in the certified render of `source`.
 fn rendered_fn(rust: &str, name: &str) -> String {
     let at = rust.find(&format!("fn {name}(")).unwrap_or_else(|| panic!("no fn {name}"));
     let end = rust[at..].find("\n}\n").expect("the end of the fn");
@@ -82,7 +68,6 @@ fn a_payload_read_only_borrowed_is_a_reference_into_the_option() {
     }
 }
 
-/// The counting allocator's `allocs` for `source`, after checking its output.
 fn allocs(tag: &str, source: &str, expect: &str) -> u64 {
     let dir = scratch(tag);
     let src = dir.join("prog.almd");
@@ -98,7 +83,5 @@ fn allocs(tag: &str, source: &str, expect: &str) -> u64 {
 fn reading_a_payload_allocates_nothing_per_call() {
     let small = allocs("small", &readers(100), "7400 1 0 0\n");
     let large = allocs("large", &readers(2000), "148000 1 0 0\n");
-    // 1,900 more calls of each reader: no more blocks, where a copy per read
-    // allocated at least one per call.
     assert!(large < small + 100, "{large} blocks at 2,000 calls against {small} at 100 — a copy per payload read?");
 }

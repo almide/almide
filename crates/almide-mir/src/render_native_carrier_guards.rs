@@ -1,14 +1,7 @@
-// Guard facts for payload reads, including conjunctions used by Option equality.
 type GuardFacts = BTreeMap<ValueId, bool>;
 type GuardSides = (GuardFacts, GuardFacts);
 type GuardArm = (bool, GuardSides);
 
-/// Sink a hoisted payload read into the single branch dominating all its
-/// uses. A non-Default payload (for example a cancellation handle) has no
-/// value on the absent side. Reading it only in its proven tag arm avoids
-/// manufacturing one. This runs before ownership checking and certificates.
-/// Multiple disjoint use scopes, mutated carriers, and unguarded uses keep
-/// the original read and the renderer's refusal.
 pub(crate) fn sink_guarded_payload_reads(func: &mut MirFunction) {
     let sides = hoisted_sides(func);
     if sides.is_empty() { return; }
@@ -41,8 +34,6 @@ pub(crate) fn sink_guarded_payload_reads(func: &mut MirFunction) {
         let enter = *common.last().expect("strictly deeper common branch");
         if enter <= at || reads.iter().any(|u| *u <= enter) { continue; }
         if func.ops[at + 1..enter].iter().any(|op| matches!(op, Op::LoopStart | Op::LoopEnd)) { continue; }
-        // This scope dominates every use. The normal carrier renderer still
-        // requires a matching tag fact at the new read location.
         after.entry(enter).or_default().push(op.clone());
         moved.insert(at);
     }
@@ -71,8 +62,6 @@ fn combined_facts(a: &GuardFacts, b: &GuardFacts, union: bool) -> GuardFacts {
     out
 }
 
-/// The side each hoisted payload read `op` reads is used under (`None` once
-/// two uses disagree).
 fn note_hoisted_uses(
     op: &Op,
     reads: &BTreeMap<ValueId, ValueId>,
@@ -91,10 +80,6 @@ fn note_hoisted_uses(
     }
 }
 
-/// A payload read the match lowering hoists above its tag test (both arms'
-/// binders are read before the `if`) → the side its uses select: `true` =
-/// the then-arm (tag 1, Err). Read off where the value is used: every use
-/// inside one arm of an `if` that tests the same block's tag word.
 pub(super) fn hoisted_sides(func: &MirFunction) -> BTreeMap<ValueId, bool> {
     let mut consts: BTreeMap<ValueId, i64> = BTreeMap::new();
     let mut at: BTreeMap<ValueId, (ValueId, i64)> = BTreeMap::new();
@@ -106,7 +91,6 @@ pub(super) fn hoisted_sides(func: &MirFunction) -> BTreeMap<ValueId, bool> {
     let mutable: std::collections::BTreeSet<_> = func.ops.iter().filter_map(|op|
         if let Op::SetLocal { local, .. } = op { Some(*local) } else { None }).collect();
     for op in &func.ops {
-        // Uses first: a read used under a tag test of its own block.
         note_hoisted_uses(op, &reads, &arms, &mut sides);
         if let Some(root) = written_root(op, &at) {
             for (read, base) in &reads { if *base == root { sides.insert(*read, None); } }
@@ -117,9 +101,6 @@ pub(super) fn hoisted_sides(func: &MirFunction) -> BTreeMap<ValueId, bool> {
     sides.into_iter().filter_map(|(v, s)| s.map(|s| (v, s))).collect()
 }
 
-/// [`hoisted_sides`]' facts from one op: the constants, the addresses off a
-/// block's handle, the tag words and payload reads loaded through them, and
-/// the open tag tests.
 fn note_hoist_facts(
     op: &Op,
     mutable: &std::collections::BTreeSet<ValueId>,
@@ -143,8 +124,6 @@ fn note_hoist_facts(
                 }
             }
             Op::Prim { kind: PrimKind::Load { width: 4 }, dst: Some(d), args } if args.len() == 1 => {
-                // The tag word of either Result layout (an Option's length
-                // word lands here too; only a Result's payload read asks).
                 if let Some(&(r, o)) = at.get(&args[0]) {
                     if (o == RESULT_TAG_OFFSET || o == i64::from(BLOCK_LEN_OFFSET))
                         && !mutable.contains(d) { tags.insert(*d, (r, true)); }
@@ -181,8 +160,6 @@ fn note_hoist_facts(
         }
 }
 
-
-/// The carrier an op rewrites: a rebound local, or the root of the address a store goes through.
 fn written_root(op: &Op, at: &BTreeMap<ValueId, (ValueId, i64)>) -> Option<ValueId> {
     match op {
         Op::SetLocal { local, .. } => Some(*local),
@@ -191,7 +168,6 @@ fn written_root(op: &Op, at: &BTreeMap<ValueId, (ValueId, i64)>) -> Option<Value
     }
 }
 
-/// Drops every tag fact held about the carrier `root`, which an op just rewrote.
 fn forget_root(
     root: ValueId,
     tags: &mut BTreeMap<ValueId, (ValueId, bool)>,
@@ -203,14 +179,8 @@ fn forget_root(
     for (yes, no) in groups.values_mut() { yes.remove(&root); no.remove(&root); }
 }
 
-/// The scopes open at an op, outermost first: each one's opening op (`true` = a loop).
 type ScopePath = Vec<(usize, bool)>;
 
-/// A payload read below a tag test whose taken arm leaves the function by an early
-/// `Return`, or stops the process (`Die`: `main`'s `!` inside a branch, a
-/// `panic` arm) → the side the surviving path is on. The test's own scope must still be
-/// open at the read, and the carrier unchanged since the test. Empty for every
-/// function that holds no `Return` or `Die`, so a function without one renders as before.
 pub(super) fn exit_proven_sides(func: &MirFunction) -> BTreeMap<ValueId, bool> {
     let mut proven = BTreeMap::new();
     if !func.ops.iter().any(leaves) { return proven; }
@@ -222,8 +192,6 @@ pub(super) fn exit_proven_sides(func: &MirFunction) -> BTreeMap<ValueId, bool> {
     let mut groups: BTreeMap<ValueId, GuardSides> = BTreeMap::new();
     let mutable: std::collections::BTreeSet<_> = func.ops.iter().filter_map(|op|
         if let Op::SetLocal { local, .. } = op { Some(*local) } else { None }).collect();
-    // The open scopes by opening op (`true` = a loop), the open `if`s (the facts of a
-    // false condition, an else seen, the arm left the function), and the facts held.
     let mut scopes: ScopePath = Vec::new();
     let mut open: Vec<(GuardFacts, bool, bool)> = Vec::new();
     let mut held: Vec<(ScopePath, ValueId, bool)> = Vec::new();
@@ -253,7 +221,6 @@ pub(super) fn exit_proven_sides(func: &MirFunction) -> BTreeMap<ValueId, bool> {
             Op::EndIf { .. } | Op::LoopEnd => {
                 scopes.pop();
                 held.retain(|(sc, _, _)| scopes.starts_with(sc));
-                // An `if` with no else whose arm left the function: its false side holds below.
                 let left = if matches!(op, Op::EndIf { .. }) { open.pop() } else { None };
                 if let Some((no, false, true)) = left {
                     held.extend(no.into_iter().map(|(root, side)| (scopes.clone(), root, side)));
@@ -266,8 +233,6 @@ pub(super) fn exit_proven_sides(func: &MirFunction) -> BTreeMap<ValueId, bool> {
     proven
 }
 
-/// An op past which the path does not go on: an early `Return`, or a `Die`
-/// (the controlled halt) — no op after it in the same arm runs.
 fn leaves(op: &Op) -> bool {
     matches!(op, Op::Return { .. } | Op::Prim { kind: PrimKind::Die, .. })
 }

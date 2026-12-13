@@ -1,24 +1,3 @@
-//! Process-wide cache for parsed `.almd` source strings.
-//!
-//! Multiple downstream consumers (frontend `bundled_sigs`, codegen
-//! `pass_stdlib_lowering` template extraction) parse the same
-//! `include_str!`-backed bundled stdlib sources independently. Each
-//! parse walks the lexer + parser end-to-end; for the ~30 bundled
-//! modules touched per invocation that's a measurable startup cost
-//! and, more importantly, a coherence hazard — two extracted views
-//! of the same source can drift apart if one consumer caches and
-//! the other re-parses.
-//!
-//! `parse_cached` keys the cache by the source's pointer address.
-//! `include_str!` returns a unique `&'static str` per file, so each
-//! bundled module collapses to one entry. Non-static callers (test
-//! helpers passing freshly allocated strings) hit the slow path
-//! every time, which is fine — the cache is tuned for the bundled
-//! stdlib hot path, not arbitrary input.
-//!
-//! Errors are not cached: a parse failure leaves the entry empty so
-//! a corrected source string parses afresh on the next call.
-
 use std::collections::HashMap;
 use std::sync::{OnceLock, RwLock};
 
