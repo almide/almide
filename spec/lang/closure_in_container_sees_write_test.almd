@@ -19,9 +19,8 @@ fn extend(mut s: String) -> Unit = {
 }
 
 fn sum(fs: List[() -> Int]) -> Int = {
-  let held = fs
   var t = 0
-  for f in held {
+  for f in fs {
     t = t + f()
   }
   t
