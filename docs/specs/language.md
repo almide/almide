@@ -474,6 +474,32 @@ the profile. Trust attaches to keys and record hashes, never to a package's
 name.
 テスト: `tests/native_trust_test.rs`, `tests/diagnostics/e100-critical-*`.
 
+The standard SDK is answered by the same records (ADR-0046 D2, D3). Its
+records ship with the compiler (`stdlib/review/<name>.toml`, listed in
+`src/review.rs`); each names the SDK modules it covers (`modules = ["fs"]`;
+one record may cover several, ruling 7). Where a package's record hashes the
+files under `native/`, an SDK record hashes each covered module's runtime as the
+compiler embeds it, includes expanded (`runtime:<module>`), and its `[[unsafe]]`
+lines are lines of that text; its `[[fn]]` rows are the module's native fns,
+each an `@intrinsic` bound to a runtime symbol (the binding is part of the
+declaration that is hashed). Every `build`, `run`, `test`, `bench`, `emit` and
+`check` holds each SDK record to the SDK it ships, with or without a manifest,
+and a difference is E127 or E128 as for a package. A covered SDK fn is charged
+its `@category` leaves through the record, its literal places are judged at
+check time through the record, and under `--profile critical` a call of it is
+admitted when the record is trusted (judged by its declared kinds, E076
+otherwise). An SDK record covers code that ships inside the compiler, not code
+fetched with the program, so a call of it needs no `[permissions] native`, and
+its computed places stay held where its runtime symbol runs (the route's fs scope
+and the call table), not by the declared guards a package's native fn gets.
+While a covered module still has rows in `proofs/sdk-trust-debt.tsv`, an
+untrusted record leaves it on that debt (admitted unless `sdk_debt =
+"refuse"`); once its rows leave the list, an untrusted record is E100 under
+the profile. `src/default_trust.toml` names the SDK maintainers' key, held by
+CI only (`.github/workflows/sign-sdk-review.yml` signs a matched record and
+opens a pull request with the `[[signature]]` row).
+テスト: `src/review.rs` (`the_sdk_records_match_the_sdk_this_compiler_ships`).
+
 `@pure` is checked (#3250): the fn and everything it calls has the empty
 effect set — no effect category, no output, no `panic` / `assert*` — or the
 build stops with E092 at the call that breaks it. See
