@@ -19,7 +19,9 @@ Measured on 2026-12-12, over the 22 packages of the embedded name table (`src/al
 | locked by almide 0.71.1 in an empty cache | 25 |
 | refused by the package format (17 tags of `porta`, v0.3.0 to v0.6.11, hold a file over 16 MiB; `vscode-almide` v0.3.0 names its package with a hyphen) | 18 |
 
-15 of the 22 packages have no tag at all, so they are required by branch. A ledger of tags covers only part of the packages people use today. That is the reason for D4.
+13 of the 22 packages had no tag at all, so they were required by branch (this ADR first said 15; that was a miscount). A ledger of tags covered only part of the packages people used. That is the reason for D4.
+
+On 2026-12-13, 12 of the 13 were tagged at their `main` (`v0.1.0`, or `v0.2.0` for `almide-bindgen`, `almide-wasm-bindgen` and `almide-lander`, as their manifests say), and the ledger grew to 37 rows. The 13th, `almide-dojo`, is an application, not a library, and holds a file name the package format refuses, so it cannot be fetched as a package.
 
 ## Decision
 
@@ -47,7 +49,7 @@ A package required through another one is not counted. ADR-0045 checks it agains
 
 A direct dependency outside the ledger passes when the root's `[trust] owners` covers its owner, `github.com/almide` included by default, as today. The source of a dependency from any other owner is refused before any network access, as today (`trust.source-owner`).
 
-The alternative, dropped, was to stop trusting `github.com/almide` by default outside the ledger, so that the root writes it in `[trust] owners` to use a branch or a newer tag of an almide package. That would stop most projects on their next build: 15 of the 22 packages have no tag.
+The alternative, dropped, was to stop trusting `github.com/almide` by default outside the ledger, so that the root writes it in `[trust] owners` to use a branch or a newer tag of an almide package. That would have stopped most projects on their next build: 13 of the 22 packages had no tag.
 
 ### D5. The build says the number
 
