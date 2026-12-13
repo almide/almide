@@ -623,8 +623,8 @@
 67616	spec/wasm_cross/mut_param_alias_in_place_mutators.almd
 65968	spec/wasm_cross/mut_param_branch_forward.almd
 68096	spec/wasm_cross/mut_param_call_chain.almd
-67472	spec/wasm_cross/mut_param_cell_tail_capture_read.almd
-66560	spec/wasm_cross/mut_param_cell_tail_capture_write.almd
+67440	spec/wasm_cross/mut_param_cell_tail_capture_read.almd
+66528	spec/wasm_cross/mut_param_cell_tail_capture_write.almd
 65968	spec/wasm_cross/mut_param_closure_capture_read.almd
 66368	spec/wasm_cross/mut_param_closure_capture_write.almd
 67200	spec/wasm_cross/mut_param_closure_field_path_write.almd

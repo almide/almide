@@ -427,7 +427,7 @@ impl Emitter<'_> {
                         no_transfer = true;
                     }
                     if owned_pos && param_mut.get(k).copied().unwrap_or(false) {
-                        self.detach_global_mut_arg(a, i)?;
+                        self.detach_shared_mut_arg(a, i)?;
                     }
                 }
                 self.region_site = region_prev;
@@ -673,7 +673,7 @@ impl Emitter<'_> {
                 no_transfer = true;
             }
             if owned_pos && param_mut.get(k).copied().unwrap_or(false) {
-                self.detach_global_mut_arg(a, i)?;
+                self.detach_shared_mut_arg(a, i)?;
             }
         }
         self.empty_moved_in(&moved_in)?;
