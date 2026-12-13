@@ -1391,7 +1391,12 @@ impl Checker {
             // alias enters `used` on qualified calls AND type positions, so
             // an unreferenced `import self.x as h` warns with the same
             // removal fix.
-            let used_via_bound = self.env.import_table.aliases.get(&sym(&import_name))
+            // A plain `import self` is used through the package's name (#5256).
+            let scope_name = match (path.as_slice(), alias, self.env.import_table.self_root) {
+                ([only], None, Some(root)) if only.as_str() == "self" => root,
+                _ => sym(&import_name),
+            };
+            let used_via_bound = self.env.import_table.aliases.get(&scope_name)
                 .is_some_and(|canon| bound_origins.contains(canon));
             // A selectively imported TYPE or CONSTRUCTOR is spelled bare
             // (`import self.t.{T, V}` then `-> T`, `V(1)`, #3384), and so is
@@ -1409,7 +1414,7 @@ impl Checker {
                         || spelled.bare_types.iter().any(|(t, _)| t == n))
             }));
             if import_name.is_empty()
-                || self.env.import_table.used.contains(&sym(&import_name))
+                || self.env.import_table.used.contains(&scope_name)
                 || import_name.starts_with('_')
                 || used_via_bound
                 || used_via_selective

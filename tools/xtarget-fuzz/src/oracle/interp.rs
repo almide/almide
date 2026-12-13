@@ -98,6 +98,17 @@ impl InterpOracle {
 /// own per-run timeout (`DEFAULT_TIMEOUT_SECS`).
 const INTERP_WALL_BUDGET: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// The run ended on a list no machine can hold (`prim.alloc_*` past 2^48
+/// bytes, so at least 2^45 elements). The interpreter builds a
+/// `list.range(a, b)` that a fold consumes; native and wasm count it instead
+/// (C-238). Native answers because LLVM replaces the counting loop with its
+/// closed form, and wasm runs every turn: #924's elided loop, spelled as a
+/// range (#5171). The caller asks only after native SUCCEEDED, so native built
+/// no such list either.
+fn ends_on_an_unholdable_list(out: &almide::interp::RunOutcome) -> bool {
+    matches!(out.status, almide::interp::RunStatus::Aborted) && out.stderr.ends_with("Error: out of memory\n")
+}
+
 impl ReferenceOracle for InterpOracle {
     fn evaluate(&self, source: &str) -> Option<String> {
         use almide::interp::RunStatus;
@@ -152,6 +163,7 @@ impl ReferenceOracle for InterpOracle {
             // was folded into fuel: this predicate only SUPPRESSES (a skip),
             // so splitting the two must not turn a skip into a vote.
             Some(out) if matches!(out.status, RunStatus::FuelExhausted | RunStatus::StackExhausted)
+                || ends_on_an_unholdable_list(&out)
         )
     }
 }
@@ -238,6 +250,28 @@ fn main() -> Unit = {
             "a 3-iteration loop must not be reported as non-terminating"
         );
         assert_eq!(oracle.evaluate(TERMINATING).as_deref(), Some("loop=3\n"));
+    }
+
+    /// #5171: a counted range near 2^63 turns is as endless as the `while`
+    /// above, on each span a mutation reached. A short one is not.
+    #[test]
+    fn a_counted_range_no_machine_can_finish_is_non_terminating() {
+        let count = |a: &str, b: &str| {
+            format!(
+                "effect fn main() -> Unit = {{\n  let n = list.range({a}, {b}) |> list.fold(0, (a, _x) => a + 1)\n  println(\"n=${{n}}\")\n}}\n"
+            )
+        };
+        let oracle = InterpOracle::new();
+        for (a, b) in [
+            ("-9223372036854775808", "-0"),
+            ("-128", "9223372036854775807"),
+            ("255", "9223372036854775807"),
+        ] {
+            assert!(oracle.exhausts_fuel(&count(a, b)), "list.range({a}, {b})");
+        }
+        let edge = count("9223372036854775804", "9223372036854775807");
+        assert!(!oracle.exhausts_fuel(&edge));
+        assert_eq!(oracle.evaluate(&edge).as_deref(), Some("n=3\n"));
     }
 
     /// Fuel exhaustion abstains from the STDOUT vote as it always has —

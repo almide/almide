@@ -207,3 +207,29 @@ fn naming_itself_opens_no_other_command() {
     let o = almide(td.path(), &["check", "src/main.almd"]);
     assert!(!o.status.success() && text(&o).contains("`sh` is not in [permissions] proc"), "{}", text(&o));
 }
+
+/// A call that also takes a file place is judged where it is used, which moves
+/// its arguments out of the call: the command is still the literal the source
+/// writes there (process.spawn_detached and its log).
+#[test]
+fn a_computed_log_leaves_the_command_as_the_source_wrote_it() {
+    let call = |cmd: &str| format!("    let name = env.args() |> list.len\n    match process.spawn_detached(process.ProcessCommand {{ cmd: {cmd}, args: [\"-c\", \"true\"] }}, \"data/${{name}}.log\") {{\n      ok(_) => println(\"started\"),\n      err(e) => println(e),\n    }}");
+    let checked = |proc: &str, body: &str| {
+        let td = tempfile::TempDir::new().unwrap();
+        self_starter(td.path(), proc, body);
+        let manifest = td.path().join("almide.toml");
+        let held = std::fs::read_to_string(&manifest).unwrap().replace("\"Proc\"]", "\"Proc\", \"FS.write\"]\nfs = { write = [\"data\"] }");
+        std::fs::write(&manifest, held).unwrap();
+        almide(td.path(), &["check", "src/main.almd"])
+    };
+    for (proc, cmd) in [("[\"/bin/sh\"]", "\"/bin/sh\""), ("[\".\"]", "process.current_exe()!")] {
+        let o = checked(proc, &call(cmd));
+        assert!(o.status.success(), "{cmd}:\n{}", text(&o));
+    }
+    let o = checked("[\"/bin/sh\"]", &call("\"/bin/cat\""));
+    assert!(!o.status.success() && text(&o).contains("`/bin/cat` is not in [permissions] proc"), "{}", text(&o));
+    for cmd in ["env.args() |> list.get(0) ?? \"/bin/sh\"", "process.current_exe() ?? \"/bin/sh\""] {
+        let o = checked("[\"/bin/sh\", \".\"]", &call(cmd));
+        assert!(!o.status.success() && text(&o).contains("the command is not a string literal"), "{cmd}:\n{}", text(&o));
+    }
+}

@@ -112,6 +112,21 @@ pub(crate) fn inserted_fns(module: &str) -> Vec<String> {
     out.into_iter().collect()
 }
 
+/// The modules that judge a place for a function of a `loaded` one and are not
+/// loaded themselves: the guard calls them, and no source names them
+/// (`process.spawn_detached`'s log is judged by `fs`).
+pub fn judges_to_load(loaded: &dyn Fn(&str) -> bool) -> Vec<String> {
+    let Some(guards) = installed() else { return Vec::new() };
+    let mut out = std::collections::BTreeSet::new();
+    for leg in [&guards.native, &guards.wasm] {
+        for ((declared, _), found) in leg.calls.iter().filter(|((declared, _), _)| loaded(declared.as_str())) {
+            let called = found.iter().filter(|g| leg.holds(g.kind) && g.twin.is_none()).map(|g| g.judge.0);
+            out.extend(called.filter(|judge| judge != declared && !loaded(judge.as_str())).map(|judge| judge.to_string()));
+        }
+    }
+    out.into_iter().collect()
+}
+
 pub fn refuse(error: String) {
     ERRORS.with(|errors| errors.borrow_mut().push(error));
 }

@@ -1135,152 +1135,54 @@ ok で返す。
 の err である。
 
 `process.spawn_detached(c, log)` は子を切り離して起動し、pid を ok で返す。
-起動は二重の fork で、子は自分のセッションを持つので制御端末を持たない
+子は自分のセッションを持つので制御端末を持たない
 （この端末の Ctrl-C も切断も届かない）。子は init の子になり、init が回収する
 ので、このプログラムにゾンビは残らない。標準入力は空で、標準出力と標準エラーは
-ファイル `log` に追記する（無ければ作る）。このプログラムが終わっても子は
-動き続ける。`c.stdin` が空でないとき、`c.timeout_ms` が 0 でないとき、
+ファイル `log` に追記する（無ければ作る）。`log` は一度だけ、`fs.append_text` と
+同じ開き方で開く。`[permissions] fs` があれば、許可されたディレクトリの下で
+判定して開き、外なら err である。開いたあとにパスの指す先が変わっても、子の
+出力は移らない。`c.dir` には chdir(2) と同じように入る。名前が `-` で始まって
+いても、`CDPATH` に何があっても、その名前のディレクトリである。このプログラムが
+終わっても子は動き続ける。`c.stdin` が空でないとき、`c.timeout_ms` が 0 でないとき、
 `log` を開けないとき、起動できないときは err で、どれも
 `process.spawn_detached(<quoted cmd>` で始まる。
 
 テスト: `spec/stdlib/process_native_test.almd`（native）、`spec/stdlib/process_bytes_test.almd`（native と組み込みのホスト）。Contracts: C-490。
 
-## ALS-R25 Linux の最初のプロセス
+## ALS-R25 Linux の最初のプロセス（削除）
 
-`linux` モジュールの関数はすべて `@targets(linux)` と宣言する。Linux 向けの
-native のビルドだけが持つ。ほかの OS 向けの native のビルド（`--target` の三つ組が
-Linux でないもの、三つ組がなければこのマシンが Linux でないとき）と、すべての
-wasm のビルドは、チェック時に E081 で拒む。理由は
-`` `linux.<fn>` exists only on the native target for Linux`` と書く。`almide test`
-は、この宣言だけが理由で動かせないファイルを飛ばし、飛ばしたことを表示する。
+`linux` は標準ライブラリのモジュールではない。`import linux` はすべての脚で
+未知のモジュールのエラーになる。Linux の最初のプロセスとしてワークロードを
+起動し、シグナルを渡して待ち、電源を切る関数は、一つの製品（Nautra）のための
+ものだったため、標準ライブラリと同じ証拠で守られる普通のパッケージとして戻る。
+`System` の権限の種類と `@targets` の `linux` は、語彙として残る。
+Contracts: C-493。
 
-どの関数もプログラムを止めない（panic しない）。カーネルが断ったときは
-`linux.<fn>(<対象>): <OS の文>` の err である。文字列の対象は ALS-R5 の規則で
-引用する。`since_boot_ns` だけが `Time` に属する。ほかはすべて、親のない `System`
-に属する。`start_workload` は `Proc` にも属し、`program` は `proc` の一覧で許可する。
+## ALS-R26 Linux のマウントとネットワークのインターフェース（削除）
 
-`linux.start_workload(program, args)` は、`program` をこのプロセスの子として
-起動し、pid を ok で返す。このプロセスは fork しない。子は端末、環境変数、
-作業ディレクトリを受け継ぐ。ここから `linux.wait_workload` が終了コードを返すまで、
-このプロセスに届いた SIGHUP・SIGINT・SIGQUIT・SIGUSR1・SIGUSR2・SIGTERM は
-このプロセスを終わらせず、子のために取っておく。このプロセスが無視している
-シグナルは無視したままである。また、親が終わったプロセスはこのプロセスの子になる
-（`PR_SET_CHILD_SUBREAPER`）。子が動いている間の 2 回目の呼び出しは
-`the workload <pid> is still running` の err である。起動できないときは err で、
-シグナルの扱いは元に戻る。
-
-`linux.wait_workload(timeout_ms)` は、取っておいたシグナルを子に送り、終わった子を
-すべて回収する。子が終わっていれば `some(code)` を返す。`code` は終了コードで、
-シグナルで終わったときは 128 とそのシグナルの番号の和である。先に `timeout_ms`
-ミリ秒が過ぎたら `none` を返し、次の呼び出しが続きを待つ。0 は、終わるまで待つ。
-負の値は `the time limit <ms> is negative`、子がいないときは
-`no workload is running` の err である。
-
-`linux.power_off()` は、書き込みをディスクに移してから電源を切る。プロセス 1
-だけができる。ほかのプロセスでは
-`only process 1 may power the machine off, and this is process <pid>` の err である。
-pid の名前空間の中では、その名前空間が終わる。`linux.since_boot_ns()` は、
-カーネルが起動してからのナノ秒を、止まっていた（サスペンドの）時間も含めて返す。
-
-テスト: `spec/stdlib/linux_test.almd`（Linux の native）。プロセス 1 としての動作は、
-実装の名前空間のテスト（almide/almide の `tests/linux_first_process_test.rs`）で
-確かめる。Contracts: C-493。
-
-## ALS-R26 Linux のマウントとネットワークのインターフェース
-
-宣言、権限、err の形は ALS-R25 のとおりである。
-
-`linux.mount(m)` は、`m.source` を `m.target` のディレクトリにマウントする。
-`m.fstype` はファイルシステムの種類、`m.data` はその種類が決めるオプションである。
-`nosuid`・`nodev`・`noexec`・`readonly` は mount(2) の `MS_NOSUID`・`MS_NODEV`・
-`MS_NOEXEC`・`MS_RDONLY` で、既定はどれも false である。
-
-`linux.interface_up(interface)` は、インターフェースを起動する。`lo` は同時に
-127.0.0.1 を持つ。`linux.add_address(interface, address, prefix)` は、`prefix`
-ビットのネットワークの中のアドレスとして `address` を与える。IPv4 で `prefix` が
-30 以下なら、ブロードキャストアドレスも与える。すでに持っているアドレスは ok である。
-`prefix` が範囲（IPv4 は 0 から 32、IPv6 は 0 から 128）の外なら
-`the prefix <n> is not 0 to <最大>` の err である。
-`linux.set_default_route(interface, gateway)` は、ほかに経路のない宛先を
-`gateway` に送る。同じメトリックの既定の経路は置き換える。存在しない
-インターフェースは `No such device (os error 19)` の err である。
-
-テスト: `spec/stdlib/linux_test.almd`（Linux の native）。実際にマウントし、
-インターフェースを設定するテストは ALS-R25 と同じ名前空間のテストである。
+マウントとネットワークのインターフェースの設定（`linux.mount`、
+`linux.interface_up`、`linux.add_address`、`linux.set_default_route`）は、
+ALS-R25 の `linux` とともに標準ライブラリを離れた。`import linux` はすべての脚で
+未知のモジュールのエラーになる。
 Contracts: C-494。
 
-## ALS-R27 wasmhost のゲストの通信
+## ALS-R27 wasmhost のゲストの通信（削除）
 
-`wasmhost.run_with` は `@targets(native, embedded)` と宣言する。native と
-`almide run --target wasm`（組み込みのホスト）が持ち、どちらでも次のとおりに
-動く。
+`wasmhost` は標準ライブラリのモジュールではない。`import wasmhost` はすべての脚で
+未知のモジュールのエラーになる。プログラムに組み込んだエンジンで WebAssembly の
+ゲストを動かし、ゲストの bind、名前の解決、外への要求を方針で決める関数と型
+（`GuestPolicy`、`GuestForward` を含む）は、一つの製品（Nautra）のためのもの
+だったため、標準ライブラリと同じ証拠で守られる普通のパッケージとして戻る。
+Contracts: C-495、C-496。
 
-**bind の場所**: ゲスト（WASI 0.2 か 0.3 のコンポーネント）が TCP か UDP の
-ソケットを bind するとき、`GuestPolicy.socket` は `Deny`、`Allow`、
-`BindAt(address, port)` のどれかで答える。`BindAt` なら bind はその
-アドレスとポートで行い、ゲストが頼んだアドレスでは何も開かない。ゲストが
-ローカルアドレスを聞くと、頼んだアドレスを返す。そのソケットに来た TCP 接続の
-ローカルアドレスは、ポートが頼んだポート、アドレスは頼んだアドレスが
-`0.0.0.0` か `::` なら接続が実際に来たアドレスである。頼んだポートが 0 なら、
-ソケットが実際に得たポートを返す。`BindAt` のアドレスが IP アドレスでない
-とき、ポートが 0..65535 の外のとき、ゲストが頼んだ bind ではない使い方
-（接続の前の暗黙の bind、listen、接続、送受信）に `BindAt` で答えたときは、
-どれも拒む。
+## ALS-R28 wasmhost の用意したゲスト（削除）
 
-**応答の置き換え**: `GuestForward.replace` は（値、置き換え）の組の列である。
-送った要求の応答の、ヘッダの値、本文、トレーラに現れる値は、ゲストにも
-`GuestPolicy.sent` にも、置き換えたあとのものだけが届く。本文がどこで区切れて
-届いても同じである。同じ場所から始まる値が 2 つ以上あれば、いちばん長いものを
-置き換える。置き換えて書いた部分は読み直さない。空の値は無視する。名前が値を
-含むヘッダは落とす。値と長さの違う置き換えがあるとき、本文のある応答からは
-`content-length` を落とす。`replace` が（空の値を除いて）空でないとき、要求の
-`accept-encoding` は `identity` になり、それでも `content-encoding` の付いた
-本文が返れば、ゲストの要求は失敗し、`sent` は `NotSent` を受け取る。
+`wasmhost.prepare`、`wasmhost.invoke`、`wasmhost.invoke_with` は、ALS-R27 の
+`wasmhost` とともに標準ライブラリを離れた。
+Contracts: C-497。
 
-テスト: `tests/wasmhost_bind_test.rs`、`tests/wasmhost_replace_test.rs`（どちらも native と組み込みのホスト、WASI 0.2 と 0.3 のゲスト）。Contracts: C-495、C-496。
+## ALS-R29 wasmhost のコンポーネントの公開（削除）
 
-## ALS-R28 wasmhost の用意したゲスト
-
-`wasmhost.prepare`、`wasmhost.invoke`、`wasmhost.invoke_with` は
-`@targets(native, embedded)` と宣言する。どちらでも次のとおりに動く。
-
-`prepare(g, wasm, c, slots)` はゲストを一度だけコンパイルして結び付ける。`g` は
-`wasmhost.guest(name)` の値で、呼び出したパッケージのゲストだけを指す。
-`invoke(g, call)` は、前の実行の何も残っていない新しいインスタンスでゲストを
-最後まで動かす。制限、ディレクトリ、`capture` は `c` のもの、標準入力は `call` の
-もの（無ければ空）で、`call.env` は `c.env` に加わる。終わり方は `wasmhost.run` と
-同じである。`g` の実行が `slots` 個（0 ならプールに入るだけ）進んでいるときは
-`ok(PoolFull)` を返し、何も動かさない。プールに入らないゲストは、`prepare` が
-`ok(DoesNotFit(理由))` で知らせる。ゲストでないバイト列は err である。同じ `g` を
-もう一度 `prepare` すると、それより後の実行は新しいゲストになる。
-
-テスト: `spec/embedded_cross/wasmhost_prepared.almd`、`tests/wasmhost_prepared_test.rs`（native と組み込みのホスト）。Contracts: C-497。
-
-## ALS-R29 wasmhost のコンポーネントの公開
-
-`wasmhost.listen` と `wasmhost.serve` は `@targets(native, embedded)` と宣言する。
-
-`listen(wasm, c, at)` は、`wasi:http/incoming-handler` 0.2 か
-`wasi:http/handler` 0.3 を書き出しているコンポーネントのために、`at` の IP
-アドレスとポート（0 なら空いているもの）を bind し、ポートを返す。handler の無い
-コンポーネント、コアモジュール、bind できないアドレスは err である。
-`serve(site, answers(policy))` はそこに来た要求にゲストの応答で答える。0.2 の
-handler は要求ごとに新しいインスタンスで、0.3 の handler は 1 つのインスタンスで
-並べて動かす。ゲストが通信で頼むことは、`wasmhost.run_with` と同じように
-`policy` が決める。失敗した関数は拒んだものとする。
-
-`c.timeout_ms` を過ぎた要求には 500 を返す。同時に進む要求は
-`at.max_in_flight` 個（0 なら 1000 個）までで、それを越えた要求は待ち、
-`c.timeout_ms` だけ待っても入れなければ 503 を返す。1 つの接続で 2 つ以上の
-要求を受けるのは、`at.keep_alive` のときだけである。
-
-1 回目の SIGTERM か SIGINT で接続を受けるのをやめ、進んでいる要求に答えてから
-`serve` は ok を返す。2 回目のシグナルは、そのあいだでも `serve` が返ったあとでも、
-標準出力を書き出して終了コード 1 でプログラムを終える。同じ `site` をもう一度
-`serve` すると err である。
-
-native は `policy` に 64 本までのスレッドで同時に尋ね、スレッドはそれぞれ自分で
-式を評価した `policy` を持つ。だから式が読めるのはトップレベルのものだけである
-（E095）。組み込みのホストは 1 つずつ尋ねる。ほかは同じである。
-
-テスト: `tests/wasmhost_serve_test.rs`（native と組み込みのホスト）、`crates/almide-wasm-run/tests/wasmhost_serve.rs`（0.2 の handler）。Contracts: C-498。
+`wasmhost.listen` と `wasmhost.serve` は、ALS-R27 の `wasmhost` とともに
+標準ライブラリを離れた。
+Contracts: C-498。

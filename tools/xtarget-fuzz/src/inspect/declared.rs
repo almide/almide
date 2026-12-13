@@ -24,7 +24,7 @@ use std::process::Command;
 
 use almide::stdlib_info::targets::{declarations_in, Targets, Wasm};
 
-use super::{build, judge, judge_less_setup, legs, run_artifact, run_diamond, toml_str, Ctx, Leg};
+use super::{build, judge, legs, run_artifact, run_diamond, toml_str, Ctx, Leg};
 use crate::generator::declared_gen as gen;
 use crate::generator::identity::expected_from_source;
 
@@ -32,8 +32,7 @@ use crate::generator::identity::expected_from_source;
 /// meter is the wasm allocator's.
 pub(super) const ALLOC_NO_WASM: &str = "n/a: no wasm target declared";
 
-/// The parity programs built at once: a native build of a wasmhost program
-/// links wasmtime and already keeps several cores busy.
+/// The parity programs built at once.
 const JOBS: usize = 2;
 
 /// The targets `name` is declared on in `repo`'s stdlib source
@@ -72,9 +71,8 @@ fn one_parity(ctx: &Ctx, src: &str) -> Option<String> {
         return Some("the program states no expected stdout".into());
     };
     for &leg in legs(ctx) {
-        // A parity program runs once: its artifact goes when it has run. A
-        // native wasmhost program links wasmtime, and 200 of them kept until
-        // the campaign ends filled a 96 GB disk.
+        // A parity program runs once: its artifact goes when it has run, so
+        // a campaign's artifacts are not all kept until it ends.
         let ran = build(ctx, src, leg).and_then(|art| {
             let out = run_artifact(ctx, &art, leg);
             let _ = std::fs::remove_file(&art);
@@ -129,10 +127,7 @@ fn parity(ctx: &Ctx, name: &str, args: &[String]) -> String {
 
 fn complexity(ctx: &Ctx, name: &str, n: u64, order: Option<&str>) -> String {
     let programs = |m: u64, k: u64| (gen::call_program(name, m, k, true), gen::call_program(name, m, k, false));
-    // A probe whose loop sets up more than the call on each turn has that
-    // set-up's marginal taken off (`judge_less_setup`).
-    let judge = if crate::generator::declared_wasmhost::sets_up_each_turn(name) { judge_less_setup } else { judge };
-    marked(ctx.targets, judge(ctx, if crate::generator::declared_wasmhost::RECIPES.contains(&name) { crate::generator::declared_wasmhost::meter(name) } else if name.starts_with("process.") { "call(n=stdin bytes, k=calls)" } else if name.starts_with("http.") { "call(n=body bytes, k=calls)" } else if name.starts_with("linux.") { "call(no size, k=calls)" } else if name.starts_with("fs.") { "call(n=text bytes appended, k=calls)" } else { "call(n=guest payload bytes, k=runs)" }, order, n, &programs))
+    marked(ctx.targets, judge(ctx, if name.starts_with("process.") { "call(n=stdin bytes, k=calls)" } else { "call(n=text bytes appended, k=calls)" }, order, n, &programs))
 }
 
 fn diamond(ctx: &Ctx, name: &str) -> String {
@@ -268,13 +263,13 @@ mod tests {
 
     #[test]
     fn the_diamond_passes_only_on_the_expected_lines_on_every_leg() {
-        let want = gen::diamond_expected("wasmhost.run");
+        let want = gen::diamond_expected("process.spawn_detached");
         let v = diamond_verdict(&[(Leg::Native, output(0, &want))], &want).unwrap();
         assert!(v.starts_with("direct = via left = via right (3 line(s) each) on native"), "{v}");
         assert!(!v.contains("both legs"), "{v}");
         let both = diamond_verdict(&[(Leg::Native, output(0, &want)), (Leg::Wasm, output(0, &want))], &want).unwrap();
         assert!(both.ends_with("on native and wasm, each the expected line"), "{both}");
-        let other = want.replace("guest ran", "guest RAN");
+        let other = want.replace("started", "STARTED");
         assert!(diamond_verdict(&[(Leg::Native, output(0, &other))], &want).unwrap_err().starts_with("native: the paths agree"));
         assert!(diamond_verdict(&[(Leg::Native, output(0, &want)), (Leg::Wasm, output(0, &other))], &want).unwrap_err().starts_with("wasm: "));
         assert!(diamond_verdict(&[(Leg::Native, output(1, &want))], &want).is_err());

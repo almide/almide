@@ -1,7 +1,8 @@
 # ADR-0043: A program hosts wasm through the standard library, its policy written as Almide functions
 
-- **Status**: Proposed
+- **Status**: Superseded by [ADR-0046](./0046-the-safety-level-does-not-depend-on-who-wrote-the-code.md)
 - **Date**: 2026-12-09
+- **Removed**: the module `wasmhost` this ADR describes, with `http.start_to` and `fs.preopen_read` / `fs.preopen_write`, was removed from the standard library on 2026-12-12 and returns as a package. The state before the removal is on the branch `archive/wasmhost-in-stdlib`.
 - **Scope**: a standard library module through which an Almide program compiles, links, runs and serves WebAssembly, and the hooks through which that program decides what a guest may reach. Not in scope: `almide run --target wasm` itself, which keeps its host; the module's names, which the issues settle.
 - **Related**: #5135 (running a command), #5136 (the hooks), #5137 (prepared guests on a pooling allocator), #5138 (serving a `wasi:http` component), #5139 (`http.serve` speed); ADR-0020 (HTTP serving and handler state), ADR-0023 (wasm HTTP over `wasi:http`), ADR-0041 (grants).
 

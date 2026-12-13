@@ -1,11 +1,11 @@
 # Negative control of proc.native-no-runtime-list (c2, proofs/decision-sites.toml): a call reaching a spawn is not judged against [permissions] proc, so a native build spawns it unbounded
 # control_test: tests/decision_batch1a_test.rs::novel_check_judges_a_fresh_module_against_the_entrys_manifest
 diff --git a/src/cli/place_gate.rs b/src/cli/place_gate.rs
-index 5dd8bd73da..54fd26942c 100644
+index 655695567d..61ddbde6c1 100644
 --- a/src/cli/place_gate.rs
 +++ b/src/cli/place_gate.rs
-@@ -189,7 +189,7 @@ impl Uses {
-                 if *mark == "spawns_process" && is_this_program(at, args) { Some(SELF_COMMAND) } else { literal_at(at, args) }
+@@ -205,7 +205,7 @@ impl Uses<'_> {
+                 if *mark == "spawns_process" && is_this_program(at, args, &self.hoisted) { Some(SELF_COMMAND) } else { literal_at(at, args, &self.hoisted) }
              });
              let place = place.map(str::to_string);
 -            for kind in kinds_of(mark, module, func) {

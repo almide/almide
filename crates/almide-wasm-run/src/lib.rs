@@ -5,7 +5,6 @@
 mod host;
 mod http_call_host;
 mod host_process;
-mod host_wasmhost;
 mod host_fs_scope;
 mod host_serve;
 mod kv_host;

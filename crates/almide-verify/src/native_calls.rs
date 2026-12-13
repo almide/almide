@@ -129,7 +129,6 @@ pub const NATIVE_ROW_HOST_CALLS: &[&str] = &[
     "almide_http_get_response",
     "almide_http_request_response",
     "almide_rt_http___call_start",
-    "almide_rt_http___start_call_to",
     "almide_http_call_poll",
     "almide_http_call_read_new",
     "almide_http_call_wait",
@@ -150,14 +149,6 @@ pub const NATIVE_ROW_HOST_CALLS: &[&str] = &[
     "almide_rt_kv___begin",
     "almide_rt_kv___commit",
     "almide_rt_kv___scope",
-    "almide_rt_linux_start_workload",
-    "almide_rt_linux___os_wait_workload",
-    "almide_rt_linux_power_off",
-    "almide_rt_linux_since_boot_ns",
-    "almide_rt_linux___os_mount",
-    "almide_rt_linux_interface_up",
-    "almide_rt_linux___os_add_address",
-    "almide_rt_linux___os_set_default_route",
     "almide_rt_net___os_tcp_connect",
     "almide_rt_net___os_tcp_read",
     "almide_rt_net___os_tcp_write",
@@ -196,13 +187,6 @@ pub const NATIVE_ROW_HOST_CALLS: &[&str] = &[
     "almide_rt_test_abort_site_run",
     "almide_rt_test_abort_site_selected",
     "almide_rt_uuid___v7_stamp",
-    "almide_rt_wasmhost___os_run",
-    "almide_rt_wasmhost___os_run_with",
-    "almide_rt_wasmhost___os_prepare",
-    "almide_rt_wasmhost___os_invoke",
-    "almide_rt_wasmhost___os_invoke_with",
-    "almide_rt_wasmhost___os_listen",
-    "almide_rt_wasmhost___serve",
 ];
 
 /// `hosts_ok`: every host id names a function of `native_host_calls`, the
@@ -274,7 +258,7 @@ mod tests {
         assert!(c(b"||| 38\nid"));
         assert!(c(b"||| 39\nid"));
         assert!(c(b"||| 40 45 51\nid"));
-        assert!(c(b"||| 52 78 139\nid"));
-        assert!(!c(b"||| 140\nid"));
+        assert!(c(b"||| 52 78 123\nid"));
+        assert!(!c(b"||| 124\nid"));
     }
 }

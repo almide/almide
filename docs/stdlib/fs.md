@@ -711,25 +711,9 @@ effect fn main() -> Unit = {
 not a symlink
 ```
 
-### Preopens: a directory handed on whole
-
-`fs.preopen_read(host, guest)` and `fs.preopen_write(host, guest)` make an
-`fs.Preopen`: the directory `host`, as a WebAssembly guest sees it at `guest`
-(`wasmhost`'s `GuestCommand.dirs`, ADR-0043). Nothing else makes one, so a
-guest sees only directories the program itself reached:
-
-- `preopen_read` lists `host`, so it reaches FS.read and `[permissions] fs`
-  judges it as a read; the guest only reads it.
-- `preopen_write` also makes `host` again where it already is (which changes
-  nothing), so it reaches FS.write too and is judged as a write; the guest
-  may change it.
-
-An err is the err of that fs call: a directory outside the scope gets the
-scope's refusal, one that is not there or not a directory the listing's err.
-
 <!-- BEGIN GENERATED SIGNATURE INDEX (make stdlib-docs) — do not edit by hand -->
 
-## Signature index (41 functions)
+## Signature index (39 functions)
 
 ```
 // Whole regular file (<= 1 GiB) as UTF-8; err if missing or not UTF-8.
@@ -863,14 +847,6 @@ effect fs.is_symlink(path: String) -> Bool
 // dir as an FsRoot; err if dir is not a directory.
 // @since unreleased
 effect fs.open_root(dir: String) -> FsRoot
-
-// host as a directory a guest sees at guest and only reads; err if host cannot be listed, outside [permissions] fs.read included.
-// @since unreleased
-effect fs.preopen_read(host: String, guest: String) -> Preopen
-
-// host as a directory a guest sees at guest and may change; err if host cannot be listed and written, outside [permissions] fs.write included.
-// @since unreleased
-effect fs.preopen_write(host: String, guest: String) -> Preopen
 
 // read_text of path inside root; err if it escapes.
 // @since unreleased

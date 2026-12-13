@@ -111,9 +111,8 @@ pub fn cmd_inspect(args: &[String]) {
     // the catalogue; one that serves, by its own recipe on those legs.
     let declared = declared::declared_targets(&repo, &name);
     let is_served = serve::SERVED.contains(&name.as_str());
-    let everywhere = crate::generator::declared_wasmhost::EVERYWHERE.contains(&name.as_str());
     ctx.targets = declared;
-    if (!declared.is_all() || everywhere) && !is_served {
+    if !declared.is_all() && !is_served {
         ctx.max_k = crate::generator::inspect_max_k(&name, true).unwrap_or(MAX_K);
         return declared::inspect(&mut ctx, &name, args);
     }
@@ -471,35 +470,8 @@ fn judge(
     n: u64,
     programs: &dyn Fn(u64, u64) -> (String, String),
 ) -> Result<String, String> {
-    judge_counting(ctx, label, order, n, programs, false)
-}
-
-/// [`judge`] for a probe whose loop does more than the call on each turn,
-/// that more growing with n (`wasmhost.serve` listens on a fresh site before
-/// each service, and listening copies the component on the wasm leg): the
-/// marginal of the program without the call, k..2k at the same n, is taken
-/// off the marginal with it, so the series is the call's own. The wall-time
-/// fallback already times (program - the program without the call).
-pub(super) fn judge_less_setup(
-    ctx: &Ctx,
-    label: &str,
-    order: Option<&str>,
-    n: u64,
-    programs: &dyn Fn(u64, u64) -> (String, String),
-) -> Result<String, String> {
-    judge_counting(ctx, label, order, n, programs, true)
-}
-
-fn judge_counting(
-    ctx: &Ctx,
-    label: &str,
-    order: Option<&str>,
-    n: u64,
-    programs: &dyn Fn(u64, u64) -> (String, String),
-    less_setup: bool,
-) -> Result<String, String> {
     if ctx.icount {
-        return judge_counted(ctx, label, order, n, programs, less_setup);
+        return judge_counted(ctx, label, order, n, programs);
     }
     judge_timed(ctx, label, order, n, programs)
         .map_err(|e| format!("{e} [meter=wall-time, no PMU: not stampable]"))
@@ -1144,30 +1116,16 @@ fn judge_counted(
     order: Option<&str>,
     n: u64,
     programs: &dyn Fn(u64, u64) -> (String, String),
-    less_setup: bool,
 ) -> Result<String, String> {
-    // The marginal of k more calls; with `less_setup`, less the marginal of k
-    // more turns of the same loop without the call ([`judge_less_setup`]).
-    let marginal = |m: u64, k: u64, leg: Leg| -> Result<Delta, String> {
-        let with = counted_delta(ctx, &programs(m, 2 * k).0, &programs(m, k).0, leg)?;
-        if !less_setup {
-            return Ok(with);
-        }
-        let without = counted_delta(ctx, &programs(m, 2 * k).1, &programs(m, k).1, leg)?;
-        Ok(Delta {
-            instructions: (with.instructions - without.instructions).max(0.0),
-            moved: (with.moved - without.moved).max(0.0),
-            wall: with.wall.saturating_sub(without.wall),
-            base_wall: with.base_wall,
-        })
-    };
+    let marginal = |m: u64, k: u64| (programs(m, 2 * k).0, programs(m, k).0);
     // Each leg is calibrated on its own: a k one leg's cost reaches can
     // leave the other's marginal under its run-to-run jitter, and a
     // difference under the jitter clips to 0 and reads as O(1) at every
     // size (value.as_array: native O(n) at k = 1, wasm 0 / 0 / 0 / 0 / 0).
     let calibrate = |leg: Leg| -> Result<u64, String> {
         calibrate_k(n, ctx.max_k, ctx.calibrate_scale, &mut |m, k| {
-            marginal(m, k, leg)
+            let (p, b) = marginal(m, k);
+            counted_delta(ctx, &p, &b, leg)
                 .map_err(|e| format!("{label} {} calibrating k={k} at n={m}: {e}", leg_tag(leg)))
         })
     };
@@ -1202,9 +1160,6 @@ fn judge_counted(
         if legs(ctx).iter().any(|l| matches!(l, Leg::Wasm)) { " alloc=canonical(wasm)" } else { "" },
         n << (steps - 1)
     );
-    if less_setup {
-        line.push_str(" less the loop without the call");
-    }
     if steps != 5 || reps != 1 {
         line.push_str(&format!(" sizes={steps} median-of={reps}"));
     }
@@ -1215,12 +1170,13 @@ fn judge_counted(
         let mut bs = Vec::new();
         let mut ts = Vec::new();
         for &m in &sizes {
+            let (p, b) = marginal(m, k);
             // Which leg, k and size failed is the first thing a timeout's
             // diagnosis needs (value.as_array timed out with none of it).
             let mut runs = Vec::new();
             for _ in 0..reps {
                 runs.push(
-                    marginal(m, k, leg)
+                    counted_delta(ctx, &p, &b, leg)
                         .map_err(|e| format!("{label} {} k={k} n={m}: {e}", leg_tag(leg)))?,
                 );
             }
@@ -1242,10 +1198,11 @@ fn judge_counted(
         // every point before the unchanged fitter and tolerance judge the
         // marginal. The line records the baseline.
         if std::env::var("XF_SUBTRACT_FIXED").as_deref() == Ok("1") {
+            let (p, b) = marginal(0, k);
             let mut runs = Vec::new();
             for _ in 0..reps {
                 runs.push(
-                    marginal(0, k, leg)
+                    counted_delta(ctx, &p, &b, leg)
                         .map_err(|e| format!("{label} {} k={k} n=0 (fixed cost): {e}", leg_tag(leg)))?,
                 );
             }

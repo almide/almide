@@ -59,22 +59,6 @@ effect fn __http_call_cancel_raw(c: HttpCall) -> Result[String, String] = _
 
 effect fn __http_call_step_raw(c: HttpCall) -> Result[String, String] = _
 
-effect fn __http_call_open_to(url: String, frame: Bytes) -> Result[HttpCall, String] = _
-
-// `http.start_to`'s private `__start_call_to` (#5134): the addresses, their
-// count first, lead the start frame (host op 165).
-@implements("http.__start_call_to")
-effect fn __hc_start_to_impl(method: String, url: String, body: Bytes, flat: List[String], total_ms: Int, idle_ms: Int, addresses: List[String]) -> Result[HttpCall, String] = __http_call_open_to(
-  url,
-  bytes.from_string(list.fold(addresses, __hc_cell(int.to_string(list.len(addresses))), (acc, a) => acc + __hc_cell(a))) + __hc_frame(
-    method,
-    body,
-    flat,
-    total_ms,
-    idle_ms,
-  ),
-)
-
 // `http.start`'s private `__call_start` (the limits record already spread).
 effect fn __hc_start_impl(method: String, url: String, body: Bytes, flat: List[String], total_ms: Int, idle_ms: Int) -> Result[HttpCall, String] = __http_call_open(
   url,

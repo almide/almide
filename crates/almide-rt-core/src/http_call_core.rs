@@ -342,33 +342,22 @@ fn http_call_run(
     url: &str,
     body: &[u8],
     headers: &[(String, String)],
-    to: Option<&[std::net::IpAddr]>,
 ) -> Result<(), String> {
     let u = http_prepare(method, url, headers)?;
     // The dial (origin or proxy, #2819) is bounded by the wall clock: each
     // address gets what is left of it, and the proxy handshakes read under
     // the same clipped timeout.
-    let mut dial = |host: &str, port: u16| {
+    let (stream, route) = http_open_route(&u, &mut |host, port| {
         let left = || http_call_step_timeout(sh, false).unwrap_or(Some(std::time::Duration::from_millis(1)));
-        // #5134: given addresses replace the lookup (and the proxy below).
-        let dialed = match to {
-            Some(addresses) => http_dial_to(addresses, port, &u.except, &left),
-            None => http_dial(host, port, &u.except, &left),
-        };
-        let s = dialed.map_err(|e| {
+        let s = http_dial(host, port, &u.except, &left).map_err(|e| {
             if sh.past_deadline() { http_call_total_msg(sh.total_ms) } else { http_dial_error_text(&u.url, &e) }
         })?;
         let t = http_call_step_timeout(sh, false)?;
         s.set_read_timeout(t).ok();
         s.set_write_timeout(t).ok();
         Ok(s)
-    };
-    let opened = match to {
-        // No proxy: the connection goes only to an address the caller gave.
-        Some(_) => dial(&u.host, u.port).map(|s| (s, AlmideHttpRoute { target: u.target.clone(), proxy_auth: None })),
-        None => http_open_route(&u, &mut dial),
-    };
-    let (stream, route) = opened.map_err(|e| if sh.past_deadline() { http_call_total_msg(sh.total_ms) } else { e })?;
+    })
+    .map_err(|e| if sh.past_deadline() { http_call_total_msg(sh.total_ms) } else { e })?;
     let request = http_request_bytes(method, &u, &route, body, headers);
     // The control copy is what `cancel` shuts down. The timeouts go on the
     // socket that is READ (`AlmideHttpCallSock::tcp`), never on this copy: on
@@ -507,40 +496,7 @@ pub fn http_call_spawn(
             total_ms, idle_ms
         ));
     }
-    http_call_spawn_with(method, url, body.as_ref(), headers, (total_ms, idle_ms), HttpCallRoute { classic: false, to: None })
-}
-
-/// Start a call that connects to `addresses` in order (#5134, `http.start_to`):
-/// IP literals the caller already checked, never a name lookup and never a
-/// proxy, while the URL's host stays the TLS server name and `Host`. An
-/// empty list, or an entry that is not an IP address, is refused before
-/// anything is sent.
-pub fn http_call_spawn_to(
-    method: &str,
-    url: &str,
-    body: impl AsRef<[u8]>,
-    headers: std::vec::Vec<(String, String)>,
-    (total_ms, idle_ms): (i64, i64),
-    addresses: &[impl AsRef<str>],
-) -> Result<std::sync::Arc<AlmideHttpCallShared>, String> {
-    if total_ms < 0 || idle_ms < 0 {
-        return Err(format!(
-            "invalid limits: total_ms and idle_ms must be >= 0 (0 = no limit), got total_ms {} idle_ms {}",
-            total_ms, idle_ms
-        ));
-    }
-    if addresses.is_empty() {
-        return Err("http.start_to: no address to connect to".to_string());
-    }
-    let to = addresses
-        .iter()
-        .map(|a| {
-            let a = a.as_ref();
-            a.parse::<std::net::IpAddr>()
-                .map_err(|_| format!("http.start_to: {} is not an IP address", almide_rt_errtext_quote(a)))
-        })
-        .collect::<Result<std::vec::Vec<_>, _>>()?;
-    http_call_spawn_with(method, url, body.as_ref(), headers, (total_ms, idle_ms), HttpCallRoute { classic: false, to: Some(to) })
+    http_call_spawn_with(method, url, body.as_ref(), headers, (total_ms, idle_ms), false)
 }
 
 /// Start a CLASSIC call — plain `request_stream` on every leg: no wall
@@ -552,14 +508,7 @@ pub fn http_call_spawn_classic(
     headers: std::vec::Vec<(String, String)>,
 ) -> Result<std::sync::Arc<AlmideHttpCallShared>, String> {
     let idle_ms = client_read_timeout(120).map_or(0, |d| d.as_millis() as i64);
-    http_call_spawn_with(method, url, body.as_ref(), headers, (0, idle_ms), HttpCallRoute { classic: true, to: None })
-}
-
-/// How a call is made: CLASSIC or not, and the addresses it connects to
-/// (`None`: the URL's host, through any proxy).
-struct HttpCallRoute {
-    classic: bool,
-    to: Option<std::vec::Vec<std::net::IpAddr>>,
+    http_call_spawn_with(method, url, body.as_ref(), headers, (0, idle_ms), true)
 }
 
 // The request body is bytes and is sent exactly as given (#4744).
@@ -569,9 +518,8 @@ fn http_call_spawn_with(
     body: &[u8],
     headers: std::vec::Vec<(String, String)>,
     (total_ms, idle_ms): (i64, i64),
-    route: HttpCallRoute,
+    classic: bool,
 ) -> Result<std::sync::Arc<AlmideHttpCallShared>, String> {
-    let HttpCallRoute { classic, to } = route;
     http_prepare(method, url, &headers)?;
     let shared = std::sync::Arc::new(AlmideHttpCallShared {
         state: std::sync::Mutex::new(AlmideHttpCallState {
@@ -593,7 +541,7 @@ fn http_call_spawn_with(
     std::thread::Builder::new()
         .name("almide-http-call".to_string())
         .spawn(move || {
-            let outcome = http_call_run(&worker, &method, &url, &body, &headers, to.as_deref());
+            let outcome = http_call_run(&worker, &method, &url, &body, &headers);
             worker.finish(outcome);
         })
         .map_err(|e| format!("could not start the request: {}", e))?;

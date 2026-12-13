@@ -97,9 +97,10 @@ pub mod cap {
     pub const PARAMETRIC: u32 = 12;
     /// `kv`'s stores (ops 152..=157, ADR-0020 §4), state that outlives a request. `Capability::Kv`'s id.
     pub const KV: u32 = 13;
-    /// Running a `wasmhost` guest (op 158, ADR-0043). `almide_mir::Capability::Wasm` has this id.
+    /// Running a WebAssembly guest. No wasm operation reaches it now; a manifest that grants it
+    /// reads the same here as in `almide_mir::Capability::Wasm`, which has this id.
     pub const WASM: u32 = 14;
-    /// Changing the system the program runs on (`linux.mount`, ADR-0044). No wasm operation reaches
+    /// Changing the system the program runs on (ADR-0044; no stdlib function since linux left the standard library). No wasm operation reaches
     /// it; a manifest that grants it reads the same here as in `almide_mir::Capability::System`.
     pub const SYSTEM: u32 = 15;
 }

@@ -868,9 +868,6 @@ fn host_linker(engine: &wasmtime::Engine) -> anyhow::Result<wasmtime::Linker<Hos
     // The private subprocess import (#2589): the canonical form a stock
     // artifact carries, served here with the same core as ops 80..=90.
     crate::host_process::link_spawn_import(&mut linker)?;
-    // The private guest-running import (ADR-0043), served with the engine
-    // op 158 runs.
-    crate::host_wasmhost::link_run_import(&mut linker)?;
     linker.func_wrap(
         "almide",
         "fs_call",
@@ -1025,24 +1022,6 @@ fn host_linker(engine: &wasmtime::Engine) -> anyhow::Result<wasmtime::Linker<Hos
                 *caller.data().fs_buf.lock().expect("fs buf") = buf;
                 return Ok(ret);
             }
-            // op 158 = almide:wasmhost/run (ADR-0043): a guest run on the
-            // engine native runs; stdout flushed before a guest that shares it.
-            if crate::host_wasmhost::is_op(op) {
-                let live = caller.data().live_out.clone();
-                let flush = move || {
-                    if let Some(w) = &live {
-                        use std::io::Write as _;
-                        let _ = w.lock().expect("live stdout").flush();
-                    }
-                };
-                // A served component's forced stop flushes the run's stdout.
-                if let Some(out) = caller.data().live_out.clone().filter(|_| crate::host_wasmhost::is_serve(op)) {
-                    crate::host_serve::remember_out(out);
-                }
-                let (ret, buf) = crate::host_wasmhost::dispatch(op, &b, &flush);
-                *caller.data().fs_buf.lock().expect("fs buf") = buf;
-                return Ok(ret);
-            }
             // ops 91..=116 = the tcp family and the interim unix / shm ops
             // (#3620), ops 140..=145 = udp and name lookup (#4306): the net
             // cores native runs, on the run's own tables.
@@ -1065,9 +1044,6 @@ fn host_linker(engine: &wasmtime::Engine) -> anyhow::Result<wasmtime::Linker<Hos
             // op 53 = open an http call (#2633): url in a, the start frame in b.
             let (ret, buf) = if op == 53 {
                 crate::http_call_host::open(&caller.data().calls.clone(), &a, &b)
-            } else if almide_wasm::host_ops::HTTP_CALL_TO.contains(&op) {
-                // op 165 = http.start_to (#5134): op 53 to given addresses.
-                crate::http_call_host::open_to(&caller.data().calls.clone(), &a, &b)
             } else {
                 // `[permissions] fs` (#4022): a path outside the granted roots is
                 // refused before the host touches it, with native's bytes.

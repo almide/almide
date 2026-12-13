@@ -20,17 +20,3 @@ webpki-roots = "0.26"
 rustls-native-certs = "0.8"
 libcrux-ml-kem = { version = "0.0.12", default-features = false, features = ["mlkem768"] }
 almide-kernel = { path = "../../crates/almide-kernel" }
-# wasmhost (ADR-0043): the engine a program runs a guest on, as
-# crates/almide-codegen/src/runtime_crates.rs WASMHOST_CRATES spells it.
-wasmtime = { version = "51.0.1", default-features = false, features = ["anyhow", "async", "backtrace", "gc", "gc-copying", "gc-drc", "gc-null", "parallel-compilation", "cranelift", "pooling-allocator", "demangle", "addr2line", "runtime", "component-model", "component-model-async", "threads", "std"] }
-wasmtime-wasi = { version = "51.0.1", default-features = false, features = ["p1", "p2", "p3"] }
-wasmtime-wasi-http = { version = "51.0.1", default-features = false, features = ["p2", "p3", "component-model-async"] }
-tokio = { version = "1", features = ["rt-multi-thread", "time", "net", "macros", "sync"] }
-http = "1"
-http-body-util = "0.1"
-hyper = { version = "1", features = ["client", "server", "http1"] }
-tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
-sha2 = "0.10"
-# linux (ADR-0044), as stdlib/linux.almd's `@crate` line spells it; wasmhost
-# asks it whose a file of compiled code must be.
-rustix = { version = "1.1", features = ["event", "fs", "mount", "net", "process", "system", "time"] }

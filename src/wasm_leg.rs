@@ -1138,7 +1138,7 @@ pub fn infer_module_capturing(
 }
 
 /// A bundled stdlib module may qualify calls through its own public name
-/// (`wasmhost.__os_run(..)` written in wasmhost.almd) without importing
+/// (`m.f(..)` written in m.almd) without importing
 /// itself. Give it that scope before it is checked, as the native bundled
 /// pipeline does (`almide_mir::pipeline_native_bundled::lower_module`).
 /// Without it the self-qualified call fell to UFCS with the module name as a

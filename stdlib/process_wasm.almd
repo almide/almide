@@ -143,7 +143,7 @@ fn __process_child_pid_impl(h: Int) -> Int = match __proc_child_pid(int.to_strin
 // ── output_bytes and spawn_detached (#5129, #5128) ──
 //
 // A text operand cannot carry Bytes, so these two are host ops of their own
-// (162 and 163, after wasmhost's): one Bytes frame in, one out. A frame is
+// (162 and 163): one Bytes frame in, one out. A frame is
 // cells, each an i64 LE length and that many bytes, a number an eight-byte
 // i64 LE cell; a list of texts is its length, then each text. The embedded
 // host runs native's core on them (process_core.rs); both functions are

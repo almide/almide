@@ -32,10 +32,13 @@ trap 'rm -f "$keep" "$close"' EXIT
 
 B=research/benchmark/perf/httpserve/bench.py
 # --requests bounds a round: a runner's small connection tables must not
-# start refusing connections (bench.py's docstring); a closed connection
-# stays in the kernel's tables for a minute, so those rounds are smaller.
+# start refusing connections (bench.py's docstring). A closed connection stays
+# in the kernel's tables for a minute or two, so every closed round of the run
+# is in them at once: 2000 requests (perf-ratio's rounds, #5219) over 7 rounds,
+# 3 counts and 2 servers are 84,000 connections. At 20000 they were 840,000,
+# and the CI runner refused hyper's too.
 python3 "$B" --runs "$RUNS" --seconds 1 --conns 1,8,32 --modes keep --requests 200000 --out "$keep"
-python3 "$B" --runs "$RUNS" --seconds 1 --conns 1,8,32 --modes close --requests 20000 --out "$close"
+python3 "$B" --runs "$RUNS" --seconds 1 --conns 1,8,32 --modes close --requests 2000 --out "$close"
 
 python3 - "$keep" "$close" "$FLOOR" "$CLOSE_FLOOR" "$CEILING" <<'PY'
 import json, sys

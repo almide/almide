@@ -96,9 +96,7 @@
 #                        import that a stock runtime refuses at load (the
 #                        probe reads the import off the artifact). The
 #                        subprocess family over `almide:process/spawn`
-#                        (#2589, #4308, ADR-0025) and `wasmhost.run` /
-#                        `wasmhost.run_with` over `almide:wasmhost/run`
-#                        (ADR-0043) are its members. The row
+#                        (#2589, #4308, ADR-0025) are its members. The row
 #                        carries a `justification` sentence; no ceiling, and
 #                        a leg that starts serving is STALE as for every
 #                        class.
@@ -697,62 +695,6 @@ reason-stock-p1 = "the artifact imports the private almide:process/spawn capabil
 issue = "#4308"
 
 [[unavailable]]
-fn = "wasmhost.run"
-legs = ["stock-p1"]
-class = "host-capability"
-justification = "stock WASI (0.2 and 0.3) gives a guest no way to run another guest; the fn runs where the host grants the private almide:wasmhost/run capability (native, the embedded host, both on the one engine of wasmhost_core.rs), and its stock artifact carries that import, which a stock runtime refuses at load (ADR-0043)"
-reason-stock-p1 = "the artifact imports the private almide:wasmhost/run capability, which a stock runtime refuses at load — run natively, with `almide run --target wasm`, or on a host that implements the import (host-capability, ADR-0043)"
-issue = "#5135"
-
-[[unavailable]]
-fn = "wasmhost.run_with"
-legs = ["stock-p1"]
-class = "host-capability"
-justification = "stock WASI (0.2 and 0.3) gives a guest no way to run another guest; the fn runs where the host grants the private almide:wasmhost/run capability (native, the embedded host, both on the one engine of wasmhost_core.rs, the policy answered by the program itself), and its stock artifact carries that import, which a stock runtime refuses at load (ADR-0043)"
-reason-stock-p1 = "the artifact imports the private almide:wasmhost/run capability, which a stock runtime refuses at load — run natively, with `almide run --target wasm`, or on a host that implements the import (host-capability, ADR-0043)"
-issue = "#5136"
-
-[[unavailable]]
-fn = "wasmhost.prepare"
-legs = ["stock-p1"]
-class = "host-capability"
-justification = "stock WASI (0.2 and 0.3) gives a guest no way to run another guest; the fn runs where the host grants the private almide:wasmhost/run capability (native, the embedded host, both on the one engine of wasmhost_core.rs, the policy answered by the program itself), and its stock artifact carries that import, which a stock runtime refuses at load (ADR-0043)"
-reason-stock-p1 = "the artifact imports the private almide:wasmhost/run capability, which a stock runtime refuses at load — run natively, with `almide run --target wasm`, or on a host that implements the import (host-capability, ADR-0043)"
-issue = "#5137"
-
-[[unavailable]]
-fn = "wasmhost.invoke"
-legs = ["stock-p1"]
-class = "host-capability"
-justification = "stock WASI (0.2 and 0.3) gives a guest no way to run another guest; the fn runs where the host grants the private almide:wasmhost/run capability (native, the embedded host, both on the one engine of wasmhost_core.rs, the policy answered by the program itself), and its stock artifact carries that import, which a stock runtime refuses at load (ADR-0043)"
-reason-stock-p1 = "the artifact imports the private almide:wasmhost/run capability, which a stock runtime refuses at load — run natively, with `almide run --target wasm`, or on a host that implements the import (host-capability, ADR-0043)"
-issue = "#5137"
-
-[[unavailable]]
-fn = "wasmhost.invoke_with"
-legs = ["stock-p1"]
-class = "host-capability"
-justification = "stock WASI (0.2 and 0.3) gives a guest no way to run another guest; the fn runs where the host grants the private almide:wasmhost/run capability (native, the embedded host, both on the one engine of wasmhost_core.rs, the policy answered by the program itself), and its stock artifact carries that import, which a stock runtime refuses at load (ADR-0043)"
-reason-stock-p1 = "the artifact imports the private almide:wasmhost/run capability, which a stock runtime refuses at load — run natively, with `almide run --target wasm`, or on a host that implements the import (host-capability, ADR-0043)"
-issue = "#5137"
-
-[[unavailable]]
-fn = "wasmhost.listen"
-legs = ["stock-p1"]
-class = "host-capability"
-justification = "stock WASI (0.2 and 0.3) gives a guest no way to run another guest; the fn runs where the host grants the private almide:wasmhost/run capability (native, the embedded host, both on the one engine of wasmhost_core.rs, the policy answered by the program itself), and its stock artifact carries that import, which a stock runtime refuses at load (ADR-0043)"
-reason-stock-p1 = "the artifact imports the private almide:wasmhost/run capability, which a stock runtime refuses at load — run natively, with `almide run --target wasm`, or on a host that implements the import (host-capability, ADR-0043)"
-issue = "#5138"
-
-[[unavailable]]
-fn = "wasmhost.serve"
-legs = ["stock-p1"]
-class = "host-capability"
-justification = "stock WASI (0.2 and 0.3) gives a guest no way to run another guest; the fn runs where the host grants the private almide:wasmhost/run capability (native, the embedded host, both on the one engine of wasmhost_core.rs, the policy answered by the program itself), and its stock artifact carries that import, which a stock runtime refuses at load (ADR-0043)"
-reason-stock-p1 = "the artifact imports the private almide:wasmhost/run capability, which a stock runtime refuses at load — run natively, with `almide run --target wasm`, or on a host that implements the import (host-capability, ADR-0043)"
-issue = "#5138"
-
-[[unavailable]]
 fn = "fs.append_text_private"
 legs = ["structural", "stock-p1", "embedded"]
 class = "native-only-forever"
@@ -787,92 +729,3 @@ class = "host-capability"
 justification = "stock WASI (0.2 and 0.3) has no subprocess API; the fn runs where the host grants a child process (native, and the embedded host through host op 163 on process_core's own detached start), declared @targets(native, embedded) (#5128)"
 reason-stock-p1 = "process.spawn_detached is declared @targets(native, embedded): run it natively or with `almide run --target wasm`; --target wasm refuses it at check time (E081)"
 issue = "#5128"
-
-[[unavailable]]
-fn = "http.start_to"
-legs = ["stock-p1", "structural"]
-class = "host-capability"
-justification = "wasi:http (0.2 and 0.3) chooses the address a request goes to itself, so a stock runtime cannot be told to connect only to given addresses; the fn runs where the host serves it (native, the embedded host through host op 165 on http_call_core's own dial), declared @targets(native, embedded) (#5134)"
-reason-stock-p1 = "http.start_to is declared @targets(native, embedded): run it natively or with `almide run --target wasm`; --target wasm refuses it at check time (E081)"
-reason-structural = "the structural build of a program that uses http is the direct WASI 0.3 component, whose wasi:http chooses the address itself (E081)"
-issue = "#5134"
-
-[[unavailable]]
-fn = "linux.start_workload"
-legs = ["structural", "stock-p1", "embedded"]
-class = "native-only-forever"
-justification = "starting and supervising a workload as a system's first process belongs to the Linux kernel, and no wasm host gives a guest any of it; declared @targets(linux) (ADR-0044)"
-reason-stock-p1 = "linux.start_workload is declared @targets(linux): it exists only on the native build for Linux, so --target wasm refuses it at check time (E081)"
-reason-embedded = "linux.start_workload is declared @targets(linux): it exists only on the native build for Linux, so `almide run --target wasm` refuses it at check time (E081)"
-reason-structural = "linux.start_workload is declared @targets(linux): it exists only on the native build for Linux, so the structural build refuses it at check time (E081) as every wasm build does"
-issue = "#5140"
-
-[[unavailable]]
-fn = "linux.wait_workload"
-legs = ["structural", "stock-p1", "embedded"]
-class = "native-only-forever"
-justification = "waiting for every child of a system's first process and passing signals on belongs to the Linux kernel, and no wasm host gives a guest any of it; declared @targets(linux) (ADR-0044)"
-reason-stock-p1 = "linux.wait_workload is declared @targets(linux): it exists only on the native build for Linux, so --target wasm refuses it at check time (E081)"
-reason-embedded = "linux.wait_workload is declared @targets(linux): it exists only on the native build for Linux, so `almide run --target wasm` refuses it at check time (E081)"
-reason-structural = "linux.wait_workload is declared @targets(linux): it exists only on the native build for Linux, so the structural build refuses it at check time (E081) as every wasm build does"
-issue = "#5140"
-
-[[unavailable]]
-fn = "linux.power_off"
-legs = ["structural", "stock-p1", "embedded"]
-class = "native-only-forever"
-justification = "turning the machine off belongs to the Linux kernel, and no wasm host gives a guest any of it; declared @targets(linux) (ADR-0044)"
-reason-stock-p1 = "linux.power_off is declared @targets(linux): it exists only on the native build for Linux, so --target wasm refuses it at check time (E081)"
-reason-embedded = "linux.power_off is declared @targets(linux): it exists only on the native build for Linux, so `almide run --target wasm` refuses it at check time (E081)"
-reason-structural = "linux.power_off is declared @targets(linux): it exists only on the native build for Linux, so the structural build refuses it at check time (E081) as every wasm build does"
-issue = "#5140"
-
-[[unavailable]]
-fn = "linux.since_boot_ns"
-legs = ["structural", "stock-p1", "embedded"]
-class = "native-only-forever"
-justification = "the Linux boot clock belongs to the Linux kernel, and no wasm host gives a guest any of it; declared @targets(linux) (ADR-0044)"
-reason-stock-p1 = "linux.since_boot_ns is declared @targets(linux): it exists only on the native build for Linux, so --target wasm refuses it at check time (E081)"
-reason-embedded = "linux.since_boot_ns is declared @targets(linux): it exists only on the native build for Linux, so `almide run --target wasm` refuses it at check time (E081)"
-reason-structural = "linux.since_boot_ns is declared @targets(linux): it exists only on the native build for Linux, so the structural build refuses it at check time (E081) as every wasm build does"
-issue = "#5140"
-
-[[unavailable]]
-fn = "linux.mount"
-legs = ["structural", "stock-p1", "embedded"]
-class = "native-only-forever"
-justification = "mount(2) belongs to the Linux kernel, and no wasm host gives a guest any of it; declared @targets(linux) (ADR-0044)"
-reason-stock-p1 = "linux.mount is declared @targets(linux): it exists only on the native build for Linux, so --target wasm refuses it at check time (E081)"
-reason-embedded = "linux.mount is declared @targets(linux): it exists only on the native build for Linux, so `almide run --target wasm` refuses it at check time (E081)"
-reason-structural = "linux.mount is declared @targets(linux): it exists only on the native build for Linux, so the structural build refuses it at check time (E081) as every wasm build does"
-issue = "#5141"
-
-[[unavailable]]
-fn = "linux.interface_up"
-legs = ["structural", "stock-p1", "embedded"]
-class = "native-only-forever"
-justification = "a network interface's state belongs to the Linux kernel, and no wasm host gives a guest any of it; declared @targets(linux) (ADR-0044)"
-reason-stock-p1 = "linux.interface_up is declared @targets(linux): it exists only on the native build for Linux, so --target wasm refuses it at check time (E081)"
-reason-embedded = "linux.interface_up is declared @targets(linux): it exists only on the native build for Linux, so `almide run --target wasm` refuses it at check time (E081)"
-reason-structural = "linux.interface_up is declared @targets(linux): it exists only on the native build for Linux, so the structural build refuses it at check time (E081) as every wasm build does"
-issue = "#5141"
-
-[[unavailable]]
-fn = "linux.add_address"
-legs = ["structural", "stock-p1", "embedded"]
-class = "native-only-forever"
-justification = "a network interface's address belongs to the Linux kernel, and no wasm host gives a guest any of it; declared @targets(linux) (ADR-0044)"
-reason-stock-p1 = "linux.add_address is declared @targets(linux): it exists only on the native build for Linux, so --target wasm refuses it at check time (E081)"
-reason-embedded = "linux.add_address is declared @targets(linux): it exists only on the native build for Linux, so `almide run --target wasm` refuses it at check time (E081)"
-reason-structural = "linux.add_address is declared @targets(linux): it exists only on the native build for Linux, so the structural build refuses it at check time (E081) as every wasm build does"
-issue = "#5141"
-
-[[unavailable]]
-fn = "linux.set_default_route"
-legs = ["structural", "stock-p1", "embedded"]
-class = "native-only-forever"
-justification = "the machine's routing table belongs to the Linux kernel, and no wasm host gives a guest any of it; declared @targets(linux) (ADR-0044)"
-reason-stock-p1 = "linux.set_default_route is declared @targets(linux): it exists only on the native build for Linux, so --target wasm refuses it at check time (E081)"
-reason-embedded = "linux.set_default_route is declared @targets(linux): it exists only on the native build for Linux, so `almide run --target wasm` refuses it at check time (E081)"
-reason-structural = "linux.set_default_route is declared @targets(linux): it exists only on the native build for Linux, so the structural build refuses it at check time (E081) as every wasm build does"
-issue = "#5141"

@@ -26,7 +26,19 @@ pub fn set_scope(roots: Option<Vec<String>>) {
     almide_rt_core::net_unix_core::almide_unix_path_gate(|path| {
         if fb::fs_scoped_admits(path) { Ok(()) } else { Err(fb::fs_scope_refusal(path)) }
     });
+    // process.spawn_detached's log is opened as fs.append_text's file is.
+    almide_rt_core::process_core::almide_proc_log_opener(|log| fb::almide_sfs::OpenOptions::new().create(true).append(true).open(log));
     *SCOPE.lock().unwrap_or_else(|p| p.into_inner()) = roots;
+}
+
+/// `call` with the path it opens judged before and after, as [`refuse`] and
+/// [`refused_by_call`] judge an fs op's: for an op of another family that
+/// opens a file (process.spawn_detached's log).
+pub(crate) fn judged<T>(path: &str, call: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    if !fb::fs_scoped_admits(path) {
+        return Err(fb::fs_scope_refusal(path));
+    }
+    call().map_err(|e| if fb::fs_scoped_refused_in(&e) { fb::fs_scope_refusal(path) } else { e })
 }
 
 /// The roots last set, for the native build route that embeds them.

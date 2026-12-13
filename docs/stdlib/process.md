@@ -347,7 +347,11 @@ empty, and its stdout and stderr are appended to the file `log` (made if
 missing). It runs on after this program ends; stop it with `process.kill`.
 An `err` when it cannot start, when `log` cannot be opened, or when `c` sets
 `stdin` or `timeout_ms` (a detached child reads no input and has no deadline).
-It needs `Proc` for `c.cmd` and `FS.write` for `log`.
+It needs `Proc` for `c.cmd` and `FS.write` for `log`, which must lie inside
+`[permissions] fs` where that is written. The log is opened once, before the
+child starts: what its path names later does not move the output. `c.dir` is
+entered as the other calls here enter it: a relative one from this program's
+directory, whatever its name starts with.
 
 ```almd check
 import process

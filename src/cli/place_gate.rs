@@ -3,7 +3,7 @@ use std::path::{Component, Path, PathBuf};
 
 use almide::ir::effect::{Effect, EffectMap};
 use almide::ir::visit::IrVisitor;
-use almide::ir::{CallTarget, IrExpr, IrExprKind, IrProgram};
+use almide::ir::{CallTarget, IrExpr, IrExprKind, IrProgram, IrStmt, IrStmtKind, VarId, VarTable};
 
 use super::grant_gate::RunKind;
 use super::proc_spawn::{marked, CommandAt};
@@ -122,18 +122,32 @@ fn kinds_of(mark: &str, module: &str, func: &str) -> Vec<PlaceKind> {
     }
 }
 
-fn value_at<'a>(at: &CommandAt, args: &'a [IrExpr]) -> Option<&'a IrExprKind> {
+/// The arguments the place guard moved into names of its own so that it could
+/// judge a place before the call (`place_guard.rs`): what the source wrote for
+/// each, read back here as if it still stood in the call.
+type Hoisted = std::collections::HashMap<VarId, IrExpr>;
+
+const HOISTED: &str = "__place_arg_";
+
+fn value_at<'a>(at: &CommandAt, args: &'a [IrExpr], hoisted: &'a Hoisted) -> Option<&'a IrExprKind> {
+    let written = |i: usize| {
+        let arg = args.get(i)?;
+        match &arg.kind {
+            IrExprKind::Var { id } => Some(&hoisted.get(id).unwrap_or(arg).kind),
+            kind => Some(kind),
+        }
+    };
     match at {
-        CommandAt::Arg(i) => Some(&args.get(*i)?.kind),
-        CommandAt::Field(i, f) => match &args.get(*i)?.kind {
+        CommandAt::Arg(i) => written(*i),
+        CommandAt::Field(i, f) => match written(*i)? {
             IrExprKind::Record { fields, .. } => Some(&fields.iter().find(|(n, _)| n.as_str() == f)?.1.kind),
             _ => None,
         },
     }
 }
 
-fn literal_at<'a>(at: &CommandAt, args: &'a [IrExpr]) -> Option<&'a str> {
-    match value_at(at, args)? {
+fn literal_at<'a>(at: &CommandAt, args: &'a [IrExpr], hoisted: &'a Hoisted) -> Option<&'a str> {
+    match value_at(at, args, hoisted)? {
         IrExprKind::LitStr { value } => Some(value.as_str()),
         _ => None,
     }
@@ -143,8 +157,8 @@ fn literal_at<'a>(at: &CommandAt, args: &'a [IrExpr]) -> Option<&'a str> {
 /// this program itself (#5202). Through a variable, a fallback or a function
 /// it is a computed command like any other, since nothing then ties the value
 /// that is started to this call.
-fn is_this_program(at: &CommandAt, args: &[IrExpr]) -> bool {
-    let Some(IrExprKind::Unwrap { expr } | IrExprKind::Try { expr }) = value_at(at, args) else { return false };
+fn is_this_program(at: &CommandAt, args: &[IrExpr], hoisted: &Hoisted) -> bool {
+    let Some(IrExprKind::Unwrap { expr } | IrExprKind::Try { expr }) = value_at(at, args, hoisted) else { return false };
     matches!(&expr.kind, IrExprKind::Call { target: CallTarget::Module { module, func, .. }, .. }
         if module.as_str() == "process" && func.as_str() == "current_exe")
 }
@@ -170,23 +184,25 @@ fn store_names() -> &'static StoreNames {
     })
 }
 
-struct Uses {
+struct Uses<'a> {
     found: Vec<PlaceUse>,
+    vars: &'a VarTable,
+    hoisted: Hoisted,
 }
 
-impl Uses {
+impl Uses<'_> {
     fn record(&mut self, module: &str, func: &str, args: Option<&[IrExpr]>, line: Option<usize>) {
         if almide_types::stdlib_info::is_signals_process_stdlib_fn(module, func) {
             self.found.push(PlaceUse { kind: PlaceKind::Proc, place: Some(SIGNAL_COMMAND.to_string()), callee: format!("{module}.{func}"), line });
         }
         if let Some((at, shown)) = store_names().get(&(module.to_string(), func.to_string())) {
-            let place = args.and_then(|args| literal_at(&CommandAt::Arg(*at), args)).map(str::to_string);
+            let place = args.and_then(|args| literal_at(&CommandAt::Arg(*at), args, &self.hoisted)).map(str::to_string);
             self.found.push(PlaceUse { kind: PlaceKind::Kv, place, callee: shown.clone(), line });
         }
         for (mark, index) in MARKS {
             let Some(at) = marked(mark, *index).get(&(module.to_string(), func.to_string())) else { continue };
             let place = args.zip(at.as_ref()).and_then(|(args, at)| {
-                if *mark == "spawns_process" && is_this_program(at, args) { Some(SELF_COMMAND) } else { literal_at(at, args) }
+                if *mark == "spawns_process" && is_this_program(at, args, &self.hoisted) { Some(SELF_COMMAND) } else { literal_at(at, args, &self.hoisted) }
             });
             let place = place.map(str::to_string);
             for kind in kinds_of(mark, module, func) {
@@ -196,7 +212,18 @@ impl Uses {
     }
 }
 
-impl IrVisitor for Uses {
+impl IrVisitor for Uses<'_> {
+    fn visit_stmt(&mut self, s: &IrStmt) {
+        if let IrStmtKind::Bind { var, value, .. } = &s.kind
+            && let held = self.vars.get(*var)
+            && held.synthetic
+            && held.name.as_str().starts_with(HOISTED)
+        {
+            self.hoisted.insert(*var, value.clone());
+        }
+        almide::ir::visit::walk_stmt(self, s);
+    }
+
     fn visit_expr(&mut self, e: &IrExpr) {
         let line = e.span.map(|s| s.line);
         match &e.kind {
@@ -240,26 +267,26 @@ pub(crate) fn kinds_granted(allowed: &std::collections::HashSet<Effect>) -> Vec<
 /// the kv docs hold a handle, and its name is one the package names (#5152).
 pub(crate) fn uses(ir: &IrProgram, map: &EffectMap, kind: RunKind) -> BTreeMap<String, ScopedUses> {
     let mut out: BTreeMap<String, ScopedUses> = BTreeMap::new();
-    let mut scan = |fe: Option<&almide::ir::effect::FunctionEffects>, bodies: &mut dyn Iterator<Item = &IrExpr>| {
+    let mut scan = |fe: Option<&almide::ir::effect::FunctionEffects>, vars: &VarTable, bodies: &mut dyn Iterator<Item = &IrExpr>| {
         let Some(fe) = fe else { return };
         if fe.library {
             return;
         }
         let Some(in_tests) = super::grant_gate::judged_in_tests(fe, kind) else { return };
-        let mut uses = Uses { found: Vec::new() };
+        let mut uses = Uses { found: Vec::new(), vars, hoisted: Hoisted::new() };
         bodies.for_each(|body| uses.visit_expr(body));
         let scoped = out.entry(fe.package.clone()).or_default();
         if in_tests { scoped.tests.extend(uses.found) } else { scoped.program.extend(uses.found) }
     };
     for f in &ir.functions {
-        scan(map.functions.get(f.name.as_str()), &mut std::iter::once(&f.body));
+        scan(map.functions.get(f.name.as_str()), &ir.var_table, &mut std::iter::once(&f.body));
     }
-    scan(map.top_levels.get("<top-level>"), &mut ir.top_lets.iter().map(|l| &l.value));
+    scan(map.top_levels.get("<top-level>"), &ir.var_table, &mut ir.top_lets.iter().map(|l| &l.value));
     for m in &ir.modules {
         for f in &m.functions {
-            scan(map.functions.get(&format!("{}.{}", m.name, f.name)), &mut std::iter::once(&f.body));
+            scan(map.functions.get(&format!("{}.{}", m.name, f.name)), &m.var_table, &mut std::iter::once(&f.body));
         }
-        scan(map.top_levels.get(&format!("{}.<top-level>", m.name)), &mut m.top_lets.iter().map(|l| &l.value));
+        scan(map.top_levels.get(&format!("{}.<top-level>", m.name)), &m.var_table, &mut m.top_lets.iter().map(|l| &l.value));
     }
     out
 }

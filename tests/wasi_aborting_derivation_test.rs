@@ -43,7 +43,6 @@ fn novel_a_fresh_intrinsic_reaching_an_aborting_call_is_derived_unavailable() {
 /// wraps it. A derived fn with no row here fails the test — the table cannot
 /// fall behind the derivation.
 const PUBLIC_CALLS: &[(&str, &str, &str)] = &[
-    ("linux.power_off", "linux", "linux.power_off()!"),
     ("process.pid", "process", "let _ = process.pid()"),
     (
         "process.__os_spawn_detached",
@@ -51,29 +50,6 @@ const PUBLIC_CALLS: &[(&str, &str, &str)] = &[
         "let _ = process.spawn_detached(process.ProcessCommand { cmd: \"/bin/true\", args: [] }, \"detached.log\")!",
     ),
     ("unix.__os_shm_create", "unix", "let _ = unix.shm_create(4096)!"),
-    ("wasmhost.__os_prepare", "wasmhost", "let _ = wasmhost.prepare(wasmhost.guest(\"g\"), bytes.new(), wasmhost.GuestCommand {}, 0)!"),
-    ("wasmhost.__os_invoke", "wasmhost", "let _ = wasmhost.invoke(wasmhost.guest(\"g\"), wasmhost.GuestCall {})!"),
-    (
-        "wasmhost.__os_invoke_with",
-        "wasmhost",
-        "let _ = wasmhost.invoke_with(wasmhost.guest(\"g\"), wasmhost.GuestCall {}, wasmhost.GuestPolicy { sockets: false, lookups: false, socket: (u, a, p) => wasmhost.Deny, lookup: (n) => none, request: (r) => wasmhost.Refuse, sent: (r, s) => () })!",
-    ),
-    (
-        "wasmhost.__os_listen",
-        "wasmhost",
-        "let _ = wasmhost.listen(bytes.new(), wasmhost.GuestCommand {}, wasmhost.GuestService { port: 0 })!",
-    ),
-    (
-        "wasmhost.__serve",
-        "wasmhost",
-        "wasmhost.serve(wasmhost.GuestSite { id: 1, port: 1 }, wasmhost.answers(wasmhost.GuestPolicy { sockets: false, lookups: false, socket: (u, a, p) => wasmhost.Deny, lookup: (n) => none, request: (r) => wasmhost.Refuse, sent: (r, s) => () }))!",
-    ),
-    ("wasmhost.__os_run", "wasmhost", "let _ = wasmhost.run(bytes.new(), wasmhost.GuestCommand {})!"),
-    (
-        "wasmhost.__os_run_with",
-        "wasmhost",
-        "let _ = wasmhost.run_with(bytes.new(), wasmhost.GuestCommand {}, wasmhost.GuestPolicy { sockets: false, lookups: false, socket: (u, a, p) => wasmhost.Deny, lookup: (n) => none, request: (r) => wasmhost.Refuse, sent: (r, s) => () })!",
-    ),
 ];
 
 /// Every derived fn is refused by `check --target wasi` through its public

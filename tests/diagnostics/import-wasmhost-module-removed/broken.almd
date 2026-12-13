@@ -1,0 +1,7 @@
+import wasmhost
+
+effect fn main() -> Unit = {
+  let wasm = bytes.new()
+  let ran = wasmhost.run(wasm, wasmhost.GuestCommand {})!
+  println(int.to_string(ran.code))
+}

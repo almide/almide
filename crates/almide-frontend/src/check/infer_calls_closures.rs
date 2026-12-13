@@ -908,11 +908,13 @@ impl Checker {
             if body_resolved.is_result() {
                 self.constrain(chan_ty.clone(), ret_ty, "fallible lambda body");
             } else if body_resolved != Ty::Never {
-                self.constrain(channel_ok, ret_ty, "fallible lambda body");
+                self.constrain(channel_ok.clone(), ret_ty, "fallible lambda body");
             }
+            self.check_lambda_elses(&chan_ty, Some(&channel_ok));
             self.close_lambda_channel(true);
             return Ty::Fn { params: param_tys, ret: Box::new(chan_ty), is_effect: false };
         }
+        self.check_lambda_elses(&ret_ty, None);
         self.close_lambda_channel(false);
         Ty::Fn { params: param_tys, ret: Box::new(ret_ty), is_effect: false }
     }

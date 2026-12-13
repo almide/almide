@@ -113,6 +113,9 @@ pub const VERDICTS: &[Verdict] = &[
     Verdict { func: "net.tcp_local_port", holds: "v > 0 and v < 65536", canon: "1", domain: &[] },
     Verdict { func: "net.udp_local_port", holds: "v > 0 and v < 65536", canon: "1", domain: &[] },
     Verdict { func: "process.child_pid", holds: "v > 0", canon: "1", domain: &[] },
+    // Its ok payload is the child's pid (#5171: a campaign printed it and read
+    // two runs' pids as a divergence).
+    Verdict { func: "process.spawn_detached", holds: "v > 0", canon: "1", domain: &[] },
     // Whether a child has ended when `poll` looks is the host's timing:
     // `none`, or its outcome. The program goes on with the outcome `wait`
     // answers, which no earlier poll changes.

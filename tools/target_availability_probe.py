@@ -114,7 +114,6 @@ NOMINAL = {
     "Rng": ("random.seeded(1)", "random.seeded", "random"),
     # A capability root over the probe's own working directory.
     "FsRoot": ('fs.open_root(".")!', "fs.open_root", "fs"),
-    "Preopen": ('fs.preopen_read(".", "/d")!', "fs.preopen_read", "fs"),
     "SafeHtml": ("html.empty()", "html.empty", "html"),
     # A typed response body (ADR-0032): only `http.typed` makes one.
     "TypedBody": ('http.typed("text/csv", bytes.from_string("x"))', "http.typed", "http"),
@@ -149,8 +148,6 @@ NOMINAL = {
     # (a literal name, E123) make one.
     "KvStore": ('kv.store("probe")', "kv.store", "kv"),
     "KvSecrets": ('kv.secrets("probe")', "kv.secrets", "kv"),
-    # ADR-0043: a prepared guest's handle; only `wasmhost.guest` makes one.
-    "Guest": ('wasmhost.guest("probe")', "wasmhost.guest", "wasmhost"),
     # ADR-0031: a writable Region is a fresh allocation; only `ffi.alloc`
     # (and the read-only `ffi.region` over a Bytes) makes one.
     "Region": ("ffi.alloc(8)!", "ffi.alloc", "ffi"),

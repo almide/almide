@@ -1,0 +1,6 @@
+import process
+
+effect fn main() -> Unit = {
+  let out = process.exec("true", [])!
+  println(out)
+}

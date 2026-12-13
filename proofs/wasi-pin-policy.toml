@@ -85,5 +85,5 @@ evidence = [
   "wasm-tools 0.262.0 release 2026-10-13 (crates.io publish time of wasmparser 0.262.0); `Payload::CodeSectionStart { range }` became `unchecked_range`, the only API change this tree touches",
   "wasm-tools 0.263.0 release 2026-10-30 (crates.io publish time of wasmparser 0.263.0); `MemArg.memory_index` became `target: MemArgTarget` plus `ordering`, the only API change this tree touches (its Debug spelling moves the section-dump goldens)",
   "wasm-tools 0.264.0 (crates.io; dependabot #5080); `SizeAlign::fill`, `Resolve::push_flat` and `Resolve::wasm_signature` take a `WorldId`, the only API change this tree touches",
-  "wasmtime, wasmtime-wasi and wasmtime-wasi-http 51.0.1 2026-12-04 (the CLI release's commit af889753a; dependabot #4990, #4987, #4988); the embedded host and the wasmhost runtime built with no source change",
+  "wasmtime, wasmtime-wasi and wasmtime-wasi-http 51.0.1 2026-12-04 (the CLI release's commit af889753a; dependabot #4990, #4987, #4988); the embedded host built with no source change",
 ]

@@ -677,16 +677,6 @@ mod ordered_tests {
         assert!(!super::is_ordered_stdlib_fn("kv", "store"));
         assert!(!super::is_ordered_stdlib_fn("kv", "limits"));
         assert!(super::is_ordered_stdlib_fn("process", "run_code"));
-        // A guest can write what its directories open to it (ADR-0043).
-        assert!(super::is_ordered_stdlib_fn("wasmhost", "run"));
-        assert!(super::is_ordered_stdlib_fn("wasmhost", "run_with"));
-        assert!(super::is_ordered_stdlib_fn("wasmhost", "prepare"));
-        assert!(super::is_ordered_stdlib_fn("wasmhost", "invoke"));
-        assert!(super::is_ordered_stdlib_fn("wasmhost", "invoke_with"));
-        assert!(super::is_ordered_stdlib_fn("wasmhost", "listen"));
-        assert!(super::is_ordered_stdlib_fn("wasmhost", "serve"));
-        assert!(super::is_ordered_runtime_symbol("almide_rt_wasmhost___os_run"));
-        assert!(super::is_ordered_runtime_symbol("almide_rt_wasmhost___os_run_with"));
         // A child started with bytes on its stdin, a detached child that
         // appends to its log (#5129, #5128), and an append that waits for the
         // disk (#5132) write state a sibling arm can observe.
@@ -695,13 +685,8 @@ mod ordered_tests {
         assert!(super::is_ordered_runtime_symbol("almide_rt_process___os_output_bytes"));
         assert!(super::is_ordered_runtime_symbol("almide_rt_process___os_spawn_detached"));
         assert!(super::is_ordered_stdlib_fn("fs", "append_text_synced"));
-        // The workload, a mount and the network are the system's own state (ADR-0044).
-        for f in ["start_workload", "wait_workload", "power_off", "mount", "interface_up", "add_address", "set_default_route"] {
-            assert!(super::is_ordered_stdlib_fn("linux", f), "linux.{f}");
-        }
-        assert!(!super::is_ordered_stdlib_fn("linux", "since_boot_ns"));
         assert!(super::is_ordered_stdlib_fn("fs", "append_text_private"));
-        assert_eq!(t.len(), 82, "{t:?}");
+        assert_eq!(t.len(), 57, "{t:?}");
     }
 
     #[test]

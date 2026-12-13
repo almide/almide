@@ -131,22 +131,6 @@ The per-function, per-route availability is recorded in
 [`target-availability.toml`](../../proofs/target-availability.toml), not inferred
 from the presence of a WIT case. ADR-0025 records the private-host decision.
 
-### On wasm: the private `almide:wasmhost/run` import
-
-Running a WebAssembly guest (`wasmhost.run`, the `Wasm` capability) takes
-the same route, through
-[`run.wit`](../../crates/almide-wasm-run/wit/wasmhost/run.wit) (ADR-0043):
-
-- The embedded core host serves op 158 (and 159 to 161 and 166 to 168, the
-  rest of `wasmhost`) with the engine native runs
-  (`crates/almide-rt-core/src/wasmhost_core.rs`), and judges each directory
-  handed to the guest by its `[permissions] fs` first.
-- A stock-p1 artifact that runs a guest imports `almide:wasmhost/run::call`
-  and exports `cabi_realloc`; a runtime that does not implement the import
-  refuses the artifact at instantiation.
-- Component routes do not declare this interface; a component build is
-  refused with E081.
-
 
 ## Wasm Imports and Host Scoping
 

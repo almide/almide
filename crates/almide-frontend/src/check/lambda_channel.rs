@@ -73,6 +73,9 @@ pub(crate) struct Channel {
     /// Where a typed ε came from, when the checker saw it cheaply: the typed
     /// slot the lambda was passed to, or the enclosing fn's `)!` (D3-1).
     pub source: Option<String>,
+    /// The value each `guard` / `guard let` else returns from the lambda, and
+    /// where it stands: held to the lambda's result when it closes (#5223).
+    pub elses: Vec<(Ty, Option<Span>)>,
 }
 
 #[derive(Default, Debug, Clone)]
@@ -105,7 +108,7 @@ impl Checker {
     pub(super) fn open_lambda_channel(&mut self, eps: Ty) {
         let owner = self.current_fn.as_ref().map(|f| f.0);
         let source = self.lambda_channels.pending_source.take();
-        self.lambda_channels.open.push(Channel { eps, operands: Vec::new(), owner, source });
+        self.lambda_channels.open.push(Channel { eps, operands: Vec::new(), owner, source, elses: Vec::new() });
     }
 
     /// The call's argument loop: the lambda argument about to be inferred lands
@@ -140,6 +143,43 @@ impl Checker {
                 ch.source = Some("the enclosing fn's error type, which the call's `!` propagates into".to_string());
             }
         }
+    }
+
+    /// A guard's else in the innermost lambda returns `ty` from it.
+    pub(super) fn record_lambda_else(&mut self, ty: Ty) {
+        let span = self.current_span;
+        if let Some(ch) = self.lambda_channels.open.last_mut() {
+            ch.elses.push((ty, span));
+        }
+    }
+
+    /// Hold every guard else of the closing lambda to its result (#5223). A
+    /// fallible lambda returns `Result[ok, ε]`: a `Result` else fits its ok
+    /// side here (its error already joined ε), a plain value is wrapped like
+    /// the tail. Any other lambda returns the else as it is.
+    pub(super) fn check_lambda_elses(&mut self, ret: &Ty, fallible_ok: Option<&Ty>) {
+        let Some(elses) = self.lambda_channels.open.last_mut().map(|ch| std::mem::take(&mut ch.elses)) else { return };
+        let saved = self.current_span;
+        for (ty, span) in elses {
+            // The decided types, not their variables: a bound variable takes a
+            // second type without a word (`unify_infer`).
+            let (ret, fallible_ok) = (resolve_ty(ret, &self.uf), fallible_ok.map(|ok| resolve_ty(ok, &self.uf)));
+            let now = resolve_ty(&ty, &self.uf);
+            if now == Ty::Never {
+                continue;
+            }
+            self.current_span = span;
+            match (fallible_ok, &now) {
+                (Some(ok), Ty::Applied(TypeConstructorId::Result, args)) => {
+                    if let Some(else_ok) = args.first() {
+                        self.constrain(ok, else_ok.clone(), "guard else");
+                    }
+                }
+                (Some(ok), _) => self.constrain(ok, now, "guard else"),
+                (None, _) => self.constrain(ret, now, "guard else"),
+            }
+        }
+        self.current_span = saved;
     }
 
     /// The lambda's body is inferred. `fallible`: it used its channel. The

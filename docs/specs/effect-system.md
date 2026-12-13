@@ -566,8 +566,8 @@ Tests: `tests/review_rulings_test.rs` (`a_parent_name_is_refused_even_when_every
 | — | `Fan` | `fan` |
 | — | `Abort` | `panic`, a failing `assert*`, `process.exit` (`panic` and a failing assert also write `IO.stderr`) |
 | — | `KV` | `kv`: every operation on a store (`get`, `set`, `delete`, `take`, `update` and their `_secret` twins, and `incr`). Naming a store (`kv.store`, `kv.secrets`, the `_with_limits` forms, `kv.limits`) carries none. No parent grants it: a store outlives the request that wrote it (ADR-0040) |
-| — | `Wasm` | `wasmhost.run`: running a WebAssembly guest (ADR-0043). No parent grants it, and it grants nothing else: a guest reaches what its command opens to it |
-| — | `System` | `linux`: changing the system the program runs on — mounts, network interfaces, power, being the first process its orphans and signals go to (ADR-0044). `linux.start_workload` carries `Proc` too. No parent grants it |
+| — | `Wasm` | running a WebAssembly guest (ADR-0043). No stdlib function carries it: the module that ran a guest left the standard library and returns as a package. No parent grants it, and it grants nothing else |
+| — | `System` | changing the system the program runs on — mounts, network interfaces, power, being the first process its orphans and signals go to (ADR-0044). No stdlib function carries it: the `linux` module left the standard library and returns as a package. No parent grants it |
 
 The `effects` of a module's `// @module` line in `stdlib/<module>.almd`
 is its default; a function whose operation differs declares its own leaves on

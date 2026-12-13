@@ -22,7 +22,7 @@ unsafe_code = "forbid"
 
 [package]
 name = "almide"
-version = "0.71.1"
+version = "0.72.0"
 edition = "2024"
 # Runner-class MSRV: the binary embeds the wasmtime 50 host (the commissioned
 # wasm leg). Compiler crates keep their own 1.89 claim via workspace.package.
@@ -137,8 +137,6 @@ ctrlc = "3.5"
 [dev-dependencies]
 proptest = "1"
 insta = "1"
-# tests/wasmhost_bind_test.rs: the worlds its hand-written guests are components of.
-wit-parser = "0.264"
 tempfile = "3"
 # The qualification-scoped VM (#865), run in-process by its corpus parity gate.
 almide-wasm-vm = { path = "crates/almide-wasm-vm" }

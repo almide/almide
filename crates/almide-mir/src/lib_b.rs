@@ -652,14 +652,12 @@ pub enum Capability {
     /// capability with its own id (13, `cap::KV` in almide-wasm's cert projection; 12 is
     /// that projection's PARAMETRIC). Counted at the `CallFn`, as `Net` is.
     Kv,
-    /// Running a WebAssembly guest — `wasmhost`, the manifest's `Wasm` (ADR-0043).
-    /// On wasm, host op 158 carries it (`almide:wasmhost/run`).
-    /// Its id is 14, `cap::WASM` in almide-wasm's cert projection.
+    /// Running a WebAssembly guest — the manifest's `Wasm` (ADR-0043). No host op
+    /// reaches it now. Its id is 14, `cap::WASM` in almide-wasm's cert projection.
     Wasm,
-    /// Changing the system — `linux`, the manifest's `System` (ADR-0044): mounts,
+    /// Changing the system — the manifest's `System` (ADR-0044): mounts,
     /// interfaces, power, a first process's signals and orphans. Its id is 15.
-    /// Native for Linux only: no wasm host op carries it, so almide-wasm's cert
-    /// projection names none.
+    /// No host op reaches it now, so almide-wasm's cert projection names none.
     System,
 }
 

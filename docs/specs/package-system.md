@@ -344,9 +344,8 @@ error: almide.toml:4: invalid platform `cfg(target_os = android)` in [target.'cf
 ```
 
 **Setting the allocator** (#5130). A static musl build (`--target linux-musl`)
-allocates through musl's own allocator, which is slow for allocation-heavy work
-such as compiling a `wasmhost` guest. One key in the program's `almide.toml`
-replaces it with mimalloc, with no Rust in the program:
+allocates through musl's own allocator, which is slow for allocation-heavy work.
+One key in the program's `almide.toml` replaces it with mimalloc, with no Rust in the program:
 
 ```toml
 [build]

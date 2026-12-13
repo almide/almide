@@ -70,14 +70,11 @@ fn embedded_lane_fixtures_match_native_byte_for_byte() {
         }
         let source = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         // A fixture that never returns fails here by name (120 s per run,
-        // build included) instead of holding the job until its timeout. A
-        // native program that runs a guest links wasmtime (ADR-0043), whose
-        // first build on a fresh runner takes minutes: 600 s for those.
-        let cap = if source.contains("import wasmhost") { 600 } else { 120 };
+        // build included) instead of holding the job until its timeout.
         let run = |extra: &[&str]| {
             let mut c = Command::new(almide_bin());
             c.arg("run").arg(&path).args(extra);
-            capped_run::output_capped(c, Duration::from_secs(cap))
+            capped_run::output_capped(c, Duration::from_secs(120))
                 .unwrap_or_else(|e| panic!("{} {:?}: {e}", path.display(), extra))
         };
         // #4350: a fixture that does not check fails the same way on both

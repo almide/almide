@@ -125,7 +125,7 @@ const REMOVE_KIND_STAT: &[(Capability, &str)] = &[(FsRead, "the kind lookup of t
 /// only the created path, never the random value, and cannot draw on it.
 const TEMP_NAME_ENTROPY: &[(Capability, &str)] = &[(Entropy, "the random name is part of creating the temp entry; the program sees only the created path")];
 
-use Capability::{CliArgs, Clock, Entropy, FsRead, FsWrite, Kv, Net, Process, Stdin, Stdout, System, Wasm};
+use Capability::{CliArgs, Clock, Entropy, FsRead, FsWrite, Kv, Net, Process, Stdin, Stdout};
 
 const ENV: &[Capability] = &[CliArgs];
 const CLOCK: &[Capability] = &[Clock];
@@ -140,10 +140,6 @@ const NET_READ: &[Capability] = &[Net, FsRead];
 const NET_WRITE: &[Capability] = &[Net, FsWrite];
 const PROCESS: &[Capability] = &[Process];
 const KV: &[Capability] = &[Kv];
-const WASM: &[Capability] = &[Wasm];
-const WASM_NET: &[Capability] = &[Wasm, Net];
-const SYSTEM: &[Capability] = &[System];
-const SYSTEM_PROCESS: &[Capability] = &[System, Process];
 
 /// Every admitted host op. Adding one is adding a row; the contract gate then
 /// checks it against the stdlib declaration and the runtime signature.
@@ -189,29 +185,6 @@ pub const HOST_OPS: &[HostOp] = &[
     op("kv", "__commit", "almide_rt_kv___commit", KV).result(),
     // The test runner's per-block reset (`kv.__almd_test_enter`).
     op("kv", "__scope", "almide_rt_kv___scope", KV).result(),
-    // ── wasmhost: one run of a guest, its operands spread out (ADR-0043).
-    // An err is a run that could not start ──
-    op("wasmhost", "__os_run", "almide_rt_wasmhost___os_run", WASM).result(),
-    // A run whose network a policy decides: the runtime sends what the
-    // policy forwards, so the call reaches the network too (#5136).
-    op("wasmhost", "__os_run_with", "almide_rt_wasmhost___os_run_with", WASM_NET).result(),
-    // A guest prepared once, and its runs (#5137).
-    op("wasmhost", "__os_prepare", "almide_rt_wasmhost___os_prepare", WASM).result(),
-    op("wasmhost", "__os_invoke", "almide_rt_wasmhost___os_invoke", WASM).result(),
-    op("wasmhost", "__os_invoke_with", "almide_rt_wasmhost___os_invoke_with", WASM_NET).result(),
-    // A component on an address (#5138): bound, then served by the program's
-    // own answers to what its guest asks.
-    op("wasmhost", "__os_listen", "almide_rt_wasmhost___os_listen", WASM_NET).result(),
-    op("wasmhost", "__serve", "almide_rt_wasmhost___serve", WASM_NET).result().by_value(&[2]),
-    // ── linux: a system's first process (ADR-0044), native for Linux only ──
-    op("linux", "start_workload", "almide_rt_linux_start_workload", SYSTEM_PROCESS).result(),
-    op("linux", "__os_wait_workload", "almide_rt_linux___os_wait_workload", SYSTEM).result(),
-    op("linux", "power_off", "almide_rt_linux_power_off", SYSTEM).result(),
-    op("linux", "since_boot_ns", "almide_rt_linux_since_boot_ns", CLOCK),
-    op("linux", "__os_mount", "almide_rt_linux___os_mount", SYSTEM).result(),
-    op("linux", "interface_up", "almide_rt_linux_interface_up", SYSTEM).result(),
-    op("linux", "__os_add_address", "almide_rt_linux___os_add_address", SYSTEM).result(),
-    op("linux", "__os_set_default_route", "almide_rt_linux___os_set_default_route", SYSTEM).result(),
     // ── io ──
     op("io", "print", "almide_rt_io_print", OUT),
     // stderr rides the output capability, as the eprintln self-host does.
@@ -283,9 +256,6 @@ pub const HOST_OPS: &[HostOp] = &[
     // The call handle (#2631): start and the four verbs over it.
     wrapper("http", "start", "__call_start", "almide_rt_http___call_start", NET).result(),
     op("http", "__call_start", "almide_rt_http___call_start", NET).result(),
-    // http.start_to (#5134): start, to given addresses.
-    wrapper("http", "start_to", "__start_call_to", "almide_rt_http___start_call_to", NET).result(),
-    op("http", "__start_call_to", "almide_rt_http___start_call_to", NET).result(),
     op("http", "poll", "almide_http_call_poll", NET),
     op("http", "read_new", "almide_http_call_read_new", NET),
     op("http", "wait", "almide_http_call_wait", NET).result(),

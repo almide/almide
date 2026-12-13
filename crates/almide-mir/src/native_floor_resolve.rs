@@ -256,7 +256,7 @@ mod host_tests {
     /// it, a payload's type included, still refuses.
     #[test]
     fn a_declared_type_is_the_programs_whatever_the_runtime_calls_its_own() {
-        let private = ["Moved", "Message", "Answer"];
+        let private = ["Disposition", "PollFd", "IoVec"];
         for name in private {
             assert!(runtime_index().defined.contains(name) && !runtime_index().items.contains_key(name), "{name}: no longer a private runtime name");
             let reached = |text: String| runtime_items_named_by(&text).map(|items| items.len());

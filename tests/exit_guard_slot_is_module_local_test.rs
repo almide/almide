@@ -85,7 +85,7 @@ fn a_module_level_exit_does_not_borrow_the_programs_var_table() {
     }
     let dir = scratch(
         "module-exit",
-        "allow = [\"IO.stdout\", \"IO.stderr\", \"Abort\"]\n",
+        "allow = [\"IO.stdout\", \"Abort\"]\n",
         &[
             ("runner.almd", RUNNER),
             ("main.almd", "import self.runner\neffect fn main() -> Unit = runner.run(0)!\n"),
@@ -110,7 +110,7 @@ fn the_range_rule_still_holds_from_a_module() {
     }
     let dir = scratch(
         "module-exit-range",
-        "allow = [\"IO.stdout\", \"IO.stderr\", \"Env.read\", \"Abort\"]\nenv = []\n",
+        "allow = [\"IO.stdout\", \"Env.read\", \"Abort\"]\nenv = []\n",
         &[
             ("runner.almd", RUNNER),
             (

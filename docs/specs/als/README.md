@@ -143,11 +143,11 @@
 | [ALS-R22](./runtime.md#als-r22-permissions-を書かないプロジェクト) | `[permissions]` を書かないプロジェクト | C-484 |
 | [ALS-R23](./runtime.md#als-r23-許可は届くものとちょうど同じ) | 許可は届くものとちょうど同じ | C-485 |
 | [ALS-R24](./runtime.md#als-r24-ネイティブだけのプロセス操作) | ネイティブだけのプロセス操作 | C-490 |
-| [ALS-R25](./runtime.md#als-r25-linux-の最初のプロセス) | Linux の最初のプロセス | C-493 |
-| [ALS-R26](./runtime.md#als-r26-linux-のマウントとネットワークのインターフェース) | Linux のマウントとネットワークのインターフェース | C-494 |
-| [ALS-R27](./runtime.md#als-r27-wasmhost-のゲストの通信) | wasmhost のゲストの通信 | C-495, C-496 |
-| [ALS-R28](./runtime.md#als-r28-wasmhost-の用意したゲスト) | wasmhost の用意したゲスト | C-497 |
-| [ALS-R29](./runtime.md#als-r29-wasmhost-のコンポーネントの公開) | wasmhost のコンポーネントの公開 | C-498 |
+| [ALS-R25](./runtime.md#als-r25-linux-の最初のプロセス（削除）) | Linux の最初のプロセス（削除） | C-493 |
+| [ALS-R26](./runtime.md#als-r26-linux-のマウントとネットワークのインターフェース（削除）) | Linux のマウントとネットワークのインターフェース（削除） | C-494 |
+| [ALS-R27](./runtime.md#als-r27-wasmhost-のゲストの通信（削除）) | wasmhost のゲストの通信（削除） | C-495, C-496 |
+| [ALS-R28](./runtime.md#als-r28-wasmhost-の用意したゲスト（削除）) | wasmhost の用意したゲスト（削除） | C-497 |
+| [ALS-R29](./runtime.md#als-r29-wasmhost-のコンポーネントの公開（削除）) | wasmhost のコンポーネントの公開（削除） | C-498 |
 
 ## semantics.md — 15 section(s)
 

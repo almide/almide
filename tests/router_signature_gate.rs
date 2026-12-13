@@ -142,9 +142,9 @@ fn sweep() -> Vec<Row> {
 /// fn type (at any depth) in its runtime carrier `(A) -> Result[B, String]`
 /// (#1055, `normalize_effect_fn_types`), as the registered impl's declared
 /// signature also reads it (`stdlib_fn_ir_signatures`). Left in effect form,
-/// an effect callback returning a scalar (`wasmhost.run_with`'s `socket:
-/// effect (String, String, Int) -> Bool`) read as a scalar-returning slot
-/// against the impl's carrier-returning one.
+/// an effect callback returning a scalar (`effect (String, String, Int) ->
+/// Bool`) read as a scalar-returning slot against the impl's
+/// carrier-returning one.
 fn effect_carrier(ty: &Ty) -> Ty {
     match ty.map_children(&effect_carrier) {
         Ty::Fn { params, ret, is_effect: true } => {

@@ -12,6 +12,8 @@
 //!
 //! A one-op family is a range of one. A retired op stays inside its family's
 //! range, so its number is never handed to another family.
+//! A retired family's numbers are listed in [`RETIRED`] instead, and no
+//! family may claim them again.
 
 use std::ops::RangeInclusive;
 
@@ -39,7 +41,7 @@ pub enum OpCaps {
     PerOp(fn(i32) -> Option<&'static [u32]>),
 }
 
-use crate::cert_project::cap::{CLOCK, ENTROPY, ENV, FS_READ, FS_WRITE, KV as CAP_KV, NET, PROC as CAP_PROC, STDIN, STDOUT, WASM};
+use crate::cert_project::cap::{CLOCK, ENTROPY, ENV, FS_READ, FS_WRITE, KV as CAP_KV, NET, PROC as CAP_PROC, STDIN, STDOUT};
 
 /// The first block's ops (fs.rs, fs_meta.rs).
 fn fs_core_caps(op: i32) -> Option<&'static [u32]> {
@@ -102,13 +104,6 @@ fn abort_site_caps(op: i32) -> Option<&'static [u32]> {
 /// bytes, list, exists read; write text and remove write.
 fn fs_root_caps(op: i32) -> Option<&'static [u32]> {
     Some(if op >= 124 { &[FS_WRITE] } else { &[FS_READ] })
-}
-
-/// `run_with`'s start (159) and `invoke_with`'s (168) let the host send what
-/// the policy forwards, so each reaches the network beside running the guest; the rest of the family
-/// runs the guest only.
-fn wasmhost_caps(op: i32) -> Option<&'static [u32]> {
-    Some(if matches!(op, 159 | 168..=170) { &[WASM, NET] } else { &[WASM] })
 }
 
 /// `output_bytes` (162) starts a child; `spawn_detached` (163) starts one
@@ -185,25 +180,6 @@ op_families! {
     /// per-block reset (ADR-0020 §4, ADR-0040, #2699): the embedded host
     /// keeps the stores; no stock artifact carries them.
     KV = 152..=157 => OpCaps::All(&[CAP_KV]);
-    /// `wasmhost` (ADR-0043): a WebAssembly guest run on the host's own
-    /// wasmtime, the engine native runs — `run` (158), and `run_with`'s start
-    /// (159), next question (160) and answer (161). A stock artifact carries
-    /// them as the private `almide:wasmhost/run` import, which a stock runtime
-    /// refuses at load.
-    WASMHOST = 158..=161 => OpCaps::PerOp(wasmhost_caps);
-    /// `wasmhost`'s prepared guests (#5137): `prepare` (166), `invoke` (167)
-    /// and `invoke_with`'s start (168), whose run is answered with 160 and
-    /// 161. Carried and refused as [`WASMHOST`] is.
-    WASMHOST_PREPARED = 166..=168 => OpCaps::PerOp(wasmhost_caps);
-    /// `wasmhost`'s served component (#5138): `listen` (169) and `serve`
-    /// (170), answered with 160 and 161. Carried and refused as [`WASMHOST`]
-    /// is.
-    WASMHOST_SERVED = 169..=170 => OpCaps::PerOp(wasmhost_caps);
-    /// `http.start_to` (#5134): op 53's open, connecting only to the
-    /// addresses the frame leads with. The embedded host serves it with
-    /// native's call core; no stock artifact carries it (the function is
-    /// declared `@targets(native, embedded)`: wasi:http picks its own address).
-    HTTP_CALL_TO = 165..=165 => OpCaps::All(&[NET]);
     /// The subprocess ops a text operand cannot carry (#5129, #5128):
     /// `process.output_bytes` (162, Bytes in and out) and
     /// `process.spawn_detached` (163, which also opens its log for append).
@@ -212,6 +188,11 @@ op_families! {
     /// `@targets(native, embedded)`, so no stock artifact carries them.
     PROC_BYTES = 162..=163 => OpCaps::PerOp(proc_bytes_caps);
 }
+
+/// The numbers of families that were removed whole (158..=161 and
+/// 165..=170): no host serves them, every host answers them as an unknown
+/// operation, and no family may take them again.
+pub const RETIRED: &[RangeInclusive<i32>] = &[158..=161, 165..=170];
 
 /// The call [`FS_APPEND_BYTES`] answers for: every leg's error names it,
 /// declared here beside its op rather than in a table of fs call names.
@@ -317,6 +298,15 @@ mod tests {
             assert_eq!(caps_of(op), Some(want), "op {op}");
         }
         assert_eq!(caps_of(119), None, "an op no family declares");
+    }
+
+    /// A retired family's numbers stay out of every family.
+    #[test]
+    fn no_family_claims_a_retired_number() {
+        for op in RETIRED.iter().flat_map(|r| r.clone()) {
+            assert_eq!(family_of(op), None, "op {op} is retired");
+            assert_eq!(caps_of(op), None, "op {op} is retired");
+        }
     }
 
     /// env.os's op carries no capability exactly because env.os is declared

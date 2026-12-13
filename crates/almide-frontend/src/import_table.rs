@@ -42,6 +42,10 @@ pub struct ImportTable {
     /// (#2636). Read by `TypeEnv::lookup_ctor_in`, which the checker and
     /// lowering share, so both resolve the name the same way.
     pub declared_types: HashSet<Sym>,
+
+    /// The name a plain `import self` brings into scope: the package's own
+    /// (`pkgx.hello()`), which the written path does not say (#5256).
+    pub self_root: Option<Sym>,
 }
 
 /// Tier-1 modules every file can reach without writing an `import`, held as a
@@ -66,6 +70,7 @@ impl ImportTable {
             used: HashSet::new(),
             direct: HashMap::new(),
             declared_types: HashSet::new(),
+            self_root: None,
         }
     }
 
@@ -284,6 +289,9 @@ fn build_import_table_process_import(
 
     let (canonical, is_self) = resolve_import_canonical(path, module_name, user_modules);
     let used_name = resolve_import_used_name(path, alias, is_self, &canonical);
+    if is_self && path.len() == 1 && alias.is_none() {
+        table.self_root = Some(sym(&used_name));
+    }
 
     let import_spelling = path.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(".");
     if !check_import_collision(&used_name, &canonical, &import_spelling, alias_to_canonical, diagnostics, span) {

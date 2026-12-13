@@ -215,3 +215,23 @@ test "nesting is bounded" {
   let ok_deep = string.repeat("[", 50) + string.repeat("]", 50)
   assert(not refused("a = " + ok_deep))
 }
+
+// ── hostile input ──
+// However it is spelled, a document nests at most 1000 deep, and a deep dotted
+// key costs what its text does: 10 KB of `a.a.a…` took 12 s.
+fn deep(n: Int) -> String = string.repeat("a.", n) + "b = 1"
+
+test "a dotted key and a header count toward the nesting bound" {
+  assert(result.is_ok(toml.parse(deep(999))))
+  for doc in [deep(1000), deep(100000), "[" + string.repeat("a.", 1000) + "b]", "x = {" + deep(1000) + "}"] {
+    match toml.parse(doc) {
+      ok(_) => assert(false),
+      err(e) => assert(string.contains(e, "nesting deeper than 1000")),
+    }
+  }
+}
+
+test "many deep keys under one header" {
+  let lines = list.range(0, 100) |> list.map((i) => "r${i}." + deep(900))
+  assert(result.is_ok(toml.parse(list.join(lines, "\n"))))
+}

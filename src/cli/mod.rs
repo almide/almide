@@ -149,6 +149,8 @@ pub(crate) fn effect_map_of(ir: &almide::ir::IrProgram) -> almide::ir::effect::E
 }
 
 fn judged(ir: &almide::ir::IrProgram, proj: &crate::project::Project, kind: RunKind) -> Result<(Vec<grant_gate::Refusal>, Vec<String>), String> {
+    // The compiler's own exit-code guard is not the author's output (#5225).
+    let ir = &almide::ir::exit_code::without_exit_guards(ir);
     let map = &effect_map_of(ir);
     Ok((grant_gate::refusals(ir, map, proj, kind)?, grant_gate::unreached_past_the_grant(map, proj, kind)))
 }

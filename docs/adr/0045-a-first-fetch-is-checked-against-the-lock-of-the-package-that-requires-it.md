@@ -60,7 +60,7 @@ There is no setting that picks one side. An author who re-creates a tag in good 
 
 A branch moves by design. On a first fetch the requiring package's entry gives the commit, the one its author built with, when that commit is in the history of the branch on the host. The history is read as commits only and re-hashed. When it is not there, or the host cannot send a history without files, the remote head is taken and D4 applies. After that the root's entry stands, and `almide update` advances it to the remote head as it does today.
 
-When the packages that require one branch publish different commits, none is preferred over another: the branch is resolved to its remote head and marked under D4.
+When the packages that require one branch publish different commits, none is preferred over another: the branch is resolved to its remote head and marked under D4. A package that requires the branch and publishes no commit for it (no lock, no entry, no `sum`) counts as one that disagrees. It asked for the branch, and the record of another package must not take it back to an older commit, one with a fault since repaired for instance.
 
 Once `almide update` has moved such a branch past what the requiring packages publish, no lock answers for its content, and it is marked under D4.
 
@@ -96,6 +96,7 @@ A package with git dependencies commits `almide.lock`, with an entry and a `sum`
 | D1 | root → A → B on the local git host, an empty cache, no root lock; the host serves another tree for B's tag | the tree today accepts it |
 | D1, D3 | A's lock names, for B's `main`, a commit of another branch of B: the first lock takes B's head and marks it | skipping the history check takes the foreign commit |
 | D2 | two packages whose locks give one tag two commits are refused, both named; the same with the root's lock as one side | removing the comparison lets the build through |
+| D3 | two packages require one branch, one publishing an older commit and one publishing none, in either order: the first lock takes the head | reading only the packages that publish a commit takes the older one |
 | D3 | A's branch entry is one commit behind the head: the first lock takes A's commit, `almide update` takes the head | — |
 | D4 | A with no lock, with a missing entry, and with a sum-less entry: each resolves, is named in the output, is marked in the lock and shown by `almide deps` | deleting the mark by hand fails `--locked` |
 | D4 | `--profile critical` refuses a marked entry and passes once the requiring package publishes one | dropping the check lets it through |
