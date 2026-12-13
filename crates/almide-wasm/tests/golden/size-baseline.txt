@@ -53,7 +53,7 @@
 18842	spec/wasm_cross/bytes_copy_literal_length.almd
 13806	spec/wasm_cross/bytes_copy_literal_length_in_loops.almd
 6247	spec/wasm_cross/bytes_copy_within_offset_domain.almd
-11212	spec/wasm_cross/bytes_cursor_read_domain.almd
+11142	spec/wasm_cross/bytes_cursor_read_domain.almd
 8732	spec/wasm_cross/bytes_display.almd
 1863	spec/wasm_cross/bytes_equality_call_operands.almd
 6373	spec/wasm_cross/bytes_f16.almd
@@ -74,12 +74,12 @@
 14871	spec/wasm_cross/bytes_rawptr.almd
 3206	spec/wasm_cross/bytes_repeat_product_wrap_oom.almd
 3409	spec/wasm_cross/bytes_repeat_size_ceiling.almd
-8909	spec/wasm_cross/bytes_room_boundary_matrix.almd
-9703	spec/wasm_cross/bytes_room_limit_in_loops.almd
+8860	spec/wasm_cross/bytes_room_boundary_matrix.almd
+9646	spec/wasm_cross/bytes_room_limit_in_loops.almd
 19655	spec/wasm_cross/bytes_search_edit_family.almd
 8718	spec/wasm_cross/bytes_set_on_record_field.almd
 4741	spec/wasm_cross/bytes_set_value_semantics.almd
-7100	spec/wasm_cross/bytes_store_reads_its_own_window.almd
+7005	spec/wasm_cross/bytes_store_reads_its_own_window.almd
 8742	spec/wasm_cross/bytes_temp_receiver.almd
 5382	spec/wasm_cross/bytes_to_string_err_release.almd
 3697	spec/wasm_cross/bytes_walk_reduction_fused.almd
