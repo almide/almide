@@ -320,6 +320,9 @@ fn every_accepted_key_changes_the_parse() {
     for key in TRUST_KEYS {
         let value = match *key {
             "media" => "{ \"github.com/almide/svg\" = [\"image/svg+xml\"] }",
+            "signer" => "[{ key = \"ed25519:TqURdkTzmbrFlnVMaLIYKkB9nXyKwRXihs8gYM4rmvI=\", floors = [\"no_malice\"] }]",
+            "sdk_debt" => "\"refuse\"",
+            "default_signers" => "false",
             _ => "[\"github.com/alice\"]",
         };
         let text = format!("{pkg}[trust]\n{key} = {value}\n");

@@ -177,11 +177,11 @@ fn inline_rust_in_a_reviewed_package_is_refused() {
 }
 
 #[test]
-fn a_signature_table_is_refused_until_signatures_are_read() {
+fn a_malformed_signature_is_refused() {
     let dir = reviewed();
-    edit(dir.path(), "review/native.toml", |t| format!("{t}\n[[signature]]\nkey = \"x\"\nsig = \"ed25519:AAAA\"\n"));
+    edit(dir.path(), "review/native.toml", |t| format!("{t}\n[[signature]]\nkey = \"x\"\nsig = \"ed25519:AAAA\"\nfloors = [\"no_malice\"]\n"));
     let (ok, text) = check(dir.path());
-    assert!(!ok && text.contains("writes [[signature]], which this almide does not read yet"), "{text}");
+    assert!(!ok && text.contains("error[E127]") && text.contains("a [[signature]]: the key `x` is not `ed25519:`"), "{text}");
 }
 
 #[test]
