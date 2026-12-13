@@ -1048,7 +1048,7 @@ items = [
 keys = [
   "crates/almide-frontend/src/check/intrinsic_authority.rs::Checker::reject_user_intrinsic::S1::E085",
 ]
-decides = "@intrinsic / @wasm_intrinsic / @prim_op on a fn outside the stdlib's own sources is E085 (@inline_rust is allowed: it is ⊤ and needs [permissions] native in a dependency)"
+decides = "@intrinsic / @wasm_intrinsic / @prim_op, or an attribute only the stdlib's own sources are read for (STDLIB_ONLY_ATTRS, ADR-0046 D1), on a fn outside the stdlib's own sources is E085 (@inline_rust is allowed: it is ⊤ and needs [permissions] native in a dependency)"
 from = "declaration"
 unknown = "refuse"
 unknown_note = "authority by origin (stdlib_authority); a copied stdlib layout with its own text is refused (#4100). LSP has no origin => abstains"
@@ -1057,7 +1057,9 @@ tests = [
   "tests/diagnostics/e085-intrinsic-outside-stdlib",
   "tests/diagnostics/e085-wasm-intrinsic",
   "tests/diagnostics/e085-pure-intrinsic",
+  "tests/diagnostics/e085-place-judge-outside-stdlib",
   "tests/prim_op_authority_test.rs::a_user_prim_op_is_e085",
+  "tests/stdlib_only_attributes_test.rs::every_stdlib_only_attribute_is_refused_in_a_project_module",
   "tests/inline_rust_authority_test.rs::a_stdlib_directory_layout_is_not_stdlib_authority",
 ]
 control_note = "security-by-construction.md row 17 (inline Rust): dropping the E085 identity check fails inline_rust_authority_test (exit 101)"

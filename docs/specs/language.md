@@ -1,4 +1,4 @@
-> Last updated: 2026-10-18
+> Last updated: 2026-12-13
 
 # Almide Language Specification
 
@@ -371,6 +371,24 @@ authority (#3025): `prim.<fn>` and `import prim` outside the stdlib are E085,
 whose hint names the public function that wraps the floor op.
 テスト: `tests/diagnostics/e085-intrinsic-outside-stdlib/`,
 `tests/diagnostics/e085-prim-outside-stdlib/`.
+
+An attribute that only the stdlib's own declarations are read for is held to
+the same authority (ADR-0046 D1, #5276): the place and permission marks
+(`@place_judge`, `@placed_by`, `@fs_path` and the other `@fs_*` marks,
+`@env_name`, `@net_host`, `@net_url`, `@spawns_process`, `@signals_process`),
+the effect and safety marks (`@ordered`, `@memory_unsafe`, `@category`,
+`@halts`), the declarations the body and store rules read (`@header_write`,
+`@literal_media`, `@media_table`, `@script_capable`, `@store_name`,
+`@key_read`, `@key_overwrite`), `@instance_closed`, and the declarations of
+how the stdlib's own fns are lowered (`@value_op`, `@writes_within`,
+`@reads_only`, `@specializes`, `@scalar_text`, `@implements`, `@reuse`,
+`@appends`, `@consume`, `@borrow_ref`, `@rewrite`). Written anywhere else such
+an attribute would do nothing while the declaration reads as if it did, so it
+is E085, never silently ignored. The list is `STDLIB_ONLY_ATTRS`
+(`crates/almide-frontend/src/check/intrinsic_authority.rs`); an attribute
+leaves it when a decision opens it to packages.
+テスト: `tests/diagnostics/e085-place-judge-outside-stdlib/`,
+`tests/stdlib_only_attributes_test.rs`.
 
 `@pure` is checked (#3250): the fn and everything it calls has the empty
 effect set — no effect category, no output, no `panic` / `assert*` — or the

@@ -123,7 +123,21 @@ PRIM_REF_RE = re.compile(r"\bprim\.")
 PRIM_IMPORT_RE = re.compile(r"^import prim$", re.M)
 RAWPTR_RE = re.compile(r"\bHandle\b")
 FFI_IMPORT_RE = re.compile(r"^import ffi$", re.M)
-SIZED_BY_RE = re.compile(r"^[ \t]*@sized_by\([^)\n]*\)[ \t]*\n", re.M)
+# The stdlib's own declarations that E085 refuses in a user file: `@sized_by`,
+# and every attribute only the stdlib's sources are read for (STDLIB_ONLY_ATTRS
+# in crates/almide-frontend/src/check/intrinsic_authority.rs, ADR-0046 D1).
+# Each is one line in the stdlib, and nothing reads it in a copy.
+STDLIB_ONLY_ATTRS = (
+    "sized_by", "place_judge", "placed_by", "fs_path", "fs_glob", "fs_temp",
+    "fs_root", "fs_shm_dir", "fs_reads", "fs_rooted", "env_name", "net_host",
+    "net_url", "spawns_process", "signals_process", "ordered", "memory_unsafe",
+    "category", "halts", "header_write", "literal_media", "media_table",
+    "script_capable", "store_name", "key_read", "key_overwrite",
+    "instance_closed", "value_op", "writes_within", "reads_only", "specializes",
+    "scalar_text", "implements", "reuse", "appends", "consume", "borrow_ref",
+    "rewrite",
+)
+STDLIB_ATTR_RE = re.compile(r"^[ \t]*@(?:%s)\b[^\n]*\n" % "|".join(STDLIB_ONLY_ATTRS), re.M)
 PRIM_DECL_RE = re.compile(r"^((?:effect )?fn (\w+)(?:\[[^\]]*\])?\(([^)]*)\).*?) = _$")
 
 
@@ -147,9 +161,10 @@ def to_stand_in(text):
     """Point a copied stdlib source's `prim.*` at the `mprim` stand-in, and give a
     copy that handles a `Handle` (ADR-0031, was `RawPtr`) the `import ffi` a user file needs to call the
     raw-memory functions (E100, #4043); the stdlib's own sources are exempt.
-    A `@sized_by` line is dropped: it is the stdlib's own size declaration, refused
-    in a user file (E085), and no copied source is `@bounded`, so nothing reads it."""
-    text = SIZED_BY_RE.sub("", text)
+    A `@sized_by` line, and a line of any attribute only the stdlib's sources are
+    read for, is dropped: each is the stdlib's own declaration, refused in a user
+    file (E085), and nothing reads it in a copy (no copied source is `@bounded`)."""
+    text = STDLIB_ATTR_RE.sub("", text)
     if RAWPTR_RE.search(text) and not FFI_IMPORT_RE.search(text):
         text = "import ffi\n" + text
     had_import = PRIM_IMPORT_RE.search(text) is not None
