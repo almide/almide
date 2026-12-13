@@ -387,7 +387,9 @@ impl LowerCtx {
         }
         // A native snapshot of a borrowed parameter still denotes its real
         // block, including heap-element lists and tagged aggregate payloads.
-        if crate::lower::owned_tco_slots() && self.param_values.contains(&src) {
+        if crate::native_inout::is_lowering_inout_var(*id)
+            || (crate::lower::owned_tco_slots() && self.param_values.contains(&src))
+        {
             self.seed_faithful_read_shape(dst, ty);
             self.seed_variant_read_shape(dst, ty);
         }
