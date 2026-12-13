@@ -1199,6 +1199,7 @@ impl BoundedCx<'_, '_> {
             consts: Vec::new(),
             loop_depth: 1,
             alloc_memo: self.alloc_memo,
+            declared: self.declared,
         };
         probe.walk_expr(body);
         let allocates = scratch
