@@ -4,4 +4,4 @@ import fs
 
 effect fn open_config(path: String) -> String = fs.read_text(path)!
 
-effect fn main() -> Unit = println(open_config("app.toml"))
+effect fn main() -> Unit = println(open_config("app.toml")!)
