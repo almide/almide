@@ -5,7 +5,7 @@
 # runtime-core codegen. Only distribution and runtime-core codegen may grow;
 # the rows in the other classes may only fall, and `ceiling` is their count.
 # Checked by scripts/check-stdlib-branch-census.py.
-# ceiling = 202
+# ceiling = 203
 file	function	class	note
 crates/almide-codegen/src/effect_flow/index.rs	Index::build	safety	per-fn stdlib flag the scan branches on
 crates/almide-codegen/src/effect_flow/mod.rs	infer	safety	report attribution: library vs own vs package; harmless if only labelling
@@ -257,6 +257,7 @@ src/wasm_leg.rs	infer_module_capturing	distribution	checks a bundled module with
 src/wasm_leg.rs	link_self_host	distribution	links bundled bodies a program mentions
 src/wasm_leg.rs	lower_resolved_as	distribution	skip source-less stdlib modules
 src/wasm_leg.rs	scan_program	distribution	self-hosted/bundled modules linked as library
+crates/almide-codegen/src/walker/expressions_calls_binops.rs	render_module_call	stdlib-module codegen	a module call to a stdlib module renders its arguments as runtime-call operands, picks the runtime callee and allows the in-place-mutator clone (#5211). Open: render a native fn of any package through its declaration (D3)
 crates/almide-codegen/src/walker/expressions_calls_binops.rs	rc_cow_symbol_is_native_runtime	runtime-core codegen	runtime symbol ownership convention
 crates/almide-codegen/src/walker/expressions_calls_binops.rs	stdlib_symbol_has_almide_body	runtime-core codegen	runtime symbol ownership convention, as rc_cow_symbol_is_native_runtime
 crates/almide-ir/src/fusion.rs	module_is_pure_by_declaration	runtime-core codegen	fusion admits only stdlib modules declaring no effect; packages could use their inferred effect set

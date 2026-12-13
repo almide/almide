@@ -176,7 +176,10 @@
 # cover (an SDK module's trust written in the runtime core in prose that names
 # no runtime file or host symbol, and a row that understates its paragraph) as
 # UNCOMPENSATED: 66 -> 68. The same inventory reading.
-# uncompensated_blind_ceiling = "68"
+# 2026-12-13: the stdlib branch census gate (ADR-0046 D1) maps two limits it does
+# not cover (a branch through a name not in ORIGIN_TESTS, and a row whose class is
+# wrong) as UNCOMPENSATED: 68 -> 70. The same inventory reading.
+# uncompensated_blind_ceiling = "70"
 #
 # History of the unverified ceiling: it moved 0 -> 2 when enumerating the
 # Almide gates (#2128) brought `output-parity` and `fuzz-track-record` INTO the
@@ -2009,6 +2012,16 @@ evidence = "landing (2026-12-13): `--self-test` runs in CI and is kept as the dr
 measures = "the number of removable comments per .rs file of the CLEAN directories, read from the source with a lexer that knows string, raw string and char literals"
 varies = "2026-12-13: crates/almide-frontend/src/check read 6659 before the removal and 0 after"
 blind = "a comment in a directory not listed in CLEAN -> UNCOMPENSATED; a kept comment whose text is wrong -> UNCOMPENSATED"
+
+[[gate]]
+path = "scripts/check-stdlib-branch-census.py"
+reads = "structured"
+wired_by = ".github/workflows/ci.yml"
+class = "NEGATIVE_TESTED"
+evidence = "landing (2026-12-13, ADR-0046 D1): `--self-test` runs in CI and forges a source with a use in a method, a one-line fn, a const, a qualified `embedded::source_of` beside an unrelated `source_of`, and the same names in a comment, a string, a raw string, a `use`, a struct field, a `#[cfg(test)]` module and a `#[test]` fn, and requires exactly the six real sites; then a census with a new site, a stale row, a ceiling one low, one high and one above the base's, each refused. Over develop 9795fd3c8 the gate reads 258 sites, 202 counted, and each drill was red and restored green: a fn calling `is_any_stdlib` appended to crates/almide-ir/src/fusion.rs (new site), a row for a fn that does not exist (stale row), skip_stdlib_module reclassed from distribution to safety (203 over the ceiling 202), a base census at 201 (the ceiling rose), and the Checker::impure_callee row deleted (new site, and 201 under the ceiling)."
+measures = "the (file, function) pairs of non-test Rust under src/ and crates/*/src that name a listed origin test, against proofs/stdlib-branch-census.tsv, and the number of rows outside distribution and runtime-core codegen against its `# ceiling`"
+varies = "2026-12-13: 258 sites on develop 9795fd3c8; 259 with the drill fn added; 202, 203 and 201 counted rows across the drills"
+blind = "a branch on stdlib origin through a name not in ORIGIN_TESTS (a local helper such as proc_spawn::marked, or a new predicate) -> UNCOMPENSATED; a row whose class is wrong -> UNCOMPENSATED"
 
 [[not_a_gate]]
 path = "scripts/route-red-run.py"
