@@ -194,3 +194,11 @@ effect fn main() -> Unit = {
         "1 0 1 2 1 1 2 [\"zero\", \"more\"]\n",
     );
 }
+
+#[test]
+fn a_value_whose_type_comes_from_a_literal() {
+    refuses(
+        "fn a() -> Int = match 1.5 {\n  1 => 1,\n  _ => 0,\n}\n\nfn b() -> Int = {\n  let x = 1\n  match x {\n    2.0 => 1,\n    300 => 2,\n    _ => 0,\n  }\n}\n\nfn c() -> Int = {\n  let t = (some(3), [1.5])\n  match t {\n    (some(\"3\"), [4, ..]) => 1,\n    _ => 0,\n  }\n}\n\nfn d(n: Int8) -> Int = {\n  let y = n + 1\n  match y {\n    301 => 1,\n    5 => 2,\n    _ => 0,\n  }\n}\n",
+        &[("E001", "Float but the literal 1 "), ("E001", "Int but the literal 2.0 "), ("E001", "Int but the literal \"3\" "), ("E001", "Float but the literal 4 "), ("E024", "'301' is out of range for Int8")],
+    );
+}
