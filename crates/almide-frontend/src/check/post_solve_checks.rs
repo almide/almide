@@ -295,6 +295,48 @@ impl Checker {
         }
     }
 
+    fn validate_literal_patterns(&mut self) {
+        for site in std::mem::take(&mut self.deferred_literal_patterns) {
+            let matched = resolve_ty(&site.matched, &self.uf);
+            if types::is_inference_var(&matched).is_some() || matches!(matched, Ty::Unknown | Ty::Never | Ty::Union(_)) {
+                continue;
+            }
+            let known = self.env.resolve_named(&matched);
+            let Some((literal, shown)) = literal_pattern_type(&site.literal) else { continue };
+            let fits = match literal {
+                Ty::Int => int_type_range(&known).is_some(),
+                Ty::Float => matches!(known, Ty::Float | Ty::Float32 | Ty::Float64),
+                ref other => known == *other,
+            };
+            if !fits {
+                let mut diag = err(
+                    format!("type mismatch in match pattern: the value is {} but the literal {} is {}", matched.display(), shown, literal.display()),
+                    literal_pattern_hint(&known, &matched, &literal, &shown),
+                    format!("pattern {}", shown),
+                ).with_code("E001");
+                if let Some(s) = site.span {
+                    diag.file = self.source_file.clone();
+                    diag.line = Some(s.line);
+                    diag.col = Some(s.col);
+                    if s.end_col > s.col { diag.end_col = Some(s.end_col); }
+                }
+                self.diagnostics.push(diag);
+                continue;
+            }
+            if let Some((expr_id, raw, negated)) = int_literal_chain(&site.literal) {
+                self.deferred_int_overflow_checks.push(IntOverflowSite {
+                    expr_id, raw, negated, context_ty: Some(known), span: site.span,
+                });
+            } else if let Some((expr_id, value)) = float_literal_chain(&site.literal)
+                && value.is_finite() && (value as f32).is_infinite()
+            {
+                self.deferred_float_overflow_checks.push(FloatOverflowSite {
+                    expr_id, value, context_ty: Some(known), span: site.span,
+                });
+            }
+        }
+    }
+
     fn validate_int_overflow_literals(&mut self) {
         let checks = std::mem::take(&mut self.deferred_int_overflow_checks);
         for site in checks {
@@ -523,5 +565,28 @@ impl Checker {
             }
             _ => ty.display(),
         }
+    }
+}
+
+fn literal_pattern_type(literal: &crate::ast::Expr) -> Option<(Ty, String)> {
+    match &literal.kind {
+        ast::ExprKind::Int { raw, .. } => Some((Ty::Int, raw.clone())),
+        ast::ExprKind::Float { value, .. } => Some((Ty::Float, format!("{value:?}"))),
+        ast::ExprKind::String { value, .. } => Some((Ty::String, format!("{value:?}"))),
+        ast::ExprKind::Bool { value, .. } => Some((Ty::Bool, value.to_string())),
+        ast::ExprKind::Paren { expr } => literal_pattern_type(expr),
+        ast::ExprKind::Unary { op, operand } if op.as_str() == "-" =>
+            literal_pattern_type(operand).map(|(ty, shown)| (ty, format!("-{shown}"))),
+        _ => None,
+    }
+}
+
+fn literal_pattern_hint(known: &Ty, matched: &Ty, literal: &Ty, shown: &str) -> String {
+    match (known, literal) {
+        (Ty::Float | Ty::Float32 | Ty::Float64, Ty::Int) if shown.trim_start_matches('-').bytes().all(|b| b.is_ascii_digit()) =>
+            format!("Write `{shown}.0`. A pattern literal is compared with the value as it is, and nothing converts between Int and Float implicitly"),
+        (Ty::String, _) => format!("Write `\"{}\"` to match that text", shown.trim_matches('"')),
+        (Ty::Bool, _) => "Write `true` or `false`".to_string(),
+        _ => format!("Write a pattern of type {}: a binder (`x`), `_`, or one of its own values", matched.display()),
     }
 }

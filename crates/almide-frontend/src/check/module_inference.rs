@@ -12,6 +12,7 @@ impl Checker {
         self.validate_eq_operand_pairs();
         self.validate_unknown_named_types();
         self.validate_empty_collection_elements();
+        self.validate_literal_patterns();
         self.validate_int_overflow_literals();
         self.validate_float_overflow_literals();
         self.validate_numeric_narrowing();
@@ -137,6 +138,7 @@ impl Checker {
             self.deferred_protocol_bounds.len(),
             self.deferred_opaque_spreads.len(),
             self.deferred_eq_pair_checks.len(),
+            self.deferred_literal_patterns.len(),
         );
 
         let self_name = self.env.self_module_name.map(|s| s.to_string());
@@ -192,6 +194,7 @@ impl Checker {
         self.deferred_protocol_bounds.truncate(saved_deferred_lens.17);
         self.deferred_opaque_spreads.truncate(saved_deferred_lens.18);
         self.deferred_eq_pair_checks.truncate(saved_deferred_lens.19);
+        self.deferred_literal_patterns.truncate(saved_deferred_lens.20);
         if matches!(scope, toplet_order::TopLetScope::Entry) {
             toplet_order::adopt_top_lets(&mut self.env, toplet_order::unqualify_entry(refreshed));
         }
