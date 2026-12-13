@@ -1,13 +1,11 @@
 diff --git a/crates/almide-wasm/src/bytes_rw.rs b/crates/almide-wasm/src/bytes_rw.rs
-index 64d4c3f529..65a2698f1e 100644
 --- a/crates/almide-wasm/src/bytes_rw.rs
 +++ b/crates/almide-wasm/src/bytes_rw.rs
-@@ -124,7 +124,14 @@ impl Emitter<'_> {
+@@ -122,7 +122,13 @@ impl Emitter<'_> {
          let ih = self.hold_i64()?;
          self.f.instructions().local_set(ih);
          let site = crate::witness::bounds::site(None);
 -        self.bytes_room_one(bh, ih, count);
-+        // RE-INJECTED (#4005 operands drill): room for zero bytes.
 +        let _ = count;
 +        let mut i = self.f.instructions();
 +        i.local_get(ih).i64_const(0).i64_ge_s();

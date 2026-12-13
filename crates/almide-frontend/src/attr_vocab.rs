@@ -191,10 +191,6 @@ pub const KNOWN_FIELD_ATTRS: &[&str] = &[
     "skip_decode",
 ];
 
-/// The derive's view of one field. `ALMIDE_CONTROL_IGNORE_SKIP_DECODE=1` is
-/// the negative control of the #4108 matrix gate: it makes the derive read a
-/// `@skip_decode` field from input again, which must flip the fixture's
-/// `admin=false` cell to `admin=true` and fail it. Never set it otherwise.
 pub(crate) fn codec_field_use(attrs: &[ast::Attribute]) -> CodecFieldUse {
     let ignore_skip_decode = almide_base::env::flag("ALMIDE_CONTROL_IGNORE_SKIP_DECODE");
     let mut out = CodecFieldUse { decoded: true, encoded: true };
@@ -231,8 +227,6 @@ fn field_attr_hint(attr: &ast::Attribute) -> Option<&'static str> {
     }
 }
 
-/// E053 for a record field's attributes, plus E104 for a skip attribute on a
-/// field without a default. `field` is the field's name, for the context line.
 pub(crate) fn check_field_attrs(field: &ast::FieldType, diagnostics: &mut Vec<Diagnostic>) {
     for attr in &field.attrs {
         let name = attr.name.as_str();
