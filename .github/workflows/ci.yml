@@ -2517,10 +2517,11 @@ jobs:
           esac
           base_census="$RUNNER_TEMP/stdlib-branch-census.base.tsv"
           if [[ "$BASE" =~ ^[0-9a-f]{40}$ ]] && git fetch -q --depth=1 origin "$BASE" \
+              && git cat-file -e "$BASE:scripts/check-stdlib-branch-census.py" 2>/dev/null \
               && git show "$BASE:proofs/stdlib-branch-census.tsv" > "$base_census" 2>/dev/null; then
             python3 -I scripts/check-stdlib-branch-census.py --base-census "$base_census"
           else
-            echo "stdlib-branch-census: the base has no census; the ceiling is checked against the count only"
+            echo "stdlib-branch-census: the base has no gated census; the ceiling is checked against the count only"
             python3 -I scripts/check-stdlib-branch-census.py
           fi
 
