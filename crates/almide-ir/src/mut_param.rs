@@ -61,6 +61,9 @@ pub fn lower_mut_params_move_mode(program: &mut IrProgram) -> bool {
     // #4476: a `mut` place is written after every other operand ran; bind
     // those first when one of them can write the place's root.
     let hoisted = crate::call_writes::hoist_operands_before_mut_places(program);
+    // #5305: an Option `!` leaves through an exit the rewrite can pair. Before
+    // the collection, which asks whether every raise can be.
+    crate::mut_param_option_bang::spell_option_exits(program);
     let mut_fns = collect_mut_fns(program);
     if mut_fns.is_empty() {
         return hoisted;
@@ -869,7 +872,7 @@ fn rewrite_multi_body(func: &mut IrFunction, vt: &mut VarTable, bufs: &[(VarId, 
         strip_ok_layer(&mut old_body, ok_ty);
     }
     let ty = tuple_ty.clone();
-    pair_guard_exits(&mut old_body, channel, &tuple_ty, &mut |e| {
+    pair_guard_exits(&mut old_body, channel.then_some(&orig_ty), &tuple_ty, &mut |e| {
         let span = e.span;
         let mut elements = if was_unit { vec![] } else { vec![e.clone()] };
         elements.extend(reads());
@@ -915,7 +918,7 @@ fn rewrite_unit_body(func: &mut IrFunction, mut_var: VarId, mut_ty: Ty) {
     func.ret_ty = mut_ty.clone();
     let mut old_body = std::mem::replace(&mut func.body, unit_placeholder());
     let new_ret = func.ret_ty.clone();
-    pair_guard_exits(&mut old_body, channel, &new_ret, &mut |e| IrExpr {
+    pair_guard_exits(&mut old_body, channel.then_some(&Ty::Unit), &new_ret, &mut |e| IrExpr {
         ty: mut_ty.clone(),
         span: e.span,
         def_id: None,
@@ -949,7 +952,7 @@ fn rewrite_value_body(func: &mut IrFunction, vt: &mut VarTable, mut_var: VarId, 
     if let Some(ok_ty) = &single_layer {
         strip_ok_layer(&mut old_body, ok_ty);
     }
-    pair_guard_exits(&mut old_body, channel, &tuple_ty.clone(), &mut |e| IrExpr {
+    pair_guard_exits(&mut old_body, channel.then_some(&orig_ty), &tuple_ty.clone(), &mut |e| IrExpr {
         ty: tuple_ty.clone(),
         span: e.span,
         def_id: None,
@@ -985,13 +988,16 @@ fn rewrite_value_body(func: &mut IrFunction, vt: &mut VarTable, mut_var: VarId, 
 /// A `guard c else v` in a move-mode fn's body RETURNS `v` from the fn, past
 /// the `(ret, buf)` / `buf` tail the rewrite built (#2907): the guard's value
 /// exit is paired with the buffer the same way (`pair`). A lambda's guards are
-/// the lambda's own exits and are left alone. In an EFFECT fn a raising else
-/// (`err(m)`, `err(m)!`, any Result-typed exit) is the err channel — it carries
-/// its buffer by other means (`mut_param_err_carry` pairs it, #2917) — so
-/// only a non-raising exit is paired here.
-fn pair_guard_exits(body: &mut IrExpr, is_effect: bool, new_ret: &Ty, pair: &mut dyn FnMut(IrExpr) -> IrExpr) {
+/// the lambda's own exits and are left alone. In a fn raising through an err
+/// channel (`channel`: its raw ok type) an else that is an `err(m)` / `err(m)!`
+/// is the raise itself — it carries its buffer by other means
+/// (`mut_param_err_carry` pairs it, #2917) — and any other exit is a value. A
+/// value spelled as the declared Result (`ok(v)`, a Result variable or call) is
+/// first stripped to the raw payload like a tail is ([`strip_ok_layer`]), so
+/// its err raises and its ok is paired (#5305).
+fn pair_guard_exits(body: &mut IrExpr, channel: Option<&Ty>, new_ret: &Ty, pair: &mut dyn FnMut(IrExpr) -> IrExpr) {
     struct Pairer<'a> {
-        is_effect: bool,
+        channel: Option<&'a Ty>,
         new_ret: &'a Ty,
         pair: &'a mut dyn FnMut(IrExpr) -> IrExpr,
     }
@@ -1020,13 +1026,6 @@ fn pair_guard_exits(body: &mut IrExpr, is_effect: bool, new_ret: &Ty, pair: &mut
             _ => {}
         }
     }
-    fn raises(e: &IrExpr) -> bool {
-        match &e.kind {
-            IrExprKind::Block { stmts, expr: Some(t) } if stmts.is_empty() => raises(t),
-            IrExprKind::ResultErr { .. } | IrExprKind::Unwrap { .. } | IrExprKind::Try { .. } => true,
-            _ => e.ty.result_ok_ty().is_some(),
-        }
-    }
     impl IrMutVisitor for Pairer<'_> {
         fn visit_expr_mut(&mut self, e: &mut IrExpr) {
             if !matches!(e.kind, IrExprKind::Lambda { .. }) {
@@ -1036,16 +1035,19 @@ fn pair_guard_exits(body: &mut IrExpr, is_effect: bool, new_ret: &Ty, pair: &mut
         fn visit_stmt_mut(&mut self, stmt: &mut IrStmt) {
             walk_stmt_mut(self, stmt);
             if let IrStmtKind::Guard { else_, .. } = &mut stmt.kind {
-                if self.is_effect && raises(else_) {
+                if self.channel.is_some() && crate::mut_param_err_carry::raises_err(else_) {
                     retype_raise(else_, self.new_ret);
                 } else {
+                    if let Some(ok_ty) = self.channel.filter(|t| **t != else_.ty) {
+                        strip_ok_layer(else_, ok_ty);
+                    }
                     let exit = std::mem::replace(else_, unit_placeholder());
                     *else_ = (self.pair)(exit);
                 }
             }
         }
     }
-    Pairer { is_effect, new_ret, pair }.visit_expr_mut(body);
+    Pairer { channel, new_ret, pair }.visit_expr_mut(body);
 }
 
 /// Strip the single-layer effect Result off a declared-Result effect fn's
@@ -1099,6 +1101,13 @@ fn var_read(id: VarId, ty: Ty) -> IrExpr {
     IrExpr { kind: IrExprKind::Var { id }, ty, span: None, def_id: None }
 }
 
+/// Does the `!` `wrapper` open the callee's own Option `payload`, rather than
+/// the effect channel around it? `f(a)!` on an effect fn returning `T?` is the
+/// `T?` itself; on a plain one it is the `T` inside.
+fn unwraps_option_payload(wrapper: &IrExpr, payload: &Ty) -> bool {
+    payload.option_inner().is_some() && wrapper.ty != *payload
+}
+
 /// The throwaway node `std::mem::replace` swaps in while a body is taken.
 fn unit_placeholder() -> IrExpr {
     IrExpr { kind: IrExprKind::Unit, ty: Ty::Unit, span: None, def_id: None }
@@ -1117,15 +1126,17 @@ fn unit_placeholder() -> IrExpr {
 /// a `b.items` field FieldAssigns it, and a temp (no named place) skips
 /// the writeback — native mutates an invisible temp there too.
 fn rewrite_call_sites(program: &mut IrProgram, mut_fns: &MutFns, carry: &crate::mut_param_err_carry::Carry) {
-    use crate::mut_param_err_carry::{own_buffers, settle_sites};
+    use crate::mut_param_err_carry::{own_buffers, settle_sites, Outliving};
+    let root_globals: Vec<VarId> = program.top_lets.iter().map(|tl| tl.var).collect();
     {
+        let globals = Outliving::globals(root_globals, &program.var_table);
         let vt = &mut program.var_table;
         let mut rw = CallSiteRewriter::new(mut_fns, vt, String::new(), carry);
         for func in program.functions.iter_mut() {
-            rw.own_bufs = own_buffers(func, "", mut_fns, carry);
+            rw.outliving = globals.with_buffers(own_buffers(func, "", mut_fns, carry));
             rw.visit_expr_mut(&mut func.body);
         }
-        rw.own_bufs.clear();
+        rw.outliving = globals.clone();
         for tl in &mut program.top_lets {
             rw.visit_expr_mut(&mut tl.value);
         }
@@ -1137,12 +1148,13 @@ fn rewrite_call_sites(program: &mut IrProgram, mut_fns: &MutFns, carry: &crate::
     // their call-site temporaries in the MODULE's table.
     for m in &mut program.modules {
         let scope = m.name.to_string();
+        let globals = Outliving::globals(m.top_lets.iter().map(|tl| tl.var), &m.var_table);
         let mut rw = CallSiteRewriter::new(mut_fns, &mut m.var_table, scope.clone(), carry);
         for func in m.functions.iter_mut() {
-            rw.own_bufs = own_buffers(func, &scope, mut_fns, carry);
+            rw.outliving = globals.with_buffers(own_buffers(func, &scope, mut_fns, carry));
             rw.visit_expr_mut(&mut func.body);
         }
-        rw.own_bufs.clear();
+        rw.outliving = globals.clone();
         for tl in &mut m.top_lets {
             rw.visit_expr_mut(&mut tl.value);
         }
@@ -1181,14 +1193,22 @@ struct CallSiteRewriter<'a> {
     /// over one is lowered where it is met, the rest take the Result-valued
     /// form once the walk is done.
     carry_blocks: crate::mut_param_err_carry::Sites,
-    /// The buffers the fn being walked carries on its own err arm.
-    own_bufs: std::collections::HashSet<VarId>,
+    /// The places a write is still seen in after the body being walked has
+    /// raised (`mut_param_err_carry::Outliving`).
+    outliving: crate::mut_param_err_carry::Outliving,
 }
 
 impl IrMutVisitor for CallSiteRewriter<'_> {
     fn visit_expr_mut(&mut self, expr: &mut IrExpr) {
         // Bottom-up: children first, so a mut-call argument nested inside
         // another mut-call is already rewritten when the outer one wraps.
+        if let IrExprKind::Lambda { params, body, .. } = &expr.kind {
+            let inner = self.outliving.in_closure(params, body);
+            let outer = std::mem::replace(&mut self.outliving, inner);
+            walk_expr_mut(self, expr);
+            self.outliving = outer;
+            return;
+        }
         walk_expr_mut(self, expr);
 
         // The effect-call wrapper interaction (#1207): `h(a)!` arrives here as
@@ -1203,7 +1223,7 @@ impl IrMutVisitor for CallSiteRewriter<'_> {
         // carries; err propagates before any writeback, exactly the by-reference
         // order native observes), and the tree now carries only proven shapes
         // (the C-222 bind-position unwrap + a statement Block).
-        if crate::mut_param_err_carry::propagate_site(expr, &mut self.carry_blocks, self.vt, &self.own_bufs) {
+        if crate::mut_param_err_carry::propagate_site(expr, &mut self.carry_blocks, self.vt, &self.outliving) {
             return;
         }
         if self.wrapper_rotation_applies(expr) {
@@ -1319,7 +1339,7 @@ impl<'a> CallSiteRewriter<'a> {
         scope: String,
         carry: &'a crate::mut_param_err_carry::Carry,
     ) -> Self {
-        CallSiteRewriter { mut_fns, vt, scope, carry, carry_blocks: Default::default(), own_bufs: Default::default() }
+        CallSiteRewriter { mut_fns, vt, scope, carry, carry_blocks: Default::default(), outliving: Default::default() }
     }
 
     /// Record a can-err callee's site block (#2917).
@@ -1402,7 +1422,9 @@ impl<'a> CallSiteRewriter<'a> {
                 let tail = tail.as_deref().map(|t| &t.kind);
                 match self.lookup_mut_fn(&name) {
                     Some((_, _, false, payload, _)) => {
-                        payload.result_ok_ty().is_none() && matches!(tail, Some(IrExprKind::Var { .. }))
+                        payload.result_ok_ty().is_none()
+                            && !unwraps_option_payload(expr, payload)
+                            && matches!(tail, Some(IrExprKind::Var { .. }))
                     }
                     // A was-Unit fn with several `mut` params destructures its
                     // buffer tuple under a Unit tail (#2907).
@@ -1421,7 +1443,8 @@ impl<'a> CallSiteRewriter<'a> {
     /// native mutates through `&mut` before the Result is inspected, so the
     /// write-back runs on the err path too: the wrapper moves onto the tail,
     /// after the write-back. (A declared-Result EFFECT fn pairs its stripped
-    /// ok payload, never a Result, and keeps the call rotation above.)
+    /// ok payload, never a Result, and keeps the call rotation above.) So for
+    /// a fn returning an Option whose `!` takes the payload's value (#5305).
     fn result_payload_rotation_applies(&self, expr: &IrExpr) -> bool {
         let (IrExprKind::Unwrap { expr: inner } | IrExprKind::Try { expr: inner }) = &expr.kind
         else {
@@ -1433,7 +1456,8 @@ impl<'a> CallSiteRewriter<'a> {
         };
         let IrExprKind::Call { target, .. } = &value.kind else { return false };
         let Some(name) = call_spelling(target) else { return false };
-        matches!(self.lookup_mut_fn(&name), Some((_, _, false, payload, _)) if payload.result_ok_ty().is_some())
+        matches!(self.lookup_mut_fn(&name), Some((_, _, false, payload, _))
+            if payload.result_ok_ty().is_some() || unwraps_option_payload(expr, payload))
             && matches!(tail.as_deref().map(|t| &t.kind), Some(IrExprKind::Var { .. }))
     }
 

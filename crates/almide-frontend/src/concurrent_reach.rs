@@ -1201,18 +1201,20 @@ pub(crate) fn pattern_binders(p: &Pattern) -> Vec<Sym> {
 }
 
 /// Every name that may be written: an assignment target, or an identifier
-/// passed directly as a call argument (a `mut` parameter may write it).
+/// passed directly as a call argument (a `mut` parameter may write it). A
+/// module's summary is made before its bodies are inferred, so a capitalized
+/// `var` is still a `TypeName` node here.
 fn collect_written(e: &Expr, out: &mut HashSet<Sym>) {
     ast::visit_expr(e, &mut |x| match &x.kind {
         ExprKind::Call { args, .. } => {
             for a in args {
-                if let ExprKind::Ident { name } = &a.kind {
+                if let ExprKind::Ident { name } | ExprKind::TypeName { name } = &a.kind {
                     out.insert(*name);
                 }
             }
         }
         ExprKind::Pipe { left, .. } => {
-            if let ExprKind::Ident { name } = &left.kind {
+            if let ExprKind::Ident { name } | ExprKind::TypeName { name } = &left.kind {
                 out.insert(*name);
             }
         }

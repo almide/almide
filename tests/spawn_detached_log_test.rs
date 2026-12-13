@@ -115,6 +115,8 @@ fn a_directory_flipped_to_a_link_never_carries_the_log_out_on_either_target() {
                     std::os::unix::fs::symlink(&outside, &sub).unwrap();
                     std::fs::remove_file(&sub).unwrap();
                     std::fs::rename(&aside, &sub).unwrap();
+                    // Long enough for some calls to meet the directory itself.
+                    std::thread::sleep(std::time::Duration::from_micros(200));
                 }
             })
         };

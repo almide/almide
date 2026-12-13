@@ -1,0 +1,73 @@
+// #5210: a `!` in a lambda returns the lambda's own err, where the lambda is
+// called directly too. The verified native render lowered a call of a
+// let-bound lambda as the lambda's body written in the caller, so the `!`
+// left the caller: the test (or `main`) ended with `Error: ..`.
+// tests/lambda_bang_stays_in_lambda_test.rs runs the same shapes in `main`
+// and through the standard native codegen.
+fn half(n: Int) -> Int! = if n % 2 == 0 then ok(n / 2) else err("odd ${n}")
+
+fn sized(n: Int) -> Result[Bytes, String] = if n > 9 then err("big ${n}") else ok(bytes.zeros(n))
+
+fn shown(r: Result[Bytes, String]) -> String = match r {
+  ok(b) => "ok ${bytes.len(b)}",
+  err(e) => "err ${e}",
+}
+
+test "a guard that raises at the head of an annotated effect lambda" {
+  let f: effect (Int) -> Bytes = (want) => {
+    guard want < 0 else err("enough")!
+    bytes.zeros(1)
+  }
+  assert_eq(shown(f(1)), "err enough")
+  assert_eq(shown(f(-1)), "ok 1")
+}
+
+test "a guard that raises a call's err" {
+  let f: effect (Int) -> Bytes = (n) => {
+    guard n < 0 else sized(n)!
+    bytes.zeros(5)
+  }
+  assert_eq(shown(f(12)), "err big 12")
+  assert_eq(shown(f(2)), "ok 2")
+  assert_eq(shown(f(-1)), "ok 5")
+}
+
+test "an arm that raises, heap and scalar" {
+  let b: effect (Int) -> Bytes = (n) => if n < 0 then bytes.zeros(2)
+  else sized(n)!
+  assert_eq(shown(b(12)), "err big 12")
+  assert_eq(shown(b(-1)), "ok 2")
+  let i: effect (Int) -> Int = (n) => if n < 0 then 1
+  else half(n)!
+  assert_eq(i(3), err("odd 3"))
+  assert_eq(i(4), ok(2))
+}
+
+test "a lambda that returns its Result" {
+  let g: (Int) -> Result[Int, String] = (n) => {
+    let x = half(n)!
+    ok(x + 1)
+  }
+  assert_eq(g(3) ?? 77, 77)
+  assert_eq(g(4) ?? 77, 3)
+}
+
+test "a lambda that returns an Option" {
+  let g: (List[Int]) -> Int? = (xs) => {
+    let x = list.get(xs, 1)!
+    some(x + 1)
+  }
+  assert_eq(g([1]), none)
+  assert_eq(g([1, 2]), some(3))
+}
+
+test "a statement call of a lambda that raises" {
+  var seen: List[String] = []
+  let f: effect () -> Unit = () => {
+    list.push(seen, "in")
+    guard list.len(seen) > 5 else err("stop")!
+    list.push(seen, "past")
+  }
+  let _ = f()
+  assert_eq(seen, ["in"])
+}

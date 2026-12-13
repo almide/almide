@@ -297,7 +297,7 @@ impl Emitter<'_> {
             return unsup("bind:unmapped");
         };
         // #3661: a source that dies here hands its credit over (rebind_move.rs).
-        let moved = if self.cells.contains(var) { None } else { self.take_rebind_move(value, declared) };
+        let moved = self.take_rebind_move(value, declared);
         self.lower(value, Some(declared))?;
         // RC-5: Lists and Bytes SHARE at bind — the COW judge at every
         // in-place mutation entry moved the value-semantics copy from
@@ -326,7 +326,10 @@ impl Emitter<'_> {
             let dec_cell = self.dec_cell_fn(declared);
             self.f.instructions().local_get(idx).call(dec_cell);
             self.rc_own(idx, declared);
-            self.witness_cell_bind(idx, declared, value);
+            match moved {
+                Some((_, src)) => self.empty_rebound_into_cell(idx, src),
+                None => self.witness_cell_bind(idx, declared, value),
+            }
             self.f
                 .instructions()
                 .i32_const(declared.slot_size() as i32)

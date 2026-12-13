@@ -179,6 +179,10 @@ pub struct RenderContext<'a> {
     pub target: Target,
     pub auto_unwrap: bool,
     pub is_test: bool,
+    /// A `!` here ends the test (`.unwrap()`) instead of propagating: true in
+    /// a test body and in a closure of one that has no failure channel (L9),
+    /// false in a closure whose body is a `Result` / `Option` (#5210).
+    pub bang_unwraps: bool,
     /// Shared, read-only during function rendering. `Rc` so the
     /// per-function context in `render_function` clones a pointer, not the
     /// program-wide annotation tables — the deep clone made codegen
@@ -230,7 +234,7 @@ pub type TempNumbers = std::rc::Rc<std::cell::RefCell<std::collections::HashMap<
 
 impl<'a> RenderContext<'a> {
     pub fn new(templates: &'a TemplateSet, var_table: &'a VarTable) -> Self {
-        Self { templates, var_table, indent: 0, target: Target::Rust, auto_unwrap: false, is_test: false, trace: false, ann: std::rc::Rc::new(CodegenAnnotations::default()), type_aliases: std::rc::Rc::new(std::collections::HashMap::new()), generic_types: std::rc::Rc::new(std::collections::HashSet::new()), minimal_generic_bounds: false, repr_c: false, repr_named_types: std::rc::Rc::new(std::collections::HashSet::new()), newtype_ctors: std::rc::Rc::new(std::collections::HashMap::new()), fn_err_ty: None, temps: TempNumbers::default() }
+        Self { templates, var_table, indent: 0, target: Target::Rust, auto_unwrap: false, is_test: false, bang_unwraps: false, trace: false, ann: std::rc::Rc::new(CodegenAnnotations::default()), type_aliases: std::rc::Rc::new(std::collections::HashMap::new()), generic_types: std::rc::Rc::new(std::collections::HashSet::new()), minimal_generic_bounds: false, repr_c: false, repr_named_types: std::rc::Rc::new(std::collections::HashSet::new()), newtype_ctors: std::rc::Rc::new(std::collections::HashMap::new()), fn_err_ty: None, temps: TempNumbers::default() }
     }
 
     pub fn with_target(mut self, target: Target) -> Self {
@@ -713,6 +717,27 @@ pub(crate) fn top_let_is_thread_local(ctx: &RenderContext, ty: &Ty) -> bool {
     stored_holds_rc(ctx, ty, expressions::rc_cow_needs_glue(ty), 0)
 }
 
+/// Has a value of type `ty` room for a closure: a fn type anywhere in it,
+/// through the program's type aliases and declared types, or a type variable?
+pub(crate) fn may_hold_closure(ctx: &RenderContext, ty: &Ty) -> bool {
+    fn holds(ctx: &RenderContext, ty: &Ty, depth: usize) -> bool {
+        if depth > 32 {
+            return true;
+        }
+        match ty {
+            Ty::TypeVar(_) | Ty::Unknown => true,
+            Ty::Named(name, args) => {
+                ctx.ann.fn_blocked_types.contains(name.as_str())
+                    || args.iter().any(|t| holds(ctx, t, depth + 1))
+                    || ctx.type_aliases.get(name).is_some_and(|t| holds(ctx, t, depth + 1))
+            }
+            Ty::Applied(_, args) | Ty::Tuple(args) => args.iter().any(|t| holds(ctx, t, depth + 1)),
+            _ => declarations::ty_has_fn_with(ty, &ctx.ann.fn_blocked_types),
+        }
+    }
+    holds(ctx, ty, 0)
+}
+
 /// The text `effect fn main`'s wrapper prints after `Error: ` for main's own
 /// error type `E` (#3474, C-035) — the rendering main's `!` abort gives an
 /// error: a `String` as is (also the effect channel of a main not declared
@@ -830,6 +855,7 @@ fn fn_render_context<'a>(ctx: &RenderContext<'a>, func: &IrFunction) -> RenderCo
         target: ctx.target,
         auto_unwrap: func.is_effect && !func.is_test,
         is_test: func.is_test,
+        bang_unwraps: func.is_test,
         ann: ctx.ann.clone(),
         type_aliases: ctx.type_aliases.clone(),
         generic_types: ctx.generic_types.clone(),
@@ -853,6 +879,7 @@ pub(crate) fn with_fn_err_ty<'a>(ctx: &RenderContext<'a>, fn_err_ty: Option<almi
         target: ctx.target,
         auto_unwrap: ctx.auto_unwrap,
         is_test: ctx.is_test,
+        bang_unwraps: ctx.bang_unwraps,
         ann: ctx.ann.clone(),
         type_aliases: ctx.type_aliases.clone(),
         generic_types: ctx.generic_types.clone(),
