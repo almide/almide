@@ -74,6 +74,7 @@ impl Checker {
             .or_else(|| fallible_callback_shape_hint(&exp, &act))
             .or_else(|| arity_shape_hint(&exp, &act))
             .or_else(|| self.encode_into_hint(&exp, &act))
+            .or_else(|| self.anonymous_record_hint(&exp, &act))
         {
             Some(h) => h,
             None => Self::hint_with_conversion(mismatch_hint(&c.context), &exp, &act),
@@ -156,7 +157,7 @@ impl Checker {
 
     pub(crate) fn unannotated_binding_ty(&self, value: &Ty) -> Ty {
         let written = resolve_ty_keeping_literals(value, &self.uf);
-        if matches!(written, Ty::Fn { .. }) { written } else { resolve_ty(value, &self.uf) }
+        if matches!(written, Ty::Fn { .. }) { written } else { super::types::resolve_ty_keeping_records(value, &self.uf) }
     }
 
     pub(crate) fn literal_beside_open(&self, a: &Ty, b: &Ty) -> Option<Ty> {
@@ -290,11 +291,16 @@ impl Checker {
         if literal_shape && self.foreign_opaque_record(&other).is_some() {
             return true;
         }
+        let shape = if literal_shape { self.record_shape_of(&other) } else { other.clone() };
         let ok = if literal_is_actual {
-            self.unify_infer(&other, &existing)
+            self.unify_infer(&shape, &existing)
         } else {
-            self.unify_infer(&existing, &other)
+            self.unify_infer(&existing, &shape)
         };
+        if ok && literal_shape && matches!(other, Ty::Record { .. }) && !self.uf.occurs(id, &other) {
+            self.uf.settle_record_literal(id, other);
+            return true;
+        }
         if ok
             && super::types::is_structural_record(&existing)
             && matches!(other, Ty::Named(..))
@@ -307,17 +313,46 @@ impl Checker {
 
     pub(crate) fn deferred_record_literal(&self, ty: &Ty) -> Option<Ty> {
         let id = is_inference_var(ty)?;
-        (self.uf.is_record_literal(id.0)
-            && self.uf.resolve(id.0).is_some_and(super::types::is_structural_record))
-            .then(|| ty.clone())
+        self.is_open_record_literal(id.0).then(|| ty.clone())
     }
 
     fn union_record_literal(&mut self, a: u32, b: u32) -> bool {
+        if self.uf.find(a) == self.uf.find(b) {
+            return true;
+        }
         let (ba, bb) = (self.uf.resolve(a).cloned(), self.uf.resolve(b).cloned());
+        let (a_open, b_open) = (self.is_open_record_literal(a), self.is_open_record_literal(b));
         self.uf.union(a, b);
         match (ba, bb) {
-            (Some(x), Some(y)) => self.unify_infer(&x, &y),
+            (Some(x), Some(y)) => {
+                let x = if b_open { self.record_shape_of(&x) } else { x };
+                let y = if a_open { self.record_shape_of(&y) } else { y };
+                self.unify_infer(&x, &y)
+            }
             _ => true,
+        }
+    }
+
+    fn is_open_record_literal(&self, id: u32) -> bool {
+        self.uf.is_record_literal(id) && self.uf.resolve(id).is_some_and(super::types::is_structural_record)
+    }
+
+    fn record_shape_of(&self, ty: &Ty) -> Ty {
+        if !matches!(ty, Ty::Named(..)) || self.foreign_opaque_record(ty).is_some() {
+            return ty.clone();
+        }
+        let shape = self.env.resolve_named(ty);
+        if super::types::is_structural_record(&shape) && !self.opaque_against_record(ty, &shape) { shape } else { ty.clone() }
+    }
+
+    pub(crate) fn join_record_literals(&mut self, a: &Ty, b: &Ty) {
+        let holds_literal = |t: &Ty| {
+            let mut vars = Vec::new();
+            collect_inference_vars(&resolve_ty_keeping_literals(t, &self.uf), &mut vars);
+            vars.iter().filter_map(is_inference_var).any(|v| self.is_open_record_literal(v.0))
+        };
+        if holds_literal(a) || holds_literal(b) {
+            self.unify_infer(a, b);
         }
     }
 
@@ -390,13 +425,15 @@ impl Checker {
             (Ty::Named(na, _), Ty::Named(nb, _)) => self.unify_distinct_nominals(a, b, *na, *nb),
             (Ty::Named(_, _), _) => {
                 let resolved = self.env.resolve_named(a);
-                if resolved != *a { self.unify_infer(&resolved, b) }
+                if declared_beside_anonymous(&resolved, b) { false }
+                else if resolved != *a { self.unify_infer(&resolved, b) }
                 else if self.opaque_against_record(a, b) { false }
                 else { a.compatible(b) }
             }
             (_, Ty::Named(_, _)) => {
                 let resolved = self.env.resolve_named(b);
-                if resolved != *b { self.unify_infer(a, &resolved) }
+                if declared_beside_anonymous(&resolved, a) { false }
+                else if resolved != *b { self.unify_infer(a, &resolved) }
                 else if self.opaque_against_record(b, a) { false }
                 else { a.compatible(b) }
             }
@@ -411,6 +448,30 @@ impl Checker {
         (sig.ret == *exp).then(|| {
             let bare = n.as_str().rsplit('.').next().unwrap_or(n.as_str());
             format!("'{bare}' is not a {} — its `encode` builds one: pass `x.encode()`", exp.display())
+        })
+    }
+
+    fn anonymous_record_hint(&self, exp: &Ty, act: &Ty) -> Option<String> {
+        let (named, shape, declared_expected) = match (exp, act) {
+            (Ty::Named(..), Ty::Record { .. }) => (exp, act, true),
+            (Ty::Record { .. }, Ty::Named(..)) => (act, exp, false),
+            _ => {
+                let (es, as_) = (exp.children(), act.children());
+                if es.len() != as_.len() || std::mem::discriminant(exp) != std::mem::discriminant(act) {
+                    return None;
+                }
+                return es.into_iter().zip(as_).find_map(|(e, a)| self.anonymous_record_hint(e, a));
+            }
+        };
+        if !declared_beside_anonymous(&self.env.resolve_named(named), shape) {
+            return None;
+        }
+        let (name, written) = (named.display(), shape.display());
+        let open = written.strip_suffix(" }").map_or_else(|| written.clone(), |head| format!("{head}, .. }}"));
+        Some(if declared_expected {
+            format!("`{name}` is a declared record and `{written}` is a type of its own — build the value as `{name} {{ .. }}`, or annotate it `{name}`")
+        } else {
+            format!("`{name}` is a declared record and `{written}` is a type of its own — write `{name}` in the type, or `{open}` to take any record with these fields")
         })
     }
 
@@ -459,6 +520,10 @@ impl Checker {
             _ => return None,
         })
     }
+}
+
+pub(crate) fn declared_beside_anonymous(declared: &Ty, other: &Ty) -> bool {
+    matches!((declared, other), (Ty::Record { .. }, Ty::Record { .. }))
 }
 
 pub(crate) fn distinct_declared_records(a: (almide_base::intern::Sym, &Ty), b: (almide_base::intern::Sym, &Ty)) -> bool {

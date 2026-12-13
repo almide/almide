@@ -125,6 +125,11 @@ pub(crate) fn operands_agree(env: &TypeEnv, a: &Ty, b: &Ty, sa: &LitShape, sb: &
             {
                 return false;
             }
+            if matches!((a, b), (Ty::Named(..), Ty::Record { .. }) | (Ty::Record { .. }, Ty::Named(..)))
+                && super::solving::declared_beside_anonymous(&ra, &rb)
+            {
+                return false;
+            }
             if ra != *a || rb != *b {
                 operands_agree(env, &ra, &rb, sa, sb, depth + 1)
             } else {
@@ -180,6 +185,7 @@ impl Checker {
     pub(super) fn validate_eq_operand_pairs(&mut self) {
         let sites = std::mem::take(&mut self.deferred_eq_pair_checks);
         for site in sites {
+            self.join_record_literals(&site.left.0, &site.right.0);
             let lc = resolve_ty(&site.left.0, &self.uf);
             let rc = resolve_ty(&site.right.0, &self.uf);
             if unresolved(&lc) || unresolved(&rc) {

@@ -147,6 +147,12 @@ impl UnionFind {
         id
     }
 
+    pub(crate) fn settle_record_literal(&mut self, id: u32, ty: Ty) {
+        let root = self.find(id) as usize;
+        self.bound[root] = Some(ty);
+        self.literal[root] = false;
+    }
+
     /// Is `id`'s class the deferred type of an anonymous record literal?
     pub fn is_record_literal(&self, id: u32) -> bool {
         let root = self.find(id);
@@ -178,14 +184,19 @@ impl UnionFind {
         }
         let loser_bound = self.bound[loser as usize].take();
         let literal = self.literal[winner as usize] || self.literal[loser as usize];
-        self.literal[winner as usize] = literal;
+        let written = |bound: &Option<Ty>, literal: bool| !literal && matches!(bound, Some(Ty::Record { .. }));
+        let winner_written = written(&self.bound[winner as usize], self.literal[winner as usize]);
+        let loser_written = written(&loser_bound, self.literal[loser as usize]);
+        self.literal[winner as usize] = literal && !winner_written && !loser_written;
         self.number[winner as usize] = match (&self.bound[winner as usize], &loser_bound) {
             (Some(_), Some(_)) => self.number[winner as usize] && self.number[loser as usize],
             _ => self.number[winner as usize] || self.number[loser as usize],
         };
         let take_loser = match (&self.bound[winner as usize], &loser_bound) {
             (None, _) => true,
-            (Some(w), Some(l)) => literal && is_structural_record(w) && matches!(l, Ty::Named(..)),
+            (Some(w), Some(l)) => {
+                literal && is_structural_record(w) && !winner_written && (loser_written || matches!(l, Ty::Named(..)))
+            }
             _ => false,
         };
         if take_loser {
@@ -285,6 +296,7 @@ fn spend(left: &mut u64) -> Option<()> {
 struct Memo {
     vars: std::collections::HashMap<u32, Ty>,
     lists: std::collections::HashMap<usize, Ty>,
+    settle_numbers: bool,
 }
 
 fn finish_resolution(result: Option<Ty>, budget: u64, left: u64) -> Ty {
@@ -315,6 +327,14 @@ pub fn resolve_ty_keeping_literals(ty: &Ty, uf: &UnionFind) -> Ty {
     finish_resolution(r, budget, left)
 }
 
+pub(crate) fn resolve_ty_keeping_records(ty: &Ty, uf: &UnionFind) -> Ty {
+    let budget = type_budget();
+    let mut left = budget;
+    let mut memo = Memo { settle_numbers: true, ..Memo::default() };
+    let r = resolve_keeping_literals_in(ty, uf, &mut left, &mut memo);
+    finish_resolution(r, budget, left)
+}
+
 fn resolve_keeping_literals_in(ty: &Ty, uf: &UnionFind, left: &mut u64, memo: &mut Memo) -> Option<Ty> {
     if !ty.has_infer_var() {
         spend_n(left, ty.tree_size())?;
@@ -322,7 +342,7 @@ fn resolve_keeping_literals_in(ty: &Ty, uf: &UnionFind, left: &mut u64, memo: &m
     }
     if let Ty::TypeVar(name) = ty
         && let Some(id) = name.strip_prefix('?').and_then(|n| n.parse::<u32>().ok())
-        && (uf.is_number_literal(id)
+        && ((uf.is_number_literal(id) && !memo.settle_numbers)
             || (uf.is_record_literal(id) && uf.resolve(id).is_some_and(is_structural_record)))
     {
         spend(left)?;
