@@ -179,6 +179,10 @@ pub struct RenderContext<'a> {
     pub target: Target,
     pub auto_unwrap: bool,
     pub is_test: bool,
+    /// A `!` here ends the test (`.unwrap()`) instead of propagating: true in
+    /// a test body and in a closure of one that has no failure channel (L9),
+    /// false in a closure whose body is a `Result` / `Option` (#5210).
+    pub bang_unwraps: bool,
     /// Shared, read-only during function rendering. `Rc` so the
     /// per-function context in `render_function` clones a pointer, not the
     /// program-wide annotation tables — the deep clone made codegen
@@ -230,7 +234,7 @@ pub type TempNumbers = std::rc::Rc<std::cell::RefCell<std::collections::HashMap<
 
 impl<'a> RenderContext<'a> {
     pub fn new(templates: &'a TemplateSet, var_table: &'a VarTable) -> Self {
-        Self { templates, var_table, indent: 0, target: Target::Rust, auto_unwrap: false, is_test: false, trace: false, ann: std::rc::Rc::new(CodegenAnnotations::default()), type_aliases: std::rc::Rc::new(std::collections::HashMap::new()), generic_types: std::rc::Rc::new(std::collections::HashSet::new()), minimal_generic_bounds: false, repr_c: false, repr_named_types: std::rc::Rc::new(std::collections::HashSet::new()), newtype_ctors: std::rc::Rc::new(std::collections::HashMap::new()), fn_err_ty: None, temps: TempNumbers::default() }
+        Self { templates, var_table, indent: 0, target: Target::Rust, auto_unwrap: false, is_test: false, bang_unwraps: false, trace: false, ann: std::rc::Rc::new(CodegenAnnotations::default()), type_aliases: std::rc::Rc::new(std::collections::HashMap::new()), generic_types: std::rc::Rc::new(std::collections::HashSet::new()), minimal_generic_bounds: false, repr_c: false, repr_named_types: std::rc::Rc::new(std::collections::HashSet::new()), newtype_ctors: std::rc::Rc::new(std::collections::HashMap::new()), fn_err_ty: None, temps: TempNumbers::default() }
     }
 
     pub fn with_target(mut self, target: Target) -> Self {
@@ -830,6 +834,7 @@ fn fn_render_context<'a>(ctx: &RenderContext<'a>, func: &IrFunction) -> RenderCo
         target: ctx.target,
         auto_unwrap: func.is_effect && !func.is_test,
         is_test: func.is_test,
+        bang_unwraps: func.is_test,
         ann: ctx.ann.clone(),
         type_aliases: ctx.type_aliases.clone(),
         generic_types: ctx.generic_types.clone(),
@@ -853,6 +858,7 @@ pub(crate) fn with_fn_err_ty<'a>(ctx: &RenderContext<'a>, fn_err_ty: Option<almi
         target: ctx.target,
         auto_unwrap: ctx.auto_unwrap,
         is_test: ctx.is_test,
+        bang_unwraps: ctx.bang_unwraps,
         ann: ctx.ann.clone(),
         type_aliases: ctx.type_aliases.clone(),
         generic_types: ctx.generic_types.clone(),

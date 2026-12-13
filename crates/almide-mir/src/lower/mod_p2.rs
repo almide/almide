@@ -153,6 +153,15 @@ pub(crate) fn lambda_body_propagates(body: &IrExpr) -> bool {
     f.found
 }
 
+/// May a call of this lambda be replaced by its body, lowered in the caller?
+/// Not when the body propagates: written in the caller, its `!` would leave
+/// the CALLER (in `main` and in a test it ended the process with the `Error:`
+/// line) instead of making the call's own `err` (#5210). The closure dispatch
+/// keeps the channel.
+pub(crate) fn lambda_call_inlines(body: &IrExpr) -> bool {
+    !lambda_body_propagates(body)
+}
+
 /// `e` as `fan.map(xs, <inline lambda whose body propagates>)!` / `?`: the callback.
 fn consumed_propagating_fan_map_callback(e: &IrExpr) -> Option<&IrExpr> {
     let (IrExprKind::Try { expr: inner } | IrExprKind::Unwrap { expr: inner }) = &e.kind else {

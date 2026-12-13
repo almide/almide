@@ -589,8 +589,8 @@ fn render_expr_unwrap(ctx: &RenderContext, expr: &IrExpr) -> String {
     // call, unwrap FIRST, then glue the Ok value — `AlmideRcCow::from((raw)?)` is
     // concretely typed end to end, and the arg-position `&` deref-coerces.
     // Narrow by construction: String-err only (the template's map_err
-    // variants keep their path), non-test (tests use .unwrap()).
-    if !ctx.is_test {
+    // variants keep their path), a propagating `!` (a test body uses .unwrap()).
+    if !ctx.bang_unwraps {
         if let IrExprKind::RuntimeCall { symbol, args } = &inner.kind {
             if rc_cow_symbol_is_native_runtime(symbol.as_str()) {
                 if let Ty::Applied(almide_lang::types::constructor::TypeConstructorId::Result, rargs) = &inner.ty {
@@ -609,7 +609,7 @@ fn render_expr_unwrap(ctx: &RenderContext, expr: &IrExpr) -> String {
     let s = render_expr(ctx, inner);
     // In test functions, ? cannot be used (return type is ()).
     // Use .unwrap() instead.
-    if ctx.is_test {
+    if ctx.bang_unwraps {
         format!("({}).unwrap()", s)
     } else {
         // An Option operand in a fn that does NOT return Result can only have

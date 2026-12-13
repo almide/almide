@@ -343,7 +343,7 @@ impl LowerCtx {
             IrExprKind::Lambda { params, body, .. } => (params.clone(), (**body).clone()),
             _ => return None,
         };
-        if params.len() != args.len() {
+        if params.len() != args.len() || !crate::lower::lambda_call_inlines(&body) {
             return None;
         }
         let ops_mark = self.ops.len();
@@ -440,7 +440,7 @@ impl LowerCtx {
             _ => return None,
         };
         let (params, body) = self.lambda_bindings.get(&callee_var)?.clone();
-        if params.len() != args.len() {
+        if params.len() != args.len() || !crate::lower::lambda_call_inlines(&body) {
             return None;
         }
         let ops_mark = self.ops.len();
