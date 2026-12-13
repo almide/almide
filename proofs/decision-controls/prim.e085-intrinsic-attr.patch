@@ -3,12 +3,12 @@
 diff --git a/crates/almide-frontend/src/check/intrinsic_authority.rs b/crates/almide-frontend/src/check/intrinsic_authority.rs
 --- a/crates/almide-frontend/src/check/intrinsic_authority.rs
 +++ b/crates/almide-frontend/src/check/intrinsic_authority.rs
-@@ -175,7 +175,7 @@ impl Checker {
-         else {
+@@ -295,7 +295,7 @@ impl Checker {
+         if reach.is_none() && !(native && undeclared.len() < attrs.len()) {
              return;
-         };
+         }
 -        if self.stdlib_authority() != Some(false) {
 +        if self.stdlib_authority() != Some(false) || !fn_name.is_empty() {
              return;
          }
-         let mut diagnostic = err(
+         if native {

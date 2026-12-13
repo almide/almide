@@ -46,7 +46,7 @@
 # Shrink-only ceilings (the judge refuses a count above its ceiling; lower the
 # ceiling in the PR that lowers the count; a rise is a reviewed header line
 # naming the PR and why):
-# unstamped_ceiling     = "80"
+# unstamped_ceiling     = "81"
 # unclassified_ceiling  = "0"
 # skipped_route_ceiling = "64"
 # failopen_ceiling      = "1"
@@ -282,6 +282,12 @@
 #               bindings; c3 14 runs cells observed refusing inside and outside the
 #               project; c4 controls red on adr0020-1). 83 stamped, 80 not; skipped
 #               and fail-open unchanged.
+#   2026-12-13  ADR-0046 D3, PR1 (native declaration words): one new row,
+#               native.e129-declaration-vocabulary, UNSTAMPED on entry (no novel
+#               test generator, no probe, no control run on a build VM yet), so the
+#               unstamped ceiling rises 80 -> 81 for that row only; it falls when the
+#               row is stamped. prim.e085-intrinsic-attr's control patch is re-cut to
+#               the moved stdlib-authority check (same neuter). 83 stamped, 81 not.
 
 [detector]
 # S2: constructing one of these is a refusal that never becomes a diagnostic
@@ -1070,6 +1076,31 @@ note = "intrinsic_authority.rs:157-180. The attribute list is the closed set of 
 draft = "STAMPABLE"
 control_seen = "3ac0714c94 2026-11-19 ds-1: base green, patched red"
 stamp = "3ac0714c94 2026-11-19"
+
+[[site]]
+id = "native.e129-declaration-vocabulary"
+at = "crates/almide-frontend/src/check/intrinsic_authority.rs::Checker::judge_native_declaration"
+items = [
+  "crates/almide-frontend/src/check/intrinsic_authority.rs::Checker::judge_native_declaration",
+]
+keys = [
+  "crates/almide-frontend/src/check/intrinsic_authority.rs::Checker::judge_native_declaration::S1::E129",
+]
+decides = "on a native fn (`@extern(rs|rust|c)`) outside the stdlib's own sources, a `@category` kind outside the closed set of capability kinds (Effect::ALL, ADR-0046 D7) or a place mark (`@fs_path`, `@fs_glob`, `@fs_temp`, `@fs_root`, `@fs_reads`, `@env_name`, `@net_host`, `@net_url`, `@spawns_process`) that names no String parameter of the fn is E129; a well-formed declaration is the warning E130 (decision = no: it refuses nothing, the fn keeps its package's native charge until a review record covers it, ADR-0046 D3)"
+from = "declaration"
+unknown = "refuse"
+unknown_note = "a kind is admitted only when Effect::from_name reads it (a leaf of the closed set); any other string, and any argument that is not a string, is refused. A place mark is admitted only when every name it writes is a parameter of the fn and the first is a String parameter; an empty mark, a non-identifier argument and an unknown name are refused. It runs where E085 runs (reject_user_intrinsic), after the same origin test, so the stdlib's own sources are not judged here"
+routes = { check = "runs", check_json = "runs", check_effects = "runs", run = "runs", build = "runs", test = "runs", bench = "runs", native = "runs", wasm = "runs", wasi = "runs", component = "runs", lsp = "n.a.: the editor route has no origin for a source and abstains, as E085 does", mcp = "runs", emit = "runs" }
+tests = [
+  "tests/diagnostics/e129-category-unknown-kind",
+  "tests/diagnostics/e129-place-mark-no-parameter",
+  "tests/diagnostics/e129-extern-c-place-mark-not-string",
+  "tests/native_declaration_test.rs",
+]
+issues = []
+status = "UNSTAMPED"
+reasons = ["c2:no-novel-test (the fixtures use fixed names; no tests/support/novel.rs generator yet)", "c3: cells read from the code (the checker path E085 runs on), not driven by a probe", "c4:no-control (not run on a build VM)"]
+note = "intrinsic_authority.rs (NATIVE_DECLARATION_ATTRS, category_refusal, place_refusal). PR1 of ADR-0046 D3: the words are opened and checked, not applied."
 
 [[site]]
 id = "prim.e085-prim-ref"

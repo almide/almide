@@ -409,8 +409,8 @@ impl Checker {
             self.check_export_c_regions(sig, export_attrs, attrs);
         }
         match decl {
-            ast::Decl::Fn { name, body: None, extern_attrs, attrs, span, .. } => {
-                self.reject_user_intrinsic(name.as_str(), attrs, extern_attrs, *span);
+            ast::Decl::Fn { name, params, body: None, extern_attrs, attrs, span, .. } => {
+                self.reject_user_intrinsic(name.as_str(), attrs, extern_attrs, params, *span);
                 let declared_extern = !extern_attrs.is_empty()
                     || attrs.iter().any(|a| a.name.as_str() == "intrinsic");
                 if !declared_extern {
@@ -431,7 +431,7 @@ impl Checker {
                 }
             }
             ast::Decl::Fn { name, params, return_type, body: Some(body), effect, generics, attrs, extern_attrs, span, .. } => {
-                self.reject_user_intrinsic(name.as_str(), attrs, extern_attrs, *span);
+                self.reject_user_intrinsic(name.as_str(), attrs, extern_attrs, params, *span);
                 self.check_fn_decl(name, FnToCheck {
                     params, return_type, body, effect, generics, span: *span,
                 });
