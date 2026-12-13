@@ -344,28 +344,28 @@ fn rc_lines(
     let ship = |f: u32| post_declare(f, stubs, ei).checked_sub(ei).and_then(|d| fmap.get(d as usize).copied().flatten()).map(|j| j + si);
     let inc = ship(crate::F_INC).map_or("-".to_string(), |i| i.to_string());
     let decs: Vec<String> = releases.iter().filter_map(|&f| ship(f)).map(|i| i.to_string()).collect();
-    let mut rc: Vec<String> = frames
-        .iter()
-        .filter_map(|(k, ev)| {
-            let ev: Vec<String> = ev
-                .split_whitespace()
-                .map(|t| locate.shipped_holder(*k, t))
-                .filter_map(|t| match t.split_once('#') {
-                    Some((m, id)) => {
-                        let at = window_ids.get(&id.parse::<u64>().ok()?).and_then(|&(wk, a, b)| locate.window(wk, a, b));
-                        match (at, m) {
-                            (Some((_, x, y)), _) => Some(format!("{m}@{x}-{y}")),
-                            (None, "(" | "|") => Some(m.to_string()),
-                            (None, m) if m.starts_with('w') => Some(format!("{m}@?")),
-                            (None, _) => None,
-                        }
-                    }
-                    None => Some(t.to_string()),
-                })
-                .collect();
-            locate.position(*k).map(|j| format!("{j}|{}", ev.join(" ")))
+    let placed = |t: &str| -> Result<Option<String>, String> {
+        let Some((m, id)) = t.split_once('#') else { return Ok(Some(t.to_string())) };
+        let at = match id.parse::<u64>().ok().and_then(|id| window_ids.get(&id)) {
+            Some(&(wk, a, b)) => locate.window(wk, a, b)?,
+            None => None,
+        };
+        Ok(match (at, m) {
+            (Some((_, x, y)), _) => Some(format!("{m}@{x}-{y}")),
+            (None, "(" | "|") => Some(m.to_string()),
+            (None, m) if m.starts_with('w') => Some(format!("{m}@?")),
+            (None, _) => None,
         })
-        .collect();
+    };
+    let mut rc: Vec<String> = Vec::new();
+    for (k, ev) in frames {
+        let Some(j) = locate.position(*k) else { continue };
+        let mut tokens: Vec<String> = Vec::new();
+        for t in ev.split_whitespace() {
+            tokens.extend(placed(&locate.shipped_holder(*k, t))?);
+        }
+        rc.push(format!("{j}|{}", tokens.join(" ")));
+    }
     let mut signed: Vec<String> = Vec::new();
     for (f, _, ev) in helpers {
         if let Some(j) = ship(*f) {
@@ -374,18 +374,19 @@ fn rc_lines(
             signed.push(format!("{pos}:${f}"));
         }
     }
-    let windows = |w: &[(u64, usize, usize)]| -> String {
-        w.iter()
-            .filter_map(|&(k, a, b)| locate.window(k, a, b).map(|(j, x, y)| format!("{j}:{x}-{y}")))
-            .collect::<Vec<_>>()
-            .join(" ")
+    let windows = |w: &[(u64, usize, usize)]| -> Result<String, String> {
+        let mut out: Vec<String> = Vec::new();
+        for &(k, a, b) in w {
+            out.extend(locate.window(k, a, b)?.map(|(j, x, y)| format!("{j}:{x}-{y}")));
+        }
+        Ok(out.join(" "))
     };
     Ok(format!(
         "rcfns {inc} {}\nrc {}\nrcarms {}\nrcroutines {}\nrchelpers {}\n",
         decs.join(" "),
         rc.join(";"),
-        windows(arms),
-        windows(routines),
+        windows(arms)?,
+        windows(routines)?,
         signed.join(" ")
     ))
 }
@@ -490,15 +491,23 @@ impl Locator {
         Ok(Locator { pos, ends: em.into_iter().map(|(_, e)| e).collect(), ships_at: fmap.to_vec(), ords, globals, remaps, renames })
     }
 
-    fn window(&self, serial: u64, from: usize, to: usize) -> Option<(u32, usize, usize)> {
-        let (from, to) = (self.remap(serial, from)?, self.remap(serial, to)?);
-        let &i = self.pos.get(&serial)?;
-        let j = self.ships_at[i]?;
+    fn window(&self, serial: u64, from: usize, to: usize) -> Result<Option<(u32, usize, usize)>, String> {
+        let Some(&i) = self.pos.get(&serial) else { return Ok(None) };
+        let Some(j) = self.ships_at[i] else { return Ok(None) };
+        let lost = |end: &str, off: usize| format!("anchors: a window of shipped body {j} {end} at byte {off}, which no instruction of the rewritten body stands for");
+        let start = self.remap_start(serial, from).ok_or_else(|| lost("starts", from))?;
+        let stop = self.remap(serial, to).ok_or_else(|| lost("ends", to))?;
         let ends = &self.ends[i];
-        let first = ends.iter().position(|&e| e > from)?;
-        let last = ends.iter().rposition(|&e| e <= to)?;
-        let ords = self.ords.get(&i)?;
-        (first <= last).then(|| (j, ords[first], ords[last]))
+        let (Some(first), Some(last)) = (ends.iter().position(|&e| e > start), ends.iter().rposition(|&e| e <= stop)) else { return Ok(None) };
+        let Some(ords) = self.ords.get(&i) else { return Ok(None) };
+        Ok((first <= last).then(|| (j, ords[first], ords[last])))
+    }
+
+    fn remap_start(&self, serial: u64, off: usize) -> Option<usize> {
+        match self.remaps.get(&serial) {
+            Some(m) => m.iter().filter(|&(&from, _)| from <= off).max_by_key(|&(&from, _)| from).map(|(_, &to)| to),
+            None => Some(off),
+        }
     }
 
     fn shipped_holder(&self, serial: u64, t: &str) -> String {
