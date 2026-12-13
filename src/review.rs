@@ -1117,6 +1117,37 @@ mod tests {
     }
 
     #[test]
+    fn the_sdk_records_match_the_sdk_this_compiler_ships() {
+        for (path, text) in SDK_RECORDS {
+            let record = record_of(text, path).unwrap_or_else(|e| panic!("{e}"));
+            let facts = Facts::of_sdk(&record.modules);
+            let mut out = Findings::default();
+            compare_record(&record, &facts, None, &mut out.record);
+            check_signatures(&record, &mut out.record);
+            compare_sites(&record.sites, &facts, &mut out.sites);
+            let shown: Vec<String> =
+                out.record.iter().chain(&out.sites).map(|d| format!("{}\n{}", d.text, d.paste.clone().unwrap_or_default())).collect();
+            assert!(shown.is_empty(), "{path} does not match the SDK this compiler ships:\n{}", shown.join("\n"));
+            assert!(!record.modules.is_empty() && !facts.fns.is_empty(), "{path} covers nothing");
+        }
+        let (diagnostics, covered, _) = judge_sdk(SDK_RECORDS[0].0, SDK_RECORDS[0].1);
+        assert!(diagnostics.is_empty());
+        let read = covered.iter().find(|c| c.module == "fs" && c.name == "read_text").expect("fs.read_text is covered");
+        assert_eq!(read.effects, vec![crate::ir::effect::Effect::FsRead]);
+    }
+
+    #[test]
+    fn an_sdk_record_that_differs_is_refused_and_covers_nothing() {
+        let (path, text) = SDK_RECORDS[0];
+        let changed = text.replacen("native_tree = \"h1:", "native_tree = \"h1:A", 1);
+        let (diagnostics, covered, _) = judge_sdk(path, &changed);
+        assert!(covered.is_empty());
+        assert!(diagnostics.iter().any(|d| d.code == Some("E127") && d.message.contains("native_tree")), "{diagnostics:?}");
+        let (diagnostics, covered, _) = judge_sdk(path, &text.replacen("modules = [\"fs\"]", "modules = []", 1));
+        assert!(covered.is_empty() && !diagnostics.is_empty());
+    }
+
+    #[test]
     fn the_lock_digest_is_over_the_crates_in_any_order() {
         let e = |n: &str| LockEntry { name: n.into(), version: "1.0.0".into(), source: String::new(), checksum: String::new() };
         assert_eq!(lock_digest(&[e("a"), e("b")]), lock_digest(&[e("b"), e("a")]));
