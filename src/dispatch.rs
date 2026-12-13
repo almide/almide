@@ -213,9 +213,10 @@ fn expand_capability_grants(allow: &[String]) -> Vec<String> {
             crate::err(&format!("error: {}", project::unknown_capability_message(cap, "--allow", &names)));
             std::process::exit(1);
         };
-        for m in &granted {
-            if !modules.iter().any(|x| x == m) {
-                modules.push(m.to_string());
+        let effects = almide::ir::effect::Effect::granted_by(cap).unwrap_or_default();
+        for name in granted.iter().copied().chain(effects.iter().map(|e| e.name())) {
+            if !modules.iter().any(|x| x == name) {
+                modules.push(name.to_string());
             }
         }
     }

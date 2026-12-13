@@ -22,14 +22,31 @@ pub const NATIVE_DECLARATION_ATTRS: &[&str] = &[
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Distrust {
+    pub why: String,
+    pub fix: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reviewed {
     pub package: String,
     pub file: PathBuf,
     pub name: String,
     pub key: String,
+    pub distrust: Option<Distrust>,
 }
 
 static REVIEWED: RwLock<Vec<Reviewed>> = RwLock::new(Vec::new());
+
+static REFUSED_DEBT: RwLock<Vec<String>> = RwLock::new(Vec::new());
+
+pub fn refuse_debt(modules: Vec<String>) {
+    *REFUSED_DEBT.write().unwrap_or_else(|p| p.into_inner()) = modules;
+}
+
+pub fn debt_refused(module: &str) -> bool {
+    REFUSED_DEBT.read().unwrap_or_else(|p| p.into_inner()).iter().any(|m| m == module)
+}
 
 pub fn install(found: Vec<Reviewed>) {
     let mut held = REVIEWED.write().unwrap_or_else(|p| p.into_inner());
@@ -94,11 +111,16 @@ pub fn covers(package: &str, func: &IrFunction) -> bool {
 }
 
 pub fn covers_source(file: &str, name: &str, key: &str) -> bool {
+    trust_of_source(file, name, key).is_some()
+}
+
+pub fn trust_of_source(file: &str, name: &str, key: &str) -> Option<Option<Distrust>> {
     if is_empty() {
-        return false;
+        return None;
     }
     let file = std::fs::canonicalize(Path::new(file)).unwrap_or_else(|_| PathBuf::from(file));
-    any(|r| r.file == file && r.name == name && r.key == key)
+    let held = REVIEWED.read().unwrap_or_else(|p| p.into_inner());
+    held.iter().find(|r| r.file == file && r.name == name && r.key == key).map(|r| r.distrust.clone())
 }
 
 pub fn declared_effects(attrs: &[Attribute]) -> Vec<Effect> {
