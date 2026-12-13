@@ -43,6 +43,7 @@ struct Shared {
     /// The status for a repository that is not served (404, or 401 as a
     /// forge answers an anonymous request for a private repository).
     missing_status: AtomicUsize,
+    moved: Mutex<HashMap<String, String>>,
     ca_params: rcgen::CertificateParams,
     ca_key: rcgen::KeyPair,
     leaves: Mutex<HashMap<String, Arc<rustls::ServerConfig>>>,
@@ -105,6 +106,7 @@ impl GitHost {
             other_handshakes: AtomicUsize::new(0),
             v0_only: std::sync::atomic::AtomicBool::new(false),
             missing_status: AtomicUsize::new(404),
+            moved: Mutex::new(HashMap::new()),
             ca_params,
             ca_key,
             leaves: Mutex::new(HashMap::new()),
@@ -139,6 +141,13 @@ impl GitHost {
         let url = format!("https://github.com/almide/{}-{:08x}", name.trim_start_matches(['-', '_']), h.finish() as u32);
         self.serve(&url, dir);
         url
+    }
+
+    /// Answer `url`'s page with a redirect to `to`, as GitHub does for a
+    /// repository moved to another owner, while its git requests keep
+    /// being served.
+    pub fn moved(&self, url: &str, to: &str) {
+        self.shared.moved.lock().unwrap().insert(key_of(url), to.to_string());
     }
 
     /// Stop serving `url`: it answers 404 from now on.
@@ -284,6 +293,20 @@ fn serve(s: Arc<Shared>, mut tcp: TcpStream) {
         }
         None => Vec::new(),
     };
+    if method == "HEAD" {
+        let key = key_of(&format!("{host}{path}"));
+        if let Some(to) = s.moved.lock().unwrap().get(&key).cloned() {
+            let head = format!("HTTP/1.1 301 Moved Permanently\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            let _ = tls.write_all(head.as_bytes());
+            tls.conn.send_close_notify();
+            let _ = tls.flush();
+            return;
+        }
+        let served = s.repos.lock().unwrap().get(&key).is_some_and(|d| d.exists());
+        let status = if served { 200 } else { s.missing_status.load(Ordering::SeqCst) as u16 };
+        respond(&mut tls, status, "text/html", b"");
+        return;
+    }
     let v2 = header("git-protocol").is_some_and(|p| p.contains("version=2")) && !s.v0_only.load(Ordering::SeqCst);
     let (repo_path, advert) = if let Some(p) = path.strip_suffix("/info/refs?service=git-upload-pack") {
         (p, true)
