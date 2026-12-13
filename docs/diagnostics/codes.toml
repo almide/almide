@@ -563,6 +563,11 @@ severity = "error"
 since = "0.71.0"
 decision = "store"
 
+[E126]
+severity = "error"
+since = "0.72.0"
+decision = "no"
+
 [E420]
 severity = "error"
 since = "0.13.3"

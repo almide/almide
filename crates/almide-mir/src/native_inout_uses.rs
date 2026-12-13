@@ -358,21 +358,36 @@ fn only_called_with(e: &IrExpr, v: VarId, writes: &HashMap<String, Vec<usize>>) 
     u.2
 }
 
+/// Has a value of type `ty` room for a function value: a fn type anywhere in
+/// it, through the declared types ([`FN_TYPES`]), or a type not known here?
 fn has_fn(ty: &Ty) -> bool {
-    matches!(ty, Ty::Fn { .. }) || ty.children().into_iter().any(has_fn)
+    let declared = |n: &str| FN_TYPES.with(|s| s.borrow().contains(n));
+    match ty {
+        Ty::Fn { .. } | Ty::TypeVar(_) | Ty::Unknown => true,
+        Ty::Named(n, _) if declared(n.as_str()) => true,
+        Ty::Applied(TypeConstructorId::UserDefined(n), _) if declared(n.as_str()) => true,
+        _ => ty.children().into_iter().any(has_fn),
+    }
 }
 
-/// A call that cannot keep a closure past itself: its answer holds no
-/// function value, and a user callee has no `mut` param that can hold one.
+/// A call that cannot keep a closure past itself. It could in four places,
+/// and each must have no room for a function value: its answer; a `mut`
+/// argument (`list.push(hooks, f)` keeps `f`, #5308); a module `var`, for a
+/// callee that runs user code; and whatever another closure it is handed
+/// closes over, which that closure can only fill if it takes a function.
 fn keeps_nothing(target: &CallTarget, args: &[IrExpr], ty: &Ty, writes: &HashMap<String, Vec<usize>>) -> bool {
+    let written = |k: usize| args.get(k).is_none_or(|a| has_fn(&a.ty));
     let callee = match target {
-        CallTarget::Module { .. } => true,
+        CallTarget::Module { module, func, .. } => {
+            !almide_ir::mut_args::stdlib_mut_positions(module.as_str(), func.as_str()).into_iter().flatten().any(written)
+        }
         CallTarget::Named { name } => {
-            !writes.get(name.as_str()).is_some_and(|ks| ks.iter().any(|&k| args.get(k).is_none_or(|a| has_fn(&a.ty))))
+            !FN_GLOBAL.with(|g| g.get()) && !writes.get(name.as_str()).is_some_and(|ks| ks.iter().any(|&k| written(k)))
         }
         _ => false,
     };
-    callee && !has_fn(ty)
+    let hands_on = |a: &IrExpr| matches!(&a.ty, Ty::Fn { params, .. } if params.iter().any(has_fn));
+    callee && !has_fn(ty) && !args.iter().any(hands_on)
 }
 
 /// A call that passes a closure capturing `p` lends it the place for the

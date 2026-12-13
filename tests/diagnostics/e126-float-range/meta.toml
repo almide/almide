@@ -1,0 +1,3 @@
+expects_code = "E126"
+expects_error = "a range needs two integers of one type but got Float and Float"
+hint_substring = "both ends are Int"

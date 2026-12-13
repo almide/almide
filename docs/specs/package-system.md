@@ -409,6 +409,63 @@ declarations are written and Cargo merges them.
 Tests: `tests/manifest_toml_reader_test.rs`, `tests/native_deps_target_cfg_test.rs`,
 and the `cargo_build` unit tests.
 
+**The lock: `almide-native.lock`** (ADR-0046 D3, D4). The crates a build's
+native deps resolve to are locked at the package root, beside `almide.lock`:
+
+- **What it holds.** The `[native-deps]` and `[target.<platform>.native-deps]`
+  of the building package and of every dependency package the build reaches,
+  resolved by Cargo as one package of their own (`almide-native-deps`, the
+  lock's root entry). The file is Cargo's `Cargo.lock`, as cargo wrote it:
+  every crate of the closure with its version and source and, for a
+  registry crate, the sha256 `checksum` of its `.crate`. Cargo locks every
+  platform's crates, so a target table is locked on every host, including
+  one it is never compiled for. The crates the runtime adds for the stdlib
+  modules a program calls (`flate2`, the TLS crates) are not in it; they
+  follow the program's code, and the lock is one per package.
+- **Written as `almide.lock` is.** A build with no lock writes it. A later
+  build resolves from it with `cargo update --workspace`, which keeps every
+  locked crate whose requirement still holds, and rewrites it only when
+  `[native-deps]` change what it holds. The generated crate's `Cargo.lock`
+  starts as this file. A build that declares no native crate writes no lock.
+  Commit the file.
+- **What is compiled is what is locked.** On every route that runs cargo
+  (binary, `--cdylib`, `almide run`, `almide test`), before anything is
+  compiled, the generated crate's full lock is resolved with `cargo update
+  --workspace` (which runs no build script and no proc-macro), and every
+  crate `almide-native.lock` holds (its root entry aside) must be in it with
+  the same name, version, source and checksum. The crates the runtime adds
+  may be there besides. Only then does cargo compile, with `--locked`, so it
+  builds exactly the lock that was checked. When resolving changed a locked
+  entry (a path crate whose version moved, a runtime crate that needs
+  another version), the build fails before compiling, naming each crate, so
+  no crate the lock does not name has its build-time code run; the next
+  build without `--locked` resolves anew:
+
+```text
+error: the build would not compile the crates almide-native.lock locks: `probe 0.1.0` (resolved to 0.2.0)
+  note: cargo had to change the locked crates for this build; nothing was compiled
+  hint: run the command again without --locked to resolve [native-deps] anew, review the almide-native.lock diff, and commit it
+```
+
+- **`--locked`** (`build`, `run`, `test`, `bench`) refuses a build that
+  declares native crates and has no `almide-native.lock`, and one whose
+  `[native-deps]` would resolve to anything other than the lock, naming each
+  crate that would come (`+`) or go (`-`). Nothing is written:
+
+```text
+error: --locked: almide-native.lock does not match what [native-deps] resolve to, and --locked writes no lock
+  note: resolving [native-deps] now would change: +itoa 1.0.15, -itoa 1.0.11
+  hint: run the command without --locked to update almide-native.lock, review the diff, and commit it
+```
+
+Tests: `tests/native_deps_lock_test.rs` (the first build writes the lock; a
+target table is locked; a drifted and a missing lock are refused under
+`--locked`; a seeded lock that cargo had to change fails the build, with and
+without `--locked`, and the next build re-resolves), with local path crates
+and no network; the `native_lock` unit
+tests (the manifest the lock resolves, the refusal's text). That a registry
+crate's `checksum` enters the lock is Cargo's behaviour and is not tested here.
+
 ### 6.3 Trusted sources: `[trust] owners`
 
 Models invent repository names, and an invented name repeats across runs, so
@@ -422,7 +479,13 @@ trusts:
 - `path =` dependencies are exempt, since nobody can register a name there
   (a `file://` or plain-path `git` source is refused outright, §6.5);
 - a dependency's own `[trust]` is never read: a package cannot grant trust on
-  the root's behalf.
+  the root's behalf;
+- the owner is the one that serves the content. GitHub keeps answering the git
+  requests of a repository moved to another owner under its old URL, with no
+  redirect, so before the first request to a `github.com` https source the
+  repository's page is asked once; a redirect to another repository refuses
+  the source, naming the new URL (#5319, `tests/moved_repository_test.rs`).
+  An ssh source to github.com is not asked.
 
 ```toml
 [dependencies]

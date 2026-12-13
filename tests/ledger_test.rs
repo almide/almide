@@ -163,7 +163,7 @@ fn every_ledger_control_still_applies_and_names_a_test_that_exists() {
     let dir = root.join("proofs/ledger-controls");
     let mut patches: Vec<PathBuf> = std::fs::read_dir(&dir).expect("the controls").flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "patch")).collect();
     patches.sort();
-    assert_eq!(patches.len(), 4, "{patches:?}");
+    assert_eq!(patches.len(), 5, "{patches:?}");
     for p in patches {
         let text = std::fs::read_to_string(&p).expect("read the control");
         let test = text.lines().find_map(|l| l.strip_prefix("# control_test: ")).unwrap_or_else(|| panic!("{} names no control_test", p.display()));
