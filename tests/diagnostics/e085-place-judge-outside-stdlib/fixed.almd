@@ -1,0 +1,7 @@
+// E085: the declaration is removed. `fs.read_text` is the stdlib's own
+// judged call, and `[permissions] fs` bounds the path it reads.
+import fs
+
+effect fn open_config(path: String) -> String = fs.read_text(path)!
+
+effect fn main() -> Unit = println(open_config("app.toml")!)

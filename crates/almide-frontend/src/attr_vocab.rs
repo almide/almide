@@ -466,6 +466,16 @@ mod tests {
         assert!(diags(KNOWN_ATTRS).is_empty(), "a known attribute must never warn");
     }
 
+    /// An attribute E085 refuses outside the stdlib because only the stdlib's
+    /// own sources are read for it (ADR-0046 D1) is still a word the compiler
+    /// reads, so a stdlib source writing it is never told it is unknown.
+    #[test]
+    fn every_stdlib_only_attribute_is_a_known_one() {
+        for a in crate::check::STDLIB_ONLY_ATTRS {
+            assert!(KNOWN_ATTRS.contains(a), "`@{a}` is refused outside the stdlib but is not in KNOWN_ATTRS");
+        }
+    }
+
     /// The two lists must stay disjoint: an attribute cannot be both read and
     /// unread, and a name drifting into both would make the second list stop
     /// meaning anything.
