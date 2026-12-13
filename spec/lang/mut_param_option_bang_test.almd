@@ -1,0 +1,162 @@
+// @contract: C-132
+// #5305: `!` on a `none` in a fn with a `mut` parameter leaves that fn, as an
+// `err` does, and what it wrote before stays with the caller. The wasm leg
+// ended the program there. The same body with a guard whose exit is a whole
+// Result (`else ok(..)`) lost its err channel the same way.
+// tests/mut_param_option_bang_test.rs holds the callers the verified render
+// walls, and the standard codegen.
+type Box = { xs: List[Int] }
+
+fn need(mut n: Int, o: Int?) -> Int! = {
+  n = n + 1
+  let v = o!
+  n = n + 10
+  ok(v)
+}
+
+fn measure(mut l: List[Int], o: String?) -> Int! = {
+  list.push(l, 1)
+  let k = string.len(o!) + 1
+  list.push(l, k)
+  ok(k)
+}
+
+fn find(mut l: List[Int], o: String?) -> String? = {
+  list.push(l, 1)
+  let v = o!
+  list.push(l, 2)
+  some("<${v}>")
+}
+
+fn many(mut n: Int, mut l: List[Int], mut s: String, o: Int?) -> Int? = {
+  n = n + 1
+  list.push(l, n)
+  s = s + "a"
+  let v = o!
+  s = s + "b"
+  some(v)
+}
+
+fn both(mut n: Int, mut l: List[Int], o: Int?, r: Result[Int, String]) -> Int! = {
+  n = n + 1
+  let a = o!
+  list.push(l, a)
+  let b = r!
+  list.push(l, b)
+  ok(a + b)
+}
+
+effect fn eff(mut l: List[Int], o: Int?) -> Int = {
+  list.push(l, 1)
+  o! + 1
+}
+
+fn Box.take(mut self: Box, o: Int?) -> Int? = {
+  list.push(self.xs, 1)
+  let v = o!
+  list.push(self.xs, v)
+  some(v)
+}
+
+fn through(mut l: List[Int], o: String?) -> String? = {
+  let a = find(l, o)!
+  list.push(l, 9)
+  some(a)
+}
+
+fn own(o: String?) -> String? = {
+  var l: List[Int] = []
+  let a = find(l, o)!
+  some("${a}${l}")
+}
+
+fn guarded(mut n: Int, o: Int?) -> Int! = {
+  n = n + 1
+  guard n < 5 else ok(50)
+  let v = o!
+  n = n + 1
+  ok(v)
+}
+
+test "a Result fn raises the none and keeps the scalar write" {
+  var x = 1
+  assert_eq(need(x, none) ?? 7, 7)
+  assert_eq(x, 2)
+  assert_eq(need(x, some(3)) ?? 7, 3)
+  assert_eq(x, 13)
+}
+
+test "a Result fn raises the none and keeps the heap write" {
+  var l: List[Int] = []
+  match measure(l, none) {
+    ok(_) => assert(false),
+    err(e) => assert_eq(e, "none"),
+  }
+  assert_eq(l, [1])
+  assert_eq(measure(l, some("abc")) ?? 7, 4)
+  assert_eq(l, [1, 1, 4])
+}
+
+test "an Option fn returns the none" {
+  var l: List[Int] = []
+  assert_eq(find(l, none) ?? "z", "z")
+  assert_eq(l, [1])
+  match find(l, some("q")) {
+    some(v) => assert_eq(v, "<q>"),
+    none => assert(false),
+  }
+  assert_eq(l, [1, 1, 2])
+}
+
+test "every mut parameter keeps its write" {
+  var n = 1
+  var l: List[Int] = []
+  var s = ""
+  assert_eq(many(n, l, s, none) ?? 7, 7)
+  assert_eq("${n} ${l} ${s}", "2 [2] a")
+  assert_eq(many(n, l, s, some(3)) ?? 7, 3)
+  assert_eq("${n} ${l} ${s}", "3 [2, 3] aab")
+}
+
+test "an Option and a Result operand in one body" {
+  var n = 1
+  var l: List[Int] = []
+  let bad: Result[Int, String] = err("x")
+  assert_eq(both(n, l, none, ok(1)) ?? 7, 7)
+  assert_eq(both(n, l, some(1), bad) ?? 7, 7)
+  assert_eq(both(n, l, some(1), ok(2)) ?? 7, 3)
+  assert_eq("${n} ${l}", "4 [1, 1, 2]")
+}
+
+test "an effect fn" {
+  var l: List[Int] = []
+  assert_eq(eff(l, none) ?? 7, 7)
+  assert_eq(eff(l, some(3)) ?? 7, 4)
+  assert_eq(l, [1, 1])
+}
+
+test "a method" {
+  var b = Box { xs: [] }
+  assert_eq(b.take(none) ?? 7, 7)
+  assert_eq(b.take(some(3)) ?? 7, 3)
+  assert_eq(b.xs, [1, 1, 3])
+}
+
+test "a caller propagates the none in turn" {
+  var l: List[Int] = []
+  assert_eq(through(l, none) ?? "z", "z")
+  assert_eq(l, [1])
+  assert_eq(through(l, some("k")) ?? "z", "<k>")
+  assert_eq(l, [1, 1, 2, 9])
+  assert_eq(own(none) ?? "z", "z")
+  assert_eq(own(some("b")) ?? "z", "<b>[1, 2]")
+}
+
+test "a guard exit that is a whole Result" {
+  var n = 1
+  assert_eq(guarded(n, none) ?? 7, 7)
+  assert_eq(n, 2)
+  n = 9
+  assert_eq(guarded(n, none) ?? 7, 50)
+  assert_eq(n, 10)
+}
