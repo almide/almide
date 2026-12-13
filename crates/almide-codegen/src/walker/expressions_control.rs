@@ -312,14 +312,9 @@ fn render_expr_call(ctx: &RenderContext, expr: &IrExpr) -> String {
     let (IrExprKind::Call { target, args, .. } | IrExprKind::TailCall { target, args }) = &expr.kind else { unreachable!() };
     match target {
         CallTarget::Module { module, func, .. } => {
-            // Module calls: use template (TS/JS) or runtime function (Rust)
             let mod_ident = almide_base::names::module_ident(module.as_str());
             let func_ident = func.replace('.', "_");
-            let args_str = render_module_call_args(ctx, module.as_str(), &format!("almide_rt_{mod_ident}_{func_ident}"), args);
-            let call = ctx.templates.render_with("module_call", None, &[], &[("module", mod_ident.as_str()), ("func", func_ident.as_str()), ("args", args_str.as_str())])
-                .unwrap_or_else(|| {
-                    format!("almide_rt_{}_{}({})", mod_ident, func_ident, args_str)
-                });
+            let call = render_module_call(ctx, module.as_str(), &format!("almide_rt_{mod_ident}_{func_ident}"), args);
             // #617: same raw-runtime-result → AlmideRcCow boundary as RuntimeCall —
             // but ONLY for STDLIB modules (native runtime signatures). A USER
             // module fn's generated signature already carries the mapped AlmideRcCow

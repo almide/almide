@@ -1117,15 +1117,17 @@ fn unit_placeholder() -> IrExpr {
 /// a `b.items` field FieldAssigns it, and a temp (no named place) skips
 /// the writeback — native mutates an invisible temp there too.
 fn rewrite_call_sites(program: &mut IrProgram, mut_fns: &MutFns, carry: &crate::mut_param_err_carry::Carry) {
-    use crate::mut_param_err_carry::{own_buffers, settle_sites};
+    use crate::mut_param_err_carry::{own_buffers, settle_sites, Outliving};
+    let root_globals: Vec<VarId> = program.top_lets.iter().map(|tl| tl.var).collect();
     {
+        let globals = Outliving::globals(root_globals, &program.var_table);
         let vt = &mut program.var_table;
         let mut rw = CallSiteRewriter::new(mut_fns, vt, String::new(), carry);
         for func in program.functions.iter_mut() {
-            rw.own_bufs = own_buffers(func, "", mut_fns, carry);
+            rw.outliving = globals.with_buffers(own_buffers(func, "", mut_fns, carry));
             rw.visit_expr_mut(&mut func.body);
         }
-        rw.own_bufs.clear();
+        rw.outliving = globals.clone();
         for tl in &mut program.top_lets {
             rw.visit_expr_mut(&mut tl.value);
         }
@@ -1137,12 +1139,13 @@ fn rewrite_call_sites(program: &mut IrProgram, mut_fns: &MutFns, carry: &crate::
     // their call-site temporaries in the MODULE's table.
     for m in &mut program.modules {
         let scope = m.name.to_string();
+        let globals = Outliving::globals(m.top_lets.iter().map(|tl| tl.var), &m.var_table);
         let mut rw = CallSiteRewriter::new(mut_fns, &mut m.var_table, scope.clone(), carry);
         for func in m.functions.iter_mut() {
-            rw.own_bufs = own_buffers(func, &scope, mut_fns, carry);
+            rw.outliving = globals.with_buffers(own_buffers(func, &scope, mut_fns, carry));
             rw.visit_expr_mut(&mut func.body);
         }
-        rw.own_bufs.clear();
+        rw.outliving = globals.clone();
         for tl in &mut m.top_lets {
             rw.visit_expr_mut(&mut tl.value);
         }
@@ -1181,14 +1184,22 @@ struct CallSiteRewriter<'a> {
     /// over one is lowered where it is met, the rest take the Result-valued
     /// form once the walk is done.
     carry_blocks: crate::mut_param_err_carry::Sites,
-    /// The buffers the fn being walked carries on its own err arm.
-    own_bufs: std::collections::HashSet<VarId>,
+    /// The places a write is still seen in after the body being walked has
+    /// raised (`mut_param_err_carry::Outliving`).
+    outliving: crate::mut_param_err_carry::Outliving,
 }
 
 impl IrMutVisitor for CallSiteRewriter<'_> {
     fn visit_expr_mut(&mut self, expr: &mut IrExpr) {
         // Bottom-up: children first, so a mut-call argument nested inside
         // another mut-call is already rewritten when the outer one wraps.
+        if let IrExprKind::Lambda { params, body, .. } = &expr.kind {
+            let inner = self.outliving.in_closure(params, body);
+            let outer = std::mem::replace(&mut self.outliving, inner);
+            walk_expr_mut(self, expr);
+            self.outliving = outer;
+            return;
+        }
         walk_expr_mut(self, expr);
 
         // The effect-call wrapper interaction (#1207): `h(a)!` arrives here as
@@ -1203,7 +1214,7 @@ impl IrMutVisitor for CallSiteRewriter<'_> {
         // carries; err propagates before any writeback, exactly the by-reference
         // order native observes), and the tree now carries only proven shapes
         // (the C-222 bind-position unwrap + a statement Block).
-        if crate::mut_param_err_carry::propagate_site(expr, &mut self.carry_blocks, self.vt, &self.own_bufs) {
+        if crate::mut_param_err_carry::propagate_site(expr, &mut self.carry_blocks, self.vt, &self.outliving) {
             return;
         }
         if self.wrapper_rotation_applies(expr) {
@@ -1319,7 +1330,7 @@ impl<'a> CallSiteRewriter<'a> {
         scope: String,
         carry: &'a crate::mut_param_err_carry::Carry,
     ) -> Self {
-        CallSiteRewriter { mut_fns, vt, scope, carry, carry_blocks: Default::default(), own_bufs: Default::default() }
+        CallSiteRewriter { mut_fns, vt, scope, carry, carry_blocks: Default::default(), outliving: Default::default() }
     }
 
     /// Record a can-err callee's site block (#2917).
