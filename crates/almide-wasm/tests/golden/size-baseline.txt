@@ -458,7 +458,7 @@
 33273	spec/wasm_cross/json_value.almd
 2472	spec/wasm_cross/kernel_conformance.almd
 3514	spec/wasm_cross/koka_hqueens.almd
-3376	spec/wasm_cross/lambda_captures_mut_param.almd
+3372	spec/wasm_cross/lambda_captures_mut_param.almd
 17721	spec/wasm_cross/lambda_failure_channel.almd
 4843	spec/wasm_cross/leak_free_list_rest_exit.almd
 9499	spec/wasm_cross/leak_free_map_walk_exit.almd
@@ -623,11 +623,11 @@
 12021	spec/wasm_cross/mut_param_alias_in_place_mutators.almd
 3903	spec/wasm_cross/mut_param_branch_forward.almd
 4953	spec/wasm_cross/mut_param_call_chain.almd
-10877	spec/wasm_cross/mut_param_cell_tail_capture_read.almd
-6066	spec/wasm_cross/mut_param_cell_tail_capture_write.almd
-4067	spec/wasm_cross/mut_param_closure_capture_read.almd
-6767	spec/wasm_cross/mut_param_closure_capture_write.almd
-7811	spec/wasm_cross/mut_param_closure_field_path_write.almd
+10805	spec/wasm_cross/mut_param_cell_tail_capture_read.almd
+6038	spec/wasm_cross/mut_param_cell_tail_capture_write.almd
+4051	spec/wasm_cross/mut_param_closure_capture_read.almd
+6747	spec/wasm_cross/mut_param_closure_capture_write.almd
+7775	spec/wasm_cross/mut_param_closure_field_path_write.almd
 2587	spec/wasm_cross/mut_param_copy_kept_closure.almd
 3622	spec/wasm_cross/mut_param_copy_kept_when_read.almd
 3030	spec/wasm_cross/mut_param_copy_moved_when_dead.almd
@@ -643,7 +643,7 @@
 12854	spec/wasm_cross/mut_param_move_mode_gaps.almd
 20201	spec/wasm_cross/mut_param_nested_place_writeback.almd
 14293	spec/wasm_cross/mut_param_pure_result_fn_propagates.almd
-39450	spec/wasm_cross/mut_param_reassign_from_hof.almd
+39446	spec/wasm_cross/mut_param_reassign_from_hof.almd
 2579	spec/wasm_cross/mut_param_spread_reassign.almd
 15646	spec/wasm_cross/mut_param_stores_behind_branches.almd
 8841	spec/wasm_cross/mut_param_tail_recursion.almd
