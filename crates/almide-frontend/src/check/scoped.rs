@@ -1,23 +1,3 @@
-// The `scoped` admission checker (#1997) — diagnostics E086 / E087 / E088.
-//
-// `scoped { … }` declares a reclamation boundary and `scoped fn` makes region
-// eligibility part of a signature. Both are OBLIGATIONS: the checker admits
-// exactly the stage-1 fragment both backends honour (docs/specs/scoped.md),
-// and refuses everything else here, so native and wasm give one accept /
-// refuse verdict and no shape outside the fragment passes silently. The
-// backends never decide admission — a leg that cannot realize an admitted
-// shape reports a compiler defect (E083 on wasm, a pass postcondition on
-// native), never a wall.
-//
-// The rules mirror the region-pure vocabulary of `crates/almide-wasm/src/
-// region.rs` and `crates/almide-codegen/src/pass_region_window.rs`, restricted
-// to what the native twin machinery can clone: scalars, non-generic variant
-// types whose payloads are scalars or such variants, records of scalars, and
-// tuples / Option over those. Every rule names the construct it refuses and
-// the declaration that required it.
-
-// `BSpan` and `TypeConstructorId` come from bounded.rs, spliced into the
-// same module ahead of this file.
 use std::collections::{HashMap, HashSet};
 
 impl Checker {
@@ -39,8 +19,6 @@ impl Checker {
         let mut diags: Vec<Diagnostic> = Vec::new();
         let file = self.source_file.clone().unwrap_or_default();
         if self.current_module_prefix.is_some() {
-            // Stage 1 admits `scoped` in the entry program only: the native
-            // region pass twins root functions and root type declarations.
             self.refuse_scoped_in_module(program, &fns, &file, &mut diags);
             self.diagnostics.extend(diags);
             return;
@@ -67,8 +45,6 @@ impl Checker {
         self.diagnostics.extend(diags);
     }
 
-    /// Every `scoped { … }` under `body` (outside scoped fns), each judged
-    /// under the block rules with `subject` as the enclosing declaration.
     #[allow(clippy::too_many_arguments)]
     fn check_blocks_in(
         &self,
@@ -137,9 +113,7 @@ struct ScopedFn<'a> {
 
 #[derive(Clone, Copy)]
 enum Subject<'a> {
-    /// The body of `scoped fn <name>`.
     Fn(&'a str),
-    /// A `scoped { … }` block inside declaration `<name>`.
     Block(&'a str),
 }
 
@@ -159,8 +133,6 @@ fn decl_has_scoped_block(d: &ast::Decl) -> bool {
     found
 }
 
-/// The outermost `scoped` blocks under `e` — a block nested in another is
-/// judged by the enclosing block's walk.
 fn collect_outermost_scoped_blocks<'e>(e: &'e ast::Expr, out: &mut Vec<&'e ast::Expr>) {
     if matches!(e.kind, ast::ExprKind::Scoped { .. }) {
         out.push(e);
@@ -176,8 +148,6 @@ fn collect_outermost_scoped_blocks<'e>(e: &'e ast::Expr, out: &mut Vec<&'e ast::
     }
 }
 
-// ── the admitted type fragment ────────────────────────────────────────
-
 struct AdmittedTypes {
     variants: HashSet<String>,
     records: HashSet<String>,
@@ -192,10 +162,6 @@ fn is_scalar_ty(t: &Ty) -> bool {
 }
 
 impl AdmittedTypes {
-    /// Variants: declared here, non-generic, every case unit or tuple, every
-    /// payload a scalar or another admitted variant (a greatest fixpoint, so
-    /// `Tree = Leaf | Node(Tree, Tree)` admits itself). Records: declared
-    /// here, non-generic, every field a scalar.
     fn collect(program: &ast::Program) -> Self {
         let mut candidates: HashMap<String, Vec<String>> = HashMap::new();
         let mut records = HashSet::new();
@@ -247,8 +213,6 @@ impl AdmittedTypes {
         AdmittedTypes { variants, records }
     }
 
-    /// Is a resolved type inside the fragment? Unresolved types are admitted
-    /// (another diagnostic owns them).
     fn admits(&self, t: &Ty) -> bool {
         match t {
             _ if is_scalar_ty(t) => true,
@@ -265,11 +229,8 @@ impl AdmittedTypes {
     }
 }
 
-// ── diagnostics ───────────────────────────────────────────────────────
-
 fn scoped_err(msg: String, hint: &str, code: &'static str, ctx: &str, file: &str, span: Option<BSpan>) -> Diagnostic {
     let d = Diagnostic::error(msg, hint.to_string(), ctx.to_string());
-    // spelled as literals so the diagnostic-coverage scanner sees each code
     let mut d = match code {
         "E086" => d.with_code("E086"),
         "E087" => d.with_code("E087"),
@@ -296,8 +257,6 @@ fn at(file: &str, s: Option<BSpan>) -> String {
     }
 }
 
-/// C-364 (ALS-E31, amended 2026-11-20): the scalars a stdlib call may take
-/// and return inside a scoped region — every numeric width, Bool and Unit.
 fn is_scalar_value_ty(t: &Ty) -> bool {
     matches!(
         t,
@@ -314,18 +273,11 @@ struct ScopedCx<'a, 'c> {
     subject: Subject<'a>,
     subject_span: Option<BSpan>,
     file: &'a str,
-    /// Locally bound names, innermost scope last.
     scopes: Vec<Vec<String>>,
-    /// Scopes at index >= this floor were opened INSIDE the scoped block, so
-    /// a name bound below the floor is a capture from the enclosing fn.
     block_floor: usize,
-    /// The span of the `}` that ends the scoped block being judged.
     block_end: Option<BSpan>,
     loop_depth: u32,
-    /// E088: the ExprIds of self-calls in tail position of the scoped fn.
     tail_calls: HashSet<ast::ExprId>,
-    /// E086: where each `let`-bound name inside the block got its value —
-    /// the `allocated at` row names the allocation, not the last mention.
     let_sites: HashMap<String, Option<BSpan>>,
 }
 
@@ -367,8 +319,6 @@ impl<'a, 'c> ScopedCx<'a, 'c> {
         }
     }
 
-    /// E087: `<construct> is not permitted in a scoped …`, with the reason
-    /// row and the declaration that required it.
     fn refuse(&mut self, construct: &str, reason: &str, hint: &str, span: Option<BSpan>) {
         let d = scoped_err(
             format!("{construct} is not permitted {}", self.where_()),
@@ -391,7 +341,6 @@ impl<'a, 'c> ScopedCx<'a, 'c> {
         self.scopes.iter().any(|s| s.iter().any(|n| n == name))
     }
 
-    /// Bound inside the scoped block (at or above the floor)?
     fn is_block_local(&self, name: &str) -> bool {
         self.scopes.iter().skip(self.block_floor.min(self.scopes.len())).any(|s| s.iter().any(|n| n == name))
     }
@@ -413,8 +362,6 @@ impl<'a, 'c> ScopedCx<'a, 'c> {
     fn pop_scope(&mut self) {
         self.scopes.pop();
     }
-
-    // ── declaration-level rules ───────────────────────────────────────
 
     fn check_scoped_fn_decl(
         &mut self,
@@ -466,8 +413,6 @@ impl<'a, 'c> ScopedCx<'a, 'c> {
         }
     }
 
-    // ── the two walks ─────────────────────────────────────────────────
-
     fn walk_scoped_fn_body(&mut self, name: &str, params: &[ast::Param], body: &ast::Expr) {
         for p in params {
             self.bind(p.name.as_str());
@@ -486,8 +431,6 @@ impl<'a, 'c> ScopedCx<'a, 'c> {
         self.walk_expr(body);
     }
 
-    /// The block rules: scalar captures only, no outer writes, a scalar
-    /// value — then the shared body rules.
     fn walk_scoped_block(&mut self, block: &ast::Expr) {
         let ast::ExprKind::Scoped { body, end } = &block.kind else { return };
         let saved = (self.block_floor, self.block_end);
@@ -496,8 +439,6 @@ impl<'a, 'c> ScopedCx<'a, 'c> {
         self.push_scope();
         self.walk_expr(body);
         self.pop_scope();
-        // E086: the block's value must be a scalar — anything else would
-        // outlive the allocation it was built from.
         if let Some(t) = self.ty_of(body).cloned() {
             if !is_scalar_ty(&t) && !matches!(t, Ty::Unknown | Ty::TypeVar(_)) {
                 let tail = block_tail(body).unwrap_or(body);
@@ -524,7 +465,6 @@ impl<'a, 'c> ScopedCx<'a, 'c> {
         (self.block_floor, self.block_end) = saved;
     }
 
-    /// Every expression's resolved type must be inside the fragment.
     fn check_type(&mut self, e: &ast::Expr) {
         let Some(t) = self.ty_of(e).cloned() else { return };
         if !self.admitted.admits(&t) {
@@ -548,15 +488,11 @@ impl<'a, 'c> ScopedCx<'a, 'c> {
             self.refuse(&format!("the function value `{name}`"), "an indirect callee is unknown, so what it retains is unknown", "call a `scoped fn` by name", e.span);
             return;
         }
-        // Not bound inside the block: a capture from the enclosing fn.
         if self.block_floor != usize::MAX {
             self.check_capture(name, e);
         }
     }
 
-    /// A scoped block may capture scalars only: the value is snapshotted
-    /// into the region's entry, and a heap value would be a view into
-    /// storage the region does not own.
     fn check_capture(&mut self, name: &str, e: &ast::Expr) {
         let Some(t) = self.ty_of(e).cloned() else { return };
         if !is_scalar_ty(&t) && !matches!(t, Ty::Unknown | Ty::TypeVar(_)) {
@@ -564,8 +500,6 @@ impl<'a, 'c> ScopedCx<'a, 'c> {
         }
     }
 
-    /// `left |> right`, judged as the call it spells (`a |> f(b)` is
-    /// `f(a, b)`, `a |> f` is `f(a)`).
     fn walk_pipe(&mut self, pipe: &ast::Expr, left: &ast::Expr, right: &ast::Expr) {
         match &right.kind {
             ast::ExprKind::Call { callee, args, .. } => {
@@ -591,13 +525,7 @@ impl<'a, 'c> ScopedCx<'a, 'c> {
         }
     }
 
-    /// A call into a stdlib module inside a scoped region (`check_call`).
     fn check_stdlib_call(&mut self, call: &ast::Expr, args: &[ast::Expr], m0: &str, m: &str, field: &str) -> bool {
-        // C-364 (amended 2026-11-20): admitted by its declared
-        // SIGNATURE, never by its module name — no effect and no
-        // effect-bearing attribute, and every argument and the
-        // result (as the checker instantiated them) a scalar. An
-        // unknown signature or type is refused.
         let effect_free = crate::stdlib::lookup_sig(m, field).is_some_and(|sig| !sig.is_effect)
             && !almide_lang::stdlib_info::is_ordered_stdlib_fn(m, field)
             && !almide_lang::stdlib_info::is_memory_unsafe_stdlib_fn(m, field)
@@ -621,8 +549,6 @@ impl<'a, 'c> ScopedCx<'a, 'c> {
         false
     }
 
-    /// The callee rule. Returns whether the call itself was admitted (so the
-    /// caller judges its result type; a refused call is reported once).
     fn check_call(&mut self, call: &ast::Expr, callee: &ast::Expr, args: &[ast::Expr]) -> bool {
         match &callee.kind {
             ast::ExprKind::Ident { name } => {
@@ -647,9 +573,6 @@ impl<'a, 'c> ScopedCx<'a, 'c> {
                     self.refuse(&format!("`{n}`"), "an assertion reports through the host, outside the allocation region", "return the value and assert outside the scope", call.span);
                     return false;
                 }
-                // Any other bare callee (a builtin such as `assert_ne`, a fn
-                // this walk was not given) is refused: the region admits only
-                // what it can see, never what it does not know (#4860).
                 self.refuse(&format!("`{n}`"), "a call the allocation region cannot follow (it is not a `scoped fn`)", "return the value and make the call outside the scope", call.span);
                 false
             }
@@ -660,7 +583,6 @@ impl<'a, 'c> ScopedCx<'a, 'c> {
                 };
                 let m0 = module.as_str();
                 if self.is_local(m0) {
-                    // UFCS on a local: a method call the region cannot follow.
                     self.refuse(&format!("`{m0}.{field}`"), "a method call on a value is an indirect callee", "call a `scoped fn` by name", call.span);
                     return false;
                 }
@@ -675,7 +597,6 @@ impl<'a, 'c> ScopedCx<'a, 'c> {
                 self.refuse(&format!("`{m0}.{field}`"), &reason, "compute with scalar operators and `scoped fn` helpers inside the scope", call.span);
                 false
             }
-            // A variant constructor builds a value; its type is judged by the caller.
             ast::ExprKind::TypeName { .. } => true,
             _ => {
                 self.refuse("an indirect call", "the callee is unknown, so what it retains is unknown", "call a `scoped fn` by name", call.span);
@@ -684,7 +605,6 @@ impl<'a, 'c> ScopedCx<'a, 'c> {
         }
     }
 
-    /// "`tree`" when an argument names a region value, else a generic phrase.
     fn retained_arg(&self, args: &[ast::Expr]) -> String {
         for a in args {
             if let ast::ExprKind::Ident { name } = &a.kind

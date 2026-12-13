@@ -1,10 +1,10 @@
 # Negative control of store.e124-kept-read-overwrite (proofs/decision-sites.toml): an overwrite of a key whose read the function kept is admitted
 # control_test: tests/kv_store_rules_test.rs::novel_an_overwrite_of_a_key_whose_read_was_kept_is_refused
 diff --git a/crates/almide-frontend/src/check/store_rules.rs b/crates/almide-frontend/src/check/store_rules.rs
-index 5c764b9..4d42483 100644
+index 84e1831..17fb24a 100644
 --- a/crates/almide-frontend/src/check/store_rules.rs
 +++ b/crates/almide-frontend/src/check/store_rules.rs
-@@ -178,7 +178,7 @@ impl Checker {
+@@ -132,7 +132,7 @@ impl Checker {
          }
          let mut found: Vec<Diagnostic> = Vec::new();
          self.check_store_names(program, &mut found);

@@ -3,7 +3,7 @@
 diff --git a/crates/almide-frontend/src/check/intrinsic_authority.rs b/crates/almide-frontend/src/check/intrinsic_authority.rs
 --- a/crates/almide-frontend/src/check/intrinsic_authority.rs
 +++ b/crates/almide-frontend/src/check/intrinsic_authority.rs
-@@ -88,7 +88,7 @@
+@@ -115,7 +115,7 @@ impl Checker {
                  Some(text) => text == embedded,
                  None => std::fs::read_to_string(&path).is_ok_and(|t| t == embedded),
              });
@@ -11,4 +11,4 @@ diff --git a/crates/almide-frontend/src/check/intrinsic_authority.rs b/crates/al
 +        Some(in_stdlib_dir || embedded_identity)
      }
  
-     /// E118 (ADR-0032 D7): media-type ownership outside the stdlib. A
+     pub(super) fn check_media_ownership(&mut self, program: &crate::ast::Program) {

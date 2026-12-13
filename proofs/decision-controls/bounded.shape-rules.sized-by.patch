@@ -3,7 +3,7 @@
 diff --git a/crates/almide-frontend/src/check/bounded.rs b/crates/almide-frontend/src/check/bounded.rs
 --- a/crates/almide-frontend/src/check/bounded.rs
 +++ b/crates/almide-frontend/src/check/bounded.rs
-@@ -1350,9 +1350,11 @@ impl BoundedCx<'_, '_> {
+@@ -1188,9 +1188,11 @@ impl BoundedCx<'_, '_> {
              declared_int(i) && args.get(i).is_some_and(|a| matches!(arg_ty(a), Some(Ty::Int)) && !self.is_const_int(a))
          };
          if let Some(named) = stdlib_sized_by().0.get(m).and_then(|t| t.get(f)) {

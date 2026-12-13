@@ -1,12 +1,4 @@
-// The recursion-shape rule (E088) of the `scoped` checker and the AST
-// helpers its walks share — the second half of scoped.rs, spliced into the
-// same module (check/mod.rs) right after it.
-
 impl<'a, 'c> ScopedCx<'a, 'c> {
-    // ── E088: recursion shape ─────────────────────────────────────────
-
-    /// A scoped fn may recurse directly only: a re-entry through another
-    /// scoped fn retains the caller's activation across the round trip.
     fn check_mutual_recursion(&mut self, name: &str, body: &ast::Expr) {
         let mut sites: Vec<(String, Option<BSpan>)> = Vec::new();
         ast::visit_expr(body, &mut |e| {
@@ -34,7 +26,6 @@ impl<'a, 'c> ScopedCx<'a, 'c> {
         }
     }
 
-    /// Does `from` reach `target` over scoped-fn call edges?
     fn reaches(&self, from: &str, target: &str) -> bool {
         let mut stack = vec![from.to_string()];
         let mut seen: HashSet<String> = HashSet::new();
@@ -63,9 +54,6 @@ impl<'a, 'c> ScopedCx<'a, 'c> {
         false
     }
 
-    /// A single self-call that is not its arm's result retains the
-    /// activation; with an accumulator it could be the result. Two or more
-    /// in one arm (a tree walk) cannot, and are an ordinary worker.
     fn check_tail_shape(&mut self, name: &str, region: &ast::Expr, e: &ast::Expr) {
         use ast::ExprKind as K;
         match &e.kind {
@@ -225,7 +213,6 @@ fn pattern_binders(p: &ast::Pattern, out: &mut Vec<String>) {
     }
 }
 
-/// The direct child EXPRESSIONS of a node (statement bodies via `stmt_children`).
 fn expr_children(e: &ast::Expr) -> Vec<&ast::Expr> {
     use ast::ExprKind as K;
     match &e.kind {

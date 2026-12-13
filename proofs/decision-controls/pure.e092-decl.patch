@@ -3,7 +3,7 @@
 diff --git a/crates/almide-frontend/src/check/pure_attr.rs b/crates/almide-frontend/src/check/pure_attr.rs
 --- a/crates/almide-frontend/src/check/pure_attr.rs
 +++ b/crates/almide-frontend/src/check/pure_attr.rs
-@@ -129,7 +129,7 @@
+@@ -266,7 +266,7 @@ impl Checker {
                  format!("`@pure` fn `{name}` is an `effect fn`")
              } else if !extern_attrs.is_empty() {
                  format!("`@pure` cannot be checked on `@extern` fn `{name}`: its body is foreign")

@@ -1,22 +1,3 @@
-// E110 — an untrusted-input sink decodes only into an input type (row 22,
-// C-436). `include!`d by post_solve_validation.rs; it shares that module's
-// scope and imports.
-//
-// A mass-assignment bug needs an untrusted source AND a target type whose
-// field set is wider than what that source may set. The source is declared
-// on the sink: a fn marked `@input_sink` (`http.decode_json`) decodes
-// untrusted input into its `Decode`-bounded type parameters. The target's
-// surface is declared on the type: a `: Decode` type that is not also
-// `Encode` is an INPUT type, every field of which is input. A type that is
-// also sent out (`: Codec`) has an input surface equal to its output surface
-// by accident — the client reads `User` from `GET /me` and posts it back —
-// so binding one at a sink is E110. Nested user records are input too and
-// must be input types themselves; a stdlib-declared type is a leaf value.
-//
-// Judged post-solve, because the type parameter is often pinned by a later
-// use (`ok(u) => save(u)`), not at the call.
-
-/// One call to an `@input_sink` fn, pending the post-solve input-type check.
 #[derive(Debug, Clone)]
 pub(crate) struct InputSinkSite {
     /// The sink as resolved (`http.decode_json`).
@@ -30,18 +11,13 @@ pub(crate) struct InputSinkSite {
     pub span: Option<ast::Span>,
 }
 
-/// Why a binding is not an input type.
 enum NotInput {
-    /// The type is also written out (`Codec` / `Encode`).
     SentOut { ty: String, proto: &'static str },
-    /// A record nested in the input type is also written out.
     NestedSentOut { outer: String, field: String, inner: String, proto: &'static str },
-    /// A type parameter of a caller that is not itself an input sink.
     Forwarded { tv: String, caller: String },
 }
 
 impl Checker {
-    /// Record each input-type binding of a call to an `@input_sink` fn.
     pub(crate) fn defer_input_sink_checks(&mut self, name: &str, qualified: Option<&str>, bindings: &HashMap<Sym, Ty>) {
         let found = [Some(name), qualified].into_iter().flatten()
             .find_map(|k| self.env.input_sinks.get(&sym(k)).map(|tvs| (k.to_string(), tvs.clone())));
@@ -57,9 +33,6 @@ impl Checker {
         }
     }
 
-    /// E002's hint for `T.encode` on a decode-only type or `T.decode` on an
-    /// encode-only one (C-435): the method belongs to the direction the type
-    /// did not declare. `None` when that is not why it is missing.
     pub(crate) fn missing_codec_direction_hint(&self, name: Sym, method: &str) -> Option<String> {
         use crate::canonicalize::protocols::{builtin_protocol, codec_directions, ENCODE_PROTOCOL, DECODE_PROTOCOL};
         let bare = name.as_str().rsplit('.').next().unwrap_or(name.as_str());
@@ -84,8 +57,6 @@ impl Checker {
 
     fn validate_input_sinks(&mut self) {
         let sites = std::mem::take(&mut self.deferred_input_sink_checks);
-        // The negative control of the row-22 gate (tests/input_sink_test.rs):
-        // admit a type that is also sent out, so the over-post runs.
         let admit_sent_out = almide_base::env::flag("ALMIDE_CONTROL_ADMIT_CODEC_AT_INPUT");
         let mut reported: std::collections::HashSet<(usize, usize)> = std::collections::HashSet::new();
         for site in sites {
@@ -108,8 +79,6 @@ impl Checker {
         }
     }
 
-    /// `None` when `ty` is an input type (or not judgeable here: an
-    /// unresolved var is E025's, `Unknown` is error recovery).
     fn not_an_input_type(&self, ty: &Ty, caller: Option<Sym>) -> Option<NotInput> {
         match ty {
             Ty::TypeVar(tv) if !tv.as_str().starts_with('?') => {
@@ -130,8 +99,6 @@ impl Checker {
                     .or_else(|| args.iter().find_map(|a| self.not_an_input_type(a, caller)))
             }
             Ty::Variant { name, .. } => self.not_an_input_type(&Ty::Named(*name, Default::default()), caller),
-            // #4861: a container of the decoded type is judged by what it
-            // holds (`List[User]`, `Option[User]`, a tuple, a record field).
             Ty::Applied(_, args) | Ty::Tuple(args) | Ty::Union(args) => {
                 args.iter().find_map(|a| self.not_an_input_type(a, caller))
             }
@@ -142,18 +109,11 @@ impl Checker {
         }
     }
 
-    /// The type's declaration under its own name; the bare spelling only when
-    /// the env holds no entry under that name (#4884: never merged with, or
-    /// preferred over, another module's same-named type).
     fn named_def(&self, name: Sym) -> Option<&Ty> {
         let bare = name.as_str().rsplit('.').next().unwrap_or(name.as_str());
         self.env.types.get(&name).or_else(|| self.env.types.get(&sym(bare)))
     }
 
-    /// The protocols the type itself declared: under its own name, or under
-    /// the bare spelling only when its own name holds none (#4884: the two
-    /// used to be UNIONED, so `acct.User: Decode` read as `Codec` when the
-    /// entry declared `User: Codec`).
     fn declared_protocols(&self, name: Sym) -> Vec<Sym> {
         let bare = name.as_str().rsplit('.').next().unwrap_or(name.as_str());
         self.env.type_protocols.get(&name)
@@ -163,29 +123,22 @@ impl Checker {
             .unwrap_or_default()
     }
 
-    /// `Some("Codec")` / `Some("Encode")` when the user type is also written
-    /// out: its declaration's protocol closure holds `Encode`.
     fn sent_out_as(&self, name: Sym) -> Option<&'static str> {
         use crate::canonicalize::protocols::{protocol_closure, ENCODE_PROTOCOL, PROTOCOL_PARTS};
         let declared: Vec<Sym> = self.declared_protocols(name);
         if !declared.iter().any(|p| protocol_closure(p.as_str()).contains(&ENCODE_PROTOCOL)) {
             return None;
         }
-        // Name the composition the type declared when there is one.
         Some(PROTOCOL_PARTS.iter()
             .find(|(c, parts)| parts.contains(&ENCODE_PROTOCOL) && declared.iter().any(|d| d.as_str() == *c))
             .map(|(c, _)| *c)
             .unwrap_or(ENCODE_PROTOCOL))
     }
 
-    /// A user record type nested anywhere inside input type `outer` that is
-    /// also written out. A type declared by a stdlib module is a leaf value
-    /// with no input surface of its own (its declaration says where it lives).
     fn nested_sent_out(&self, outer: Sym, seen: &mut std::collections::HashSet<Sym>) -> Option<NotInput> {
         if !seen.insert(outer) {
             return None;
         }
-        // A record's fields, or every payload slot of a variant's cases.
         let fields: Vec<(String, Ty)> = match self.named_def(outer) {
             Some(Ty::Record { fields }) | Some(Ty::OpenRecord { fields }) =>
                 fields.iter().map(|(n, t)| (n.to_string(), t.clone())).collect(),
@@ -246,9 +199,6 @@ impl Checker {
         }
     }
 
-    /// The E110 hint's example: an input type of `t`'s fields that have no
-    /// default (a defaulted field is the one a server usually owns), and the
-    /// call that builds `t` from it.
     fn input_type_example(&self, callee: &str, t: &str) -> String {
         let name = sym(t);
         let bare = t.rsplit('.').next().unwrap_or(t);
@@ -270,7 +220,6 @@ impl Checker {
     }
 }
 
-/// The nominal types a field type names, through the standard containers.
 fn input_leaf_nominals(ty: &Ty, out: &mut Vec<Sym>) {
     match ty {
         Ty::Named(n, args) => {
