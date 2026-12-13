@@ -143,8 +143,12 @@ fn ctor_set(ty: &Ty, env: &TypeEnv) -> CtorSet {
         Ty::Bool => CtorSet::Finite(vec![CtorId::True, CtorId::False]),
         Ty::Tuple(_) => CtorSet::Single(CtorId::Tuple),
         Ty::Record { .. } => CtorSet::Single(CtorId::Record),
-        Ty::Int | Ty::Float | Ty::String => CtorSet::Infinite,
         Ty::Applied(TypeConstructorId::List, _) => CtorSet::List,
+        Ty::Applied(TypeConstructorId::Map | TypeConstructorId::Set, _) => CtorSet::Infinite,
+        Ty::Int | Ty::Int8 | Ty::Int16 | Ty::Int32 | Ty::Int64
+        | Ty::UInt8 | Ty::UInt16 | Ty::UInt32 | Ty::UInt64
+        | Ty::Float | Ty::Float32 | Ty::Float64
+        | Ty::String | Ty::Bytes | Ty::Matrix | Ty::RawPtr | Ty::Fn { .. } => CtorSet::Infinite,
         _ => CtorSet::Opaque,
     }
 }
@@ -289,7 +293,7 @@ fn is_complete(head: &[CtorId], ty: &Ty, env: &TypeEnv) -> bool {
         CtorSet::Single(c) => head.contains(&c),
         CtorSet::Infinite => false,
         CtorSet::List => true,
-        CtorSet::Opaque => true,
+        CtorSet::Opaque => !head.is_empty(),
     }
 }
 

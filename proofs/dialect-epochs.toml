@@ -870,6 +870,7 @@ breaks = [
 ]
 notes = [
   "2026-12-14, after 0.71.2: a `let`, a parameter or a name bound by a pattern stays unassignable when a `var` of the same name was declared in an inner block before the write. `{ let x = n; let r = { var x = 5; x }; x = x + r; x }` passed `check` and rewrote the `let`; it is E009, and the fix is to declare the outer name `var`",
+  "2026-12-14, after 0.71.2: a `match` with a missing arm is E010 whatever the types beside it are. `match (g, b) { (_, true) => 1 }` passed `check` when `g` was a function, a `Map`, a `Set`, `Bytes`, a `Matrix`, a sized number or of a parameter type, as did `match n { 1 => 1 }` on an `Int8`; native did not build it and wasm trapped. Add the missing arm. An arm after a catch-all on such a type is E014",
 ]
 
 # DEPRECATIONS — spellings accepted for a window, with the epoch that removes them
