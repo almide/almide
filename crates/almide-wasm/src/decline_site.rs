@@ -12,6 +12,7 @@
 //! span that survives belongs to the error that actually propagated.
 
 use almide_base::span::Span;
+use almide_ir::IrFunction;
 use std::cell::{Cell, RefCell};
 
 thread_local! {
@@ -88,6 +89,22 @@ pub(crate) fn take_main_site() -> DeclineSite {
         Some((function, module)) => DeclineSite { function, module, line, top_let: true },
         None => DeclineSite { function: "main".into(), module: None, line, top_let: false },
     }
+}
+
+pub(crate) fn fn_site(
+    entry: &(&IrFunction, Option<String>, u32),
+    refused_at: Option<usize>,
+) -> DeclineSite {
+    let (f, qual, _) = entry;
+    let module = qual.as_ref().and_then(|q| {
+        q.rsplit_once('.').map(|(m, _)| crate::emit::package_keys::display_key(m).to_string())
+    });
+    let function = match &module {
+        Some(m) => format!("{m}.{}", f.name.as_str()),
+        None => qual.clone().unwrap_or_else(|| f.name.as_str().to_string()),
+    };
+    let line = refused_at.or(f.body.span.map(|s| s.line));
+    DeclineSite { function, module, line, top_let: false }
 }
 
 /// The span of the innermost expression whose decline propagated out.

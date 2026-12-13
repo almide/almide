@@ -69,6 +69,7 @@ codegen-units = 1
     let mut lib_code = rs_code.to_string();
     let inputs = CrateInputs::collect_for_library(source_root)?;
     inputs.apply(&mut lib_code, &src_dir, &mut cargo_toml)?;
+    inputs.seed_cargo_lock(project_dir)?;
     std::fs::write(project_dir.join("Cargo.toml"), &cargo_toml)
         .map_err(|e| format!("failed to write Cargo.toml: {}", e))?;
     std::fs::write(src_dir.join("lib.rs"), &lib_code)
@@ -94,6 +95,8 @@ codegen-units = 1
     let lib_path = super::native_target::artifact_dir(project_dir, triple.as_deref(), profile).join(&lib_filename);
     // A library left by an earlier build must not stand in for this one.
     let _ = std::fs::remove_file(&lib_path);
+    // The locked `[native-deps]` closure, checked before anything compiles.
+    inputs.lock_cargo_build(project_dir, &mut cmd)?;
     let output = cmd.output().map_err(|e| format!("failed to run cargo: {}", e))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).to_string();
@@ -292,6 +295,8 @@ fn write_generated_cargo_project(
     }
     std::fs::write(project_dir.join("Cargo.toml"), &cargo_toml)
         .map_err(|e| format!("failed to write Cargo.toml: {}", e))?;
+    // The `[native-deps]` closure is built at the versions `almide-native.lock` holds.
+    inputs.seed_cargo_lock(project_dir)?;
 
     // Library modules may not define main — auto-generate an empty one
     if !defines_entry_point(&final_code) {
@@ -354,6 +359,8 @@ fn run_cargo_build_and_locate_binary(
     // inherited `CARGO_BUILD_TARGET` removed, so the binary lands at
     // `bin_path` and nowhere else.
     super::native_target::pin_cargo_target(&mut cmd, triple.as_deref());
+    // The locked `[native-deps]` closure, checked before anything compiles.
+    inputs.lock_cargo_build(project_dir, &mut cmd)?;
 
     let output = cmd.output().map_err(|e| format!("failed to run cargo: {}", e))?;
     if !output.status.success() {
@@ -738,6 +745,8 @@ fn run_cargo_test_no_run_and_locate_binary(project_dir: &std::path::Path, inputs
     inputs.set_cargo_env(&mut cmd);
     // A test binary must run on this machine: never inherit a cross target.
     super::native_target::pin_cargo_target(&mut cmd, None);
+    // The locked `[native-deps]` closure, checked before anything compiles.
+    inputs.lock_cargo_build(project_dir, &mut cmd)?;
 
     let output = cmd.output().map_err(|e| format!("failed to run cargo: {}", e))?;
     if !output.status.success() {

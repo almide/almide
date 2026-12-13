@@ -49,6 +49,7 @@ mod cargo_ice;
 mod cargo_toml;
 mod build_allocator;
 mod crate_inputs;
+mod native_lock;
 pub(crate) use crate_inputs::native_rust_text;
 mod native_target;
 mod native_extern_gate;

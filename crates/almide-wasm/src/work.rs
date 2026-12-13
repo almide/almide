@@ -374,6 +374,9 @@ pub(crate) struct FnWork {
     pub(crate) region_pure: crate::region::RegionPure,
     /// #3103: the globals each table fn can reach (global_reach.rs).
     pub(crate) global_reach: std::cell::RefCell<Vec<crate::global_reach::Reach>>,
+    /// #5309: the table fns that can run a closure a module-level `var` keeps
+    /// (global_reach.rs `runs_kept_closures`).
+    pub(crate) runs_kept_closures: Vec<bool>,
     /// #5004: the globals nothing writes after main's prelude — top-level
     /// `let`s (program_tables.rs `frozen_globals`).
     pub(crate) frozen_globals: std::collections::HashSet<crate::GVar>,

@@ -1,0 +1,3 @@
+expects_code = "E126"
+expects_error = "operator '+' is not defined for Money and Int"
+hint_substring = "Use the fields or the value inside"
