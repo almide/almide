@@ -1,6 +1,3 @@
-//! `almide_sfs::append_private_file` (#5200): the file it makes is its owner's
-//! alone, and a symlink at its name is refused, with no scope and under one.
-//! One test, because the installed scope is the process's.
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 
 use almide_rt_core::fs_beneath_core::{almide_sfs, fs_scoped_install};
@@ -38,7 +35,6 @@ fn a_private_append_makes_a_private_file_and_follows_no_link() {
         append(&held, "more\n").expect("appends to a file already there");
         let kept = mode(&held);
 
-        // A link to a file that is there, one to nothing, and one out of here.
         let outside = dir.join(format!("outside-{scoped}"));
         std::fs::write(&outside, "untouched").expect("write");
         let mut refused = Vec::new();

@@ -1,15 +1,3 @@
-//! The order a record takes when its type defines it through its protocol's
-//! `compare` requirement (`BigInt: Integer`, #4788, C-456).
-//!
-//! Both backends order such a value by its `compare` in every natural-order
-//! operation a generic body reaches (mono rewrites `list.sort` / `min` / `max`
-//! / `sort_by` over it to the comparator forms). The interp runs the stdlib
-//! bodies of `set.sort`, `list.min_by`, … from its own pool, unspecialized, and
-//! answers the natural-order intrinsics with [`TotalOrder`] — so the record
-//! case of that order asks the program's operator-requirement table first, and
-//! a type that answers `compare` there orders by evaluating it, never by the
-//! layout of its fields. Every other record keeps its field order.
-
 use std::cmp::Ordering;
 
 use almide_base::intern::{Sym, sym};
@@ -19,8 +7,6 @@ use crate::value::{TotalOrder, Value};
 use crate::{Flow, Interpreter};
 
 impl<'a> Interpreter<'a> {
-    /// The `compare` requirement of the record type `name`, under its own or
-    /// its bare name — the two spellings the table is keyed under.
     fn protocol_compare(&self, name: Sym) -> Option<CallTarget> {
         let table = &self.program.operator_requirements;
         let m = sym("compare");
@@ -30,7 +16,6 @@ impl<'a> Interpreter<'a> {
         })
     }
 
-    /// `target(a, b)` over evaluated operands.
     fn call_compare(&mut self, target: &CallTarget, a: &Value, b: &Value) -> Flow {
         let args = vec![a.clone(), b.clone()];
         match target {
@@ -51,9 +36,6 @@ impl<'a> Interpreter<'a> {
         }
     }
 
-    /// Run `f` over the list-ordering total order, a record whose type orders
-    /// through its protocol's `compare` ordered by that compare. A compare that
-    /// does not complete (abort, fuel, an abstain) is the result.
     pub(crate) fn with_total_order<R>(&mut self, f: impl FnOnce(&TotalOrder<'_>) -> R) -> Result<R, Flow> {
         let tags = std::rc::Rc::clone(&self.variant_tags);
         if !self.program.operator_requirements.keys().any(|(_, m)| m.as_str() == "compare") {

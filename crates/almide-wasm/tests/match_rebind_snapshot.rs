@@ -1,5 +1,3 @@
-//! A match keeps its subject alive when a selected arm or guard replaces
-//! the root it read. The temporary uses the ordinary Bind ownership rule.
 mod harness;
 
 #[test]

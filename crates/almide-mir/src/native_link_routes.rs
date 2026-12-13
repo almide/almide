@@ -1,7 +1,3 @@
-//! Reachability at declared runtime boundaries of the native self-host link.
-//! A route is only a proposal: native_hof must check each actual call and
-//! record its native-calls witness. Function references always keep bodies.
-
 use crate::lower::LowerError;
 use crate::{MirFunction, Op};
 use std::collections::{BTreeMap, BTreeSet};
@@ -17,8 +13,6 @@ struct Plan {
     runtime: BTreeSet<String>,
 }
 
-// A routing proposal only: every selected call must still pass the native
-// runtime planner and contribute its native-calls witness before acceptance.
 fn plan_links(
     graph: &BTreeMap<String, Vec<Edge>>,
     roots: &BTreeSet<String>,
@@ -65,9 +59,6 @@ fn plan_links(
     Ok(out)
 }
 
-/// Keep the existing successful path byte-for-byte. Only a native lowering
-/// or representation refusal permits proposing a declared runtime boundary;
-/// frontend errors and name clashes never enter this map.
 pub(crate) fn route(
     functions: &mut Vec<MirFunction>,
     roots: &BTreeSet<String>,

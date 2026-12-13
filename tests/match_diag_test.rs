@@ -1,9 +1,3 @@
-//! The match expression's negative half, cited by ALS-E18 (the accepted
-//! pattern forms are pinned by `spec/wasm_cross/match_forms.almd`, C-247):
-//! a non-exhaustive match is check-time E010, and the diagnostic must NAME
-//! the missing case — "add more arms" without the case name would leave the
-//! reader enumerating the type by hand.
-
 use std::process::Command;
 
 fn almide() -> &'static str {

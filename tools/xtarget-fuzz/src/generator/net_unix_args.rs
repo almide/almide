@@ -1,52 +1,29 @@
-//! Arguments of `unix`'s socket and shared-memory calls in a generated
-//! program (#3620), and the handles of the calls that wait on what a handle
-//! holds. A descriptor (`unix.Fd`) is an OS number behind the type, and the
-//! program's table refuses one it does not hold, so each descriptor parameter
-//! gets a live one of the kind its call needs, a socket path a short relative
-//! name in the sandbox (or the fixture's sink, `oracle/fixture.rs`), and a
-//! size, offset or length a bounded value (an unbounded read length is an
-//! allocation of that size).
-//!
-//! What a call can wait on is ready before it runs: a socket a `take_fds`
-//! reads holds "hello world" and one shared-memory descriptor, with its peer
-//! already closed, so a second read answers the empty end instead of
-//! blocking; a listener an `accept` takes from has a connection pending; and
-//! a `write_fds` writes to the sink, which drains everything. A call that
-//! consumes what its handle holds (an accept, a read) gets a handle of its own
-//! ([`fresh_handle`]): a reused variable's second accept would wait forever.
-
 use std::collections::HashMap;
 
 use super::catalogue::Signature;
 use super::term::Builder;
 use super::types::GenType;
 
-/// The fixture's Unix-domain sink path.
 const SINK: &str = "(env.get(\"XF_UNIX_SINK\") ?? \"\")";
 
-/// `e`'s ok payload, an `err` stopping the program.
 fn ok_or_panic(e: &str) -> String {
     format!("(match {e} {{ ok(okv) => okv, err(e) => panic(e) }})")
 }
 
-/// A short socket name of its own, relative to the sandbox.
 fn socket_name(b: &mut Builder) -> String {
     let n = b.fresh;
     b.fresh += 1;
     format!("\"u{n}.sock\"")
 }
 
-/// A stream to the sink: what is sent drains, nothing ever arrives.
 fn sink_stream() -> String {
     ok_or_panic(&format!("unix.connect({SINK})"))
 }
 
-/// A fresh shared-memory file of 8 bytes.
 fn shm() -> String {
     ok_or_panic("unix.shm_create(8)")
 }
 
-/// A listener at `p` with one connection pending.
 fn pending_listener(p: &str) -> String {
     format!(
         "{{ let ul = {}\n let _uc: Result[Fd, String] = unix.connect({p})\n ul }}",
@@ -54,8 +31,6 @@ fn pending_listener(p: &str) -> String {
     )
 }
 
-/// A socket holding "hello world" and one shared-memory descriptor, its
-/// peer closed.
 fn pending_socket(p: &str) -> String {
     format!(
         "{{ let ul = {}\n let uc = {}\n let us = {}\n \
@@ -68,8 +43,6 @@ fn pending_socket(p: &str) -> String {
     )
 }
 
-/// The argument for a descriptor, path or descriptor-list parameter of a
-/// `unix.*` call; None for any other parameter.
 pub(super) fn arg(b: &mut Builder, func: &str, name: &str) -> Option<String> {
     let a = match (func, name) {
         ("connect", "path") => {
@@ -98,9 +71,6 @@ pub(super) fn arg(b: &mut Builder, func: &str, name: &str) -> Option<String> {
     Some(a)
 }
 
-/// A generated Int argument brought into a bounded domain (`{x}` is the
-/// generated expression); None when the parameter takes any Int. `%` keeps a
-/// negative value negative, so the call's own refusal of it stays reachable.
 pub(super) fn int_domain(func: &str, name: &str) -> Option<&'static str> {
     match (func, name) {
         ("shm_create" | "shm_resize", "size") => Some("({x}) % 4096"),
@@ -110,16 +80,10 @@ pub(super) fn int_domain(func: &str, name: &str) -> Option<&'static str> {
     }
 }
 
-/// A UDP socket with one datagram of its own pending, so a receive never
-/// waits.
 const UDP_PENDING: &str = "{ let us = (match net.udp_bind(\"127.0.0.1\", 0) { ok(okv) => okv, err(e) => panic(e) })\n let _us: Result[Unit, String] = net.udp_send_to(us, bytes.from_string(\"hello world\"), \"127.0.0.1\", net.udp_local_port(us) ?? 0)\n us }";
 
-/// A child that runs until it is stopped.
 const LONG_CHILD: &str = "(match process.start(process.ProcessCommand { cmd: \"/bin/sleep\", args: [\"5\"] }) { ok(okv) => okv, err(e) => panic(e) })";
 
-/// A handle of its own for a call that consumes what its handle holds (an
-/// accept, a read, a child's end), instead of a variable another call may
-/// already have drained; None for any other parameter.
 pub(super) fn fresh_handle(
     b: &mut Builder,
     sig: &Signature,

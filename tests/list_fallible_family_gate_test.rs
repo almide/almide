@@ -1,31 +1,3 @@
-//! The fallibility-polymorphic HOF family as an EXECUTABLE MATRIX (ADR-0006,
-//! #3163).
-//!
-//! History: the `list.try_*` family went through the ADR's three states in
-//! order — completeness matrix (v0.53.6) → freeze at seven (v0.54.0, D2) →
-//! EMPTY (v0.56.0, D3) — leaving seven `__fallible_*` INTERNAL CARRIERS behind
-//! the polymorphic core (`list.map(xs, (x) => f(x)!)!`). The rule ("the
-//! callback is `!` ⇒ the HOF is `!`") then held for those seven cells only,
-//! while the E005 hint said "the core list HOFs accept fallible callbacks", so
-//! `list.all(xs, (x) => p(x)!)` was refused under a hint that said it was not
-//! (#3163). A hand-kept list drifted from the prose about it.
-//!
-//! The matrix is now one table, `almide_lang::fallible_hofs`, and this gate
-//! asserts the family's COMPLETENESS RULE against the stdlib sources:
-//!
-//!   - every public fn of list / map / set / option / result that takes a
-//!     callback is classified exactly once — a FALLIBLE cell, or a
-//!     TOTAL-ONLY cell with its reason (no unclassified HOF, no stale row);
-//!   - every fallible cell's `__fallible_<hof>` carrier is declared in its
-//!     module's source, and no carrier exists outside the table;
-//!   - every fallible cell TYPE-CHECKS with a propagating callback as
-//!     `Result[<the total form's type>, E]` (a probe per cell, run through the
-//!     real checker — a new cell without a probe fails here);
-//!   - every fallible cell RUNS in the cross-target matrix fixtures, which the
-//!     native ⇄ wasm ⇄ interp gates judge;
-//!   - the public surface carries NO `try_`-prefixed fn (ADR-0006 D3);
-//!   - the diagnostics name the accepted cells from the same table.
-
 use almide::canonicalize;
 use almide::check::Checker;
 use almide::diagnostic::Level;
@@ -41,8 +13,6 @@ fn module_src(module: &str) -> String {
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {path}: {e}"))
 }
 
-/// `(name, takes_a_callback)` for every `fn` declared at the top of a module
-/// source, INCLUDING the `__`-prefixed internals.
 fn decls(module: &str) -> Vec<(String, bool)> {
     module_src(module)
         .lines()
@@ -55,8 +25,6 @@ fn decls(module: &str) -> Vec<(String, bool)> {
         .collect()
 }
 
-/// A callback parameter is spelled `name: (..) -> ..` — a parenthesised type
-/// followed by `->` (`(A?)?` alone is an Option, not a function).
 fn has_fn_param(params: &str) -> bool {
     params.match_indices(": (").any(|(at, _)| {
         let mut depth = 0usize;
@@ -148,8 +116,6 @@ fn the_public_try_family_is_empty() {
     }
 }
 
-// ── the executable half: one probe per cell, through the real checker ──
-
 const HELPERS: &str = r#"
 fn p(x: Int) -> Bool! = if x < 0 then err("neg") else ok(x > 1)
 fn k(x: Int) -> Int! = if x < 0 then err("neg") else ok(x % 2)
@@ -163,8 +129,6 @@ fn seen(x: Int) -> Unit! = if x < 0 then err("neg") else ok(())
 fn kp(a: (String, Int), b: (String, Int)) -> (String, Int)! = if b.1 < 0 then err("neg") else ok((a.0, a.1 + b.1))
 "#;
 
-/// `(module, hof, call, the TOTAL form's result type)`: the call's type must
-/// check as `Result[<type>, String]`.
 const PROBES: &[(&str, &str, &str, &str)] = &[
     ("list", "map", "list.map([1, 2], (x) => k(x)!)", "List[Int]"),
     ("list", "filter", "list.filter([1, 2], (x) => p(x)!)", "List[Int]"),
@@ -292,8 +256,6 @@ fn every_fallible_cell_runs_in_the_cross_target_matrix() {
 
 #[test]
 fn the_e005_hint_names_the_cells_it_accepts() {
-    // A user HOF's plain slot handed a fallible callback: the one place the
-    // hint has to say which HOFs DO accept one. It names them from the table.
     let src = "fn p(x: Int) -> Bool! = ok(x > 1)\n\
                fn keep(xs: List[Int], f: (Int) -> Bool) -> List[Int] = list.filter(xs, f)\n\
                fn probe() -> List[Int] = keep([1], (x) => p(x)!)\n\

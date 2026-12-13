@@ -1,12 +1,3 @@
-//! #1616: `--wasm-opt` works on the STRUCTURAL leg. The emitter renders
-//! `memory.copy`, so wasm-opt needs `--enable-bulk-memory`; without it the
-//! tool refused the module and the old message blamed a missing install
-//! ("wasm-opt is not installed") on a machine that had it — the
-//! silent-wrong-diagnosis class. This gate builds hello-world through the
-//! production routing (structural), applies --wasm-opt, and demands (1) the
-//! "wasm-opt applied" line, (2) a smaller artifact, (3) the optimized
-//! module still prints Hello, world on wasmtime when available.
-
 use std::path::Path;
 use std::process::Command;
 

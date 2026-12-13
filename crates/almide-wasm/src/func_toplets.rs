@@ -1,7 +1,3 @@
-//! main's top-let prelude: storing each initializer into its global, the
-//! witness gate over the prelude, and the live-heap measurement's release —
-//! split from func.rs for the file budget.
-
 use crate::emitter::Emitter;
 use crate::*;
 
@@ -12,9 +8,6 @@ use wasm_encoder::ValType;
 
 use super::Ctx;
 
-/// The live-heap measurement (`alloc_count`, armed builds only): drop every
-/// droppable top-let global at the end of `main`, so a value that is live by
-/// design until exit is not counted as a leak. A no-op for a shipped module.
 pub(super) fn release_top_lets_for_measurement(em: &mut Emitter<'_>, in_main: bool, top_lets: &[crate::InitLet], ctx: &Ctx) {
     if !in_main || !crate::alloc_count::releases_top_lets() {
         return;
@@ -29,14 +22,6 @@ pub(super) fn release_top_lets_for_measurement(em: &mut Emitter<'_>, in_main: bo
     }
 }
 
-/// The same measurement, after `main`'s exit plan: the runtime's own blocks
-/// that are live by design, each kept for the program's life once made —
-/// the keyed-lookup side table (map_index.rs, global `G_MAPIDX`, allocated
-/// at the first indexed lookup) and the line-buffer arena (runtime_line.rs,
-/// a build that outgrew the room relocates it to a heap block, reached as
-/// `G_LINE_START + G_LINE_DELTA`). Freed LAST, once every map / set the
-/// frame and the top-lets held (and the index block the table names for
-/// each) is gone.
 pub(super) fn release_runtime_blocks_for_measurement(em: &mut Emitter<'_>, in_main: bool) {
     if !in_main || !crate::alloc_count::releases_top_lets() {
         return;
@@ -56,10 +41,6 @@ pub(super) fn release_runtime_blocks_for_measurement(em: &mut Emitter<'_>, in_ma
     i.end();
 }
 
-/// A top-let's lowered value becomes its global's. A List / Map / Set /
-/// Bytes global holds its own COPY of the block; a fresh initializer (a
-/// literal, a call result) was the copy's source only, and is released
-/// after it — it stayed live until exit, one block per such top-let (#2758).
 pub(super) fn store_top_let(em: &mut Emitter<'_>, owned: bool, declared: SliceTy, gidx: u32) -> Result<(), EmitError> {
     let copied = matches!(declared, SliceTy::List(_) | SliceTy::Map(..) | SliceTy::Set(_) | SliceTy::Scalar(Scalar::Bytes));
     em.witness_top_let(declared, owned, copied);
@@ -74,17 +55,12 @@ pub(super) fn store_top_let(em: &mut Emitter<'_>, owned: bool, declared: SliceTy
             em.f.instructions().call(copy);
         }
     } else if !owned && em.rc_droppable(declared) {
-        // #2992: the global owns its occupant (a reassign releases it), so
-        // an initializer that BORROWS — another global, a pool static —
-        // takes the credit here, as a Bind would.
         em.rc_inc_top();
     }
     em.f.instructions().global_set(gidx);
     Ok(())
 }
 
-/// #2758: the top-let prelude's gate — an initializer with its own frame
-/// hands an owned result over; an inline one must be an admissible value.
 pub(super) fn top_lets_gate(top_lets: &[crate::InitLet], ctx: &Ctx) -> Option<String> {
     top_lets.iter().find_map(|il| match initializer_needs_own_frame(il, ctx) {
         Ok(true) => None,
@@ -93,9 +69,6 @@ pub(super) fn top_lets_gate(top_lets: &[crate::InitLet], ctx: &Ctx) -> Option<St
     })
 }
 
-/// #1627: does this module-space initializer carry inner binds? Those
-/// binds index the MODULE's VarTable, so the value cannot lower inline in
-/// the calling frame — it needs its own.
 pub(super) fn initializer_needs_own_frame(il: &crate::InitLet, ctx: &Ctx) -> Result<bool, EmitError> {
     if il.space == 0 {
         return Ok(false);
@@ -106,11 +79,6 @@ pub(super) fn initializer_needs_own_frame(il: &crate::InitLet, ctx: &Ctx) -> Res
     Ok(!probe.is_empty())
 }
 
-/// #1627: register the binds-carrying module initializer as a synthetic
-/// zero-param entry on the lifted pipeline — lowered in its own frame
-/// with the module's space and name — and call_indirect it exactly as a
-/// closure would (env 0: nothing to capture; no hop charge: native
-/// charges nothing for reaching a top-let's value).
 pub(super) fn emit_modinit_call(
     em: &mut crate::emitter::Emitter<'_>,
     il: &crate::InitLet,
@@ -130,13 +98,11 @@ pub(super) fn emit_modinit_call(
     });
     let slot = em.work.slot(crate::TableEntry::Lambda(j));
     let ti = em.work.itype(vec![ValType::I32], Some(declared.val_type()));
-    em.f.instructions().i32_const(0); // env: unused
+    em.f.instructions().i32_const(0);
     em.f.instructions().i32_const(slot as i32);
     em.f.instructions().call_indirect(0, ti);
 }
 
-/// The name a wall in top-let `il`'s initializer is reported under
-/// (decline_site.rs): module-qualified, as program functions are.
 pub(super) fn top_let_site_name(il: &crate::InitLet, ctx: &Ctx) -> String {
     let name = (ctx.var_name)(il.space, il.tl.var).unwrap_or_else(|| "<top-let>".to_string());
     match &il.module {

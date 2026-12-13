@@ -1,17 +1,3 @@
-//! #3543: `option.collect` folded with `some(vals) => some(vals + [v])`, a
-//! binder read out of the accumulator that could not move, so every step
-//! copied the list built so far — O(n²) on both legs, and through it
-//! `option.collect_map`. It now checks for a `none`, then gathers the values
-//! once.
-//!
-//! The expected output is the pre-change compiler's:
-//! - empty input; all `some`; a `none` first, in the middle or last;
-//! - String and List payloads;
-//! - `collect_map`;
-//! - a 50,000-element input.
-//!
-//! On wasm the run must stay linear in allocation: the quadratic form
-//! allocated the sum of every intermediate list, about 10 GB at this size.
 use std::process::Command;
 
 const SOURCE: &str = r#"effect fn main() -> Unit = {

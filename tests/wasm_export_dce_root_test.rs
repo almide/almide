@@ -1,17 +1,3 @@
-//! Lock for #457: an exported `pub fn` that is unreachable from `main`/`_start`
-//! must NOT be dead-code-eliminated to `unreachable`.
-//!
-//! The standard host-driven WASM pattern has the JS/host call exported callbacks
-//! (`render_frame(time)`, `on_pointer_*`, any JS-called `pub fn`) that `main` never
-//! calls. Before the fix, WASM DCE ran before the export set was collected and
-//! seeded roots only from `main`, so such an export kept its slot in the export
-//! section but had its body stubbed to `unreachable` — trapping on the first host
-//! call. The fix makes exported `pub fn`s DCE roots.
-//!
-//! This test builds a `pub fn` unreachable from `main`, then invokes it through the
-//! export with `wasmtime --invoke` and asserts it returns the right value instead
-//! of trapping. Skips cleanly when `almide` or `wasmtime` is unavailable.
-
 use std::path::Path;
 use std::process::Command;
 
@@ -26,8 +12,6 @@ fn almide_bin() -> String {
     "almide".to_string()
 }
 
-/// `wasmtime --invoke` (experimental) is required; node can't invoke a named
-/// export as cleanly, so this lock is wasmtime-only and skips otherwise.
 fn tools_available() -> bool {
     if Command::new(almide_bin()).arg("--version").output().is_err() {
         return false;
@@ -58,8 +42,6 @@ fn build_wasm(source: &str, dir: &Path) -> std::path::PathBuf {
     wasm_path
 }
 
-/// Invoke an exported function with one i64 arg via wasmtime; return its stdout
-/// (the returned value) on success, or `Err` with stderr if it trapped/failed.
 fn invoke_export(wasm: &Path, func: &str, arg: i64) -> Result<String, String> {
     let out = Command::new("wasmtime")
         .args(["--invoke", func, wasm.to_str().unwrap(), &arg.to_string()])
@@ -78,7 +60,6 @@ fn exported_pub_fn_unreachable_from_main_is_callable() {
         eprintln!("skipping: almide or wasmtime unavailable");
         return;
     }
-    // `callback` is exported but never called from `main` — the #457 repro.
     let src = r#"
 pub fn callback(x: Int) -> Int = x + 1
 
@@ -99,7 +80,6 @@ effect fn main() -> Unit = {
 
 #[test]
 fn exported_pub_fn_reachable_from_main_still_works() {
-    // Control: an export that IS referenced from main must also work (it always did).
     if !tools_available() {
         eprintln!("skipping: almide or wasmtime unavailable");
         return;

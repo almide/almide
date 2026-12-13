@@ -1,13 +1,3 @@
-//! #1869: `list.range` and `list.len` are in the native v1 runtime floor.
-//! A `let`-bound range that is indexed or measured materializes through
-//! `CallFn list.range`; before the floor carried it, EVERY such program
-//! left the certified trust-spine render for the v3 codegen — silently
-//! (`ALMIDE_VERIFIED_DEBUG` was the only witness). The probe pins the
-//! route (the debug note names the v1 render) and the output on both
-//! native and wasm, with the heap-cap splice on top: the cap runtime lands
-//! AFTER the v1 render's inner attribute (it did not, while no capped
-//! program reached v1).
-
 use std::path::Path;
 use std::process::Command;
 

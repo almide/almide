@@ -1,6 +1,3 @@
-//! Novel-item tests for the decision-site fixes of #4848–#4858
-//! (proofs/decision-sites.toml): each builds its subject from
-//! tests/support/novel.rs and is its row's `control_test`.
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -41,13 +38,6 @@ fn project(permissions: &str, files: &[(&str, String)]) -> (tempfile::TempDir, P
     (td, proj)
 }
 
-/// effect.fan-ordered-reach (#4856): fan arms that call fresh fns through fn
-/// VALUES — the walk cannot see which fn each value holds — run in arm order:
-/// the reader in arm 1 sees what the writer in arm 0 wrote after a sleep.
-/// Two shapes: the fn values as parameters of the fan's own fn (an `Rc`
-/// capture, so the arms ran inline even before #4856), and the fn values read
-/// from a top-level `let` inside a helper the arms call (no capture: before
-/// #4856 the arms ran on threads and the reader saw `old`).
 #[test]
 fn novel_fan_arms_through_fn_values_run_in_order() {
     let (w, r, go) = (novel::ident("write_late"), novel::ident("read_early"), novel::ident("both"));
@@ -71,10 +61,6 @@ fn novel_fan_arms_through_fn_values_run_in_order() {
     }
 }
 
-/// verify.wasm-e081-availability (#4857): the wasm availability verdict is
-/// reachable from `check --json --target wasm` and from the MCP check tool
-/// with `target = "wasm"`, as a JSON row with its code; a target the tool does
-/// not know is refused, never read as the default.
 #[test]
 fn novel_check_json_and_mcp_report_e081_for_a_fresh_program() {
     let f = novel::ident("grab");
@@ -107,14 +93,9 @@ fn novel_check_json_and_mcp_report_e081_for_a_fresh_program() {
     let fresh = novel::ident("target");
     let unknown = call(&fresh);
     assert!(unknown.contains("unknown target") && unknown.contains(&fresh), "an unknown target was not refused:\n{unknown}");
-    // ruling A: the test lane and the run route make one embedded-host decision
     novel_wasm_test_lane_runs_what_run_runs_on_the_embedded_host();
 }
 
-/// native.grant-survey / native.dispatch-gate (#4848): `almide emit --target
-/// rust` (and the legacy `almide <file> --target rust`) refuses a fresh
-/// dependency whose native code the manifest does not grant, as the build
-/// does; with the grant the same source is printed (the control).
 #[test]
 fn novel_emit_refuses_an_ungranted_native_dependency() {
     let (dep, f, m) = (novel::ident("nat"), novel::ident("number"), novel::ident("natmod"));
@@ -143,13 +124,6 @@ fn novel_emit_refuses_an_ungranted_native_dependency() {
     assert!(o.status.success(), "control: the granted dependency emits:\n{}", text(&o));
 }
 
-/// verify.wasm-e081-availability (#4857, ruling A): `almide test --target
-/// wasm` runs a file on the embedded host exactly when `almide run --target
-/// wasm` runs the same program there. A fresh fn reaching an op the embedded
-/// host serves and the stock p1 shim does not (`unix.shm_create`) runs on both
-/// routes; before, the test lane walled it (exit 5) on the shim's audit, a
-/// decision the run route does not make. The stock artifact is still refused
-/// where there is none (`build --target wasm`, E081: the control).
 #[test]
 fn novel_wasm_test_lane_runs_what_run_runs_on_the_embedded_host() {
     let f = novel::ident("grab");
@@ -170,15 +144,6 @@ fn novel_wasm_test_lane_runs_what_run_runs_on_the_embedded_host() {
     assert!(!b.status.success() && text(&b).contains("E081"), "control: the stock artifact was not refused:\n{}", text(&b));
 }
 
-/// effect.fan-ordered-reach (c1): on the Rust codegen route the fan pass sees
-/// a bodied stdlib call (`env.set` over `__set`) and a module's sibling call
-/// as the symbols ResolveCalls / StdlibLowering mint (`almide_rt_<m>_<f>`).
-/// The walk follows the record of what each minted symbol names — never its
-/// spelling — so both fans run inline, in arm order; the reading-only fan
-/// beside them stays threaded (the control half). Observed by emitting the
-/// program (`--target rust`): a threaded fan opens its thread group
-/// (`let __almide_fan_go = almide_fan_group(..)`; the runtime's own helpers
-/// spell the call otherwise).
 #[test]
 fn novel_fan_arms_reaching_ordered_through_a_minted_symbol_run_in_order() {
     let (m, outer, inner) = (novel::module(), novel::ident("put"), novel::ident("write_it"));
@@ -208,16 +173,6 @@ fn novel_fan_arms_reaching_ordered_through_a_minted_symbol_run_in_order() {
     );
 }
 
-/// witness.native-route-refusals (C-461, C-464): the native build route
-/// refuses, before any render, what a native binary has no verified form for,
-/// read from the program's declarations and types, never from a name. Each
-/// subject is fresh: an `@extern` fn bound only for another target (a fresh
-/// host module and fn, reached from `main`) is E081; a fresh `@extern(rust)`
-/// fn returning a Region is E090; a fresh record type whose field holds a
-/// Float two containers deep, held in a Set, is E081 (the refusal names the
-/// type it read, not the fresh name). `check --target native`
-/// reports the verdict and `build` refuses before rustc runs. The control: the
-/// same fresh fn given an Almide body checks clean on the native target.
 #[test]
 fn novel_native_route_refuses_what_no_native_form_exists_for() {
     let (host, hook, maker, key) = (novel::ident("host"), novel::ident("hook"), novel::ident("make"), novel::ident("Key"));

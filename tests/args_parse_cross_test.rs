@@ -1,15 +1,3 @@
-//! Cross-target evidence for the `args` parsing rules (#4144, C-181): a long
-//! flag name derives no short form (`-d` sets neither `--dry-run` nor
-//! `--delete`), a one-letter name is the declared short form, and `--` ends
-//! option parsing (everything after it is positional, never a flag or an
-//! option), and `positional(options)` leaves out the value after each named
-//! `--option` (`--out report.txt input.txt` is `input.txt`). Each case runs the built program with real argv on native, on the
-//! embedded wasm host (`almide run --target wasm`) and on a stock `wasmtime
-//! run` of the built artifact, and asserts the exact expected output on each.
-//!
-//! Argv-reading programs cannot live in the spec suites (the harness passes no
-//! per-file arguments), so this is the executable evidence.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -58,10 +46,7 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// (argv, expected stdout)
 const CASES: &[(&[&str], &str)] = &[
-    // No derived short form: `-d` is neither --dry-run nor --delete; only the
-    // one-letter name "d" answers to it.
     (
         &["-d"],
         "dry_run=false delete=false d=true\nout=none\npositional=\nunnamed=\n",
@@ -70,7 +55,6 @@ const CASES: &[(&[&str], &str)] = &[
         &["--dry-run"],
         "dry_run=true delete=false d=false\nout=none\npositional=\nunnamed=\n",
     ),
-    // `--` ends option parsing: what follows is positional, never a flag.
     (
         &["--", "-d", "--delete"],
         "dry_run=false delete=false d=false\nout=none\npositional=-d,--delete\nunnamed=-d,--delete\n",
@@ -79,8 +63,6 @@ const CASES: &[(&[&str], &str)] = &[
         &["--dry-run", "--", "--delete", "x"],
         "dry_run=true delete=false d=false\nout=none\npositional=--delete,x\nunnamed=--delete,x\n",
     ),
-    // ...and never an option: `--out` after `--` is not read, nor is a value
-    // that would follow a trailing `--out` across the marker.
     (
         &["in.txt", "--", "--out=z"],
         "dry_run=false delete=false d=false\nout=none\npositional=in.txt,--out=z\nunnamed=in.txt,--out=z\n",
@@ -93,8 +75,6 @@ const CASES: &[(&[&str], &str)] = &[
         &["--out=r.txt", "in.txt", "--", "--", "-"],
         "dry_run=false delete=false d=false\nout=r.txt\npositional=in.txt,--,-\nunnamed=in.txt,--,-\n",
     ),
-    // A named option's value is not positional (#4144), wherever it stands;
-    // with no names the value is an ordinary argument.
     (
         &["--out", "report.txt", "input.txt"],
         "dry_run=false delete=false d=false\nout=report.txt\npositional=input.txt\nunnamed=report.txt,input.txt\n",
@@ -103,7 +83,6 @@ const CASES: &[(&[&str], &str)] = &[
         &["input.txt", "--out", "report.txt", "second.txt"],
         "dry_run=false delete=false d=false\nout=report.txt\npositional=input.txt,second.txt\nunnamed=input.txt,report.txt,second.txt\n",
     ),
-    // A flag is not an option: the argument after it stays positional.
     (
         &["--dry-run", "input.txt"],
         "dry_run=true delete=false d=false\nout=none\npositional=input.txt\nunnamed=input.txt\n",
@@ -115,11 +94,6 @@ fn args_parse_rules_hold_on_native_and_both_wasm_legs() {
     run_cases(PROGRAM, CASES);
 }
 
-/// #4866: every reader treats a one-letter name the same way. `has_flag("o")`
-/// answered to `-o` while `option("o")` did not read `-o v`, and
-/// `positional(["o"])` kept the value. And a name written with its dashes is
-/// an err naming the dash-free form, whatever argv holds; it was silently
-/// never matched. Each case failed on the old stdlib.
 const SHORT_PROGRAM: &str = r#"import args
 
 fn shown(r: Result[String, String]) -> String = match r {
@@ -151,7 +125,6 @@ const SHORT_CASES: &[(&[&str], &str)] = &[
     (&["-o", "v", "in.txt"], "o=v flag_o=true out=none\npositional=in.txt\n"),
     (&["-o=w", "in.txt"], "o=w flag_o=false out=none\npositional=in.txt\n"),
     (&["--o", "v", "--out", "r", "x"], "o=v flag_o=true out=r\npositional=x\n"),
-    // `--out` given on the command line still does not match the dashed name.
     (&["--out=r"], "o=none flag_o=false out=r\npositional=\n"),
     (&["--", "-o", "v"], "o=none flag_o=false out=none\npositional=-o,v\n"),
 ];
@@ -163,8 +136,6 @@ fn one_letter_names_read_alike_and_dashed_names_are_refused_on_native_and_both_w
     run_cases(SHORT_PROGRAM, &cases);
 }
 
-/// Build `program` natively and for wasm, then run every case on the native
-/// binary, the embedded wasm host and (when on PATH) a stock wasmtime.
 fn run_cases(program: &str, cases: &[(&[&str], &str)]) {
     let dir = tempfile::tempdir().expect("tempdir");
     let file = dir.path().join("args_parse.almd");

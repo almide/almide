@@ -1,10 +1,10 @@
 # Negative control of perm.proc-signal-kill (proofs/decision-sites.toml): a @signals_process call no longer needs `kill` on [permissions] proc
 # control_test: tests/decision_batch1a_test.rs::novel_every_declared_signalling_fn_needs_kill_on_the_list
 diff --git a/src/cli/place_gate.rs b/src/cli/place_gate.rs
-index 655695567d..676cdf9f3a 100644
+index 6ae8485..ba113b1 100644
 --- a/src/cli/place_gate.rs
 +++ b/src/cli/place_gate.rs
-@@ -192,7 +192,7 @@ struct Uses<'a> {
+@@ -185,7 +185,7 @@ struct Uses<'a> {
  
  impl Uses<'_> {
      fn record(&mut self, module: &str, func: &str, args: Option<&[IrExpr]>, line: Option<usize>) {

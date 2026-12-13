@@ -1,9 +1,3 @@
-//! `process.exit` with a computed code needs `Abort` and nothing else (#5225).
-//!
-//! The range rule's guard prints why it refuses a code. The build judged
-//! `[permissions]` after the guard was put in and counted its line as
-//! `IO.stderr`; `check` judged before and refused that grant as unreached, so
-//! no manifest passed both.
 use std::process::{Command, Output};
 
 fn almide(allow: &str, body: &str, args: &[&str]) -> Output {
@@ -35,7 +29,6 @@ fn abort_alone_passes_check_and_both_builds() {
     }
 }
 
-/// The guard still says why, under a grant that names no stream.
 #[test]
 fn a_code_out_of_range_still_says_why() {
     let exit = "  let code = some(300)\n  process.exit(code ?? 1)\n";
@@ -49,7 +42,6 @@ fn a_code_out_of_range_still_says_why() {
     }
 }
 
-/// A line the author wrote is counted as before, in the same program.
 #[test]
 fn an_eprintln_of_the_authors_own_still_needs_its_grant() {
     let body = format!("  eprintln(\"bye\")\n{COMPUTED}");

@@ -1,9 +1,3 @@
-//! `almide-anchor-check <artifact.wasm> <bundle> <anchors>` — exit 0 when
-//! every located bounds, init and fields event is the instruction it is anchored at
-//! in the shipped bytes (lib.rs), 1 when one is not or when the check runs
-//! past its deadline (`DEADLINE_SECS`; a timeout is a reject), 2 on
-//! unreadable input.
-
 use std::io::Write;
 
 fn main() {
@@ -12,16 +6,11 @@ fn main() {
         args.remove(at);
         almide_anchor_check::rc::EXPLAIN.store(true, std::sync::atomic::Ordering::Relaxed);
     }
-    // #4005: also print the row-4 census (census.rs) after an accepted check.
     let census = args.iter().position(|a| a == "--census").map(|at| args.remove(at)).is_some();
-    // `--lin <cert>` (with `--census`): the module's linear certificate; the
-    // prim sites it covers count as located once lin.rs verifies it.
     let lin_cert = args.iter().position(|a| a == "--lin").map(|at| {
         args.remove(at);
         if at < args.len() { args.remove(at) } else { std::process::exit(2) }
     });
-    // `--lin-skel <artifact.wasm> <anchors>`: the linear certificate's
-    // translation of every self-host body (lin.rs), holes as `_`.
     if args.first().map(String::as_str) == Some("--lin-skel") {
         let (Some(w), Some(a)) = (args.get(1), args.get(2)) else { std::process::exit(2) };
         let (w, a) = (std::fs::read(w).unwrap_or_default(), std::fs::read_to_string(a).unwrap_or_default());
@@ -41,8 +30,6 @@ fn main() {
         }
         return;
     }
-    // `--lin-verify <artifact.wasm> <anchors> <cert>`: the linear
-    // certificate is the translation of the functions it names (lin.rs).
     if args.first().map(String::as_str) == Some("--lin-verify") {
         let (Some(w), Some(a), Some(c)) = (args.get(1), args.get(2), args.get(3)) else { std::process::exit(2) };
         let (w, a, c) = (
@@ -59,9 +46,6 @@ fn main() {
         }
         return;
     }
-    // `--proved-bytes <artifact.wasm> <anchors>`: the runtime routines the
-    // anchor file names, as they ship (proved.rs), one line of decimal bytes
-    // each: the input of the proof script's shipped-form decoder.
     if args.first().map(String::as_str) == Some("--proved-bytes") {
         let (Some(w), Some(a)) = (args.get(1), args.get(2)) else { std::process::exit(2) };
         let (w, a) = (std::fs::read(w).unwrap_or_default(), std::fs::read_to_string(a).unwrap_or_default());
@@ -79,12 +63,6 @@ fn main() {
         }
         return;
     }
-    // `--fresh <artifact.wasm> <anchors>`: the accesses into a block just
-    // allocated with a constant size (fresh.rs), three strings of decimal
-    // bytes each: the input of the proof script's `fresh_ok`, whose verdict is
-    // the kernel's. The anchor file is read for ONE number, the allocator's
-    // function index; no event is. A module that names no allocator has no
-    // proposal and says so.
     if args.first().map(String::as_str) == Some("--fresh") {
         let (Some(w), Some(a)) = (args.get(1), args.get(2)) else { std::process::exit(2) };
         let (w, a) = (std::fs::read(w).unwrap_or_default(), std::fs::read_to_string(a).unwrap_or_default());
@@ -110,11 +88,6 @@ fn main() {
         }
         return;
     }
-    // `--loops <artifact.wasm> <anchors>`: the reads a loop's exit test guards
-    // against a count captured before the loop (loops.rs), five strings of
-    // decimal bytes each: the input of the proof script's `loop_core` and
-    // `loop_class`, whose verdicts are the kernel's. The anchor file is read
-    // for ONE number, the increment routine's function index; no event is.
     if args.first().map(String::as_str) == Some("--loops") {
         let (Some(w), Some(a)) = (args.get(1), args.get(2)) else { std::process::exit(2) };
         let (w, a) = (std::fs::read(w).unwrap_or_default(), std::fs::read_to_string(a).unwrap_or_default());
@@ -141,10 +114,6 @@ fn main() {
         }
         return;
     }
-    // `--windows <artifact.wasm>`: the guarded-access windows the cutter
-    // proposes over every load and store of the module (window.rs), one line
-    // of decimal bytes each: the input of the proof script's `window_ok`,
-    // whose verdict is the kernel's. No witness and no anchor file is read.
     if args.first().map(String::as_str) == Some("--windows") {
         let Some(w) = args.get(1) else { std::process::exit(2) };
         let w = std::fs::read(w).unwrap_or_default();
@@ -196,9 +165,6 @@ fn main() {
                 "FIELDS OK: {} site(s) / {} store(s), {} access(es) ({} case field(s) under their tag test), {} tag read(s), {} unlocated",
                 r.field_sites, r.field_stores, r.field_accesses, r.field_guarded, r.field_tags, r.field_unlocated
             );
-            // Per held routine: its call sites and global sites that carry
-            // another index than the list's, its out-of-memory addresses
-            // other than the probe's, and the exit calls in front of its traps.
             println!(
                 "PROVED OK: {} runtime routine(s) held to the proof script's bytes{}",
                 r.proved.len(),

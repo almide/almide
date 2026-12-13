@@ -1,21 +1,3 @@
-//! On-demand derives: a derived fn the generator stamps `@on_demand` ships
-//! only when something reaches it.
-//!
-//! The strict decode walk (C-429 / C-436) is derived for every `Decode`
-//! type, so an enclosing type's walk can enter a nested one and a user can
-//! call `T.decode_strict` directly. Most programs call neither, and every
-//! user fn ships whole on every leg (only fixed-slot helpers are stubbed),
-//! so an unreached walker would cost each Codec program its bytes. After
-//! mono, when the generic `http.decode_json[T]` names its concrete
-//! `T.decode_strict`, a stamped fn survives only if a call, a fn reference
-//! or an unresolved method call can reach it from an unstamped fn or a
-//! top-level binding. Matching is deliberately loose (a module-qualified
-//! spelling either way, a bare method name against the last segment): it
-//! can keep a fn that is never called, never drop one that is.
-//!
-//! The stamp is the declaration: the generator marks what it may leave
-//! out, and this pass reads only the mark.
-
 use std::collections::{HashMap, HashSet};
 
 use almide_base::intern::Sym;
@@ -28,7 +10,6 @@ pub fn is_on_demand(f: &IrFunction) -> bool {
     f.attrs.iter().any(|a| a.name.as_str() == ON_DEMAND_ATTR)
 }
 
-/// Every name an expression tree may call or reference.
 struct Refs {
     names: Vec<String>,
 }
@@ -63,8 +44,6 @@ fn last_segment(s: &str) -> &str {
     s.rsplit('.').next().unwrap_or(s)
 }
 
-/// `r` may name the fn `name`: the same spelling, or one is the other with
-/// a qualifying prefix.
 fn may_name(name: &str, r: &str) -> bool {
     name == r
         || (name.len() > r.len() && name.ends_with(r) && name.as_bytes()[name.len() - r.len() - 1] == b'.')
@@ -73,7 +52,6 @@ fn may_name(name: &str, r: &str) -> bool {
 
 /// Drop every `@on_demand` fn nothing reaches. Returns how many were dropped.
 pub fn prune_unreached(program: &mut IrProgram) -> usize {
-    // (Some(module index) | None = the root program, fn index)
     let mut stamped: Vec<(Option<usize>, usize, Sym)> = Vec::new();
     for (i, f) in program.functions.iter().enumerate() {
         if is_on_demand(f) {
@@ -102,7 +80,6 @@ pub fn prune_unreached(program: &mut IrProgram) -> usize {
         }
     };
 
-    // Roots: every unstamped fn and every top-level binding.
     let mut refs = Refs { names: Vec::new() };
     for f in program.functions.iter().filter(|f| !is_on_demand(f)) {
         refs.visit_expr(&f.body);

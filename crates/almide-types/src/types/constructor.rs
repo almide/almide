@@ -17,7 +17,6 @@
 /// User-defined types use `UserDefined(name)`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum TypeConstructorId {
-    // kind: *
     Int,
     Float,
     String,
@@ -26,19 +25,15 @@ pub enum TypeConstructorId {
     Bytes,
     Matrix,
 
-    // kind: * -> *
     List,
     Option,
     Set,
 
-    // kind: * -> * -> *
     Result,
     Map,
 
-    // kind: *^n -> * (arity determined at definition)
     Tuple,
 
-    // User-defined: kind determined at definition
     UserDefined(std::string::String),
 }
 
@@ -145,7 +140,6 @@ impl TypeConstructorRegistry {
     fn register_builtins(&mut self) {
         use AlgebraicLaw::*;
 
-        // Concrete types (kind: *)
         self.register(TypeConstructorInfo {
             id: TypeConstructorId::Int,
             name: "Int".into(),
@@ -182,11 +176,6 @@ impl TypeConstructorRegistry {
             kind: Kind::Star,
             laws: vec![],
         });
-        // Matrix: * -> * — parametric dtype (Sized Numeric Types P4).
-        // Pre-arc: `Matrix` was non-parametric (kind *). Now `Matrix[T]`
-        // parses and resolves to `Applied(Matrix, [T])`; bare `Matrix`
-        // keeps compatibility via the `compatible(Ty::Matrix,
-        // Applied(Matrix, [Float]))` rule.
         self.register(TypeConstructorInfo {
             id: TypeConstructorId::Matrix,
             name: "Matrix".into(),
@@ -194,7 +183,6 @@ impl TypeConstructorRegistry {
             laws: vec![],
         });
 
-        // List: * -> * — satisfies Functor, Filterable, Foldable
         self.register(TypeConstructorInfo {
             id: TypeConstructorId::List,
             name: "List".into(),
@@ -208,7 +196,6 @@ impl TypeConstructorRegistry {
             ],
         });
 
-        // Option: * -> * — satisfies Functor, Monad
         self.register(TypeConstructorInfo {
             id: TypeConstructorId::Option,
             name: "Option".into(),
@@ -220,7 +207,6 @@ impl TypeConstructorRegistry {
             ],
         });
 
-        // Result: * -> * -> * — satisfies Functor (over ok type)
         self.register(TypeConstructorInfo {
             id: TypeConstructorId::Result,
             name: "Result".into(),
@@ -231,7 +217,6 @@ impl TypeConstructorRegistry {
             ],
         });
 
-        // Set: * -> * — no standard algebraic laws for stream fusion
         self.register(TypeConstructorInfo {
             id: TypeConstructorId::Set,
             name: "Set".into(),
@@ -239,7 +224,6 @@ impl TypeConstructorRegistry {
             laws: vec![],
         });
 
-        // Map: * -> * -> * — no standard algebraic laws for stream fusion
         self.register(TypeConstructorInfo {
             id: TypeConstructorId::Map,
             name: "Map".into(),
@@ -247,11 +231,10 @@ impl TypeConstructorRegistry {
             laws: vec![],
         });
 
-        // Tuple: variable arity — no algebraic laws
         self.register(TypeConstructorInfo {
             id: TypeConstructorId::Tuple,
             name: "Tuple".into(),
-            kind: Kind::Star, // simplified — actual arity varies
+            kind: Kind::Star,
             laws: vec![],
         });
     }
@@ -265,7 +248,7 @@ impl TypeConstructorRegistry {
     /// Register a user-defined type constructor.
     pub fn register_user_type(&mut self, name: &str, arity: usize) {
         if self.by_name.contains_key(name) {
-            return; // Already registered
+            return;
         }
         let kind = (0..arity).fold(Kind::Star, |acc, _| {
             Kind::Arrow(Box::new(Kind::Star), Box::new(acc))

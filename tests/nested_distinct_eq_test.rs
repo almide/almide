@@ -1,21 +1,5 @@
-//! #3450: structural `==` on a type nesting several DISTINCT containers.
-//!
-//! The structural wasm leg inlines a comparison type by type, and every level
-//! holds i32 slots across its children (a list five, a record / tuple / option
-//! two, a map six). `List[List[List[List[List[String]]]]]` held 25 of the 24-slot
-//! pool and the build walled with `hold-depth-i32`, so the program fell back off
-//! the structural leg. A comparison that would overflow the pool is now a call to
-//! an outlined `(a, b) -> i32` helper on a fresh pool.
-//!
-//! These programs live here rather than in `spec/wasm_cross/`: a function
-//! returning a list three or more levels deep walls the MIR corpus leg, so a
-//! corpus fixture would grow the walled-real baseline. The record-chain half of
-//! the issue is the corpus fixture `spec/wasm_cross/deep_eq_nested_distinct.almd`.
-
 use std::process::Command;
 
-/// Five and seven `List` levels, equal and unequal at the innermost String,
-/// compared inside `main` (literals bound by `let` in the frame that compares).
 const NESTED_LISTS: &str = r#"
 fn verdict(b: Bool) -> String = if b then "eq" else "ne"
 
@@ -30,7 +14,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// Every container kind in one stack: list, option, tuple, map, list, list.
 const MIXED_CONTAINERS: &str = r#"
 fn verdict(b: Bool) -> String = if b then "eq" else "ne"
 
@@ -50,9 +33,6 @@ fn wasmtime_available() -> bool {
     Command::new("wasmtime").arg("--version").output().is_ok_and(|o| o.status.success())
 }
 
-/// Run one program on both legs, assert the wasm build came from the
-/// STRUCTURAL leg (a wall would route it elsewhere), and that the two legs
-/// print the same bytes; returns the native stdout.
 fn agree(program: &str, label: &str) -> String {
     let dir = tempfile::tempdir().expect("tempdir");
     let source = dir.path().join("main.almd");

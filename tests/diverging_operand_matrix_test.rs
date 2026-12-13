@@ -1,27 +1,3 @@
-//! #3144: a diverging expression in a VALUE position — every position × every
-//! kind of diverging expression — runs the operands to its left, left to right
-//! (C-192), then aborts at it (C-219), identically on native, structural wasm
-//! and the reference interpreter.
-//!
-//! The family's completeness rule: a `Never`-typed expression is accepted
-//! wherever a value is, so every cell of POSITIONS × DIVERGERS must build and
-//! abort the same way on every leg. The one omission is intentional and is
-//! asserted, not skipped: `bail(c)!` inside a lambda is E041 (a lambda is not
-//! an effect context), the same rule as any other effect call there.
-//!
-//! Before the fix only `panic` / `process.exit` as an `if` / `match` arm, a
-//! call argument, a list element or a `??` fallback ran on both legs; every
-//! other cell failed somewhere: native rendered `Never` as `()`
-//! (`format!("{} {}", f(), <panic>)` is E0277, `vec![g(), die("p")]` found `()`
-//! where it wanted `i64`, `let n: Int = panic("p")` bound `let n: ()`), the
-//! structural wasm leg walled `diverging-call-untyped` / `bind-ty:Never` /
-//! `bind-ty:Record` / `call-fn:die:ret-ty:Never`, and the checker refused a
-//! diverging operand of `+`, `-`, `and`, `not` and unary `-`.
-//!
-//! One program holds every cell as an `effect fn`, and `main` runs the one its
-//! first argument names, so native and wasm build ONCE (the build cache serves
-//! every later run). The interpreter runs each cell from its own `main`.
-
 #![allow(dead_code)]
 
 use std::path::Path;
@@ -37,8 +13,6 @@ fn wasmtime_available() -> bool {
     Command::new("wasmtime").arg("--version").output().is_ok_and(|o| o.status.success())
 }
 
-/// (position, the cell body with `{D}` for the diverging expression, the lines
-/// the operands to its left print before the abort).
 const POSITIONS: &[(&str, &str, &[&str])] = &[
     ("interp", "let s = \"${f()} ${{D}}\"\n  println(s)", &["f"]),
     ("interp_arg", "println(\"${f()} ${{D}}\")", &["f"]),
@@ -63,7 +37,6 @@ const POSITIONS: &[(&str, &str, &[&str])] = &[
     ("lambda", "let xs = [g()] |> list.map((x) => \"${x} ${{D}}\")\n  println(list.join(xs, \",\"))", &["g"]),
 ];
 
-/// (name, the diverging expression, exit code, stderr).
 const DIVERGERS: &[(&str, &str, i32, &str)] = &[
     ("panic", "panic(\"p\")", 1, "PANIC: p"),
     ("exit", "process.exit(3)", 3, ""),
@@ -71,7 +44,6 @@ const DIVERGERS: &[(&str, &str, i32, &str)] = &[
     ("never_effect_fn", "bail(4)!", 4, ""),
 ];
 
-/// The one intentional omission: an effect call inside a lambda is E041.
 fn omitted(pos: &str, div: &str) -> bool {
     pos == "lambda" && div == "never_effect_fn"
 }
@@ -119,8 +91,6 @@ fn cells() -> Vec<(String, String, i32, &'static str, String)> {
 }
 
 fn program_with_main(cells: &[(String, String, i32, &str, String)], main: &str) -> String {
-    // The dispatching main reads its cell name from argv (`env.args()`); the
-    // import goes on top only then, so a single-cell main has no unused one.
     let mut src = if main.contains("env.args()") { format!("import env\n\n{PRELUDE}") } else { PRELUDE.to_string() };
     for (_, fn_src, ..) in cells {
         src.push('\n');
@@ -195,8 +165,6 @@ fn a_diverging_value_aborts_identically_in_every_position_on_every_leg() {
     assert!(failures.is_empty(), "diverging-operand divergences ({}):\n{}", failures.len(), failures.join("\n"));
 }
 
-/// The omitted cell stays omitted for the stated reason: a lambda is not an
-/// effect context, so `bail(4)!` there is E041 — not a silent gap.
 #[test]
 fn the_omitted_cell_is_refused_by_the_effect_rule() {
     let (_, body, _) = POSITIONS.iter().find(|(p, ..)| *p == "lambda").expect("lambda position");

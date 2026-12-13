@@ -1,8 +1,8 @@
 diff --git a/crates/almide-wasm/src/ranges.rs b/crates/almide-wasm/src/ranges.rs
-index 286af1c94..27a28cab7 100644
+index a67d538..92b6d4d 100644
 --- a/crates/almide-wasm/src/ranges.rs
 +++ b/crates/almide-wasm/src/ranges.rs
-@@ -197,7 +197,7 @@ impl crate::emitter::Emitter<'_> {
+@@ -163,7 +163,7 @@ impl crate::emitter::Emitter<'_> {
                          target: wasm_encoder::MemArgTarget::Memory(0), ordering: None,
                      });
                      i.local_get(hs).i64_const(1).i64_add().local_set(hs);

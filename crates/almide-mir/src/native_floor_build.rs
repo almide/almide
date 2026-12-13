@@ -1,22 +1,12 @@
 use std::collections::BTreeMap;
 include!("native_floor_cfg.rs");
-// Shared by build.rs and the generated-index verification test.
-/// What the first scan over the runtime modules' top-level items collects.
 #[derive(Default)]
 struct RuntimeScan {
     items: HashMap<&'static str, RtItem>,
     seen: BTreeMap<&'static str, usize>,
-    /// Whole modules and whether the runtime glob-imports their contents.
-    /// Private module members stay scoped; a glob also exposes their names.
     modules: Vec<(&'static str, &'static str, bool)>,
-    /// Runtime types and their impl blocks: a type travels with its
-    /// inherent impls and its impls of std traits.
     types: Vec<(&'static str, &'static str)>,
     impls: Vec<(&'static str, &'static str)>,
-    /// Types with an inherent or trait impl under a `#[cfg]` gate the floor
-    /// cannot carry: such a type is never taken alone, since a body calling a
-    /// method of the dropped impl would pass the closure and fail at rustc.
-    /// A host module carries one whole, every twin under its own gate.
     gated_impl_types: BTreeSet<&'static str>,
     fns: BTreeSet<&'static str>,
 }
@@ -48,8 +38,6 @@ impl RuntimeScan {
             self.types.push((name, text));
         }
         *self.seen.entry(name).or_default() += 1;
-        // A `#[cfg]`-gated item may have a sibling for another target:
-        // never take one along.
         if matches!(kind, ItemKind::Fn | ItemKind::Const) && !attributed {
             self.items.insert(name, RtItem { text });
         }
@@ -68,22 +56,12 @@ fn build_runtime_index() -> RuntimeIndex {
     items.retain(|n, _| seen.get(n) == Some(&1));
     take_modules(&mut items, &seen, modules);
     take_complementary_cfg_functions(&mut items, &seen);
-    // Every name the runtime or the v0 prelude defines, at any depth: what
-    // a body may reach only as a takeable item. The prelude rides in the
-    // runtime crate's source (`emit_runtime_crate`).
     let prelude: &'static str = Box::leak(almide_codegen::emit_runtime_crate().into_boxed_str());
-    // Prelude trait impls may call ordinary helpers (for example quoted
-    // string display). Index those definitions too, with the same uniqueness
-    // rule as runtime functions; cfg families remain handled separately.
     let prelude_items = top_level_items(prelude);
     let mut prelude_counts = BTreeMap::new();
     for (kind, name, _, _) in &prelude_items {
         if *kind != ItemKind::Impl { *prelude_counts.entry(*name).or_insert(0usize) += 1; }
     }
-    // Some value handles are defined by the generated prelude rather than a
-    // runtime module. Give those unique, unconditional types the same complete
-    // declaration + impl treatment as module-defined types. A native callback
-    // can require such a host handle even when its MIR uses a plain Vec.
     let prelude_types: BTreeSet<_> = prelude_items.iter()
         .filter(|(kind, name, _, gated)| *kind == ItemKind::Type && !gated
             && !seen.contains_key(name) && prelude_counts.get(name) == Some(&1))
@@ -114,16 +92,12 @@ fn build_runtime_index() -> RuntimeIndex {
     take_types(&mut idx, &seen, types, &impls, &runtime_traits);
     take_runtime_traits(&mut idx, &seen, &impls);
     take_host_modules(&mut idx);
-    // The same std-only kernel module the ordinary native runtime embeds.
-    // Keep its target-feature implementations and cfg twins together.
     idx.items.insert("almide_kernel", RtItem {
         text: almide_codegen::generated::rust_runtime::ALMIDE_KERNEL_INLINE,
     });
     idx
 }
 
-/// An unconditional module travels whole, keeping all nested cfg branches.
-/// Only a glob-imported module exposes its members as unqualified items.
 fn take_modules(
     items: &mut HashMap<&'static str, RtItem>,
     seen: &BTreeMap<&'static str, usize>,
@@ -144,9 +118,6 @@ fn take_modules(
     }
 }
 
-/// A trait the prelude alone defines travels whole: its declaration and
-/// every prelude impl of it, taken by any of its methods or its name.
-/// Runtime types carry their own impls of these traits when taken below.
 fn take_prelude_traits(prelude: &'static str, runtime_traits: &BTreeSet<&'static str>, idx: RuntimeIndex) -> RuntimeIndex {
     let RuntimeIndex { mut items, defined, mut trait_methods, fns, host_built } = idx;
     let traits: Vec<_> = prelude_traits(prelude)
@@ -160,8 +131,6 @@ fn take_prelude_traits(prelude: &'static str, runtime_traits: &BTreeSet<&'static
             items.entry(m).or_insert(RtItem { text: decl });
         }
     }
-    // An impl for a type the header cannot carry (it reaches such a
-    // name) stays behind: no carried body holds a value of that type.
     let provisional = RuntimeIndex { items, defined, trait_methods, fns, host_built };
     let mut taken: Vec<(&'static str, &'static str, Vec<&'static str>)> = Vec::new();
     for (name, decl, impls, methods) in traits {
@@ -182,9 +151,6 @@ fn take_prelude_traits(prelude: &'static str, runtime_traits: &BTreeSet<&'static
     RuntimeIndex { items, defined, trait_methods, fns, host_built }
 }
 
-/// A runtime type travels with its inherent impls and its impls of std or
-/// prelude traits. Runtime traits travel as their own complete family below.
-/// Added after the prelude so a type's impl can resolve its trait definition.
 fn take_types(
     idx: &mut RuntimeIndex,
     seen: &BTreeMap<&'static str, usize>,
@@ -199,9 +165,6 @@ fn take_types(
         let mut whole = String::from(decl);
         for (_, imp) in impls.iter().filter(|(n, _)| *n == name) {
             let trait_of = impl_parts(&lex(imp)).and_then(|(t, _)| t);
-            // Runtime traits travel with all their impls as one item. An
-            // impl of a prelude trait instead belongs to its runtime type:
-            // the prelude could not carry it before that type was available.
             if trait_of.is_some_and(|t| runtime_traits.contains(t)) {
                 continue;
             }
@@ -212,9 +175,6 @@ fn take_types(
     }
 }
 
-/// A runtime trait defined once travels whole too: its declaration and
-/// every runtime impl of it (`AlmideMapKey` and its blanket impls), taken
-/// by its name or any of its methods.
 fn take_runtime_traits(idx: &mut RuntimeIndex, seen: &BTreeMap<&'static str, usize>, impls: &[(&'static str, &'static str)]) {
     for (_, src) in almide_codegen::generated::rust_runtime::RUST_RUNTIME_MODULES {
         for (name, decl, _, methods) in prelude_traits(src) {
@@ -238,19 +198,12 @@ fn take_runtime_traits(idx: &mut RuntimeIndex, seen: &BTreeMap<&'static str, usi
     }
 }
 
-/// [`take_host_module`] for every host module.
 fn take_host_modules(idx: &mut RuntimeIndex) {
     for module in HOST_MODULES {
         take_host_module(idx, module);
     }
 }
 
-/// Make a host module's `#[cfg]` twins, its modules and its types
-/// takeable: each name defined more than once or under a gate becomes one
-/// item of all its definitions (attributes kept), a module one item of its
-/// whole text, a type one item with every impl the module gives it of a trait
-/// the runtime does not define (as `take_types` carries a type). Every other
-/// top-level fn and const stays the item it was.
 fn take_host_module(idx: &mut RuntimeIndex, module: &'static str) {
     let Some(src) = host_source(module) else { return };
     let items = scan_items(src, true);
@@ -285,7 +238,6 @@ fn take_host_module(idx: &mut RuntimeIndex, module: &'static str) {
         idx.host_built.insert(text.as_ptr() as usize, module);
         idx.items.insert(name, RtItem { text });
     }
-    // A top-level `thread_local! { … }` travels whole, by any static it defines.
     let toks = lex(src);
     for (i, t) in toks.iter().enumerate() {
         if t.depth == 0 && t.text == "thread_local" && toks.get(i + 1).is_some_and(|n| n.text == "!") {
@@ -298,7 +250,6 @@ fn take_host_module(idx: &mut RuntimeIndex, module: &'static str) {
     }
 }
 
-/// The traits `src` defines at its top level.
 fn trait_names(src: &str) -> BTreeSet<&str> {
     top_level_items(src)
         .into_iter()
@@ -307,12 +258,8 @@ fn trait_names(src: &str) -> BTreeSet<&str> {
         .collect()
 }
 
-/// Each trait `src` defines at its top level (with no `#[cfg]`), as (name,
-/// its declaration, every top-level impl of it in `src`, its method names).
 #[allow(clippy::type_complexity)]
 fn prelude_traits(src: &'static str) -> Vec<(&'static str, &'static str, Vec<&'static str>, Vec<&'static str>)> {
-    // Consume complete items, so `impl Trait` in a function signature cannot
-    // be mistaken for an implementation block and swallow following items.
     let mut impls: BTreeMap<&'static str, Vec<&'static str>> = BTreeMap::new();
     for (kind, _, text, gated) in scan_items(src, true) {
         if kind == ItemKind::Impl && !gated {
@@ -333,7 +280,6 @@ fn prelude_traits(src: &'static str) -> Vec<(&'static str, &'static str, Vec<&'s
     out
 }
 
-/// The fn names the top-level `trait` items of `src` declare.
 fn trait_method_names(src: &str) -> BTreeSet<&str> {
     let mut out = BTreeSet::new();
     for (kind, name, text, _) in top_level_items(src) {

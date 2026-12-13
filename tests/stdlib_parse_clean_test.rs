@@ -1,12 +1,3 @@
-//! Every stdlib `.almd` source must parse with ZERO recovered errors.
-//!
-//! The parser never crashes — it records diagnostics in `Parser::errors` and
-//! skips to the next declaration. For user code that is the right behavior,
-//! but for the bundled stdlib it silently DROPS declarations: an `args` reader
-//! and `path.is_absolute?` shipped for weeks as unparseable decls that
-//! error-recovery swallowed, so the functions simply did not exist and no
-//! test noticed. This gate makes any such rot a hard test failure.
-
 use almide::lexer::Lexer;
 use almide::parser::Parser;
 
@@ -35,7 +26,6 @@ fn assert_parses_clean(name: &str, source: &str) {
     );
 }
 
-/// Every module body wired into the compiler via bundled_source().
 #[test]
 fn bundled_module_sources_parse_clean() {
     let mut checked = 0;
@@ -48,8 +38,6 @@ fn bundled_module_sources_parse_clean() {
     assert!(checked > 0, "no bundled sources found — wiring broken?");
 }
 
-/// Every .almd file under stdlib/ on disk, including the WASM self-host
-/// split files that bundled_source() does not cover.
 #[test]
 fn stdlib_dir_sources_parse_clean() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("stdlib");

@@ -1,21 +1,3 @@
-//! Delta-debugging minimizer.
-//!
-//! Given a program that triggers a finding, shrink it to a minimal
-//! source that still reproduces *the same finding kind*. We work on the
-//! parsed AST so every candidate is structurally well-formed, and we
-//! re-run the ladder on each candidate, keeping it only if the finding
-//! reproduces.
-//!
-//! Two passes, coarse→fine:
-//!   1. **Statement removal** — drop top-level `let`/`println` statements
-//!      from `fn main`'s body (and any unused bindings they leave).
-//!   2. **Expression simplification** — replace a subexpression with a
-//!      minimal literal of a compatible shape, collapsing calls/`if`/
-//!      constructions down to leaves.
-//!
-//! The result is a small, human-readable repro — the artifact that lands
-//! in `findings/`.
-
 use std::path::Path;
 
 use almide::ast::{Decl, Expr, ExprKind, Program};
@@ -23,8 +5,6 @@ use almide::fmt::format_program;
 
 use crate::oracle::{run_ladder, Finding, FindingKind, Outcome, ReferenceOracle, Toolchain};
 
-/// Cap on minimization rounds, so a stubborn input cannot stall the
-/// campaign. Each round is one full statement+expression sweep.
 const MAX_ROUNDS: u32 = 8;
 
 /// The minimized program AND the evidence *it* produced.
@@ -54,8 +34,6 @@ pub fn minimize(
     work_dir: &Path,
     reference: Option<&dyn ReferenceOracle>,
 ) -> Minimized {
-    // Parse once; if the source does not parse (shouldn't happen for a
-    // finding past the check rung, except fmt-instability), return as-is.
     let Some(mut program) = parse(source) else {
         return Minimized {
             source: source.to_string(),
@@ -63,10 +41,6 @@ pub fn minimize(
         };
     };
 
-    // Every shrink below mutates the tree and re-renders it. A literal that
-    // still carries its source spelling reprints verbatim (#1263), so a shrink
-    // reaching inside a `${…}` hole would be silently undone — the minimizer
-    // would loop believing it made progress. Render from values instead.
     almide::ast::strip_literal_raw(&mut program);
 
     let mut best = format_program(&program);
@@ -75,7 +49,6 @@ pub fn minimize(
     for _ in 0..MAX_ROUNDS {
         let before = best.clone();
 
-        // Pass 1: try removing each top-level statement.
         program = shrink_statements(
             tc,
             program,
@@ -86,7 +59,6 @@ pub fn minimize(
             &mut best_finding,
         );
 
-        // Pass 2: try simplifying expressions to minimal leaves.
         program = shrink_expressions(
             tc,
             program,
@@ -97,7 +69,6 @@ pub fn minimize(
             &mut best_finding,
         );
 
-        // Fixed point: no change this round ⇒ done.
         if best == before {
             break;
         }
@@ -109,8 +80,6 @@ pub fn minimize(
     }
 }
 
-/// Try deleting each top-level statement of every `fn` body; keep a
-/// deletion only if the finding still reproduces.
 fn shrink_statements(
     tc: &Toolchain,
     mut program: Program,
@@ -120,9 +89,6 @@ fn shrink_statements(
     best: &mut String,
     best_finding: &mut Option<Finding>,
 ) -> Program {
-    // We repeatedly attempt to remove a statement at a given (fn, index)
-    // position. After a successful removal, indices shift, so we restart
-    // the scan — bounded by the shrinking statement count.
     loop {
         let positions = top_level_stmt_positions(&program);
         let mut removed_any = false;
@@ -138,7 +104,7 @@ fn shrink_statements(
                 *best = src;
                 *best_finding = Some(f);
                 removed_any = true;
-                break; // restart scan with the smaller program
+                break;
             }
         }
 
@@ -149,8 +115,6 @@ fn shrink_statements(
     program
 }
 
-/// Try replacing each expression with a minimal leaf; keep a
-/// simplification only if the finding still reproduces.
 fn shrink_expressions(
     tc: &Toolchain,
     mut program: Program,
@@ -186,10 +150,6 @@ fn shrink_expressions(
     program
 }
 
-/// Does `src` still trigger `target_kind` at the ladder? Returns THIS
-/// candidate's own finding (evidence included) so an accepted shrink can
-/// carry its evidence forward. Generator rejects and clean runs both
-/// count as "no longer reproduces".
 fn reproduces(
     tc: &Toolchain,
     src: &str,
@@ -200,15 +160,6 @@ fn reproduces(
     let file = work_dir.join("min_candidate.almd");
     let wasm = work_dir.join("min_candidate.wasm");
     std::fs::write(&file, src).ok()?;
-    // The reference oracle MUST be the same one the campaign ran with.
-    // Passing `None` here silently disabled minimization for every finding
-    // the interpreter rung produces (`both targets disagree with reference
-    // interpreter`): without that rung a native==wasm candidate yields no
-    // finding at all, so no shrink is ever accepted and the artifact keeps
-    // the full unshrunk mutant.
-    // The by-construction oracle travels IN the source (`// @expect` lines),
-    // so a shrink candidate carries its own expected output — no separate
-    // bookkeeping, and a hand-edited repro is judged the same way.
     let expected = crate::generator::identity::expected_from_source(src);
     match run_ladder(tc, src, &file, &wasm, reference, expected.as_deref()) {
         Outcome::Finding(f) if f.kind == target_kind => Some(f),
@@ -236,7 +187,6 @@ pub fn minimize_plan(
 ) -> Minimized {
     use crate::generator::{composition, identity, FamilyPlan};
 
-    // Each family shrinks through its own plan; the loop is the same.
     let (render, shrink): (
         Box<dyn Fn(&FamilyPlan) -> String>,
         Box<dyn Fn(&FamilyPlan) -> Vec<FamilyPlan>>,
@@ -296,16 +246,12 @@ pub fn minimize_plan(
     }
 }
 
-// ── AST surgery helpers ──
-
 fn parse(src: &str) -> Option<Program> {
     let tokens = almide::lexer::Lexer::tokenize(src);
     let mut parser = almide::parser::Parser::new(tokens);
     parser.parse().ok()
 }
 
-/// All `(fn_decl_index, body_stmt_index)` positions of top-level
-/// statements in fn bodies.
 fn top_level_stmt_positions(program: &Program) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
     for (di, decl) in program.decls.iter().enumerate() {
@@ -323,8 +269,6 @@ fn top_level_stmt_positions(program: &Program) -> Vec<(usize, usize)> {
     out
 }
 
-/// Remove the statement at `(fn_idx, stmt_idx)`. Returns `false` if the
-/// position is no longer valid.
 fn remove_stmt(program: &mut Program, fn_idx: usize, stmt_idx: usize) -> bool {
     let Some(Decl::Fn {
         body: Some(expr), ..
@@ -342,8 +286,6 @@ fn remove_stmt(program: &mut Program, fn_idx: usize, stmt_idx: usize) -> bool {
     true
 }
 
-/// Count expressions that can be simplified to a leaf (non-trivial
-/// shapes: calls, ifs, binaries, lists, etc.).
 fn count_simplifiable(program: &Program) -> usize {
     let mut n = 0;
     for decl in &program.decls {
@@ -366,8 +308,6 @@ fn count_simplifiable_expr(expr: &Expr, n: &mut usize) {
     }
 }
 
-/// Replace the `target`-th simplifiable expression (pre-order) with a
-/// minimal leaf of a plausible type. Returns `false` if not found.
 fn simplify_nth(program: &mut Program, target: usize) -> bool {
     let mut counter = 0usize;
     let mut done = false;
@@ -391,11 +331,6 @@ fn simplify_expr(expr: &mut Expr, target: usize, counter: &mut usize, done: &mut
     }
     if is_simplifiable(&expr.kind) {
         if *counter == target {
-            // Collapse to a minimal Int literal — a leaf that re-parses
-            // and keeps fmt happy. If the original drove a string/float
-            // divergence the statement annotation still pins the type;
-            // when the collapse breaks typing, `reproduces` rejects it
-            // and we move on, so an over-eager collapse is self-correcting.
             expr.kind = ExprKind::Int {
                 value: serde_json::Value::from(0),
                 raw: "0".to_string(),
@@ -413,7 +348,6 @@ fn simplify_expr(expr: &mut Expr, target: usize, counter: &mut usize, done: &mut
     }
 }
 
-/// Whether an expression node is worth attempting to collapse.
 fn is_simplifiable(kind: &ExprKind) -> bool {
     matches!(
         kind,
@@ -427,9 +361,6 @@ fn is_simplifiable(kind: &ExprKind) -> bool {
     )
 }
 
-/// Immediate child expressions of `expr` (for the recursion). Covers the
-/// shapes the generator produces; exhaustive coverage is unnecessary
-/// because unvisited children simply are not minimized.
 fn child_exprs(expr: &Expr) -> Vec<&Expr> {
     let mut out: Vec<&Expr> = Vec::new();
     match &expr.kind {

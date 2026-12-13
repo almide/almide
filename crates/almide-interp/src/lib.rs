@@ -67,12 +67,8 @@ impl RunOutcome {
         match self.status {
             RunStatus::Ok => 0,
             RunStatus::Aborted => 1,
-            // C-196's defined abort: call-stack exhaustion exits 1 on every
-            // target, the interpreter's own threshold included.
             RunStatus::StackExhausted => 1,
             RunStatus::Exited(code) => code,
-            // Distinguished markers: the gate excludes these from the 3-way
-            // assert rather than emitting a bogus third vote.
             RunStatus::Unsupported(_) => -2,
             RunStatus::FuelExhausted => -3,
         }
@@ -395,33 +391,15 @@ pub const MAX_DEPTH: u32 = 4_000;
 /// debug-build frames with margin (see the `MAX_DEPTH` sizing note).
 pub const INTERP_STACK_SIZE: usize = 256 * 1024 * 1024;
 
-/// Internal control-flow signal threaded out of `eval`. A `Value` result is the
-/// normal case; the others unwind to the nearest handler (loop / function).
 pub(crate) enum Flow {
-    /// Normal completion with a value.
     Value(Value),
-    /// `break` — unwinds to the enclosing loop.
     Break,
-    /// `continue` — unwinds to the enclosing loop.
     Continue,
-    /// A function-level early return (the value of a `?`/`!` short-circuit, a
-    /// `Guard` else, or an explicit return-position). Carries the value the
-    /// function should yield.
     Return(Value),
-    /// A runtime abort (`Error: <msg>` → stderr, exit 1). Propagates straight
-    /// to the top.
     Abort(String),
-    /// An explicit `process.exit(n)` — terminate with code n, printing NOTHING
-    /// extra (the ALS-T18 assert desugar eprintlns its own line first).
-    /// Modeled as Ok for n == 0, Aborted (exit 1) otherwise — the two codes
-    /// the deterministic corpus uses.
     Exit(i64),
-    /// Out of step fuel. Propagates straight to the top.
     Fuel,
-    /// Call nesting reached [`MAX_DEPTH`] — the interpreter's own C-196
-    /// stack exhaustion. Propagates straight to the top.
     Stack,
-    /// An out-of-scope capability. Propagates straight to the top.
     Unsupported(String),
 }
 
@@ -431,18 +409,10 @@ impl Flow {
     }
 }
 
-/// Index the declared record types, so a STRUCTURAL record value can recover
-/// the nominal name its repr prints: the decl with its field names AND types
-/// (#3189), the first in declaration order when several fit — the codegen
-/// walker and the wasm type table read the same index rule.
 fn index_named_records(program: &IrProgram) -> RecordShapeIndex {
     RecordShapeIndex::build(program, |td| td.name.to_string())
 }
 
-/// Variant constructor registry: case name → `(type name, ctor kind)`.
-/// Mirrors the linear scan `variant_ctor` used to run per Named call:
-/// `program.type_decls` only (module decls were never scanned), in decl
-/// order, first declaration of a shared case name wins (`or_insert`).
 fn index_variant_ctors(
     program: &IrProgram,
 ) -> (HashMap<Sym, (Sym, dispatch::CtorKind)>, crate::value::VariantTags) {
@@ -458,19 +428,12 @@ fn index_variant_ctors(
                 IrVariantKind::Record { .. } => dispatch::CtorKind::Record,
             };
             out.entry(case.name).or_insert((td.name, kind));
-            // The ORDER of the same cases, from the same walk: the registry
-            // that decides a case's identity is the one that decides where it
-            // sorts, so the two cannot drift (`TotalOrder`).
             tags.entry((td.name, case.name)).or_insert(i as u32);
         }
     }
     (out, tags)
 }
 
-/// The opaque-newtype decl names (program + modules) — a non-public `Alias`
-/// whose target is not a fn type, the decls native renders as `pub struct
-/// N(T)`. A PUBLIC alias is transparent (no ctor exists), and a fn-typed
-/// alias names a signature, not a wrapper.
 fn index_newtype_ctors(program: &IrProgram) -> HashSet<Sym> {
     use almide_ir::{IrTypeDeclKind, IrVisibility};
     program
@@ -483,31 +446,6 @@ fn index_newtype_ctors(program: &IrProgram) -> HashSet<Sym> {
         .collect()
 }
 
-/// A module's `__`-prefixed PRIVATE helpers also join the flat table:
-/// the module's own bodies call them as bare Named targets (`flag` →
-/// `__flag_at`), and lowering escapes a user fn spelled with the prefix out
-/// of it — an entry fn (#3483) or a user module's (#3504) — so no user fn
-/// reaches this index. Only a name defined in EXACTLY ONE module is
-/// indexed — a shared helper name across two modules stays module-keyed
-/// and abstains honestly rather than resolving from the wrong source
-/// (the #1087 class).
-/// The deterministic meter's user fns, by `&IrFunction` address (#3825).
-///
-/// Every entry-program fn is the user's own: the self-hosted stdlib a driver
-/// links (`string_len` and its `__strlen_count` helper under the wasm leg's
-/// lowering — the spine's run_parity recipe) arrives as a MODULE, never as a
-/// root fn. A module's fns are the user's unless the module is such a linked
-/// self-host body — keyed in the compiler's `__` space (`__selfhost_N`), the
-/// key space lowering already reads as the record of who made a module
-/// (`is_user_module`, #3504). Those are stdlib bodies all
-/// the same: both backends meter user functions only, and metering one charged
-/// `string.len` an entry unit per recursion hop the moment the body answered
-/// instead of the bridge (#2185 — the C-204 fuel_dyn_charge verdict flipped a
-/// row early). Pool bodies are not program fns at all, so never in the set.
-///
-/// The set used to be NAMES, minus every name the pool defines — so a user
-/// fn spelled `list_len` went unmetered, and a name set cannot tell the user's
-/// `list_len` from the pool's when both run in one program.
 fn index_user_fns(program: &IrProgram) -> HashSet<usize> {
     let addr = |f: &IrFunction| f as *const IrFunction as usize;
     let mut user: HashSet<usize> = program.functions.iter().map(addr).collect();
@@ -540,9 +478,6 @@ fn index_private_module_helpers<'a>(
     }
 }
 
-/// The record-shaped type decls (records and record-payload variant cases)
-/// by name, program-level first, then module-level — `or_insert` keeps the
-/// first definition authoritative.
 fn index_record_decls(program: &IrProgram) -> HashMap<Sym, &[almide_ir::IrFieldDecl]> {
     let mut record_decls: HashMap<Sym, &[almide_ir::IrFieldDecl]> = HashMap::new();
     for td in program
@@ -583,14 +518,6 @@ impl<'a> Interpreter<'a> {
             .filter(|f| user_fns.contains(&(*f as *const IrFunction as usize)))
             .map(|f| f.name)
             .collect();
-        // Layer in the self-hosted stdlib bodies (lowered once, process-wide) so
-        // a stdlib call the interp-native surfaces don't cover evaluates the SAME
-        // definition both backends run — see `stdlib_pool`. Program fns are
-        // inserted first and `or_insert` keeps them authoritative, so a fixture
-        // fn can never be shadowed by a pool body; the pool's own intra-source
-        // calls (`__sext`, a sibling impl) resolve pool-first while a pool body
-        // executes (`cur_pool`), so a program fn spelled like one cannot
-        // capture them either (#3825).
         for f in stdlib_pool::pool().fns.values() {
             fns.entry(f.name).or_insert(f);
         }
@@ -666,19 +593,14 @@ impl<'a> Interpreter<'a> {
         }
     }
 
-    /// T5-1: monotonic ns since interp start (0 in replay mode — the baked
-    /// ordinal decides instead, mirroring both backends).
     pub(crate) fn wall_now_ns(&self) -> i64 {
         self.t_start.elapsed().as_nanos() as i64
     }
 
-    /// T5-2: the replay ordinal (env, same contract as the compile-time bake).
     pub(crate) fn omega_replay() -> i64 {
         almide_base::env::var("ALMIDE_OMEGA").and_then(|v| v.parse().ok()).unwrap_or(-1)
     }
 
-    /// T5-1: the wall-deadline check at a charge site — ordinal + replay or
-    /// live clock, exactly the backends' `__wall_hit`.
     pub(crate) fn wall_hit(&self) -> bool {
         if self.t_deadline.get() == i64::MAX {
             return false;
@@ -700,8 +622,6 @@ impl<'a> Interpreter<'a> {
         self.t_hit.get()
     }
 
-    /// One deterministic charge unit, if the meter applies here (inside a
-    /// user fn). Wrapping like both renderers.
     #[inline]
     pub(crate) fn det_charge(&self) {
         if self.det_in_user.get() {
@@ -709,16 +629,6 @@ impl<'a> Interpreter<'a> {
         }
     }
 
-    /// True when `name`'s ENTRY charge is exempt — the fn is loop-free
-    /// (no While/ForIn anywhere in its body) and on no call cycle, exactly
-    /// the class the shared-MIR inliner folds into its callers, entry charge
-    /// and all. Direct or MUTUAL recursion stays charged: TCO rewrites it
-    /// into a loop whose head charges survive, so the per-call entry this
-    /// mirror counts stays the aligned approximation. A loop-free fn CALLING
-    /// a loop-carrying one is exempt itself while the callee keeps charging
-    /// (inline-the-wrapper, keep-the-worker). Built once, lazily, from the
-    /// user-fn call graph.
-    /// Is `f` one of the user program's own fns — by identity (`user_fns`)?
     pub(crate) fn is_user_fn(&self, f: &IrFunction) -> bool {
         self.user_fns.contains(&(f as *const IrFunction as usize))
     }
@@ -770,7 +680,6 @@ impl<'a> Interpreter<'a> {
                 s.calls.retain(|c| self.user_fn_names.contains(c));
                 edges.entry(f.name).or_default().extend(s.calls);
             }
-            // On-a-cycle = the fn reaches itself through user-fn edges.
             let reaches_self = |start: Sym| -> bool {
                 let mut seen: HashSet<Sym> = HashSet::new();
                 let mut stack: Vec<Sym> = edges.get(&start).into_iter().flatten().copied().collect();
@@ -793,10 +702,6 @@ impl<'a> Interpreter<'a> {
         set.contains(&name)
     }
 
-    /// T1-1 strict cut: inside an open metered region with the meter below
-    /// zero, execution returns from the current fn with a dummy value (never
-    /// observed — the region verdict is already Err). Mirrors the backends'
-    /// check-and-return at charge sites.
     #[inline]
     pub(crate) fn det_cut(&self) -> bool {
         self.det_region_depth.get() > 0 && (self.det_fuel.get() < 0 || self.wall_hit())

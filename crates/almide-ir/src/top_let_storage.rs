@@ -1,19 +1,3 @@
-//! TopLetStorage — completeness-by-construction §4, Stage 1.
-//!
-//! THE single place that decides how a module-level `let`/`var` is stored
-//! and named. Today that decision is re-derived at five sites (walker
-//! pre-index, walker register, pass_clone, lowering's module_origin, the
-//! wasm synonym registration) that must agree by convention — #486, #500,
-//! #501 and #505 were all cells where two of them silently disagreed.
-//!
-//! Stage 1 (this module + `TopLetStoragePass` + the walker-side agreement
-//! verifier): the attribute is COMPUTED once and ASSERTED equal to every
-//! legacy predicate, converting the next drift into a `[COMPILER BUG]`
-//! build failure. Stage 2 flips consumers onto the attribute and deletes
-//! the legacy predicates.
-//!
-//! Every function here is pure; the pass is just the compute-once executor.
-
 use std::collections::HashMap;
 use almide_lang::types::Ty;
 use crate::{IrExpr, IrExprKind, TopLetKind, VarId, VarInfo, VarTable, IrTopLet};
@@ -42,24 +26,6 @@ pub fn copy_class(ty: &Ty) -> CopyClass {
         _ => CopyClass::Heap,
     }
 }
-
-// ── Copy-ness projections (§4 stage 2c, #531) ───────────────────────────
-//
-// ONE classifier, FOUR named projections. The four historic predicates
-// (walker storage rule, pass_clone's needs_clone, the RcCow eligibility
-// test, capture-clone's shared-cell test) were free-standing `matches!`
-// lists that agreed only by coincidence; they now live HERE, side by side,
-// and every edge-cell difference is explicit and intentional:
-//
-//   projection         Int/Float/Bool  sized-numeric  Unit/RawPtr  Unknown  numeric-tuple
-//   storage Cell       yes             no             n/a          no       no
-//   clone_free         yes             yes            yes          yes      yes
-//   rccow_copyish      yes             no             Unit only    yes      no
-//   capture_copy_cell  yes             no             no           no       no
-//
-// The conservative cells (sized numerics outside clone_free's column) are
-// candidates for future REVIEWED widening — widening any of them changes
-// generated storage and must come with its own fixture + byte-diff review.
 
 /// pass_clone projection: types whose values move without a `.clone()` on
 /// the Rust target (Copy or trivially-rebuildable). The exact complement of
@@ -142,8 +108,6 @@ pub struct GlobalInfo {
 /// abortability) → storage. TOTAL — no fallthrough arm.
 pub fn classify_storage(mutable: bool, kind: TopLetKind, ty: &Ty, init_aborts: bool) -> TopLetStorage {
     if mutable {
-        // Mutability overrides kind (a mutable Const-classified top-let is
-        // still a cell — the walker checks storage before the const arm).
         match copy_class(ty) {
             CopyClass::Scalar => TopLetStorage::Cell,
             CopyClass::CopyComposite | CopyClass::Opaque | CopyClass::Heap => TopLetStorage::RcRefCell,
@@ -156,9 +120,7 @@ pub fn classify_storage(mutable: bool, kind: TopLetKind, ty: &Ty, init_aborts: b
     }
 }
 
-/// Prefix of an entry-program global's static.
 pub(crate) const ENTRY_STATIC_PREFIX: &str = "ALMIDE_G_";
-/// Prefix of a module global's static.
 pub(crate) const MODULE_STATIC_PREFIX: &str = "ALMIDE_RT_";
 
 /// The emitted static name of a top-level `let`/`var` — THE one site that
@@ -205,11 +167,6 @@ pub fn init_can_abort(expr: &IrExpr) -> bool {
 use std::collections::HashSet;
 use crate::{CallTarget, IrFunction, IrProgram};
 
-/// Per-expression scan: the global top-let VarIds an expression reads DIRECTLY
-/// (resolved through `alias`) and the callees it invokes by identity. Callees
-/// are keyed so the interprocedural read-set can be folded in (`#632`: a
-/// top-let initializer that *calls* `cfg.banner()` transitively reads
-/// `cfg.APP_NAME`, with no direct `Var` to it).
 fn scan_reads_and_calls(
     expr: &IrExpr,
     alias: &HashMap<VarId, VarId>,
@@ -246,9 +203,6 @@ fn scan_reads_and_calls(
     (c.reads, c.calls)
 }
 
-/// Identity of a callable user function: its bare name (free fn / variant ctor)
-/// or `module::func`. Stdlib calls resolve to no user `IrFunction`, so they
-/// contribute no globals and are simply absent from the function index.
 type FnKey = String;
 
 fn fn_key_of_target(target: &CallTarget) -> Option<FnKey> {
@@ -256,9 +210,6 @@ fn fn_key_of_target(target: &CallTarget) -> Option<FnKey> {
         CallTarget::Named { name } => Some(name.as_str().to_string()),
         CallTarget::Module { module, func, .. } =>
             Some(format!("{}::{}", module.as_str(), func.as_str())),
-        // Method/Computed callees are not name-resolved here; a global read
-        // reached only through such a callee falls back to the module-level
-        // safety net in `dependency_init_order`.
         CallTarget::Method { .. } | CallTarget::Computed { .. } => None,
     }
 }
@@ -312,7 +263,6 @@ pub fn dependency_init_order_spaced(
     program: &IrProgram,
     alias: &HashMap<GVar, GVar>,
 ) -> Vec<GVar> {
-    // Step 1: legacy emission order — (decl, owning module, initializer).
     let mut decl_order: Vec<(GVar, Option<&str>, &IrExpr)> = Vec::new();
     for tl in &program.top_lets {
         decl_order.push(((0, tl.var), None, &tl.value));
@@ -324,7 +274,6 @@ pub fn dependency_init_order_spaced(
     }
     let decls: HashSet<GVar> = decl_order.iter().map(|(g, _, _)| *g).collect();
 
-    // Scan one body whose `VarId`s live in `space`.
     let scan = |space: SpaceId, expr: &IrExpr| -> (Vec<GVar>, Vec<FnKey>) {
         use crate::visit::{walk_expr, IrVisitor};
         struct Collector<'a> {
@@ -361,7 +310,6 @@ pub fn dependency_init_order_spaced(
         (c.reads, c.calls)
     };
 
-    // Step 2: index every user function (with its space) by identity.
     let mut fn_reads: HashMap<FnKey, Vec<GVar>> = HashMap::new();
     let mut fn_calls: HashMap<FnKey, Vec<FnKey>> = HashMap::new();
     let mut index_fn = |space: SpaceId, f: &IrFunction| {
@@ -379,7 +327,6 @@ pub fn dependency_init_order_spaced(
         }
     }
 
-    // Step 3: transitive global read-set per function.
     fn reads_of(
         key: &FnKey,
         fn_reads: &HashMap<FnKey, Vec<GVar>>,
@@ -404,9 +351,6 @@ pub fn dependency_init_order_spaced(
         }
     }
 
-    // Step 4 (the module → globals map) folds into Step 5's declaration-order walk (#1808).
-
-    // Step 5: per-top-let dependency set.
     let mut deps: HashMap<GVar, Vec<GVar>> = HashMap::new();
     for &(g, owner, expr) in &decl_order {
         let (direct, calls) = scan(g.0, expr);
@@ -422,10 +366,6 @@ pub fn dependency_init_order_spaced(
             }
         }
         if owner.is_none() {
-            // Declaration order, never `HashMap::values()` (#1808): the
-            // order these coarse edges enter `dep` is the order the DFS
-            // visits them, and a hash-seeded order moved a whole module's
-            // initializer block between two builds of one binary.
             for &(mg, owner, _) in &decl_order {
                 if owner.is_some() && !dep.contains(&mg) {
                     dep.push(mg);
@@ -436,7 +376,6 @@ pub fn dependency_init_order_spaced(
         deps.insert(g, dep);
     }
 
-    // Step 6: stable topological emit.
     fn visit(
         g: GVar,
         deps: &HashMap<GVar, Vec<GVar>>,
@@ -467,8 +406,6 @@ pub fn dependency_init_order_spaced(
     emitted
 }
 
-/// Step 1: the legacy emission order — (decl VarId, owning module, &initializer).
-/// `None` module = root.
 fn build_decl_order(program: &IrProgram) -> Vec<(VarId, Option<&str>, &IrExpr)> {
     let mut decl_order: Vec<(VarId, Option<&str>, &IrExpr)> = Vec::new();
     for tl in &program.top_lets {
@@ -482,7 +419,6 @@ fn build_decl_order(program: &IrProgram) -> Vec<(VarId, Option<&str>, &IrExpr)> 
     decl_order
 }
 
-/// Scan one function's body and fold its reads/calls into the running index.
 fn index_fn_reads_calls(
     f: &IrFunction,
     alias: &HashMap<VarId, VarId>,
@@ -496,8 +432,6 @@ fn index_fn_reads_calls(
     fn_calls.entry(key).or_default().extend(calls);
 }
 
-/// Step 2: index every user function by identity, with the globals it reads
-/// directly and the callees it invokes.
 fn build_fn_index(
     program: &IrProgram,
     alias: &HashMap<VarId, VarId>,
@@ -516,8 +450,6 @@ fn build_fn_index(
     (fn_reads, fn_calls)
 }
 
-/// Step 3: transitive global read-set per function (fixpoint over the call
-/// graph; cycle-safe via the visited set).
 fn fn_global_reads(
     key: &FnKey,
     fn_reads: &HashMap<FnKey, Vec<VarId>>,
@@ -534,17 +466,10 @@ fn fn_global_reads(
     }
 }
 
-/// Step 4: every module top-let global, in DECLARATION order (for the
-/// coarse safety net). A per-module `HashMap` here iterated in hash-seed
-/// order, and that order became the DFS visit order below — a whole
-/// module's initializer block moved between two builds of one binary
-/// (#1808, `spec/wasm_cross_pkg`).
 fn build_module_globals(decl_order: &[(VarId, Option<&str>, &IrExpr)]) -> Vec<VarId> {
     decl_order.iter().filter(|(_, m, _)| m.is_some()).map(|&(v, _, _)| v).collect()
 }
 
-/// Interprocedural half of step 5: fold globals read (transitively) through
-/// every callee of a single top-let's initializer into `dep`.
 fn add_transitive_callee_reads(
     calls: &[FnKey],
     fn_reads: &HashMap<FnKey, Vec<VarId>>,
@@ -559,17 +484,12 @@ fn add_transitive_callee_reads(
     }
 }
 
-/// Safety-net half of step 5: a root top-let depends on every module global;
-/// this is sound because submodules are always dependencies of the root (the
-/// root imports them, never vice versa). Catches reads reachable only
-/// through method/computed/stdlib-HOF callees that step 2 can't name.
 fn add_module_globals_safety_net(module_globals: &[VarId], dep: &mut Vec<VarId>) {
     for &g in module_globals {
         if !dep.contains(&g) { dep.push(g); }
     }
 }
 
-/// Step 5: per-top-let dependency set.
 fn compute_dependency_sets(
     decl_order: &[(VarId, Option<&str>, &IrExpr)],
     alias: &HashMap<VarId, VarId>,
@@ -592,8 +512,6 @@ fn compute_dependency_sets(
     deps
 }
 
-/// Depth-first dependency visit used by [`topo_sort_emit`]. `on_stack` breaks
-/// cycles by emitting the node anyway in its legacy slot.
 fn topo_visit(
     v: VarId,
     deps: &HashMap<VarId, Vec<VarId>>,
@@ -610,8 +528,6 @@ fn topo_visit(
     if done.insert(v) { emitted.push(v); }
 }
 
-/// Step 6: stable topological emit — walk the legacy order; before emitting a
-/// node, emit its not-yet-emitted dependencies (depth-first).
 fn topo_sort_emit(
     decl_order: &[(VarId, Option<&str>, &IrExpr)],
     deps: &HashMap<VarId, Vec<VarId>>,
@@ -625,28 +541,12 @@ fn topo_sort_emit(
     emitted
 }
 
-/// Alias-resolution key: (normalized module origin, EXACT name). The
-/// use-site synthetic Var and the declaration both carry the source
-/// spelling; only the origin is normalized (dot vs underscore, case). The
-/// name must not be case-folded: `var buf` and `let BUF` in one module are
-/// two top-lets, and a folded key resolved every use of either to whichever
-/// was declared last (#3316).
 fn alias_key(vi: &VarInfo) -> (String, String) {
     (
         vi.module_origin.as_deref().unwrap_or("").to_uppercase().replace('.', "_"),
         vi.name.as_str().to_string(),
     )
 }
-
-// ── Space-aware form (#1596) ────────────────────────────────────────────
-//
-// Separately-lowered modules carry their OWN `VarTable` (each starting at
-// VarId 0), so a bare-VarId key collides across module tables and with the
-// program's — the panic/wrong-slot class the structural wasm leg hit on
-// `import self` packages. `SpaceId` names the table a VarId belongs to;
-// every global-machinery identity below is the (space, var) pair. The flat
-// forms above stay for the single-space callers (the Rust-target pass,
-// where module vars share the program counter by construction).
 
 /// Which `VarTable` a `VarId` indexes: 0 = the program root,
 /// i+1 = `program.modules[i]`.
@@ -802,17 +702,13 @@ mod tests {
             exports: vec![], imports: vec![] }
     }
 
-    /// Root top-let (declared FIRST) reads a module global DIRECTLY through an
-    /// aliased use-site VarId; the module global must be ordered first.
     #[test]
     fn direct_cross_module_read_reorders_module_first() {
         let mut program = IrProgram::default();
-        // root: let GREETING(0) = APP_NAME(2)  where var2 aliases cfg's decl var1
         program.top_lets.push(tl(0, var(2)));
         let mut cfg = empty_module("cfg");
-        cfg.top_lets.push(tl(1, lit())); // cfg: let APP_NAME(1) = "x"
+        cfg.top_lets.push(tl(1, lit()));
         program.modules.push(cfg);
-        // alias: use-site var2 → declaration var1
         let mut alias: HashMap<VarId, VarId> = HashMap::new();
         alias.insert(VarId(2), VarId(1));
 
@@ -822,16 +718,13 @@ mod tests {
         assert!(p0 < p1, "cfg.APP_NAME (var1) must init before root GREETING (var0): {:?}", order);
     }
 
-    /// Root top-let reads the module global ONLY through a function call; the
-    /// interprocedural read-set must still pull the module global earlier.
     #[test]
     fn interprocedural_read_reorders_module_first() {
         let mut program = IrProgram::default();
-        // root: let BANNER(0) = cfg::banner()   (no direct Var to the global)
         program.top_lets.push(tl(0, call_mod("cfg", "banner")));
         let mut cfg = empty_module("cfg");
-        cfg.top_lets.push(tl(1, lit()));                    // cfg: let APP_NAME(1)
-        cfg.functions.push(module_fn("banner", "cfg", var(1))); // banner reads var1
+        cfg.top_lets.push(tl(1, lit()));
+        cfg.functions.push(module_fn("banner", "cfg", var(1)));
         program.modules.push(cfg);
 
         let order = dependency_init_order(&program, &HashMap::new());
@@ -841,7 +734,6 @@ mod tests {
             "cfg.APP_NAME (var1) read via cfg::banner() must init before BANNER (var0): {:?}", order);
     }
 
-    /// No cross dependency → the legacy (root-then-module) order is preserved.
     #[test]
     fn independent_globals_keep_legacy_order() {
         let mut program = IrProgram::default();
@@ -850,15 +742,10 @@ mod tests {
         cfg.top_lets.push(tl(1, lit()));
         program.modules.push(cfg);
         let order = dependency_init_order(&program, &HashMap::new());
-        // Root let (var0) has no dep; its safety net depends on the module
-        // global (var1), so var1 still comes first. Both are present exactly once.
         assert_eq!(order.len(), 2);
         assert!(order.contains(&VarId(0)) && order.contains(&VarId(1)));
     }
 
-    /// #2954: an initializer that CALLS is forced at startup like one that
-    /// divides; a literal or a read of another global is not. One rule with
-    /// the inliner and LICM (`crate::speculation`).
     #[test]
     fn an_initializer_that_calls_is_forced_like_one_that_divides() {
         assert!(init_can_abort(&call_mod("m", "noisy")));
@@ -866,18 +753,12 @@ mod tests {
         assert!(!init_can_abort(&var(0)));
     }
 
-    /// #4345: no Rust name a user item reaches is a name the runtime may put
-    /// at the crate root (`crate::is_runtime_item_name`) — user fns through
-    /// the escape, user globals through their statics — while the runtime's
-    /// own spellings are admitted.
     #[test]
     fn user_spellings_never_land_in_the_runtime_item_space() {
-        // A user fn name is a lower-case identifier.
         for n in ["mk", "sha256", "request", "almide_abort", "almide_rt_list_len", "almide_fn_x", "__lambda_1", "x", "main"] {
             let rust_fn = crate::escape_user_fn_name(sym(n));
             assert!(!crate::is_runtime_item_name(rust_fn.as_str()), "user fn `{n}` reaches Rust as `{rust_fn}`, a runtime name");
         }
-        // A global may be spelled in any case, a runtime static's spelling too.
         let stdout_buf = format!("{}STDOUT_BUF", crate::RUNTIME_CONST_SPACE);
         let names = ["mk", "almide_abort", "almide_fn_x", stdout_buf.as_str(), "AlmideMatrix", "x", "N"];
         for n in names {
@@ -888,8 +769,6 @@ mod tests {
                 assert!(!crate::is_runtime_item_name(&st), "global `{n}` ({origin:?}) is the static `{st}`, a runtime name");
             }
         }
-        // The runtime's constants are spelled in its upper-case space (`runtime/rs`'s
-        // matrix bound, almide-base's escaped-text table).
         let consts = ["MATRIX_MAX_ELEMS", "RT_ERRTEXT_ESCAPED"].map(|c| format!("{}{c}", crate::RUNTIME_CONST_SPACE));
         for rt in ["almide_rt_matrix_mul", "almide_abort", "AlmideMatrix", "almide_runtime", "almide_kernel"]
             .into_iter()

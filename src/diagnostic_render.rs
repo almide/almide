@@ -1,8 +1,3 @@
-/// Diagnostic rendering: display, source-annotated display, and JSON output.
-///
-/// Moved from almide-base so that rendering logic (colors, formatting) lives
-/// in the CLI binary, while the foundation crate keeps only data + constructors.
-
 use std::sync::atomic::{AtomicBool, Ordering};
 use almide_base::diagnostic::{Diagnostic, Level};
 
@@ -15,20 +10,10 @@ pub fn init_color() {
     }
 }
 
-/// #4092 / #4266: a raw character E101 refuses (`is_hidden_source_char`: a
-/// bidi control, U+2028 / U+2029, a zero-width or Tags-block character, a raw
-/// control) echoed into the terminal reorders, breaks or hides the rendered
-/// line — and hands invisible text to the agent reading the diagnostic. Every
-/// echoed source line shows it as its escape `\u{202E}` instead, as rustc does
-/// for the bidi controls.
-/// #4819: the same escape for the message, hint, notes and context — a parse
-/// error quoting the character it stopped at carried it raw.
 fn escape_bidi(text: &str) -> std::borrow::Cow<'_, str> {
     almide_base::err_text::escape_hidden(text)
 }
 
-/// The rendered width of `line`'s first `n` characters once `escape_bidi` has
-/// run, so padding and carets stay under the characters they point at.
 fn escaped_width(line: &str, n: usize) -> usize {
     line.chars().take(n).map(|c| {
         if almide_lang::lexer::is_hidden_source_char(c) { format!("\\u{{{:04X}}}", c as u32).len() } else { 1 }
@@ -110,7 +95,6 @@ fn use_color() -> bool {
     COLOR_ENABLED.load(Ordering::Relaxed)
 }
 
-// ANSI codes
 const RED: &str = "\x1b[1;31m";
 const YELLOW: &str = "\x1b[1;33m";
 const CYAN: &str = "\x1b[1;36m";
@@ -119,8 +103,6 @@ const DIM: &str = "\x1b[2m";
 const BOLD: &str = "\x1b[1m";
 const RESET: &str = "\x1b[0m";
 
-/// `display`'s header-line ("error[E001]: message") builder. Extracted
-/// verbatim.
 fn build_diagnostic_header(d: &Diagnostic, color: bool) -> String {
     let (prefix_color, prefix) = match d.level {
         Level::Error => (RED, "error"),
@@ -134,9 +116,6 @@ fn build_diagnostic_header(d: &Diagnostic, color: bool) -> String {
     }
 }
 
-/// `display`'s `--> file:line:col` location-line appender. Extracted
-/// verbatim — appends only to `out`, no early return (this was itself a
-/// fall-through `match` arm, not a tail).
 fn append_location_line(out: &mut String, d: &Diagnostic, color: bool) {
     match (&d.file, d.line) {
         (Some(f), Some(l)) => {
@@ -156,7 +135,6 @@ fn append_location_line(out: &mut String, d: &Diagnostic, color: bool) {
     }
 }
 
-/// `display`'s `= <note>` fact rows (`Diagnostic::notes`), before the `in` row.
 fn append_note_lines(out: &mut String, d: &Diagnostic, color: bool) {
     for note in &d.notes {
         let note = escape_bidi(note);
@@ -165,7 +143,6 @@ fn append_note_lines(out: &mut String, d: &Diagnostic, color: bool) {
     }
 }
 
-/// `display`'s `in <context>` line appender. Extracted verbatim.
 fn append_context_line(out: &mut String, d: &Diagnostic, color: bool) {
     if !d.context.is_empty() {
         let context = escape_bidi(&d.context);
@@ -174,7 +151,6 @@ fn append_context_line(out: &mut String, d: &Diagnostic, color: bool) {
     }
 }
 
-/// `display`'s `here: <snippet>` line appender. Extracted verbatim.
 fn append_here_line(out: &mut String, d: &Diagnostic, color: bool) {
     if let Some(here) = &d.here_snippet {
         if !here.is_empty() {
@@ -185,7 +161,6 @@ fn append_here_line(out: &mut String, d: &Diagnostic, color: bool) {
     }
 }
 
-/// `display`'s `hint: <text>` line appender. Extracted verbatim.
 fn append_hint_line(out: &mut String, d: &Diagnostic, color: bool) {
     if !d.hint.is_empty() {
         let hint = escape_bidi(&d.hint);
@@ -194,11 +169,8 @@ fn append_hint_line(out: &mut String, d: &Diagnostic, color: bool) {
     }
 }
 
-/// `display`'s `try:` snippet block appender. Extracted verbatim.
 fn append_try_snippet(out: &mut String, d: &Diagnostic, color: bool) {
     if let Some(snippet) = &d.try_snippet {
-        // #1312: the applicability suffix tells a reader — human or model —
-        // whether the toolchain will apply this or they have to choose.
         let suffix = d.try_label_suffix();
         let label = if color { format!("{}try:{}{}", CYAN, RESET, suffix) } else { format!("try:{}", suffix) };
         out.push_str(&format!("\n  {}", label));
@@ -259,13 +231,6 @@ pub fn to_json(d: &Diagnostic) -> String {
         Some((l, c, e)) => format!(r#"{{"line":{},"col":{},"end_col":{}}}"#, l, c, e),
         None => "null".to_string(),
     };
-    // #1312: the structured-suggestion view. Additive and forward-compatible
-    // — an array so a diagnostic can grow to several alternatives without a
-    // schema break, while `try` / `try_replace` keep serving the existing
-    // single-fix consumers. `applicability` is the tag a fixer must branch on:
-    // only "machine-applicable" may be applied unattended.
-    // #2149: every span-exact edit of `repair` — `primary` first, then the
-    // `alternatives` — in the element shape this array always had.
     let suggestions = {
         let edits: Vec<String> = d.repair.iter()
             .flat_map(|r| r.primary.iter().chain(r.alternatives.iter()))
@@ -273,9 +238,6 @@ pub fn to_json(d: &Diagnostic) -> String {
             .collect();
         format!("[{}]", edits.join(","))
     };
-    // #2149: the structured repair — `{"primary":…|null,"alternatives":[…],
-    // "example":"…"|null}`. Emitted ONLY when the diagnostic carries one, for
-    // the byte-stability reason `notes` states below.
     let repair = match &d.repair {
         None => String::new(),
         Some(r) => format!(
@@ -285,11 +247,6 @@ pub fn to_json(d: &Diagnostic) -> String {
             r.example.as_deref().map_or("null".to_string(), |e| format!("\"{}\"", json_escape(e))),
         ),
     };
-    // #1997: `notes` is emitted ONLY when the diagnostic carries one, so a
-    // diagnostic without notes keeps the exact bytes it had before the field
-    // existed — the check-parity manifest and the greenfield
-    // `check_file_json` query compare this stdout byte-for-byte, and an
-    // always-present empty array would have rewritten every row.
     let notes = if d.notes.is_empty() {
         String::new()
     } else {
@@ -300,7 +257,6 @@ pub fn to_json(d: &Diagnostic) -> String {
             .collect();
         format!(r#""notes":[{}],"#, items.join(","))
     };
-    // Manual JSON to avoid serde dependency in this module
     format!(
         r#"{{"level":"{}","code":"{}","message":"{}","hint":"{}",{}"here":{},"try":{},"try_replace":{},"applicability":"{}","suggestions":{},{}"context":"{}","file":"{}","line":{},"col":{},"end_col":{},"secondary":{}}}"#,
         level, code,
@@ -315,7 +271,6 @@ pub fn to_json(d: &Diagnostic) -> String {
     )
 }
 
-/// One `RepairEdit` as the JSON object `suggestions` and `repair` share.
 fn repair_edit_json(e: &almide_base::diagnostic::RepairEdit) -> String {
     format!(
         r#"{{"line":{},"col":{},"end_col":{},"replacement":"{}","applicability":"{}"}}"#,
@@ -323,9 +278,6 @@ fn repair_edit_json(e: &almide_base::diagnostic::RepairEdit) -> String {
     )
 }
 
-/// JSON string-body escaping for every string field. The older fields used to
-/// escape only `"` and newlines, so a backslash — every Windows path in `file`,
-/// a `\n` quoted in a message — made the line invalid JSON.
 fn json_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
@@ -336,10 +288,6 @@ fn json_escape(s: &str) -> String {
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
             c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
-            // #4266: JSON leaves Cf / Zl / Zp / Tags raw, so a hidden
-            // character quoted into a message or `here` would reach the agent
-            // reading `--json` invisibly. Write it as `\uXXXX` (a surrogate
-            // pair above the BMP), which every JSON reader decodes back.
             c if almide_lang::lexer::is_hidden_source_char(c) => {
                 let mut units = [0u16; 2];
                 for u in c.encode_utf16(&mut units).iter() {
@@ -352,8 +300,6 @@ fn json_escape(s: &str) -> String {
     out
 }
 
-/// `display_with_source`'s `here_snippet` auto-population step. Extracted
-/// verbatim — writes only `d.here_snippet`, reads only `source_lines`.
 fn enrich_here_snippet(d: &mut Diagnostic, source_lines: &Lines) {
     if d.here_snippet.is_none() {
         if let Some(line_num) = d.line {
@@ -369,10 +315,6 @@ fn enrich_here_snippet(d: &mut Diagnostic, source_lines: &Lines) {
     }
 }
 
-/// `display_with_source`'s secondary-span rendering loop (declaration sites,
-/// etc.). Extracted verbatim — appends only to `out`, its `continue`s stay
-/// loop-local (they never exited the enclosing function in the original
-/// either, since this was itself a `for` loop body).
 fn render_secondary_spans(out: &mut String, d: &Diagnostic, source_lines: &Lines, color: bool) {
     for sec in &d.secondary {
         let Some(src_line) = source_lines.get(sec.line.saturating_sub(1)) else { continue; };
@@ -392,7 +334,6 @@ fn render_secondary_spans(out: &mut String, d: &Diagnostic, source_lines: &Lines
             out.push_str(&format!("\n{} |", gutter_pad));
             out.push_str(&format!("\n{:>width$} | {}", sec.line, trimmed, width = width));
         }
-        // Dash underline with label for secondary
         if sec.col.is_none() { continue; }
         let col0 = escaped_width(raw_line, shifted);
         let dash_len = if !sec.label.is_empty() { sec.label.len().max(1) } else { 1 };
@@ -413,18 +354,8 @@ fn render_secondary_spans(out: &mut String, d: &Diagnostic, source_lines: &Lines
     }
 }
 
-/// `display_with_source`'s primary-span + caret rendering tail. Extracted
-/// verbatim — appends only to `out`; every original `return out;` (this was
-/// the function's true tail, so those early exits just stopped appending)
-/// becomes a bare `return;` from this `&mut String` accumulator helper,
-/// which is exactly equivalent since the caller returns `out` right after
-/// calling this regardless of how far it got.
-/// `render_primary_span`'s separator line between the previous rendering
-/// and this span: a plain gutter bar when the primary line has no distant
-/// secondary spans, or an ellipsis when there's a gap. Extracted verbatim.
 fn render_span_separator(out: &mut String, d: &Diagnostic, line_num: usize, width: usize, color: bool) {
     let gutter_pad = " ".repeat(width);
-    // Separator between secondary and primary if they exist
     if d.secondary.is_empty() || d.secondary.iter().all(|s| s.line == line_num) {
         if color {
             out.push_str(&format!("\n{}{} {}|{}", gutter_pad, BLUE, RESET, BLUE));
@@ -432,7 +363,6 @@ fn render_span_separator(out: &mut String, d: &Diagnostic, line_num: usize, widt
             out.push_str(&format!("\n{} |", gutter_pad));
         }
     } else {
-        // Ellipsis between distant spans
         let ellipsis_pad = " ".repeat(width.saturating_sub(2));
         if color {
             out.push_str(&format!("\n{}{}...{}", BLUE, ellipsis_pad, RESET));
@@ -442,7 +372,6 @@ fn render_span_separator(out: &mut String, d: &Diagnostic, line_num: usize, widt
     }
 }
 
-/// `render_primary_span`'s `NNN | source text` line. Extracted verbatim.
 fn render_span_source_line(out: &mut String, line_num: usize, trimmed: &str, width: usize, color: bool) {
     if color {
         out.push_str(&format!("\n{}{:>width$}{} {}|{} {}",
@@ -452,16 +381,6 @@ fn render_span_source_line(out: &mut String, line_num: usize, trimmed: &str, wid
     }
 }
 
-/// `render_primary_span`'s caret-underline row.
-///
-/// The caret measures SOURCE, so its width may only ever come from a span or
-/// from the line. The no-`end_col` arm used to fall back to
-/// `d.context.len()` — the length of a human-readable string — which drew as
-/// many carets as the message happened to have characters: 19 under
-/// `list.nope([1])}")` for "call to list.nope()", and 42 running past the end
-/// of a 37-column line for "this expression with an unconstrained type". A
-/// span the checker could not measure is a span of unknown width, and the
-/// honest rendering of unknown width is to point at where it starts.
 fn render_span_carets(out: &mut String, d: &Diagnostic, col: usize, end_col: Option<usize>, width: usize, line: &str, color: bool) {
     let gutter_pad = " ".repeat(width);
     let line_len = line.chars().count();
@@ -470,11 +389,7 @@ fn render_span_carets(out: &mut String, d: &Diagnostic, col: usize, end_col: Opt
         Some(end_col) => { let end0 = end_col.saturating_sub(1); if end0 > col0 { end0 - col0 } else { 1 } }
         None => 1,
     };
-    // Never underline past the end of the line: an end_col from a re-based
-    // sub-parse (string interpolation) can overshoot the text it names.
     let caret_len = caret_len.min(line_len.saturating_sub(col0)).max(1);
-    // Measured in source characters above; drawn in rendered columns, where an
-    // escaped bidi control is eight wide (#4092).
     let start = escaped_width(line, col0);
     let caret_len = if col0 < line_len { (escaped_width(line, col0 + caret_len) - start).max(1) } else { caret_len };
     let col0 = start;
@@ -511,7 +426,6 @@ fn render_primary_span(out: &mut String, d: &Diagnostic, source_lines: &Lines, c
     render_span_separator(out, d, line_num, width, color);
     render_span_source_line(out, line_num, &escape_bidi(trimmed), width, color);
 
-    // Caret underline
     if d.col.is_none() { return; }
     let end_col = d.end_col.map(|e| e.saturating_sub(col0.saturating_sub(shifted)));
     render_span_carets(out, d, shifted + 1, end_col, width, trimmed, color);
@@ -521,18 +435,12 @@ pub fn display_with_source(d: &Diagnostic, source: &str) -> String {
     let color = use_color();
     let source_lines = Lines::of(source);
 
-    // Auto-populate `here_snippet` from the primary span's source line
-    // (if not already set) so plain `display()` consumers still see the
-    // inline `here:` row. The gutter-formatted source below is the
-    // full Here/Try/Hint triple's visual context.
     let mut enriched = d.clone();
     enrich_here_snippet(&mut enriched, &source_lines);
     let d = &enriched;
     let mut out = display(d);
 
-    // Render secondary spans first (declaration sites, etc.)
     render_secondary_spans(&mut out, d, &source_lines, color);
-    // Render primary span
     render_primary_span(&mut out, d, &source_lines, color);
     out
 }
@@ -542,9 +450,6 @@ mod caret_tests {
     use super::{display_with_source, to_json};
     use almide_base::diagnostic::Diagnostic;
 
-    /// (1-based column the caret run starts at, its length) — everything the
-    /// caret row asserts, with the gutter and padding read rather than
-    /// trimmed away.
     fn caret(rendered: &str) -> (usize, usize) {
         let row = rendered.lines().rev().find(|l| l.contains('^')).expect("a caret row");
         let body = row.split_once("| ").expect("a gutter").1;
@@ -552,11 +457,6 @@ mod caret_tests {
         (start + 1, body[start..].chars().take_while(|c| *c == '^').count())
     }
 
-    /// The caret measures source. A span the checker could not measure has
-    /// unknown width, and the width of the message is not a substitute: the
-    /// fallback used to be `context.len()`, which drew 19 carets for "call to
-    /// list.nope()" and 42 for "this expression with an unconstrained type",
-    /// covering text the diagnostic was never about.
     #[test]
     fn an_unmeasured_span_points_rather_than_guessing_a_width() {
         let src = "  println(\"${list.nope([1])}\")";
@@ -567,8 +467,6 @@ mod caret_tests {
         assert_eq!(caret(&display_with_source(&d, src)), (14, 1));
     }
 
-    /// A span from a re-based sub-parse can overshoot the line it names, and a
-    /// caret row longer than the source line is nonsense on its face.
     #[test]
     fn a_caret_never_runs_past_the_end_of_the_line() {
         let src = "let x = 1";
@@ -579,7 +477,6 @@ mod caret_tests {
         assert_eq!(caret(&display_with_source(&d, src)), (9, 1));
     }
 
-    /// A measured span still underlines exactly what it measured.
     #[test]
     fn a_measured_span_underlines_its_own_width() {
         let src = "  let a = list.nope([1])";
@@ -590,9 +487,6 @@ mod caret_tests {
         assert_eq!(caret(&display_with_source(&d, src)), (11, 9));
     }
 
-    /// #4092: a raw bidi control in an echoed source line would reorder the
-    /// terminal's rendering of it; the line shows the escape instead, and the
-    /// caret still lands under the character the diagnostic names.
     #[test]
     fn a_bidi_control_is_echoed_as_its_escape() {
         let src = "  // a\u{202E} } \u{2066}if x then\u{2069} {";
@@ -607,13 +501,9 @@ mod caret_tests {
         );
         assert!(out.contains("1 |   // a\\u{202E} } \\u{2066}if x then\\u{2069} {"), "{out}");
         assert!(out.contains("here: // a\\u{202E} }"), "{out}");
-        // col 11 is U+2066: after `  // a` (6), the 8-wide escape of U+202E,
-        // ` } ` (3) — so the caret starts at rendered column 18, 8 wide.
         assert_eq!(caret(&out), (6 + 8 + 3 + 1, 8));
     }
 
-    /// #4266: tag characters, U+2028 and zero-width characters are echoed as
-    /// escapes too — a diagnostic must not carry hidden text to its reader.
     #[test]
     fn hidden_characters_are_echoed_as_escapes() {
         let src = "  let s = \"ok\u{E0049}\u{E0047}\u{200B}\u{2028}x\"";
@@ -629,9 +519,6 @@ mod caret_tests {
         assert!(out.contains("ok\\u{E0049}\\u{E0047}\\u{200B}\\u{2028}x"), "{out}");
     }
 
-    /// Every string field is valid JSON whatever it holds. A Windows path in
-    /// `file` used to be written with bare backslashes, so every `--json`
-    /// line on Windows failed to parse.
     #[test]
     fn a_backslash_in_any_field_stays_valid_json() {
         let mut d = Diagnostic::error("say \"a\\nb\"", "use \\ here", "ctx \\ \t");

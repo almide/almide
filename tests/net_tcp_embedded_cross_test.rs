@@ -1,10 +1,3 @@
-//! The tcp family on the embedded wasm lane (`almide run --target wasm`)
-//! answers what native answers (the judge's three tcp contracts, almide/als
-//! #134; the net/tcp design step 2): C-377, C-378 and C-379, whose fixtures
-//! are the judge's own, verbatim, in spec/embedded_cross. That directory's
-//! sweep compares stdout and the exit code only, so two legs that fail alike
-//! pass it; this test also requires each program to run to its closing
-//! `done` line on both legs.
 use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
@@ -12,8 +5,6 @@ use std::time::Duration;
 #[path = "support/capped_run.rs"]
 mod capped_run;
 
-/// Each fixture finishes in seconds; 120 s per run (build included) turns a
-/// hang into a named failure instead of a cancelled job.
 fn run(path: &Path, extra: &[&str]) -> (String, Option<i32>, String) {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_almide"));
     cmd.arg("run").arg(path).args(extra);

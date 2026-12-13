@@ -1,9 +1,3 @@
-//! #2250: every position `almide check --json` emits names a real place in
-//! the file. Two shapes did not: a hole inside a heredoc was stamped with the
-//! string's first line and a column counted over the whole decoded template,
-//! and a call whose `)` sits on a later line (a `Span` has no end line, so it
-//! carries the span of its `(` alone) offered its `!` right after the `(`. A
-//! harness applying `suggestions[]` corrupted the source either way.
 use std::path::Path;
 use std::process::Command;
 
@@ -16,14 +10,11 @@ fn check_json(tag: &str, src: &str) -> Vec<serde_json::Value> {
         .arg("check").arg("--json").arg(&file)
         .output().expect("almide");
     let _ = std::fs::remove_dir_all(Path::new(&dir));
-    // #4590: one envelope line; the rows are its `diagnostics` array.
     let envelope: serde_json::Value =
         serde_json::from_slice(&out.stdout).expect("one JSON envelope on stdout");
     envelope["diagnostics"].as_array().cloned().expect("a diagnostics array")
 }
 
-/// Every `try_replace` / `suggestions[]` position lies on a line of `src`, at
-/// or before one past its last character (a zero-width insertion at the end).
 fn assert_positions_on_lines(diags: &[serde_json::Value], src: &str) {
     let lines: Vec<usize> = src.lines().map(|l| l.chars().count()).collect();
     let mut seen = 0;
@@ -45,7 +36,6 @@ fn assert_positions_on_lines(diags: &[serde_json::Value], src: &str) {
     let _ = seen;
 }
 
-/// The primary position of every diagnostic lies on a line of `src`.
 fn assert_diagnostics_on_lines(diags: &[serde_json::Value], src: &str) {
     let lines: Vec<usize> = src.lines().map(|l| l.chars().count()).collect();
     for d in diags {
@@ -92,9 +82,6 @@ fn a_call_on_one_line_still_offers_the_insertion_at_its_end() {
     assert_positions_on_lines(&diags, ONE_LINE_CALL);
 }
 
-/// A hole on the third line of a heredoc. The decoded template has lost the
-/// blank first line and the common indent, so counting columns from the
-/// opening quotes put this call on the `"""` line, past its end.
 const HEREDOC_HOLE: &str = "import fs\n\n\
 effect fn main() -> Unit = {\n\
   let h = \"\"\"\n\
@@ -110,16 +97,12 @@ fn a_hole_inside_a_heredoc_is_reported_on_its_own_line() {
     let diags = check_json("heredoc", HEREDOC_HOLE);
     let e041: Vec<_> = diags.iter().filter(|d| d["code"] == "E041").collect();
     assert_eq!(e041.len(), 1, "one E041 for the un-propagated read_text:\n{diags:?}");
-    // `    ${fs.read_text("x.txt")}`: the call starts at column 7 of line 6.
     assert_eq!((e041[0]["line"].as_u64(), e041[0]["col"].as_u64()), (Some(6), Some(7)), "{:?}", e041[0]);
     assert_eq!(e041[0]["end_col"].as_u64(), Some(28), "{:?}", e041[0]);
     assert_diagnostics_on_lines(&diags, HEREDOC_HOLE);
     assert_positions_on_lines(&diags, HEREDOC_HOLE);
 }
 
-/// Two holes on different heredoc lines, and one after a hole on the same
-/// line: each is found from the previous one on, so a repeated spelling maps
-/// to its own occurrence.
 const HEREDOC_MANY_HOLES: &str = "import fs\n\n\
 effect fn main() -> Unit = {\n\
   let h = \"\"\"\n\

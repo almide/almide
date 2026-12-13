@@ -1,17 +1,3 @@
-//! #3544: on wasm, `map.from_list` scanned the map built so far for every
-//! pair and copy-grew it on every append — O(n²), 3.2 GB allocated for the
-//! 30,000 pairs below. It now builds through the in-place `map.set` window
-//! (amortized growth, the key index) over the fresh block it owns.
-//!
-//! The expected output is the pre-change compiler's:
-//! - empty input; a duplicate key, where the last value wins but the first
-//!   position is kept;
-//! - shared String keys with List values;
-//! - tuple, Bool and Int keys; Option values;
-//! - entry order.
-//!
-//! Native and wasm must both print it, wasm must free everything, and wasm
-//! must allocate linearly.
 use std::process::Command;
 
 const SOURCE: &str = r#"effect fn main() -> Unit = {

@@ -1,6 +1,3 @@
-// A self-host link can add declared types before its lowering refuses.
-// Restoring only RECS leaves INPUTS claiming those types were installed,
-// so a later link requesting the same type would skip rebuilding it.
 pub(crate) struct LinkCheckpoint {
     recs: Vec<RecDecl>,
     input_types: Option<usize>,
@@ -10,7 +7,6 @@ pub(crate) struct LinkCheckpoint {
 pub(crate) fn link_checkpoint() -> LinkCheckpoint {
     LinkCheckpoint {
         recs: snapshot(),
-        // extend_with only appends to the type vector; layouts are immutable.
         input_types: INPUTS.with(|i| i.borrow().as_ref().map(|(_, _, ts)| ts.len())),
         scalar_instances: SCALAR_INSTANCES.with(|s| s.borrow().clone()),
     }

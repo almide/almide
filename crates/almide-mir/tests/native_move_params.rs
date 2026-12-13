@@ -1,9 +1,3 @@
-//! #4006 class P: a heap param its body takes over is a MOVE param on the
-//! native render — the callee takes the caller's value, and the caller hands
-//! it over at the call instead of the callee copying it
-//! (`native_move_params`). The program's `native-calls` witness states both
-//! sides (proofs/NativeCalls.v).
-
 fn certified(src: &str) -> (String, Vec<(String, String, String)>) {
     let src = src.to_string();
     std::thread::Builder::new()
@@ -22,12 +16,9 @@ const KEEP: &str = "fn keep(xs: List[Int]) -> List[Int] = xs\n\
 fn an_identity_param_moves_instead_of_copying() {
     let (rust, certs) = certified(KEEP);
     assert!(rust.contains("fn almd_keep(mut v1: AlmideList<i64>) -> AlmideList<i64> {\n    v1\n}"), "keep does not take its list:\n{rust}");
-    // The program, past the spliced runtime (whose AlmideList block itself
-    // spells `.to_vec()` in its std-Vec conversions, ADR-0037).
     let program = rust.split("// __ALMIDE_V1_RT_END__").nth(1).expect("the runtime splice ends");
     assert!(!program.contains(".to_vec()") && !program.contains(".to_list()"), "a copy is left:\n{program}");
     let (_, _, calls) = certs.iter().find(|(p, ..)| p == "native-calls").expect("a native-calls witness");
-    // keep's block declares its list param a move; grow's site hands it over (`M`).
     assert!(calls.split('#').any(|b| b.starts_with("1||")), "{calls}");
     assert!(calls.contains('M'), "{calls}");
 }
@@ -43,8 +34,6 @@ fn a_param_the_body_only_reads_keeps_borrowing() {
 
 #[test]
 fn a_list_concatenated_with_itself_is_copied_not_grown() {
-    // `xs + xs` reads the left list as the right one: growing the left
-    // buffer in place would read the moved-out list.
     let (rust, _) = certified(
         "fn twice(n: Int) -> Int = {\n  let xs = [n, n + 1]\n  let ys = xs + xs\n  list.len(ys)\n}\n\
          fn main() -> Unit = println(int.to_string(twice(3)))\n",
@@ -56,18 +45,12 @@ fn a_list_concatenated_with_itself_is_copied_not_grown() {
 
 #[test]
 fn a_slot_that_starts_at_a_literal_is_read_as_the_slot() {
-    // `acc` starts at "" and is rebound each round: its later reads are the
-    // slot's string, never the literal it started at.
     let (rust, _) = certified(
         "fn main() -> Unit = println([1, 2, 3] |> list.fold(\"\", (acc, n) => acc + int.to_string(n)))\n",
     );
     assert!(!rust.contains(".prepend(\"\")"), "the slot is read as its first literal:\n{rust}");
 }
 
-/// A `mut` buffer the body rebinds (`bytes.push(out, b)` writes `out` back):
-/// `emit` takes it over and grows it in place, `escape` hands it to `emit`
-/// from inside a `match` arm, and `build`'s loop hands its own buffer over
-/// at each call and takes each result back into the slot.
 const WRITE_BACK: &str = "fn emit(mut out: Bytes, s: String) -> Unit = {\n  for b in bytes.to_list(bytes.from_string(s)) {\n    bytes.push(out, b)\n  }\n}\n\
      fn escape(mut out: Bytes, n: Int) -> Unit = {\n  var k = 0\n  while k < n {\n    match k % 3 {\n      0 => emit(out, \"&amp;\"),\n      1 => emit(out, \"&lt;\"),\n      _ => bytes.push(out, 65),\n    }\n    k = k + 1\n  }\n}\n\
      fn build(n: Int) -> Bytes = {\n  var out = bytes.zeros(0)\n  var i = 0\n  while i < n {\n    escape(out, i)\n    emit(out, \"!\")\n    i = i + 1\n  }\n  out\n}\n\
@@ -91,9 +74,6 @@ fn a_rebound_mut_param_moves_and_every_call_hands_it_over() {
     let (_, _, calls) = certs.iter().find(|(p, ..)| p == "native-calls").expect("a native-calls witness");
     let moving = |b: &&str| b.split('|').next().is_some_and(|m| m.split(' ').any(|x| x == "1"));
     assert!(calls.split('#').filter(moving).count() >= 2, "{calls}");
-    // `build` takes each call's result back into its slot as the share-out of
-    // that result (`s` on the result's line, the slot's credit `i`), never as
-    // an alias on the slot's own line after it moved out.
     let (_, _, build) = certs.iter().find(|(p, n, _)| p == "ownership" && n == "build").expect("build's witness");
     assert!(build.contains('s') && !build.contains("Ma"), "{build}");
 }
@@ -107,10 +87,6 @@ const TREE: &str = "type Tree = | Leaf | Node(Tree, Int, Tree)\n\
 
 #[test]
 fn a_variant_param_whose_arm_stores_a_payload_on_every_path_is_taken_over() {
-    // `insert` rebuilds the node around one payload and recurses into the
-    // other on both paths of the arm that reads them: taken over, the stored
-    // sibling moves out of the dying node where the borrowing body copied the
-    // whole subtree at every level.
     let (rust, _) = certified(TREE);
     assert!(rust.contains("fn almd_insert(mut v0: AlmdRec0, v1: i64)"), "insert does not take its tree:\n{rust}");
     assert!(!body(&rust, "insert").contains(".clone()"), "insert copies a subtree:\n{rust}");
@@ -119,9 +95,6 @@ fn a_variant_param_whose_arm_stores_a_payload_on_every_path_is_taken_over() {
 
 #[test]
 fn a_variant_param_whose_payloads_only_reach_reading_calls_keeps_borrowing() {
-    // `depth` hands its payloads to itself alone: nothing stores them, so a
-    // takeover would rest on its own assumption and copy a subtree for every
-    // call that is not the payload's last.
     let (rust, _) = certified(TREE);
     assert!(rust.contains("fn almd_depth(v0: &AlmdRec0)"), "depth takes a tree it only reads:\n{rust}");
     assert!(!body(&rust, "depth").contains(".clone()"), "depth copies a subtree:\n{rust}");

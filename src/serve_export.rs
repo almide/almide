@@ -1,20 +1,3 @@
-//! The stock serve export's shape rule (#2659, ADR-0020 §5.4, C-375).
-//!
-//! `almide build --target wasm` of a program that calls `http.serve` emits a
-//! `wasi:http/handler@0.3.0` component. On that host `main` is not an entry
-//! point and the host owns the address, so the build accepts only a `main`
-//! that is SERVE-SHAPED: its body is exactly one call `http.serve(port, app)`
-//! (a trailing `!` allowed), optionally preceded by `let`s. The app is
-//! instance-closed (E095, #2698), so those `let`s can be read only by `port`
-//! or by each other; neither `port` nor the `let`s is evaluated on the export
-//! host.
-//!
-//! [`rewrite_main_for_export`] is the build's one source rewrite: it drops the
-//! `let`s and replaces `port` with `0`, so the main the handler export calls
-//! per request evaluates the app and serves exactly the request in hand
-//! (`stdlib/http_serve.almd` over the guest-side ops the p3 service shim
-//! answers, `crates/almide-wasm-run/src/wasi_p3_serve.rs`).
-
 use crate::ast::{Decl, Expr, ExprKind, Program, Stmt};
 
 /// Why a program that calls `http.serve` does not build as the export, in the
@@ -42,8 +25,6 @@ fn is_serve_call(e: &Expr) -> bool {
                 && matches!(&object.kind, ExprKind::Ident { name } if name.as_str() == "http")))
 }
 
-/// The statements of a serve-shaped body before its call, and the call;
-/// `None` when the body is not serve-shaped.
 fn shape(body: &Expr) -> Option<(&[Stmt], &Expr)> {
     let (stmts, last): (&[Stmt], &Expr) = match &body.kind {
         ExprKind::Block { stmts, expr: Some(e) } => (stmts.as_slice(), e.as_ref()),

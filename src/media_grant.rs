@@ -1,29 +1,3 @@
-//! `[trust] media` (ADR-0032 D7): which dependency packages may own a
-//! script-capable media type.
-//!
-//! A package type may conform to `Body` and own media types with
-//! `@media_owns(…)`. Owning a type a browser runs script in (`html`'s
-//! `@script_capable` declaration: HTML, XHTML, SVG, XML) is the authority to
-//! put script in front of a user, so a dependency that declares one is
-//! refused unless the ROOT manifest grants that package that type:
-//!
-//! ```toml
-//! [trust]
-//! media = { "github.com/almide/svg" = ["image/svg+xml"] }
-//! ```
-//!
-//! The package is named by its typed origin (ADR-0035; ADR-0032 amended by
-//! #4868): `host[:port]/full/path` of its git source, every path segment,
-//! the host always written (`github.com/almide/svg`); a path dependency by
-//! its package name. A re-pointed dependency is not covered by an old grant,
-//! and a grant names one repository, never a group of them. The key form
-//! before #4868 (`owner/repo`, github.com implied) is refused with the new
-//! form as its hint, so no grant silently widens or narrows.
-//! A grant naming a type the package does not declare is refused too, and so
-//! are two owners — the stdlib's, a dependency's, the application's own —
-//! whose patterns can match one media type. The application's own types need
-//! no grant (the developer wrote them). Every refusal is E118.
-
 use std::path::{Path, PathBuf};
 
 use crate::media_owners::{self as mo, Owned};
@@ -127,7 +101,6 @@ pub fn survey(proj: &Project, fetched: &[FetchedDep]) -> Vec<DepMedia> {
         .collect()
 }
 
-/// The application's own owners (they need no grant, Q18).
 fn root_owns(proj: &Project) -> Vec<(Owned, PathBuf)> {
     let src = proj.root.join("src");
     owns_under(if src.is_dir() { &src } else { &proj.root })
@@ -137,7 +110,6 @@ fn at(file: &Path, o: &Owned) -> String {
     format!("{}:{} `@media_owns(\"{}\")` on `{}`", file.display(), o.line, o.pattern, o.func)
 }
 
-/// The `media = { … }` line granting `extra` on top of the current grants.
 fn grant_line(proj: &Project, extra: &[(String, String)]) -> String {
     let mut table: Vec<(String, Vec<String>)> = proj.media_grants.iter().map(|g| (g.key.clone(), g.media.clone())).collect();
     for (key, media) in extra {
@@ -182,10 +154,6 @@ pub fn refusal(proj: &Project, deps: &[DepMedia]) -> Option<String> {
             d.name, manifest.display()
         ));
     }
-    // The application's own grant: each type well formed, none a stdlib
-    // owner's (which `http.typed` refuses whatever the grant says), and a
-    // script-capable type only by its exact name (owner ruling 2026-11-25):
-    // a pattern reaching one would admit types the application never named.
     for g in proj.media_grants.iter().filter(|g| g.key == SELF_KEY) {
         for t in &g.media {
             let why = if !mo::well_formed_pattern(t) {
@@ -209,8 +177,6 @@ pub fn refusal(proj: &Project, deps: &[DepMedia]) -> Option<String> {
             manifest.display(), g.line, g.key
         ));
     }
-    // One owner per media type (Q22): the stdlib's, each dependency's and the
-    // application's own patterns may not overlap across owners.
     let mut owners: Vec<(String, String, String)> =
         mo::stdlib_owners().iter().map(|(p, f)| (format!("stdlib {}", f.split('.').next().unwrap_or(f)), p.clone(), format!("`{f}`"))).collect();
     for d in deps {
@@ -289,9 +255,6 @@ mod tests {
         assert_eq!(grant_key(None, "local_svg"), "local_svg");
     }
 
-    /// #4892: the path keeps its case on both sides — a grant written for
-    /// `alice/svg` is not the key of a source at `ALICE/svg`, and the manifest
-    /// side lowercases the host only.
     #[test]
     fn a_grant_key_keeps_the_paths_case() {
         let src = |s: &str| crate::git_source::GitSource::parse(s).unwrap();
@@ -304,8 +267,6 @@ mod tests {
         assert_eq!(super::manifest_grant_key("Local_SVG"), grant_key(None, "local_svg"));
     }
 
-    /// #4868: two repositories under one group get two keys, the port is
-    /// part of the key, and the group's key is no repository's.
     #[test]
     fn a_grant_names_one_repository_by_host_port_and_full_path() {
         let src = |s: &str| crate::git_source::GitSource::parse(s).unwrap();
@@ -317,8 +278,6 @@ mod tests {
         assert_eq!(grant_key(Some(&src("https://gitlab.example:8443/g/s/a")), "a"), "gitlab.example:8443/g/s/a");
     }
 
-    /// The old `owner/repo` key is refused with its new form; host-led and
-    /// package-name keys stand.
     #[test]
     fn the_old_owner_repo_key_is_refused_with_its_new_form() {
         let e = super::check_grant_key("almide/svg").unwrap_err();

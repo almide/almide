@@ -1,10 +1,3 @@
-//! The numeric instructions, as data. Every row is one opcode of the closed
-//! set (REQ-VM-2): its byte, its text name, its signature, and its semantics
-//! over raw 64-bit cells (an i32 or f32 lives zero-extended in the low half).
-//! The validator reads the signature, the interpreter calls the function, and
-//! nothing else names a numeric opcode — so this table IS the numeric half of
-//! the allowlist, and `every_row_has_a_distinct_opcode` keeps it one.
-
 use crate::error::Trap;
 use crate::types::ValType::{self, F32, F64, I32, I64};
 
@@ -57,7 +50,6 @@ fn bool_cell(b: bool) -> u64 {
     u64::from(b)
 }
 
-// ── i32 ───────────────────────────────────────────────────────────────────
 fn i32_eqz(a: u64) -> u64 {
     bool_cell(w32(a) == 0)
 }
@@ -122,7 +114,6 @@ fn i32_ge_u(a: u64, b: u64) -> Result<u64, Trap> {
     Ok(bool_cell(w32(a) >= w32(b)))
 }
 
-// ── i64 ───────────────────────────────────────────────────────────────────
 fn i64_eqz(a: u64) -> u64 {
     bool_cell(a == 0)
 }
@@ -156,7 +147,6 @@ fn i64_rem_s(a: u64, b: u64) -> Result<u64, Trap> {
     if b == 0 {
         return Err(Trap::IntegerDivideByZero);
     }
-    // MIN % -1 is 0 in wasm (it does not trap, unlike the division)
     Ok(a.wrapping_rem(b) as u64)
 }
 fn i64_rem_u(a: u64, b: u64) -> Result<u64, Trap> {
@@ -211,7 +201,6 @@ fn i64_ge_u(a: u64, b: u64) -> Result<u64, Trap> {
     Ok(bool_cell(a >= b))
 }
 
-// ── f64 ───────────────────────────────────────────────────────────────────
 fn f64_eq(a: u64, b: u64) -> Result<u64, Trap> {
     Ok(bool_cell(f64v(a) == f64v(b)))
 }
@@ -261,7 +250,6 @@ fn f64_copysign(a: u64, b: u64) -> Result<u64, Trap> {
     Ok((a & !(1u64 << 63)) | (b & (1u64 << 63)))
 }
 
-// ── conversions ───────────────────────────────────────────────────────────
 fn i32_wrap_i64(a: u64) -> u64 {
     c32(a as u32)
 }
@@ -287,7 +275,7 @@ fn f64_promote_f32(a: u64) -> u64 {
     cf64(f64::from(f32v(a)))
 }
 fn reinterpret(a: u64) -> u64 {
-    a // the cell already holds the bits; only the static type changes
+    a
 }
 fn i64_extend8_s(a: u64) -> u64 {
     i64::from(a as u8 as i8) as u64
@@ -298,7 +286,6 @@ fn i64_extend16_s(a: u64) -> u64 {
 fn i64_extend32_s(a: u64) -> u64 {
     i64::from(a as u32 as i32) as u64
 }
-/// Saturating: NaN is 0, and out-of-range values clamp — exactly Rust's `as`.
 fn i64_trunc_sat_f64_s(a: u64) -> u64 {
     f64v(a) as i64 as u64
 }

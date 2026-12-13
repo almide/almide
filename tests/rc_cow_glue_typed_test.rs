@@ -1,9 +1,3 @@
-//! A Bytes or Matrix runtime result is wrapped in `AlmideRcCow` with its value
-//! type named. Inferred, `AlmideRcCow::from(x)` left `x`'s type to the
-//! surrounding call, and a generic producer such as
-//! `almide_rt_option_unwrap_or_else(…)` then had nothing to fix it (E0282 in
-//! the generated Rust; the program type-checks and runs on wasm). Found by the
-//! inspection's parity campaign (`bytes.get_u32_le`, seed 1791720899).
 use std::process::Command;
 
 const SOURCE: &str = r#"effect fn main() -> Unit = {

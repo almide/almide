@@ -1,23 +1,3 @@
-//! Almide generative fuzzer (Stage 3).
-//!
-//! Continuously synthesizes / mutates well-typed Almide programs and runs
-//! them through the oracle ladder, hunting observable divergences, codegen
-//! failures, and hangs. Every program is reproducible from
-//! `(seed, index, family)`.
-//!
-//! Two kinds of oracle live here. The DIFFERENTIAL one compares native
-//! against wasm (with the interpreter as an abstaining third judge) and is
-//! structurally blind to a bug the two legs share — the #1322 class. The
-//! BY-CONSTRUCTION one (`--family identity`, #1332) generates programs
-//! whose expected output is a literal in their own source, so a leg is
-//! judged alone and unanimity is not a defense.
-//!
-//! Subcommands:
-//!   run     — run a campaign (time budget or fixed program count)
-//!   replay  — regenerate and re-test a single (seed, index)
-//!   gen     — print a single generated program (no oracle)
-//!   stats   — print catalogue/corpus sizes and exit
-
 mod availability;
 mod findings;
 mod generator;
@@ -37,14 +17,8 @@ use findings::FindingSink;
 use generator::{Engine, Family};
 use oracle::{leak_at_exit, run_ladder, FindingKind, Outcome, Rung, Toolchain};
 
-/// Default per-program timeout. Generated programs are tiny and finite;
-/// outrunning this budget makes a leg a SUSPECT, which one confirm re-run
-/// at 10x then classifies: completed = Slow (perf-class), still over =
-/// Hang (#1235 — the 0.57.0 release gate hit exactly this boundary).
 const DEFAULT_TIMEOUT_SECS: u64 = 30;
 
-/// Default campaign duration when `--minutes` is given without a value
-/// elsewhere (the nightly CI passes an explicit budget).
 const DEFAULT_BUDGET_SECS: u64 = 60;
 
 fn main() {
@@ -105,8 +79,6 @@ fn print_usage() {
     );
 }
 
-/// Resolve the repo root: explicit `--repo`, else walk up from CWD until
-/// a `Cargo.toml` with `[workspace]` + a `stdlib/` dir is found.
 fn resolve_repo(args: &[String]) -> PathBuf {
     let repo = repo_as_written(args);
     std::path::absolute(&repo).unwrap_or(repo)
@@ -116,7 +88,6 @@ fn repo_as_written(args: &[String]) -> PathBuf {
     if let Some(p) = flag_value(args, "--repo") {
         return PathBuf::from(p);
     }
-    // Walk up from the current dir.
     let mut dir = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     loop {
         if dir.join("stdlib").is_dir() && dir.join("Cargo.toml").is_file() {
@@ -126,12 +97,9 @@ fn repo_as_written(args: &[String]) -> PathBuf {
             break;
         }
     }
-    // Fallback: the worktree this binary was built in (three levels up
-    // from tools/xtarget-fuzz/target/release).
     PathBuf::from(".")
 }
 
-/// Locate the freshly built `almide` binary for the repo.
 fn resolve_almide(repo: &Path, args: &[String]) -> PathBuf {
     if let Some(p) = flag_value(args, "--almide") {
         return PathBuf::from(p);
@@ -144,20 +112,13 @@ fn resolve_almide(repo: &Path, args: &[String]) -> PathBuf {
     if debug.is_file() {
         return debug;
     }
-    // Last resort: PATH lookup (may be stale — warned about below).
     PathBuf::from("almide")
 }
 
 fn resolve_wasmtime() -> PathBuf {
-    // wasmtime is expected on PATH; the runner reports a spawn failure as
-    // a skip if it is missing.
     PathBuf::from("wasmtime")
 }
 
-/// Read `--family`, defaulting to the full mix. An unknown value is a
-/// hard error rather than a silent fallback: silently running `all` when
-/// the operator asked for `identity` would misreport what a campaign
-/// actually covered.
 fn resolve_family(args: &[String]) -> Family {
     match flag_value(args, "--family") {
         None => Family::All,
@@ -169,8 +130,6 @@ fn resolve_family(args: &[String]) -> Family {
         }),
     }
 }
-
-// ── run ──
 
 fn cmd_run(args: &[String]) {
     let repo = resolve_repo(args);
@@ -191,7 +150,6 @@ fn cmd_run(args: &[String]) {
             .unwrap_or(DEFAULT_TIMEOUT_SECS),
     );
 
-    // Budget: either a fixed program count or a wall-clock minute budget.
     let count: Option<u64> = flag_value(args, "--count").and_then(|s| s.parse().ok());
     let budget = match count {
         Some(_) => None,
@@ -207,12 +165,6 @@ fn cmd_run(args: &[String]) {
         .map(PathBuf::from)
         .unwrap_or_else(|| repo.join("tools/xtarget-fuzz/findings"));
 
-    // Wall-specimen dump (#1527): walls are aggregated as reasons, which is
-    // the right ledger for a verdict but useless for BURN-DOWN — graduating a
-    // wall family needs the walled programs themselves (to shrink into the
-    // voting fixture the shrink-only rule demands). `--dump-walls DIR` writes
-    // each walled program's source as `wall-<index>-<reason-slug>.almd`;
-    // everything stays reproducible from (seed, index) regardless.
     let dump_walls: Option<PathBuf> = flag_value(args, "--dump-walls").map(PathBuf::from);
     if let Some(d) = &dump_walls {
         std::fs::create_dir_all(d).expect("create --dump-walls dir");
@@ -255,7 +207,6 @@ fn cmd_run(args: &[String]) {
     let sink =
         Arc::new(FindingSink::new(out_dir.clone(), family.label()).expect("create findings dir"));
 
-    // Shared campaign state.
     let next_index = Arc::new(AtomicU64::new(0));
     let stop = Arc::new(AtomicBool::new(false));
     let stats = Arc::new(Stats::default());
@@ -294,7 +245,6 @@ fn cmd_run(args: &[String]) {
         }));
     }
 
-    // Progress reporter on the main thread.
     report_progress(&stats, &stop, deadline, max_count, start);
 
     for h in handles {
@@ -306,11 +256,6 @@ fn cmd_run(args: &[String]) {
     print_declared_available_walls(&stats, &repo, &almide);
     let _ = std::fs::remove_dir_all(scratch_root(&repo));
 
-    // Exit code carries the finding CLASS split (#1235): correctness
-    // findings exit 1; a campaign whose only findings are perf-class Slow
-    // exits 3, so a local caller can branch on it. (The nightly verdict
-    // does its own split from the finding directory-name prefixes and
-    // fails the night on correctness classes only.)
     let slow = sink.slow_count();
     if sink.count() > slow {
         std::process::exit(1);
@@ -320,20 +265,15 @@ fn cmd_run(args: &[String]) {
     }
 }
 
-/// Per-worker campaign configuration (the parts that do not move).
 #[derive(Clone)]
 struct WorkerCfg {
     seed: u64,
     deadline: Option<Instant>,
     max_count: Option<u64>,
-    /// `--dump-walls`: where walled programs' sources land, if anywhere.
     dump_walls: Option<PathBuf>,
-    /// `--focus module.fn`: count the programs that call it.
     focus: Option<String>,
 }
 
-/// One worker: pull program indices, generate, run the ladder, minimize
-/// and record findings, until the campaign stops.
 fn worker_loop(
     engine: Arc<Engine>,
     sink: Arc<FindingSink>,
@@ -346,10 +286,7 @@ fn worker_loop(
 ) {
     let file = work_dir.join("prog.almd");
     let wasm = work_dir.join("prog.wasm");
-    // The third judge (#516): per-worker, abstains on anything it can't run.
     let reference = crate::oracle::InterpOracle::new();
-    // The ladder runs without the live-heap rung; the worker applies it to
-    // clean programs itself (see below).
     let tc_ladder = Toolchain {
         leak_check: false,
         ..tc.clone()
@@ -373,15 +310,9 @@ fn worker_loop(
             }
         }
 
-        // The previous program's kept binary is dead weight from here on
-        // (#2611): without this the build dir grew by one binary per program.
         tc.prune_build_cache();
 
         let gen = engine.generate(cfg.seed, index);
-        // A shape-family program is a whole project (#3309): its files land
-        // in their own dir and the ladder is pointed at the entry; the fmt
-        // and interp rungs see the entry's text (the interp abstains on a
-        // module it cannot resolve).
         let (file, ladder_source) = match &gen.project {
             Some(p) => match p.write_to(&work_dir.join("shape")) {
                 Ok(entry) => (entry, p.entry_source().to_string()),
@@ -406,10 +337,6 @@ fn worker_loop(
         if gen.expected_stdout.is_some() {
             stats.self_checked.fetch_add(1, Ordering::Relaxed);
         }
-        // The live-heap rung runs AFTER the ladder, on a clean program only
-        // (below): inside the ladder a leak would replace the Clean outcome,
-        // and every Clean-only post-rung (the metamorphic one) would skip the
-        // ~half of generated programs that leak today.
         let outcome = run_ladder(
             &tc_ladder,
             &ladder_source,
@@ -418,9 +345,6 @@ fn worker_loop(
             Some(&reference),
             gen.expected_stdout.as_deref(),
         );
-        // In the shape family `almide check` accepted the project, so a wasm
-        // wall is the bug class #3309 is about (#3286, #3296: an accepted
-        // program the wasm leg refuses), not subset-coverage debt.
         let outcome = match outcome {
             Outcome::Walled { reason } if gen.project.is_some() => {
                 Outcome::Finding(oracle::Finding {
@@ -440,8 +364,6 @@ fn worker_loop(
                 if calls_focus {
                     stats.focus_clean.fetch_add(1, Ordering::Relaxed);
                 }
-                // Metamorphic rung (#515): binding-shape variants of clean
-                // SYNTHESIZED programs must be accepted and byte-identical.
                 if matches!(gen.origin, crate::generator::Origin::Synthesis) {
                     if let Some(finding) =
                         run_metamorphic(&tc_ladder, &gen.source, &native, &work_dir)
@@ -463,12 +385,6 @@ fn worker_loop(
                         }
                     }
                 }
-                // The live-heap rung. Its summary is constant, so a
-                // re-discovery dedups whatever the minimizer would produce:
-                // only the first leak of the campaign pays for minimizing
-                // (with the rung armed, so the ladder reproduces the kind).
-                // A program that ends by `process.exit` released nothing on
-                // any leg, so it has no leak to judge.
                 let judged = tc.leak_check
                     && gen.project.is_none()
                     && !crate::generator::ends_without_unwinding(&gen.source);
@@ -514,8 +430,6 @@ fn worker_loop(
             }
             Outcome::GeneratorReject { diagnostics } => {
                 stats.generator_rejects.fetch_add(1, Ordering::Relaxed);
-                // A focused campaign's rejects are the generator's defects
-                // about that function: say which (XF_SHOW_SKIPS=1).
                 if std::env::var_os("XF_SHOW_SKIPS").is_some() {
                     eprintln!(
                         "  reject #{index}: {}",
@@ -557,34 +471,12 @@ fn worker_loop(
             }
             Outcome::Skipped { reason } => {
                 stats.skipped.fetch_add(1, Ordering::Relaxed);
-                // A focused campaign whose calls all skip judges nothing:
-                // say why (XF_SHOW_SKIPS=1).
                 if std::env::var_os("XF_SHOW_SKIPS").is_some() {
                     eprintln!("  skip: {reason}");
                 }
             }
             Outcome::Finding(finding) => {
                 stats.findings.fetch_add(1, Ordering::Relaxed);
-                // Minimize before recording so the artifact is small. The
-                // recorded evidence is the MINIMIZED program's own run
-                // whenever it shrank — `repro.almd` and `native.out` /
-                // `wasm.out` must describe the same program, or a triager
-                // reasons about output the repro never produced.
-                //
-                // Timeout-class findings are NOT minimized: with the #1235
-                // confirm re-run, every shrink candidate that still blows
-                // the budget costs (1 + 10)x the timeout — one pass would
-                // eat the whole shard. Generated programs are small by
-                // construction, so the original stands as the repro.
-                //
-                // An IDENTITY program is shrunk through its PLAN instead
-                // (#1332): deleting a line from an identity program deletes
-                // half of an inverse pair, which changes the value the
-                // program is supposed to print — the text minimizer would
-                // "reproduce" for the wrong reason and turn a miscompile
-                // into a generator artifact.
-                // A shape project is recorded whole (its bundle): the text
-                // minimizer shrinks one file, and the plan is the cell.
                 let minimized = if matches!(finding.kind, FindingKind::Hang | FindingKind::Slow)
                     || gen.project.is_some()
                 {
@@ -629,8 +521,6 @@ fn worker_loop(
     }
 }
 
-/// The metamorphic rung (#515): check + run every binding-shape variant;
-/// acceptance or output deltas vs the clean original are findings.
 fn run_metamorphic(
     tc: &Toolchain,
     source: &str,
@@ -644,7 +534,7 @@ fn run_metamorphic(
         }
         let chk = tc.check(&vfile);
         if chk.timed_out {
-            continue; // wall-clock noise, not an acceptance verdict
+            continue;
         }
         if !chk.success() {
             return Some(oracle::Finding {
@@ -657,13 +547,10 @@ fn run_metamorphic(
                 wasm: None,
             });
         }
-        // Two-step native leg, same as the ladder's rung (c): a rustc-phase
-        // timeout is toolchain noise (skip), only the program's own wall-clock
-        // and observables count.
         let vbin = work_dir.join("prog_metamorph.nativebin");
         let build = tc.build_native(&vfile, &vbin);
         if !build.success() {
-            continue; // build noise/timeout — no program observable to compare
+            continue;
         }
         let run = tc.run_native_bin(&vbin);
         if run.timed_out || run.spawn_failed {
@@ -687,15 +574,6 @@ fn run_metamorphic(
     None
 }
 
-/// The invocation-unique scratch ROOT (#1532). Every path under `.scratch/`
-/// is keyed by this process's pid, so CONCURRENT invocations — two ladders
-/// in two terminals, a replay racing a campaign, parallel CI lanes — never
-/// share a cargo build dir or a `replay.almd`. Shared scratch manufactured
-/// BOGUS DIVERGENCES: one invocation's stale binary answered another's
-/// fresh source, and the ladder minted a "finding" with no program
-/// divergence in it (the 2026-08-18 sweep's parallel-safety note; the
-/// attack list carried it as A2-1's second wedge). Stale pid dirs from
-/// killed invocations are swept by [`sweep_stale_scratch`] on startup.
 fn scratch_root(repo: &Path) -> PathBuf {
     repo.join(format!(
         "tools/xtarget-fuzz/.scratch/pid-{}",
@@ -703,9 +581,6 @@ fn scratch_root(repo: &Path) -> PathBuf {
     ))
 }
 
-/// Best-effort startup sweep: remove sibling `pid-*` dirs untouched for a
-/// day — their owning process is long gone (a live campaign touches its
-/// scratch constantly). Never touches the CURRENT pid's dir.
 fn sweep_stale_scratch(repo: &Path) {
     let root = repo.join("tools/xtarget-fuzz/.scratch");
     let own = format!("pid-{}", std::process::id());
@@ -729,18 +604,13 @@ fn sweep_stale_scratch(repo: &Path) {
     }
 }
 
-/// Per-program scratch dir for native cargo builds (isolated per worker
-/// so the shared-`/tmp` build flock never serializes workers).
 fn worker_scratch(repo: &Path, worker_id: usize) -> PathBuf {
     scratch_root(repo).join(format!("build-{worker_id}"))
 }
 
-/// Per-program source/artifact dir for a worker.
 fn worker_work_dir(repo: &Path, worker_id: usize) -> PathBuf {
     scratch_root(repo).join(format!("work-{worker_id}"))
 }
-
-// ── replay ──
 
 fn cmd_replay(args: &[String]) {
     let repo = resolve_repo(args);
@@ -800,13 +670,6 @@ fn cmd_replay(args: &[String]) {
     let _ = std::fs::remove_dir_all(scratch_root(&repo));
 }
 
-// ── ladder ──
-
-/// Run the full oracle ladder on an EXISTING `.almd` file — the triage
-/// instrument (#1235). A recorded finding's `repro.almd` can be re-judged
-/// after a classifier change without going through `(seed, index)` replay,
-/// which silently drifts whenever the mutation corpus changes underneath
-/// the seed. Exits 1 on any finding, 0 otherwise.
 fn cmd_ladder(args: &[String]) {
     let Some(file_arg) = args.first().filter(|a| !a.starts_with("--")) else {
         eprintln!("usage: xtarget-fuzz ladder <file.almd> [--timeout S]");
@@ -840,9 +703,6 @@ fn cmd_ladder(args: &[String]) {
         timeout: Duration::from_secs(timeout),
         leak_check: leak_check_on(args),
     };
-    // An identity-family repro carries its own oracle in `// @expect`
-    // header lines, so `ladder <repro.almd>` re-judges it exactly as the
-    // campaign did — no `(seed, index)` and no family flag needed.
     let expected = generator::identity::expected_from_source(&source);
     if expected.is_some() {
         eprintln!("(self-checking program: judging against its declared @expect output)");
@@ -862,8 +722,6 @@ fn cmd_ladder(args: &[String]) {
     }
 }
 
-// ── gen ──
-
 fn cmd_gen(args: &[String]) {
     let repo = resolve_repo(args);
     sweep_stale_scratch(&repo);
@@ -874,7 +732,6 @@ fn cmd_gen(args: &[String]) {
         .and_then(|s| s.parse().ok())
         .unwrap_or(0);
     let engine = Engine::with_family(&repo, resolve_family(args));
-    // `--focus module.fn`: the program `run --focus` would generate.
     let engine = match flag_value(args, "--focus") {
         Some(f) => engine.focus(f).unwrap_or_else(|e| {
             eprintln!("xtarget-fuzz gen: {e}");
@@ -886,8 +743,6 @@ fn cmd_gen(args: &[String]) {
     print!("{}", gen.source);
 }
 
-// ── stats ──
-
 fn cmd_stats() {
     let repo = resolve_repo(&[]);
     let engine = Engine::new(&repo);
@@ -897,8 +752,6 @@ fn cmd_stats() {
     println!("corpus programs = {}", engine.corpus_len());
 }
 
-// ── progress / summary ──
-
 #[derive(Default)]
 struct Stats {
     generated: AtomicU64,
@@ -906,17 +759,9 @@ struct Stats {
     generator_rejects: AtomicU64,
     findings: AtomicU64,
     skipped: AtomicU64,
-    /// Honest v1 walls (`Unsupported`) — subset-coverage debt, NOT findings
-    /// (#796 taxonomy: a walled program has no wasm leg to diverge). The
-    /// reason histogram feeds the subset burn-down.
     walled: AtomicU64,
     wall_reasons: std::sync::Mutex<std::collections::BTreeMap<String, u64>>,
-    /// Programs judged by the BY-CONSTRUCTION oracle (#1332) rather than
-    /// only differentially. This is the campaign's honest answer to "how
-    /// much of tonight could have caught a bug both backends share".
     self_checked: AtomicU64,
-    /// `--focus`: generated programs that call the focus function, and the
-    /// ones among them every leg agreed on (the Clean outcome).
     focus_hits: AtomicU64,
     focus_clean: AtomicU64,
 }
@@ -961,7 +806,6 @@ fn report_progress(
     }
 }
 
-/// Progress report cadence.
 const PROGRESS_INTERVAL_SECS: u64 = 5;
 
 fn print_summary(stats: &Stats, sink: &FindingSink, elapsed: Duration, out_dir: &Path) {
@@ -994,7 +838,6 @@ fn print_summary(stats: &Stats, sink: &FindingSink, elapsed: Duration, out_dir: 
     );
     let walls = stats.walled.load(Ordering::Relaxed);
     eprintln!("  walls (subset)   = {walls}");
-    // C-462: never hidden — the programs the wasm legs ran only under the flag.
     eprintln!("  INCOMPLETE       = {}", incomplete::report());
     let slow = sink.slow_count();
     if slow > 0 {
@@ -1032,10 +875,6 @@ fn print_summary(stats: &Stats, sink: &FindingSink, elapsed: Duration, out_dir: 
     }
 }
 
-/// #1423 stage 5, the warning step: walls whose named fn the availability
-/// matrix declares AVAILABLE on the stock-p1 leg (the leg `almide build
-/// --target wasm` serves). A histogram, never a verdict — see
-/// availability.rs for why the promotion waits.
 fn print_declared_available_walls(stats: &Stats, repo: &Path, almide: &Path) {
     let reasons = stats.wall_reasons.lock().unwrap();
     if reasons.is_empty() {
@@ -1086,10 +925,6 @@ fn print_outcome(outcome: &Outcome) {
     }
 }
 
-// ── small arg helpers ──
-
-/// Read `--flag value` from args.
-/// The live-heap rung is on unless `--no-leak-check` is given.
 fn leak_check_on(args: &[String]) -> bool {
     !args.iter().any(|a| a == "--no-leak-check")
 }
@@ -1101,10 +936,6 @@ fn flag_value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
         .map(String::as_str)
 }
 
-/// Default campaign seed: stable per process from the wall clock. The
-/// seed is the ONLY non-deterministic input, and it is logged so any run
-/// is reproducible — the *generated programs* remain pure functions of
-/// `(seed, index)`.
 fn default_seed() -> u64 {
     use std::time::{SystemTime, UNIX_EPOCH};
     SystemTime::now()
@@ -1113,8 +944,6 @@ fn default_seed() -> u64 {
         .unwrap_or(0x1234_5678)
 }
 
-/// Default worker count: available parallelism, capped so the shared
-/// native build cache and the host stay responsive.
 fn default_jobs() -> usize {
     std::thread::available_parallelism()
         .map(|n| n.get())

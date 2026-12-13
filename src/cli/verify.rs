@@ -1,44 +1,13 @@
-//! `almide verify` — a subprocess shim over the independent `almide-verify`
-//! binary (#2152).
-//!
-//! The compiler never judges its own certificates. `almide verify <file.almd>`
-//! runs only the untrusted PRODUCER here and then execs `almide-verify
-//! bundle`, found next to this executable or on PATH, forwarding its standard
-//! streams and exit status. Any other arguments are handed to `almide-verify`
-//! verbatim. There is NO linked fallback: without the binary the command
-//! fails with a named error — a verifier the compiler carried inside itself
-//! would be the compiler vouching for itself.
-//!
-//! THE PRODUCER (#4011) is the structural wasm leg — the one renderer
-//! `almide build --target wasm` ships. The program is built by the same
-//! route with the witness sinks armed, and the bundle carries what that
-//! build recorded (crates/almide-wasm/src/witness_bundle.rs): ownership per
-//! frame, call modes, bounds, names over the shipped bytes, capabilities.
-//! When the built file is present (`--artifact`, or the file `almide build`
-//! writes by default), the producer refuses unless it is byte-for-byte the
-//! module this build produced, and pins its SHA-256 in the bundle (version
-//! 2): almide-verify recomputes the digest and rejects a mismatch, so the
-//! verdict is about THAT file. Before #4011 this command certified the MIR
-//! lowering's witnesses, which no shipped wasm byte comes from since #2761;
-//! those witnesses stay the input of proofs/gate.sh and corpus-wall.sh (the
-//! native leg's MIR), not of this command.
-
 use crate::err;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// Exit status when the verifier binary cannot be found or started (the
-/// shell's "command not found").
 const EXIT_NO_VERIFIER: i32 = 127;
 
-/// The verifier's file name on this platform.
 fn verifier_name() -> String {
     format!("almide-verify{}", std::env::consts::EXE_SUFFIX)
 }
 
-/// `almide-verify` next to this executable (as invoked, then with symlinks
-/// resolved — `~/.local/bin/almide` may link into `~/.local/almide/`), else
-/// the first one on PATH.
 fn locate_verifier() -> Option<PathBuf> {
     let name = verifier_name();
     let exe = std::env::current_exe().ok();
@@ -50,7 +19,6 @@ fn locate_verifier() -> Option<PathBuf> {
     })
 }
 
-/// The named failure for an absent verifier.
 fn no_verifier() -> i32 {
     let here = std::env::current_exe()
         .ok()
@@ -67,7 +35,6 @@ fn no_verifier() -> i32 {
     EXIT_NO_VERIFIER
 }
 
-/// Run the verifier with inherited standard streams; its exit status is ours.
 fn delegate(verifier: &Path, args: &[String]) -> i32 {
     match Command::new(verifier).args(args).status() {
         Ok(status) => status.code().unwrap_or(1),
@@ -78,21 +45,7 @@ fn delegate(verifier: &Path, args: &[String]) -> i32 {
     }
 }
 
-/// `[permissions].allow` of `file`'s own project (the one lookup,
-/// `project::manifest_for_entry`; #4830: it read `./almide.toml`), when the
-/// key is written — the same manifest `almide check` enforces; it makes the
-/// caps witness able to reject. An explicit `allow = []` grants nothing (#4101).
-/// A module that judges file places itself (a stock module's own lists, a
-/// dependency's lists) asks whether a name on the path is a link, and that
-/// read joins the list ([`super::place_guard::wasm_judge_grants`]): it is the
-/// compiler's code, as the test runner is, and the program's own calls were
-/// already held to the manifest by the front gate. Read after the build, on
-/// the thread that lowered the program. A manifest whose table is not
-/// enforced (no `[permissions]` table, #5099) gives no allow, as no manifest
-/// does: the front gate only warned, so the caps witness may not refuse
-/// what it let through (#5119).
 fn manifest_allow(file: &str) -> Option<Vec<String>> {
-    // #4829: a manifest that does not parse is refused, never "no allow".
     let proj = crate::project::permissions_project_for(file)?;
     if !super::permissions_enforced(&proj) {
         return None;
@@ -109,16 +62,11 @@ fn manifest_allow(file: &str) -> Option<Vec<String>> {
     Some(allow)
 }
 
-/// What the bundle is pinned to: the shipped file, if one is named or
-/// present at the default build output.
 enum Pin<'a> {
-    /// `--artifact <path>`: must exist and match.
     Named(&'a str),
-    /// The file `almide build <file> --target wasm` writes, if present.
     Default,
 }
 
-/// Produce the bundle for `file` and write it to `out`.
 fn produce(file: &str, pin: Pin<'_>, out: &Path) -> Result<(), i32> {
     super::mark_stock_artifact();
     almide_wasm::witness::start_collecting();
@@ -190,29 +138,12 @@ fn produce(file: &str, pin: Pin<'_>, out: &Path) -> Result<(), i32> {
     })
 }
 
-/// The build gate on a route that RUNS the module it makes instead of
-/// writing it (#4836): `run`, `bench` and `test` on wasm judged nothing, so a
-/// module `almide build` refuses ran. The witness sinks are armed for `make`,
-/// and the module is run only when [`gate_build`] accepts it; a rejection
-/// exits 1. The sinks are process-wide, so a parallel test lane makes and
-/// judges one module at a time.
 pub(super) fn certified(file: &str, make: impl FnOnce() -> Result<(Vec<u8>, Vec<i32>), ()>) -> Result<(Vec<u8>, Vec<i32>), ()> {
     certified_with(file, &[], make)
 }
 
-/// The grants the test runner's own calls need (#4836): its abort-site
-/// selector reads how the run was launched (`Env.read`), a site's child
-/// run starts a fresh instance (`Proc`) — the `testing` host ops the
-/// compiler's runner `main` makes, not the program's — and the runner
-/// prints each test's name (`IO.stdout`). The program's own calls were
-/// already held to `[permissions]` by the front gate, which judges the
-/// program before the runner is added to it.
-/// `the_test_runner_grants_cover_what_the_runner_does` ties this to the
-/// host-op table and to what `println` reaches.
 pub(super) const TEST_RUNNER_GRANTS: &[&str] = &["Env.read", "Proc", "IO.stdout"];
 
-/// [`certified`] for a test lane's module: the runner's grants
-/// ([`TEST_RUNNER_GRANTS`]) join the manifest's allow when it has one.
 pub(super) fn certified_test(file: &str, make: impl FnOnce() -> Result<(Vec<u8>, Vec<i32>), ()>) -> Result<(Vec<u8>, Vec<i32>), ()> {
     certified_with(file, TEST_RUNNER_GRANTS, make)
 }
@@ -223,21 +154,13 @@ fn certified_with(file: &str, runner: &[&str], make: impl FnOnce() -> Result<(Ve
     super::wasm_run_cache::reset_judged();
     almide_wasm::witness::start_collecting();
     let (bytes, rest) = make()?;
-    // A run-cache hit on this route is a module this verifier CERTIFIED
-    // before (entries are written only after a certification, keyed by it).
     if super::wasm_run_cache::took_judged_hit() {
         let _ = almide_wasm::witness::take();
         return Ok((bytes, rest));
     }
     match gate_build(file, &bytes, &bytes, None, runner) {
         Ok(None) => super::wasm_run_cache::commit_judged(),
-        // C-462: an INCOMPLETE module let through by the flag is never
-        // cached as judged, so every run that reuses it warns again and a
-        // run without the flag refuses it.
         Ok(Some(warning)) => err(&warning),
-        // #4959: on the default test lane an INCOMPLETE module is not run
-        // either (C-462), but the file goes to the native lane like any
-        // program the wasm leg cannot serve; the caller prints the note.
         Err(e) if incomplete_routes_native() && is_incomplete(&e) => {
             ROUTED_INCOMPLETE.with(|r| *r.borrow_mut() = Some(e));
             return Err(());
@@ -250,13 +173,8 @@ fn certified_with(file: &str, runner: &[&str], make: impl FnOnce() -> Result<(Ve
     Ok((bytes, rest))
 }
 
-/// `--allow-incomplete-verification` (C-462): set once by the command line
-/// of `build`, `run`, `test` and `bench`, read by every [`gate_build`] the
-/// command makes (a test lane judges on its own thread, so not a
-/// thread-local).
 static ALLOW_INCOMPLETE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Record the command line's `--allow-incomplete-verification`.
 pub(crate) fn set_allow_incomplete(allow: bool) {
     ALLOW_INCOMPLETE.store(allow, std::sync::atomic::Ordering::SeqCst);
 }
@@ -265,13 +183,8 @@ fn allow_incomplete() -> bool {
     ALLOW_INCOMPLETE.load(std::sync::atomic::Ordering::SeqCst)
 }
 
-/// The default `almide test` lane (wasm first, native for what wasm cannot
-/// serve; #4959): an INCOMPLETE certificate without the flag sends the file
-/// to the native lane instead of stopping the run. An explicit `--target
-/// wasm` leaves this off and refuses, as `build`, `run` and `bench` do.
 static INCOMPLETE_ROUTES_NATIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Set by the default test lane before its wasm phase.
 pub(crate) fn set_incomplete_routes_native(on: bool) {
     INCOMPLETE_ROUTES_NATIVE.store(on, std::sync::atomic::Ordering::SeqCst);
 }
@@ -281,21 +194,13 @@ fn incomplete_routes_native() -> bool {
 }
 
 thread_local! {
-    /// The verdict of the INCOMPLETE module [`certified_with`] just sent to
-    /// the native lane on this thread (the module is made and judged on the
-    /// caller's thread).
     static ROUTED_INCOMPLETE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
 }
 
-/// Take the verdict a module sent to the native lane left on this thread
-/// (`None` when the last refusal was not an INCOMPLETE one).
 pub(super) fn take_routed_incomplete() -> Option<String> {
     ROUTED_INCOMPLETE.with(|r| r.borrow_mut().take())
 }
 
-/// The note the default test lane prints for a file whose wasm certificate
-/// is INCOMPLETE (#4959): the module was not run and the file runs on the
-/// native lane. The verdict's UNCERTIFIED lines follow it.
 pub(super) fn routed_incomplete_note(file: &str, verdict: &str) -> String {
     let uncertified: Vec<String> = verdict.lines().filter(|l| l.starts_with("UNCERTIFIED")).map(|l| format!("  {l}")).collect();
     format!(
@@ -309,9 +214,6 @@ fn is_incomplete(e: &str) -> bool {
     e.contains("judged this build's certificate INCOMPLETE")
 }
 
-/// The error a refused certificate prints: an INCOMPLETE one is the
-/// compiler declining to certify (not a bug report), a REJECTED one is a
-/// certificate that does not hold.
 pub(super) fn refusal(file: &str, e: &str) -> String {
     if is_incomplete(e) {
         format!("error[certificate-incomplete]: {file}: {e}")
@@ -320,8 +222,6 @@ pub(super) fn refusal(file: &str, e: &str) -> String {
     }
 }
 
-/// The warning an INCOMPLETE certificate let through by the flag prints,
-/// one line per uncertified function.
 fn incomplete_warning(file: &str, uncertified: &[(String, String)]) -> String {
     format!(
         "warning[verification-incomplete]: {file}: passed under {} with {} uncertified function(s):\n{}",
@@ -331,30 +231,10 @@ fn incomplete_warning(file: &str, uncertified: &[(String, String)]) -> String {
     )
 }
 
-/// The judging verifier's identity for the run cache's judged entries: the
-/// linked `almide-verify` library's version and formats, and the policy the
-/// entries were judged under (since C-462 only CERTIFIED modules are stored;
-/// before it an INCOMPLETE one was too, so the older entries stay apart).
 pub(super) fn verifier_identity() -> String {
     format!("linked almide-verify {} ({}); incomplete refused", almide_verify::VERSION, almide_verify::FORMATS)
 }
 
-/// The build gate (#4011, row 3 of the security table): the certificate of
-/// the build that just ran — the witness sinks were armed before it — pinned
-/// to the exact bytes about to be written, judged by the `almide-verify`
-/// library linked into this binary (#4836, owner ruling 2026-11-24: a
-/// verifier that may be absent left the build unjudged — "not installed"
-/// cannot happen now). `Ok(None)` when it CERTIFIES the bundle; `Ok(Some(
-/// warning))` when it is INCOMPLETE (every witness accepted, some function
-/// declared uncertified) and `--allow-incomplete-verification` was given
-/// (C-462) — the warning names every uncertified function; `Err` with the
-/// verdict lines when it is INCOMPLETE without the flag, REJECTS a witness
-/// or the artifact's hash, or cannot read the bundle: the build then refuses
-/// to write the artifact. The verifier crate links no compiler crate
-/// (crates/almide-verify/Cargo.toml), so the judge stays independent code;
-/// `almide verify` still hands a bundle to the standalone binary.
-/// `fmap`: where each defined body of `emitted` ships in `shipped`
-/// (`None`: they are the same module).
 pub(super) fn gate_build(file: &str, emitted: &[u8], shipped: &[u8], fmap: Option<&[Option<u32>]>, runner: &[&str]) -> Result<Option<String>, String> {
     let allow = manifest_allow(file).map(|mut a| {
         a.extend(runner.iter().map(|g| g.to_string()));
@@ -378,25 +258,13 @@ pub(super) fn gate_build(file: &str, emitted: &[u8], shipped: &[u8], fmap: Optio
     }
 }
 
-/// One framing-safe line: a name or reason may not break the bundle's lines.
 fn one_line(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// `--mir`: the certificates of the MIR the native route ships (#4909), in
-/// that route's own family. The program goes through the same frontend and
-/// the same v1 render `almide build` takes (`try_compile_pending`,
-/// `render_v1_native_certified`), and the bundle holds what that render
-/// returns for the functions it renders from (native-calls with its runtime
-/// blocks, the bounds witnesses) in a version-5 bundle, the first that
-/// carries `native-calls`. No wasm byte comes from MIR since #2761;
-/// the wasm route's structural leg is certified by plain `almide verify`. A
-/// program the native render walls is uncertified: the bundle names the wall
-/// and holds no witness, and nothing falls back to another producer.
 fn produce_mir(file: &str, out: &Path) -> Result<(), i32> {
     let opts = crate::codegen::CodegenOptions { repr_c: false, allow_unverified: false, trace: false, meter_in_codegen: false };
     let (mut pending, _metered, _outside) = crate::try_compile_pending(file, false, &opts).map_err(|_| 1)?;
-    // C-461: the native route refuses the program before any render.
     super::native_extern_gate::check(pending.ir(), file).map_err(|()| 1)?;
     let (_callbacks, _source, rendered) = super::render_v1_native_certified(&mut pending);
     let mut text = format!(
@@ -430,8 +298,6 @@ fn produce_mir(file: &str, out: &Path) -> Result<(), i32> {
     }
 }
 
-/// The `<file.almd>` form's options; `None` when the arguments are not that
-/// shape (they are then forwarded verbatim).
 struct CertifyArgs<'a> {
     file: &'a str,
     emit: Option<&'a str>,
@@ -439,8 +305,6 @@ struct CertifyArgs<'a> {
     mir: bool,
 }
 
-/// `<file.almd> [--emit <bundle>] [--artifact <file.wasm>] [--mir]`, in
-/// any order (`--mir` takes no `--artifact`: nothing ships from MIR).
 fn certify_args(args: &[String]) -> Option<CertifyArgs<'_>> {
     let (mut file, mut emit, mut artifact, mut mir) = (None, None, None, false);
     let mut it = args.iter();
@@ -467,7 +331,6 @@ pub fn cmd_verify(args: &[String]) -> i32 {
     if verifier.is_none() && emit.is_none() {
         return no_verifier();
     }
-    // #4853: a private, freshly created directory, as in `gate_build`.
     let scratch_dir = if emit.is_none() {
         match almide_base::private_dir::private_scratch_dir("almide-verify") {
             Ok(d) => Some(d),
@@ -501,9 +364,6 @@ pub fn cmd_verify(args: &[String]) -> i32 {
 
 #[cfg(test)]
 mod runner_grant_tests {
-    /// The runner's grants cover every capability a `testing` host op
-    /// reaches and the one its `println` of a test's name reaches, and
-    /// nothing beyond them.
     #[test]
     fn the_test_runner_grants_cover_what_the_runner_does() {
         let granted = almide_mir::certificate::manifest_caps(&super::TEST_RUNNER_GRANTS.iter().map(|g| g.to_string()).collect::<Vec<_>>());

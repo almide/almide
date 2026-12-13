@@ -1,9 +1,3 @@
-//! A heap `match` bound in a block-bodied callback inside a generic fn (#4598).
-//! The branch lift outlined it into a plain helper whose parameter kept the
-//! enclosing fn's type parameter (`oo: O`), which monomorphization never
-//! reaches: native failed with an unresolved `TypeVar(O)` and wasm walled.
-//! A branch that names a type parameter now stays in place.
-
 use std::process::Command;
 
 const SRC: &str = r#"protocol Order {

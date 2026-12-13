@@ -1,22 +1,3 @@
-//! ABI glue — call almide-kernel from Almide's runtime matrix type.
-//!
-//! Almide's lightweight `AlmideMatrix` is `Vec<Vec<f64>>` (nested, f64). This
-//! bridges it to the flat f64 kernels: nested→flat in, kernel, flat→nested out.
-//! This is exactly the body `almide_rt_matrix_transpose` would have once
-//! almide-kernel is a dependency — written and tested here, standalone, without
-//! touching Almide's prelude-injected build.
-//!
-//! MEASURED, and it's a load-bearing finding: through the **nested** ABI
-//! (`Vec<Vec<f64>>`) this path is **0.44× — slower than naive**. The nested→flat
-//! and flat→nested conversions (two full copies + cols Vec allocs) cost more than
-//! the SIMD transpose saves. The kernel itself wins (flat f64: 3.13× vs Almide,
-//! see bench_matrix) — the loss is entirely the nested ABI.
-//!
-//! So the production lesson is about Almide's *type*, not the kernel: to get the
-//! SIMD win, Almide must hand the kernel a **flat** buffer (its SmallF32 / a flat
-//! f64 matrix), not `Vec<Vec<f64>>`. With a flat ABI there's no conversion and
-//! the 3.13× lands. Wiring almide-kernel pays off only if the matrix is flat.
-
 use crate::transpose_f64::transpose_matrix_f64;
 
 /// Almide's lightweight matrix ABI (row-major, nested, f64).
@@ -31,16 +12,13 @@ pub fn almide_matrix_transpose(m: &AlmideMatrix) -> AlmideMatrix {
     if rows == 0 || cols == 0 {
         return Vec::new();
     }
-    // nested -> flat (one alloc)
     let mut flat = vec![0.0f64; rows * cols];
     for (i, row) in m.iter().enumerate() {
         debug_assert_eq!(row.len(), cols, "ragged AlmideMatrix");
         flat[i * cols..i * cols + cols].copy_from_slice(row);
     }
-    // kernel
     let mut out_flat = vec![0.0f64; rows * cols];
     transpose_matrix_f64(&flat, rows, cols, &mut out_flat);
-    // flat (cols x rows) -> nested
     (0..cols)
         .map(|j| out_flat[j * rows..j * rows + rows].to_vec())
         .collect()

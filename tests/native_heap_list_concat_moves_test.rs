@@ -1,15 +1,3 @@
-//! #4503: a list `+` over lists whose elements own heap (`List[List[Int]]`,
-//! `List[String]`) on the certified native render.
-//!
-//! koka_hqueens read 1.47x the standard codegen's instructions once its self
-//! tail calls became loops (#4492): the loop slot `xss` started as a copy of
-//! the borrowed param (`xss + []`, every element list cloned per call), and
-//! the prepend `[x] + xss` cloned every element list of the dying slot again
-//! each round. Now a param the body consumes by that `+` is taken over
-//! (moved in by the caller), and a dying right operand's elements move into
-//! the result. Each rule is checked both ways: where it applies and where it
-//! must not.
-
 fn render(src: &str) -> String {
     let src = src.to_string();
     std::thread::Builder::new()
@@ -21,7 +9,6 @@ fn render(src: &str) -> String {
         .unwrap_or_else(|e| panic!("the program walls: {e}"))
 }
 
-/// The header line and body of the rendered fn whose name contains `name`.
 fn rendered_fn(out: &str, name: &str) -> (String, String) {
     let lines: Vec<&str> = out.lines().collect();
     let at = lines
@@ -41,9 +28,6 @@ fn run_native(src: &str) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
-/// The hqueens shape: a self tail call prepending to a `List[List[Int]]`
-/// carry. The carry param is taken over (no `&` in the header, no copy of
-/// it at entry) and the prepend moves the dying slot's element lists.
 #[test]
 fn a_prepend_to_a_list_of_lists_carry_moves_its_elements() {
     let src = r#"
@@ -64,8 +48,6 @@ effect fn main() -> Unit = {
     assert_eq!(run_native(src), "1001 2 1 0\n");
 }
 
-/// The same `+` whose right operand is read again keeps cloning its
-/// elements, and a param read after the `+` stays borrowed.
 #[test]
 fn a_right_operand_read_after_the_concat_is_cloned_and_its_param_borrowed() {
     let src = r#"
@@ -87,9 +69,6 @@ effect fn main() -> Unit = {
     assert_eq!(run_native(src), "5 2\n");
 }
 
-/// A param the body consumes as the LEFT side of a heap-element `+` is a
-/// move param too (the `xss + []` slot start), and the concat grows the
-/// caller's buffer in place.
 #[test]
 fn a_list_of_lists_param_grown_by_concat_is_taken_over() {
     let src = r#"
@@ -106,8 +85,6 @@ effect fn main() -> Unit = {
     assert_eq!(run_native(src), "3 9\n");
 }
 
-/// A dying right operand of SCALAR elements keeps `extend_from_slice`
-/// (a plain block copy; moving its `i64`s buys nothing).
 #[test]
 fn a_dying_scalar_right_operand_keeps_the_slice_copy() {
     let src = r#"

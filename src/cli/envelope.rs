@@ -1,25 +1,3 @@
-//! The one `--json` shape every command shares (#4590):
-//!
-//! ```text
-//! {"schema_version":1,"ok":<bool>,"diagnostics":[...],"result":<value>}
-//! ```
-//!
-//! printed as ONE line on stdout. `ok` is true exactly when the exit code is
-//! 0, and the exit code is the command's own. `diagnostics` rows have the
-//! shape `almide check --json` always printed (`level`, `code`, `message`,
-//! `hint`, the fix fields, `file`/`line`/`col` …); a failure that carries no
-//! structured diagnostic becomes one row whose `message` is the error text.
-//! `result` holds what the command used to print under `--json`, its fields
-//! unchanged (see [`Shape`]).
-//!
-//! The envelope is built around the command rather than inside it: the
-//! parent runs the same command line as a child with `--raw-json` (the
-//! command's own output, exactly as before), captures stdout, stderr and the
-//! exit code, and wraps them. So every exit path of every command — the
-//! hundreds of `process::exit`s included — lands in the envelope, and a
-//! command gains `--json` by naming its [`Shape`], not by rewriting its
-//! printing.
-
 use serde_json::{json, Value};
 
 /// The envelope's version. A change to the envelope itself bumps it; a
@@ -61,10 +39,6 @@ pub fn print(ok: bool, diagnostics: Vec<Value>, result: Value) {
     crate::out(&escape_hidden_json(&envelope(ok, diagnostics, result).to_string()));
 }
 
-/// #4819: the rows come back through `serde_json`, which writes a hidden
-/// character (C-418: bidi, zero-width, Tags) raw; every one sits inside a
-/// JSON string, so it is written as its `\uXXXX` escape, which every JSON
-/// reader decodes back.
 pub(crate) fn escape_hidden_json(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
@@ -118,8 +92,6 @@ pub fn wrap(shape: Shape, code: i32, stdout: &str, stderr: &str) -> (bool, Vec<V
         }
         Shape::Value(key) => match serde_json::from_str::<Value>(stdout.trim()) {
             Ok(v) if v.is_object() => {
-                // A command that reports its own failure as `{"error": …}`
-                // (apply's could-not-judge exit 2) also lists it as a diagnostic.
                 if !ok && let Some(e) = v.get("error").and_then(Value::as_str) {
                     diagnostics.push(error_row(e));
                 }

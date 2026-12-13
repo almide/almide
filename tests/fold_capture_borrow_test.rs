@@ -1,5 +1,3 @@
-//! #2098: synchronous scalar folds borrow read-only captures; escaping
-//! closures still own their captures and mutable captures still share state.
 use std::process::Command;
 
 #[test]

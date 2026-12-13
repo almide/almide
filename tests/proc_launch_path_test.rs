@@ -1,12 +1,4 @@
 //! @contract: C-459
-//! #4844 (C-459): a process command name runs the program the PATH the
-//! program was launched with finds. The program below writes two executables
-//! into a directory — one named `echo`, one named like nothing on the launch
-//! PATH — puts only that directory on PATH with `env.set`, and runs both
-//! names. The launch PATH's `echo` must answer, and the other name must not
-//! be found, on native and on the embedded wasm host alike, with and without
-//! a `[permissions] proc` list. Before, the native spawn resolved through the
-//! PATH `env.set` wrote and ran both planted programs.
 use std::path::Path;
 use std::process::Command;
 

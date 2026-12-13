@@ -1,6 +1,3 @@
-//! v1 walls, round 17 (family B): shapes the native render refused, now rendered,
-//! each checked against its expected output on the native render and on wasm.
-
 fn render(src: &str) -> Result<String, String> {
     let src = src.to_string();
     std::thread::Builder::new()
@@ -33,8 +30,6 @@ fn both(src: &str, want: &str) {
     assert_eq!(run(src, Some("wasm")), want);
 }
 
-// A `!` inside a pushed heap element, in a `for` nested in a `while` arm:
-// the bang is bound on its own first, the push appends the bound value.
 const NESTED_PUSH_BANG: &str = r#"
 type AExpr = | EVar(String) | EApp(AExpr, List[AExpr]) | EArrow(AExpr, AExpr) | EHole
 fn at(ts: List[String], i: Int) -> String = list.get(ts, i) ?? ""
@@ -123,7 +118,6 @@ fn a_bang_in_a_pushed_heap_element_inside_nested_loops_is_bound_first() {
     );
 }
 
-// Two bangs as the arms of a bound `if`, in a loop: one `!` over the branch.
 const BRANCH_OF_BANGS: &str = r#"
 type LexError = { at: Int, msg: String }
 fn scan(s: String) -> Result[List[String], LexError] =
@@ -153,8 +147,6 @@ fn a_bound_branch_of_two_bangs_propagates_once() {
     both(BRANCH_OF_BANGS, "3\n3\nE LexError { at: 1, msg: \"none\" }\n");
 }
 
-// A `??` arm with a record payload and a computed-call operand: lowered as the
-// match it means, the fallback only on the absent side.
 const UNWRAP_OR_ARM: &str = r#"
 type T = { name: String, xs: List[Int] }
 fn dflt() -> T = T { name: "default", xs: [1] }
@@ -188,8 +180,6 @@ fn a_record_unwrap_or_arm_lowers_as_its_match() {
     both(UNWRAP_OR_ARM, "a 3 / a\ndefault 2 / file:b!\ndefault 2 / file:zz\n");
 }
 
-// A `var` copied from an `Option[record]` field, then matched and reassigned in
-// a `while`: the copy owns its record through the option.
 const OPTION_FIELD_SLOT: &str = r#"
 type Pos = { x: Int, y: Int, z: Int }
 type PathNode = { pos: Pos, g: Float, h: Float, parent: Option[Pos] }
@@ -228,7 +218,6 @@ fn a_var_copy_of_an_option_record_field_is_a_loop_slot() {
     both(OPTION_FIELD_SLOT, "0,1,2,3\n");
 }
 
-// The same with a record that holds a String: its drop recurses.
 const OPTION_FIELD_SLOT_HEAP: &str = r#"
 type Pos = { x: Int, tag: String }
 type Node = { pos: Pos, parent: Option[Pos] }
@@ -259,8 +248,6 @@ fn a_var_copy_of_an_option_heap_record_field_is_a_loop_slot() {
     both(OPTION_FIELD_SLOT_HEAP, "20\n");
 }
 
-// A record bound from `list.get(xs, k) ?? <record>` is a real record: a spread
-// over it in a loop reads its fields.
 const SPREAD_OVER_UNWRAP_OR: &str = r#"
 type Token = { kind: Int, start: Int, end: Int, line: Int, col: Int, text: String }
 fn is_layout(t: Token) -> Bool = t.kind == 0
@@ -291,8 +278,6 @@ fn a_spread_over_a_bound_unwrap_or_record_reads_its_fields() {
     both(SPREAD_OVER_UNWRAP_OR, "1:0-2@1eof 0:6-7@7b 0:9-10@1c\n");
 }
 
-// A spread override `parent: some(c.pos)` (an Option ctor over a field read),
-// in a mapped closure and at a fn tail: built as a record literal field is.
 const SPREAD_OPTION_FIELD_OVERRIDE: &str = r#"
 type Pos = { x: Int, y: Int }
 type Node = { pos: Pos, g: Float, parent: Option[Pos] }
@@ -313,8 +298,6 @@ fn a_spread_override_of_an_option_ctor_over_a_field_builds_like_a_record_field()
     both(SPREAD_OPTION_FIELD_OVERRIDE, "1/1/2\n1/2/5\n1/0/7 3/0.1/-\n");
 }
 
-// `some(ok(resp))` / `some(err(e))` over an `Option[Result[record, String]]`
-// in a `while` with a Result slot: the inner match reads the heap-Ok payload's tag.
 const NESTED_OPTION_RESULT_MATCH: &str = r#"
 type Resp = { code: Int, body: String }
 fn poll(i: Int) -> Option[Result[Resp, String]] =

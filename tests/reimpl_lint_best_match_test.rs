@@ -1,14 +1,9 @@
-//! E015 candidates must have an exact name and compatible signature, exclude
-//! host/effect surfaces, and remain deterministic. Even a candidate with the
-//! same name is advisory: the body has not been proven equivalent (#2113).
-
 use std::process::Command;
 
 fn almide() -> &'static str {
     env!("CARGO_BIN_EXE_almide")
 }
 
-/// Run `almide check` on `source` and return the combined output.
 fn check(dir: &std::path::Path, source: &str) -> String {
     let file = dir.join("reimpl.almd");
     std::fs::write(&file, source).expect("write fixture");
@@ -24,7 +19,6 @@ fn check(dir: &std::path::Path, source: &str) -> String {
     )
 }
 
-/// Extract the `module.fn` the E015 warning points at.
 fn suggested_fn(output: &str) -> Option<String> {
     let line = output
         .lines()
@@ -35,15 +29,11 @@ fn suggested_fn(output: &str) -> Option<String> {
     Some(rest[..end].to_string())
 }
 
-/// Exact matches remain visible; neighboring names cannot redirect the hint.
 const CASES: &[(&str, &str)] = &[
-    // `atan` is distance 1 from `tan`.
     (
         "fn atan(x: Float) -> Float = x\neffect fn main() -> Unit = {\n  println(float.to_string(atan(1.0)))\n}",
         "math.atan",
     ),
-    // `window` is distance 1 from `windows`, which returns the same
-    // shape, so only the distance ranking separates them.
     (
         "fn window(xs: List[Int], size: Int) -> List[List[Int]] = [xs]\neffect fn main() -> Unit = {\n  println(\"ok\")\n}",
         "list.window",
@@ -70,9 +60,6 @@ fn e015_names_the_closest_stdlib_fn() {
 fn e015_suggestion_is_stable_across_runs() {
     let dir = std::env::temp_dir().join("almide-e015-stable");
     std::fs::create_dir_all(&dir).expect("create scratch dir");
-    // The bug reproduced roughly one run in three, so a handful of
-    // repeats is enough to catch a reintroduction without making the
-    // test slow.
     for (source, _) in CASES {
         let first = check(&dir, source);
         for run in 1..6 {
@@ -94,8 +81,6 @@ fn e015_does_not_recommend_host_calls_or_near_names() {
         "fn option(s: String) -> Option[String] = if s == \"\" then none else some(s)",
         "fn get(s: String) -> Option[String] = some(s)",
         "fn trims(s: String) -> String = s",
-        // An effect fn of the same shape is a host call, never a suggestion
-        // (zlib.decompress was this case until it became a plain fn).
         "fn read_text(path: String) -> Result[String, String] = ok(path)",
     ] {
         let output = check(dir.path(), source);
@@ -117,8 +102,6 @@ fn ide_outline_recognizes_bundled_args_module() {
         .output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let env: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    // #4590: the outline sits in the --json envelope's `result` (under `decls`
-    // when the envelope wraps it).
     let outline = if env["result"].get("decls").is_some() { &env["result"]["decls"] } else { &env["result"] };
     assert!(outline["functions"].as_array().unwrap().iter().any(|f| f["name"] == "option"));
 }

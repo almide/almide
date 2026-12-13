@@ -1,12 +1,3 @@
-//! The range surface has exactly two live spellings — `..<` (end-exclusive)
-//! and `...` (end-inclusive). The retired spellings must STEER (E031 with the
-//! `almide fix` migration hint), never parse silently into the wrong bound:
-//! `..` historically meant end-exclusive and `..=` end-inclusive, so a silent
-//! re-reading in either direction would be an off-by-one an LLM cannot see.
-//! ALS-E10 (docs/specs/als/expressions.md) cites this as the retirement half
-//! of the ruling; the live spellings are pinned by
-//! `spec/wasm_cross/range_first_class.almd` (C-238).
-
 use std::process::Command;
 
 fn almide() -> &'static str {

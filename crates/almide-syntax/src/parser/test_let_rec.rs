@@ -1,7 +1,3 @@
-//! #2643: `rec` is an ordinary name. Only `let rec NAME …` — OCaml's
-//! recursive binding — gets the "Almide fns are recursive" diagnostic;
-//! `let rec = …` and `let rec: T = …` bind a local called `rec`.
-
 #[cfg(test)]
 mod tests {
     use crate::lexer::Lexer;

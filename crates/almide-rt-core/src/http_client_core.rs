@@ -1,33 +1,10 @@
-// The HTTP client core (#1715) — ONE definition of the String, status and
-// bytes clients, shared verbatim between the splice template
-// (runtime/rs/src/http.rs `include!`s this file; the embed resolver inlines
-// it) and the embedded host (almide-wasm-run links it). Headers travel as
-// `&[(String, String)]` — the AlmideMap-facing wrappers in http.rs convert.
-//
-// EVERY error text here is a cross-lane observable (C-328): the timeout
-// wording names ALMIDE_HTTP_TIMEOUT_SECS (#1561), the tolerant read keeps a
-// syntactically complete response on close-without-close_notify (#1592),
-// and chunked completeness is judged by the same size-walk the decoder
-// performs. Change a string here and every lane changes together — that is
-// the point.
-
-// Splice discipline: this text is hoisted into ONE flat module next to
-// http.rs's remainder, and the assembler dedups only EXACT `use` lines —
-// so the TLS types are written fully qualified (no rustls/Arc imports to
-// collide or strand a cfg attribute), and the io/net imports here are the
-// COMPLEMENT of http.rs's (which keeps BufRead/BufReader/TcpListener).
 use std::io::Read as _;
 use std::io::Write as _;
 
-// URL, request head, proxies, dial limits and TLS trust: one include, so
-// this file stays under the 1000-line limit.
 include!("http_route_core.rs");
 
-// The error classes and their one renderer (ADR-0023 §4.2).
 include!("http_error_core.rs");
 
-// What a TLS handshake offers, and the hybrid key exchange group that leads
-// the offer (replaceable-cryptography row 6).
 include!("http_kx_core.rs");
 
 /// The client read timeout: `default_secs` unless `ALMIDE_HTTP_TIMEOUT_SECS`
@@ -65,8 +42,6 @@ pub fn read_response_tolerant(stream: &mut impl std::io::Read, url: &str, max: O
                     return Err(http_too_large_text(url, max));
                 }
                 if !head_whole {
-                    // The cap is on the head itself: one whose blank line
-                    // arrives in the read that crosses the cap is past it too.
                     match http_final_head(&response) {
                         Some((_, end)) if end > HTTP_MAX_HEAD_BYTES => {
                             return Err(http_error_text(HttpErrorClass::Protocol, url));
@@ -106,14 +81,11 @@ pub fn http_read_retrying<R: std::io::Read + ?Sized>(r: &mut R, buf: &mut [u8]) 
     }
 }
 
-/// The status code of a head's status line (0 when it has none).
 fn http_status_of(head: &[u8]) -> i64 {
     let end = head.windows(2).position(|w| w == b"\r\n").unwrap_or(head.len());
     String::from_utf8_lossy(&head[..end]).split_whitespace().nth(1).and_then(|s| s.parse().ok()).unwrap_or(0)
 }
 
-/// Is this status an interim (1xx) answer the final one follows? `101
-/// Switching Protocols` is final — the connection is no longer HTTP after it.
 fn http_is_interim(status: i64) -> bool {
     (100..200).contains(&status) && status != 101
 }
@@ -134,8 +106,6 @@ pub fn http_final_head(resp: &[u8]) -> Option<(usize, usize)> {
     }
 }
 
-/// The field lines of a head (after its status line): wire order, repeats
-/// kept, names in their wire spelling.
 fn http_head_fields(head: &str) -> std::vec::Vec<(String, String)> {
     head.lines()
         .skip(1)
@@ -228,9 +198,6 @@ pub fn decode_chunked_bytes(body: &[u8]) -> Result<std::vec::Vec<u8>, String> {
             return Ok(result);
         }
         let data_start = line_end + 2;
-        // Both additions are checked: a size line near usize::MAX makes
-        // `data_end + 2` overflow, which used to panic (or wrap to an
-        // inverted slice) on a server-chosen chunk size instead of erring.
         let data_end = data_start.checked_add(size);
         match data_end.and_then(|e| Some((e, e.checked_add(2)?))) {
             Some((data_end, crlf_end)) if crlf_end <= body.len() && &body[data_end..crlf_end] == b"\r\n" => {
@@ -256,7 +223,6 @@ pub fn make_tls_stream(
         .map_err(|_| http_error_text(HttpErrorClass::Tls, url))?;
     let mut conn = rustls::ClientConnection::new(config, server_name)
         .map_err(|_| http_error_text(HttpErrorClass::Tls, url))?;
-    // An interrupted handshake read (see `http_read_retrying`) is retried.
     while conn.is_handshaking() {
         match conn.complete_io(&mut stream) {
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
@@ -316,9 +282,6 @@ pub fn http_exchange_raw(stream: &mut (impl std::io::Read + std::io::Write), url
     read_response_tolerant(stream, url, client_max_response_bytes())
 }
 
-/// The one buffered client every shape projects: prepare (URL, method,
-/// headers — refused before any dial), open (proxy, timeouts), TLS, exchange,
-/// parse.
 fn http_request_raw(
     method: &str,
     url: &str,
@@ -343,8 +306,6 @@ fn http_request_raw(
         let mut stream = stream;
         http_exchange_raw(&mut stream, url, &request)?
     };
-    // A framing the decoder cannot walk, or a response that ended before its
-    // framing did, is the protocol class — the call-handle client's text.
     http_parse_response(&response, method.eq_ignore_ascii_case("HEAD")).map_err(|_| http_error_text(HttpErrorClass::Protocol, url))
 }
 
@@ -413,7 +374,4 @@ pub fn request_status(
     request_response(method, url, body, headers).map(|(c, _, b)| (c, b))
 }
 
-// The call-handle core (#2631 / #2633) rides the same include chain: inlined
-// into http.rs's flat module at embed time, compiled into this module for the
-// embedded host.
 include!("http_call_core.rs");

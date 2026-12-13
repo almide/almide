@@ -1,15 +1,3 @@
-// ── IR mutable visitor trait ─────────────────────────────────────────
-//
-// Mutable counterpart to `IrVisitor`. Lets passes rewrite IR nodes in place
-// without rebuilding the full tree by hand. Replaces 200+ lines of manual
-// match/clone boilerplate (e.g. rewrite_var_ids in pass_closure_conversion).
-//
-// Override visit_expr_mut / visit_stmt_mut / visit_pattern_mut to run custom
-// logic. Call walk_expr_mut etc. inside your override to recurse.
-//
-// Adding a new IrExprKind variant requires updating only walk_expr_mut —
-// all passes automatically traverse the new node's children.
-
 use super::*;
 
 /// Mutable visitor for IR trees.
@@ -30,7 +18,6 @@ pub trait IrMutVisitor: Sized {
 /// compile here until its shape is declared.
 pub fn walk_expr_mut<V: IrMutVisitor>(v: &mut V, expr: &mut IrExpr) {
     match &mut expr.kind {
-        // ── No children ──
         IrExprKind::LitInt { .. } | IrExprKind::LitFloat { .. } | IrExprKind::LitStr { .. }
         | IrExprKind::LitBool { .. } | IrExprKind::Unit | IrExprKind::Var { .. }
         | IrExprKind::FnRef { .. } | IrExprKind::EmptyMap | IrExprKind::OptionNone
@@ -38,7 +25,6 @@ pub fn walk_expr_mut<V: IrMutVisitor>(v: &mut V, expr: &mut IrExpr) {
         | IrExprKind::Todo { .. } | IrExprKind::RenderedCall { .. }
         | IrExprKind::EnvLoad { .. } | IrExprKind::ClosureCreate { .. } => {}
 
-        // ── One child ──
         IrExprKind::UnOp { operand: e, .. } | IrExprKind::Lambda { body: e, .. }
         | IrExprKind::Member { object: e, .. } | IrExprKind::TupleIndex { object: e, .. }
         | IrExprKind::OptionalChain { expr: e, .. }
@@ -51,7 +37,6 @@ pub fn walk_expr_mut<V: IrMutVisitor>(v: &mut V, expr: &mut IrExpr) {
             v.visit_expr_mut(e);
         }
 
-        // ── Two children, left to right ──
         IrExprKind::BinOp { left: a, right: b, .. }
         | IrExprKind::Range { start: a, end: b, .. }
         | IrExprKind::IndexAccess { object: a, index: b }
@@ -61,19 +46,16 @@ pub fn walk_expr_mut<V: IrMutVisitor>(v: &mut V, expr: &mut IrExpr) {
             v.visit_expr_mut(b);
         }
 
-        // ── Three children ──
         IrExprKind::If { cond, then, else_ } => {
             v.visit_expr_mut(cond);
             v.visit_expr_mut(then);
             v.visit_expr_mut(else_);
         }
 
-        // ── A flat sequence of children ──
         IrExprKind::List { elements: xs } | IrExprKind::Tuple { elements: xs }
         | IrExprKind::Fan { exprs: xs } | IrExprKind::RuntimeCall { args: xs, .. }
         | IrExprKind::RustMacro { args: xs, .. } => walk_expr_mut_each(v, xs),
 
-        // ── Name-tagged children (record fields, inline-Rust args) ──
         IrExprKind::Record { fields, .. } | IrExprKind::InlineRust { args: fields, .. } => {
             walk_expr_mut_fields(v, fields)
         }
@@ -82,7 +64,6 @@ pub fn walk_expr_mut<V: IrMutVisitor>(v: &mut V, expr: &mut IrExpr) {
             walk_expr_mut_fields(v, fields);
         }
 
-        // ── Shapes with their own traversal order ──
         IrExprKind::Match { subject, arms } => walk_expr_mut_match(v, subject, arms),
         IrExprKind::Block { stmts, expr } => walk_expr_mut_block(v, stmts, expr.as_deref_mut()),
         IrExprKind::ForIn { iterable: lead, body, .. }
@@ -98,23 +79,19 @@ pub fn walk_expr_mut<V: IrMutVisitor>(v: &mut V, expr: &mut IrExpr) {
     }
 }
 
-/// The "flat sequence of children" arm of [`walk_expr_mut`].
 fn walk_expr_mut_each<V: IrMutVisitor>(v: &mut V, exprs: &mut [IrExpr]) {
     for e in exprs { v.visit_expr_mut(e); }
 }
 
-/// `Block` arm of [`walk_expr_mut`]: every statement, then the tail expression.
 fn walk_expr_mut_block<V: IrMutVisitor>(v: &mut V, stmts: &mut [IrStmt], tail: Option<&mut IrExpr>) {
     for s in stmts { v.visit_stmt_mut(s); }
     if let Some(e) = tail { v.visit_expr_mut(e); }
 }
 
-/// `MapLiteral` arm of [`walk_expr_mut`]: each entry's key, then its value.
 fn walk_expr_mut_map_entries<V: IrMutVisitor>(v: &mut V, entries: &mut [(IrExpr, IrExpr)]) {
     for (k, val) in entries { v.visit_expr_mut(k); v.visit_expr_mut(val); }
 }
 
-/// `Match` arm of [`walk_expr_mut`]: subject + per-arm pattern/guard/body.
 fn walk_expr_mut_match<V: IrMutVisitor>(v: &mut V, subject: &mut IrExpr, arms: &mut [IrMatchArm]) {
     v.visit_expr_mut(subject);
     for arm in arms {
@@ -124,7 +101,6 @@ fn walk_expr_mut_match<V: IrMutVisitor>(v: &mut V, subject: &mut IrExpr, arms: &
     }
 }
 
-/// `Call`/`TailCall` arm of [`walk_expr_mut`]: resolve the call target, then args.
 fn walk_expr_mut_call<V: IrMutVisitor>(v: &mut V, target: &mut CallTarget, args: &mut [IrExpr]) {
     match target {
         CallTarget::Method { object, .. } => v.visit_expr_mut(object),
@@ -134,7 +110,6 @@ fn walk_expr_mut_call<V: IrMutVisitor>(v: &mut V, target: &mut CallTarget, args:
     for a in args { v.visit_expr_mut(a); }
 }
 
-/// `IterChain` arm of [`walk_expr_mut`]: source, then each step's lambda, then the collector.
 fn walk_expr_mut_iter_chain<V: IrMutVisitor>(
     v: &mut V,
     source: &mut IrExpr,
@@ -163,22 +138,15 @@ fn walk_expr_mut_iter_chain<V: IrMutVisitor>(
     }
 }
 
-/// `ForIn`/`While` arms of [`walk_expr_mut`]: both are "visit the
-/// loop-controlling expression (iterable / cond), then walk every body
-/// statement" — identical shape, so they share one helper.
 fn walk_expr_mut_loop_body<V: IrMutVisitor>(v: &mut V, lead: &mut IrExpr, body: &mut [IrStmt]) {
     v.visit_expr_mut(lead);
     for s in body { v.visit_stmt_mut(s); }
 }
 
-/// Name-tagged child loop shared by [`walk_expr_mut`] — `Record` /
-/// `SpreadRecord` fields and `InlineRust` args all carry `(Sym, IrExpr)`
-/// pairs whose name plays no part in traversal.
 fn walk_expr_mut_fields<V: IrMutVisitor>(v: &mut V, fields: &mut [(Sym, IrExpr)]) {
     for (_, val) in fields { v.visit_expr_mut(val); }
 }
 
-/// `StringInterp` arm of [`walk_expr_mut`]: visit each interpolated sub-expression.
 fn walk_expr_mut_string_interp<V: IrMutVisitor>(v: &mut V, parts: &mut [IrStringPart]) {
     for p in parts {
         if let IrStringPart::Expr { expr } = p { v.visit_expr_mut(expr); }

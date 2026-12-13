@@ -1,12 +1,3 @@
-//! #3707: `m = map.update(m, k, f)` copied the whole map on every step, on
-//! both legs, where `m = map.set(m, k, v)` updates in place. `map.update` is
-//! now declared `@reuse(m)`: native takes a dying receiver by value
-//! (`almide_rt_map_update_owned`), and wasm writes a receiver whose credit
-//! the op holds in place when that credit is the block's only one.
-//!
-//! Value semantics hold by count, not by syntax: a map another binding still
-//! holds (`let before = m`) keeps its old values, and an absent key leaves
-//! the map as it was.
 use std::process::Command;
 use std::time::{Duration, Instant};
 

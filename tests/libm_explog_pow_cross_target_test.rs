@@ -1,20 +1,3 @@
-//! Bit-exactness lock for the vendored-libm exp/log/log2/log10 and float `**`.
-//!
-//! Drain PR-C Phase B: the SAME musl-libm algorithm runs natively (the vendored
-//! `runtime/rs/src/libm.rs`) and on WASM (`emit_wasm/rt_libm.rs`), so the results
-//! are **bit-identical native <-> wasm** AND deterministic across platforms.
-//!
-//! The lock is CROSS-TARGET: generate `.almd` batteries that print exp/log/log2/
-//! log10 and `b ** e` of a large point set via `float.to_string` (Dragon4 ->
-//! printing is byte-identical across targets, so any output diff is the MATH), run
-//! each battery on BOTH targets, and assert byte-identical stdout. Boundary cases
-//! pin the sweep-confirmed special values (log(0)=-inf, log(neg)=NaN, exp(-745)=
-//! subnormal, exp overflow=inf, pow(-2,0.5)=NaN, pow(0,-1)=inf, pow(2,inf) no trap).
-//!
-//! Skips cleanly when the `almide` binary or a WASM runtime is unavailable.
-
-// The pi/e-adjacent literals below are DELIBERATE test vectors (bit-exact
-// cross-target probes), not attempts to name the std consts.
 #![allow(clippy::approx_constant)]
 use std::path::Path;
 use std::process::Command;
@@ -112,7 +95,6 @@ wasi.start(inst);
     String::from_utf8_lossy(&output.stdout).trim_end().to_string()
 }
 
-/// Render an f64 as an almide float literal that round-trips to the SAME bits.
 fn lit(x: f64) -> String {
     debug_assert!(x.is_finite());
     let s = format!("{:?}", x);
@@ -123,7 +105,6 @@ fn lit(x: f64) -> String {
     }
 }
 
-/// Battery over the four unary fns. Each finite point prints exp/log/log2/log10.
 fn build_unary_program(points: &[f64]) -> String {
     let mut body = String::new();
     body.push_str("import math\n");
@@ -144,7 +125,6 @@ fn build_unary_program(points: &[f64]) -> String {
     body
 }
 
-/// Battery over `b ** e`. Non-finite operands are constructed without literals.
 fn build_pow_program(pairs: &[(f64, f64)]) -> String {
     let mut body = String::new();
     body.push_str("import math\n");
@@ -160,7 +140,6 @@ fn build_pow_program(pairs: &[(f64, f64)]) -> String {
     body
 }
 
-/// xorshift64* — deterministic, covers the full bit space.
 struct Rng(u64);
 impl Rng {
     fn next(&mut self) -> u64 {
@@ -225,15 +204,12 @@ fn assert_eq_localized(native: &str, wasm: &str, what: &str) {
 
 fn unary_boundary() -> Vec<f64> {
     vec![
-        // exp range edges (overflow ~709.78, underflow ~-745.13 -> subnormal)
         0.0, 1.0, -1.0, 0.5, 2.5, 10.0, -10.0,
         709.0, 709.7827, 709.782_712_893_384, 709.79, 710.0,
         -700.0, -745.0, -745.133_219_101_941_1, -745.2, -746.0,
         1e-30, -1e-30, 1e-300, 1e300,
-        // log domain: 0 -> -inf, negatives -> NaN, 1 -> 0, powers
         2.718281828459045, 1000000.0, 123.456,
         2.0, 4.0, 8.0, 1024.0, 100.0, 1000.0,
-        // subnormal inputs (log scale-up path)
         5e-324, f64::MIN_POSITIVE, 2.2250738585072014e-308,
         f64::MAX, 1.5, 0.25, 0.75,
     ]
@@ -241,19 +217,13 @@ fn unary_boundary() -> Vec<f64> {
 
 fn pow_boundary() -> Vec<(f64, f64)> {
     vec![
-        // integer exponents
         (2.0, 10.0), (2.0, 0.0), (2.0, 1.0), (2.0, -1.0), (2.0, -3.0),
         (3.0, 4.0), (10.0, 3.0), (10.0, -3.0),
-        // negative base + integer exponent parity
         (-2.0, 2.0), (-2.0, 3.0), (-2.0, 4.0), (-1.0, 9.0), (-1.0, 10.0),
-        // negative base + non-integer -> NaN
         (-2.0, 0.5), (-1.0, 2.2), (-1.0, -1.14),
-        // fractional exponents
         (2.0, 0.5), (2.0, 1.0 / 3.0), (3.0, 1.0 / 3.0), (9.0, 0.5),
         (0.5, 3.0), (100.0, 0.5), (std::f64::consts::E, 2.0),
-        // zero / one
         (0.0, 2.0), (0.0, -1.0), (1.0, 100.0), (-0.0, 3.0), (-0.0, -3.0),
-        // huge magnitudes (overflow/underflow + near-1 base)
         (10.0, 308.0), (10.0, 309.0), (10.0, -309.0),
         (1.0000001, 1e8), (0.9999999, 1e8), (2.0, 1024.0), (2.0, -1075.0),
     ]
@@ -283,7 +253,6 @@ fn explog_cross_target_random_fuzz() {
         eprintln!("skipping: almide or wasm runtime unavailable");
         return;
     }
-    // Batches kept modest so each generated program stays small for the toolchain.
     let mut rng = Rng(0x1234_5678_9ABC_DEF0);
     let total = 1200;
     let batch = 150;

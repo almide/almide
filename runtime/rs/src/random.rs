@@ -1,16 +1,3 @@
-// random extern — Rust native implementations (no external crate)
-// int/float/choice/shuffle use a per-thread xorshift seeded from OS entropy
-// (#4122; not for secrets); random.bytes reads the OS CSPRNG (getrandom / getentropy /
-// BCryptGenRandom).
-
-
-// The seed (#4122): std's `RandomState` draws its SipHash keys from the OS
-// CSPRNG (getrandom / getentropy / BCryptGenRandom) once per THREAD, and that
-// is the only std-only OS-entropy door without `unsafe` or a crate dependency
-// (the generated program has neither). Hashing the thread's id through those
-// keys keeps two threads apart even if their keys ever coincided. The former
-// seed — SystemTime nanos — handed every `fan` arm started in the same clock
-// tick the SAME stream. xorshift's all-zero state is a fixed point: `| 1`.
 fn almide_rng_seed() -> u64 {
     use std::hash::{BuildHasher, Hash, Hasher};
     let mut h = std::collections::hash_map::RandomState::new().build_hasher();
@@ -33,8 +20,6 @@ fn next_u64() -> u64 {
     })
 }
 
-// The span is counted in u64: `max - min + 1` overflows i64 once it passes
-// 2^63 - 1, and the full range wraps it to 0 (a division by zero).
 pub fn almide_rt_random_int(min: i64, max: i64) -> i64 {
     if min >= max { return min; }
     let span = (max as u64).wrapping_sub(min as u64).wrapping_add(1);
@@ -43,12 +28,6 @@ pub fn almide_rt_random_int(min: i64, max: i64) -> i64 {
     min.wrapping_add((r % span) as i64)
 }
 
-// The 53-bit construction: the top 53 bits of the draw (xorshift's low bits
-// are its weakest) scaled by 2^-53 — every value is in [0, 1) exactly, the same
-// range the self-host builds from WASI entropy (stdlib/random_float.almd).
-// `next_u64() as f64 / u64::MAX as f64` was NOT: the ~1024 largest u64 values
-// round to 2^64 as a double, and each of them divided by the same rounded
-// denominator is exactly 1.0 (#2495).
 fn almide_float_from_u64(r: u64) -> f64 {
     (r >> 11) as f64 * (1.0 / 9007199254740992.0)
 }
@@ -72,24 +51,12 @@ pub fn almide_rt_random_shuffle<T: Clone>(mut xs: AlmideList<T>) -> AlmideList<T
     xs
 }
 
-// `random.bytes(n)` (C-394): the one CSPRNG — n bytes from the operating
-// system's cryptographic source, never the xorshift above, read through
-// sys.rs's `fill_entropy` (getentropy(3) on unix, BCryptGenRandom on
-// Windows; #4007 keeps every foreign call there). getentropy serves at most
-// 256 bytes a call, so the fill goes in 256-byte chunks on every OS. A
-// negative n is a contract violation (the ALS-T6 abort, the text the wasm
-// self-host `random_bytes` dies with). A source that fails is an abort too:
-// handing back fewer or predictable bytes would be silent.
-// Keep both target implementations in one scoped runtime item. A renderer
-// carrying this module cannot accidentally select just one cfg sibling.
 mod almide_random_entropy {
     #[cfg(any(unix, windows))]
     pub fn almide_os_entropy(chunk: &mut [u8]) -> bool {
         super::almide_rt_sys_ffi::fill_entropy(chunk)
     }
 
-    // No known source: abort rather than return predictable bytes. The
-    // runtime_random_float_construction test exercises the CI OS source.
     #[cfg(not(any(unix, windows)))]
     pub fn almide_os_entropy(_chunk: &mut [u8]) -> bool {
         false
@@ -113,10 +80,3 @@ pub fn almide_rt_random_bytes(n: i64) -> AlmideList<u8> {
     }
     v
 }
-
-// The 53-bit construction's boundary cells are EXECUTED, but not from here:
-// tests/runtime_random_float_construction_test.rs `include!`s this file and
-// asserts them under `cargo test --workspace`. That works because this module
-// is self-contained (std alone); most of runtime/rs is
-// not, which is why the general rule stays "the oracle is spec/" — see
-// runtime/rs/README.md.

@@ -1,23 +1,3 @@
-//! #2172: a RECURSIVE type that derives `Ord` orders on both targets, because
-//! the comparator of a user `Named` type is emitted ONCE, out of line, and
-//! called.
-//!
-//! #2167 made records and variants orderable by inlining their field chain at
-//! the use site, which left one cell of C-053 walled: `type Tree: Ord = { v:
-//! Int, kids: List[Tree] }` unfolds forever at emit time, so the emitter
-//! refused with `cmp-recursive-named:` rather than blow its own stack. Native
-//! derived `Ord` and printed the answer — an honest refusal, still a
-//! divergence.
-//!
-//! A cycle guard alone would not have been enough. It saves the type that
-//! contains ITSELF, but a MUTUALLY recursive pair (`Node` holding
-//! `List[Leaf]` holding `List[Node]`) still inlines its first level, and that
-//! exhausted the i32 hold pool: `hold-depth-i32`, a different wall for the
-//! same reason. Making every `Named` a CALL removes the whole class — and is
-//! also what makes the comparator shrink rather than grow, since a type
-//! compared by `sort` AND `min` AND `max` now emits one body instead of one
-//! per site.
-
 use std::process::Command;
 
 const RECURSIVE_RECORD: &str = r#"
@@ -38,8 +18,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// A recursive VARIANT: the tag decides, then the case's payload — whose
-/// fields are lists of this same type.
 const RECURSIVE_VARIANT: &str = r#"
 type Expr: Ord = | Lit { n: Int } | Add { l: List[Expr], r: List[Expr] }
 effect fn main() -> Unit = {
@@ -55,8 +33,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// The shape a cycle guard does NOT save: neither type contains itself, so the
-/// first level always inlines and the hold pool runs out one level in.
 const MUTUALLY_RECURSIVE: &str = r#"
 type Node: Ord = { tag: String, next: List[Leaf] }
 type Leaf: Ord = { back: List[Node], w: Int }
@@ -99,9 +75,6 @@ fn build(dir: &std::path::Path, source: &std::path::Path, target: &str) -> std::
         .expect("build")
 }
 
-/// Build and run on both legs, asserting the observable agrees and that the
-/// wasm build came from the STRUCTURAL leg — an answer that agrees only
-/// because the build fell back would not be this fix.
 fn agree_on_the_structural_leg(program: &str, label: &str) -> String {
     let dir = tempfile::tempdir().expect("tempdir");
     let source = dir.path().join("main.almd");
@@ -155,9 +128,6 @@ fn a_recursive_record_orders_all_the_way_down_on_both_legs() {
         return;
     }
     let out = agree_on_the_structural_leg(RECURSIVE_RECORD, "recursive record");
-    // `v` decides; on a tie the child LIST decides, shorter prefix first, and
-    // the children's own children decide after that — native's derive, reached
-    // through a comparator that calls itself.
     assert_eq!(out, "0(9())\n1()\n1(2())\n1(2(5()))\n1(9())\n");
 }
 
@@ -182,19 +152,9 @@ fn a_mutually_recursive_pair_orders_on_both_legs() {
         return;
     }
     let out = agree_on_the_structural_leg(MUTUALLY_RECURSIVE, "mutual recursion");
-    // The three `a` nodes are separated only INSIDE their leaves: no leaves,
-    // then the leaf whose `back` is empty, then the one that points at a node.
     assert_eq!(out, "a<>\na<[]/3>\na<[z]/1>\nb<>\n");
 }
 
-/// The size half of the same change: the comparator is emitted ONCE per type,
-/// so widening a record costs the same whether the program compares it in one
-/// place or in three.
-///
-/// Measured on this tree (5-field record, `--target wasm`, no wasm-opt): the
-/// four extra fields cost 349 bytes at one comparison site and 349 at three.
-/// Inlined at the use site — the #2167 shape this replaces — the same widening
-/// cost 588 bytes, because `list.sort` alone reaches `emit_val_cmp` twice.
 #[test]
 fn the_comparator_is_emitted_once_per_type_not_once_per_use() {
     let narrow = "a: Int";

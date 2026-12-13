@@ -1,42 +1,3 @@
-//! Type Concretization pass: sync every IrExpr.ty with its authoritative
-//! source (VarTable for Var, parent context for TupleIndex/Member/BinOp, etc.)
-//! so that downstream emit code can trust `expr.ty` and never needs to
-//! re-derive types.
-//!
-//! This is Phase 1 of roadmap item #4 (codegen-ideal-form). Before this pass,
-//! type resolution is scattered across 5+ locations:
-//! - `LambdaTypeResolve` (top-down lambda param resolution)
-//! - `emit_wasm/closures::resolve_expr_ty` (emit-time fallback)
-//! - `emit_wasm/collections::emit_tuple_index` (VarTable priority)
-//! - `emit_wasm/calls_list_helpers::resolve_list_elem` (list elem type)
-//! - `has_deep_unresolved` checks duplicated in multiple files
-//!
-//! After this pass: every reachable IrExpr.ty is concrete (no Unknown / no
-//! TypeVar / no nested TypeVar in Tuple/Applied/Fn). The emit layer can
-//! read `expr.ty` directly.
-//!
-//! ## Approach
-//!
-//! Bottom-up (post-order). Resolve children first, then resolve self from
-//! children's (now concrete) types. Uses structural reasoning:
-//! - `Var { id }`          → `VarTable.get(id).ty`
-//! - `TupleIndex { .. }`   → `object.ty` must be `Tuple`, pick element
-//! - `BinOp { op, .. }`    → `op.result_ty()` or operand type
-//! - `Member { .. }`       → object's record field type
-//! - `Block { tail, .. }`  → tail's type
-//! - `If { then, .. }`     → then branch type
-//! - `Match { arms, .. }`  → first arm's body type
-//! - Lambda / Call         → rely on existing annotations
-//!
-//! ## Not goals
-//!
-//! - Type inference (frontend's job)
-//! - Monomorphization (optimize's job)
-//! - Postcondition enforcement — if there's a node we can't concretize,
-//!   we leave it alone. The original `.ty` remains (may still be Unknown).
-//!   Emit can still fall back, but for all common patterns this pass makes
-//!   emit's job trivial.
-
 use std::collections::HashMap;
 use almide_ir::*;
 use almide_ir::visit::{walk_expr, walk_stmt};
@@ -51,14 +12,9 @@ impl NanoPass for ConcretizeTypesPass {
     fn name(&self) -> &str { "ConcretizeTypes" }
 
     fn targets(&self) -> Option<Vec<Target>> {
-        // Useful for all targets. WASM benefits most because its emit
-        // layer has extensive runtime type lookups, but Rust also wins.
         None
     }
 
-    /// Every type concrete from here on (the `AllTypesConcrete`
-    /// postcondition): a representation boundary the passes after it
-    /// assume without naming it (see `NanoPass::barrier`).
     fn barrier(&self) -> bool { true }
 
     fn depends_on(&self) -> Vec<&'static str> {
@@ -66,16 +22,6 @@ impl NanoPass for ConcretizeTypesPass {
     }
 
     fn postconditions(&self) -> Vec<Postcondition> {
-        // S2 flip (v0.14.7-phase3.2): audit is a hard contract. Debug
-        // builds panic on violation so CI and local dev never ship a
-        // program with unresolved `IrExpr.ty`; release builds print the
-        // diagnostic and keep compiling. Downstream passes (closure
-        // conversion, WASM emit, stdlib dispatch) rely on non-Unknown
-        // `expr.ty` unconditionally and no longer carry defensive
-        // fallbacks. Residual WASM-target lifted-lambda TypeVars produced
-        // by ClosureConversion are tracked separately in S3
-        // (pass_resolve_calls Phase 1b-c) — see codegen-ideal-form.md
-        // §Phase 3 Arc.
         vec![Postcondition::Custom(audit_remaining_unresolved)]
     }
 
@@ -84,10 +30,6 @@ impl NanoPass for ConcretizeTypesPass {
 
         let symbols = build_symbol_table(&program);
 
-        // Take var_table out of program so we can mutate it while also
-        // mutating program.functions. Back-propagation (below) updates
-        // VarTable entries for lambda accumulator params and match-pattern
-        // bindings; downstream passes expect the updates to persist.
         let mut prog_vt = std::mem::take(&mut program.var_table);
 
         concretize_top_lets(&mut program, &mut prog_vt, &symbols);
@@ -99,15 +41,6 @@ impl NanoPass for ConcretizeTypesPass {
     }
 }
 
-// ── `run` phase extraction (cog>100 decomposition, pattern 2) ──
-//
-// Each of these is a 1:1 text-move of one of `run`'s sequential,
-// independent phases. None reads a value a LATER phase produces.
-
-/// Build type alias map: alias_name → underlying type.
-/// `mod type SafeHtml = String` → `aliases["SafeHtml"] = String`.
-/// Erase aliases throughout the IR (WASM target only — Rust codegen
-/// handles newtypes natively) so downstream codegen never sees them.
 fn erase_wasm_type_aliases(program: &mut IrProgram, _target: Target) {
     let mut aliases: HashMap<String, Ty> = HashMap::new();
     for td in program.type_decls.iter().chain(program.modules.iter().flat_map(|m| m.type_decls.iter())) {
@@ -115,14 +48,8 @@ fn erase_wasm_type_aliases(program: &mut IrProgram, _target: Target) {
             aliases.insert(td.name.to_string(), alias_target.clone());
         }
     }
-    // (The Target::Wasm alias-check branch left with the retired pipeline, #930.)
     }
 
-/// Concretize a single top-let's value, then push its type into the
-/// declared `ty` and VarTable entry if both were still unresolved.
-/// Extracted from `concretize_top_lets` (cog>30 decomposition, second
-/// round): the top-level and module loops called the exact same
-/// per-top-let body.
 fn concretize_top_let(tl: &mut IrTopLet, prog_vt: &mut VarTable, symbols: &SymbolTable) {
     concretize_expr(&mut tl.value, prog_vt, symbols, &Ty::Unknown);
     if !tl.value.ty.has_unresolved_deep() {
@@ -137,8 +64,6 @@ fn concretize_top_let(tl: &mut IrTopLet, prog_vt: &mut VarTable, symbols: &Symbo
     }
 }
 
-/// Phase 1: Resolve top_lets first so their types are available
-/// when functions reference cross-module let values.
 fn concretize_top_lets(program: &mut IrProgram, prog_vt: &mut VarTable, symbols: &SymbolTable) {
     for tl in &mut program.top_lets {
         concretize_top_let(tl, prog_vt, symbols);
@@ -150,17 +75,8 @@ fn concretize_top_lets(program: &mut IrProgram, prog_vt: &mut VarTable, symbols:
     }
 }
 
-/// A top-let's identity: its declaring module (`module_origin`, None for the
-/// entry program) and its name in the exact SOURCE spelling. The use-site
-/// synthetic Var carries both (`lower/expressions_block.rs`
-/// `module_top_let_var`, #3316): folding case would hand `BUF`'s type to a
-/// use of `buf`, and dropping the module handed one module's `cell` type to
-/// a use of another module's `cell` (#3688).
 type TopLetKey = (Option<String>, String);
 
-/// Collect every resolved top-let's type (top-level and per-module), keyed
-/// by [`TopLetKey`].
-/// Extracted from `propagate_top_let_types_by_name` (cog>25 decomposition).
 fn collect_top_let_types(program: &IrProgram, prog_vt: &VarTable) -> std::collections::HashMap<TopLetKey, Ty> {
     let mut top_let_types = std::collections::HashMap::new();
     let lets = program.top_lets.iter().chain(program.modules.iter().flat_map(|m| m.top_lets.iter()));
@@ -171,10 +87,6 @@ fn collect_top_let_types(program: &IrProgram, prog_vt: &VarTable) -> std::collec
     top_let_types
 }
 
-/// The type a use-site entry takes: its own top-let's, found by module and
-/// name. A use whose module spelling matches no declaration falls back to
-/// the name only when exactly one top-let carries it, so it can never take
-/// another module's type.
 fn top_let_type_for<'a>(types: &'a std::collections::HashMap<TopLetKey, Ty>, origin: &Option<String>, name: &str) -> Option<&'a Ty> {
     if let Some(ty) = types.get(&(origin.clone(), name.to_string())) {
         return Some(ty);
@@ -198,8 +110,6 @@ fn propagate_top_let_types_by_name(program: &IrProgram, prog_vt: &mut VarTable) 
     }
 }
 
-/// Phase 2: Now resolve functions (which may reference cross-module lets
-/// whose VarTable types are now populated).
 fn concretize_fn_bodies(program: &mut IrProgram, prog_vt: &mut VarTable, symbols: &SymbolTable) {
     for func in &mut program.functions {
         let ret = func.ret_ty.clone();
@@ -213,16 +123,8 @@ fn concretize_fn_bodies(program: &mut IrProgram, prog_vt: &mut VarTable, symbols
     }
 }
 
-// ── Symbol table ────────────────────────────────────────────────────
-
 struct SymbolTable {
-    /// (module_name, func_name) → return type
-    /// "" as module means top-level (for CallTarget::Named).
     sigs: std::collections::HashMap<(String, String), Ty>,
-    /// Record and record-payload variant case field types.
-    /// Keyed by the record / case name (matches `IrExprKind::Record.name`).
-    /// Used to push an expected element / payload type down into empty
-    /// list / map literals whose own inference left them `Unknown`.
     record_fields: std::collections::HashMap<String, Vec<(almide_base::intern::Sym, Ty)>>,
 }
 
@@ -234,10 +136,7 @@ impl SymbolTable {
         self.sigs.get(&(String::new(), func.to_string()))
     }
     fn lookup_field(&self, record: &str, field: &str) -> Option<&Ty> {
-        // Try exact name first, then scan all records for matching field
         let fs = self.record_fields.get(record).or_else(|| {
-            // Cross-module type alias mismatch: Named("R") vs registered "Tween".
-            // Fallback: find any record that has the requested field.
             self.record_fields.values().find(|fields| {
                 fields.iter().any(|(n, _)| n.as_str() == field)
             })

@@ -1,11 +1,3 @@
-//! #4902: `list.push` on a list field of a `mut` record parameter grows the
-//! field's own list on the certified native render — the field is taken out
-//! of the parameter and extended — instead of copying the whole list into a
-//! fresh one on every push (a build loop was quadratic). Whether the pushed
-//! element reads the record's other fields does not matter. A `+` on the field
-//! whose result is a new list while the field is read again afterwards keeps
-//! the copy: the field still holds its own list.
-
 fn certified(src: &str) -> String {
     let src = src.to_string();
     std::thread::Builder::new()

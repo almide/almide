@@ -1,17 +1,3 @@
-//! NATIVE-leg regression pins for the #1549/#1550/#1551 batch (23a679a03).
-//!
-//! All three were NATIVE Rust codegen bugs (check green, rustc E0308/E0596):
-//! the spec/ fixtures carrying the same shapes run on the WASM leg — which
-//! never executes the broken code path — so a corpus file alone asserts
-//! nothing for them (A/B-verified: the pre-fix compiler passes the wasm-leg
-//! fixtures). Same doctrine as tests/effect_tail_generic_bound_test.rs:
-//! a RUST-target property pins at the compiler level, spec/ pins the
-//! cross-target behavior.
-//!
-//! Each test compiles + runs the exact repro shape on the NATIVE target and
-//! asserts the output; on the pre-fix compiler each fails at the generated-
-//! Rust build (A/B-verified against 23a679a03^ via ALMIDE_BIN).
-
 use std::io::Write;
 use std::path::Path;
 use std::process::Command;
@@ -27,12 +13,9 @@ fn almide_bin() -> String {
     "almide".to_string()
 }
 
-/// Write `files` under a temp package dir, `almide run` (NATIVE target) the
-/// first one, assert it prints `expected`.
 fn run_prints(name: &str, files: &[(&str, &str)], expected: &str) {
     let dir = std::env::temp_dir().join(format!("almd_ddd_pins_{name}_{}", std::process::id()));
     std::fs::create_dir_all(dir.join("src")).unwrap();
-    // `import self.m` resolves through the package manifest.
     std::fs::write(
         dir.join("almide.toml"),
         "[package]\nname = \"pins\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [\"IO.stdout\"]\n",
@@ -58,10 +41,6 @@ fn run_prints(name: &str, files: &[(&str, &str)], expected: &str) {
     assert_eq!(stdout.trim_end(), expected, "[{name}] wrong output");
 }
 
-/// #1549: a convention method's receiver BORROW MODE crosses the module
-/// boundary — `fn Box.twice(self)` in a submodule is emitted by-reference,
-/// and a method-form call from the main module used to pass by value
-/// (rustc E0308 pre-fix).
 #[test]
 fn cross_module_receiver_borrow_mode_native() {
     run_prints(
@@ -81,9 +60,6 @@ fn cross_module_receiver_borrow_mode_native() {
     );
 }
 
-/// #1549 (mut leg): the MUT-receiver convention's signature must mirror under
-/// both the dotted and bare emit keys, or the cross-module caller's borrow
-/// classification misses it (rustc E0308 pre-fix).
 #[test]
 fn cross_module_mut_receiver_native() {
     run_prints(
@@ -109,9 +85,6 @@ fn cross_module_mut_receiver_native() {
     );
 }
 
-/// #1550: a WHOLE-parameter assignment to a `mut` param must emit the
-/// write-back through the &mut binding (`*p = …`), not a plain rebind
-/// (rustc E0308 pre-fix; the caller would also never see the new value).
 #[test]
 fn mut_param_whole_assign_native() {
     run_prints(
@@ -132,9 +105,6 @@ fn mut_param_whole_assign_native() {
     );
 }
 
-/// #1551: monomorphizing a `mut` param with a protocol bound must keep its
-/// by-reference calling convention (rustc E0596 pre-fix), and the mutation
-/// must be visible at the caller after the generic call.
 #[test]
 fn mut_param_protocol_bound_native() {
     run_prints(
@@ -162,10 +132,6 @@ fn mut_param_protocol_bound_native() {
     );
 }
 
-/// #1560: a borrowed-param RHS stored into a field or an indexed slot
-/// (`t.name = s`, `xs[0] = s` where `s: String` renders as `&str`) must own
-/// via the #624 coercion exactly as a Bind's initializer does (rustc E0308
-/// pre-fix; wasm was always correct — native-only emit).
 #[test]
 fn borrowed_param_field_and_index_assign_native() {
     run_prints(

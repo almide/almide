@@ -40,20 +40,6 @@ pub const PAYLOAD: u32 = 12;
 /// backend must too).
 pub const NULL_ADDR: u32 = 0;
 
-// ── sum layout (payload-relative) ───────────────────────────────────────
-//
-// Option[T]: `none` IS `NULL_ADDR` — no block, no tag. `some(v)` is a block
-// whose payload holds the value slot directly at `OPTION_FIELD`.
-// Nesting is representable: `some(none)` is a block whose slot holds
-// NULL_ADDR — distinct from the OUTER `none` (which is no block at all).
-// (An earlier revision of this comment overclaimed unrepresentability;
-// corrected 2026-08-20 when the wasm backend generalized element types.)
-//
-// Result[T, E]: a block with a 4-byte tag at `SUM_TAG` (0 = Ok, 1 = Err)
-// and the value slot at `SUM_FIELD` (8-byte slot, uniform for both sides).
-// This shape — tag word, padding, fields — is the one user-defined
-// variants will generalise.
-
 /// Option's value slot, payload-relative.
 pub const OPTION_FIELD: u32 = 0;
 /// Sum tag word, payload-relative (Result: 0 = Ok, 1 = Err).
@@ -113,7 +99,6 @@ pub fn layout_doc() -> String {
 mod tests {
     use super::*;
 
-    /// Header fields are contiguous, non-overlapping, and end at PAYLOAD.
     #[test]
     fn header_is_contiguous_and_ends_at_payload() {
         let mut cursor = 0;
@@ -124,18 +109,11 @@ mod tests {
         assert_eq!(cursor, PAYLOAD, "header does not end at PAYLOAD");
     }
 
-    /// The deliberate pin: a layout change must re-pin this constant in the
-    /// same commit, making every layout change loud and reviewed.
     #[test]
     fn digest_is_pinned() {
-        // Re-pinned 2026-08-19: sum layout added (OPTION_FIELD / SUM_TAG /
-        // SUM_FIELD) for unit-6 stage 3 — an intentional-change event, see
-        // PORTLOG.md.
         assert_eq!(layout_digest(), 6642309021484683773, "layout changed — re-pin deliberately");
     }
 
-    /// Packing pins: mixed widths align 8-byte slots and tail-pad to 4.
-    /// A deliberate packing change must re-pin these expectations.
     #[test]
     fn field_packing_is_pinned() {
         assert_eq!(pack_fields(&[]), (vec![], 0));

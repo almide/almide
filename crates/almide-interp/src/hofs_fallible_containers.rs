@@ -1,10 +1,3 @@
-// ── hofs.rs, part 6: the map / set / option fallible carriers (#3163) ──
-//
-// include!-spliced via `hofs_fallible.rs`. A `Value::Map` is its insertion-
-// ordered `(k, v)` vec and a `Value::Set` its insertion-ordered element vec
-// (the AlmideMap determinism contract), so a walk over the backing vec IS the
-// order the stdlib bodies walk, and the first err is the same element.
-
 impl<'a> Interpreter<'a> {
     fn recv_entries(a: &[Value]) -> Result<Rc<Vec<(Value, Value)>>, Flow> {
         match a.first() {
@@ -29,9 +22,6 @@ impl<'a> Interpreter<'a> {
         }
     }
 
-    /// The `((k, v)) -> Bool` cells — the entry as one tuple (R-map-09).
-    /// `FindIndex` answers the entry itself and `Partition` the kept entries,
-    /// which is `find` / `filter`.
     fn try_pred_entries(&mut self, a: &[Value], p: TryPred) -> Flow {
         let entries = match Self::recv_entries(a) {
             Ok(e) => e,
@@ -104,9 +94,6 @@ impl<'a> Interpreter<'a> {
         ok_val(acc)
     }
 
-    /// `update(m, key, f)` / `upsert(m, key, init, f)`: a present key's value
-    /// through `f` in place; an absent one unchanged (update) or appended as
-    /// `init` (upsert), without calling `f`.
     fn hof_try_map_update(&mut self, a: &[Value], upsert: bool) -> Flow {
         let entries = match Self::recv_entries(a) {
             Ok(e) => e,
@@ -143,8 +130,6 @@ impl<'a> Interpreter<'a> {
             "fold" => self.hof_try_fold(a),
             "map" | "filter" => {
                 let flow = if hof == "map" { self.hof_try_map(a) } else { self.hof_try_filter(a) };
-                // The list carrier's `ok(list)`, rebuilt as the set the
-                // stdlib body's `set.from_list` makes (dedup, first kept).
                 match flow {
                     Flow::Value(Value::Result(Ok(v))) => match *v {
                         Value::List(xs) => {

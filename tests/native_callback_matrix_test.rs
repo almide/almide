@@ -1,4 +1,3 @@
-//! Callback ABI regressions: exact bytes on certified native, v0, wasm and IR.
 use std::process::Command;
 
 #[test]

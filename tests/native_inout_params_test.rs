@@ -1,9 +1,3 @@
-//! A `mut` buffer param on the native render is lent `&mut` by its caller
-//! (crate almide-mir `native_inout`): the callee pushes into the caller's own
-//! buffer, as the standard codegen does, instead of returning it in a tuple
-//! the call site writes back. A shape outside the convention keeps the
-//! move-mode tuple, and every program prints what the other legs print.
-
 fn render(src: &str) -> Result<String, String> {
     let src = src.to_string();
     std::thread::Builder::new()
@@ -14,7 +8,6 @@ fn render(src: &str) -> Result<String, String> {
         .unwrap()
 }
 
-/// The rendered header line of the fn named `almd_<name>`.
 fn header_of(out: &str, name: &str) -> String {
     let head = format!("fn almd_{name}(");
     out.lines()
@@ -93,7 +86,6 @@ fn a_mut_list_param_is_lent_and_pushed_in_place() {
     assert_eq!(run_native(PUSH), "435 11 29\n");
 }
 
-/// The body of the rendered fn named `almd_<name>`, up to the next fn.
 fn body_of(out: &str, name: &str) -> String {
     let head = format!("fn almd_{name}(");
     let mut lines = out.lines().skip_while(|l| !l.trim_start().starts_with(&head));
@@ -106,13 +98,9 @@ fn a_dying_result_gives_up_its_err_by_value_and_its_consumer_frees_it_in_each_ar
     let out = render(PUSH).expect("renders");
     for name in ["add", "add_arg"] {
         let body = body_of(&out, name);
-        // The err payload leaves the carrier with it: no `Default` written back
-        // through `&mut` into a carrier about to be dropped.
         assert!(!body.contains("std::mem::take(v)"), "{name} moves the err out by value:\n{body}");
         assert!(body.contains("{ Err(v) => v, Ok(_) => unreachable!() }"), "{name}:\n{body}");
     }
-    // main's two consumers each free their Result in both arms of its match,
-    // not at the end of the round past the other call.
     let main = out.lines().skip_while(|l| !l.starts_with("fn main(")).collect::<Vec<_>>().join("\n");
     assert_eq!(main.matches("drop(v").count(), 4, "{main}");
     assert_eq!(run_native(PUSH), "435 11 29\n");
@@ -156,7 +144,6 @@ fn a_lent_buffer_rebound_in_one_arm_and_lent_on_reaches_the_caller() {
     assert!(header_of(&out, "step").contains("&mut AlmideList<i64>"), "{out}");
     assert!(out.contains("almd_note(&mut *"), "the lent buffer is lent on:\n{out}");
     assert!(out.contains("*v0 = "), "the rebind writes the caller's buffer:\n{out}");
-    // The fallible join is declared unset: no `Ok(0)` built and dropped per call.
     assert!(!body_of(&out, "step").contains("= Ok(0);"), "{out}");
     assert_eq!(run_native(RESET), "156 4 6\n");
 }
@@ -213,8 +200,6 @@ effect fn main() -> Unit = {
 
 #[test]
 fn a_var_bound_to_a_string_literal_is_lent_and_read_back_after_the_call() {
-    // The render reads the lowered fns' own in-out params: a lent literal is
-    // rebound by the call, never printed as the literal it started at.
     let out = render(LITERAL).expect("renders");
     for name in ["shout", "tag"] {
         assert!(header_of(&out, name).contains("&mut AlmideString"), "{name} borrows the caller's string:\n{out}");
@@ -253,9 +238,6 @@ effect fn main() -> Unit = {
 
 #[test]
 fn a_rebound_in_out_param_moves_its_old_value_into_the_op() {
-    // `p = op(p, ..)` through `&mut`: the old value leaves the caller's place
-    // (`std::mem::take`) into the op's by-value form and the rebind writes the
-    // result back — never a whole copy per rebind (#4582 on this render).
     let out = render(REBIND).expect("renders");
     for name in ["adds", "puts", "grows", "tags", "maybe"] {
         let body = body_of(&out, name);
@@ -308,8 +290,6 @@ effect fn main() -> Unit = {
 
 #[test]
 fn a_mut_record_param_is_lent_and_its_scalar_fields_written_in_place() {
-    // A record `mut` param is the caller's place behind `&mut`, as a buffer
-    // is: a scalar field write stores into it, the record is never rebuilt.
     let out = render(RECORD).expect("renders");
     for name in ["spend", "enter", "leave"] {
         assert!(header_of(&out, name).contains("&mut AlmdRec"), "{name} borrows the caller's record:\n{out}");
@@ -356,10 +336,6 @@ effect fn main() -> Unit = {
 
 #[test]
 fn a_mut_record_param_moves_a_rebound_heap_field_out_of_the_place() {
-    // `b.f = op(b.f, ..)` on a lent record: the field leaves the caller's
-    // record into the op and the rest moves into the rebuilt record, which
-    // `*p = ..` writes back; no field is copied. Several in-out params and
-    // a non-tail self call lend the places on.
     let out = render(RECORD_HEAP).expect("renders");
     for name in ["count", "two", "early"] {
         assert!(header_of(&out, name).contains("&mut AlmdRec"), "{name} borrows the caller's record:\n{out}");
@@ -401,8 +377,6 @@ effect fn main() -> Unit = {
 
 #[test]
 fn a_record_field_passed_to_a_mut_param_lends_its_place() {
-    // `spend(st.budget, x)` writes the caller's field: the call lends the
-    // field's place (`&mut v0.f1`), never a copy whose writes would be lost.
     let out = render(FIELD_LEND).expect("renders");
     assert!(header_of(&out, "spend").contains("&mut AlmdRec"), "{out}");
     let step = body_of(&out, "step");
@@ -453,8 +427,6 @@ effect fn main() -> Unit = {
 
 #[test]
 fn a_closure_that_only_reads_a_mut_param_for_one_call_keeps_it_lent() {
-    // `ctx |> list.map((t) => zonk(st, t))`: the closure reads the place and
-    // dies with the call, so `st` stays lent `&mut` and is lent on after it.
     let out = render(CLOSURE_READ).expect("renders");
     for name in ["new_meta", "settle", "by_simp", "checked"] {
         assert!(header_of(&out, name).contains("&mut AlmdRec"), "{name} borrows the caller's record:\n{out}");
@@ -496,8 +468,6 @@ effect fn main() -> Unit = {
 
 #[test]
 fn a_bind_of_a_mut_param_snapshots_the_place_and_keeps_it_lent() {
-    // `var trial = sol` owns a copy of what the place holds; the trial is
-    // lent on, and only the fields written back reach the caller.
     let out = render(TRIAL).expect("renders");
     assert!(header_of(&out, "same").contains("&mut AlmdRec"), "{out}");
     assert_eq!(run_native(TRIAL), "true false true 4 3 0\n");
@@ -543,8 +513,6 @@ effect fn main() -> Unit = {
 
 #[test]
 fn a_tail_call_that_passes_each_place_on_as_itself_keeps_it_lent() {
-    // `walk(xs, i + 1, st)`: the loop rewrite carries `xs` and `i`; `st` is
-    // the same place on every iteration, so it stays lent `&mut`.
     let out = render(TAIL).expect("renders");
     for name in ["fill", "walk", "deep"] {
         assert!(header_of(&out, name).contains("&mut "), "{name} borrows the caller's place:\n{out}");
@@ -587,8 +555,6 @@ effect fn main() -> Unit = {
 
 #[test]
 fn a_lend_beside_a_branching_operand_binds_the_operand_first() {
-    // `spend(k, map.get(m, k) ?? 7, st.bu)`: the `??` operand is bound to a
-    // `let` before the call, so the call lends the field beside plain values.
     let out = render(OPERANDS).expect("renders");
     for name in ["step", "parse_all", "spend"] {
         assert!(header_of(&out, name).contains("&mut "), "{name} borrows the caller's place:\n{out}");
@@ -627,8 +593,6 @@ effect fn main() -> Unit = {
 
 #[test]
 fn a_local_read_by_a_closure_for_one_stdlib_call_stays_lendable() {
-    // `ks |> list.map((k) => look(sol, k))` reads the local `sol` for the call
-    // alone, so `sol` is still lent `&mut` to `bind` around it.
     let out = render(LOCAL_READ).expect("renders");
     for name in ["bind"] {
         assert!(header_of(&out, name).contains("&mut "), "{name} borrows the caller's place:\n{out}");
@@ -667,8 +631,6 @@ effect fn main() -> Unit = {
 
 #[test]
 fn a_closure_passed_to_a_user_fn_that_cannot_keep_it_keeps_the_param_lent() {
-    // `compile(xs, (nm) => known(env, nm), 100)`: `compile` answers a list and
-    // has no `mut` param, so the closure dies with the call.
     let out = render(USER_CALLBACK).expect("renders");
     for name in ["defs", "add"] {
         assert!(header_of(&out, name).contains("&mut "), "{name} borrows the caller's place:\n{out}");
@@ -711,8 +673,6 @@ effect fn main() -> Unit = {
 
 #[test]
 fn a_let_bound_closure_used_before_the_next_write_keeps_the_param_lent() {
-    // `let member = (n) => known(env, n)` is only passed to `encode`, which is
-    // evaluated before the loop body lends `env` to `add` again.
     let out = render(LET_CLOSURE).expect("renders");
     for name in ["family", "add"] {
         assert!(header_of(&out, name).contains("&mut "), "{name} borrows the caller's place:\n{out}");
@@ -750,8 +710,5 @@ effect fn main() -> Unit = {
 
 #[test]
 fn a_param_in_a_write_back_cell_is_never_lent_in_place() {
-    // `wc_match` is refused (a sibling reads `f` beside its lend), so it keeps
-    // `s` in the write-back cell its closure reads: `bumpv(s, ..)` inside it
-    // must not lend a copy of the cell's record.
     assert_eq!(run_native(CELL_SIBLING), "11 n=8 xs=[109, 110]\n[1] 3 3\n");
 }

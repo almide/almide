@@ -1,37 +1,3 @@
-//! The CI slice: ONE switch for every corpus-iterating gate (owner decision,
-//! 2026-10-25: "heavy CI jobs run thoroughly only when going into main; on
-//! other PRs, run them light").
-//!
-//! `ALMIDE_CI_SLICE=k` (k > 1) makes a gate judge a commit-rotated 1-in-k
-//! slice of its fixtures plus every fixture the change itself touches. Unset
-//! or `1` is the full run, and a full run behaves exactly as before the
-//! switch existed. CI sets `k` on `pull_request` / `merge_group` events whose
-//! base is not `main`; pushes to develop and main, tags, the schedule,
-//! `workflow_dispatch` and every PR into main run full.
-//!
-//! The selection is a property of the FIXTURE, not of the list it sits in: a
-//! fixture is in the slice when `(hash(key) + offset) % k == 0`, where `key`
-//! is its repo-relative path and `offset` comes from the first 7 hex digits of
-//! `ALMIDE_CI_SEED` (the commit sha). So one fixture is in or out of the slice
-//! in every gate at once, a gate over the run manifest and a gate over
-//! `ls spec/wasm_cross` agree, and consecutive commits judge different
-//! residue classes. `scripts/lib/ci-slice.sh` computes the same hash (the
-//! `bash_twin_selects_what_rust_selects` test pins the two to each other).
-//!
-//! What a slice must NOT do, and what the helpers below exist for:
-//!   - judge a whole-corpus property against a partial: staleness ("no row
-//!     without a fixture"), completeness ("every fixture has a row") and
-//!     whole-corpus ceilings run only when [`full_run`] is true;
-//!   - rewrite a committed ledger: [`refuse_regen`] panics under a slice;
-//!   - pass vacuously: [`select`] never returns an empty slice of a non-empty
-//!     list, and prints `kept N of M`, so the number judged is on the log.
-//!
-//! The change's own fixtures: `ALMIDE_CI_TOUCHED` (a file of repo-relative
-//! paths, written once per job by `scripts/ci-slice-prepare.sh`), else
-//! `git diff --name-only $ALMIDE_CI_BASE HEAD`. Under CI (`CI=true`) a slice
-//! with neither is refused — a slice that silently left out the fixture the
-//! PR changed would be the cheapest way to land a broken one.
-
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
 
@@ -114,9 +80,6 @@ fn touched_paths() -> BTreeSet<String> {
     BTreeSet::new()
 }
 
-/// Does `path` (a changed file) touch the fixture `key`? The fixture itself,
-/// a file under it (a case directory), or a sibling sharing its stem
-/// (`foo.almd` and `foo.stdout`, `foo.expected`).
 fn touches(path: &str, key: &str) -> bool {
     let path = path.strip_prefix("als/").unwrap_or(path);
     let key = key.strip_prefix("./").unwrap_or(key);
@@ -130,7 +93,6 @@ fn touches(path: &str, key: &str) -> bool {
 }
 
 impl CiSlice {
-    /// The rotated residue: 0 means "in the slice".
     fn rank(&self, key: &str) -> u64 {
         (slice_hash(key.strip_prefix("./").unwrap_or(key)) + self.offset) % self.k
     }
@@ -250,8 +212,6 @@ mod tests {
         assert_eq!(slice_hash("ab"), 97 * 31 + 98);
     }
 
-    /// The bash twin (scripts/lib/ci-slice.sh) selects exactly what this
-    /// module selects, over the real corpus file names and several offsets.
     #[test]
     fn bash_twin_selects_what_rust_selects() {
         let root = crate::workspace_root(env!("CARGO_MANIFEST_DIR"));

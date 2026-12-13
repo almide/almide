@@ -12,8 +12,6 @@
 //! `unsafe_op_in_unsafe_fn`. `almide_str.rs` is written to the same splice discipline
 //! as almide-rt-core, so the runtime can `include!` it verbatim.
 
-// ADR-0037's list block is spliced after the string block (it shares the
-// marking window and the imports), so the crate builds them as one module too.
 mod almide_str {
     include!("almide_str.rs");
     include!("almide_list.rs");
@@ -31,12 +29,9 @@ pub const SOURCE: &str = include_str!("almide_str.rs");
 /// once the native renderer spells lists with it.
 pub const LIST_SOURCE: &str = include_str!("almide_list.rs");
 
-/// `almide_list![a, b, c]`, `almide_list![]` and `almide_list![x; n]`: the `vec!` forms, building an `AlmideList`.
 #[macro_export]
 macro_rules! almide_list {
     () => { $crate::AlmideList::new() };
-    // One block at its final capacity, filled in place; an all-zero element of a type
-    // valid when zeroed allocates it zeroed (AlmideZeroValid).
     ($x:expr; $n:expr) => {{
         #[allow(unused_imports)]
         use $crate::{AlmideListFill as _, AlmideListFillZeroed as _};

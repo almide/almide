@@ -1,33 +1,5 @@
-//! C-461 (#4006, owner ruling 2026-11-24 W1): an `@extern` fn with no binding
-//! for the native target and no Almide body has nothing a native binary could
-//! run. Declared only for another target (`@extern(wasm, "js", ...)`, the JS
-//! host's hook), it lowered to a typed hole the native build compiled into an
-//! abort, and that build succeeded through the unverified codegen. The native
-//! routes (`build`, `run`, `bench`, `verify --mir`, and `check --target
-//! native`, which reports their verdict) refuse such a fn at check time
-//! instead, with E081, before any render, when the program's native roots reach it
-//! (`reachability::reachable_native_program`: `main`, `@export(c)` fns,
-//! top-level `let` initializers). A fn that also declares `@extern(rust, ...)`
-//! or `@extern(c, ...)` binds through that; one with an Almide body runs the
-//! body natively. Plain `almide check` stays the language check every target
-//! shares, so a program written for the JS host checks clean; `--target wasm`
-//! / `--target wasi` judge their own routes.
-//!
-//! The same routes refuse, with their own diagnostics, the two shapes the
-//! verified native render has no form for (owner ruling 2026-11-24: before
-//! a wall became a build error, each known shape outside the corpus is
-//! rendered or refused here): an `@extern(rust)` fn returning a `Region`
-//! (E090) and a `Set` whose element holds a nested `Float` (E081).
-//!
-//! They also refuse a reachable call into a fn whose `@targets` declaration
-//! leaves out the native build being made (E081, owner ruling 2026-12-09; crates/almide-types
-//! `stdlib_info::targets`).
-
 use almide::ir::{IrExprKind, IrFunction, IrProgram};
 
-/// The fns `ir`'s native program reaches that have no native implementation,
-/// as `(name, declared attrs, line in the entry file)`, in declaration order
-/// (a module's fn names its module instead of a line of the entry).
 fn unbound(ir: &IrProgram) -> Vec<(String, String, Option<usize>)> {
     let reachable = almide::codegen::reachability::reachable_native_program(ir);
     let is_reachable = |module: Option<&str>, name: &str| {
@@ -56,19 +28,12 @@ fn unbound(ir: &IrProgram) -> Vec<(String, String, Option<usize>)> {
     top.chain(modules).collect()
 }
 
-/// For a test run, which builds for this host: the refusal of every call a
-/// test reaches into a fn whose `@targets` leaves this host's native build out
-/// (a `linux` fn on macOS, ADR-0044). The run skips such a file, as the wasm
-/// leg skips one its declarations keep off wasm (#5149).
 pub(crate) fn declared_off_this_host(ir: Option<&IrProgram>) -> Result<(), String> {
     let Some(ir) = ir else { return Ok(()) };
     let off = declared_refusals(fns_among(ir, &almide::codegen::reachability::reachable_fn_names(ir)));
     if off.is_empty() { Ok(()) } else { Err(off.join("\n")) }
 }
 
-/// The refusal text of each fn whose `@targets` leaves out the native build
-/// being made (owner ruling 2026-12-09; `linux` is the build for Linux alone,
-/// ADR-0044).
 fn declared_refusals(fns: Vec<(String, &IrFunction, Option<usize>)>) -> Vec<String> {
     let os = super::native_target::target_os();
     let route = if os == std::env::consts::OS { "the native target".to_string() } else { format!("the native target for {os}") };
@@ -80,8 +45,6 @@ fn declared_refusals(fns: Vec<(String, &IrFunction, Option<usize>)>) -> Vec<Stri
         .collect()
 }
 
-/// The fns the native program reaches, as `(display name, fn, line in the
-/// entry file)`, in declaration order.
 fn reachable_fns(ir: &IrProgram) -> Vec<(String, &IrFunction, Option<usize>)> {
     fns_among(ir, &almide::codegen::reachability::reachable_native_program(ir))
 }
@@ -101,12 +64,6 @@ fn fns_among<'a>(ir: &'a IrProgram, reachable: &std::collections::HashSet<String
     top.chain(modules).collect()
 }
 
-/// #4006 (owner ruling 2026-11-24, the flip): a reachable `@extern(rust)` fn
-/// whose return carries a `Region`. The Rust host ABI lends a Region IN as its
-/// `(ptr, len)` for the call; nothing defines a Region coming OUT of a Rust
-/// host (whose allocation, which length, who frees it), so a native binary
-/// has no verified form for it. `@extern(c)` states those with
-/// `@region(len = …, release = "…")` (ADR-0031 D2).
 fn rust_region_returns(ir: &IrProgram) -> Vec<(String, Option<usize>)> {
     use almide::types::extern_abi::{is_region, native_extern_kind, NativeExtern};
     reachable_fns(ir)
@@ -119,15 +76,6 @@ fn rust_region_returns(ir: &IrProgram) -> Vec<(String, Option<usize>)> {
         .collect()
 }
 
-/// #4006 (owner ruling 2026-11-24, the flip): a `Set` whose element holds a
-/// `Float` the native render has no key equality for. Set membership is the
-/// collection key equality (ALS-C11, ADR-0039: every NaN one key, -0.0 the
-/// key 0.0). A top-level `Float` element and a `List` / `Option` of Floats
-/// hold real floats in the set, and a record, tuple or variant whose Float
-/// components are its own fields (a Float, a `List[Float]`, or such a type)
-/// writes canonical key bytes; all are served. A Float deeper inside a runtime
-/// container (`Set[List[List[Float]]]`, a record field `Option[Float]`) rides
-/// a lane the render cannot tell from an Int one, so the set is refused.
 fn inexact_sets(ir: &IrProgram) -> Vec<(String, String, Option<usize>)> {
     use almide::ir::{IrExpr, IrStmt, IrStmtKind, IrTypeDecl, IrTypeDeclKind, IrVariantKind, IrVisitor};
     use almide::types::{Ty, TypeConstructorId};
@@ -153,9 +101,6 @@ fn inexact_sets(ir: &IrProgram) -> Vec<(String, String, Option<usize>)> {
             _ => false,
         })
     }
-    // A generated type whose every Float-holding field is a Float, a
-    // `List[Float]`, or such a type again (render_native_eq.rs
-    // `float_key_type`).
     fn keyed(t: &Ty, decls: &[&IrTypeDecl], seen: &mut Vec<String>) -> bool {
         let field = |f: &Ty, seen: &mut Vec<String>| {
             !holds_float(f, decls, &mut Vec::new())
@@ -186,7 +131,6 @@ fn inexact_sets(ir: &IrProgram) -> Vec<(String, String, Option<usize>)> {
             _ => false,
         }
     }
-    // A List or Option of Floats: the native set holds its real floats.
     fn float_carrier(t: &Ty) -> bool {
         matches!(t, Ty::Applied(TypeConstructorId::List | TypeConstructorId::Option, a) if a.len() == 1 && matches!(a[0], Ty::Float | Ty::Float32 | Ty::Float64))
     }
@@ -232,7 +176,6 @@ fn inexact_sets(ir: &IrProgram) -> Vec<(String, String, Option<usize>)> {
         .collect()
 }
 
-/// The refusals for `ir` on the native target, one error text per fn.
 pub(crate) fn refusals(ir: &IrProgram, file: &str) -> Vec<(&'static str, String)> {
     let at = |line: Option<usize>| line.map(|l| format!("\n  --> {file}:{l}")).unwrap_or_default();
     let unbound = unbound(ir).into_iter().map(|(name, attrs, line)| {
@@ -264,7 +207,6 @@ pub(crate) fn refusals(ir: &IrProgram, file: &str) -> Vec<(&'static str, String)
     unbound.chain(regions).chain(sets).chain(declared).collect()
 }
 
-/// Print `ir`'s native refusals; `Err` when there was one.
 pub(crate) fn check(ir: &IrProgram, file: &str) -> Result<(), ()> {
     let rows = refusals(ir, file);
     for (_, text) in &rows {

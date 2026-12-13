@@ -1,15 +1,4 @@
-// ── display.rs, the hold-depth budget ──
-//
-// include!-spliced into `display.rs` at module level (the 800-line file
-// discipline). The imports are display.rs's own.
-
 impl Emitter<'_> {
-    /// `got`'s display at the cursor. A structural container whose inlined
-    /// holds would exceed what the i32 pool has left (a list holds three per
-    /// level, so eight nested lists under an `assert_eq` walled) becomes a
-    /// call to its outlined `$displayty_<ety>` helper on a fresh pool.
-    /// Containers ignore `nested` (their children are always nested), so
-    /// the helper is keyed by type and use-site IR alone.
     fn emit_display_at(
         &mut self,
         got: SliceTy,
@@ -17,9 +6,6 @@ impl Emitter<'_> {
         ir: Option<&Ty>,
         path: &mut Vec<u32>,
     ) -> Result<(), EmitError> {
-        // A runtime-backed type shows its DECLARED repr (#4204), at any depth:
-        // its self-hosted carrier (`HttpRequest` is a `List[String]`) holds
-        // what the repr hides, so the carrier's own display never runs.
         if let Some(i) = self.declared_repr_fn(ir) {
             return self.emit_declared_repr(i, None);
         }
@@ -42,21 +28,12 @@ impl Emitter<'_> {
         Ok(())
     }
 
-    /// Whether the display of a NON-recursive named type should become a
-    /// call to its `$display_<ti>` helper instead of inlining: its inlined
-    /// shape would hold more i32 slots than the pool has left (a chain of
-    /// records each holding nested lists — the display twin of #3450).
-    /// Anonymous record shapes stay inline: their leaves read the IR type
-    /// from the use site, which a helper keyed by `ti` would not see.
     fn display_outlines(&self, ti: u32, path: &mut Vec<u32>) -> bool {
         !self.types.name_of(ti).is_empty()
             && self.hold_i32_depth + self.display_hold_need(SliceTy::Named(ti), path)
                 > crate::emitter::HOLD_I32_POOL
     }
 
-    /// How many i32 holds inlining `ty`'s display keeps live at its deepest
-    /// point (mirrors `emit_display_at` and its splits; a Named on `path`
-    /// is already a call and holds none).
     fn display_hold_need(&self, ty: SliceTy, path: &mut Vec<u32>) -> u32 {
         match ty {
             SliceTy::Option(h) => 1 + self.display_hold_need(self.types.el(h), path),
@@ -91,10 +68,6 @@ impl Emitter<'_> {
         fields.iter().map(|t| self.display_hold_need(*t, path)).max().unwrap_or(0)
     }
 
-    /// The linked repr function of the runtime-backed type `ir` names
-    /// (#4204), from its row: `stdlib_info::runtime_backed_repr_surface`.
-    /// `None` for every other type, for a user type that shadows the bare
-    /// name, and for a runtime-backed type whose module declares no repr.
     fn declared_repr_fn(&self, ir: Option<&Ty>) -> Option<usize> {
         let Some(Ty::Named(name, args)) = ir else { return None };
         if !args.is_empty() || self.types.by_name.contains_key(name.as_str()) {
@@ -104,21 +77,11 @@ impl Emitter<'_> {
         self.resolve_qualified(&surface)
     }
 
-    /// The runtime-backed value on the stack, appended through its declared
-    /// repr `i` (a `(T) -> String` that borrows its argument). The text it
-    /// hands over is copied into the line and released here — the
-    /// `emit_float_display` discipline.
-    /// `src`: the frame variable the value was read from, when it was — the
-    /// share an owning repr takes is that variable's, moved into the callee
-    /// (`am`, the call-argument convention).
     fn emit_declared_repr(&mut self, i: usize, src: Option<u32>) -> Result<(), EmitError> {
         let info = &self.table.infos[i];
         if info.refuse.is_some() || info.ret != Some(STR) || info.params.len() != 1 {
             return unsup("interp-part:declared-repr-impl");
         }
-        // The display walk only lends the value: a callee that owns its
-        // param releases it at exit, so it gets its own credit first (the
-        // RC-3 callee-owned convention, `lower_conv_arg`).
         let owned = info.param_owned.first().copied().unwrap_or(true);
         let idx = info.wasm_index;
         if owned {
@@ -128,18 +91,12 @@ impl Emitter<'_> {
             {
                 w.poison();
             }
-            // #4278 B1: a value read out of a block (a variant's payload, a
-            // field) hands the repr a share of that slot's occupant, moved
-            // into the callee (`am`).
             if src.is_none() {
                 self.arm_share_stored();
             }
         }
         self.calls.insert(i);
         self.witness_discard();
-        // The repr builds its text with interpolations of its own: publish
-        // this line's cursor so that build starts past what is already here
-        // (the `lower_interp_part` rule).
         self.f
             .instructions()
             .local_get(self.cursor_local)
@@ -162,8 +119,6 @@ impl Emitter<'_> {
     }
 }
 
-/// Build every registered `DisplayTy` body not built yet; true when one was
-/// (a body may register more, so the caller's fixed point runs again).
 fn build_display_ty_helpers(
     table: &FnTable,
     types: &TypeTable,
@@ -183,7 +138,6 @@ fn build_display_ty_helpers(
             .collect()
     };
     for (ety, irk) in &todo {
-        // #2758: the block is lent (param 0); the cursor (param 1) is an i32.
         let hw = crate::witness::helper::HelperWitness::new(format!("<display-ty:{ety}>"), "display", &[0]);
         let ir = work.display_ir(*irk);
         let ty = types.el(crate::ETy::from_index(*ety as usize));

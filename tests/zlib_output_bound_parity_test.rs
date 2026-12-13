@@ -1,21 +1,3 @@
-//! C-390 (R-L0-47, R-zlib-04, #4020): the zlib decoders bound their output,
-//! and the bound is judged in the same stream order on every leg.
-//!
-//! Two probes, each run on native and on wasm:
-//!
-//! - THE DEFAULT BOUND. A compact fixed-Huffman DEFLATE stream (a literal 0,
-//!   then length-258 distance-1 matches: 13 bytes for every 8 matches, so the
-//!   probe rebuilds it with `bytes.repeat`) inflates to exactly 268435456 zero
-//!   bytes, and its one-byte-longer twin to 268435457. Each decoder answers ok
-//!   at the bound and `zlib: output exceeds 268435456 bytes` one past it —
-//!   the compression-bomb shape, about 1.7 MB of input for 256 MiB of output.
-//!   (spec/wasm_cross/zlib_output_bound.almd walks the `_max` bound across a
-//!   small output; this is the default's own number.)
-//! - THE ORDER. Every prefix and every single-byte xor of the three vectors
-//!   tests/zlib_decode_error_parity_test.rs sweeps, decoded under bounds
-//!   inside and around their 133-byte output, must print the same line on both
-//!   legs: where a corrupt or truncated stream meets the bound, the two legs
-//!   name the same failure.
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -174,7 +156,6 @@ fn the_bound_meets_corrupt_and_truncated_input_in_one_order_on_every_leg() {
         .map(|(n, w)| format!("native `{n}` vs wasm `{w}`"))
         .collect();
     assert!(bad.is_empty(), "{} bounded decodes differ (C-390):\n{}", bad.len(), bad.join("\n"));
-    // The sweep reached every outcome class, the bound among them.
     for want in ["err zlib: output exceeds", "ok 133", "incomplete deflate stream", "corrupt deflate stream"] {
         assert!(native.iter().any(|l| l.contains(want)), "no `{want}` line: the sweep did not reach it");
     }

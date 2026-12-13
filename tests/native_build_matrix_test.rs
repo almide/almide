@@ -1,15 +1,3 @@
-//! Native-build gate for matrix programs — the #739 class.
-//!
-//! `almide check` green must imply `almide build` (native) green. Matrix programs
-//! are the one stdlib family excluded from the rlib fast path, so they always take
-//! the self-contained cargo build — a path the spec corpus (wasm-first) and the
-//! rlib-built examples never compile. #739 lived there: the generated crate
-//! embedded almide-kernel's `bridge` module (a stale `Vec<Vec<f64>>` adapter), and
-//! the burn splicer keyed on the alias line INSIDE it, producing invalid Rust for
-//! every native matrix build while check stayed green. This gate builds and RUNS a
-//! matrix program natively — any rustc failure on generated code is a compiler bug
-//! and fails CI.
-
 use std::path::Path;
 use std::process::Command;
 
@@ -22,9 +10,6 @@ fn almide_bin() -> String {
     "almide".to_string()
 }
 
-/// The #739 repro shape: a Matrix built from a nested `list.map` via
-/// `matrix.from_lists`, read back element-wise. Uses stdout only, so the test
-/// needs no preopens or scratch files beyond the build dir.
 const MATRIX_ALMD: &str = r#"fn build(t: Int, d: Int) -> Matrix =
   matrix.from_lists(list.range(0, t) |> list.map((i) =>
     list.range(0, d) |> list.map((j) => float.from(i * d + j))))

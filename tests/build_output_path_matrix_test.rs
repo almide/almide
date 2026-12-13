@@ -1,14 +1,3 @@
-//! `-o` names the output FILE on every native build route (#3349).
-//!
-//! With `--cdylib`, `-o` used to become the Cargo crate name, so an output
-//! path failed (`invalid character '/' in crate name`) and even a bare name
-//! landed in the working directory as `lib<name>.<ext>`. A binary build
-//! always treated `-o` as the file. This matrix pins the one meaning across
-//! routes × output spellings: the artifact is at exactly the path given
-//! (parent directories created), and with no `-o` the default is unchanged —
-//! `<entry>` for a binary, `lib<entry>.<ext>` in the working directory for a
-//! library.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -63,8 +52,6 @@ const ROUTES: &[Route] = &[
     Route { name: "cdylib+repr-c", flags: &["--cdylib", "--repr-c"], library: true },
 ];
 
-/// The output spellings for a case run in `dir`: (label, `-o` value or `None`
-/// for no `-o`, where the artifact must land).
 fn outputs(route: Route, dir: &Path) -> Vec<(&'static str, Option<String>, PathBuf)> {
     let suffixed = if route.library { format!("out/{}", host_lib_file("x")) } else { format!("out/{}", host_exe_file("x")) };
     let default = if route.library { host_lib_file("mylib") } else { host_exe_file("mylib") };
@@ -81,7 +68,6 @@ fn outputs(route: Route, dir: &Path) -> Vec<(&'static str, Option<String>, PathB
     ]
 }
 
-/// Library files the build left in `dir` itself (not in subdirectories).
 fn stray_libraries(dir: &Path, expected: &Path) -> Vec<String> {
     std::fs::read_dir(dir)
         .map(|rd| {
@@ -106,8 +92,6 @@ fn dash_o_is_the_output_file_on_every_native_route() {
     let mut failures = Vec::new();
     for (ri, route) in ROUTES.iter().enumerate() {
         for oi in 0..5 {
-            // Each case gets its own working directory, so a default-named or
-            // misplaced artifact cannot be credited to another case.
             let dir = root.join(format!("{ri}-{oi}"));
             let (label, o, expected) = outputs(*route, &dir).swap_remove(oi);
             std::fs::create_dir_all(&dir).expect("mkdir");

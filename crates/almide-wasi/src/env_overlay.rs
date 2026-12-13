@@ -1,25 +1,3 @@
-//! The env.set overlay log (#1716): the guest-side copy of the environment
-//! that `env.set` writes and `env.get` reads first. The host environment is a
-//! read-only snapshot on every WASI world, as for wasi-libc's `setenv`: a set
-//! is local to the instance and never reaches the host.
-//!
-//! The log is a buffer of `[klen u32][vlen u32][key][val]` entries holding at
-//! most ONE entry per name: a set removes the name's old entry (the tail
-//! slides down over it) before appending, so re-setting a name never grows
-//! the log, and a scan's last match is its only match. The buffer starts as
-//! a fixed page ([`OVERLAY_BYTES`]) and, when an entry does not fit, moves to
-//! a fresh block of twice the capacity (or the need, if larger) bumped off
-//! the guest heap — native has no cap, so neither does the log (C-329). The
-//! abandoned buffer is never reused; the doubling bounds the waste by the
-//! live size. Only a machine that cannot grow memory refuses, with C-197's
-//! out-of-memory line.
-//!
-//! Both stock worlds emit the log through these functions: the p1 shim
-//! (`wasi_shims.rs`, first at `park + OVL`) and the p3 component's env
-//! service (#3223, first on its own page past the park). Only where the
-//! first page lives, how a block is allocated and what an overlay miss falls
-//! through to (p1's `environ_get`, p3's `get-environment` snapshot) differ.
-
 use wasm_encoder::{BlockType, InstructionSink};
 
 use crate::{mem, mem8};
@@ -48,8 +26,6 @@ pub struct ScanLocals {
     pub j: u32,
 }
 
-/// Find the entry whose key equals `a` byte for byte: `best` = its address,
-/// or 0 when the name is not in the log (a buffer never sits at address 0).
 fn emit_find(i: &mut InstructionSink<'_>, log: OverlayLog, l: ScanLocals) {
     let (a_ptr, a_len) = (1u32, 2u32);
     let ScanLocals { p, endp, klen, vlen, best, j } = l;
@@ -61,11 +37,10 @@ fn emit_find(i: &mut InstructionSink<'_>, log: OverlayLog, l: ScanLocals) {
     i.local_get(p).i32_load(mem(0)).local_set(klen);
     i.local_get(p).i32_load(mem(4)).local_set(vlen);
     i.local_get(klen).local_get(a_len).i32_eq().if_(BlockType::Empty);
-    // byte compare key at p+8 vs a_ptr
     i.i32_const(0).local_set(j);
     i.block(BlockType::Empty).loop_(BlockType::Empty);
     i.local_get(j).local_get(klen).i32_ge_u().if_(BlockType::Empty);
-    i.local_get(p).local_set(best); // full match
+    i.local_get(p).local_set(best);
     i.br(2);
     i.end();
     i.local_get(p).i32_const(8).i32_add().local_get(j).i32_add().i32_load8_u(mem8(0));
@@ -78,15 +53,12 @@ fn emit_find(i: &mut InstructionSink<'_>, log: OverlayLog, l: ScanLocals) {
     i.br(0).end().end();
 }
 
-/// Remove the entry `best` points at (when nonzero): slide the log's tail
-/// down over it and shrink the length. `size` is a scratch i32 local.
 fn emit_remove(i: &mut InstructionSink<'_>, log: OverlayLog, best: u32, size: u32) {
     i.local_get(best).if_(BlockType::Empty);
     i.local_get(best).i32_load(mem(0)).local_get(best).i32_load(mem(4)).i32_add();
     i.i32_const(8).i32_add().local_set(size);
     i.local_get(best);
     i.local_get(best).local_get(size).i32_add();
-    // tail bytes = (base + len) - (best + size)
     i.global_get(log.g_base).global_get(log.g_len).i32_add();
     i.local_get(best).local_get(size).i32_add().i32_sub();
     i.memory_copy(0, 0);
@@ -94,11 +66,6 @@ fn emit_remove(i: &mut InstructionSink<'_>, log: OverlayLog, best: u32, size: u3
     i.end();
 }
 
-/// Make the buffer hold `need` bytes: when it is short, `alloc` a block of
-/// max(2 × capacity, need) bytes, copy the live entries over and adopt it.
-/// `alloc` consumes nothing, reads the size from `cap` and leaves the new
-/// block's address on the stack (refusing on its own when memory cannot
-/// grow).
 fn emit_reserve(
     i: &mut InstructionSink<'_>,
     log: OverlayLog,
@@ -111,7 +78,7 @@ fn emit_reserve(
     i.local_get(cap).local_get(need).i32_ge_u();
     i.select().local_set(cap);
     alloc(i, cap);
-    i.local_tee(need); // `need` is recomputed by the caller
+    i.local_tee(need);
     i.global_get(log.g_base).global_get(log.g_len).memory_copy(0, 0);
     i.local_get(need).global_set(log.g_base);
     i.local_get(cap).global_set(log.g_cap);
@@ -166,8 +133,6 @@ pub fn emit_append(
 pub fn emit_scan(i: &mut InstructionSink<'_>, log: OverlayLog, (g_ppos, g_plen): (u32, u32), l: ScanLocals) {
     let ScanLocals { klen, vlen, best, .. } = l;
     emit_find(i, log, l);
-    // A hit: the value already sits in the log, so point at it in place
-    // rather than copying it into a page that may not hold it (#2120).
     i.local_get(best).i32_const(0).i32_ne().if_(BlockType::Empty);
     i.local_get(best).i32_load(mem(4)).local_set(vlen);
     i.local_get(best).i32_load(mem(0)).local_set(klen);
@@ -205,7 +170,6 @@ pub fn emit_frames(i: &mut InstructionSink<'_>, log: OverlayLog, out: u32, l: Fr
     i.local_get(p).local_get(endp).i32_ge_u().br_if(1);
     i.local_get(p).i32_load(mem(0)).local_set(klen);
     i.local_get(p).i32_load(mem(4)).local_set(vlen);
-    // [klen + 1 + vlen][name]['='][value]
     i.local_get(out).local_get(klen).local_get(vlen).i32_add().i32_const(1).i32_add().i32_store(mem(0));
     i.local_get(out).i32_const(4).i32_add().local_get(p).i32_const(8).i32_add().local_get(klen).memory_copy(0, 0);
     i.local_get(out).i32_const(4).i32_add().local_get(klen).i32_add().i32_const(61).i32_store8(mem8(0));

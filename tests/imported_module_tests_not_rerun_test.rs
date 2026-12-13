@@ -1,13 +1,3 @@
-//! A file's test run runs exactly that file's tests (#2550).
-//!
-//! `app.almd` imports `helper.almd`. On the native leg the imported module's
-//! `test` blocks used to be flattened into the importer's test binary as
-//! `almide_rt_helper___test_*`, so a failing helper test failed `app.almd` too —
-//! reported under the raw Rust fn name, at the helper's line with the app's
-//! path — and one broken test was counted as two failed files. Each module's
-//! tests belong to that module's own run: a directory run runs every test
-//! exactly once, and every leg agrees.
-
 use std::path::Path;
 use std::process::Command;
 
@@ -26,8 +16,6 @@ fn wasmtime_available() -> bool {
     Command::new("wasmtime").arg("--version").output().is_ok_and(|o| o.status.success())
 }
 
-/// The issue's repro (the old spawn call then; its successor `process.start`,
-/// native-only, now): it keeps both files on native.
 const NATIVE_HELPER: &str = "import process\n\
 \n\
 effect fn start() -> Result[Int, String] = process.child_pid(process.start(process.ProcessCommand { cmd: \"true\", args: [] })!)\n\
@@ -47,7 +35,6 @@ test \"app passes\" {\n\
   assert(pid > 0)\n\
 }\n";
 
-/// A pure pair every leg (native, wasm, default lane) can run.
 fn pure_helper(expected: i64) -> String {
     format!(
         "fn double(x: Int) -> Int = x * 2\n\
@@ -85,7 +72,6 @@ fn run(helper: &str, app: &str, test_permissions: &str, args: &[&str]) -> (i32, 
     (out.status.code().unwrap_or(-1), text)
 }
 
-/// Legs for a pair that can run on wasm: native, wasm, and the default lane.
 fn all_legs() -> Vec<Vec<&'static str>> {
     let mut legs = vec![vec!["--target", "native"]];
     if wasmtime_available() {
@@ -97,8 +83,6 @@ fn all_legs() -> Vec<Vec<&'static str>> {
     legs
 }
 
-/// The failure is the helper's alone: one failed file, reported under the
-/// helper's path with the source test name, and the app is not failed.
 fn assert_only_helper_failed(leg: &[&str], code: i32, out: &str) {
     assert_eq!(code, 1, "{leg:?}: the helper's test fails\n{out}");
     let failed_files: Vec<&str> = out

@@ -1,7 +1,3 @@
-//! git pkt-line framing: a 4-hex-digit length (including itself) and a
-//! payload, or the special packets `0000` flush, `0001` delim, `0002`
-//! response-end.
-
 use std::io::Read;
 
 /// The largest pkt-line git allows (65520 bytes including the length).

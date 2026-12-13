@@ -1,25 +1,3 @@
-//! ADR-0035 D3 / D4: package content is a tree of regular files, and the
-//! lock holds a hash of that tree.
-//!
-//! - A fetched package becomes a [`PackageTree`] — `(RelPath, bytes)` pairs —
-//!   before anything touches the filesystem. Its builder refuses a link, a
-//!   submodule, a name outside the file-name grammar, two paths equal under
-//!   case folding, and anything over the [budgets](MAX_FILE_BYTES). The writer
-//!   then creates only directories and regular files, under a fresh root.
-//! - [`package_files`] is the ONE enumeration of a package on disk. The tree
-//!   hash, the fetch validation, the module resolver (`resolve::source_entries`)
-//!   and the native / media grant scans all go through [`dir_entries`], which
-//!   never follows a link: inside a dependency's cache entry a link is
-//!   tampering and is refused; in a local package it is skipped.
-//! - [`TreeSum`] is Go's `h1:` dirhash shape: sha256 over the sorted lines
-//!   `sha256(file) + "  " + RelPath + "\n"`, base64.
-//!
-//! The budgets are fixed by this module (ADR-0030 form: counted, never a
-//! time, and nothing in a source, manifest, lock or environment raises them).
-//! They were set from a measurement of every almide-org repository, every
-//! tag and HEAD (2026-11-19): the largest library is 359 files at depth 5
-//! and 3.4 MB.
-
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
@@ -72,18 +50,14 @@ pub fn file_segment(name: &[u8]) -> Result<&str, String> {
     Ok(text)
 }
 
-/// The running budget and collision check of one package, shared by the
-/// fetch-side builder and the on-disk verifier so both refuse the same trees.
 #[derive(Default)]
 struct FormatCheck {
     files: usize,
     bytes: u64,
-    /// Case-folded path → (as written, is a directory).
     folded: HashMap<String, (String, bool)>,
 }
 
 impl FormatCheck {
-    /// Admit the regular file `segs` (already grammar-checked) of `size` bytes.
     fn admit(&mut self, segs: &[&str], size: u64) -> Result<String, PackageFormatError> {
         let path = segs.join("/");
         if segs.len() > MAX_DEPTH {
@@ -325,7 +299,6 @@ impl TreeSum {
         let b64 = s.strip_prefix("h1:").ok_or_else(bad)?;
         let bytes = base64_decode(b64).ok_or_else(bad)?;
         let arr: [u8; 32] = bytes.try_into().map_err(|_| bad())?;
-        // Only the canonical spelling: re-encoding must give the input back.
         let sum = TreeSum(arr);
         if sum.to_string() != s {
             return Err(bad());

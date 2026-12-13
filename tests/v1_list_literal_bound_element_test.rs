@@ -1,14 +1,5 @@
-//! A list literal of two or more pairs where one pair's component is a `??`
-//! fallback (`[("name", a), ("parameters", value.get(f, k) ?? d)]`, the
-//! argument of an object constructor). The desugar binds that component in a
-//! block where the element stands, `{ let $t = .. ?? ..; ("parameters", $t) }`,
-//! and the literal's element gate refused a block element ("List argument
-//! cannot be faithfully materialized"). The literal now lowers the element's
-//! binds in place, then its tail as the element.
 use std::process::Command;
 
-/// Pairs with a fallback component after a plain pair, inside a mapped
-/// closure and in a function body, with the key present and absent, and in a loop.
 const SHAPE: &str = r##"import json
 
 fn str_of(v: Value, key: String) -> String = value.get_string(v, key) ?? ""
@@ -41,8 +32,6 @@ fn main() -> Unit = {
 
 const SHAPE_STDOUT: &str = "{\"name\":\"go\",\"parameters\":3}\n{\"name\":\"stop\",\"parameters\":{\"type\":\"object\"}}\n{\"name\":\"\",\"parameters\":{\"type\":\"object\"}}\n{\"name\":\"x\",\"p\":7,\"q\":\"none\"}\n{\"name\":\"x\",\"p\":1,\"q\":true}\n648890\n";
 
-/// Literals that never produced a block element: plain pairs, a single
-/// pair with a fallback, and a fallback bound by the program first.
 const CONTROL: &str = r##"import json
 
 fn str_of(v: Value, key: String) -> String = value.get_string(v, key) ?? ""

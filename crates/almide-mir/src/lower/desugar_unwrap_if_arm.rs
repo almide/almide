@@ -1,6 +1,3 @@
-// the if-arm unwrap lift of desugar_unwrap_b.rs, include!-spliced back at module level
-// (a code move under the 800-line ceiling the codopsy gate holds this crate to).
-
 /// `let v = if c then e! else d` — an unwrap-`!` INSIDE an `if` arm (base64 decode_chunks:
 /// `let v1 = if remaining > 1 then char_to_val(..)! else 0`). LIFT the `!` out of the arm: wrap each
 /// NON-unwrap arm in `ok(..)` and strip `!` from each unwrap arm, so the `if` becomes a `Result[T,E]`,
@@ -21,10 +18,7 @@ pub fn desugar_if_arm_unwrap(body: &IrExpr) -> Option<IrExpr> {
             },
             _ => None,
         })?;
-    // The `Result[T, E]` type the arms unify to — take it from an unwrap arm's operand.
     let res_ty = if_spine_unwrap(&then_e).or(if_spine_unwrap(&else_e))?.clone();
-    // An `else if` chain lifts whole only where every `!` on it reads the one
-    // Result type the lifted branch takes.
     if !spine_unwraps_read(&then_e, &res_ty, 0) || !spine_unwraps_read(&else_e, &res_ty, 0) {
         return None;
     }
@@ -34,7 +28,6 @@ pub fn desugar_if_arm_unwrap(body: &IrExpr) -> Option<IrExpr> {
         span: body.span,
         def_id: body.def_id,
     };
-    // strip `!` from an unwrap arm (already Result[T,E]); wrap a plain arm in `ok(..)`.
     let conv = |arm: IrExpr| lift_spine_arm(arm, &res_ty, &mk);
     let new_if = mk(
         IrExprKind::If {
@@ -74,8 +67,6 @@ pub fn desugar_if_arm_unwrap(body: &IrExpr) -> Option<IrExpr> {
     Some(mk(IrExprKind::Block { stmts: new_stmts, expr: tail.clone() }, body.ty.clone()))
 }
 
-/// The Result type the first `!` on `e`'s `if` spine reads: `e` itself, or an
-/// arm of the `if` / `else if` chain `e` is.
 fn if_spine_unwrap(e: &IrExpr) -> Option<&Ty> {
     match &e.kind {
         IrExprKind::Unwrap { expr } => Some(&expr.ty),
@@ -84,8 +75,6 @@ fn if_spine_unwrap(e: &IrExpr) -> Option<&Ty> {
     }
 }
 
-/// Every `!` below the first level of `e`'s `if` spine reads `res_ty` (the
-/// first level is the two-arm shape, lifted as it always was).
 fn spine_unwraps_read(e: &IrExpr, res_ty: &Ty, depth: usize) -> bool {
     match &e.kind {
         IrExprKind::Unwrap { expr } => depth == 0 || expr.ty == *res_ty,
@@ -96,8 +85,6 @@ fn spine_unwraps_read(e: &IrExpr, res_ty: &Ty, depth: usize) -> bool {
     }
 }
 
-/// An arm of the lifted branch as a `res_ty` value: a `!` gives its operand, an
-/// `if` with a `!` on its spine lifts arm by arm, anything else is `ok(arm)`.
 fn lift_spine_arm(arm: IrExpr, res_ty: &Ty, mk: &impl Fn(IrExprKind, Ty) -> IrExpr) -> IrExpr {
     let nested = matches!(&arm.kind, IrExprKind::If { .. }) && if_spine_unwrap(&arm).is_some();
     match arm.kind {
@@ -114,13 +101,6 @@ fn lift_spine_arm(arm: IrExpr, res_ty: &Ty, mk: &impl Fn(IrExprKind, Ty) -> IrEx
     }
 }
 
-/// `let (a, b) = if c then { let h = f(x)!; (h, q) } else (d, p)` — a
-/// destructuring bind of a branch that holds a propagation. Every lift of a
-/// `!` out of a bound branch ([`desugar_if_arm_unwrap`], the let-unwrap and the
-/// tail duplication of a let-bound branch) reads a plain `let v = <branch>`, so
-/// the destructuring spelling reached the lowering with its `!` still inside an
-/// arm and the function was refused. Bind the branch whole and destructure it
-/// as the next statement: `let $t = <branch>; let (a, b) = $t`.
 pub(crate) fn desugar_destructure_branch_unwrap(body: &IrExpr, next_var: &mut u32) -> Option<IrExpr> {
     let IrExprKind::Block { stmts, expr: tail } = &body.kind else {
         return None;
@@ -148,15 +128,6 @@ pub(crate) fn desugar_destructure_branch_unwrap(body: &IrExpr, next_var: &mut u3
     Some(IrExpr { kind: IrExprKind::Block { stmts, expr: tail.clone() }, ty: body.ty.clone(), span: body.span, def_id: body.def_id })
 }
 
-/// `if c then { …; while g { q = f(q)! }; … } else ()` followed by more of a
-/// `Result[T, String]` block — a branch statement whose arm holds a loop that
-/// propagates. The loop flag form ([`desugar_loop_unwrap`]) reads a loop that is
-/// a statement of a Result-typed block, and its post-loop dispatch is that
-/// block's tail; a loop in a unit arm has neither, so its `!` reached the
-/// lowering and the function was refused. The continuation lift reads this
-/// beside the direct `!`s of the arms: once the rest of the block is in each
-/// arm, the arm is the Result-typed block the loop form needs. Only a `String`
-/// error qualifies — the one error type the loop form carries.
 fn branch_arm_holds_propagating_loop(branch: &IrExpr, result_ty: &Ty) -> bool {
     use almide_lang::types::constructor::TypeConstructorId;
     let string_err = matches!(
@@ -166,9 +137,6 @@ fn branch_arm_holds_propagating_loop(branch: &IrExpr, result_ty: &Ty) -> bool {
     string_err && arm_spine_holds_unwrap_loop(branch)
 }
 
-/// A loop with a propagating body on the statement spine of a branch's arms:
-/// through arm blocks and the branch statements nested in them, never into a
-/// bound value or a loop body (the lift moves statements, not values).
 fn arm_spine_holds_unwrap_loop(e: &IrExpr) -> bool {
     match &e.kind {
         IrExprKind::ForIn { body, .. } | IrExprKind::While { body, .. } => body.iter().any(stmt_has_unwrap),

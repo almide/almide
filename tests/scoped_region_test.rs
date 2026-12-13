@@ -1,15 +1,3 @@
-//! `scoped` (#1997): the admission verdict belongs to the CHECKER, so it is
-//! the same on both targets, and the two legs realize the declared region
-//! rather than dropping it.
-//!
-//! The value side is pinned by `spec/wasm_cross/scoped_region_value.almd`
-//! (C-362) and `spec/wasm_cross/scoped_worker_in_and_out.almd` (C-363), which
-//! the cross-target gate runs on both legs; the refusal side by the
-//! `tests/diagnostics/e08{6,7,8}-scope-*` families (C-364). What those cannot
-//! see is the one thing this file measures: that `almide check` and
-//! `almide check --target wasm` give the SAME verdict for the same program,
-//! and that a declared region reaches each leg's region machinery.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -48,9 +36,6 @@ fn check(file: &Path, wasm: bool) -> (bool, String) {
     (out.status.success(), text)
 }
 
-/// Every refused shape under tests/diagnostics/e08*-scope-*, judged by the
-/// two check targets. A leg that accepted what the other refused would be the
-/// silent-divergence this feature exists to prevent (C-364).
 #[test]
 fn the_same_refusal_on_both_check_targets() {
     let dir = root().join("tests/diagnostics");
@@ -103,11 +88,6 @@ scoped fn total(c: Chain, acc: Int) -> Int =
 effect fn main() -> Unit = println(int.to_string(scoped { total(build(50, Nil), 0) }))
 "#;
 
-/// The declared region reaches each leg's region machinery: native twins the
-/// entry's closure into the arena window, the structural wasm leg opens the
-/// window at the entry call. Read from `ALMIDE_REGION_DEBUG`, which both legs
-/// already print — a region that silently did not happen is the failure this
-/// catches.
 #[test]
 fn both_legs_realize_a_declared_region() {
     let dir = tmp("realize");
@@ -133,8 +113,6 @@ fn both_legs_realize_a_declared_region() {
         .expect("almide run --target wasm");
     let wtext = String::from_utf8_lossy(&wasm.stderr).to_string();
     if wtext.contains("wasmtime") && !wasm.status.success() {
-        // The embedded host is not on PATH in this environment; the cross
-        // target gate covers the run, this test covers the emission above.
         return;
     }
     assert!(wasm.status.success(), "wasm run failed:\n{wtext}");
@@ -145,9 +123,6 @@ fn both_legs_realize_a_declared_region() {
     );
 }
 
-/// The A/B knob disables the RECOGNISER, never a declaration: `scoped` is an
-/// obligation, so `ALMIDE_REGION_OFF=1` must still produce the region (and
-/// the same answer).
 #[test]
 fn the_region_off_knob_does_not_disable_a_declaration() {
     let dir = tmp("knob");
@@ -167,9 +142,6 @@ fn the_region_off_knob_does_not_disable_a_declaration() {
     );
 }
 
-/// `scoped` is contextual: a program that uses the word as an identifier —
-/// including in a `match` head, where the following `{` opens the arms —
-/// parses and runs exactly as it did before the qualifier existed.
 #[test]
 fn an_identifier_named_scoped_still_compiles() {
     let dir = tmp("ident");

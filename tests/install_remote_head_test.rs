@@ -1,11 +1,3 @@
-//! `almide tool install` of a branch (no tag) builds the remote's CURRENT head
-//! (#1956). Before, the clone cached under the dependency's `main` entry was
-//! reused as-is on every later install, so pushing new commits and running
-//! `almide tool install` again silently reinstalled the stale version; only
-//! `almide clean` fixed it. A branch install now resolves the remote head
-//! first and builds that commit (`go install pkg@latest` semantics); a tag
-//! keeps its immutable cache entry.
-
 #[path = "support/git_host.rs"]
 mod git_host;
 
@@ -52,9 +44,6 @@ fn commit_version(repo: &Path, version: &str) {
     git(repo, &["commit", "-q", "-m", version]);
 }
 
-/// `almide tool install https://github.com/almide/repo` (served from `repo`
-/// by the in-test git host) with the dependency cache confined to `home`;
-/// answers the installed binary's stdout and the install's stderr.
 fn install_and_run(repo: &Path, home: &Path, bin_dir: &Path) -> (String, String) {
     let url = "https://github.com/almide/repo";
     git_host::shared().serve(url, repo);
@@ -90,8 +79,6 @@ fn reinstalling_a_branch_builds_the_new_remote_head() {
     commit_version(&repo, "v1");
     let (first, stderr) = install_and_run(&repo, &home, &bin_dir);
     assert_eq!(first, "v1\n");
-    // The dependency name is the URL's last segment (`repo`), the binary
-    // name comes from the manifest (`hello`).
     assert!(stderr.contains("Resolved repo HEAD -> "), "the built commit is not reported:\n{stderr}");
 
     commit_version(&repo, "v2");

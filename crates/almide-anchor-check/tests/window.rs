@@ -1,9 +1,3 @@
-//! The window cutter (src/window.rs): which loads and stores it proposes a
-//! guarded-access window for, and the bytes it hands the kernel. The verdict
-//! on a window is `proofs/GuardWindow.v`'s; these tests hold the SEARCH to
-//! the shapes that proof accepts, and the first one's bytes are the list
-//! `cutter_read_window` in that file proves accepted.
-
 use almide_anchor_check::window::shipped;
 
 fn module(body: &str) -> Vec<u8> {
@@ -19,7 +13,6 @@ fn module(body: &str) -> Vec<u8> {
     wat::parse_str(&text).expect("the test module parses")
 }
 
-/// The emitter's `xs[i]`: the compare, the aborting arm, the load.
 const READ: &str = "
     local.get $i
     local.get $b
@@ -44,7 +37,6 @@ const READ: &str = "
 #[test]
 fn the_guarded_read_is_one_window_and_its_bytes_are_the_instructions() {
     let (accesses, windows) = shipped(&module(READ)).expect("the module decodes");
-    // The length read and the element read; only the element read has a window.
     assert_eq!(accesses, 2);
     assert_eq!(windows.len(), 1);
     assert_eq!((windows[0].func, windows[0].access), (2, 18));
@@ -63,8 +55,6 @@ fn proposed(body: &str) -> usize {
 
 #[test]
 fn a_count_read_before_a_call_is_not_a_window() {
-    // The count is taken once, a call runs, and the compare reads the local:
-    // the window cannot reach back over the call to the length read.
     let body = "
         local.get $b
         i32.load offset=4
@@ -111,8 +101,6 @@ fn an_arm_that_does_not_abort_is_not_a_window() {
 
 #[test]
 fn an_arm_that_sets_a_local_and_calls_before_its_trap_is_still_a_window() {
-    // The arm as the stock-WASI build ships it: the message's length kept in
-    // a local, the report, the exit call, then the trap.
     let body = READ.replace(
         "      i32.const 1024\n      call $abort\n",
         "      i32.const 112\n      local.set $cnt\n      local.get $cnt\n      call $abort\n      i32.const 1\n      call $other\n",

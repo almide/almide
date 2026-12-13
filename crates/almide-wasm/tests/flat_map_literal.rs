@@ -1,9 +1,3 @@
-//! `list.flat_map` whose callback ends in a list literal of Int / Float
-//! (#2980, src/list_flat.rs): the literal's elements are pushed straight into
-//! the accumulator instead of through a chunk list. Each case runs on the wasm
-//! leg and on the interpreter (the definition), and pins the expected text,
-//! so a bug in both legs cannot agree silently.
-
 mod harness;
 use harness::run_wasm;
 
@@ -19,7 +13,6 @@ fn check(name: &str, src: &str, expected: &str) {
     assert_eq!(run.stdout, expected, "{name}: both legs agree on the wrong text");
 }
 
-/// A block body: its statements run, then the literal's elements, in order.
 #[test]
 fn a_block_body_with_a_float_literal_tail() {
     check(
@@ -38,7 +31,6 @@ fn a_block_body_with_a_float_literal_tail() {
     );
 }
 
-/// A bare literal body of Int, an empty source, and a one-element literal.
 #[test]
 fn bare_int_literals_and_an_empty_source() {
     check(
@@ -57,8 +49,6 @@ fn bare_int_literals_and_an_empty_source() {
     );
 }
 
-/// The element expressions keep their order around an effect in the body,
-/// and a non-literal tail (a captured list) still takes the chunk route.
 #[test]
 fn element_order_and_a_non_literal_tail() {
     check(

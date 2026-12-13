@@ -1,9 +1,3 @@
-//! #4816: `[permissions] fs` bounds the wasm test lane wherever it is run
-//! from, and a wasm build carries the scope into the module it writes.
-//! From outside the project the lane read the working directory's manifest
-//! (none), so the test read a file outside the granted directory; a module
-//! built with `--target wasm` read it under a host that preopened `/`.
-
 use std::path::Path;
 use std::process::{Command, Output};
 
@@ -70,8 +64,6 @@ fn a_wasm_build_of_an_fs_scoped_project_carries_the_scope() {
     assert_eq!(String::from_utf8_lossy(&o.stdout), "refused\n", "a runtime handed the whole file system read outside the scope:\n{}", text(&o));
 }
 
-/// #4831: `almide bench` (native) bakes in the scope `almide run` bakes in;
-/// it built the program with no scope, so a read outside `data` succeeded.
 #[test]
 fn bench_is_bounded_by_the_projects_fs_scope() {
     let td = tempfile::TempDir::new().unwrap();
@@ -87,11 +79,6 @@ fn bench_is_bounded_by_the_projects_fs_scope() {
     assert!(text(&o).contains("is outside [permissions] fs"), "{}", text(&o));
 }
 
-/// #4833: one native test run over two projects — `bounded` with `fs =
-/// ["data"]`, `open` with every place — bounds the first project's tests and
-/// not the second's, every time: the scope was a process-wide value the
-/// parallel per-file checks overwrote, and both projects' files were one
-/// program.
 #[test]
 fn a_native_test_run_over_two_projects_scopes_each_by_its_own_manifest() {
     let td = tempfile::TempDir::new().unwrap();
@@ -120,9 +107,6 @@ fn a_native_test_run_over_two_projects_scopes_each_by_its_own_manifest() {
     }
 }
 
-/// #4843: `--target rust` prints the source the build compiles, the scope
-/// included: the emitted source carried no scope, so a crate built from it
-/// read outside `data`.
 #[test]
 fn emitted_rust_carries_the_projects_fs_scope() {
     let td = tempfile::TempDir::new().unwrap();
@@ -137,9 +121,6 @@ fn emitted_rust_carries_the_projects_fs_scope() {
     }
 }
 
-/// #4842: the wasmtime CLI test route preopens the granted roots, not `/`:
-/// under `fs = ["data"]` a read outside `data` is refused there as on the
-/// embedded lane. Skips without wasmtime unless `ALMIDE_EXPECT_TOOLS` is set.
 #[test]
 fn the_wasmtime_test_runner_is_bounded_by_the_fs_scope() {
     let has = Command::new("wasmtime").arg("--version").output().is_ok_and(|o| o.status.success());
@@ -181,8 +162,6 @@ fn the_wasmtime_test_runner_is_bounded_by_the_fs_scope() {
     assert!(text(&o).contains("a stock runtime opens a directory for reading and writing alike"), "the wasmtime runner was handed a place list it cannot hold:\n{}", text(&o));
 }
 
-/// #4842: an `ALMIDE_RUN_PROJECT_DIR` other users can write to is refused:
-/// it holds the binaries a native run executes.
 #[cfg(unix)]
 #[test]
 fn a_run_project_dir_others_can_write_is_refused() {

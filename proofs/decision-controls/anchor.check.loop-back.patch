@@ -3,7 +3,7 @@
 diff --git a/crates/almide-anchor-check/src/rc/matching.rs b/crates/almide-anchor-check/src/rc/matching.rs
 --- a/crates/almide-anchor-check/src/rc/matching.rs
 +++ b/crates/almide-anchor-check/src/rc/matching.rs
-@@ -208,7 +208,7 @@ impl Frame<'_, '_> {
+@@ -112,7 +112,7 @@ impl Frame<'_, '_> {
              let rebind_held = |i: usize| {
                  matches!(self.calls[i].1, 'd' | 'j')
                      && super::through(&self.calls[i].2, l)

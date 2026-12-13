@@ -1,14 +1,3 @@
-//! CPU ⇄ GPU parity for pure `(Int) -> Int` maps.
-//!
-//! Each case lowers ONE source to ONE linked `IrProgram`. The CPU leg is the
-//! IR interpreter (the 3-way oracle's third leg) running a `main` that prints
-//! `f(x)` per input; the GPU leg is the kernel emitted from the same IR,
-//! dispatched over the same inputs. The outputs must be identical, including
-//! where `+ - *` wrap at the 64-bit edges.
-//!
-//! No adapter (no GPU and no software Vulkan) fails the test when
-//! `ALMIDE_GPU_REQUIRED` is set; otherwise it says SKIP on stderr, by name.
-
 use almide_frontend::canonicalize;
 use almide_frontend::check::Checker;
 use almide_frontend::lower::lower_program;
@@ -32,8 +21,6 @@ fn lower(src: &str) -> almide_ir::IrProgram {
     ir
 }
 
-/// The inputs every kernel runs on: small values, signs, and the 32- and
-/// 64-bit edges where a carry, a borrow or a wrap happens.
 fn inputs() -> Vec<i64> {
     let mut xs = vec![0, 1, -1, 2, -2, 7, 1000, -1001, 65_535, 65_536, 46_341, -46_341];
     xs.extend([u32::MAX as i64, 1 << 32, -(1 << 32), (1 << 32) + 1, (1 << 31) - 1, -(1 << 31)]);
@@ -60,9 +47,6 @@ fn gpu() -> Option<Gpu> {
     }
 }
 
-/// Run `entry` from `kernels` on both legs: `(inputs, cpu, gpu, wgsl)`, with
-/// `mutate` applied to the emitted kernel first. `None` when there is no
-/// adapter (and `ALMIDE_GPU_REQUIRED` is unset).
 fn both_legs(kernels: &str, entry: &str, mutate: impl Fn(String) -> String) -> Option<(Vec<i64>, Vec<i64>, Vec<i64>, String)> {
     let xs = inputs();
     let list = xs.iter().map(|x| almide_lit(*x)).collect::<Vec<_>>().join(", ");
@@ -78,7 +62,6 @@ fn both_legs(kernels: &str, entry: &str, mutate: impl Fn(String) -> String) -> O
     Some((xs, cpu, dev, wgsl))
 }
 
-/// Run `entry` from `kernels` on both legs and compare.
 fn assert_parity(kernels: &str, entry: &str) {
     let Some((xs, cpu, dev, wgsl)) = both_legs(kernels, entry, |w| w) else { return };
     for (i, x) in xs.iter().enumerate() {
@@ -86,9 +69,6 @@ fn assert_parity(kernels: &str, entry: &str) {
     }
 }
 
-/// The negative control: with `needle` in the kernel replaced by `broken`,
-/// the comparison above MUST see a difference — otherwise the parity tests
-/// pass for a reason they do not check.
 fn assert_mutant_caught(kernels: &str, entry: &str, needle: &str, broken: &str) {
     let mutate = |w: String| {
         assert!(w.contains(needle), "the mutation site `{needle}` is gone from the kernel");

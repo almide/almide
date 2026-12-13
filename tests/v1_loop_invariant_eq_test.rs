@@ -1,23 +1,3 @@
-//! #4661: an equality a loop cannot change is compared once on the certified
-//! native render, and an in-place map update borrows a string key it only
-//! looks up — neither of which a program can tell from the spelling that
-//! compares every round and shares the key's handle every update.
-//!
-//! Each program prints one fixed text on the native render (ownership
-//! certificate required, rendered by the certified render itself) and on
-//! wasm. The comparison is remembered where it is written, so the programs
-//! cover what a lifted comparison would get wrong: a loop that runs no round
-//! or never reaches the site, a print or a `continue` ahead of the site, an
-//! operand an enclosing loop rebinds, and an operand the loop itself writes.
-//! The allocation lane (`ALMIDE_ALLOC_COUNT`) bounds the blocks the keyed
-//! updates allocate. No wall-clock assertion.
-//!
-//! The key's place is read where the update is made, which is only the
-//! element that was read while the index it was read at stands: a read whose
-//! index variable is rewritten first is copied from the reference it holds
-//! (`moved_index_reads`). Spelled over the index again, the copy was of the
-//! neighbouring element.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -31,7 +11,6 @@ fn scratch(tag: &str) -> PathBuf {
     dir
 }
 
-/// (stdout, stderr) of `almide run <src>` on `target`, the certificate required.
 fn run(src: &Path, target: Option<&str>, alloc: bool) -> (String, String) {
     let mut cmd = Command::new(almide());
     cmd.arg("run").arg(src).env("ALMIDE_CERTIFY_OWNERSHIP", "fail");
@@ -45,15 +24,12 @@ fn run(src: &Path, target: Option<&str>, alloc: bool) -> (String, String) {
     (String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
 }
 
-/// The counting allocator's `allocs` for `src`.
 fn allocs(src: &Path) -> u64 {
     let (_, stderr) = run(src, None, true);
     let line = stderr.lines().find(|l| l.starts_with("__ALMD_ALLOC ")).unwrap_or_else(|| panic!("no allocation report:\n{stderr}"));
     line.split_whitespace().find_map(|kv| kv.strip_prefix("allocs=")).and_then(|v| v.parse().ok()).unwrap_or_else(|| panic!("malformed report `{line}`"))
 }
 
-/// The blocks `source`'s own work allocates: its count less that of a program
-/// that only prints (the process's fixed cost, which differs by platform).
 fn net_allocs(tag: &str, source: &str) -> u64 {
     let dir = scratch(tag);
     let (src, base) = (dir.join("prog.almd"), dir.join("baseline.almd"));
@@ -64,8 +40,6 @@ fn net_allocs(tag: &str, source: &str) -> u64 {
     net
 }
 
-/// `source` prints `expected` on the native render and on wasm, and the
-/// native build is the certified render's own.
 fn prints(tag: &str, source: &str, expected: &str) {
     if let Err(e) = almide_mir::pipeline::try_render_rust_source(source) {
         panic!("{tag} left the certified render: {e:?}");
@@ -191,8 +165,6 @@ fn main() -> Unit = {
 }
 "#;
 
-/// 3,000 distinct keys, each added once and found once, the element read
-/// spelled at both the lookup and the store.
 const MANY_KEYS: &str = r#"fn main() -> Unit = {
   let ws = list.map(list.range(0, 3000), (i) => "key-number-${i}")
   var counts: Map[String, Int] = [:]
@@ -203,9 +175,6 @@ const MANY_KEYS: &str = r#"fn main() -> Unit = {
 }
 "#;
 
-/// A borrowed element read whose index variable is rewritten before the read
-/// is copied, handed on or used as a key: the copy is of the element that was
-/// read, not of the one the index names by then.
 const INDEX_MOVES: &str = r#"type E = { name: String, n: Int }
 
 fn show(m: Map[String, Int]) -> String = map.keys(m) |> list.sort |> list.map((k) => "${k}=${map.get(m, k) ?? -1}") |> list.join(",")
@@ -286,9 +255,6 @@ fn a_borrowed_key_updates_the_same_entries_on_both_targets() {
 #[test]
 fn an_added_key_shares_its_handle() {
     prints("many-keys", MANY_KEYS, "3000 2\n");
-    // The list holds one block per key and the map grows by doubling: 3,011
-    // blocks. A key whose bytes are copied for every update is one block
-    // more per update: 9,011.
     let n = net_allocs("many-keys-alloc", MANY_KEYS);
     assert!(n < 5000, "the keyed updates allocate {n} blocks for 3000 keys and 6000 updates: a key is copied per update");
 }

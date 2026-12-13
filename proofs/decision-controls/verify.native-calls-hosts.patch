@@ -3,11 +3,11 @@
 diff --git a/crates/almide-mir/src/certificate_native_calls.rs b/crates/almide-mir/src/certificate_native_calls.rs
 --- a/crates/almide-mir/src/certificate_native_calls.rs
 +++ b/crates/almide-mir/src/certificate_native_calls.rs
-@@ -189,6 +189,7 @@ pub(crate) fn native_calls_witness_with(functions: &[MirFunction], runtime: &BTr
- /// the sets do not name gets their total length (out of range: refused).
+@@ -160,6 +160,7 @@ pub(crate) fn native_calls_witness_with(functions: &[MirFunction], runtime: &BTr
+ 
  fn native_host_site(callee: &str) -> Option<usize> {
      let row = crate::host_ops::host_op_for_call_name(callee)?;
 +    crate::host_ops::native_host_class(row.module)?;
      let symbol = crate::native_floor::declared(callee).map(|d| d.symbol.clone());
-     // A class call the floor declares no body for under this name is served
-     // through the runtime body its declaration names (a callback walker's
+     if symbol.is_none() && crate::host_ops::native_host_class(row.module).is_some() {
+         return None;

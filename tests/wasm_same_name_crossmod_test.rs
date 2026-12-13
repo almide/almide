@@ -1,19 +1,3 @@
-//! Lock for #692: the main program and an imported module of the same package
-//! each define a fn with the SAME bare name (different arity/result) — the
-//! module-internal call (and specifically its TAIL call) must bind the
-//! module-local function, not the main program's.
-//!
-//! Before the fix, `emit_tail_call`'s Named arm looked up func_map by BARE name
-//! only, so an intra-module tail call `route(x, 100)` inside `m.route_line`
-//! bound the bridge's 0-arg f64 `route` and emitted an invalid `return_call`
-//! ("current function requires result type [i64] but callee returns [f64]"),
-//! failing structural validation while `almide check` stayed green. The fix
-//! shares one resolver (current-module qualified → bare → any-module
-//! qualified) between emit_call and emit_tail_call.
-//!
-//! Builds the two-file package and invokes the export with `wasmtime --invoke`;
-//! skips cleanly when `almide` or `wasmtime` is unavailable.
-
 use std::path::Path;
 use std::process::Command;
 
@@ -90,8 +74,6 @@ fn same_bare_fn_name_across_main_and_module_resolves_locally() {
         String::from_utf8_lossy(&build.stderr)
     );
 
-    // route() = to_float(m.route_line(5)) = to_float(m.route(5, 100)) = 105 —
-    // the intra-module tail call must bind m.route (2-arg), not the bridge's.
     let run = Command::new("wasmtime")
         .args(["--invoke", "route", wasm.to_str().unwrap()])
         .output()

@@ -1,15 +1,3 @@
-//! The module interface keeps a transparent alias's name where the source
-//! wrote it. The checker expands `type Handler = (Int) -> String`, so the IR
-//! type of a parameter declared `Handler` is the bare fn type, and the
-//! interface — and every surface rendered from it: the docs/stdlib signature
-//! indexes, the stdlib README, the release interface diff — printed the
-//! expansion (`http.serve(port: Int, handler: (HttpRequest) -> Result[…])`)
-//! instead of the name the declaration used.
-//!
-//! The spelling comes from the declaration, never from a list of alias names:
-//! a parameter written as the expanded type stays expanded even when an alias
-//! of the same shape exists (the negative control below).
-
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -69,18 +57,15 @@ fn a_written_alias_keeps_its_name_and_an_expanded_type_stays_expanded() {
     assert_eq!(chain["return"]["kind"], "result", "{chain:#}");
     assert_eq!(chain["return"]["ok"], named("Handler"), "{chain:#}");
 
-    // An effect fn's declared return is its success type.
     let first = function(&iface, "first");
     assert_eq!(first["return"], named("Step"), "{first:#}");
     assert_eq!(first["params"][0]["type"], named("Step"), "{first:#}");
     assert_eq!(first["params"][1]["type"]["inner"], named("Step"), "{first:#}");
 
-    // Negative control: the same shape written out is not renamed.
     let expanded = function(&iface, "expanded");
     assert_eq!(expanded["params"][0]["type"]["kind"], "fn", "{expanded:#}");
     assert_eq!(expanded["return"]["kind"], "fn", "{expanded:#}");
 
-    // The type index spells nested aliases and record fields too.
     let types = iface["types"].as_array().unwrap();
     let ty = |n: &str| types.iter().find(|t| t["name"] == n).unwrap_or_else(|| panic!("no type {n}"));
     assert_eq!(ty("Layer")["kind"]["target"]["params"][0], named("Handler"), "{:#}", ty("Layer"));

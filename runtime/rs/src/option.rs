@@ -1,5 +1,3 @@
-// option extern — Rust native implementations
-
 pub fn almide_rt_option_map<T: Clone, U>(o: Option<T>, f: std::rc::Rc<dyn Fn(T) -> U>) -> Option<U> { let f = move |a| f(a); o.map(f) }
 pub fn almide_rt_option_and_then<T: Clone, U>(o: Option<T>, f: std::rc::Rc<dyn Fn(T) -> Option<U>>) -> Option<U> { let f = move |a| f(a); o.and_then(f) }
 pub fn almide_rt_option_unwrap_or<T>(o: Option<T>, default: T) -> T { o.unwrap_or(default) }
@@ -14,7 +12,3 @@ pub fn almide_rt_option_or_else<T>(o: Option<T>, f: std::rc::Rc<dyn Fn() -> Opti
 pub fn almide_rt_option_to_list<T: Clone>(o: Option<T>) -> AlmideList<T> {
     match o { Some(v) => almide_list![v], None => almide_list![] }
 }
-
-// Note: `collect` / `collect_map` are bundled Almide bodies in
-// `stdlib/option.almd`. A Rust duplicate would collide with the
-// monomorphised forms the walker emits for the bundled body.

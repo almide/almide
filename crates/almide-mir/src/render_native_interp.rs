@@ -1,44 +1,15 @@
-//! Concatenation chains built in one buffer (#4006, no-perf-loss rule).
-//!
-//! An interpolation `"a${x}b${n}"` lowers to a chain of string
-//! concatenations, `((("a" + x) + "b") + int.to_string(n))`, each step's
-//! result read only by the next step. Rendered one op at a time, every step
-//! grows (and reallocates) the buffer the step before it built, and every
-//! interpolated integer is first rendered to a string of its own. The
-//! standard codegen formats the whole interpolation into one buffer
-//! (`AlmideStr::from_fmt`). Here a chain of two or more steps renders the
-//! same way: at its last step, one `AlmideString::from_fmt(format_args!(..))`
-//! over the pieces — a literal piece written into the template, an
-//! `int.to_string` piece passed as the integer, any other piece as the
-//! string value — and its earlier steps, and the literal and integer pieces'
-//! own ops, render nothing.
-//!
-//! A chain is taken only when moving the read of every piece to the last step
-//! leaves it the same value: a piece's other reads all come after the last
-//! step, nothing rebinds it before then, and the integer under an
-//! `int.to_string` piece is not rebound either. A last step that is a
-//! self-append (`s = s + …`, `render_native_append`) is left to that window.
-
 use crate::{CallArg, Init, MirFunction, Op, ValueId};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// One piece of a chain.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Piece {
-    /// A literal, written into the template.
     Lit(String),
-    /// An integer formatted in place (`int.to_string`'s text).
     Int(ValueId),
-    /// A Bool formatted in place (`bool.to_string`'s text).
     Bool(ValueId),
-    /// A Float formatted in place (its `{}` Display, the declared text).
     Float(ValueId),
-    /// A string value.
     Str(ValueId),
 }
 
-/// The chains of one function: the ops that render nothing, and each last
-/// step's pieces.
 #[derive(Default)]
 pub(crate) struct Chains {
     pub skip: BTreeSet<usize>,
@@ -55,7 +26,6 @@ fn concat_of(op: &Op) -> Option<(ValueId, ValueId, ValueId)> {
     }
 }
 
-/// Every non-bookkeeping op each value occurs in (its definition included).
 fn occurrences(ops: &[Op]) -> BTreeMap<ValueId, Vec<usize>> {
     let mut occurs: BTreeMap<ValueId, Vec<usize>> = BTreeMap::new();
     let mut vals = Vec::new();
@@ -75,7 +45,6 @@ fn occurrences(ops: &[Op]) -> BTreeMap<ValueId, Vec<usize>> {
     occurs
 }
 
-/// What [`chains`] reads while it walks one function.
 struct ChainScan<'a> {
     func: &'a MirFunction,
     ops: &'a [Op],
@@ -92,7 +61,6 @@ impl ChainScan<'_> {
         self.ops[from..=to].iter().any(|o| matches!(o, Op::SetLocal { local, .. } if *local == v))
     }
 
-    /// A step whose result only the next step reads, as its left side.
     fn inner(&self, d: ValueId) -> Option<usize> {
         let at = self.occurs.get(&d)?;
         let [def, next] = at.as_slice() else { return None };
@@ -100,8 +68,6 @@ impl ChainScan<'_> {
         (self.concats.contains_key(def) && *a == d && *b != d && self.func.ret != Some(d)).then_some(*next)
     }
 
-    /// Walk the left sides back from `last`: the chain's steps (last first),
-    /// and (step index, piece value) per piece, left to right.
     fn walk_back(&self, last: usize) -> (Vec<usize>, Vec<(usize, ValueId)>) {
         let mut steps = vec![last];
         let mut pieces: Vec<(usize, ValueId)> = Vec::new();
@@ -124,15 +90,10 @@ impl ChainScan<'_> {
         (steps, pieces)
     }
 
-    /// Each piece as it renders, pushing the ops that render nothing onto
-    /// `skip`. `None` = the chain is not taken.
     fn render_pieces(&self, pieces: &[(usize, ValueId)], last: usize, skip: &mut Vec<usize>) -> Option<Vec<Piece>> {
         let mut rendered = Vec::with_capacity(pieces.len());
         for &(step, p) in pieces {
             match self.render_piece(step, p, last, skip)? {
-                // An empty literal adds nothing to any rendering of the chain,
-                // and left in front (`"${s}ab"` starts with one) it would hide
-                // the head string the chain could grow in place.
                 Piece::Lit(s) if s.is_empty() => {}
                 piece => rendered.push(piece),
             }
@@ -144,7 +105,6 @@ impl ChainScan<'_> {
         let ops = self.ops;
         let uses = self.occurs.get(&p).map(Vec::as_slice).unwrap_or(&[]);
         let def = self.def_at(p);
-        // Read only at its own step (besides its definition)?
         let temp = uses.iter().all(|u| Some(*u) == def || *u == step);
         match def.map(|d| &ops[d]) {
             Some(Op::Alloc { init: Init::Str(s), .. }) if temp => {
@@ -168,9 +128,6 @@ impl ChainScan<'_> {
                 })
             }
             _ => {
-                // Read again at the last step: no other read may fall between
-                // its own step and the last one (a read before its step still
-                // reads it first), and nothing may rebind it before then.
                 if uses.iter().any(|u| Some(*u) != def && *u > step && *u <= last) || self.rebound(p, step, last) {
                     return None;
                 }
@@ -193,9 +150,6 @@ pub(crate) fn chains(func: &MirFunction) -> Chains {
         let (steps, pieces) = scan.walk_back(last);
         let mut skip: Vec<usize> = steps[1..].to_vec();
         let Some(rendered) = scan.render_pieces(&pieces, last, &mut skip) else { continue };
-        // One step is a chain too where it is printed (straight into
-        // `println!`, no string built). Built into a string, one step stays a
-        // concatenation: `from_fmt` costs more than formatting one integer.
         if steps.len() < 2 && printed_by(func, last, dst).is_none() {
             continue;
         }
@@ -205,14 +159,10 @@ pub(crate) fn chains(func: &MirFunction) -> Chains {
     out
 }
 
-/// The `let` the last step of a chain renders as.
 pub(crate) fn render_final(dst: ValueId, pieces: &[Piece], tys: &BTreeMap<ValueId, crate::render_native::NTy>) -> Result<String, crate::lower::LowerError> {
     render_final_opt(dst, pieces, tys).ok_or_else(|| crate::render_native::wall("native: a concatenation chain over a piece that is not a string or an Int"))
 }
 
-/// The output line `op` writes `v` as, when it is one: `Some(false)` for a
-/// stdout line (`RtFn::PrintStr`), `Some(true)` for a stderr line (the bare
-/// `eprintln` builtin's call). Read off the op's kind, never off a value.
 pub(crate) fn prints_line(op: &Op, v: ValueId) -> Option<bool> {
     match op {
         Op::Call { func: crate::RtFn::PrintStr, args, dst: None, .. } => {
@@ -225,10 +175,6 @@ pub(crate) fn prints_line(op: &Op, v: ValueId) -> Option<bool> {
     }
 }
 
-/// The chain's last step printed by the very next op and read by nothing
-/// else (#4006, no-perf-loss): one `println!` over the pieces, as the
-/// standard codegen prints an interpolation, with no string built for it.
-/// Also the stream: `true` = stderr (ADR-0038: an `eprintln` line streams too).
 pub(crate) fn printed_by(func: &MirFunction, at: usize, dst: ValueId) -> Option<(usize, bool)> {
     let ops = &func.ops;
     let j = (at + 1..ops.len()).find(|&j| !crate::render_native_move::bookkeeping(&ops[j]))?;
@@ -246,19 +192,12 @@ pub(crate) fn printed_by(func: &MirFunction, at: usize, dst: ValueId) -> Option<
     (prints && !other_use && func.ret != Some(dst)).then(|| (j, sink == Some(true)))
 }
 
-/// The line a printed chain renders as, on stdout or (`stderr`) stderr.
 pub(crate) fn render_print(pieces: &[Piece], tys: &BTreeMap<ValueId, crate::render_native::NTy>, stderr: bool) -> Option<String> {
     let (template, args) = fmt_parts(pieces, tys)?;
     let line = if stderr { "rt_eprintln_fmt" } else { "rt_println_fmt" };
     Some(format!("{line}(format_args!(\"{template}\"{args}));"))
 }
 
-/// The appends of each piece after a chain's head onto its unique view,
-/// reserved once for all of them. An Int, Bool or Float piece is formatted
-/// into a text of its own first, so a loop `s = "${s}, ${n}"` grows `s` in
-/// place rather than formatting all of `s` again on every turn: that rebuild
-/// made each step cost the length of `s`, quadratic in the loop (a nested
-/// list's display, 400,000 inner Ints, ran 17 s native against 0.07 s wasm).
 pub(crate) fn push_pieces(pieces: &[Piece], tys: &BTreeMap<ValueId, crate::render_native::NTy>) -> Option<String> {
     use crate::render_native::NTy;
     (!pieces.is_empty()).then_some(())?;
@@ -294,7 +233,6 @@ pub(crate) fn push_pieces(pieces: &[Piece], tys: &BTreeMap<ValueId, crate::rende
 
 fn render_final_opt(dst: ValueId, pieces: &[Piece], tys: &BTreeMap<ValueId, crate::render_native::NTy>) -> Option<String> {
     use crate::render_native::NTy;
-    // Strings only: copied into one exact-size block, no formatter.
     if pieces.iter().all(|p| matches!(p, Piece::Lit(_) | Piece::Str(_))) {
         let parts = pieces
             .iter()
@@ -337,9 +275,6 @@ fn fmt_parts(pieces: &[Piece], tys: &BTreeMap<ValueId, crate::render_native::NTy
                     return None;
                 }
                 template.push_str("{}");
-                // By value: a reference would pin the integer's local to
-                // memory for the rest of the function. Through `AlmideIntText`: the
-                // runtime's digit writer, not `i64`'s padding-aware Display.
                 args.push(format!("crate::almide_str_block::AlmideIntText({})", var(*n)));
             }
             Piece::Bool(n) => {
@@ -367,8 +302,6 @@ fn fmt_parts(pieces: &[Piece], tys: &BTreeMap<ValueId, crate::render_native::NTy
     Some((template, args))
 }
 
-/// A Float piece's `{}` argument: the real `f64`, or the MIR's bits read back
-/// as one (bit-exact). `None` for any other carrier.
 pub(crate) fn float_arg(n: ValueId, tys: &BTreeMap<ValueId, crate::render_native::NTy>) -> Option<String> {
     use crate::render_native::{var, NTy};
     let v = var(n);
@@ -378,11 +311,6 @@ pub(crate) fn float_arg(n: ValueId, tys: &BTreeMap<ValueId, crate::render_native
     }
 }
 
-/// A number or Bool rendered to a string only to be printed (#4006,
-/// no-perf-loss): `println(int.to_string(n))`. The print formats the scalar
-/// itself, as the standard codegen does, and the string is never built.
-/// Returns the definitions that render nothing and, per print op, the
-/// scalar, whether it is a Bool, and whether the line goes to stderr.
 pub(crate) fn printed_scalars(func: &MirFunction) -> (BTreeSet<usize>, BTreeMap<usize, (ValueId, bool, bool)>) {
     let ops = &func.ops;
     let mut occurs: BTreeMap<ValueId, Vec<usize>> = BTreeMap::new();
@@ -410,15 +338,11 @@ pub(crate) fn printed_scalars(func: &MirFunction) -> (BTreeSet<usize>, BTreeMap<
         }
         let Op::CallFn { dst: Some(dv), name, args: dargs, .. } = &ops[*d] else { continue };
         let [CallArg::Scalar(n)] = dargs.as_slice() else { continue };
-        // A Float's text is only ever printed inside an interpolation (the
-        // chain's `Piece::Float`): its fn is not callable on its own.
         let text = crate::native_floor::declared_scalar_text(name);
         let is_bool = text == Some(crate::native_floor::ScalarText::Bool);
         if dv != v || text.is_none() || text == Some(crate::native_floor::ScalarText::Float) {
             continue;
         }
-        // The scalar keeps its value from the definition to the print, which
-        // sits in the same block: no rebind, no block boundary between.
         let between = &ops[*d..=j];
         let rebound = between.iter().any(|o| matches!(o, Op::SetLocal { local, .. } if local == n));
         let crosses = between.iter().any(|o| {

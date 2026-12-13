@@ -1,6 +1,3 @@
-//! Declared runtime routes must preserve callback ordering and alias reuse.
-//! Execute certified v1 Rust directly, then compare all reference routes.
-
 use std::process::Command;
 
 #[test]

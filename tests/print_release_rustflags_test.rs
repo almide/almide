@@ -1,15 +1,5 @@
-//! `almide build --print-release-rustflags` prints the codegen flags a native
-//! `--release` build adds to the release profile, and builds nothing. The perf
-//! harness (research/benchmark/perf/bench.py) compiles every hand-written Rust
-//! reference with these flags, so an Almide-vs-Rust ratio compares one set of
-//! flags: x86_64 `--release` builds for `x86-64-v3` by default (#3604), and a
-//! reference built for the generic CPU read that choice as Almide's own win or
-//! loss (#3883).
-
 use std::process::Command;
 
-/// Run from an empty directory with no source file named: the flag builds
-/// nothing, so it must not ask for a project.
 fn print(args: &[&str]) -> (bool, String, String) {
     let dir = std::env::temp_dir().join(format!("almide-print-rustflags-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -30,7 +20,6 @@ fn print(args: &[&str]) -> (bool, String, String) {
 
 #[test]
 fn the_flags_follow_the_target_and_the_cpu_flag() {
-    // The release option (#3604), then the option of every level (#4674).
     let llvm = "-C llvm-args=-force-ordered-reductions=false -C llvm-args=-unroll-add-parallel-reductions=false";
     let (ok, out, err) = print(&["--target", "x86_64-unknown-linux-gnu"]);
     assert!(ok, "{err}");

@@ -25,17 +25,14 @@ pub mod concurrent_reach_types;
 /// E110 phase 2 (#4232): request data decoded by hand into a type also sent out.
 pub mod request_flow;
 
-/// The one implementation of integer-literal decoding.
 mod literals;
 pub use literals::{int_value as decode_int_literal, negated_int_value as decode_negated_int_literal};
 
-/// TypeEnv — the mutable type-checking environment.
 mod type_env;
 
 /// Re-exports almide-lang types + local TypeEnv so `crate::types::*` works.
 pub mod types;
 
-// Re-export common items for convenience within the crate.
 pub use almide_lang::ast;
 pub use almide_base::intern;
 pub use almide_base::diagnostic;

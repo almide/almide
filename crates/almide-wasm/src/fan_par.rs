@@ -1,45 +1,5 @@
-//! Instance-parallel `fan` chunks (#3003 stage 1, ADR-0011 §D2a): the IR
-//! half. A `list.map(xs, (x) => body)` that is an arm of a `fan { … }`
-//! block — the shape native runs on threads (#2044) — is rewritten, when
-//! its chunk is PURE and SCALAR-IN / SCALAR-OUT, into
-//!
-//! ```text
-//! { let __fan_xs = xs
-//!   fan.__par_K(__fan_xs, __fan_site_K(__fan_xs, c…), c…) }
-//! ```
-//!
-//! and `fn __fan_site_K(xs, c…) -> List[R] = list.map(xs, (x) => body)` (the
-//! lambda, its captures turned into fresh params) joins the same container.
-//! The site maps a whole LIST (#3331): the host hands each worker a BLOCK of
-//! elements as a sub-list and makes one call per block — a call per element
-//! serialized the workers on wasmtime's per-call type check. The emitter
-//! (`fan_par_lower.rs`) exports every `__fan_site_K` and lowers `__par_K` as
-//! one host op: a host that can run the blocks on separate instances
-//! (the embedded host) fills the results; any other answers "not served"
-//! and the second argument — the site over the whole list, in this
-//! instance — runs, so every other host and artifact form observes exactly
-//! what the plain `list.map` did.
-//!
-//! Qualification (all must hold, else the arm is left as it was):
-//! - one lambda param of scalar type (Int / Float / Bool);
-//! - the element result is a scalar or a tuple of scalars;
-//! - every capture is an immutable local of scalar type, or a `List` of
-//!   scalars (#3331: the host copies its payload into each worker once per
-//!   offer — a row kernel reading a captured vector) — never a top-level
-//!   let (a child instance never runs `main`, so its globals are unset),
-//!   never a `var`;
-//! - the body and every user fn it reaches are free of effects: no effect
-//!   fn, no builtin outside the scalar/collection stdlib (no `println`, no
-//!   `fs`, no `random`), no fn VALUE call, no top-level let read or write,
-//!   no nested `fan`, no host splice. An abort (an out-of-bounds index) is
-//!   allowed: the host sees the child trap, answers "not served", and the
-//!   sequential path reproduces the abort exactly.
-//! - the program brackets no budget / timeout region (the deterministic
-//!   meter would see the child's work as uncharged).
-
 use std::collections::HashSet;
 
-/// The emitter half (`fan.__par_K` → the host op and its fallback).
 #[path = "fan_par_lower.rs"]
 pub(crate) mod lower;
 
@@ -50,20 +10,15 @@ use almide_ir::*;
 use almide_types::types::constructor::TypeConstructorId as TC;
 use almide_types::types::Ty;
 
-/// The per-chunk export a site's chunk becomes.
 pub(crate) const SITE_PREFIX: &str = "__fan_site_";
-/// The `fan` module func the rewritten site calls.
 pub(crate) const PAR_PREFIX: &str = "__par_";
 
-/// Stdlib modules whose functions are pure over their arguments.
 const PURE_MODULES: &[&str] = &["list", "int", "float", "math", "string", "option", "result", "bool", "map", "set"];
 
 fn scalar(t: &Ty) -> bool {
     matches!(t, Ty::Int | Ty::Float | Ty::Bool)
 }
 
-/// A capture the offer can carry: a scalar's raw bits, or a scalar list's
-/// payload bytes (`fan_par_lower.rs` documents the request tail).
 pub(crate) fn capture_ok(t: &Ty) -> bool {
     scalar(t) || scalar_list(t)
 }
@@ -76,8 +31,6 @@ fn result_ok(t: &Ty) -> bool {
     scalar(t) || matches!(t, Ty::Tuple(ts) if !ts.is_empty() && ts.iter().all(scalar))
 }
 
-/// Rewrite every qualifying site; `None` when there is none (the common
-/// program is not cloned).
 pub(crate) fn route(ir: &IrProgram) -> Option<IrProgram> {
     if almide_base::env::flag("ALMIDE_FAN_PAR_OFF") || !has_fan(ir) || crate::fuel::program_has_regions(ir) {
         return None;
@@ -110,9 +63,6 @@ pub(crate) fn route(ir: &IrProgram) -> Option<IrProgram> {
     (next > 0).then_some(out)
 }
 
-/// The `(export name, wasm index)` of every reached chunk fn: the host
-/// instantiates the module again and calls the chunk by this name. The
-/// name is the fn's own (`K` is unique across the program's modules).
 pub(crate) fn site_exports(
     program_fns: &[(&IrFunction, Option<String>, u32)],
     visited: &HashSet<usize>,
@@ -126,10 +76,6 @@ pub(crate) fn site_exports(
         .collect()
 }
 
-/// Whether a chunk site is reached: the host then builds each worker's
-/// block of elements (and any list capture) in the worker through the
-/// module's own allocator, exported as [`crate::host_exports::ALLOC_EXPORT`].
-/// A program without a site keeps its export section as it was.
 pub(crate) fn needs_alloc_export(program_fns: &[(&IrFunction, Option<String>, u32)], visited: &HashSet<usize>) -> bool {
     program_fns.iter().enumerate().any(|(i, (f, _, _))| f.name.as_str().starts_with(SITE_PREFIX) && visited.contains(&i))
 }
@@ -154,9 +100,7 @@ fn has_fan(ir: &IrProgram) -> bool {
 }
 
 struct Rewriter<'a> {
-    /// The UNREWRITTEN program: callee bodies are judged from here.
     ir: &'a IrProgram,
-    /// `None` = the entry program, `Some(i)` = `ir.modules[i]`.
     space: Option<usize>,
     vt: &'a mut VarTable,
     tl: &'a HashSet<VarId>,
@@ -210,8 +154,6 @@ impl Rewriter<'_> {
         let span = arm.span;
         let mk = |kind: IrExprKind, ty: Ty| IrExpr { kind, ty, span, def_id: None };
 
-        // The site fn: the list, then one fresh param per capture; its body
-        // is the map itself, the lambda's captures read from those params.
         let xs = &args[0];
         let mut lambda_body = (**body).clone();
         let site_xs = self.vt.alloc_fresh("__fan_xs", xs.ty.clone(), Mutability::Let, span);
@@ -253,8 +195,6 @@ impl Rewriter<'_> {
             module_origin: None,
         });
 
-        // The rewritten site: the offer, and the site over the whole list as
-        // its not-served fallback.
         let xs_var = self.vt.alloc_fresh("__fan_xs", xs.ty.clone(), Mutability::Let, span);
         let cap_args: Vec<IrExpr> = caps.iter().map(|c| mk(IrExprKind::Var { id: *c }, self.vt.get(*c).ty.clone())).collect();
         let mut site_args = vec![mk(IrExprKind::Var { id: xs_var }, xs.ty.clone())];
@@ -290,12 +230,10 @@ fn param(var: VarId, ty: Ty, name: almide_base::intern::Sym) -> IrParam {
     IrParam { var, ty, name, borrow: ParamBorrow::Own, is_mut: false, open_record: None, default: None, attrs: vec![] }
 }
 
-/// The effect-freedom judge over a chunk body and every user fn it reaches.
 struct Purity<'a> {
     ir: &'a IrProgram,
     visited: HashSet<(Option<usize>, almide_base::intern::Sym)>,
     ok: bool,
-    /// The space of the body being walked (the callee's, inside a callee).
     space: Option<usize>,
 }
 
@@ -332,7 +270,6 @@ impl Purity<'_> {
         decls.into_iter().any(|d| matches!(&d.kind, IrTypeDeclKind::Variant { cases, .. } if cases.iter().any(|c| c.name.as_str() == name)))
     }
 
-    /// Judge a call to a user fn `name` in `space`; false when it is not one.
     fn user_fn(&mut self, space: Option<usize>, name: almide_base::intern::Sym) -> bool {
         let fns = match space {
             None => &self.ir.functions,

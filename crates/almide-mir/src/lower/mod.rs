@@ -135,9 +135,6 @@ impl WallShape {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LowerError {
     Unsupported(String),
-    // (impl below: `with_fn_context` — a DECORATOR appending the function name
-    // to an existing spanless wall; spelled via `Self::` so the #931 ratchet's
-    // textual scan keeps counting only real wall SITES.)
     /// A wall carrying the SOURCE SPAN of the construct that walled (#931):
     /// line/col/end_col in the lexer's 1-indexed char convention, straight off
     /// the nearest IR node. Construct via [`LowerError::at`] — every NEW wall
@@ -227,13 +224,6 @@ impl LowerError {
     }
 }
 
-/// The USER-FACING rendering: the reason, bare. The `Debug` form wraps it in
-/// `Unsupported("…")` — and because walls nest (a fn's wall is quoted inside
-/// the program's), Debug-formatting at each level compounded into
-/// `Unsupported("…: Unsupported(\"…\")")` with escaped quotes, the worst
-/// diagnostic in the compiler (#931). Every layer that shows a wall to a HUMAN
-/// — the fn-wall ledger, the CLI's wall error, the native-fallback notice —
-/// formats through THIS, so the reason reads as one sentence at any depth.
 impl std::fmt::Display for LowerError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.reason())
@@ -256,9 +246,6 @@ pub fn is_flat_scalar_block_ty(ty: &Ty) -> bool {
     match ty {
         Ty::Tuple(tys) => !tys.is_empty() && tys.iter().all(|t| !is_heap_ty(t)),
         Ty::Applied(TypeConstructorId::List, b) => b.len() == 1 && !is_heap_ty(&b[0]),
-        // An `Option[<scalar>]` is the SAME flat physics: len-as-tag (0 = none)
-        // + one raw scalar slot — rc_dec is its full free and a slot-wise
-        // content compare is exact (the C-149 nested-Option class).
         Ty::Applied(TypeConstructorId::Option, b) => b.len() == 1 && !is_heap_ty(&b[0]),
         _ => false,
     }
@@ -271,10 +258,6 @@ pub fn is_flat_scalar_block_ty(ty: &Ty) -> bool {
 /// (`crate::lower::is_heap_ty`) both renderers and the optimizer share.
 pub use almide_lang::types::is_heap_ty;
 
-/// The i64-uniform bit pattern of a float literal: a `Float32`-typed literal carries the
-/// LOW-32 f32 pattern (the F32Demote/IntToF32 convention — see `PrimKind::F32Bin`),
-/// everything else the f64 bits. Emitting f64 bits for a Float32 made every downstream
-/// f32-family op (arith, compare, to_string) read garbage.
 pub(crate) fn float_lit_bits(value: f64, ty: &Ty) -> i64 {
     if matches!(ty, Ty::Float32) {
         (value as f32).to_bits() as i64
@@ -283,15 +266,6 @@ pub(crate) fn float_lit_bits(value: f64, ty: &Ty) -> i64 {
     }
 }
 
-/// A CONST-foldable module-global initializer → its direct `Init` (NO runtime call), else `None`.
-/// Admits exactly the compile-time-known heap constants the module-global materialization emits as
-/// data: a string literal, an all-int-literal `List[Int]`, and `bytes.from_list([int literals])`.
-/// Anything COMPUTED (a stdlib or user call) returns `None` and keeps walling —
-/// materializing it would inject a `CallFn` the gate's IR-side `count_ir_calls` cannot see (mir>ir).
-// A pure guard, no recursion — named so the Module-call arm of
-// `const_global_init` below reads as one condition instead of three inlined
-// clauses (same "extract the boolean, keep the shape" refactor as the guard
-// predicates in `lower/binds_p4_b_b.rs`).
 fn is_bytes_from_list_call(module: &str, func: &str, arg_count: usize) -> bool {
     module == "bytes" && func == "from_list" && arg_count == 1
 }
@@ -334,13 +308,6 @@ fn const_global_init(init: &IrExpr) -> Option<crate::Init> {
     }
 }
 
-/// Is `init` a PURE (call-free) LITERAL `List` — every element a bare `LitStr` / `LitInt` /
-/// `LitFloat` / `LitBool`, NO nested call/var/interpolation? This is the admission gate for
-/// materializing a NESTED-OWNERSHIP module-level list global (`let DIFFICULTIES = ["a", "b"]`)
-/// via the `DynListStr` builder: a call-free literal list injects ZERO `CallFn`, so the gate's
-/// IR-side `count_ir_calls` (which sees the reference as a single `Var` = 0 calls) stays exact.
-/// A computed element (a call, a var, a `${...}`) returns `false` → the global keeps walling
-/// (materializing it would inject an uncounted call ⇒ a false caps de-taint).
 fn is_pure_literal_list(init: &IrExpr) -> bool {
     let IrExprKind::List { elements } = &init.kind else {
         return false;
@@ -381,7 +348,6 @@ pub fn is_result_ty(ty: &Ty) -> bool {
 /// later brick, assigns real ids); scalars get their named byte width.
 pub fn repr_of(ty: &Ty) -> Result<Repr, LowerError> {
     if matches!(ty, Ty::Unknown) {
-        // Repr demands concrete types — the AllTypesConcrete precondition (§4).
         return Err(LowerError::Unsupported(
             "Unknown type reached MIR lowering (AllTypesConcrete precondition violated)".into(),
         ));
@@ -397,13 +363,8 @@ pub fn repr_of(ty: &Ty) -> Result<Repr, LowerError> {
         Ty::Int32 | Ty::UInt32 | Ty::Float32 => ScalarWidth::Word,
         Ty::Int16 | Ty::UInt16 => ScalarWidth::Half,
         Ty::Int8 | Ty::UInt8 => ScalarWidth::Byte,
-        Ty::Bool => ScalarWidth::Word, // Bool ABI slot is 4 bytes
-        // A RawPtr is a RAW linear-memory ADDRESS carried in the uniform i64 scalar
-        // slot (the same value `prim.handle` yields; on wasm it is an i32 offset the
-        // consuming prim wraps). The bytes_rawptr bridge (#440) reads/writes THROUGH
-        // it via the self-hosted prim loops — never a tracked heap handle.
+        Ty::Bool => ScalarWidth::Word,
         Ty::RawPtr => ScalarWidth::Double,
-        // Unit/Never/Const* are not values that get a scalar slot here.
         other => {
             return Err(LowerError::Unsupported(format!(
                 "no scalar Repr for {other:?}"
@@ -413,9 +374,6 @@ pub fn repr_of(ty: &Ty) -> Result<Repr, LowerError> {
     Ok(Repr::Scalar { width: w })
 }
 
-/// A Unit parameter still occupies one argument position. Its only value is
-/// the zero i64 lane used by Unit aggregate payloads. Unit returns remain void;
-/// keeping this separate from `repr_of` prevents inventing a call result lane.
 pub(crate) fn param_repr_of(ty: &Ty) -> Result<Repr, LowerError> {
     if *ty == Ty::Unit {
         Ok(Repr::Scalar { width: crate::ScalarWidth::Double })
@@ -424,9 +382,6 @@ pub(crate) fn param_repr_of(ty: &Ty) -> Result<Repr, LowerError> {
     }
 }
 
-/// The declared width and signedness of a NARROW integer type — the width the
-/// lowering re-wraps its arithmetic to (`wrap_to_declared_width`), and the one
-/// place that table lives (the native render reads its narrow ABI off it).
 pub(crate) fn narrow_int_width(ty: &Ty) -> Option<(u32, bool)> {
     Some(match ty {
         Ty::Int8 => (8u32, true),
@@ -439,11 +394,6 @@ pub(crate) fn narrow_int_width(ty: &Ty) -> Option<(u32, bool)> {
     })
 }
 
-/// Map a declared Almide scalar/heap type to its host wasm IMPORT valtype (the
-/// `@extern(wasm, …)` ABI): `Int`/narrow ints → `I64`, `Float` → `F64`, `Bool` →
-/// `I32`, a `String`/heap pointer → `I32`. A type with no flat valtype mapping
-/// (a record/tuple/Value/Unknown) returns `None` — the caller WALLS rather than
-/// guess an ABI. `Unit` is handled by the caller (a void result), not here.
 fn extern_wasm_abi(ty: &Ty) -> Option<crate::WasmAbi> {
     use crate::WasmAbi;
     match ty {
@@ -458,7 +408,6 @@ fn extern_wasm_abi(ty: &Ty) -> Option<crate::WasmAbi> {
         | Ty::UInt64 => Some(WasmAbi::I64),
         Ty::Float | Ty::Float32 | Ty::Float64 => Some(WasmAbi::F64),
         Ty::Bool => Some(WasmAbi::I32),
-        // A String / list / map / any heap value crosses the boundary as an i32 POINTER.
         _ if is_heap_ty(ty) => Some(WasmAbi::I32),
         _ => None,
     }

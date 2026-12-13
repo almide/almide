@@ -1,10 +1,3 @@
-//! #1628 stage 0: `almide build --target wasm --component` packages the
-//! wasm artifact as a WASI 0.2 COMPONENT (wit-component + the Cargo-pinned
-//! preview1 adapter — no vendored blob). The wrap is packaging, not a
-//! rewrite: the observable behavior must be identical to the plain
-//! artifact. Covers the direct and adapter forms and the stdin family (the op-35 cursor,
-//! #1625) so the component path inherits the sequential-read contract.
-
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -95,18 +88,13 @@ fn component_wrap_preserves_behavior_in_both_forms() {
     let comp = dir.join("echo_comp.wasm");
     build(&src, &core, false);
     let line = build(&src, &comp, true);
-    // #1628 stage 1: the structural leg's component form is the DIRECT
-    // canonical-ABI encode — no preview1 adapter aboard.
     assert!(
         line.contains("WASI 0.2 component (direct)"),
         "the structural component must take the direct p2 path:\n{line}"
     );
-    // A component starts with the component layer marker; a core module
-    // does not. (Bytes 4..8: version+layer; layer 1 = component.)
     let comp_bytes = std::fs::read(&comp).expect("read component");
     assert_eq!(&comp_bytes[6..8], &[1, 0], "not a component-layer artifact");
 
-    // The switch back to the stage-0 adapter wrap over the `to_wasi` module.
     let acomp = dir.join("echo_acomp.wasm");
     {
         let o = Command::new(almide_bin())

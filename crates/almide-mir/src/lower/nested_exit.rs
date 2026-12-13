@@ -1,44 +1,7 @@
-//! An exit nested in a value the fn goes on to use, on the certified native
-//! render (#4678).
-//!
-//! A failing `guard let` returns from the fn wherever its block stands. The
-//! front end lowers one in a block whose value an enclosing expression uses
-//! (a call argument, an operand, an element, a condition, an interpolation
-//! part, a range end) to a match whose failing arm is `{ guard false else E;
-//! <unreachable> }`. The MIR has no mid-function return, so that guard was
-//! refused there.
-//!
-//! The shared IR pass `almide_ir::exit_anf` has already bound such a value
-//! ahead of its statement on every leg. [`hoist_nested_exit`] does the same
-//! for any exit (a plain `guard` included) on the fn's tail chain, with every
-//! operand evaluated before it bound first, in order:
-//!
-//! ```text
-//! { pre; let k = f(a(), { …; match s { ok(v) => v, _ => { guard false else E; ⊥ } } }); rest }
-//!   ≡  { pre; let t1 = a(); …; let t2 = match s { … }; let k = f(t1, t2); rest }
-//! ```
-//!
-//! The block's own statements join the enclosing block (its names are unique
-//! VarIds). The exit then stands in a bound branch on the fn's tail chain,
-//! which [`super::arm_exit`] lifts: the bind and the rest of the block move
-//! into every arm, and the exiting arm ends with `E`. Only operands evaluated
-//! UNCONDITIONALLY are walked — never an arm, the right of `and` / `or`, a
-//! `??` fallback, a loop body or condition, or a lambda body — so the
-//! evaluation order is the source order.
-//!
-//! A `while` condition runs before every turn, so it cannot leave the
-//! statement. [`while_exit`] moves it into the loop body instead, where the
-//! loop early-return form carries an exit out:
-//!
-//! ```text
-//! while C { body }  ≡  var go = true; while go { let c = C; if c then { body } else { go = false } }
-//! ```
-
 use almide_ir::exit_anf::{flatten_bind, hoist_in, spine_exits, stmt_value};
 use almide_ir::{IrExpr, IrExprKind, IrStmt, IrStmtKind, Mutability, VarTable};
 use almide_lang::types::Ty;
 
-/// Does a `Guard` statement stand anywhere in `s` / `e`?
 struct GuardScan(bool);
 
 impl almide_ir::visit::IrVisitor for GuardScan {
@@ -67,10 +30,6 @@ fn has_guard(e: &IrExpr) -> bool {
     scan.0
 }
 
-/// The statements with every `let x = { stmts; tail }` that holds a guard
-/// spliced into them as `stmts; let x = tail` (VarIds are unique, so the
-/// block's names may join the enclosing block). An earlier pass binds a
-/// literal's elements this way. `None` when there is none.
 fn flatten_bound_blocks(stmts: &[IrStmt]) -> Option<Vec<IrStmt>> {
     let at = stmts.iter().position(|s| {
         matches!(&s.kind, IrStmtKind::Bind { value, .. }
@@ -86,10 +45,6 @@ fn flatten_bound_blocks(stmts: &[IrStmt]) -> Option<Vec<IrStmt>> {
     Some(out)
 }
 
-/// `while C { body }` whose condition `C` holds an exit on its value spine,
-/// as the two statements of the module doc. The condition's bind is lifted
-/// in the loop body the way a bound branch is on the tail chain, its exiting
-/// arm ending in the `Guard`. `None` for any other statement.
 fn while_exit(s: &IrStmt, vt: &mut VarTable) -> Option<Vec<IrStmt>> {
     let IrStmtKind::Expr { expr } = &s.kind else { return None };
     let IrExprKind::While { cond, body } = &expr.kind else { return None };
@@ -127,8 +82,6 @@ fn while_exit(s: &IrStmt, vt: &mut VarTable) -> Option<Vec<IrStmt>> {
 
 pub(super) use almide_ir::exit_anf::holds_value_exit;
 
-/// Rewrite the first statement (or the tail) of a tail-chain block whose
-/// value holds an exit nested in an operand. `None` when there is none.
 pub(super) fn hoist_nested_exit(stmts: &[IrStmt], tail: Option<&IrExpr>, vt: &mut VarTable) -> Option<(Vec<IrStmt>, Option<IrExpr>)> {
     if !stmts.iter().any(|s| stmt_has_guard(s)) && !tail.is_some_and(has_guard) {
         return None;

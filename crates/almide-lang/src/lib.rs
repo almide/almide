@@ -1,7 +1,3 @@
-// almide-lang: re-export map for almide-syntax + almide-types.
-// Downstream crates can depend on almide-lang to get both AST and type system,
-// or depend on almide-syntax / almide-types individually.
-
 pub use almide_syntax::ast;
 pub use almide_syntax::lexer;
 pub use almide_syntax::parser;
@@ -32,7 +28,6 @@ pub use almide_types::time_units;
 /// the checker's rewrite, its hints, the interp allowlist and the gate.
 pub use almide_types::fallible_hofs;
 
-// Re-export almide-base for convenience
 pub use almide_base;
 pub use almide_base::intern;
 pub use almide_base::diagnostic;

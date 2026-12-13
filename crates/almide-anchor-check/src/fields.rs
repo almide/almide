@@ -1,41 +1,3 @@
-//! The FIELDS witness against the shipped bytes (#4013, #4279):
-//! `FieldCert.check_fields_cert` proves an accepted witness's sites fill
-//! every declared field of their layout and its accesses name declared
-//! fields. Here each located event is held to the instruction it names,
-//! against the SAME layout table the witness carries:
-//!
-//! - `L R c C n N z S (o O w W)*` carries no instruction (its anchor is `-`).
-//!   R is `3 * index + 0` for a record, `+ 1` for a variant, `+ 2` for a
-//!   tuple (witness_fields.rs).
-//! - a site `k R c C s I ...` anchored at `a s_0 s_1 ...`: `a` is the
-//!   block's `local.set B` / `local.tee B` right after the allocation of S
-//!   payload bytes — `i32.const S; call $alloc`, or the inline bump of
-//!   alloc_inline.rs (an `if (result i32)` whose then-arm writes S as the
-//!   block's `len` and whose `else` is `i32.const S; call $alloc`); each
-//!   `s I` a store of field I's width at offset `PAYLOAD + O_I`, addressed by
-//!   `local.get B` (or the tee itself) with B unwritten since, at the site's
-//!   control depth, nothing leaving the window between, and no unrecorded
-//!   store through B in it. A variant's field 0 is its tag word, and its
-//!   store must store the constant C.
-//! - an access `a R c C f I` is a load or a store of field I's width at
-//!   offset `PAYLOAD + O_I`. For a variant of more than one case and a field
-//!   past the tag (I >= 1), the access must run only where the block's tag
-//!   is C: it sits in the then-arm of an `if` whose condition implies
-//!   `i32.load offset=12 (X) == C` (directly, or through the AND that a
-//!   pattern test builds as `if (result i32) .. else i32.const 0 end`), and
-//!   X is the access's own address — the same variable unwritten between,
-//!   or the same field re-loaded from the same block with nothing between
-//!   the two loads that may write memory — a store, a bulk or atomic op, or
-//!   a call of anything but a function whose own body writes no memory
-//!   (operands.rs `same_since`, `readonly_calls`).
-//!   A variable that is a global is also written by a call of any function
-//!   that may set it (operands/globals.rs).
-//! - a tag read `t R` is `i32.load offset=12`.
-//!
-//! TRUSTED (TRUSTED_BASE.md): that a block's static type is its layout (the
-//! representation), and that a variant block's tag word keeps the case its
-//! construction site stored there.
-
 use std::collections::BTreeMap;
 
 use wasmparser::{BlockType, Operator as Op};
@@ -46,7 +8,6 @@ use crate::{parse_at, At, Report};
 
 const PAYLOAD: u64 = 12;
 
-/// A layout: the case count, the payload size, the fields `(offset, width)`.
 struct Layout {
     n: u64,
     z: u64,
@@ -63,7 +24,6 @@ fn is_variant(r: u64) -> bool {
     r % 3 == 1
 }
 
-/// A load's width and static offset.
 fn load_width(op: &Op<'_>) -> Option<(u64, u64)> {
     Some(match op {
         Op::I32Load { memarg } | Op::F32Load { memarg } => (4, memarg.offset),
@@ -76,8 +36,6 @@ struct Fx<'b, 'a> {
     bodies: &'b [Body<'a>],
     alloc: u32,
     ro: std::collections::HashSet<u32>,
-    /// The globals each function's call may set: a block held in a global is
-    /// another block after a call that rebinds it (operands/globals.rs).
     sets: operands::GlobalSets,
     layouts: BTreeMap<(u64, u64), Layout>,
 }
@@ -104,7 +62,6 @@ impl<'b, 'a> Fx<'b, 'a> {
             .ok_or_else(|| format!("kind ({r}, {c}) declares no field {i}"))
     }
 
-    /// The allocation of `z` payload bytes ends right before `a`.
     fn allocation(&self, b: &Body<'a>, a: usize, z: u64) -> Result<(), String> {
         let alloc = self.alloc;
         let is_size = |o: &Op<'_>| matches!(o, Op::I32Const { value } if u64::try_from(*value) == Ok(z));
@@ -112,8 +69,6 @@ impl<'b, 'a> Fx<'b, 'a> {
         if a >= 2 && is_size(&b.ops[a - 2]) && is_alloc(&b.ops[a - 1]) {
             return Ok(());
         }
-        // The inline bump: `if (result i32) .. len := S .. else i32.const S
-        // call $alloc end`, the `end` right before `a`.
         if a >= 4 && matches!(b.ops[a - 1], Op::End) && is_alloc(&b.ops[a - 2]) && is_size(&b.ops[a - 3]) && matches!(b.ops[a - 4], Op::Else) {
             let d = b.depth[a - 4];
             let s = (0..a - 4)
@@ -159,7 +114,6 @@ impl<'b, 'a> Fx<'b, 'a> {
         Ok(stores.len())
     }
 
-    /// The site's store `s i` (of kind `(r, c)`) at instruction `k`.
     fn site_store(&self, b: &Body<'a>, blk: &Block, (r, c, i): (u64, u64, u64), k: usize) -> Result<(), String> {
         let (o, w) = self.field(r, c, i)?;
         let (sw, off) = store_width(&b.ops[k]).ok_or_else(|| format!("site: s{i} anchored at {:?}, not a store", b.ops[k]))?;
@@ -216,8 +170,6 @@ impl<'b, 'a> Fx<'b, 'a> {
 
 type Flows<'b, 'a> = std::collections::HashMap<usize, Flow<'b, 'a>>;
 
-/// A construction site's block: its anchor `a`, the local `bl` holding it
-/// (`tee` when the anchor is its `local.tee`), and the site's control depth.
 struct Block {
     a: At,
     bl: u32,
@@ -226,13 +178,10 @@ struct Block {
 }
 
 impl Block {
-    /// Instruction `p` is `local.get` of the block's local.
     fn is_get(&self, b: &Body<'_>, p: usize) -> bool {
         matches!(b.ops[p], Op::LocalGet { local_index } if local_index == self.bl)
     }
 
-    /// Nothing in the window up to `last` leaves the site's block, and every
-    /// store through the block in it is one of the site's (`seen`).
     fn window(&self, b: &Body<'_>, last: usize, seen: &std::collections::BTreeSet<usize>) -> Result<(), String> {
         let d0 = self.d0;
         for k in self.a.op + 1..last {
@@ -277,8 +226,6 @@ pub fn check_fields(bodies: &[Body<'_>], imports: u32, alloc: u32, fields: &str,
             }
             continue;
         }
-        // An item with no anchor is one this check cannot hold to the bytes:
-        // REFUSED, not counted (bounds.rs `stretch`).
         if g.iter().all(Option::is_none) {
             return Err(what("carries no anchor".into()));
         }
@@ -287,7 +234,6 @@ pub fn check_fields(bodies: &[Body<'_>], imports: u32, alloc: u32, fields: &str,
     Ok(())
 }
 
-/// The witness's layout items (`L R c C n N z S (o O w W)*`), by kind.
 fn read_layouts(items: &[&str]) -> Result<BTreeMap<(u64, u64), Layout>, String> {
     let mut layouts = BTreeMap::new();
     for item in items {
@@ -312,8 +258,6 @@ fn read_layouts(items: &[&str]) -> Result<BTreeMap<(u64, u64), Layout>, String> 
 }
 
 impl<'b, 'a> Fx<'b, 'a> {
-    /// One located non-layout item (`t` its tokens, `g` its anchors); the
-    /// error is the item's own, without its prefix.
     fn item(&self, t: &[&str], g: &[Option<At>], flows: &mut Flows<'b, 'a>, rep: &mut Report) -> Result<(), String> {
         match t[0].chars().next() {
             Some('k') => {

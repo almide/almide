@@ -1,24 +1,3 @@
-//! net's host-op leaves (#3620) — the guest half of the tcp family's ops
-//! 91..=103 (the net/tcp design step 2), which the embedded host serves with
-//! native's net core (crates/almide-rt-core/src/net_core.rs), and of the
-//! unix-socket and shared-memory family's INTERIM ops 104..=116, served with
-//! native's net_unix_core, and of the udp and name-lookup ops 140..=145
-//! (#4306), served with the net core. stdlib/net_wasm.almd declares the leaves bodyless
-//! (`= _`); they intercept before resolution through `lower_host_leaf`, as
-//! the http and subprocess leaves do.
-//!
-//! Every leaf takes two operands: text in a, text in b — except
-//! `__net_write`, `__unix_send` and `__shm_write`, whose b is the Bytes to
-//! send, byte-exact (the host decodes a as UTF-8, so data never rides a). The
-//! reads answer `Result[Bytes, String]`; the rest answer
-//! `Result[String, String]` text the Almide body parses.
-//!
-//! Ops 104..=116 RETIRE when ADR-0023 step 7 runs the embedded lane as the p3
-//! component (the commitment, docs/roadmap/active/net-unix-shm-embedded.md):
-//! WASI has neither Unix-domain sockets nor shared memory, so the family then
-//! needs Almide's own interface in the component world (#3620), not these
-//! core-module ops. The stock artifact never carries them (E081 at build).
-
 use almide_ir::IrExpr;
 
 use crate::emitter::Emitter;
@@ -30,7 +9,6 @@ use crate::fs_meta::{
 use crate::*;
 use crate::host_ops;
 
-/// The unix-socket and shm family's ops (interim; see the module doc).
 const OP_UNIX_CONNECT: i32 = host_ops::nth(host_ops::UNIX_SHM, 0);
 const OP_UNIX_LISTEN: i32 = host_ops::nth(host_ops::UNIX_SHM, 1);
 const OP_UNIX_ACCEPT: i32 = host_ops::nth(host_ops::UNIX_SHM, 2);
@@ -45,12 +23,8 @@ const OP_SHM_RESIZE: i32 = host_ops::nth(host_ops::UNIX_SHM, 10);
 const OP_SHM_WRITE: i32 = host_ops::nth(host_ops::UNIX_SHM, 11);
 const OP_SHM_READ: i32 = host_ops::nth(host_ops::UNIX_SHM, 12);
 const _: () = assert!(OP_SHM_READ == *host_ops::UNIX_SHM.end());
-// `host_ops::unix_shm_caps` counts the fs capability of these three by number.
 const _: () = assert!(OP_UNIX_CONNECT == 104 && OP_UNIX_LISTEN == 105 && OP_SHM_CREATE == 113);
 
-/// The udp and name-lookup ops (#4306): the embedded host serves them with
-/// the net core (crates/almide-wasm-run/src/net_host.rs); a stock artifact
-/// does not (the p1 op set omits them) until the wasi:sockets route.
 const OP_UDP_BIND: i32 = host_ops::nth(host_ops::UDP, 0);
 const OP_UDP_LOCAL_PORT: i32 = host_ops::nth(host_ops::UDP, 1);
 const OP_UDP_SEND_TO: i32 = host_ops::nth(host_ops::UDP, 2);
@@ -59,12 +33,9 @@ const OP_UDP_CLOSE: i32 = host_ops::nth(host_ops::UDP, 4);
 const OP_LOOKUP_HOST: i32 = host_ops::nth(host_ops::UDP, 5);
 const _: () = assert!(OP_LOOKUP_HOST == *host_ops::UDP.end());
 
-/// The ops whose b operand is the Bytes to send.
 const SENDS_BYTES: [i32; 4] = [OP_NET_WRITE, OP_UNIX_SEND, OP_SHM_WRITE, OP_UDP_SEND_TO];
-/// The ops that answer `Result[Bytes, String]`.
 const READS: [i32; 6] = [OP_NET_READ, OP_NET_READ_EXACT, OP_NET_READ_TIMEOUT, OP_UNIX_RECV, OP_SHM_READ, OP_UDP_RECV_FROM];
 
-/// The tcp family's op for a `__net_*` leaf.
 fn tcp_op(name: &str) -> Option<i32> {
     Some(match name {
         "__net_listen" => OP_NET_LISTEN,
@@ -84,7 +55,6 @@ fn tcp_op(name: &str) -> Option<i32> {
     })
 }
 
-/// The udp and name-lookup op for a `__net_udp_*` / `__net_lookup_host` leaf.
 fn udp_op(name: &str) -> Option<i32> {
     Some(match name {
         "__net_udp_bind" => OP_UDP_BIND,
@@ -97,7 +67,6 @@ fn udp_op(name: &str) -> Option<i32> {
     })
 }
 
-/// The unix-socket and shm family's op for a `__unix_*` / `__shm_*` leaf.
 fn unix_op(name: &str) -> Option<i32> {
     Some(match name {
         "__unix_connect" => OP_UNIX_CONNECT,
@@ -117,15 +86,11 @@ fn unix_op(name: &str) -> Option<i32> {
     })
 }
 
-/// The host op a net / udp / unix / shm leaf lowers to — the one lookup the
-/// emitter and the category agreement gate (#4916) both read.
 pub(crate) fn leaf_op(name: &str) -> Option<i32> {
     tcp_op(name).or_else(|| udp_op(name)).or_else(|| unix_op(name))
 }
 
 impl Emitter<'_> {
-    /// The net leaf whose op is `op` (`leaf_op`, read by http_call.rs
-    /// `host_leaf`).
     pub(crate) fn lower_net_leaf(&mut self, op: i32, args: &[IrExpr]) -> Result<SliceTy, EmitError> {
         let [a, b] = args else { return unsup("net-leaf-arity") };
         let b_ty = if SENDS_BYTES.contains(&op) { crate::bytes::BYTES } else { STR };
@@ -136,15 +101,8 @@ impl Emitter<'_> {
 
 #[cfg(test)]
 mod category_agreement {
-    //! #4916, the wasm leg: every `@implements("m.f")` body of the net / unix
-    //! wasm lowering reaches its leaves' host ops, and those ops' declared
-    //! capabilities (`host_ops::caps_of`) must be exactly what the checker's
-    //! categories for `m.f` name. The wrappers and the leaves they call are
-    //! read from the sources; no fn is listed here.
     use crate::cert_project::cap::{CLOCK, ENTROPY, ENV, FS_READ, FS_WRITE, KV, NET, PROC, STDIN, STDOUT};
 
-    /// A leaf's op, of any family whose wrappers live in a `*_wasm.almd`
-    /// file: this file's, then `kv`'s (kv_call.rs).
     fn leaf_op(name: &str) -> Option<i32> {
         super::leaf_op(name).or_else(|| crate::kv_call::leaf_op(name))
     }
@@ -168,14 +126,10 @@ mod category_agreement {
         })
     }
 
-    /// `(implemented fn, the caps its leaves reach)` for every `@implements`
-    /// body of `src` that calls at least one leaf.
     fn wrappers(src: &str) -> Vec<(String, BTreeSet<u32>)> {
         let mut out = Vec::new();
         for chunk in src.split("@implements(\"").skip(1) {
             let Some((target, rest)) = chunk.split_once('"') else { continue };
-            // `rest` opens with the attribute's `)`; the declaration line
-            // follows, and the body runs to the next top-level declaration.
             let mut lines = rest.lines().skip(1);
             let first = lines.next().unwrap_or("");
             let body: String = lines.take_while(|l| !(l.starts_with("fn ") || l.starts_with("effect fn ") || l.starts_with('@'))).collect::<Vec<_>>().join("\n");
@@ -226,8 +180,6 @@ mod category_agreement {
         assert!(bad.is_empty(), "wasm leaf capabilities disagree with the checker's categories (#4916):\n{}", bad.join("\n"));
     }
 
-    /// The control: each wrapper's reach with one capability added (and, when
-    /// it has one, one dropped) is caught.
     #[test]
     fn a_wrapper_whose_reach_drifts_from_its_categories_is_caught() {
         let rows = rows();

@@ -1,23 +1,3 @@
-//! A fn with a `mut` parameter raises through its declared Result whatever
-//! the error type is (#4668).
-//!
-//! The move-mode rewrite carried the buffer on the err arm only for a `String`
-//! error. With a variant, a record, a tuple or an Int error the wasm leg ended
-//! the process at the first propagated err (or refused the program, for an
-//! effect fn), and the certified native render refused the fn. Three shapes
-//! around it were wrong on the certified native render too:
-//!
-//! - a `x!` that is the ARGUMENT of the write (`list.push(acc, chk(x)!)`): the
-//!   raise reads the buffer, so the place was copied ahead of the operand and
-//!   the push landed in the copy — the caller saw no write, with a `String`
-//!   error as well;
-//! - a call site that binds the typed Result (`let r: Result[Int, Fail] =
-//!   add(xs, k)`): a field with no `Default` was taken out of the pair, which
-//!   is not valid Rust.
-//!
-//! Each program runs on wasm and on the certified native render under the
-//! ownership certificate with no fallback to the standard codegen; both must
-//! print the expected text.
 use std::process::Command;
 
 const FIXTURE: &str = include_str!("../spec/wasm_cross/mut_param_typed_err_propagates.almd");
@@ -32,7 +12,6 @@ fn run(source: &str, extra: &[&str]) -> (Option<i32>, String, String) {
     (out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
 }
 
-/// Both legs print `expected`, and the native one is the certified render.
 fn assert_both(source: &str, expected: &str) {
     for extra in [&[][..], &["--target", "wasm"][..]] {
         let (code, stdout, stderr) = run(source, extra);
@@ -99,8 +78,6 @@ effect fn main() -> Unit = {{
 
 #[test]
 fn a_raise_in_the_argument_of_the_write_does_not_lose_the_write() {
-    // The `String` error took this path before #4668 and lost the push on the
-    // certified native render.
     let source = r#"fn chk(x: Int) -> Result[Int, String] =
   if x > 1 then err("big " + int.to_string(x)) else ok(x)
 
@@ -123,10 +100,6 @@ effect fn main() -> Unit = {
     assert_both(source, "ok 2\nlen 2\nok 3\nlen 3\nerr big 2\nlen 3\nerr big 3\nlen 3\n");
 }
 
-/// The raise as the argument of the write, and in a loop body whose earlier
-/// turns wrote: the corpus classifier's lowering refuses these two fns (a
-/// variant match bound to a let), so they are held here and not in the
-/// cross-target fixture.
 #[test]
 fn a_typed_raise_in_the_write_argument_and_in_a_loop_keeps_the_earlier_writes() {
     let source = format!(

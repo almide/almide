@@ -1,11 +1,3 @@
-//! Fan arm separators: `,`/newline are the sibling separators; `;` between
-//! arms is a targeted parse error naming the rule (sequencing vs parallel
-//! siblings) and the mechanical fix. This file pins BOTH sides: the comma
-//! forms must be accepted (fmt canonicalizes them to newline-per-arm, so an
-//! fmt-gated spec file cannot carry them) and the `;` diagnostic must name
-//! the rule. Canonical-form runtime behavior lives in
-//! `spec/lang/fan_arm_comma_test.almd`.
-
 use std::process::Command;
 
 fn almide() -> &'static str {
@@ -78,8 +70,6 @@ fn semicolon_between_head_arms_is_the_same_error() {
 
 #[test]
 fn comma_separated_arms_parse_and_run() {
-    // One-liners with `,`, multiline with a trailing comma — the enumeration
-    // spellings every other sibling list in the language already accepts.
     let dir = tempfile::tempdir().expect("tempdir");
     let (out, ok) = run_native(
         dir.path(),
@@ -93,8 +83,6 @@ fn comma_separated_arms_parse_and_run() {
 
 #[test]
 fn block_arm_internal_semicolons_stay_legal() {
-    // `;` INSIDE a block arm is sequencing and must keep working — only the
-    // separator BETWEEN arms is the error.
     let dir = tempfile::tempdir().expect("tempdir");
     let (out, ok) = run_native(
         dir.path(),
@@ -108,9 +96,6 @@ fn block_arm_internal_semicolons_stay_legal() {
 
 #[test]
 fn the_hint_shows_where_semicolons_stay_legal() {
-    // The error steers to the block-arm escape hatch — `;` really is legal
-    // INSIDE an arm, and the hint must say so or writers will flatten their
-    // sequential setup into separate arms.
     let dir = tempfile::tempdir().expect("tempdir");
     let (out, _) = check(
         dir.path(),

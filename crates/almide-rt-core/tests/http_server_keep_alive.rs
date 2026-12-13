@@ -1,10 +1,3 @@
-//! Connections kept for another request (#5139, C-475): `keep_alive_ms` of the
-//! shared server core. Each case runs on both ways a server takes its
-//! connections — the desk (native `http.serve_with_limits`) and the pool (the
-//! embedded wasm lane, and a native serve fn called as a value) — so the two
-//! answer alike. The shutdown case needs a signal, which is process-wide: it
-//! is in tests/http_serve_keep_alive_test.rs, with the two lanes whole.
-
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -16,9 +9,6 @@ use almide_rt_core::http_server_core as server;
 
 const KEEP: server::HttpServerLimits = server::HttpServerLimits { keep_alive_ms: 10_000, ..server::HTTP_SERVER_DEFAULT_LIMITS };
 
-/// `/nap` takes half a second, `/none` is a 204, `/split` a refused response;
-/// any other answer is the request's target and body. `ran` counts the
-/// handler's runs.
 fn answer(conn: server::HttpServerConn, (_, target, body, _): server::HttpServerRequest, ran: &AtomicUsize) {
     ran.fetch_add(1, Ordering::SeqCst);
     if target == "/nap" {
@@ -38,8 +28,6 @@ struct Server {
     ran: Arc<AtomicUsize>,
 }
 
-/// One server of each kind. They are left running: stopping one takes the
-/// process's signal count.
 fn servers(limits: server::HttpServerLimits) -> [Server; 2] {
     fn start(desk: &Arc<server::HttpServerDesk>, ran: &Arc<AtomicUsize>) -> bool {
         let Some(seat) = desk.seat() else { return false };
@@ -71,8 +59,6 @@ fn connect(port: u16) -> TcpStream {
     s
 }
 
-/// One response off the connection: its head, then as many bytes as its
-/// `Content-Length` says. `None`: the connection closed before a first byte.
 fn read_one(s: &mut TcpStream) -> Option<String> {
     read_one_raw(s).map(|raw| String::from_utf8(raw).expect("a UTF-8 response"))
 }
@@ -127,14 +113,11 @@ fn a_connection_answers_one_request_after_another_until_the_client_says_close() 
         assert_eq!(ask(&mut c, &get("/a")), ok("/a", false), "{}", s.name);
         assert_eq!(ask(&mut c, "POST /b HTTP/1.1\r\nHost: a\r\nContent-Length: 2\r\n\r\nhi"), ok("/bhi", false), "{}", s.name);
         assert_eq!(ask(&mut c, "POST /c HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nyo\r\n0\r\n\r\n"), ok("/cyo", false), "{}", s.name);
-        // `close` among other options, in any case.
         assert_eq!(ask(&mut c, "GET /d HTTP/1.1\r\nHost: a\r\nConnection: x, Close\r\n\r\n"), ok("/d", true), "{}", s.name);
         assert_eq!(read_one(&mut c), None, "{}", s.name);
     }
 }
 
-/// A body is the bytes that arrived, on a kept connection's later requests as
-/// on its first, by its length and in chunks, and in pieces (#5230).
 #[test]
 fn a_body_that_is_not_utf_8_arrives_byte_for_byte_on_a_later_request() {
     let every: Vec<u8> = (0..=255).collect();
@@ -165,7 +148,6 @@ fn answers_with_no_body_and_refused_answers_keep_the_connection() {
     for s in servers(KEEP) {
         let mut c = connect(s.port);
         c.write_all(b"HEAD /head HTTP/1.1\r\nHost: a\r\n\r\n").expect("send");
-        // A HEAD's length is the body it does not send: read the head alone.
         let whole = ok("/head", false);
         let want = whole.strip_suffix("/head").expect("a body");
         let mut head = vec![0u8; want.len()];
@@ -204,10 +186,8 @@ fn a_later_requests_time_limits_count_from_its_first_byte() {
     for s in servers(limits) {
         let mut c = connect(s.port);
         assert_eq!(ask(&mut c, &get("/a")), ok("/a", false), "{}", s.name);
-        // Idle past both limits: neither counts against the next request.
         thread::sleep(Duration::from_millis(1200));
         assert_eq!(ask(&mut c, &get("/b")), ok("/b", false), "{}", s.name);
-        // A head that stops is 408, and a body that stops 503; each closes.
         c.write_all(b"GET /c HT").expect("send");
         let late = read_one(&mut c).expect("an answer");
         assert!(late.starts_with("HTTP/1.1 408 ") && late.contains("\r\nConnection: close\r\n"), "{}: {late:?}", s.name);
@@ -221,10 +201,6 @@ fn a_later_requests_time_limits_count_from_its_first_byte() {
     }
 }
 
-/// A kept connection's reads wait under its idle time until a head turns out
-/// to be incomplete. From then on the head's own limit holds, counted from its
-/// first byte: neither a second piece nor a trickle starts it again. A request
-/// that came in pieces leaves the idle time of the next wait as it was.
 #[test]
 fn a_head_in_two_pieces_on_a_kept_connection_keeps_every_limit() {
     const HEAD_MS: u64 = 1200;
@@ -233,18 +209,14 @@ fn a_head_in_two_pieces_on_a_kept_connection_keeps_every_limit() {
     for s in servers(limits) {
         let mut c = connect(s.port);
         assert_eq!(ask(&mut c, &get("/a")), ok("/a", false), "{}", s.name);
-        // In two pieces, and a body in two more: answered, and kept.
         for piece in ["POST /b HT", "TP/1.1\r\nHost: a\r\nContent-Length: 4\r\n\r\n", "ab"] {
             c.write_all(piece.as_bytes()).expect("send");
             thread::sleep(Duration::from_millis(150));
         }
         assert_eq!(ask(&mut c, "cd"), ok("/babcd", false), "{}", s.name);
-        // Whole again, after longer than the head may take.
         thread::sleep(Duration::from_millis(HEAD_MS + 300));
         assert_eq!(ask(&mut c, &get("/c")), ok("/c", false), "{}", s.name);
 
-        // A head that trickles is late when its first byte is HEAD_MS old,
-        // before the idle time would be and whatever came since.
         let began = Instant::now();
         let mut slow = c.try_clone().expect("the connection again");
         let trickle = thread::spawn(move || {
@@ -261,8 +233,6 @@ fn a_head_in_two_pieces_on_a_kept_connection_keeps_every_limit() {
         assert!(took >= Duration::from_millis(HEAD_MS - 50) && took < Duration::from_millis(IDLE_MS - 200), "{}: 408 after {took:?}", s.name);
         trickle.join().expect("the trickle");
 
-        // The idle time holds after a request in pieces, and not what is left
-        // of that request's 30 s for its body.
         let mut c = connect(s.port);
         assert_eq!(ask(&mut c, &get("/a")), ok("/a", false), "{}", s.name);
         c.write_all(b"POST /e HTTP/1.1\r\nHost: a\r\nContent-Length: 2\r\n\r\nh").expect("send");
@@ -298,9 +268,6 @@ fn a_refused_request_closes_a_kept_connection() {
     }
 }
 
-/// A request read together with the one before it is not run: that answer says
-/// `close`, so the client knows to send it again. One that arrives while the
-/// handler runs waits on the connection and is answered next.
 #[test]
 fn pipelined_requests_are_answered_in_order_or_the_connection_closes_before_them() {
     for s in servers(KEEP) {
@@ -318,8 +285,6 @@ fn pipelined_requests_are_answered_in_order_or_the_connection_closes_before_them
     }
 }
 
-/// Clients that keep their connection and say nothing hold up no new one, for
-/// as many of them as come.
 #[test]
 fn idle_connections_give_their_place_to_a_new_client() {
     for s in servers(server::HttpServerLimits { max_in_flight: 3, keep_alive_ms: 60_000, ..KEEP }) {
@@ -332,7 +297,6 @@ fn idle_connections_give_their_place_to_a_new_client() {
             assert!(started.elapsed() < Duration::from_secs(4), "{}: client {i} waited {:?} behind idle ones", s.name, started.elapsed());
             idle.push(c);
         }
-        // The first one was closed for the others, with nothing sent.
         assert_eq!(read_one(&mut idle[0]), None, "{}", s.name);
     }
 }
@@ -348,9 +312,6 @@ fn with_one_place_no_connection_is_kept() {
     }
 }
 
-/// More clients than places, each sending its own bodies: every answer is the
-/// sender's own, and a connection that closed under a request never ran it
-/// twice for an answer it gave.
 #[test]
 fn many_clients_on_few_places_each_read_their_own_answers() {
     const CLIENTS: usize = 12;
@@ -366,8 +327,6 @@ fn many_clients_on_few_places_each_read_their_own_answers() {
                         let mut c = open.take().unwrap_or_else(|| connect(port));
                         let body = format!("[{id}:{sent}]");
                         let raw = format!("POST /{id} HTTP/1.1\r\nHost: a\r\nContent-Length: {}\r\n\r\n{body}", body.len());
-                        // The server may close an idle connection as this is
-                        // sent: no answer then, and it is sent again.
                         let Some(answer) = c.write_all(raw.as_bytes()).ok().and_then(|()| read_one(&mut c)) else { continue };
                         assert!(answer.ends_with(&format!("\r\n\r\n/{id}{body}")), "{name}: {answer:?}");
                         sent += 1;
@@ -385,10 +344,6 @@ fn many_clients_on_few_places_each_read_their_own_answers() {
     }
 }
 
-/// Requests one after another as fast as the client can send them, on four
-/// connections at once: every answer comes on the connection that asked, and
-/// a connection's read buffer, kept from one request to the next (#5139),
-/// never hands a request bytes of another.
 #[test]
 fn a_kept_connection_answers_request_after_request_without_a_pause() {
     for s in servers(KEEP) {

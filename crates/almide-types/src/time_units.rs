@@ -1,11 +1,3 @@
-//! ADR-0001 time-unit surface, single-sourced (S2 / S4 / S6).
-//!
-//! Every consumer of the closed unit set — the checker's constructor
-//! resolution, the lowering's ns erasure, diagnostics hints, and the matrix
-//! gates — reads THESE tables. Adding a unit or a clock here extends every
-//! consumer and every gate at once; adding it anywhere else is a bug the
-//! matrix gate (`tests/time_units_matrix_test.rs`) exists to catch.
-
 /// CM-1 v0.3: nanoseconds per charge unit — the calibration constant between
 /// the declared clock and the abstract machine's charge units. RECALIBRATED
 /// 2026-08-02 by the standing D5 gate: heavy(100M) = 100,000,003 units ran
@@ -78,9 +70,6 @@ mod tests {
 
     #[test]
     fn clock_tables_pin_the_adr_shape() {
-        // S1: exactly two clocks. S4: every declared surface reads a clock
-        // that exists. A new clock or surface extends these tables — and this
-        // pin — in the same change.
         assert_eq!(TIME_MODULES.len(), 2);
         for (surface, clock) in TIME_CONSUMING_SURFACES {
             assert!(

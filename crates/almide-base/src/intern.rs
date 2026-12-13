@@ -1,10 +1,3 @@
-/// Global string interner for identifiers (variable names, type names, field names, etc.).
-///
-/// `Sym` is a Copy handle into the global interner. Interning the same string twice
-/// returns the same `Sym`, making equality checks O(1) and clones free.
-///
-/// Uses a global `ThreadedRodeo` so that `resolve()` returns `&'static str`.
-
 use lasso::{Key, ThreadedRodeo, Spur};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -18,17 +11,12 @@ pub struct Sym(Spur);
 
 static INTERNER: LazyLock<ThreadedRodeo> = LazyLock::new(ThreadedRodeo::default);
 
-// Per-thread front caches (#3509). The shared interner takes a shard lock and
-// a SipHash on every call; nothing is ever removed from it, so a thread may
-// remember any answer it has seen and never consult the interner for it again.
 thread_local! {
     static RESOLVED: RefCell<Vec<Option<&'static str>>> = const { RefCell::new(Vec::new()) };
     static INTERNED: RefCell<HashMap<&'static str, Sym, BuildHasherDefault<WordHasher>>> =
         RefCell::new(HashMap::default());
 }
 
-/// Multiply-rotate word hash for the per-thread cache: keys are short
-/// identifiers this process already holds, so no DoS resistance is needed.
 #[derive(Default)]
 struct WordHasher(u64);
 
@@ -78,9 +66,6 @@ pub fn resolve(s: Sym) -> &'static str {
     let text = resolve_shared(s);
     RESOLVED.with(|v| {
         let mut v = v.borrow_mut();
-        // Only `s` itself is resolved here: a smaller key can be handed out
-        // to another thread before the interner can resolve it, so the gaps
-        // stay empty until this thread asks for them (#3512).
         if v.len() <= i {
             v.resize(i + 1, None);
         }
@@ -95,7 +80,6 @@ fn resolve_shared(s: Sym) -> &'static str {
     // The returned &str has the same lifetime as the interner: 'static.
     let interner: &ThreadedRodeo = &INTERNER;
     let resolved: &str = interner.resolve(&s.0);
-    // Extend lifetime — safe because the interner (and its strings) are 'static.
     unsafe { &*(resolved as *const str) }
 }
 
@@ -153,11 +137,6 @@ impl std::ops::Deref for Sym {
         resolve(*self)
     }
 }
-
-// NOTE: We intentionally do NOT implement Borrow<str> for Sym.
-// Sym::Hash is based on Spur's integer ID (fast), while str::Hash is content-based.
-// Implementing Borrow<str> would violate the Hash consistency requirement.
-// For HashMap<Sym, V> lookups with &str, use: map.get(&sym(s))
 
 impl serde::Serialize for Sym {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -220,9 +199,6 @@ impl PartialOrd for Sym {
 }
 
 impl Ord for Sym {
-    /// Compares by string content (O(n)) for deterministic ordering across
-    /// compiler invocations. Internal data structures sort Syms for canonical
-    /// field order in generated code, so the ordering must be stable.
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
         if self.0 == other.0 {
             std::cmp::Ordering::Equal

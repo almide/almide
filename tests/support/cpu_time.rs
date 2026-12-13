@@ -1,10 +1,3 @@
-//! The CPU time a child process spends, for the doubling-ratio and growth
-//! checks that time a native binary. Wall time also counts the time a loaded
-//! runner spends running other tests' processes: a 4x linear cell read 13x on
-//! a busy shard (#4428), a 2x doubling read 3.36 against a 3.0 limit (#4331).
-//! The child's own user + system time (wait4's rusage) is what the body's
-//! growth decides. Off unix it falls back to the wall time.
-
 use std::process::Child;
 use std::time::{Duration, Instant};
 
@@ -29,7 +22,6 @@ pub fn reap_cpu_time(mut child: Child, started: Instant, limit: Duration) -> Opt
             let _ = child.wait();
             return None;
         }
-        // 1 ms: the cells this times take ~10 ms and up.
         std::thread::sleep(Duration::from_millis(1));
     }
     let tv = |t: libc::timeval| Duration::from_secs(t.tv_sec as u64) + Duration::from_micros(t.tv_usec as u64);

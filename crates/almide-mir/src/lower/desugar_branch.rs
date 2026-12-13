@@ -1,14 +1,4 @@
-/// Find the FIRST heap-result `if`/`match` sitting in a call-ARGUMENT position anywhere within
-/// `e` (recursing through nested calls), and return `(the branch, e with that branch replaced by
-/// `Var(tmp)`)`. Each call's nested arguments are searched BEFORE the call's own direct args, so
-/// `f(g(if..))` lifts the inner `if` first; the caller re-runs to a fixpoint to lift the rest.
-/// Recursion is confined to `Call` nodes — a heap-branch that is NOT a call argument (e.g. a bare
-/// `let s = if..`, or an `if`-arm interior) is left for the tail-duplication / per-arm machinery.
 fn extract_first_callarg_branch(e: &IrExpr, tmp: VarId) -> Option<(IrExpr, IrExpr)> {
-    // A TUPLE element may itself wrap a call-arg branch (`(value.string(if c then a else b), end)` — the
-    // block_scalar/block_line return shape). Recurse into each element so the inner `if` is ANF-lifted
-    // out (`let t = if c then a else b; (value.string(t), end)`), which `desugar_let_bound_heap_branch`
-    // then tail-duplicates into a heap-result `if` with Tuple arms — both of which already lower.
     if let IrExprKind::Tuple { elements } = &e.kind {
         for (idx, el) in elements.iter().enumerate() {
             if let Some((branch, new_el)) = extract_first_callarg_branch(el, tmp) {
@@ -46,7 +36,6 @@ fn extract_first_callarg_branch(e: &IrExpr, tmp: VarId) -> Option<(IrExpr, IrExp
         span: e.span.clone(),
         def_id: e.def_id,
     };
-    // (1) Innermost-first: a heap-branch nested inside a sub-call argument.
     for (idx, a) in args.iter().enumerate() {
         if let Some((branch, new_a)) = extract_first_callarg_branch(a, tmp) {
             let mut new_args = args.clone();
@@ -54,7 +43,6 @@ fn extract_first_callarg_branch(e: &IrExpr, tmp: VarId) -> Option<(IrExpr, IrExp
             return Some((branch, rebuild(new_args)));
         }
     }
-    // (2) This call's own direct heap-branch argument.
     let arg_idx = args.iter().position(is_heap_branch)?;
     let branch = args[arg_idx].clone();
     let mut new_args = args.clone();
@@ -67,13 +55,6 @@ fn extract_first_callarg_branch(e: &IrExpr, tmp: VarId) -> Option<(IrExpr, IrExp
     Some((branch, rebuild(new_args)))
 }
 
-/// The heap-CONCAT operand case of [`extract_first_callarg_branch`]: a call-arg branch wrapped in
-/// a String/List concat (`"len=" + (if c then a else b)` — a returned concat whose operand is a
-/// heap branch). Recurse into each operand so the inner branch is ANF-lifted (`let t = if …;
-/// lhs + t`), which `desugar_let_bound_heap_branch` then tail-duplicates into a heap-result `if`
-/// with concat arms — both already lower (`try_lower_heap_result_if` +
-/// `try_lower_concat_str`/`try_lower_concat_list`). `count_ir_calls` counts each Concat node as
-/// one call on the SAME desugared tree, so mir==ir is preserved. Verbatim.
 fn extract_callarg_branch_from_concat(e: &IrExpr, tmp: VarId) -> Option<(IrExpr, IrExpr)> {
     let IrExprKind::BinOp {
         op: bop @ (almide_ir::BinOp::ConcatStr | almide_ir::BinOp::ConcatList),
@@ -119,12 +100,6 @@ fn extract_callarg_branch_from_concat(e: &IrExpr, tmp: VarId) -> Option<(IrExpr,
 /// so the duplicated calls stay 1:1 (mir == ir).
 pub fn desugar_callarg_heap_if(body: &IrExpr, next_var: &mut u32) -> Option<IrExpr> {
     let IrExprKind::Block { stmts, expr: tail } = &body.kind else {
-        // A BARE call/tuple body (not in a block) with a call-arg heap branch — `collect_block(..,
-        // if list.is_empty(acc) then acc else acc+[""])`, a `block_line` if-arm reached via
-        // `desugar_nested_branch_arms`. Lift the branch to a block `{ let tmp = if…; <body'> }`. The
-        // fresh id comes from the FUNCTION-WIDE `next_var` counter, NOT `max_var_id(this arm)` — the arm
-        // omits a sibling-arm var (`line`, used only in the else arm), so an arm-local max would alias
-        // it and the renderer would read one arm's value in the other (block_line's `string.drop(v19)`).
         let tmp = VarId(*next_var);
         *next_var += 1;
         let (branch, new_body) = extract_first_callarg_branch(body, tmp)?;
@@ -146,7 +121,6 @@ pub fn desugar_callarg_heap_if(body: &IrExpr, next_var: &mut u32) -> Option<IrEx
     };
     let tmp = VarId(*next_var);
     *next_var += 1;
-    // STATEMENT position: the first `Expr`/`Bind`/`Assign` whose value contains a call-arg branch.
     for (i, s) in stmts.iter().enumerate() {
         let value = match &s.kind {
             IrStmtKind::Expr { expr } => Some(expr),
@@ -192,9 +166,6 @@ pub fn desugar_callarg_heap_if(body: &IrExpr, next_var: &mut u32) -> Option<IrEx
             def_id: body.def_id,
         });
     }
-    // TAIL position: `{ ..; f(if..) }` — the call is the block's return expression, not a
-    // statement, so the lifted `let tmp = if..` is APPENDED and the rewritten call becomes the
-    // new tail. The tail-duplication then pushes that tail into each arm.
     if let Some(t) = tail.as_deref() {
         if let Some((branch, new_t)) = extract_first_callarg_branch(t, tmp) {
             let lift = IrStmt {
@@ -230,17 +201,8 @@ pub fn desugar_heap_branches(
     body: &IrExpr,
     layouts: &crate::lower::VariantLayouts,
 ) -> Option<IrExpr> {
-    // Seed a FUNCTION-WIDE fresh-VarId counter ABOVE every id in the whole body, then thread it through
-    // the recursion so a lift inside one `if` arm never reuses an id live in a SIBLING arm (block_line's
-    // `string.drop` read the then-arm's concat because an arm-local `max_var_id` aliased `line`).
     let mut next_var = crate::lower::desugar_var_seed();
     let rewritten = desugar_heap_branches_inner(body, &mut next_var, layouts)?;
-    // EXPONENTIAL-BLOW-UP guard: each `let s = <heap branch>; rest` duplicates `rest`
-    // into both arms, so N chained branch binds yield 2^N copies. Real programs chain
-    // 2–4 deep (16 copies — fine); an adversarial/generated 20-chain would be a
-    // million-node body (a compile-time hang, not a wrong answer). Past the cap the
-    // rewrite is DISCARDED — the un-desugared bind then WALLS in `lower_bind`
-    // (an honest refusal, never a hang).
     const MAX_DESUGARED_NODES: usize = 200_000;
     if count_expr_nodes(&rewritten) > MAX_DESUGARED_NODES {
         return None;
@@ -248,7 +210,6 @@ pub fn desugar_heap_branches(
     Some(rewritten)
 }
 
-/// Node count of an expression tree (the blow-up guard metric).
 fn count_expr_nodes(e: &IrExpr) -> usize {
     use almide_ir::visit::{walk_expr, IrVisitor};
     struct C(usize);
@@ -263,44 +224,19 @@ fn count_expr_nodes(e: &IrExpr) -> usize {
     c.0
 }
 
-/// One branch-desugar PASS: rewrite the body (or return `None` = not mine).
 type BranchPass = fn(&IrExpr, &mut u32, &crate::lower::VariantLayouts) -> Option<IrExpr>;
 
-/// The node-kind evidence a row needs before it can possibly fire in the
-/// OWNED region of the current fixpoint subtree (the region excludes the
-/// fully-fixpointed child positions — If arms, Match arm bodies, Block tail —
-/// which compute their own triggers when their fixpoint runs; see
-/// `for_each_owned_region`). A cleared trigger PROVES the row declines, so
-/// the fixpoint skips the row's own clone+walk entirely. Deep rows used to
-/// re-walk the whole subtree at every recursion level, which is what kept a
-/// deep continuation chain quadratic after the nested-arms skip (#1220).
-/// The trigger sits NEXT TO its row so a new row cannot silently inherit the
-/// wrong gate. When in doubt use `Always`.
 #[derive(Clone, Copy, PartialEq)]
 enum RowTrigger {
     Always,
-    /// `IrExprKind::MapLiteral` present (`desugar_map_literal` anchors there).
     MapLiteral,
-    /// A `fan` module call present (`desugar_fan_race_any` anchors at
-    /// `Call{Module fan.race|any}`).
     FanCall,
-    /// Any `Match` present (`desugar_grouped_variant_match` fires only on
-    /// Match nodes; its exact per-arm probe runs second).
     AnyMatch,
-    /// A `Match` with tuple evidence — subject typed `Ty::Tuple`, a literal
-    /// `Tuple` subject, or a `Tuple` arm pattern (the three tuple-match rows'
-    /// anchors; set on ANY of the three so no row can be under-gated).
     TupleMatch,
-    /// `IrExprKind::StringInterp` present
-    /// (`desugar_interp_literal_aggregate_hoist` hoists interp parts).
     StringInterp,
-    /// Any `Unwrap`/`Try` present (`desugar_stmt_value_nested_unwrap` cannot
-    /// fire without one, so `Always` made every function pay its
-    /// clone-before-detect for nothing — #1183's row, #1232's item).
     AnyUnwrap,
 }
 
-/// The trigger evidence found in one owned region.
 #[derive(Default, Clone, Copy)]
 struct RegionTriggers {
     map_literal: bool,
@@ -333,8 +269,6 @@ impl RegionTriggers {
     }
 }
 
-/// Scan the owned region of `root` for row triggers (one walk, shared by
-/// every gated row of this fixpoint iteration).
 fn region_triggers(root: &IrExpr) -> RegionTriggers {
     use almide_ir::visit::{walk_expr, IrVisitor};
     struct T(RegionTriggers);
@@ -369,8 +303,6 @@ fn region_triggers(root: &IrExpr) -> RegionTriggers {
     }
     let mut t = T(RegionTriggers::default());
     for_each_owned_region(root, &mut |e| t.visit_expr(e));
-    // The root node itself is not part of any owned sub-region, but rows may
-    // fire ON it (e.g. a root Match): account for its own kind.
     match &root.kind {
         IrExprKind::Match { subject, arms } => {
             t.0.any_match = true;
@@ -393,95 +325,34 @@ fn region_triggers(root: &IrExpr) -> RegionTriggers {
     t.0
 }
 
-/// The branch-desugar pass PIPELINE, applied to a fixpoint in order — the
-/// order is load-bearing (each row's comment says why it sits where it
-/// does). Adding a pass is adding a row (trigger first, `Always` when in
-/// doubt).
 const BRANCH_PASSES: &[(RowTrigger, BranchPass)] = &[
-    // FIRST: hoist a non-pure (call) match subject to a single eval, so the literal-arm chain
-    // dispatches on a cheap Var instead of duplicating the call per arm — a correctness fix
-    // (single eval) and the alignment that keeps `mir <= ir` for a resolved cross-module/self-pkg
-    // call subject. Runs before the call-arg lifts so they see the hoisted (Var-subject) form.
     (RowTrigger::Always, |src, next_var, _| desugar_match_subject_hoist(src, next_var)),
-    // Route a non-empty map literal through `map.from_list` so it materializes a real map (else a
-    // deferred-Opaque empty block silently miscompiles every subsequent map op).
     (RowTrigger::MapLiteral, |src, _, _| desugar_map_literal(src)),
-    // Inline a `fan.race`/`fan.any` over a literal thunk list (avoids an unrepresentable
-    // List[funcref]) into a plain match-over-a-call chain.
     (RowTrigger::FanCall, |src, next_var, _| desugar_fan_race_any(src, next_var)),
-    // Regroup a guarded/literal Option/Result match into ctor-dispatch + a payload sub-match, so
-    // the guarded-variant case reduces to the two already-proven pieces.
     (RowTrigger::AnyMatch, |src, next_var, layouts| desugar_grouped_variant_match(src, next_var, layouts)),
-    // Hoist a LITERAL record/tuple interpolation part (`"${(1, \"x\", true)}"`) to a
-    // temp binding so the part becomes a materialized Var the EXPAND display folds
-    // (a literal part is never a tracked block, so it fell to the unlinked
-    // `compound.to_string` wall).
     (RowTrigger::StringInterp, |src, next_var, _| desugar_interp_literal_aggregate_hoist(src, next_var)),
-    // Lower a match over a TUPLE subject into element index-tests + an if-chain (also handles the
-    // tuple sub-match a multi-field variant regroup produces).
     (RowTrigger::TupleMatch, |src, _, _| desugar_tuple_match(src)),
-    // A destructuring bind of a propagating branch becomes a plain bind of the branch, before
-    // the rows below that lift a `!` out of a plain bound branch.
     (RowTrigger::Always, |src, next_var, _| desugar_destructure_branch_unwrap(src, next_var)),
     (RowTrigger::Always, |src, _, _| if crate::lower::bang_return_probe() { None } else { desugar_if_arm_unwrap(src) }),
     (RowTrigger::Always, |src, _, _| desugar_flatten_let_block(src)),
     (RowTrigger::Always, |src, _, _| desugar_inline_tail_accumulator(src)),
     (RowTrigger::Always, |src, next_var, _| desugar_callarg_heap_if(src, next_var)),
     (RowTrigger::Always, |src, next_var, _| desugar_callarg_unwrap(src, next_var)),
-    // Compile a tuple-of-VARIANTS match while it is still a VALUE match (binder-free
-    // literal arms) — AFTER the call-arg lift above has pulled it out of an argument
-    // position (`println(match (Red, Green) {…})` → `let tmp = match …; println(tmp)`,
-    // the r5 in-arg shape) but BEFORE the let-bound tail-duplication below pushes
-    // `let tmp = …; <rest>` continuations into its arms (duplicated binder-carrying
-    // bodies the column compilers must decline). Both also run in the outer chains
-    // (idempotent there).
     (RowTrigger::TupleMatch, |src, _, _| desugar_tuple_variant_match(src)),
     (RowTrigger::TupleMatch, |src, _, layouts| desugar_tuple_variant_match_deep(src, layouts)),
-    // #2473: a `List[String]` literal-element list match, compiled while it is still a
-    // VALUE match — the same before-the-tail-duplication reason as the two rows above.
     (RowTrigger::AnyMatch, |src, _, _| crate::lower::desugar_str_list_literal_pattern_match(src)),
-    // #2473: a guarded / nested-literal Option·Result·custom-variant match, specialized
-    // into per-constructor branches while it is still a VALUE match (same reason).
     (RowTrigger::AnyMatch, |src, _, layouts| crate::lower::desugar_variant_guard_match(src, layouts)),
     (RowTrigger::Always, |src, _, _| desugar_let_bound_heap_branch(src)),
-    // `{ …; let r = e!; ok(r) }` ≡ `{ …; e }` (unwrap-rewrap identity) — collapse BEFORE the
-    // let-unwrap continuation desugar, so read_message's `ok(parse_and_wrap(body)!)` arms become
-    // bare tail-call arms instead of a heap-Option continuation match.
     (RowTrigger::Always, |src, _, _| desugar_unwrap_rewrap_identity(src)),
-    // #1564: hoist a heap CALL payload out of a returned Result/Option ctor
-    // (`ok(list.get(xs, 0))` → `{ let $t = list.get(xs, 0); ok($t) }`) so the
-    // proven bind-position machinery materializes it — the inline spelling
-    // walled while the bind-then-wrap spelling ran (the producer-keyed
-    // spelling axis). AFTER the rewrap identity above, which owns the
-    // `ok(e!)` shape this pass deliberately excludes.
     (RowTrigger::Always, |src, next_var, layouts| desugar_returned_ctor_call_payload(src, next_var, layouts)),
     (RowTrigger::Always, |src, _, _| if crate::lower::bang_return_probe() { None } else { desugar_let_unwrap(src) }),
-    // #3121: a match over a Result/Option LITERAL selects its arm statically — the
-    // C-132 err carrier's `err((m, b))!` leaves `match err(..) { ok(v) => <dead>, err(x) => .. }`.
     (RowTrigger::Always, |src, _, _| desugar_known_ctor_match(src)),
     (RowTrigger::Always, |src, _, _| desugar_drop_unit_read_stmts(src)),
-    // Collapse the scopeless `Block { stmts: [], expr: e }` wrappers `desugar_let_unwrap` leaves
-    // behind (one per `?`-bind field of the derived variant decode), so the nested monadic matches
-    // lower like the hand-written form instead of walling on the `Block`-wrapped arm.
     (RowTrigger::Always, |src, _, _| desugar_flatten_empty_block(src)),
-    // #1183: hoist an expression-NESTED scalar `!` out of a Bind/Assign value to its own
-    // bind-position stmt (`out = out + [conv(s)!]` → `let $t = conv(s)!; out = out + [$t]`),
-    // so the proven bind-position machinery — including the loop flag rewrite right below —
-    // handles it instead of the tag-blind scalar-operand payload read.
     (RowTrigger::AnyUnwrap, |src, next_var, _| desugar_stmt_value_nested_unwrap(src, next_var)),
-    // effect-`!` inside a `for` loop body → loop-carried error-flag + post-loop dispatch (the
-    // effect-monad-in-loop frontier; a PURE IR→IR desugar over the proven loop-slot + heap-if).
     (RowTrigger::Always, |src, next_var, _| if crate::lower::bang_return_probe() { None } else { desugar_loop_unwrap(src, next_var) }),
-    // `break` inside a `for`/`while` body → the `__bk` flag form (whole-arm breaks only;
-    // see `desugar_loop_break`). Runs in this SHARED desugar (count-invariant flag ops).
     (RowTrigger::Always, |src, next_var, _| desugar_loop_break(src, next_var)),
-    // A UNIT `if` conditionally reassigning ONE heap var → SSA-ify to a let-bound
-    // value-`if` (the lp5 wrong-value class; see `desugar_unit_if_heap_reassign`).
     (RowTrigger::Always, |src, next_var, _| desugar_unit_if_heap_reassign(src, next_var)),
-    // STATEMENT-CONTROL continuation-lift: a UNIT `if`/`match` STATEMENT carrying a stmt/let `!`
-    // followed by a non-empty continuation. Lift `after` into each arm (tail-duplication) so the
-    // branch becomes the block TAIL — the tail effect-unwrap then resolves the `!`. Runs in this
-    // SHARED desugar so the duplicated `after` is counted 1:1 by the caps gate (mir == ir).
     (RowTrigger::Always, |src, _, layouts| if crate::lower::bang_return_probe() { None } else { desugar_stmt_control_unwrap(src, layouts) }),
     (RowTrigger::Always, |src, next_var, layouts| desugar_nested_branch_arms(src, next_var, layouts)),
 ];
@@ -498,33 +369,14 @@ fn desugar_heap_branches_inner(
     layouts: &crate::lower::VariantLayouts,
 ) -> Option<IrExpr> {
     let mut cur: Option<IrExpr> = None;
-    // When the LAST row (`desugar_nested_branch_arms`) was the pass that just
-    // fired, every arm it rewrote is already at its own fixpoint. If the next
-    // iteration then gets through every OTHER pass with no fire, the tree is
-    // bit-identical to what that normalization produced, so re-running the
-    // nested-arms descent would deterministically decline (each pass fires on
-    // shape alone; `next_var` only mints ids on a fire). Skipping that final
-    // verify-descent is therefore exact — and it is what breaks the
-    // re-verification cascade down a deeply nested continuation chain (a
-    // 200-`!` effect fn cost 135 s / ~O(n³) from descents that could never
-    // fire again).
     let nested_arms_row = BRANCH_PASSES.len() - 1;
     let mut arms_normalized = false;
     let mut fires = 0usize;
     'fixpoint: loop {
-        // TERMINATION guard: every row must shrink the work it can still do, so a
-        // body reaches its fixpoint in a bounded number of fires. A row that
-        // reports a rewrite it did not make (the #2463 identity regroup) would
-        // otherwise spin here forever, in the compiler process, with no output —
-        // the worst outcome. Past the cap the whole desugar is DISCARDED (the
-        // same refusal shape as the node-count cap in `desugar_heap_branches`):
-        // the un-desugared body then walls or falls back, never hangs.
         if fires > MAX_FIXPOINT_FIRES {
             return None;
         }
         let src = cur.as_ref().unwrap_or(body);
-        // One owned-region scan licenses (or skips) every gated row of this
-        // iteration; the tree is fresh per iteration, so recompute.
         let triggers = region_triggers(src);
         let rows = if arms_normalized { &BRANCH_PASSES[..nested_arms_row] } else { BRANCH_PASSES };
         for (i, (trigger, pass)) in rows.iter().enumerate() {

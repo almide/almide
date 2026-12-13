@@ -1,12 +1,3 @@
-//! Starting a process is `Proc`, never implied by `Env` (#4155, ADR-0026 D2).
-//!
-//! `process` was classified `Env`, so a manifest granting `Env` to read
-//! `$HOME` also ran any command — and a started command reaches files and the
-//! network. The categories are now D2's leaves: `process.exec` is `Proc`, which
-//! no parent grants; the environment readers stay `Env.read`; files are `FS`,
-//! no longer part of `IO`. Each refusal is checked on the native and the wasm
-//! leg, with a control that the granted form runs on both.
-
 use std::path::Path;
 use std::process::{Command, Output};
 
@@ -25,8 +16,6 @@ fn project(dir: &Path, permissions: &str, program: &str) {
     std::fs::write(dir.join("s.txt"), "file-4155").unwrap();
 }
 
-/// `ALMIDE_CONTROL_BIN` points the assertions at another build (the
-/// negative control: a compiler where `process` is `Env` passes them not).
 fn almide(dir: &Path, args: &[&str]) -> Output {
     let bin = std::env::var("ALMIDE_CONTROL_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_almide").to_string());
     Command::new(bin).args(args).current_dir(dir).output().expect("almide runs")
@@ -57,7 +46,6 @@ fn env_does_not_grant_starting_a_process() {
     }
 }
 
-/// The control: what `Env` is for still runs on both legs.
 #[test]
 fn env_still_reads_the_environment_on_both_legs() {
     let td = tempfile::TempDir::new().unwrap();
@@ -68,8 +56,6 @@ fn env_still_reads_the_environment_on_both_legs() {
     }
 }
 
-/// The control: `Proc` with a command list starts the listed command on both
-/// legs, with no warning.
 #[test]
 fn proc_with_a_command_list_runs_on_both_legs() {
     let td = tempfile::TempDir::new().unwrap();
@@ -100,8 +86,6 @@ fn proc_without_a_command_list_is_refused_and_critical_refuses_every_command() {
     assert!(text(&o).contains("error: [permissions] proc = [\"*\"] lets the program start any command"), "{}", text(&o));
 }
 
-/// Files are `FS`: a manifest that granted `IO` for a file read before epoch
-/// 15 is refused with a note naming the new parent; `FS` admits it.
 #[test]
 fn files_are_fs_not_io() {
     let td = tempfile::TempDir::new().unwrap();
@@ -119,10 +103,6 @@ fn files_are_fs_not_io() {
     }
 }
 
-/// #4817: a runtime leaf that starts a child (`process.__os_run`) never runs
-/// a command outside `[permissions] proc`. The leaves are module-private, and
-/// the spawning set the gate charges is read off the declarations (a
-/// `cmd: String` or `ProcessCommand` first parameter), not a list of names.
 #[test]
 fn a_spawning_leaf_is_bounded_by_the_proc_list() {
     let td = tempfile::TempDir::new().unwrap();

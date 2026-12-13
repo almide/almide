@@ -1,18 +1,3 @@
-//! The classified fs errnos (C-273, owner ruling 2026-10-17): ENOTEMPTY,
-//! ENAMETOOLONG and EXDEV differ between the compared hosts in number or text,
-//! so no leg answers the host's `Display` for them — every leg answers ONE
-//! errno-free text from `almide_base::fs_errno`. Before, `fs.remove` of a
-//! non-empty directory read `Directory not empty (os error 66)` natively on
-//! macOS, `(os error 39)` on Linux, and `filesystem operation failed (wasi
-//! errno 55)` from the stock artifact.
-//!
-//! The probe runs on the four legs the CLI drives: native (`almide run`), the
-//! embedded host (`almide run --target wasm`), the stock p1 artifact
-//! (`almide build --target wasm` under wasmtime) and the p3 component
-//! (`ALMIDE_COMPONENT_P3=1 almide build --component` under wasmtime 46+), and
-//! every leg must print the expected bytes. EXDEV needs a second filesystem,
-//! which no CI runner provides, so it is pinned by the table's unit tests
-//! (`crates/almide-base/tests/fs_errno_table.rs`), not here.
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -61,7 +46,6 @@ fn almide_bin() -> String {
     "almide".to_string()
 }
 
-/// A fresh cwd per leg (each leg creates the same tree) with the probe in it.
 fn leg_dir(scratch: &Path, leg: &str) -> PathBuf {
     let d = scratch.join(leg);
     std::fs::create_dir_all(&d).expect("mkdir");
@@ -81,15 +65,12 @@ fn run_cli(dir: &Path, args: &[&str]) -> String {
     stdout_of(c, &format!("almide run {args:?}"))
 }
 
-/// The installed wasmtime's major version, if there is one.
 fn wasmtime_major() -> Option<u32> {
     let o = Command::new("wasmtime").arg("--version").output().ok()?;
     let v = String::from_utf8_lossy(&o.stdout).to_string();
     v.split_whitespace().nth(1)?.split('.').next()?.parse().ok()
 }
 
-/// Build the probe as a stock p1 module (or, `p3`, a WASI 0.3 component) and
-/// run it under wasmtime from `dir`.
 fn run_wasmtime(dir: &Path, p3: bool) -> String {
     let wasm = dir.join("probe.wasm");
     let mut build = Command::new(almide_bin());
@@ -124,9 +105,6 @@ fn the_classified_errnos_read_the_same_errno_free_text_on_every_leg() {
     }
 }
 
-/// The fifth leg, the interp: its writes land in the per-interpreter VFS
-/// overlay, which must refuse what the host refuses — a non-empty directory
-/// removed or renamed onto, a path component past NAME_MAX — in the same words.
 #[test]
 fn the_interp_vfs_answers_the_same_classified_texts() {
     let scratch = tempfile::tempdir().expect("tempdir");

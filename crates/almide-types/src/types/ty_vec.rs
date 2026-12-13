@@ -1,44 +1,12 @@
-//! `TyVec`: the shared argument list of a composite type (ADR-0030 D5, #4114).
-//!
-//! A type is a tree, and the same subtree is often referenced twice:
-//! `let t1 = (t0, t0)` names `t0`'s type in both slots. With the arguments
-//! held in a plain `Vec<Ty>`, every clone copies the whole subtree, so a chain
-//! of n such lines builds 2^n nodes — 22 lines took `almide check` to 3.7 GB.
-//! `TyVec` holds the list behind an `Arc`: a clone is a pointer copy, so
-//! `(t, t)` costs O(1) and the doubling chain stays linear in memory.
-//!
-//! Each node also caches facts about its subtree, computed once from its
-//! children's caches: the node count (saturating) and whether an inference
-//! variable (`?N`) occurs in it. Walks that only need those facts — the
-//! type-size budget, "is there anything left to resolve here" — read them in
-//! O(1) instead of re-walking a subtree that may be shared many times over.
-//!
-//! The cache is never stale: the only way to change a list is through
-//! `DerefMut`, which clones a shared node first (`Arc::make_mut`, so other
-//! holders keep the old list) and clears this node's cache. A change deeper
-//! down goes through the `DerefMut` of every list on the path to it, so every
-//! ancestor's cache is cleared too.
-//!
-//! Lists are hash-consed: building a list whose elements equal a live list's
-//! returns that list, so two types built separately but spelled the same
-//! share their structure too, and equality is a pointer comparison in the
-//! common case (a structural compare otherwise, so it is always exact).
-//! `Debug` and serde see a plain list, so printed and serialized forms are
-//! unchanged.
-
 use std::sync::{Arc, OnceLock};
 
 use super::Ty;
 
 #[derive(Clone, Copy, Debug, Default)]
 struct Meta {
-    /// Nodes in the elements' subtrees (the list node itself not counted).
     size: u64,
-    /// An inference variable (`?N`) occurs in some element.
     infer_var: bool,
-    /// Any type variable (a generic `T` or an inference `?N`) occurs.
     typevar: bool,
-    /// The structural hash of the elements, the interning key.
     hash: u64,
 }
 
@@ -57,8 +25,6 @@ fn compute_meta(items: &[Ty]) -> Meta {
     m
 }
 
-/// A hash of `t`'s structure, consistent with `PartialEq`: a shared list
-/// contributes its cached hash, so this is O(1) per list.
 pub(crate) fn structural_hash(t: &Ty) -> u64 {
     use std::hash::{Hash, Hasher};
     use super::VariantPayload;
@@ -113,9 +79,6 @@ pub(crate) fn structural_hash(t: &Ty) -> u64 {
     h.finish()
 }
 
-/// The live lists by structural hash (ADR-0030 D5 hash-consing). Weak, so a
-/// list no type holds any more is freed; dead entries are swept as a bucket
-/// grows.
 fn interner() -> &'static std::sync::Mutex<std::collections::HashMap<u64, Vec<std::sync::Weak<Node>>>> {
     static T: OnceLock<std::sync::Mutex<std::collections::HashMap<u64, Vec<std::sync::Weak<Node>>>>> = OnceLock::new();
     T.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
@@ -133,8 +96,6 @@ pub struct TyVec(Arc<Node>);
 
 impl Clone for TyVec {
     fn clone(&self) -> Self {
-        // The negative control of the sharing gate: copy the whole tree,
-        // as a `Vec<Ty>` did.
         if almide_base::budget::type_sharing_disabled() {
             return TyVec::from(self.0.items.clone());
         }
@@ -230,7 +191,6 @@ impl std::fmt::Debug for TyVec {
 impl From<Vec<Ty>> for TyVec {
     fn from(items: Vec<Ty>) -> Self {
         let meta = compute_meta(&items);
-        // The negative control of the sharing gate builds every list anew.
         if almide_base::budget::type_sharing_disabled() {
             almide_base::budget::note_type_list_built();
             let cell = OnceLock::new();
@@ -339,7 +299,6 @@ mod tests {
     #[test]
     fn a_doubled_type_shares_its_halves() {
         let t = doubling(60);
-        // 2^61 - 1 nodes, counted from the caches, built in 60 steps.
         assert_eq!(t.tree_size(), (1u64 << 61) - 1);
         let Ty::Tuple(halves) = &t else { unreachable!() };
         let (Ty::Tuple(a), Ty::Tuple(b)) = (&halves[0], &halves[1]) else { unreachable!() };

@@ -2,8 +2,6 @@ use almide::types::{Ty, TypeEnv, FnSig, VariantCase, VariantPayload, unify, subs
 use almide::intern::sym;
 use std::collections::HashMap;
 
-// ---- Ty::display ----
-
 #[test]
 fn display_primitives() {
     assert_eq!(Ty::Int.display(), "Int");
@@ -93,8 +91,6 @@ fn display_nested() {
     assert_eq!(ty.display(), "List[Option[Int]]");
 }
 
-// ---- Ty::compatible ----
-
 #[test]
 fn compatible_same_primitives() {
     assert!(Ty::Int.compatible(&Ty::Int));
@@ -162,7 +158,7 @@ fn compatible_fn_types() {
     let f4 = Ty::Fn { is_effect: false, params: vec![Ty::Int, Ty::Int], ret: Box::new(Ty::Bool) };
     assert!(f1.compatible(&f2));
     assert!(!f1.compatible(&f3));
-    assert!(!f1.compatible(&f4)); // different arity
+    assert!(!f1.compatible(&f4));
 }
 
 #[test]
@@ -173,7 +169,7 @@ fn compatible_tuple() {
     let t4 = Ty::Tuple(vec![Ty::Int].into());
     assert!(t1.compatible(&t2));
     assert!(!t1.compatible(&t3));
-    assert!(!t1.compatible(&t4)); // different length
+    assert!(!t1.compatible(&t4));
 }
 
 #[test]
@@ -197,8 +193,6 @@ fn compatible_named_and_variant() {
 fn compatible_different_named() {
     assert!(!Ty::Named("A".into(), Default::default()).compatible(&Ty::Named("B".into(), Default::default())));
 }
-
-// ---- unify ----
 
 #[test]
 fn unify_binds_typevar() {
@@ -284,8 +278,6 @@ fn unify_map_with_typevars() {
     assert_eq!(bindings.get(&sym("V")), Some(&Ty::Int));
 }
 
-// ---- substitute ----
-
 #[test]
 fn substitute_typevar() {
     let mut bindings = HashMap::new();
@@ -297,7 +289,7 @@ fn substitute_typevar() {
 #[test]
 fn substitute_unbound_typevar() {
     let mut bindings = HashMap::new();
-    bindings.insert("X".into(), Ty::Int); // some other binding, not T
+    bindings.insert("X".into(), Ty::Int);
     let result = substitute(&Ty::TypeVar("T".into()), &bindings);
     assert_eq!(result, Ty::TypeVar("T".into()));
 }
@@ -386,7 +378,6 @@ fn substitute_empty_bindings_returns_clone() {
     let bindings = HashMap::new();
     let ty = Ty::list(Ty::TypeVar("T".into()));
     let result = substitute(&ty, &bindings);
-    // With empty bindings, should return clone unchanged
     assert_eq!(result, ty);
 }
 
@@ -399,8 +390,6 @@ fn substitute_primitives_unchanged() {
     assert_eq!(substitute(&Ty::Unknown, &bindings), Ty::Unknown);
 }
 
-// ---- TypeEnv ----
-
 #[test]
 fn type_env_scope_push_pop() {
     let mut env = TypeEnv::new();
@@ -408,10 +397,10 @@ fn type_env_scope_push_pop() {
     assert!(env.lookup_var("x").is_some());
     env.push_scope();
     env.define_var("y", Ty::String);
-    assert!(env.lookup_var("x").is_some()); // outer scope visible
+    assert!(env.lookup_var("x").is_some());
     assert!(env.lookup_var("y").is_some());
     env.pop_scope();
-    assert!(env.lookup_var("y").is_none()); // inner scope gone
+    assert!(env.lookup_var("y").is_none());
     assert!(env.lookup_var("x").is_some());
 }
 
@@ -464,8 +453,6 @@ fn type_env_resolve_non_named() {
     assert_eq!(result, Ty::Int);
 }
 
-// ---- FnSig ----
-
 #[test]
 fn fn_sig_format_params() {
     let sig = FnSig {
@@ -496,8 +483,6 @@ fn fn_sig_format_params_empty() {
     assert_eq!(sig.format_params(), "");
 }
 
-// ---- VariantPayload ----
-
 #[test]
 fn variant_payload_eq() {
     assert_eq!(VariantPayload::Unit, VariantPayload::Unit);
@@ -512,8 +497,6 @@ fn variant_payload_eq() {
     );
 }
 
-// ---- VariantCase ----
-
 #[test]
 fn variant_case_eq() {
     let c1 = VariantCase { name: "Red".into(), payload: VariantPayload::Unit };
@@ -522,8 +505,6 @@ fn variant_case_eq() {
     assert_eq!(c1, c2);
     assert_ne!(c1, c3);
 }
-
-// ---- HKT Foundation: Type Constructor Infrastructure ----
 
 use almide::types::{TypeConstructorId, TypeConstructorRegistry, Kind, AlgebraicLaw};
 
@@ -664,8 +645,6 @@ fn constructor_name() {
     assert_eq!(Ty::TypeVar("T".into()).constructor_name(), None);
 }
 
-// ---- Kind ----
-
 #[test]
 fn kind_arity() {
     assert_eq!(Kind::Star.arity(), 0);
@@ -679,8 +658,6 @@ fn kind_display() {
     assert_eq!(format!("{}", Kind::star_to_star()), "* -> *");
     assert_eq!(format!("{}", Kind::star2_to_star()), "* -> * -> *");
 }
-
-// ---- TypeConstructorRegistry ----
 
 #[test]
 fn registry_builtins() {
@@ -728,8 +705,6 @@ fn registry_user_type_arity_2() {
     assert_eq!(info.kind.arity(), 2);
 }
 
-// ---- Refactored functions still work ----
-
 #[test]
 fn contains_unknown_still_works() {
     assert!(Ty::Unknown.contains_unknown());
@@ -745,8 +720,6 @@ fn contains_unknown_nested() {
     assert!(ty.contains_unknown());
 }
 
-// ---- map_children_mut ----
-
 #[test]
 fn map_children_mut_transform() {
     let ty = Ty::result(Ty::TypeVar("A".into()), Ty::TypeVar("B".into()));
@@ -760,13 +733,13 @@ fn map_children_mut_transform() {
         }
     });
     assert_eq!(mapped, Ty::result(Ty::Int, Ty::String));
-    assert_eq!(counter, 2); // Both children visited
+    assert_eq!(counter, 2);
 }
 
 #[test]
 fn map_children_mut_leaf_unchanged() {
     let mut counter = 0;
     let mapped = Ty::Int.map_children_mut(&mut |_| { counter += 1; Ty::Unknown });
-    assert_eq!(mapped, Ty::Int); // Leaf types are not transformed
-    assert_eq!(counter, 0); // No children to visit
+    assert_eq!(mapped, Ty::Int);
+    assert_eq!(counter, 0);
 }

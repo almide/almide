@@ -1,16 +1,9 @@
-//! `var (x, y) = p` / `var { a, b } = r` (#3149, ruling A): `var` takes the
-//! patterns `let` takes — a tuple (nested, with `_`) or a record shorthand —
-//! and every bound name is mutable. The parser keeps the written shape as a
-//! `LetDestructure { mutable: true }` so fmt reprints it; the checker expands
-//! it into one `var` per name (`crate::var_destructure`).
-
 use crate::ast::*;
 use crate::intern::sym;
 use crate::lexer::TokenType;
 use super::Parser;
 
 impl Parser {
-    /// Is the token after `var` the start of a pattern rather than a name?
     pub(crate) fn at_var_destructure(&self) -> bool {
         matches!(
             self.peek_at(1).map(|t| &t.token_type),
@@ -18,8 +11,6 @@ impl Parser {
         )
     }
 
-    /// Parse `var <pattern> = value` — the `let` destructuring grammar after
-    /// `var`.
     pub(crate) fn parse_var_destructure(&mut self) -> Result<Stmt, String> {
         let span = self.current_span();
         self.expect(TokenType::Var)?;
@@ -34,8 +25,6 @@ impl Parser {
         Ok(Stmt::LetDestructure { pattern, value, mutable: true, span: Some(span) })
     }
 
-    /// `{ a, b }` after `let` / `var`: shorthand only — each name is both the
-    /// field label and the local.
     pub(crate) fn parse_destructure_record(&mut self) -> Result<Pattern, String> {
         self.expect(TokenType::LBrace)?;
         let mut names = Vec::new();

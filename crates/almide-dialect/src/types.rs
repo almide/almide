@@ -1,8 +1,3 @@
-//! Almide dialect type system.
-//!
-//! Maps almide-lang's `Ty` to MLIR-style dialect types.
-//! These are the types that flow through SSA values in the dialect.
-
 use almide_base::intern::Sym;
 
 /// Dialect-level types. Correspond to MLIR's `!almide.*` types.
@@ -11,7 +6,6 @@ use almide_base::intern::Sym;
 /// like TypeVar), these are fully resolved and target-independent.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum DialectType {
-    // ── Scalars ──
     I64,
     F64,
     Bool,
@@ -19,23 +13,19 @@ pub enum DialectType {
     String,
     Bytes,
 
-    // ── Sized integers ──
     I8, I16, I32,
     U8, U16, U32, U64,
     F32,
 
-    // ── Containers ──
     List(Box<DialectType>),
     Map(Box<DialectType>, Box<DialectType>),
     Option(Box<DialectType>),
     Result(Box<DialectType>, Box<DialectType>),
     Tuple(Vec<DialectType>),
 
-    // ── User types ──
     Named(Sym),
     Record(Vec<(Sym, DialectType)>),
 
-    // ── Functions ──
     Fn {
         params: Vec<DialectType>,
         ret: Box<DialectType>,
@@ -45,7 +35,6 @@ pub enum DialectType {
         ret: Box<DialectType>,
     },
 
-    // ── Special ──
     Matrix,
     RawPtr,
     /// Unresolved — should not survive verification.
@@ -64,7 +53,6 @@ pub fn from_ty(ty: &almide_lang::types::Ty) -> DialectType {
         .unwrap_or(DialectType::Unknown)
 }
 
-/// The nullary types: canonical scalars plus the sized numerics.
 fn from_ty_scalar(ty: &almide_lang::types::Ty) -> Option<DialectType> {
     use almide_lang::types::Ty;
     Some(match ty {
@@ -88,8 +76,6 @@ fn from_ty_scalar(ty: &almide_lang::types::Ty) -> Option<DialectType> {
     })
 }
 
-/// The forms that recurse into child types. A missing type argument maps to
-/// `Unknown` rather than panicking, exactly as before.
 fn from_ty_structural(ty: &almide_lang::types::Ty) -> Option<DialectType> {
     use almide_lang::types::{Ty, TypeConstructorId as TCI};
     let arg = |args: &[Ty], i: usize| {
@@ -132,7 +118,6 @@ pub fn scalar_name(ty: &DialectType, rust: bool) -> Option<&'static str> {
     Some(if rust { rust_name } else { almide_name })
 }
 
-/// The scalars whose Rust and Almide spellings are identical.
 fn uniform_scalar_name(ty: &DialectType) -> Option<&'static str> {
     Some(match ty {
         DialectType::I64 => "i64",
@@ -150,7 +135,6 @@ fn uniform_scalar_name(ty: &DialectType) -> Option<&'static str> {
     })
 }
 
-/// The scalars spelled differently on the two surfaces, as `(rust, almide)`.
 fn dual_scalar_names(ty: &DialectType) -> Option<(&'static str, &'static str)> {
     Some(match ty {
         DialectType::Unit => ("()", "unit"),

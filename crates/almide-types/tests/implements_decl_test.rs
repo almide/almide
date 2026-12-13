@@ -1,10 +1,6 @@
-//! The `@implements("m.f")` declarations (#3620), as `self_host_runtime()`
-//! serves them beside the hand-written registry rows.
-
 use almide_types::implements::{DECLARED, PRIM_FREE};
 use almide_types::self_host_registry::self_host_runtime;
 
-/// Every declared row is served, after the hand-written rows.
 #[test]
 fn the_registry_serves_every_declared_row() {
     let all = self_host_runtime();
@@ -13,8 +9,6 @@ fn the_registry_serves_every_declared_row() {
     }
 }
 
-/// A declared call name has one body: no other source, hand-written or
-/// declared, registers it too (two sources would both define it).
 #[test]
 fn a_declared_call_name_is_registered_once() {
     for (dsrc, dpairs) in DECLARED {
@@ -29,7 +23,6 @@ fn a_declared_call_name_is_registered_once() {
     }
 }
 
-/// A declaration names a function its own source defines.
 #[test]
 fn every_declared_impl_fn_is_defined_in_its_source() {
     for (src, pairs) in DECLARED {
@@ -43,8 +36,6 @@ fn every_declared_impl_fn_is_defined_in_its_source() {
     }
 }
 
-/// The top-level function of `src` named `name`: its `fn` line up to the
-/// next top-level `fn` (comment lines dropped).
 fn body_of<'s>(src: &'s str, name: &str) -> Vec<&'s str> {
     let is_top_fn = |l: &str| {
         let t = l.trim_start_matches("effect ");
@@ -60,7 +51,6 @@ fn body_of<'s>(src: &'s str, name: &str) -> Vec<&'s str> {
     lines[i..end].to_vec()
 }
 
-/// The names of `src`'s top-level functions.
 fn fn_names(src: &str) -> Vec<String> {
     src.lines()
         .filter(|l| !l.starts_with(' '))
@@ -69,8 +59,6 @@ fn fn_names(src: &str) -> Vec<String> {
         .collect()
 }
 
-/// `PRIM_FREE` only names declared bodies, and none of them reaches `prim.`,
-/// through its own lines or a function of its source it calls (#4204).
 #[test]
 fn prim_free_names_declared_bodies_that_never_reach_prim() {
     for name in PRIM_FREE {

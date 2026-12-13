@@ -1,17 +1,3 @@
-//! #1456: Almide accepts every UAX #31 identifier, and both native renders
-//! carry the user's names into the generated Rust verbatim. rustc's three
-//! identifier lints (`uncommon_codepoints`, `confusable_idents`,
-//! `mixed_script_confusables`) warn by default on exactly such names, so the
-//! generated crate must allow them: the name was legal Almide, and a warning
-//! about it in generated code is noise the author cannot act on.
-//!
-//! The program: a lone Cyrillic `а` (the whole Cyrillic usage is confusable,
-//! and it collides with the runtime's Latin `a` in the generated crate). Since
-//! #4266 (UTS #39) a Latin / Cyrillic look-alike pair in one file, and a name
-//! from an excluded (archaic) script — not General Security Profile `Allowed`,
-//! the codepoints rustc's `uncommon_codepoints` names — are E101, so neither
-//! reaches a render; the last test holds the archaic name to that refusal.
-
 use std::process::Command;
 
 const LONE_CYRILLIC: &str = "fn \u{430}(n: Int) -> Int = n + 1\n\neffect fn main() -> Unit = {\n  println(int.to_string(\u{430}(1)))\n}\n";
@@ -19,7 +5,6 @@ const ARCHAIC_SCRIPT: &str = "fn \u{16a0}(n: Int) -> Int = n + 3\n\neffect fn ma
 
 const PROGRAMS: [(&str, &str); 1] = [("lone Cyrillic", LONE_CYRILLIC)];
 
-/// The identifier-lint warnings rustc reports for `rust` (type-checked only).
 fn identifier_lint_warnings(rust: &str) -> Vec<String> {
     let dir = tempfile::tempdir().expect("tempdir");
     let file = dir.path().join("main.rs");

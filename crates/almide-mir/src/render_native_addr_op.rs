@@ -1,12 +1,3 @@
-// ── the op render of render_native_addr.rs, include!-spliced back at module level ──
-//
-// A pure code move: this file continues its parent verbatim. The split exists
-// only so the parent stays under the 800-line ceiling the codopsy gate holds
-// this crate to; there is no boundary of meaning here, and `include!` at module
-// level is the one splice Rust allows (an impl-item position rejects it).
-
-/// Where an address-algebra op writes, and the running state it updates: the
-/// algebra's own state, the value-type map, and the source being built.
 struct AddrSink<'a> {
     st: &'a mut AddrState,
     tys: &'a mut BTreeMap<ValueId, NTy>,
@@ -14,17 +5,10 @@ struct AddrSink<'a> {
     indent: usize,
 }
 
-/// The type a value carries so far.
 fn ty(tys: &BTreeMap<ValueId, NTy>, v: &ValueId) -> Option<NTy> {
     tys.get(v).copied()
 }
 
-/// Render `op` if it belongs to the address algebra. `Ok(false)` = not this
-/// module's op (the caller renders it); an address reaching any other op walls.
-///
-/// A router: each op family goes to the helper that holds its arms, in the
-/// order they are tried. `Ok(None)` from a family = none of its arms took the
-/// op, which then meets the escape check below.
 pub(crate) fn render_addr_op(
     op: &Op,
     used: &BTreeSet<ValueId>,
@@ -60,8 +44,6 @@ pub(crate) fn render_addr_op(
     if let Some(r) = taken {
         return Ok(r);
     }
-    // Any other op that reads a symbolic address would see a number native
-    // does not have.
     let mut reads = Vec::new();
     crate::mir_ops::op_reads(op, &mut reads);
     if let Some(v) = reads.iter().find(|v| st.addrs.contains_key(v)) {
@@ -82,16 +64,12 @@ fn set_const_lists(s: BTreeSet<ValueId>) {
     CONST_LISTS.with(|c| *c.borrow_mut() = s);
 }
 
-/// A constant string table of the function being rendered: borrowed from its
-/// static, so its release is nothing.
 pub(crate) fn is_const_list(v: ValueId) -> bool {
     CONST_LISTS.with(|c| c.borrow().contains(&v))
 }
 
 include!("render_native_addr_live.rs");
 
-/// The address-forming arms of [`render_addr_op`]: constants, a handle, the
-/// address arithmetic, and `ElemAddr`.
 fn addr_arith_op(op: &Op, used: &BTreeSet<ValueId>, s: AddrSink<'_>) -> Result<Option<bool>, LowerError> {
     let AddrSink { st, tys, out, indent } = s;
     match op {
@@ -122,7 +100,6 @@ fn addr_arith_op(op: &Op, used: &BTreeSet<ValueId>, s: AddrSink<'_>) -> Result<O
     }
 }
 
-/// `Prim{Handle}` over a block (or a stored string): the block's address.
 fn addr_handle(s: AddrSink<'_>, d: &ValueId, args: &[ValueId]) -> Result<bool, LowerError> {
     let AddrSink { st, tys, out, indent } = s;
     macro_rules! line {
@@ -148,8 +125,6 @@ fn addr_handle(s: AddrSink<'_>, d: &ValueId, args: &[ValueId]) -> Result<bool, L
     }
 }
 
-/// `IntBinOp::Add` over an address: the address moved by a constant or by a
-/// scaled index.
 fn addr_add(s: AddrSink<'_>, dst: &ValueId, a: &ValueId, b: &ValueId) -> Result<bool, LowerError> {
     let AddrSink { st, tys, out, indent } = s;
     macro_rules! line {
@@ -178,7 +153,6 @@ fn addr_add(s: AddrSink<'_>, dst: &ValueId, a: &ValueId, b: &ValueId) -> Result<
     Ok(true)
 }
 
-/// `Prim{ElemAddr}`: the bounds-checked address of a list element.
 fn addr_elem(s: AddrSink<'_>, d: &ValueId, args: &[ValueId]) -> Result<bool, LowerError> {
     let AddrSink { st, tys, out, indent } = s;
     macro_rules! line {
@@ -205,17 +179,12 @@ fn addr_elem(s: AddrSink<'_>, d: &ValueId, args: &[ValueId]) -> Result<bool, Low
     Ok(true)
 }
 
-/// The word-access arms of [`render_addr_op`]: a load, a handle load, and a
-/// store at a symbolic address.
 fn slot_access_op(op: &Op, s: AddrSink<'_>) -> Result<Option<bool>, LowerError> {
     let AddrSink { st, tys, out, indent } = s;
     match op {
         Op::Prim { kind: PrimKind::Store { width: 4 }, dst: None, args }
             if args.len() == 2 && st.null_init.remove(&args[0]) =>
         {
-            // The exact fresh-Value constructor was checked before rendering;
-            // alloc_rec_block has already initialized its native Null value.
-            // Consume this site: a later tag mutation must still wall.
             Ok(Some(true))
         }
         Op::Prim { kind: PrimKind::Load { width }, dst: Some(d), args } if args.len() == 1 && st.addrs.contains_key(&args[0]) => {
@@ -233,8 +202,6 @@ fn slot_access_op(op: &Op, s: AddrSink<'_>) -> Result<Option<bool>, LowerError> 
             if !owned || !kind.is_some_and(is_list_block) || ty(tys, &args[1]) != Some(NTy::I64) {
                 return Err(wall("native: list prefix commitment needs an owned list and scalar count"));
             }
-            // The structural builder check proves 0 <= count <= allocated length,
-            // with no alias and no later header write that could re-expose the tail.
             writeln!(out, "{}{}.truncate({} as usize);", "    ".repeat(indent), var(base), var(args[1])).expect("writing to a String cannot fail");
             crate::render_native_bounds::invalidate(base);
             Ok(Some(true))
@@ -251,8 +218,6 @@ fn slot_access_op(op: &Op, s: AddrSink<'_>) -> Result<Option<bool>, LowerError> 
 
 include!("render_native_slot_load.rs");
 
-/// `Prim{LoadHandle}` at an address: a heap enum payload, a heap record
-/// field, or a heap list element — borrowed in place where only read.
 fn slot_load_handle(s: AddrSink<'_>, d: &ValueId, args: &[ValueId]) -> Result<bool, LowerError> {
     let AddrSink { st, tys, out, indent } = s;
     macro_rules! line {
@@ -294,20 +259,14 @@ fn slot_load_handle(s: AddrSink<'_>, d: &ValueId, args: &[ValueId]) -> Result<bo
                 line!("{g}");
             }
             crate::render_native_bounds::access(slot);
-            // A borrow-only read (render_native_borrow_read): a
-            // reference into the list's element.
             if st.borrow_reads.contains(d) {
                 tys.insert(*d, NTy::StrRef);
-                // A copy of it shares the element's handle (render_dup),
-                // where the place still names the element at the copy.
                 if !st.moved_index_reads.contains(d) {
                     note_field(*d, ad.base, format!("{}[{ix}]", var(ad.base)));
                 }
                 line!("let mut {}: &str = &{}[{ix}][..];", var(*d), var(ad.base));
                 return Ok(true);
             }
-            // A borrowed alias in MIR; an owned copy here has the same
-            // value and leaves the list free to change afterwards.
             tys.insert(*d, NTy::Str);
             line!("let mut {}: AlmideString = {}[{ix}].clone();", var(*d), var(ad.base));
             Ok(true)
@@ -316,7 +275,6 @@ fn slot_load_handle(s: AddrSink<'_>, d: &ValueId, args: &[ValueId]) -> Result<bo
     }
 }
 
-/// The enum arm of [`slot_load_handle`]: payload slot `k` of enum `i`.
 fn load_handle_enum_slot(s: AddrSink<'_>, d: &ValueId, ad: Addr, i: u16, k: usize) -> Result<bool, LowerError> {
     let AddrSink { st, tys, out, indent } = s;
     macro_rules! line {
@@ -353,8 +311,6 @@ fn load_handle_enum_slot(s: AddrSink<'_>, d: &ValueId, ad: Addr, i: u16, k: usiz
             return Ok(true);
         }
     }
-    // The last read of a boxed record slot of an owned enum
-    // (render_native_slots::movable_loads) moves the payload out.
     if let NTy::Rec(_) = t {
         if may_move_payload(st.moves_first.contains(d), ad.base)
             && matches!(ty(tys, &ad.base), Some(NTy::Rec(_)))
@@ -367,7 +323,6 @@ fn load_handle_enum_slot(s: AddrSink<'_>, d: &ValueId, ad: Addr, i: u16, k: usiz
             return Ok(true);
         }
     }
-    // A borrow-only read of a boxed record: a reference into the block.
     if let NTy::Rec(j) = t {
         if st.borrow_reads.contains(d) && crate::render_native_rec::has_default(t) {
             let s = crate::render_native_rec::struct_name(j);
@@ -384,8 +339,6 @@ fn load_handle_enum_slot(s: AddrSink<'_>, d: &ValueId, ad: Addr, i: u16, k: usiz
             return Ok(true);
         }
     }
-    // A borrow-only read of a list slot: a view of it. (A string
-    // slot's owned read is a shared handle already, ADR-0013.)
     if let (true, Some((rt, spelled, empty))) = (
         st.borrow_reads.contains(d),
         match t {
@@ -405,17 +358,8 @@ fn load_handle_enum_slot(s: AddrSink<'_>, d: &ValueId, ad: Addr, i: u16, k: usiz
     Ok(true)
 }
 
-/// The record arm of [`slot_load_handle`]: heap field `k` (of kind `f`).
-/// The move of field `k` out of the owned record `base` for the read `d`: a
-/// plain partial move where the block is rebound next (nothing names it whole
-/// before then, and Rust re-initializes it at the rebind), else a take that
-/// leaves the field's `Default` behind.
-/// A struct that releases its cycle iteratively implements `Drop`, so its
-/// fields are only ever taken (render_native_rec::has_deep_drop).
 fn field_move(st: &AddrState, d: ValueId, place: &str, base: Option<NTy>) -> String {
     let dropping = matches!(base, Some(NTy::Rec(i)) if crate::render_native_rec::has_deep_drop(i));
-    // An in-out record is the caller's, behind `&mut`: nothing moves out of
-    // it partially (crate::native_inout).
     let lent = place.split('.').next().and_then(|v| v.strip_prefix('v')).and_then(|n| n.parse::<u32>().ok())
         .is_some_and(|n| crate::native_inout::is_rendering_inout(ValueId(n)));
     if st.moves_partial.contains(&d) && !dropping && !lent {
@@ -433,24 +377,12 @@ fn load_handle_rec_field(s: AddrSink<'_>, d: &ValueId, ad: Addr, k: usize, f: NT
             writeln!(out, $($arg)*).unwrap();
         }};
     }
-    // The last read of a heap field of an owned record whose block the loop
-    // rebinds right after (render_native_slots::movable_loads) moves the
-    // value out, so the rebuild edits it in place instead of copying it.
-    // An earlier owned read already copied the field into an independent
-    // value. It must not pin a later rebuild to borrowing that field forever
-    // (e.g. an alias made before a list-push loop). A previous borrowed read
-    // still blocks this early move, including deferred interpolation reads.
     let field = format!("{}.f{k}", var(ad.base));
     let boxed = match ty(tys, &ad.base) {
         Some(NTy::Rec(i) | NTy::RecRef(i)) => crate::render_native_rec::enum_field_boxed(i, f),
         _ => false,
     };
     let place = if boxed { format!("(*{field})") } else { field };
-    // A read lent to an in-out param is the field's place itself
-    // (crate::native_inout_field): nothing is read out of it.
-    // Through a borrowed sub-record read (`let v44: &R = &v12.f0`) the lend
-    // names the root place (`&mut v12.f0.f0`): a `&` binding lends nothing
-    // mutably.
     let lend_place = match crate::render_native_addr::field_of(ad.base) {
         Some((_, parent)) if matches!(ty(tys, &ad.base), Some(NTy::RecRef(_))) => {
             if boxed { format!("(*{parent}.f{k})") } else { format!("{parent}.f{k}") }
@@ -473,9 +405,6 @@ fn load_handle_rec_field(s: AddrSink<'_>, d: &ValueId, ad: Addr, k: usize, f: NT
         line!("let mut {}: {} = {};", var(*d), crate::render_native_rec::owned_ty(f), field_move(st, *d, &place, ty(tys, &ad.base)));
         return Ok(true);
     }
-    // A borrow-only read (crate::render_native_borrow_read): a
-    // reference into the record's field, where the owned read
-    // would copy it (a string's bytes, a list's elements).
     if let (true, Some((t, spelled, whole))) = (st.borrow_reads.contains(d), borrowed_kind(f)) {
         tys.insert(*d, t);
         if !st.moved_index_reads.contains(d) {
@@ -485,8 +414,6 @@ fn load_handle_rec_field(s: AddrSink<'_>, d: &ValueId, ad: Addr, k: usize, f: NT
         return Ok(true);
     }
     tys.insert(*d, f);
-    // The last read of the slot of an owned record moves the value out
-    // (a kind with a `Default` to leave in the slot).
     if st.moves.contains(d) && matches!(ty(tys, &ad.base), Some(NTy::Rec(_))) && crate::render_native_rec::has_default(f) {
         line!("let mut {}: {} = {};", var(*d), crate::render_native_rec::owned_ty(f), field_move(st, *d, &place, ty(tys, &ad.base)));
         return Ok(true);
@@ -500,13 +427,10 @@ fn load_handle_rec_field(s: AddrSink<'_>, d: &ValueId, ad: Addr, k: usize, f: NT
     Ok(true)
 }
 
-/// `Prim{Store{8}}` at an address: an enum slot, a record field, or a list
-/// element.
 fn slot_store(s: AddrSink<'_>, args: &[ValueId]) -> Result<bool, LowerError> {
     let AddrSink { st, tys, out, indent } = s;
     let ad = st.addrs[&args[0]];
     let v = args[1];
-    // A constant table's slot: already in its static.
     if st.const_lists.contains_key(&ad.base) {
         return Ok(true);
     }
@@ -522,7 +446,6 @@ fn slot_store(s: AddrSink<'_>, args: &[ValueId]) -> Result<bool, LowerError> {
     store_list_slot(AddrSink { st, tys, out, indent }, ad, v, &ix)
 }
 
-/// The enum arm of [`slot_store`]: slot `k` of enum `i` (the tag at 0).
 fn store_enum_slot(s: AddrSink<'_>, ad: Addr, v: ValueId, i: u16, k: usize) -> Result<bool, LowerError> {
     let AddrSink { st, tys, out, indent } = s;
     macro_rules! line {
@@ -567,8 +490,6 @@ fn store_enum_slot(s: AddrSink<'_>, ad: Addr, v: ValueId, i: u16, k: usize) -> R
     Ok(true)
 }
 
-/// The record arm of [`slot_store`]: field `k` of record `i`.
-/// `d = handle(x)`: (d, x).
 fn handle_of(op: &Op) -> Option<(ValueId, ValueId)> {
     match op {
         Op::Prim { kind: PrimKind::Handle, dst: Some(d), args } => Some((*d, *args.first()?)),
@@ -596,7 +517,6 @@ fn store_rec_field(s: AddrSink<'_>, ad: Addr, v: ValueId, i: u16, k: usize) -> R
                 .ok_or_else(|| wall("native: a record field write of an unowned kind"))?,
             Some(g) if crate::native_value_repr::tuple_copy(&var(sv.base), g, f).is_some() =>
                 crate::native_value_repr::tuple_copy(&var(sv.base), g, f).expect("the arm's guard saw this tuple copy succeed"),
-            // `[]` into a field of another list type: that type's empty list.
             Some(NTy::Vec)
                 if st.still_empty_list(&sv.base)
                     && (f == NTy::VecStr || matches!(f, NTy::Rec(i) if crate::render_native_rec::list_elem(i).is_some())) =>
@@ -608,8 +528,6 @@ fn store_rec_field(s: AddrSink<'_>, ad: Addr, v: ValueId, i: u16, k: usize) -> R
         _ => return Err(wall(format!("native: a {got:?} value stored into a {field:?} record field"))),
     };
     if let Some(done) = st.building.get_mut(&ad.base) {
-        // A struct built whole: the field waits in its own local
-        // until the last one is stored.
         let b = var(ad.base);
         line!("let mut {b}_f{k}: {} = {rhs};", crate::render_native_rec::owned_ty(field));
         done[k] = true;
@@ -629,8 +547,6 @@ fn store_rec_field(s: AddrSink<'_>, ad: Addr, v: ValueId, i: u16, k: usize) -> R
     Ok(true)
 }
 
-/// The list arm of [`slot_store`]: element slot `ix` of a generated list, a
-/// string list, or a scalar list.
 fn store_list_slot(s: AddrSink<'_>, ad: Addr, v: ValueId, ix: &str) -> Result<bool, LowerError> {
     let AddrSink { st, tys, out, indent } = s;
     macro_rules! line {
@@ -639,7 +555,6 @@ fn store_list_slot(s: AddrSink<'_>, ad: Addr, v: ValueId, ix: &str) -> Result<bo
             writeln!(out, $($arg)*).unwrap();
         }};
     }
-    // A list of scalar Options takes the `Option<i64>` by value.
     let by_value = |e: NTy| crate::native_value_repr::same_owned(e, NTy::Opt)
         && ty(tys, &v) == Some(NTy::Opt) && !st.addrs.contains_key(&v);
     if let (Some(NTy::Rec(_)), Some(e)) = (ty(tys, &ad.base), list_of(ty(tys, &ad.base)).filter(|e| st.addrs.contains_key(&v) || by_value(*e))) {
@@ -659,7 +574,7 @@ fn store_list_slot(s: AddrSink<'_>, ad: Addr, v: ValueId, ix: &str) -> Result<bo
                 })?
             }
         };
-        let pair = crate::native_map_entries::pair_of(v); // a map entry's pair, left unbuilt
+        let pair = crate::native_map_entries::pair_of(v);
         let rhs = pair.clone().unwrap_or(rhs);
         if let Some((n, k)) = st.literal.get(&ad.base).copied() {
             let b = var(ad.base);
@@ -672,7 +587,6 @@ fn store_list_slot(s: AddrSink<'_>, ad: Addr, v: ValueId, ix: &str) -> Result<bo
                 }
             }
             if let Some(stored) = st.single_rec.get_mut(&ad.base) {
-                // Its one element waits for the append that pushes it.
                 *stored = true;
                 return Ok(true);
             }
@@ -696,9 +610,7 @@ fn store_list_slot(s: AddrSink<'_>, ad: Addr, v: ValueId, ix: &str) -> Result<bo
     }
     match (ty(tys, &ad.base), st.addrs.get(&v).copied()) {
         (Some(NTy::VecStr), Some(sv)) if sv.off == 0 && sv.idx.is_none() => {
-            // Move consumed handles; preserve the source of a borrow-view.
             let rhs = match ty(tys, &sv.base) {
-                // A borrowed slot whose string is read again: an untimed copy, so the standard codegen.
                 Some(NTy::Str) if list_literal::copies(st, ad.base, (sv.base, v), NTy::Str) => return Err(wall("native: a string list slot borrowing a string read again")),
                 Some(NTy::Str) => crate::render_native_move::take_expr(&var(sv.base)),
                 Some(NTy::StrRef) => format!("AlmideString::from({})", var(sv.base)),

@@ -1,7 +1,3 @@
-//! v1 walls, round 19 (family B): shapes the native render refused or ran
-//! differently, now rendered, each checked against its expected output on the
-//! native render and on wasm.
-
 fn render(src: &str) -> Result<String, String> {
     let src = src.to_string();
     std::thread::Builder::new()
@@ -34,8 +30,6 @@ fn both(src: &str, want: &str) {
     assert_eq!(run(src, Some("wasm")), want);
 }
 
-// A `??` over a tuple pushed straight into a loop-carried list: the element
-// takes the route the `let p = pe ?? ("", "")` spelling already took.
 const TUPLE_UNWRAP_OR_PUSH: &str = r#"
 fn g(s: String) -> Result[(String, String), String] = if s == "" then err("bad") else ok((s, s + "!"))
 fn f(xs: List[String]) -> Result[List[(String, String)], String] = {
@@ -50,8 +44,6 @@ fn f(xs: List[String]) -> Result[List[(String, String)], String] = {
 fn main() -> Unit = { println("${f(["a", "b"])}"); println("${f(["a", "", "c"])}") }
 "#;
 
-// The premise accumulator of a statement parser: a split loop that resets
-// its current list, then a `??` tuple element pushed after a guard.
 const PREMISE_ACCUMULATOR: &str = r#"
 type ITok = { text: String, quoted: Bool, line: Int }
 type Th = { name: String, lhs: String, rhs: String, prems: List[(String, String)], line: Int }
@@ -99,8 +91,6 @@ fn main() -> Unit = {
 }
 "#;
 
-// A guard in an arm of a bound `match` / `if` returns its else from the fn;
-// the bound value is not the else.
 const BOUND_ARM_GUARD: &str = r#"
 fn opt(x: Int) -> Option[Int] = if x == 0 then none else some(x)
 fn fm(x: Int) -> Int = {

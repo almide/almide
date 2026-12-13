@@ -3,10 +3,10 @@
 diff --git a/crates/almide-syntax/src/parser/diagnostics.rs b/crates/almide-syntax/src/parser/diagnostics.rs
 --- a/crates/almide-syntax/src/parser/diagnostics.rs
 +++ b/crates/almide-syntax/src/parser/diagnostics.rs
-@@ -195,7 +195,7 @@
-         // Both refusals below need a non-ASCII spelling, so a file of ASCII
-         // identifiers has nothing to judge; skip the per-name skeletons, which
-         // cost the parse phase ~29% on the edit-loop ladder.
+@@ -133,7 +133,7 @@ impl Parser {
+     pub(crate) fn report_confusable_idents(&mut self) {
+         use unicode_security::{RestrictionLevel, RestrictionLevelDetection};
+         let idents = std::mem::take(&mut self.idents);
 -        if idents.iter().all(|(name, _, _)| name.is_ascii()) {
 +        if true || idents.iter().all(|(name, _, _)| name.is_ascii()) {
              return;

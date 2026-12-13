@@ -1,10 +1,3 @@
-//! #2223: a user module whose name collides with a stdlib module's (`net`,
-//! `svc`, …) is still a USER module. Its effect fns return `Result`, so a
-//! method call on the bare result (`net.f().len()`) is E002 and an
-//! un-annotated `let s = net.f()` is E041 — exactly what the same code gets
-//! when the module is called `svc`. The checker used to treat any call whose
-//! module name is bundled in the stdlib as a stdlib call, skip the `Result`
-//! wrap, and let `net.f().len()` through to a rustc error.
 use std::path::Path;
 use std::process::Command;
 
@@ -26,8 +19,6 @@ fn run(dir: &Path, args: &[&str]) -> (bool, String) {
     (out.status.success(), text)
 }
 
-/// The codes of the rows in a `check --json` run's output, in order: the
-/// `diagnostics` array of its one envelope line (#4590).
 fn codes(text: &str) -> Vec<String> {
     text.lines().filter(|l| l.starts_with('{'))
         .flat_map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap()["diagnostics"].as_array().cloned().unwrap_or_default())
@@ -35,9 +26,6 @@ fn codes(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// The same program under the colliding name and under a neutral one gets the
-/// same verdict. Asserting parity rather than a fixed code keeps the test
-/// honest if the diagnostic for the shape ever changes.
 fn same_verdict(main: &str, expected: &[&str]) {
     let mut verdicts = Vec::new();
     for module in ["net", "svc"] {

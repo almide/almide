@@ -1,48 +1,10 @@
-//! The flood fallback of the keyed-lookup index (#4104): the wasm twin of
-//! native's ordered `AlmideKeyLookup`. The hash index (map_index.rs) hashes
-//! with fixed functions (Fibonacci for Int, word-wise multiplicative for String), so anyone
-//! who knows them can pick keys that all land on one probe chain and make
-//! every insert walk it: building a map of n such keys costs n²/2 probes.
-//!
-//! An insert that walks past `FLOOD_PROBES` slots turns that block's index
-//! into an AVL tree over the same entry ordinals, ordered by the key itself
-//! (Int by value, String by `$str_cmp`'s byte order). The tree is O(log n)
-//! per find / insert / delete whatever the keys are, and it is
-//! deterministic: no seed, no entropy import, so the wasm imports still
-//! match the program's effects (#4102) and the output is byte-identical
-//! across runs. Blocks whose keys hash well never reach the bound and stay
-//! on the hash index.
-//!
-//! # Layout
-//!
-//! An ordered index sits where a hash index would (the side record of the
-//! block points at it) and keeps the hash index's first three header words,
-//! so `stamp` / `dead` readers need no branch:
-//!
-//!   `[stamp][mask = ORDERED][dead][root][count][cap][node × (cap+1)]`
-//!
-//! node = `[slot][left][right][height]` (slot = entry ordinal + 1, children
-//! are node numbers, 0 = none). Node 0 is a zeroed sentinel, so the height
-//! of a missing child reads as 0 with no branch. Nodes are only appended; a
-//! deleted node is unlinked and its storage stays until the block's holes
-//! settle (map_holes.rs), which frees the whole index.
-//!
-//! The tree holds live entries only: a delete unlinks the node while the
-//! entry's key is still in place (`$mapidx_kill` runs before the caller
-//! releases the key), so every node's key is comparable.
-
 use wasm_encoder::{BlockType, Function, ValType};
 
 use crate::map_index::{load_key, w, IdxKey, SLOTS};
 use crate::work::Helper;
 use crate::*;
 
-/// The `mask` word of an ordered index. A hash index's mask is its
-/// capacity minus one (at least 31), never all ones.
 pub(crate) const ORDERED: i32 = -1;
-/// Probe steps one insert may take before its block leaves the hash index
-/// (native's `ALMIDE_MAP_FLOOD_PROBES`). At load 1/2 a well-spread hash
-/// averages under 2.5 steps; 128 is reached only by colliding keys.
 pub(crate) const FLOOD_PROBES: i32 = 128;
 
 const STAMP: u32 = almide_layout::PAYLOAD;
@@ -59,7 +21,6 @@ const LEFT: u32 = NODES + 4;
 const RIGHT: u32 = NODES + 8;
 const HEIGHT: u32 = NODES + 12;
 
-/// The ordered-index helpers the hash family calls into.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) struct OrdFns {
     pub(crate) find: u32,
@@ -71,19 +32,15 @@ pub(crate) struct OrdFns {
 
 type Sink<'a> = wasm_encoder::InstructionSink<'a>;
 
-/// Push node `n`'s base address (field offsets are the memargs).
 fn at(i: &mut Sink<'_>, t: u32, n: u32) {
     i.local_get(t).local_get(n).i32_const(4).i32_shl().i32_add();
 }
 
-/// Push the height of node `n`'s child in `field` (0 for none, through the
-/// sentinel).
 fn child_height(i: &mut Sink<'_>, t: u32, n: u32, field: u32) {
     at(i, t, n);
     i.i32_load(w(field)).i32_const(4).i32_shl().local_get(t).i32_add().i32_load(w(HEIGHT));
 }
 
-/// `n.height = 1 + max(height(n.left), height(n.right))`.
 fn fix(i: &mut Sink<'_>, t: u32, n: u32, (a, b): (u32, u32)) {
     child_height(i, t, n, LEFT);
     i.local_set(a);
@@ -94,23 +51,18 @@ fn fix(i: &mut Sink<'_>, t: u32, n: u32, (a, b): (u32, u32)) {
     i.i32_const(1).i32_add().i32_store(w(HEIGHT));
 }
 
-/// Push the absolute address of the key of entry `slot` (a slot value:
-/// ordinal + 1) held in local `slot`.
 fn key_addr_of_slot(i: &mut Sink<'_>, (block, esz, koff): (u32, u32, u32), slot: u32) {
     i.local_get(block).i32_const(almide_layout::PAYLOAD as i32).i32_add();
     i.local_get(slot).i32_const(1).i32_sub().local_get(esz).i32_mul().i32_add();
     i.local_get(koff).i32_add();
 }
 
-/// Push the entry address of node `n`.
 fn entry_of_node(i: &mut Sink<'_>, t: u32, n: u32, (block, esz): (u32, u32)) {
     i.local_get(block).i32_const(almide_layout::PAYLOAD as i32).i32_add();
     at(i, t, n);
     i.i32_load(w(SLOT)).i32_const(1).i32_sub().local_get(esz).i32_mul().i32_add();
 }
 
-/// Push `sign(needle - key)` as -1 / 0 / 1, the key read from the address
-/// `push_addr` leaves. `k` is an i64 scratch local (Int only).
 fn cmp(i: &mut Sink<'_>, key: IdxKey, needle: u32, k: u32, push_addr: impl FnOnce(&mut Sink<'_>)) {
     match key {
         IdxKey::Int => {
@@ -125,7 +77,6 @@ fn cmp(i: &mut Sink<'_>, key: IdxKey, needle: u32, k: u32, push_addr: impl FnOnc
             push_addr(i);
             i.i32_load(w(0)).call(F_STR_CMP);
         }
-        // the type's total order (`NamedOp::CmpTy`), sign(needle - key)
         IdxKey::Deep(d) => {
             i.local_get(needle);
             push_addr(i);
@@ -134,7 +85,6 @@ fn cmp(i: &mut Sink<'_>, key: IdxKey, needle: u32, k: u32, push_addr: impl FnOnc
     }
 }
 
-/// `$mapord_rot_{l,r}(t, n) -> node`: a single rotation.
 fn emit_rot(left: bool) -> Function {
     let (t, n, c, a, b) = (0u32, 1u32, 2u32, 3u32, 4u32);
     let (near, far) = if left { (RIGHT, LEFT) } else { (LEFT, RIGHT) };
@@ -154,8 +104,6 @@ fn emit_rot(left: bool) -> Function {
     f
 }
 
-/// `$mapord_balance(t, n) -> node`: `n`'s height refreshed and, when its
-/// children differ by two, the AVL rotation that restores the bound.
 fn emit_balance(rot_l: u32, rot_r: u32) -> Function {
     let (t, n, c, a, b, bf) = (0u32, 1u32, 2u32, 3u32, 4u32, 5u32);
     let mut f = Function::new([(4, ValType::I32)]);
@@ -185,7 +133,6 @@ fn emit_balance(rot_l: u32, rot_r: u32) -> Function {
     f
 }
 
-/// `$mapord_delmin(t, n) -> node`: the subtree without its leftmost node.
 fn emit_delmin(me: u32, balance: u32) -> Function {
     let (t, n) = (0u32, 1u32);
     let mut f = Function::new([]);
@@ -204,9 +151,6 @@ fn emit_delmin(me: u32, balance: u32) -> Function {
     f
 }
 
-/// `$mapord_insert_<key>(t, n, block, esz, koff, slot, needle) -> node`:
-/// a new node for `slot` in the subtree at `n` (capacity ensured by the
-/// caller). Live keys are distinct, so equality never arises.
 fn emit_insert(me: u32, key: IdxKey, balance: u32) -> Function {
     let (t, n, block, esz, koff, slot, needle) = (0u32, 1u32, 2u32, 3u32, 4u32, 5u32, 6u32);
     let (c, k) = (7u32, 8u32);
@@ -247,8 +191,6 @@ fn emit_insert(me: u32, key: IdxKey, balance: u32) -> Function {
     f
 }
 
-/// `$mapord_delete_<key>(t, n, block, esz, koff, needle) -> node`: the
-/// subtree at `n` without the node whose key equals `needle`.
 fn emit_delete(me: u32, key: IdxKey, (balance, delmin): (u32, u32)) -> Function {
     let (t, n, block, esz, koff, needle) = (0u32, 1u32, 2u32, 3u32, 4u32, 5u32);
     let (c, m, k) = (6u32, 7u32, 8u32);
@@ -275,7 +217,6 @@ fn emit_delete(me: u32, key: IdxKey, (balance, delmin): (u32, u32)) -> Function 
         i.local_get(t).local_get(n).call(balance).return_();
         i.end();
     }
-    // found: splice it out
     for (gone, other) in [(LEFT, RIGHT), (RIGHT, LEFT)] {
         at(&mut i, t, n);
         i.i32_load(w(gone)).i32_eqz().if_(BlockType::Empty);
@@ -303,7 +244,6 @@ fn emit_delete(me: u32, key: IdxKey, (balance, delmin): (u32, u32)) -> Function 
     f
 }
 
-/// `$mapord_find_<key>(t, block, esz, koff, needle) -> entry | 0`.
 fn emit_find(key: IdxKey) -> Function {
     let (t, block, esz, koff, needle) = (0u32, 1u32, 2u32, 3u32, 4u32);
     let (n, e, c, k) = (5u32, 6u32, 7u32, 8u32);
@@ -334,8 +274,6 @@ fn emit_find(key: IdxKey) -> Function {
     f
 }
 
-/// `$mapord_new(cap) -> t`: an empty ordered index with room for `cap`
-/// nodes.
 fn emit_new() -> Function {
     let (cap, t) = (0u32, 1u32);
     let mut f = Function::new([(1, ValType::I32)]);
@@ -349,9 +287,6 @@ fn emit_new() -> Function {
     f
 }
 
-/// `$mapord_add_<key>(t, block, esz, koff, slot) -> t`: insert entry `slot`
-/// (its key read from the block), doubling the node store first when it
-/// is full. The result may be a new address; the caller records it.
 fn emit_add(key: IdxKey, insert: u32) -> Function {
     let (t, block, esz, koff, slot) = (0u32, 1u32, 2u32, 3u32, 4u32);
     let (cap, t2, needle) = (5u32, 6u32, 7u32);
@@ -381,9 +316,6 @@ fn emit_add(key: IdxKey, insert: u32) -> Function {
     f
 }
 
-/// `$mapord_from_index(block, v, esz, koff) -> t`: the ordered index over
-/// the live slots of hash index `v` (its tombstones are holes and stay
-/// out), `stamp` and `dead` carried over, `v` freed.
 fn emit_from_index(add: u32, new: u32) -> Function {
     let (block, v, esz, koff) = (0u32, 1u32, 2u32, 3u32);
     let (t, p, end, s) = (4u32, 5u32, 6u32, 7u32);
@@ -394,7 +326,6 @@ fn emit_from_index(add: u32, new: u32) -> Function {
     i.local_set(end);
     i.block(BlockType::Empty).loop_(BlockType::Empty);
     i.local_get(p).local_get(end).i32_ge_u().br_if(1);
-    // a live slot: s ∉ {0, TOMB} ⇔ s + 1 >u 1
     i.local_get(p).i32_load(w(SLOTS)).local_tee(s).i32_const(1).i32_add().i32_const(1).i32_gt_u().if_(BlockType::Empty);
     i.local_get(t).local_get(block).local_get(esz).local_get(koff).local_get(s).call(add).local_set(t);
     i.end();
@@ -408,9 +339,6 @@ fn emit_from_index(add: u32, new: u32) -> Function {
     f
 }
 
-/// `$mapord_build_<key>(block, esz, koff) -> t`: the ordered index over
-/// every entry of a block with no index (a zeroed String key is a hole and
-/// stays out).
 fn emit_build_all(key: IdxKey, add: u32, new: u32) -> Function {
     let (block, esz, koff) = (0u32, 1u32, 2u32);
     let (t, len, ord, n) = (3u32, 4u32, 5u32, 6u32);
@@ -436,7 +364,6 @@ fn emit_build_all(key: IdxKey, add: u32, new: u32) -> Function {
     f
 }
 
-/// Register the ordered family for one key class.
 pub(crate) fn ord_fns(work: &crate::work::FnWork, key: IdxKey) -> OrdFns {
     let rot_l = work.helper(Helper::MapOrdRot { left: true });
     let rot_r = work.helper(Helper::MapOrdRot { left: false });
@@ -454,7 +381,6 @@ pub(crate) fn ord_fns(work: &crate::work::FnWork, key: IdxKey) -> OrdFns {
     }
 }
 
-/// The helper signatures of the ordered family (every one returns i32).
 pub(crate) fn helper_params(h: &Helper) -> Option<Vec<ValType>> {
     let i = ValType::I32;
     Some(match h {
@@ -474,8 +400,6 @@ fn needle(key: IdxKey) -> ValType {
     key.needle()
 }
 
-/// The helper bodies of the ordered family; `me` is the helper's own
-/// function index (the tree walks recurse).
 pub(crate) fn helper_body(h: &Helper, me: u32) -> Option<Function> {
     Some(match h {
         Helper::MapOrdRot { left } => emit_rot(*left),

@@ -1,6 +1,3 @@
-// Generated native aggregate definitions. Included in render_native_rec.
-/// The struct definitions, or "" when the program declares none (so every
-/// render without a heap record is byte-identical to before).
 pub(crate) fn struct_defs() -> String {
     RECS.with(|r| {
         let mut out = String::new();

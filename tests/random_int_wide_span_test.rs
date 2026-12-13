@@ -1,10 +1,3 @@
-//! `random.int(min, max)` over a span wider than `Int` holds.
-//!
-//! `max - min + 1` overflows once the span passes 2^63 - 1. Native reduced
-//! the draw modulo that wrapped span and divided by zero on the full range
-//! (exit 101, a Rust panic); the wasm self-host read the wrapped span as
-//! "max <= min" and returned `min` on every call. Found by the ADR-0027
-//! verdict campaign (`xtarget-fuzz run --focus random.int`).
 use std::process::Command;
 
 fn run(src: &str, wasm: bool) -> (String, i32) {
@@ -22,8 +15,6 @@ fn run(src: &str, wasm: bool) -> (String, i32) {
 
 #[test]
 fn a_span_wider_than_int_draws_in_range_and_not_always_min() {
-    // 64 draws per span: each in [min, max], and not all equal to min (a
-    // uniform draw over 2^63 values repeats min 64 times with odds 2^-4032).
     let src = r#"import random
 
 effect fn spread(min: Int, max: Int) -> String = {

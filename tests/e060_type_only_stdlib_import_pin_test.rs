@@ -1,12 +1,3 @@
-//! #1853: a stdlib import used ONLY through the type it owns — `e: IpAddr`
-//! in a signature, a `List[IpAddr]` annotation, the bare `V4(..)`
-//! constructor, a `V4(..) =>` arm — is a USE of that import. The E060
-//! pre-pass judged usage by qualified `net.*` heads alone and warned on
-//! every such program. The diagnostics harness pins a warning's PRESENCE,
-//! never its absence, so the no-warning half lives here; the signature
-//! matrix walks `STDLIB_OWNED_TYPES` so a type added to the table is pinned
-//! the day it lands.
-
 use std::process::Command;
 
 fn almide() -> &'static str {
@@ -45,8 +36,6 @@ fn assert_e060_on(label: &str, source: &str, import: &str) {
     );
 }
 
-/// Every stdlib-owned type whose owner needs an explicit `import` — the
-/// auto-imported owners (`value`'s `Value`) have no import line to judge.
 fn explicit_import_owned_types() -> Vec<(&'static str, &'static str)> {
     almide::stdlib_info::stdlib_owned_types()
         .iter()
@@ -55,9 +44,6 @@ fn explicit_import_owned_types() -> Vec<(&'static str, &'static str)> {
         .collect()
 }
 
-/// How many type parameters `module`'s `ty` takes, read off its `type`
-/// declaration in the bundled source (`type Secret[A] = …` → 1). A
-/// runtime-backed row has no declaration and takes none.
 fn owned_type_arity(module: &str, ty: &str) -> usize {
     let Some(source) = almide::stdlib_info::bundled_source(module) else { return 0 };
     let program = almide_lang::parse_cached(source).unwrap_or_else(|| panic!("bundled {module} parses"));
@@ -73,8 +59,6 @@ fn owned_type_arity(module: &str, ty: &str) -> usize {
         .unwrap_or(0)
 }
 
-/// `ty` applied to `Int` once per declared type parameter (`Secret[Int]`),
-/// bare when it takes none — the spelling a signature must write.
 fn applied(module: &str, ty: &str) -> String {
     match owned_type_arity(module, ty) {
         0 => ty.to_string(),
@@ -99,8 +83,6 @@ fn signature_only_use_of_every_owned_type_is_a_use() {
 
 #[test]
 fn a_generic_owned_type_is_spelled_with_its_arguments() {
-    // The arity comes from the declaration, so the matrix above spells a
-    // generic owned type applied, never bare (E093).
     assert_eq!(applied("secret", "Secret"), "Secret[Int]");
     assert_eq!(applied("http", "HttpRequest"), "HttpRequest");
 }
@@ -151,8 +133,6 @@ fn main() -> Unit = println("no net used")
 
 #[test]
 fn a_user_shadow_of_the_owned_type_is_not_a_use() {
-    // #1837: the program's own `type IpAddr` is `self.IpAddr`; its bare
-    // spellings (and its cases) are the user's, so `import net` stays unused.
     assert_e060_on(
         "user type IpAddr beside import net",
         r#"import net
@@ -169,8 +149,6 @@ fn main() -> Unit = println(match f(Little) { Little => "little", Big => "big" }
 
 #[test]
 fn the_stdlib_constructor_beside_a_user_shadow_is_still_a_use() {
-    // The shadow reuses the TYPE name only; `V4` is still the `net`
-    // module's case, judged by the case's owner, not the type name.
     assert_no_e060(
         "V4 beside a user type IpAddr",
         r#"import net

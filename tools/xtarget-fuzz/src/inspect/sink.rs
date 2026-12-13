@@ -1,21 +1,3 @@
-//! The inspection of an `@input_sink` function (`http.decode_json[T]`): its
-//! type parameter takes only a user-declared input type (row 22, E110), which
-//! the catalogue's universe does not hold (`catalogue.rs` leaves it out), so
-//! every probe here declares one: `type In: Decode = { … }`, a record that is
-//! `Decode` and not `Encode`.
-//!
-//! - parity: freshly generated programs, each declaring its own input type
-//!   (fields drawn from Int / String / Bool / List[Int] / Option[String]) and
-//!   decoding bodies built for it — a valid one, one with an unknown key, one
-//!   missing a field, one with a field of the wrong type, one that is not JSON
-//!   — the decoded record (or the 400 response) printed and composed through
-//!   `result.map` / `??`; native and wasm agree byte for byte.
-//! - complexity: n = the body's `k` list length, k = calls on one request;
-//!   counted like every other row (`judge`).
-//! - alloc: the wasm leg leaves nothing live after k calls.
-//! - diamond: `base` declares `type In` (public by default) and wraps the call, `left` and
-//!   `right` re-export it, `main` decodes directly and through both paths.
-
 use std::fmt::Write as _;
 
 use super::{alloc_part_exiting, build, build_as, diamond_verdict_exiting, judge, run_artifact, run_diamond, toml_str, Ctx, Leg, World};
@@ -25,12 +7,8 @@ use crate::rng::SplitMix64;
 
 pub(super) const SINKS: &[&str] = &["http.decode_json"];
 
-/// The measured input type: n list elements and a fixed string.
 const IN_TYPE: &str = "type In: Decode = { k: List[Int], s: String }";
 
-/// A per-instantiation verdict labelled with the input type it measured and
-/// that type's declaration, as the ledger's user-only rule reads them
-/// (`[vars=In] [decl type In: Decode = { … }]`, owner ruling 2026-11-17).
 fn labelled(v: String) -> String {
     match v.split_once(": ") {
         Some((head, rest)) => format!("{head}: [vars=In] [decl {IN_TYPE}] {rest}"),
@@ -38,12 +16,10 @@ fn labelled(v: String) -> String {
     }
 }
 
-/// A JSON body for `In` whose `k` holds n one-digit Ints.
 fn sized_body(n: u64) -> String {
     format!("\"{{\\\"k\\\": [\" + (list.range(0, {n}) |> list.map((i) => \"${{i % 10}}\") |> list.join(\", \")) + \"], \\\"s\\\": \\\"aé\\\"}}\"")
 }
 
-/// The complexity / alloc probe: k decodes of one request whose body is sized n.
 fn call_program(n: u64, k: u64, with_call: bool) -> String {
     let mut s = format!("import http\n\n{IN_TYPE}\n\neffect fn main() -> Unit = {{\n");
     let _ = writeln!(s, "  let body: String = {}", sized_body(n));
@@ -57,8 +33,6 @@ fn call_program(n: u64, k: u64, with_call: bool) -> String {
     s
 }
 
-/// One generated field: its name, type and three JSON spellings (a value of
-/// its type, a value of another type, and whether it may be left out).
 struct Field {
     name: String,
     ty: &'static str,
@@ -85,8 +59,6 @@ fn field(rng: &mut SplitMix64, i: usize) -> Field {
     }
 }
 
-/// The JSON object text of `fields` with field `skip` left out, `wrong`'s
-/// value of the wrong type, and an `extra` key appended.
 fn object(fields: &[Field], skip: Option<usize>, wrong: Option<usize>, extra: bool) -> String {
     let mut parts: Vec<String> = fields
         .iter()
@@ -100,7 +72,6 @@ fn object(fields: &[Field], skip: Option<usize>, wrong: Option<usize>, extra: bo
     format!("{{{}}}", parts.join(", "))
 }
 
-/// Parity program `index` of the campaign seeded `seed`.
 pub(super) fn parity_program(seed: u64, index: u64) -> String {
     let mut rng = SplitMix64::for_program(seed, index);
     let fields: Vec<Field> = (0..1 + rng.below(4) as usize).map(|i| field(&mut rng, i)).collect();
@@ -137,9 +108,6 @@ pub(super) fn parity_program(seed: u64, index: u64) -> String {
     s
 }
 
-/// The diamond: `base` declares the input type and wraps the call; `left`
-/// and `right` import base and wrap its `call`; `main` decodes directly and
-/// through both paths, for a valid body and for one each path refuses.
 fn diamond_project() -> Project {
     let base = format!("import http\n\n{IN_TYPE}\n\npub fn call(r: HttpRequest) -> Result[In, HttpResponse] = http.decode_json[In](r)\n");
     let path = "import http\nimport self.base\n\npub fn call(r: HttpRequest) -> Result[base.In, HttpResponse] = base.call(r)\n".to_string();
@@ -150,8 +118,6 @@ fn diamond_project() -> Project {
     for (b, body) in bodies.iter().enumerate() {
         let _ = writeln!(main, "  let q{b}: HttpRequest = http.new_request(\"POST\", \"/d\", \"{body}\", [])");
     }
-    // Each path's lines in turn (direct, left, right), as the shared
-    // diamond verdict compares thirds.
     for (v, call) in [("d", "http.decode_json[base.In]"), ("l", "left.call"), ("r", "right.call")] {
         for b in 0..bodies.len() {
             let _ = writeln!(main, "  println(\"{v} = \" + outcome({call}(q{b})))");
@@ -211,7 +177,6 @@ fn alloc(ctx: &Ctx) -> String {
     format!("{}: {part}", if pass { "PASS" } else { "FAIL" })
 }
 
-/// Both legs of one parity program: `None` when they agree.
 fn one_parity(ctx: &Ctx, src: &str) -> Option<String> {
     let run = |leg: Leg| {
         let art = match leg {
@@ -273,8 +238,6 @@ pub(super) fn inspect(ctx: &mut Ctx, name: &str, args: &[String]) {
 mod tests {
     use super::*;
 
-    /// Every parity program declares its own input type and decodes six
-    /// bodies; the campaign is a function of (seed, index).
     #[test]
     fn a_parity_program_declares_its_input_type_and_is_reproducible() {
         let p = parity_program(1115001, 3);
@@ -284,8 +247,6 @@ mod tests {
         assert_ne!(p, parity_program(1115001, 4));
     }
 
-    /// The diamond prints each path's lines in turn, the order the shared
-    /// verdict compares in thirds.
     #[test]
     fn a_verdict_names_the_measured_input_type_and_its_declaration() {
         assert_eq!(

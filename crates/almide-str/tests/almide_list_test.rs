@@ -1,17 +1,8 @@
-//! AlmideList (ADR-0037) against `Vec`: sharing by count, copy-on-write, the
-//! static empty block and its immortal count (Q2), element drops, alignment,
-//! zero-sized elements and threads. CI runs this file under Miri with the rest
-//! of almide-str, which checks every raw access: no use-after-free, double
-//! free, leak, out-of-bounds or aliasing violation.
 use almide_str::{almide_str_mark_reachable, AlmideList, AlmideStr};
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Mutex;
 
-/// The marking window is a process-wide switch: while one test marks, every
-/// clone in the binary clones its elements once more. A test that counts
-/// element clones holds this lock, as every test that marks does, so they
-/// never overlap.
 static MARKING_WINDOW: Mutex<()> = Mutex::new(());
 
 #[test]
@@ -103,7 +94,6 @@ fn an_element_aligned_above_16_allocates_and_starts_aligned() {
 
 #[test]
 fn every_element_is_dropped_exactly_once() {
-    // Each live `Counted` adds one to `live`, so a leak leaves it above zero and a double drop below.
     struct Counted(Rc<Cell<i64>>);
     impl Counted {
         fn new(live: &Rc<Cell<i64>>) -> Self {
@@ -226,10 +216,6 @@ fn owners_on_several_threads_drop_the_block_once() {
     assert!(xs.is_unique());
 }
 
-/// Stage 2a (ADR-0037): the `Vec` surface the runtime and the renderers use —
-/// insert, remove, retain, dedup, split_off, append, drain, extend, owned
-/// iteration and slice writes — agrees with `Vec` on a run of edits, and every
-/// write to a shared block leaves the other owners' view unchanged.
 #[test]
 fn the_vec_surface_agrees_with_vec_and_copies_on_write() {
     use almide_str::almide_list;
@@ -303,8 +289,6 @@ fn the_vec_surface_agrees_with_vec_and_copies_on_write() {
     assert_eq!(&*almide_list![7i64; 4], &[7, 7, 7, 7]);
 }
 
-/// Owned iteration moves the elements out of a unique block and clones them out
-/// of a shared one; slice writes through a shared block copy it once.
 #[test]
 fn owned_iteration_and_slice_writes_count_their_copies() {
     let _window = MARKING_WINDOW.lock().unwrap_or_else(|e| e.into_inner());
@@ -334,10 +318,6 @@ fn owned_iteration_and_slice_writes_count_their_copies() {
     assert_eq!(clones.get(), 12, "iterating the only owner by value moves the elements");
 }
 
-/// An FFI-style foreign write (ADR-0037 Q1): the runtime hands a callee a raw
-/// pointer and length taken from a writable view. The view makes a shared or
-/// static block unique first, so the foreign write lands in a block no other
-/// owner reads, and the borrow keeps the list from being cloned while lent.
 unsafe extern "C" fn foreign_fill(p: *mut u8, n: usize, byte: u8) {
     for i in 0..n {
         // SAFETY: the caller lends `n` writable bytes at `p`.
@@ -359,10 +339,8 @@ fn a_foreign_write_through_a_pointer_never_reaches_another_owner() {
     assert_eq!(&*b, &[1, 2, 3, 4], "the other owner never sees the foreign write");
     assert!(a.is_unique() && b.is_unique());
 
-    // The static empty block is never lent writable: an empty view has no bytes to write.
     let mut e: AlmideList<u8> = AlmideList::new();
     assert!(e.as_mut_slice().is_empty());
-    // A unique block is lent in place.
     let before = a.as_ptr();
     let view = a.as_mut_slice();
     // SAFETY: as above.
@@ -393,14 +371,12 @@ fn try_reserve_resize_and_swap_remove_agree_with_vec_and_copy_on_write() {
     assert_eq!(moved.to_vec().ref_count(), 2, "to_vec shares the block");
 }
 
-/// `almide_list![x; n]` in a context that only knows `T: Clone` takes the general fill.
 fn fill_generic<T: Clone>(x: T, n: usize) -> AlmideList<T> {
     almide_str::almide_list![x; n]
 }
 
 #[test]
 fn a_zero_fill_allocates_zeroed_and_the_list_is_an_ordinary_unique_block() {
-    // The zeroed path: an all-zero value of each kind of scalar.
     let mut ints: AlmideList<i64> = almide_str::almide_list![0i64; 1000];
     assert_eq!(&ints[..], &vec![0i64; 1000][..]);
     assert!(ints.is_unique());
@@ -411,29 +387,24 @@ fn a_zero_fill_allocates_zeroed_and_the_list_is_an_ordinary_unique_block() {
     assert_eq!(&flags[..], &[false; 3][..]);
     let bytes: AlmideList<u8> = almide_str::almide_list![0u8; 33];
     assert_eq!(&bytes[..], &[0u8; 33][..]);
-    // Every element is readable and writable in place, and the block grows and drops as any other.
     ints[999] = 5;
     ints.push(6);
     let shared = ints.clone();
     ints[0] = 1;
     assert_eq!((ints[0], shared[0], shared[999], shared[1000]), (1, 0, 5, 6));
-    // Zero elements: the static empty block.
     let none: AlmideList<i64> = almide_str::almide_list![0i64; 0];
     assert!(none.is_empty() && !none.is_unique());
 }
 
 #[test]
 fn a_nonzero_or_general_fill_writes_each_element_into_one_block() {
-    // A nonzero scalar, and -0.0 (not all-zero bits), take the clone fill.
     let sevens: AlmideList<i64> = almide_str::almide_list![7i64; 5];
     assert_eq!(&sevens[..], &[7i64; 5][..]);
     assert_eq!(sevens.capacity(), 5);
     let neg: AlmideList<f64> = almide_str::almide_list![-0.0f64; 4];
     assert!(neg.iter().all(|x| x.to_bits() == (-0.0f64).to_bits()));
-    // A zero inside a generic context also takes the clone fill.
     let generic = fill_generic(0i64, 6);
     assert_eq!(&generic[..], &[0i64; 6][..]);
-    // A heap element: the list holds `x` and n - 1 clones, as `vec!` does.
     let x = Rc::new(9);
     let held: AlmideList<Rc<i32>> = almide_str::almide_list![x.clone(); 4];
     assert_eq!(Rc::strong_count(&x), 5);
@@ -445,7 +416,6 @@ fn a_nonzero_or_general_fill_writes_each_element_into_one_block() {
     assert!(empty.is_empty());
 }
 
-/// A clone that panics partway leaves the fill with exactly the elements it wrote, each dropped once.
 #[test]
 fn a_clone_that_panics_mid_fill_drops_what_was_written() {
     struct Bomb(Rc<Cell<usize>>, Rc<Cell<usize>>);
@@ -465,7 +435,6 @@ fn a_clone_that_panics_mid_fill_drops_what_was_written() {
     let bomb = Bomb(clones.clone(), drops.clone());
     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| fill_generic(bomb, 10)));
     assert!(r.is_err());
-    // two clones written, then the original: three drops
     assert_eq!((clones.get(), drops.get()), (3, 3));
 }
 
@@ -484,7 +453,6 @@ fn a_literal_moves_its_elements_into_one_exact_block() {
 
 #[test]
 fn a_by_value_iteration_allocates_nothing_and_drops_what_it_never_yields() {
-    // unique: elements move out; a partial walk drops the rest exactly once
     let l: AlmideList<String> = AlmideList::from(vec!["a".to_string(), "b".to_string(), "c".to_string(), "d".to_string()]);
     let mut it = l.into_iter();
     assert_eq!(it.len(), 4);
@@ -492,13 +460,11 @@ fn a_by_value_iteration_allocates_nothing_and_drops_what_it_never_yields() {
     assert_eq!(it.next_back().as_deref(), Some("d"));
     assert_eq!(it.size_hint(), (2, Some(2)));
     drop(it);
-    // shared: elements are cloned and the other owner keeps its block intact
     let l: AlmideList<String> = AlmideList::from(vec!["x".to_string(), "y".to_string()]);
     let keep = l.clone();
     let got: Vec<String> = l.into_iter().rev().collect();
     assert_eq!(got, ["y", "x"]);
     assert_eq!(keep.as_slice(), &["x".to_string(), "y".to_string()]);
-    // empty: the static block is never written
     let e: AlmideList<String> = AlmideList::new();
     assert_eq!(e.into_iter().count(), 0);
 }
@@ -520,13 +486,11 @@ fn a_map_over_a_unique_block_rewrites_it_in_place_and_unwinds_cleanly() {
     let m: AlmideList<u64> = l.map_owned(|x| (x * 10) as u64);
     assert_eq!(m.as_slice(), &[10, 20, 30]);
     assert_eq!(m.as_slice().as_ptr() as usize, at, "same size and alignment: the block is reused");
-    // shared: the other owner keeps its elements
     let l: AlmideList<String> = AlmideList::from(vec!["a".to_string(), "b".to_string()]);
     let keep = l.clone();
     let m: AlmideList<String> = l.map_owned(|s| s + "!");
     assert_eq!(m.as_slice(), &["a!".to_string(), "b!".to_string()]);
     assert_eq!(keep.as_slice(), &["a".to_string(), "b".to_string()]);
-    // a panic part way: converted and unconverted elements are each dropped once (Miri checks the leak/double free)
     let l: AlmideList<String> = AlmideList::from(vec!["x".to_string(), "boom".to_string(), "z".to_string()]);
     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         l.map_owned(|s| if s == "boom" { panic!("stop") } else { s + "?" })
@@ -534,8 +498,6 @@ fn a_map_over_a_unique_block_rewrites_it_in_place_and_unwinds_cleanly() {
     assert!(r.is_err());
 }
 
-/// `extend` and `extend_from_slice` count the length in a local; a panicking iterator or `clone` must still leave the
-/// list holding exactly the elements written before it (each dropped once, nothing leaked).
 #[test]
 fn a_panic_while_extending_keeps_the_elements_written_so_far() {
     #[derive(Debug)]
@@ -575,8 +537,6 @@ fn a_panic_while_extending_keeps_the_elements_written_so_far() {
     assert_eq!(&c[..], &[0, 1, 2]);
 }
 
-/// `extend` fills the reserved room through the iterator's own `fold`; an iterator that yields more than its size hint
-/// grows the block out of line, and a panic in the middle still leaves exactly the elements written.
 #[test]
 fn an_extend_past_its_size_hint_grows_and_a_folded_extend_unwinds_cleanly() {
     struct Liar(std::ops::Range<i64>);
@@ -593,7 +553,6 @@ fn an_extend_past_its_size_hint_grows_and_a_folded_extend_unwinds_cleanly() {
     a.extend(Liar(0..100));
     assert_eq!(a.len(), 101);
     assert!(a.iter().copied().eq(std::iter::once(-1).chain(0..100)));
-    // A shared source folds by clone and keeps its other owner's elements.
     let src: AlmideList<String> = AlmideList::from(vec!["p".to_string(), "q".to_string(), "boom".to_string()]);
     let keep = src.clone();
     let mut b: AlmideList<String> = AlmideList::new();
@@ -605,9 +564,6 @@ fn an_extend_past_its_size_hint_grows_and_a_folded_extend_unwinds_cleanly() {
     assert_eq!(keep.len(), 3);
 }
 
-/// `extend_indexed` (and `map_owned` into a type of another layout, which takes it) fills by the source's count: a
-/// unique source's elements move (no clone), a shared one's are cloned and its other owner keeps them, the fill appends
-/// after what the list holds, and a panic in `f` leaves every element, written or not, dropped exactly once.
 #[test]
 fn an_indexed_fill_moves_or_clones_once_and_unwinds_cleanly() {
     let _window = MARKING_WINDOW.lock().unwrap_or_else(|e| e.into_inner());
@@ -654,7 +610,6 @@ fn an_indexed_fill_moves_or_clones_once_and_unwinds_cleanly() {
 
 #[test]
 fn a_pusher_copies_a_shared_block_at_its_first_push_and_writes_the_length_back() {
-    // A shared block: the first push copies it, the other owner keeps its elements.
     let mut a: AlmideList<AlmideStr> = vec![AlmideStr::from("x")].into();
     let keep = a.clone();
     {
@@ -666,7 +621,6 @@ fn a_pusher_copies_a_shared_block_at_its_first_push_and_writes_the_length_back()
     assert_eq!(a.len(), 21);
     assert_eq!(keep.len(), 1);
     assert_eq!(a[20].as_str(), "s19");
-    // The static empty block, and a pusher that never pushes changes nothing.
     let mut e: AlmideList<u8> = AlmideList::new();
     drop(e.pusher());
     assert_eq!(e.len(), 0);
@@ -677,7 +631,6 @@ fn a_pusher_copies_a_shared_block_at_its_first_push_and_writes_the_length_back()
         }
     }
     assert_eq!(&e[..], &[1u8, 255, 0, 255]);
-    // A panic between pushes leaves the length covering what was written.
     let mut b: AlmideList<i64> = AlmideList::new();
     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let mut p = b.pusher();
@@ -692,9 +645,6 @@ fn a_pusher_copies_a_shared_block_at_its_first_push_and_writes_the_length_back()
     assert_eq!(&b[..], &[0, 1, 2, 3, 4, 5]);
 }
 
-/// The standard render's appender loops (#4906): the list is pushed inside nested control flow, the loop is left by
-/// `break`, by `return` and by `?`, and the list is read and pushed again after each loop; the length written back
-/// covers exactly the elements pushed, and a block shared before the loop keeps its other owner's elements.
 #[test]
 fn a_pusher_writes_the_length_back_on_every_way_out_of_the_loop() {
     fn by_return(xs: &mut AlmideList<AlmideStr>, stop: i64) -> i64 {
@@ -749,8 +699,6 @@ fn a_pusher_writes_the_length_back_on_every_way_out_of_the_loop() {
     assert_eq!(&n[..], &[1, 2, 3]);
 }
 
-/// `retain`, `dedup`, `drain` and `split_off` edit a unique block where it lies (no allocation, the elements move or
-/// drop once each); a shared block keeps its other owner's elements; a panic part way leaves every element owned once.
 #[test]
 fn in_place_edits_keep_a_unique_block_and_unwind_cleanly() {
     let s = |x: &str| x.to_string();
@@ -766,13 +714,12 @@ fn in_place_edits_keep_a_unique_block_and_unwind_cleanly() {
     }
     assert_eq!(a.as_slice(), &[s("c"), s("d")]);
     a.push(s("e"));
-    drop(a.drain(1..2)); // dropped without being read: the element drops, the tail moves down
+    drop(a.drain(1..2));
     assert_eq!(a.as_slice(), &[s("c"), s("e")]);
     let tail = a.split_off(1);
     assert_eq!((a.as_slice(), tail.as_slice()), (&[s("c")][..], &[s("e")][..]));
     assert_eq!(a.as_slice().as_ptr() as usize, at, "every edit stayed in the block");
 
-    // shared: the other owner keeps every element
     let mut b: AlmideList<String> = AlmideList::from(vec![s("x"), s("y"), s("y"), s("z")]);
     let keep = b.clone();
     b.retain(|x| x != "x");
@@ -786,7 +733,6 @@ fn in_place_edits_keep_a_unique_block_and_unwind_cleanly() {
     assert_eq!((d.len(), t.as_slice()), (2, &[s("y"), s("z")][..]));
     assert_eq!(keep.as_slice(), &[s("x"), s("y"), s("y"), s("z")]);
 
-    // a panic in the predicate: what was kept and what was not yet looked at both stay, once each
     let mut e: AlmideList<String> = AlmideList::from(vec![s("p"), s("drop"), s("boom"), s("q")]);
     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         e.retain(|x| if x == "boom" { panic!("stop") } else { x != "drop" })

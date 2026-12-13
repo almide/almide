@@ -1,12 +1,3 @@
-//! effect.e007-e008-fan-context (#4903, ADR-0020 §3.1 rule (b)): a fn with a
-//! concurrent slot — a parameter that flows into `fan.map` — is called only by
-//! name. A `let` alias is followed (`let g = w; g(cb)` holds `cb` to E008),
-//! and every other use of it as a value is refused with E008, since the call
-//! it then makes cannot be resolved and its concurrent argument would go
-//! unchecked. The wrapper, the `var` and the callback are fresh names, so no
-//! list in the compiler can know them. The controls are the same wrappers
-//! with a callback that reaches no `var`, called by name or through an alias:
-//! they check and run.
 use std::process::{Command, Output};
 
 #[path = "support/novel.rs"]
@@ -22,8 +13,6 @@ fn names() -> Names {
     Names { w: novel::ident("wrap"), v: novel::ident("count"), cb: novel::ident("bump") }
 }
 
-/// The wrapper `w` (its `f` flows into `fan.map`), a top-level `var` and a
-/// callback writing it, then `body` as `main`.
 fn program(n: &Names, body: &str) -> String {
     format!(
         "effect fn {w}(f: (Int) -> Result[Int, String]) -> Result[List[Int], String] = fan.map([1, 2, 3], f)\n\n\
@@ -48,7 +37,6 @@ fn text(o: &Output) -> String {
     format!("exit={:?}\nstdout:\n{}\nstderr:\n{}", o.status.code(), String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
 }
 
-/// `almide check` refuses `src` with E008 naming `name`.
 fn refused(src: &str, name: &str) {
     let o = almide(&["check"], src);
     let t = text(&o);
@@ -79,12 +67,10 @@ fn novel_a_fan_wrapper_used_as_a_value_is_refused() {
     let n = names();
     let w = &n.w;
     let cb = &n.cb;
-    // An argument, a list element, a tuple element, a `var`.
     refused(&program(&n, &format!("  let r = apply({w}, {cb})!\n  println(\"${{r}}\")")), w);
     refused(&program(&n, &format!("  let hs = [{w}]\n  println(\"${{list.len(hs)}}\")")), w);
     refused(&program(&n, &format!("  let t = ({w}, 1)\n  println(\"${{t.1}}\")")), w);
     refused(&program(&n, &format!("  var h = {w}\n  let r = h({cb})!\n  println(\"${{r}}\")")), w);
-    // A `let` alias used as a value is the fn used as a value.
     refused(&program(&n, &format!("  let g = {w}\n  let r = apply(g, {cb})!\n  println(\"${{r}}\")")), "E008");
 }
 
@@ -124,9 +110,6 @@ fn novel_control_a_fn_without_a_concurrent_slot_is_a_value_as_before() {
     assert!(o.status.success(), "a fn with no concurrent slot is an ordinary value:\n{src}\n{}", text(&o));
 }
 
-/// The refusal is actionable: it shows the rewrite — call the fn where its
-/// argument is known (`w(f)`), or, for an anonymous lambda that hands its
-/// parameter on, call the parameter instead — as a `try:` line.
 #[test]
 fn novel_the_value_use_refusal_shows_the_rewrite() {
     let n = names();

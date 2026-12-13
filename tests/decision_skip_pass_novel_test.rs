@@ -1,9 +1,3 @@
-//! Row `env.skip-pass`: `ALMIDE_SKIP_PASS` (an Ablation switch, read only off
-//! the release lock) skips the named codegen passes. The names are read
-//! against the passes every target's pipeline DECLARES
-//! (`almide_codegen::target::every_pass_name`): a name that is no declared
-//! pass would skip nothing while the hunt reads "output unchanged", so it is
-//! refused. Driven through the CLI so the switch never enters this process.
 #[path = "support/novel.rs"]
 mod novel;
 
@@ -23,10 +17,8 @@ fn novel_a_skip_pass_naming_no_declared_pass_is_refused() {
         c.output().unwrap()
     };
     let text = |o: &std::process::Output| format!("exit {:?}\n{}{}", o.status.code(), String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
-    // Control: without the switch the program emits.
     let o = emit(None);
     assert!(o.status.success(), "control: the program does not emit:\n{}", text(&o));
-    // A fresh pass name no pipeline declares, alone and after an empty item.
     let pass = novel::ident("NovelPass");
     for skip in [pass.clone(), format!(",{pass}")] {
         let o = emit(Some(&skip));
@@ -34,7 +26,6 @@ fn novel_a_skip_pass_naming_no_declared_pass_is_refused() {
         assert!(!o.status.success(), "ALMIDE_SKIP_PASS={skip} skipped nothing and emitted:\n{t}");
         assert!(t.contains(&format!("ALMIDE_SKIP_PASS names `{pass}`, which is no codegen pass")), "{t}");
     }
-    // Every declared name is known to the check (none is refused as unknown).
     let known = almide::codegen::target::every_pass_name();
     assert!(known.len() > 10, "{known:?}");
 }

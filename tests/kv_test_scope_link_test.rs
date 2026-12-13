@@ -1,22 +1,7 @@
-//! C-472's native half is three texts that have to name one another, and no
-//! compiler pass ties them: the emit template of a `test` block calls
-//! `almide_test_scope_enter()`, the host lifecycle prelude defines it beside
-//! `almide_test_scope()`, and the kv runtime reads the latter to tell one
-//! block's stores from the next's.
-//!
-//! `spec/stdlib/kv_test.almd` measures the behaviour (a block starts with
-//! every store empty). This file holds the wiring: with the call gone from
-//! the template every block would run in scope 0, and a store one block wrote
-//! would be read by the next whenever two happened to run on one thread.
-
-/// The emit template of the Rust target, as shipped.
 const RUST_TEMPLATES: &str = include_str!("../crates/almide-codegen/templates/rust.toml");
 
-/// The native kv runtime, as spliced into a program.
 const KV_RUNTIME: &str = include_str!("../runtime/rs/src/kv.rs");
 
-/// The `template = "…"` line that renders a `test` block: the one that starts
-/// the `#[test]` function.
 fn test_block_template() -> &'static str {
     RUST_TEMPLATES
         .lines()

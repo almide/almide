@@ -13,10 +13,10 @@ kill it (#1845). The incumbent carries no mutant now. A mutant on a leg
 the corpus does not build on is not evidence, it is noise.
 
 diff --git a/crates/almide-wasm/src/calls.rs b/crates/almide-wasm/src/calls.rs
-index b7c1d7f84..4baa1bf15 100644
+index bbd36f5..f18709e 100644
 --- a/crates/almide-wasm/src/calls.rs
 +++ b/crates/almide-wasm/src/calls.rs
-@@ -537,6 +537,9 @@ impl Emitter<'_> {
+@@ -364,11 +364,16 @@ impl Emitter<'_> {
                  .local_get(self.cursor_local)
                  .call(flush)
                  .local_get(start)
@@ -26,9 +26,7 @@ index b7c1d7f84..4baa1bf15 100644
                  .global_set(G_LINE_CURSOR);
              self.release_i32();
              return Ok(());
-@@ -547,6 +550,8 @@ impl Emitter<'_> {
-         // `ArgMode`), there being no module-call wrapper around a Named
-         // builtin.
+         }
          self.arm_scope(|em| {
 +            em.lower_arg(arg, Some(STR), ArgMode::Borrow)?;
 +            em.f.instructions().call(block_print);

@@ -138,9 +138,6 @@ fn decl_halts(decl: &almide_lang::ast::Decl) -> bool {
     matches!(decl, almide_lang::ast::Decl::Fn { attrs, .. } if attrs.iter().any(|a| a.name.as_str() == "halts"))
 }
 
-/// The leaves a plain `fn` may carry (ADR-0022): those of the output and
-/// abort builtins, which a plain fn may call. Any other leaf belongs to an
-/// `effect fn`.
 #[cfg(test)]
 pub(crate) fn plain_fn_leaves() -> Vec<Effect> {
     let mut v: Vec<Effect> = BUILTIN_EFFECTS.iter().flat_map(|(_, e)| e.iter().copied()).collect();
@@ -181,16 +178,11 @@ pub fn stdlib_module_effects() -> &'static [(&'static str, ModuleEffects)] {
     static ROWS: std::sync::OnceLock<Vec<(&'static str, ModuleEffects)>> = std::sync::OnceLock::new();
     ROWS.get_or_init(|| {
         let mut rows: Vec<_> = almide_lang::stdlib_info::MODULE_EFFECTS.iter().map(|(m, text)| (*m, declared_module_effects(m, text))).collect();
-        // `fan` is a language form, not a stdlib module; `fan.map` and friends
-        // lower to Module calls on it.
         rows.push(("fan", ModuleEffects::All(&[Effect::Fan])));
         rows
     })
 }
 
-/// The `effects` of one `@module` line: `pure`, `all A, B`, `effect fns A, B`.
-/// The shipped declarations are held to read by this file's tests and, for
-/// their shape, by the build (`crates/almide-types/buildscript/modules.rs`).
 fn declared_module_effects(module: &str, text: &str) -> ModuleEffects {
     let leaves = |names: &str| -> &'static [Effect] {
         let leaves: Vec<Effect> = names
@@ -216,15 +208,12 @@ pub const HOST_FREE_EFFECT_FNS: &[&str] = &[
     "zlib.compress", "zlib.compress_level", "zlib.deflate", "zlib.deflate_level", "zlib.gzip",
 ];
 
-/// Runtime-symbol prefixes that are not their module's name
-/// (`almide_rt_<prefix>_…`).
 const RUNTIME_PREFIX_ALIASES: &[(&str, &str)] = &[("test", "testing")];
 
 pub fn module_effects(module: &str) -> Option<ModuleEffects> {
     stdlib_module_effects().iter().find(|(m, _)| *m == module).map(|(_, e)| *e)
 }
 
-/// The parsed declarations of a stdlib module's own source.
 fn module_fns(module: &str) -> impl Iterator<Item = &'static almide_lang::ast::Decl> {
     almide_lang::stdlib_info::bundled_source(module)
         .and_then(almide_lang::parse_cached)
@@ -252,9 +241,6 @@ fn intrinsic_symbol(decl: &almide_lang::ast::Decl) -> Option<&str> {
     })
 }
 
-/// The categories a declaration names with `@category("…", …)`, if it has
-/// the attribute. An unknown name is a stdlib bug the gate below refuses;
-/// here it is skipped.
 fn declared_categories(decl: &almide_lang::ast::Decl) -> Option<Vec<Effect>> {
     let almide_lang::ast::Decl::Fn { attrs, .. } = decl else { return None };
     let a = attrs.iter().find(|a| a.name.as_str() == "category")?;
@@ -264,7 +250,6 @@ fn declared_categories(decl: &almide_lang::ast::Decl) -> Option<Vec<Effect>> {
     }).collect())
 }
 
-/// The categories of one declared function of a classified module.
 fn decl_effects(row: ModuleEffects, decl: &almide_lang::ast::Decl) -> Vec<Effect> {
     if let Some(own) = declared_categories(decl) {
         return own;
@@ -291,9 +276,6 @@ pub fn stdlib_declares(module: &str, func: &str) -> bool {
     match module_effects(module) {
         None => false,
         Some(_) if module == "fan" => true,
-        // The committed declaration index (#4458, held to the parser by
-        // almide-frontend tests/decl_index_test.rs) answers without parsing a
-        // module the program does not otherwise reach.
         Some(_) => match almide_lang::decl_index::fn_names(module) {
             Some(names) => names.contains(&func),
             None => module_fns(module).any(|d| fn_name(d) == func),
@@ -333,14 +315,11 @@ pub fn unknown_call_effects() -> Vec<Effect> {
 pub fn stdlib_call_effect(module: &str, func: &str) -> Vec<Effect> {
     let Some(row) = module_effects(module) else { return unknown_call_effects() };
     if module == "fan" {
-        // A language form with no stdlib source.
         return match row { ModuleEffects::All(e) | ModuleEffects::EffectFns(e) => e.to_vec(), ModuleEffects::Pure => Vec::new() };
     }
     module_fns(module).find(|d| fn_name(d) == func).map_or_else(unknown_call_effects, |d| decl_effects(row, d))
 }
 
-/// The classified module a runtime symbol's head names: the longest table
-/// entry (or alias) after `almide_rt_` / `almide_`, `None` when it names none.
 fn runtime_symbol_module(symbol: &str) -> Option<&'static str> {
     let rest = symbol.strip_prefix("almide_rt_").or_else(|| symbol.strip_prefix("almide_"))?;
     stdlib_module_effects()
@@ -352,16 +331,6 @@ fn runtime_symbol_module(symbol: &str) -> Option<&'static str> {
         .map(|(_, m)| m)
 }
 
-/// The `@intrinsic` declaration of `symbol` in a classified module's source,
-/// with its module: the declaration a runtime symbol is classified by,
-/// wherever its head points (`value.__decode_list_string` is
-/// `almide_rt___decode_list_string`). The first module in
-/// [`stdlib_module_effects`] order that declares it answers.
-///
-/// Only a module whose source text names the symbol in an `@intrinsic(..)`
-/// attribute is parsed (#4458: a program parses only the stdlib it reaches);
-/// the parse then confirms the declaration, so the text alone decides
-/// nothing (an occurrence in a comment finds no fn and is skipped).
 fn intrinsic_declaration(symbol: &str) -> Option<(&'static str, &'static almide_lang::ast::Decl)> {
     static CANDIDATES: std::sync::OnceLock<HashMap<&'static str, Vec<&'static str>>> = std::sync::OnceLock::new();
     let candidates = CANDIDATES.get_or_init(|| {
@@ -380,7 +349,6 @@ fn intrinsic_declaration(symbol: &str) -> Option<(&'static str, &'static almide_
     candidates.get(symbol)?.iter().find_map(|m| module_fns(m).find(|d| intrinsic_symbol(d) == Some(symbol)).map(|d| (*m, d)))
 }
 
-/// The string literal opening each `@intrinsic(` in `src`, unparsed.
 fn intrinsic_literals(src: &'static str) -> impl Iterator<Item = &'static str> {
     src.split("@intrinsic(").skip(1).filter_map(|rest| {
         let lit = rest.trim_start().strip_prefix('"')?;
@@ -523,8 +491,6 @@ pub fn stdlib_fn_is_effect(module: &str, func: &str) -> bool {
     module_fns(module).any(|d| fn_name(d) == func && fn_is_effect(d) && !fn_only_aborts(d))
 }
 
-/// A bodyless (`= _`) declaration whose result type is `Never`: the runtime
-/// ends the program and nothing else (see [`stdlib_fn_is_effect`]).
 fn fn_only_aborts(decl: &almide_lang::ast::Decl) -> bool {
     let almide_lang::ast::Decl::Fn { body, return_type: almide_lang::ast::TypeExpr::Simple { name }, .. } = decl else {
         return false;
@@ -539,10 +505,6 @@ fn fn_only_aborts(decl: &almide_lang::ast::Decl) -> bool {
 pub fn runtime_symbol_is_effect(symbol: &str) -> bool {
     stdlib_module_effects()
         .iter()
-        // A module whose source never spells the symbol as a string literal
-        // cannot declare it: only those that do are parsed (#4458). The quotes
-        // keep a module that merely spells a longer symbol with this one as
-        // its prefix from being parsed (#4695).
         .filter(|(m, _)| {
             !symbol.bytes().all(|b| b.is_ascii_graphic() && b != b'\\' && b != b'"')
                 || almide_lang::stdlib_info::bundled_source(m).is_some_and(|s| s.contains(&format!("\"{symbol}\"")))
@@ -593,7 +555,6 @@ pub fn stdlib_param_uses(module: &str, func: &str) -> Option<Vec<ParamUse>> {
     }).collect())
 }
 
-/// The target of `type name = …` in the stdlib module's own source.
 fn module_type_alias(module: &str, name: &str) -> Option<&'static almide_lang::ast::TypeExpr> {
     almide_lang::stdlib_info::bundled_source(module)
         .and_then(almide_lang::parse_cached)?
@@ -761,9 +722,6 @@ mod classification_gate {
         all
     }
 
-    /// Every stdlib module has exactly one row, and every row names a stdlib
-    /// module (or `fan`). A module added without a row is unclassified, which
-    /// used to mean silently pure.
     #[test]
     fn every_stdlib_module_is_classified_once() {
         let mods = stdlib_modules();
@@ -776,7 +734,6 @@ mod classification_gate {
         }
     }
 
-    /// The module the stdlib source of a classified module actually has.
     #[test]
     fn every_classified_stdlib_module_has_a_source() {
         for (m, _) in stdlib_module_effects() {
@@ -785,17 +742,12 @@ mod classification_gate {
         }
     }
 
-    /// A `Pure` module that declares an `effect fn` has to say why that fn
-    /// touches nothing; anything else means the module gained host access and
-    /// needs a category.
     #[test]
     fn a_pure_module_declares_no_unexplained_effect_fn() {
         for (m, e) in stdlib_module_effects() {
             if *e != ModuleEffects::Pure { continue; }
             for d in module_fns(m).filter(|d| fn_is_effect(d)) {
                 let q = format!("{m}.{}", fn_name(d));
-                // `@memory_unsafe` (#4008) is the explanation: its effect is
-                // memory outside Almide's values, not a host capability.
                 if almide_lang::stdlib_info::is_memory_unsafe_stdlib_fn(m, fn_name(d)) { continue; }
                 assert!(HOST_FREE_EFFECT_FNS.contains(&q.as_str()),
                     "`{q}` is an effect fn in a module classified Pure — classify `{m}` or list it in HOST_FREE_EFFECT_FNS");
@@ -808,18 +760,11 @@ mod classification_gate {
         }
     }
 
-    /// The fns of `prog`, a source of stdlib `module`, that reach a floor
-    /// host op (#4827). A host op's own declaration is the floor, not a reach.
     fn host_reaching_fns(module: &str, prog: &almide_lang::ast::Program) -> Vec<String> {
         prog.decls.iter().filter(|d| !crate::host_reach::is_host_op(d)).map(fn_name).filter(|f| !f.is_empty())
             .filter(|f| crate::host_reach::fn_reaches_host(prog, module, f)).map(str::to_string).collect()
     }
 
-    /// #4827: a `Pure` module charges nothing, so no fn of one — plain or
-    /// `effect`, declared in its source or served under its name by a
-    /// self-host body — may reach a host op the floor declares
-    /// (`@prim_op(host)`), directly or through what it calls. The floor's
-    /// own host-op declarations are the ops themselves, not a reach.
     #[test]
     fn a_pure_module_reaches_no_declared_host_op() {
         let mut bad = Vec::new();
@@ -843,14 +788,6 @@ mod classification_gate {
         assert!(bad.is_empty(), "fns of a module classified Pure reach a host op: {bad:?} — classify the module or the fn");
     }
 
-    /// The general form of the gate above (decision rows
-    /// purity.effect-classification, pure.e092-reach, #4951): EVERY declared
-    /// stdlib fn the classification charges nothing reaches no host op and
-    /// no output builtin (an abort is ADR-0022's halt; a fn whose purpose is
-    /// the abort, a testing assertion, declares it: #4951). So "charged nothing" is never a missed
-    /// category, whatever the module's row says; a new fn of any module is
-    /// held to it, and `@pure` (E092), `[permissions]` and `--profile
-    /// critical`, which all read the declaration, see what the body does.
     #[test]
     fn a_fn_charged_no_category_reaches_no_category() {
         let (bad, judged) = uncharged_fns_reaching_a_category(None);
@@ -858,9 +795,6 @@ mod classification_gate {
         assert!(judged > 1000, "only {judged} uncharged fns judged — the source scan found nothing");
     }
 
-    /// The control of the gate above: a fresh plain fn added to a module whose
-    /// fns are charged nothing by default, writing stderr through a fresh
-    /// helper, is refused; the same fn declaring the leaf is not.
     #[test]
     fn a_fresh_uncharged_fn_reaching_an_output_is_refused() {
         let real = almide_lang::stdlib_info::bundled_source("testing").expect("testing has a source");
@@ -874,9 +808,6 @@ mod classification_gate {
         assert!(!bad.contains(&"testing.fresh_check_4951".to_string()), "a declared fn is refused: {bad:?}");
     }
 
-    /// The gate's fixture and control: a plain fn added to a `Pure` module
-    /// whose body writes a file through the floor is refused; the module's
-    /// own source is not.
     #[test]
     fn a_plain_fn_writing_a_file_in_a_pure_module_is_refused() {
         let real = almide_lang::stdlib_info::bundled_source("string").expect("string has a source");
@@ -887,9 +818,6 @@ mod classification_gate {
         assert_eq!(host_reaching_fns("string", prog), vec!["sneaky".to_string()]);
     }
 
-    /// The two routes into a stdlib function — the source call `m.f` and the
-    /// runtime call its `@intrinsic` symbol lowers to — classify alike, for
-    /// every intrinsic in the stdlib.
     #[test]
     fn every_intrinsic_symbol_classifies_like_its_function() {
         let mut checked = 0;
@@ -904,9 +832,6 @@ mod classification_gate {
         assert!(checked > 500, "only {checked} intrinsics checked — the source scan found nothing");
     }
 
-    /// The text scan that picks which modules to parse finds every
-    /// `@intrinsic` a full parse of every classified module finds, and the
-    /// same first declaring module.
     #[test]
     fn the_intrinsic_lookup_parses_only_where_the_text_names_the_symbol_and_misses_none() {
         let mut first: HashMap<&str, &str> = HashMap::new();
@@ -924,15 +849,12 @@ mod classification_gate {
         assert!(intrinsic_declaration("almide_rt_no_such_symbol_zz").is_none());
     }
 
-    /// The rows #3246 fixed, in ADR-0026 D2's leaves.
     #[test]
     fn the_rows_3246_fixed() {
         use Effect::*;
         assert_eq!(stdlib_call_effect("random", "int"), vec![Rand]);
         assert_eq!(runtime_symbol_effect("almide_rt_random_int"), vec![Rand]);
         assert_eq!(stdlib_call_effect("io", "read_line"), vec![IoStdin]);
-        // The generic writer carries none of its own: the handle is the
-        // capability, and `io.stdout()` is `IO.stdout` (R-L0-44).
         assert!(stdlib_call_effect("io", "write").is_empty());
         assert_eq!(stdlib_call_effect("io", "stdout"), vec![IoStdout]);
         assert_eq!(stdlib_call_effect("io", "eprint"), vec![IoStderr]);
@@ -944,11 +866,6 @@ mod classification_gate {
         assert_eq!(stdlib_call_effect("http", "get"), vec![NetFetch]);
         assert!(stdlib_call_effect("http", "response").is_empty());
         assert!(stdlib_call_effect("list", "map").is_empty());
-        // A call the classification cannot answer for is unknown, so every
-        // category — never the empty set (decision row
-        // purity.effect-classification). A user module named like a stdlib
-        // module (#2223) is resolved to its own body by every consumer before
-        // it would ask here.
         assert_eq!(stdlib_call_effect("not_a_module", "f"), Effect::ALL.to_vec());
         assert_eq!(stdlib_call_effect("net", "f"), Effect::ALL.to_vec());
         assert_eq!(stdlib_call_effect("random", "my_helper"), Effect::ALL.to_vec());
@@ -960,22 +877,17 @@ mod classification_gate {
         assert!(runtime_symbol_classified("almide_rt_list_map") && !runtime_symbol_classified("almide_rt___err_at"));
     }
 
-    /// #4155: starting a process is `Proc`, never `Env`; the environment
-    /// readers stay `Env.read`; files are `FS`, split read / write.
     #[test]
     fn the_leaves_4155_assigns() {
         use Effect::*;
         for f in ["exec", "output", "run", "start", "poll", "wait", "stop", "read_new_stdout", "child_pid", "kill"] {
             assert_eq!(stdlib_call_effect("process", f), vec![Proc], "process.{f}");
         }
-        // argv and the variables live in `env` (R-process-01); `process.pid`
-        // is the one environment reader left in `process`.
         assert_eq!(stdlib_call_effect("process", "pid"), vec![EnvRead], "process.pid");
         assert_eq!(stdlib_call_effect("env", "args"), vec![EnvRead], "env.args");
         assert_eq!(stdlib_call_effect("uuid", "v4"), vec![Rand]);
         assert_eq!(stdlib_call_effect("uuid", "v7"), vec![Time, Rand]);
         assert!(stdlib_call_effect("uuid", "parse").is_empty());
-        // C-460: a call that reaches a file entry carries its FS leaf too.
         assert_eq!(stdlib_call_effect("unix", "connect"), vec![NetFetch, FsRead]);
         assert_eq!(stdlib_call_effect("unix", "listen"), vec![NetListen, FsWrite]);
         assert_eq!(stdlib_call_effect("unix", "shm_create"), vec![FsWrite]);
@@ -1003,12 +915,6 @@ mod classification_gate {
         assert_eq!(Effect::granted_by("Process"), None);
     }
 
-    /// #4159, the reverse of the Pure-module gate: a public plain `fn` of a
-    /// module classified `All(_)` would carry the module's host category but
-    /// be callable from a pure fn (E006 reads the `effect` marker). Each one
-    /// is an `effect fn`, or says with an empty `@category()` that it reaches
-    /// no host (`random.next_int` over a seeded state, `env.os`). And no
-    /// plain fn anywhere declares a host category.
     #[test]
     fn a_public_plain_fn_of_an_effect_module_reaches_no_host() {
         for (m, row) in stdlib_module_effects() {
@@ -1028,9 +934,6 @@ mod classification_gate {
         }
     }
 
-    /// Every `@category` in the stdlib names a leaf, sits in a classified
-    /// module that is not `Pure`, and every `effect fn` of such a module has a
-    /// category (an abort-only one has `Abort`).
     #[test]
     fn every_declared_category_is_a_leaf_and_every_effect_fn_has_one() {
         for (m, row) in stdlib_module_effects() {
@@ -1046,8 +949,6 @@ mod classification_gate {
                         assert!(Effect::from_name(value).is_some(), "`{m}.{}`: @category(\"{value}\") is not a leaf", fn_name(d));
                     }
                 }
-                // An explicit `@category()` says "none of its own" (a router
-                // dispatch only runs the handlers it is given).
                 if *row != ModuleEffects::Pure && fn_is_effect(d) && declared_categories(d).is_none() {
                     assert!(!decl_effects(*row, d).is_empty(), "`{m}.{}` is an effect fn with no category", fn_name(d));
                 }

@@ -1,15 +1,3 @@
-//! #848: a BUNDLED stdlib module obeys the effect rule (E006) it imposes on
-//! every user module.
-//!
-//! Bundled modules are inferred on every check, but their diagnostics were
-//! dropped, so `args.has_flag` — then a plain fn calling the effect fn `env.args` —
-//! compiled for every importer while the same body in a user module was E006.
-//! The check driver now reports a bundled module's E006 against
-//! `<bundled stdlib>/<module>.almd` (src/wasm_leg.rs); this test imports every
-//! bundled module the registry lists, one per program, and refuses any such
-//! report. The cells come from `BUNDLED_MODULES`, never from a hand list.
-//! (`prim` is excluded: importing it is E085 outside the stdlib by design.)
-
 use std::process::Command;
 
 fn almide() -> String {

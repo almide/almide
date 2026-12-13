@@ -1,5 +1,3 @@
-//! Value representation matrix: scalar joins, lists, bytes and nested carriers. Compare exact expected bytes and all four execution routes.
-
 use std::process::Command;
 
 #[test]
@@ -549,8 +547,6 @@ fn main() -> Unit = {
     std::fs::create_dir_all(&dir).unwrap();
     let mut failures = Vec::new();
     for (name, source) in cases {
-        // Complete the matrix even when one case fails, so a batch exposes
-        // every independent representation gap in one compiler build.
         let result = std::panic::catch_unwind(|| {
             let input = dir.join(format!("{name}.almd"));
             let rs = dir.join(format!("{name}.rs"));
@@ -676,8 +672,6 @@ fn main() -> Unit = {
                 String::from_utf8_lossy(&built.stderr)
             );
             let v0 = Command::new(oracle).output().unwrap();
-            // Execute the routed module directly so compiler warnings are not
-            // mistaken for the program's stderr (Result interpolation warns).
             let wasm = almide::wasm_route::route_wasm(
                 input.to_str().unwrap(),
                 source,

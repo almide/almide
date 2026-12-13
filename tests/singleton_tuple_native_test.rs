@@ -1,28 +1,9 @@
-//! A 1-tuple must stay a real tuple in emitted Rust — `(x)` is a
-//! parenthesized scalar, not a tuple (#1267).
-//!
-//! The v0 walker joined tuple elements with `", "` and wrapped them in
-//! parens, so a 1-tuple rendered as `let t: (i64) = (5i64);` — Rust reads
-//! both as bare `i64` and the subsequent `t.0` is rustc E0610. The bug only
-//! surfaced when something routed the build to the v0 codegen: `almide run`
-//! tries the v1 MIR native render first, and a string interpolation of a
-//! Bool (`"${true}"` → `bool.to_string`, outside the native runtime floor)
-//! walls it, falling back to v0. Hence the confusing shape in the issue:
-//! interpolation anywhere in the fn "scalarized" an unrelated 1-tuple.
-//!
-//! Pinned as a cargo gate rather than a spec test because the assertion is
-//! about the NATIVE v0 leg specifically (the wasm leg always ran this
-//! correctly), plus a textual pin on the v0 Rust emission so the coverage
-//! survives even if the v1 wall that routes to v0 disappears.
-
 use std::process::Command;
 
 fn almide() -> &'static str {
     env!("CARGO_BIN_EXE_almide")
 }
 
-/// The issue #1267 repro: interpolation forces the v0 fallback, the 1-tuple
-/// plus `.0` must still compile and run.
 const INTERP_PLUS_SINGLETON_TUPLE: &str = r#"
 effect fn main() -> Unit = {
   println("${true}")
@@ -31,8 +12,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// The no-interpolation control from the issue: same 1-tuple shape, no
-/// forced v0 routing. Must keep working.
 const SINGLETON_TUPLE_CONTROL: &str = r#"
 effect fn main() -> Unit = {
   let t = (5,)
@@ -69,10 +48,6 @@ fn singleton_tuple_control_still_runs_native() {
     assert_eq!(stdout, "5\n");
 }
 
-/// Pin the v0 emission itself: the `--target rust` emit path is always v0
-/// (no v1 routing), so this asserts the 1-tuple repr directly and keeps
-/// covering the walker even if the v1 native wall that routes the repro to
-/// v0 is later lifted.
 #[test]
 fn v0_emission_keeps_singleton_tuple_repr() {
     let dir = tempfile::tempdir().expect("tempdir");

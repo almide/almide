@@ -5,8 +5,6 @@ use super::utils::has_typevar;
 pub(super) fn propagate_concrete_types(program: &mut IrProgram) {
     for func in &mut program.functions {
         propagate_expr(&mut func.body, &mut program.var_table);
-        // If function body is a match (or block ending in match) and its type is wrong,
-        // override with function's ret_ty (which mono has correctly substituted)
         fix_body_match_ty(&mut func.body, &func.ret_ty);
     }
     for tl in &mut program.top_lets {
@@ -15,10 +13,6 @@ pub(super) fn propagate_concrete_types(program: &mut IrProgram) {
     refresh_record_projections(program);
 }
 
-/// Substituting an open-row parameter can stamp the containing concrete
-/// record onto a nested row as well (`app.config: App`). Read each member's
-/// type back from its checked record declaration, bottom-up, so `config.port`
-/// uses config's layout. This copies declared types; it infers no new type.
 fn refresh_record_projections(program: &mut IrProgram) {
     use almide_ir::visit_mut::{walk_expr_mut, IrMutVisitor};
     use std::collections::HashMap;
@@ -54,16 +48,8 @@ fn refresh_record_projections(program: &mut IrProgram) {
     }
 }
 
-/// If the body expression is a Match whose .ty disagrees with ret_ty, fix it.
-/// Also recurse into Block tails.
 fn fix_body_match_ty(body: &mut IrExpr, ret_ty: &Ty) {
     if matches!(ret_ty, Ty::Unit | Ty::Unknown) { return; }
-    // An effect fn's body is not Ok-lifted until ResultPropagation, which runs
-    // downstream of mono. A body typed as the Ok payload T while ret_ty is
-    // Result[T, E] is therefore CORRECT, not stale. Overwriting it makes the body
-    // CLAIM to be a Result it never wraps, and ResultPropagation's
-    // "already Result — nothing to repair" gate then skips the lift, emitting a
-    // bare `()` where `Result<(), String>` is expected (#1546).
     if let Ty::Applied(TypeConstructorId::Result, args) = ret_ty {
         if args.first().is_some_and(|ok| almide_ir::wasm_types_compatible(&body.ty, ok)) {
             return;
@@ -94,7 +80,6 @@ fn fix_body_match_ty(body: &mut IrExpr, ret_ty: &Ty) {
             }
         }
         _ => {
-            // Leaf expression with wrong type — fix directly
             if !almide_ir::wasm_types_compatible(&body.ty, ret_ty) {
                 body.ty = ret_ty.clone();
             }
@@ -109,7 +94,6 @@ fn propagate_expr(expr: &mut IrExpr, vt: &mut VarTable) {
         IrExprKind::Match { .. } => propagate_expr_match(expr, vt),
         IrExprKind::Call { .. } => propagate_expr_call(expr, vt),
         IrExprKind::Var { id } => {
-            // Sync Var type with VarTable
             let vt_ty = &vt.get(*id).ty;
             if has_typevar(&expr.ty) && !has_typevar(vt_ty) {
                 expr.ty = vt_ty.clone();
@@ -130,12 +114,10 @@ fn propagate_expr(expr: &mut IrExpr, vt: &mut VarTable) {
     }
 }
 
-/// Block: propagate into statements and tail, then sync the block's type with the tail's type.
 fn propagate_expr_block(expr: &mut IrExpr, vt: &mut VarTable) {
     let IrExprKind::Block { stmts, expr: tail } = &mut expr.kind else { unreachable!() };
     for s in stmts.iter_mut() { propagate_stmt(s, vt); }
     if let Some(e) = tail { propagate_expr(e, vt); }
-    // Block type = tail type
     if let Some(e) = tail {
         if has_typevar(&expr.ty) && !has_typevar(&e.ty) {
             expr.ty = e.ty.clone();
@@ -143,7 +125,6 @@ fn propagate_expr_block(expr: &mut IrExpr, vt: &mut VarTable) {
     }
 }
 
-/// If / ForIn / While: propagate into condition/iterable and bodies.
 fn propagate_expr_control(expr: &mut IrExpr, vt: &mut VarTable) {
     match &mut expr.kind {
         IrExprKind::If { cond, then, else_ } => {
@@ -164,7 +145,6 @@ fn propagate_expr_control(expr: &mut IrExpr, vt: &mut VarTable) {
     }
 }
 
-/// Call: propagate into the receiver (if any) and arguments.
 fn propagate_expr_call(expr: &mut IrExpr, vt: &mut VarTable) {
     let IrExprKind::Call { target, args, .. } = &mut expr.kind else { unreachable!() };
     match target {
@@ -174,7 +154,6 @@ fn propagate_expr_call(expr: &mut IrExpr, vt: &mut VarTable) {
     for a in args.iter_mut() { propagate_expr(a, vt); }
 }
 
-/// BinOp / UnOp: propagate into operands.
 fn propagate_expr_binop(expr: &mut IrExpr, vt: &mut VarTable) {
     match &mut expr.kind {
         IrExprKind::BinOp { left, right, .. } => { propagate_expr(left, vt); propagate_expr(right, vt); }
@@ -183,7 +162,6 @@ fn propagate_expr_binop(expr: &mut IrExpr, vt: &mut VarTable) {
     }
 }
 
-/// List/Tuple/Record/SpreadRecord/MapLiteral/StringInterp/Range/MapAccess: propagate into each child.
 fn propagate_expr_containers(expr: &mut IrExpr, vt: &mut VarTable) {
     match &mut expr.kind {
         IrExprKind::List { elements } | IrExprKind::Tuple { elements } => {
@@ -206,7 +184,6 @@ fn propagate_expr_containers(expr: &mut IrExpr, vt: &mut VarTable) {
     }
 }
 
-/// ResultOk/ResultErr/OptionSome/Try/Await/Clone/Deref: propagate into the wrapped expression.
 fn propagate_expr_wrap(expr: &mut IrExpr, vt: &mut VarTable) {
     let (IrExprKind::OptionSome { expr: inner } | IrExprKind::ResultOk { expr: inner }
         | IrExprKind::ResultErr { expr: inner } | IrExprKind::Try { expr: inner }
@@ -218,14 +195,12 @@ fn propagate_expr_wrap(expr: &mut IrExpr, vt: &mut VarTable) {
 fn propagate_expr_match(expr: &mut IrExpr, vt: &mut VarTable) {
     let IrExprKind::Match { subject, arms } = &mut expr.kind else { unreachable!() };
     propagate_expr(subject, vt);
-    // Propagate concrete types into pattern bindings
     let subj_ty = subject.ty.clone();
     for arm in arms.iter_mut() {
         propagate_pattern_types_mut(&mut arm.pattern, &subj_ty, vt);
         if let Some(g) = &mut arm.guard { propagate_expr(g, vt); }
         propagate_expr(&mut arm.body, vt);
     }
-    // Match type = first concrete arm body type
     if has_typevar(&expr.ty) {
         for arm in arms.iter() {
             if !has_typevar(&arm.body.ty) {
@@ -238,17 +213,12 @@ fn propagate_expr_match(expr: &mut IrExpr, vt: &mut VarTable) {
 
 fn propagate_expr_lambda(expr: &mut IrExpr, vt: &mut VarTable) {
     let IrExprKind::Lambda { params, body, .. } = &mut expr.kind else { unreachable!() };
-    // Sync lambda param types between IR and VarTable — whichever
-    // has the concrete type wins. After mono, one or both may still
-    // have TypeVar; propagation from call sites resolves them.
     for (vid, ty) in params.iter_mut() {
         if (vid.0 as usize) < vt.len() {
             let vt_ty = &vt.get(*vid).ty;
             if has_typevar(ty) && !has_typevar(vt_ty) {
-                // VarTable has concrete type → update IR param
                 *ty = vt_ty.clone();
             } else if !has_typevar(ty) && has_typevar(vt_ty) {
-                // IR has concrete type → update VarTable
                 vt.entries[vid.0 as usize].ty = ty.clone();
             }
         }
@@ -259,7 +229,6 @@ fn propagate_expr_lambda(expr: &mut IrExpr, vt: &mut VarTable) {
 fn propagate_pattern_types_mut(pattern: &mut IrPattern, subject_ty: &Ty, vt: &mut VarTable) {
     match pattern {
         IrPattern::Bind { var, ty } => {
-            // Update pattern.ty from VarTable (which mono/propagate has made concrete)
             let vt_ty = &vt.get(*var).ty;
             if has_typevar(ty) && !has_typevar(vt_ty) {
                 *ty = vt_ty.clone();
@@ -296,7 +265,6 @@ fn propagate_stmt(stmt: &mut IrStmt, vt: &mut VarTable) {
     match &mut stmt.kind {
         IrStmtKind::Bind { var, ty, value, .. } => {
             propagate_expr(value, vt);
-            // Sync Bind type and VarTable with value's concrete type
             if has_typevar(ty) && !has_typevar(&value.ty) {
                 *ty = value.ty.clone();
                 vt.entries[var.0 as usize].ty = value.ty.clone();

@@ -1,11 +1,3 @@
-//! Fused sum consumes the chain as one activation; intermediate owned map
-//! values are discharged even when a filter skips the element.
-
-/// The witness sink is one per process (`witness::start_collecting` arms it,
-/// `take` drains it), and the test harness runs these tests on parallel
-/// threads: one test's `take` could drain the other's batch, or its
-/// `start_collecting` reset it, which under machine load lost
-/// `<lambda#1>`. Each test holds this lock from arming to draining.
 static SINK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[test]
@@ -28,9 +20,6 @@ fn numeric_and_owned_stage_sum_certificates_are_accepted() {
     }
 }
 
-/// A bare captured List has no producer chain to expose. Its ordinary
-/// call must keep the existing closure's RC witness (the corpus ratchet
-/// caught an over-broad forwarding draft dropping this identity).
 #[test]
 fn captured_list_sum_retains_its_closure_witness() {
     let _sink = SINK.lock().unwrap_or_else(|e| e.into_inner());

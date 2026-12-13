@@ -1,34 +1,3 @@
-//! #4206 / #4196: substring search and two bytes rebuilders ran in quadratic
-//! time on attacker-shaped input.
-//!
-//! - `bytes.index_of`, `contains`, `split` compared the needle at every
-//!   haystack position on BOTH targets (native `windows(m).position`, the
-//!   wasm self-host and the structural `bytes.split` arm): a haystack of
-//!   n `a`s and a needle of n/2 `a`s then `b` took 11.9 s native at n = 1.6M
-//!   and 5.5 s on the embedded host at 200,000. `bytes.last_index_of`,
-//!   `count_matches` and `replace_first` (pure Almide, both targets) compared
-//!   a `list.slice` copy per position: 10.5 s native at 400,000.
-//! - The string family (`index_of`, `contains`, `count`, `split`,
-//!   `split_once`, `replace`, `replace_first`, `last_index_of`) did the same on
-//!   wasm only — native uses `str::find` (Two-Way): 5.2 s for
-//!   `string.index_of` and for `string.replace` at 200,000 on wasm.
-//! - wasm `bytes.sort_with` merged through `acc + [y]` and wasm
-//!   `bytes.replace` rebuilt through `acc + slice + to` per match: 2.8 s and
-//!   4.9 s at 200,000.
-//!
-//! Every search is now Knuth–Morris–Pratt (runtime/rs/src/bytes.rs,
-//! stdlib/bytes_core.almd, stdlib/string_search.almd,
-//! crates/almide-wasm/src/kmp.rs); the bytes.almd functions go through
-//! `bytes.index_of` / `bytes.split`.
-//!
-//! The wasm leg is pinned by wasmtime's FUEL at n and 2n (the 2n budget is
-//! twice the n budget, so a super-linear body fails the larger cell first):
-//! each budget is about three times what the linear body spends there
-//! (measured at 40,000 / 80,000: bytes search 48M / 96M, bytes.replace 21M /
-//! 43M, bytes.sort_with 344M / 730M, string search 53M / 107M). The native
-//! leg gets a wall-clock bound at the issue's sizes. Every wasm answer is
-//! differed against native, and a small-alphabet exhaustive program is run
-//! on native, wasm and the interp oracle, which must agree (or abstain).
 use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -125,7 +94,6 @@ fn almide(dir: &Path, args: &[&str]) -> std::process::Output {
         .expect("spawn almide")
 }
 
-/// Native answer, and how long the built binary took to produce it.
 fn native(dir: &Path, src: &str) -> (String, Duration) {
     std::fs::write(dir.join("probe.almd"), src).expect("write");
     let b = almide(dir, &["build", "probe.almd", "-o", "probe.bin"]);
@@ -147,7 +115,6 @@ fn native(dir: &Path, src: &str) -> (String, Duration) {
     (String::from_utf8(o.stdout).expect("utf8"), took)
 }
 
-/// The stock wasm artifact's answer, under a fuel budget when one is given.
 fn stock(dir: &Path, src: &str, fuel: Option<u64>) -> Result<String, String> {
     std::fs::write(dir.join("probe.almd"), src).expect("write");
     let b = almide(
@@ -192,7 +159,6 @@ const BYTES_REPLACE: Cell = ("bytes.replace", bytes_replace_src, bytes_replace_w
 const BYTES_SORT_WITH: Cell = ("bytes.sort_with", bytes_sort_with_src, bytes_sort_with_want);
 const STRING_SEARCH: Cell = ("string search", string_search_src, string_search_want);
 
-/// The wasm cells at n and 2n, each under its budget, each equal to native.
 fn wasm_doubling((name, src, want): Cell, n: usize, fuel_n: u64) {
     if !has_wasmtime() {
         return;
@@ -232,8 +198,6 @@ fn string_search_is_linear_on_wasm() {
 #[test]
 fn native_bodies_stay_fast_at_the_issue_sizes() {
     let dir = tempfile::tempdir().expect("scratch");
-    // The quadratic native bytes search took 3.2 s per call at 800,000 (this
-    // cell makes seven), last_index_of and count_matches 10 s at 400,000.
     for ((name, src, want), size) in [
         (BYTES_SEARCH, 800_000),
         (BYTES_REPLACE, 400_000),
@@ -249,8 +213,6 @@ fn native_bodies_stay_fast_at_the_issue_sizes() {
     }
 }
 
-/// Every haystack and needle up to `len` characters over `alpha`, through
-/// every search function, one line per pair.
 fn exhaustive_src(len: usize, alpha: &str) -> String {
     format!(
         r#"fn level(k: Int, alpha: List[String]) -> List[String] =
@@ -283,16 +245,9 @@ fn main() -> Unit = {{
     )
 }
 
-/// Native, wasm and the interp oracle give one answer for every small input
-/// (the interp may abstain, never dissent): the linear searches return what
-/// the position-by-position ones returned — the old outputs were differed
-/// byte-for-byte against these on both targets over {a,b}^<=6 when the
-/// change landed.
 #[test]
 fn every_small_input_agrees_on_native_wasm_and_the_interp() {
     let dir = tempfile::tempdir().expect("scratch");
-    // The {a,b} program must run whole on the interp; over "é" it abstains
-    // part-way (a String block read-back it declines), which is allowed.
     for (len, alpha, interp_whole) in [(4, r#""a", "b""#, true), (3, r#""a", "é""#, false)] {
         let program = exhaustive_src(len, alpha);
         let (native_out, _) = native(dir.path(), &program);

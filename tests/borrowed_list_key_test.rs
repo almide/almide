@@ -1,5 +1,3 @@
-//! #4597: a List parameter becomes a borrowed slice on the native leg.
-//! Exercise both collection APIs, and the runtime's linear/hash/ordered lanes.
 use std::process::Command;
 
 const SOURCE: &str = r#"
@@ -69,7 +67,6 @@ fn borrowed_list_keys_build_and_agree_with_wasm() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("keys.almd");
     std::fs::write(&source, SOURCE).unwrap();
-    // The product may still fall back to v0. Require v1 itself here.
     let (rust, certificates) =
         almide_mir::pipeline::try_render_rust_source_certified(SOURCE).unwrap();
     assert!(certificates.iter().any(|(p, _, _)| p == "ownership"));

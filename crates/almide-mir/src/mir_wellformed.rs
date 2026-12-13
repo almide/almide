@@ -1,55 +1,13 @@
-//! MIR well-formedness: def-before-use over the lowered op stream (#777, F3
-//! item 2).
-//!
-//! The 2026-07-03 audit's five output-breaking bugs all lived in the IR → MIR
-//! row of the trust map (`docs/contracts/proven-vs-trusted.md`): a registry or
-//! convention drifted between producer and consumer INSIDE the trusted zone,
-//! and the certificate accepted the result because drift produces *valid* MIR.
-//! The prescribed countermeasure is a post-pass over the lowering's own output
-//! checking invariants the lowering is supposed to maintain — the same shape as
-//! `assert_names_resolvable` and the `ConcretizeTypes` gate.
-//!
-//! This module checks the invariant that survived the earlier attempt's
-//! post-mortem: **every value an op READS is defined before it** (params and
-//! prior defining ops), and the returned value is defined. The earlier attempt
-//! gated on tracking-SET consistency phrased over `op_values`, which reports
-//! every value an op *touches* — not a definition set — and fired on 950+
-//! correct programs because MIR is NOT single-assignment (loop-carried slots
-//! reassign via `SetLocal`). The split this file rides on fixes that framing:
-//!
-//! - [`defined_value`] — the op's fresh definition (exhaustive; a new variant
-//!   is a compile error, not a silent "defines nothing"),
-//! - [`op_reads`] — the operands, with multiplicity,
-//! - `SetLocal` — a REDEFINITION of an existing slot: its `local` is a read
-//!   (the slot must already exist), never a fresh definition.
-//!
-//! The partition is itself checked: for every real op in every lowered
-//! function, `defines ⊎ reads` must equal `op_values` as a multiset. That
-//! consistency claim is exactly the one a hand-built unit test would sample;
-//! asserting it corpus-wide on every build means the three functions cannot
-//! drift apart on any op shape the compiler actually produces.
-//!
-//! A violation is reported as a WALL (`LowerError::Unsupported` with an
-//! `INTERNAL` marker), not a panic: it is a compiler bug, but the T6
-//! convention owes the user a named refusal rather than a crash, and the
-//! differential fuzzer's ladder classifies the wall loudly.
-
 use std::collections::HashSet;
 
 use crate::mir_ops::{defined_value, op_reads, op_values};
 use crate::{MirFunction, Op, ValueId};
 
-/// Check def-before-use (+ the defines/reads partition) over one lowered
-/// function. `Ok(())` for a well-formed body; `Err(reason)` names the first
-/// offending op.
 pub(crate) fn check_def_before_use(func: &MirFunction) -> Result<(), String> {
     let mut defined: HashSet<ValueId> = func.params.iter().map(|p| p.value).collect();
     let mut reads: Vec<ValueId> = Vec::new();
     let mut values: Vec<ValueId> = Vec::new();
     for (i, op) in func.ops.iter().enumerate() {
-        // The partition consistency claim: defines ⊎ reads == op_values, as
-        // multisets. Checked on the real op stream so the three functions
-        // cannot drift on any shape the compiler actually produces.
         reads.clear();
         values.clear();
         op_reads(op, &mut reads);
@@ -67,7 +25,6 @@ pub(crate) fn check_def_before_use(func: &MirFunction) -> Result<(), String> {
                 func.name, partition, values
             ));
         }
-        // Def-before-use: every read must already be defined.
         for r in &reads {
             if !defined.contains(r) {
                 return Err(format!(
@@ -80,8 +37,6 @@ pub(crate) fn check_def_before_use(func: &MirFunction) -> Result<(), String> {
         if let Some(d) = defined_value(op) {
             defined.insert(d);
         }
-        // `SetLocal` redefines an existing slot — its `local` was just checked
-        // as a read, so the slot is known-defined; nothing new to insert.
         let _ = matches!(op, Op::SetLocal { .. });
     }
     if let Some(r) = func.ret {
@@ -95,20 +50,6 @@ pub(crate) fn check_def_before_use(func: &MirFunction) -> Result<(), String> {
     Ok(())
 }
 
-/// The [`Op::Return`] TERMINAL discipline (law 6). Four rules, each keeping a
-/// downstream consumer simple enough to verify:
-///
-/// 1. `Return` sits inside an `IfThen` arm, never at top level — a top-level
-///    early return IS the tail, and the certificate's divergence marker only
-///    has meaning inside a branch bracket.
-/// 2. Nothing follows a `Return` in its arm (the next op is the arm's closing
-///    `Else`/`EndIf`) — the verifier's diverged flag is consumed by exactly
-///    the next marker, and the renderers never emit dead code after it.
-/// 3. Both arms of one `IfThen` must not both end in `Return` — a both-return
-///    branch is the tail in disguise, and it would leave the merge
-///    continuation (and the fn's tail `ret`) unreachable-but-accounted.
-/// 4. The `Return`'s value presence matches the fn's `ret` presence (the wasm
-///    `(result …)` signature is one or the other for the whole function).
 pub(crate) fn check_return_terminal(func: &MirFunction) -> Result<(), String> {
     struct Fr {
         then_returned: bool,
@@ -171,11 +112,6 @@ pub(crate) fn check_return_terminal(func: &MirFunction) -> Result<(), String> {
     Ok(())
 }
 
-/// Negative controls: proofs the verifier FIRES (the swift
-/// `verifier-fail-*.sil` pattern). A gate that has never been seen
-/// rejecting anything is indistinguishable from `Ok(())`; each test here
-/// hands the checker a minimal violating function and asserts the named
-/// wall comes back.
 #[cfg(test)]
 mod tests {
     use super::check_def_before_use;
@@ -235,10 +171,6 @@ mod tests {
     }
 }
 
-/// A value-less arm of a value join, immediately after a process-ending prim.
-/// Type annotations and ordinary calls are not termination evidence. This
-/// exact seam is shared by the renderer, local scan and certificate producer.
-/// Unit-only branches keep their existing fully balanced accounting.
 pub(crate) fn aborts_before_arm_end(ops: &[Op], at: usize) -> bool {
     if !matches!(ops.get(at), Some(Op::Prim {
         kind: crate::PrimKind::Die | crate::PrimKind::ProcExit, dst: None, ..

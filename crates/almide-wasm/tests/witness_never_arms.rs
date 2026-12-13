@@ -22,7 +22,6 @@ fn accepted(cert: &str) -> bool {
 
 #[test]
 fn never_arms_preserve_live_shares_and_record_process_abort() {
-    // The collector is process-global: keep the probes in one serial test.
     let (bytes, certs) = compile(
         r#"
 fn first(s: String, n: Int) -> String =

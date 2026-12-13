@@ -1,13 +1,13 @@
 diff --git a/crates/almide-wasm/src/data.rs b/crates/almide-wasm/src/data.rs
-index f98fdbd6e..bf14825b1 100644
+index 7091fc7..86ae2fa 100644
 --- a/crates/almide-wasm/src/data.rs
 +++ b/crates/almide-wasm/src/data.rs
-@@ -61,7 +61,7 @@ impl Emitter<'_> {
+@@ -47,7 +47,7 @@ impl Emitter<'_> {
                  let site = self.fw_res_site(side);
                  self.f
                      .instructions()
 -                    .i32_const(i32::from(!is_ok))
-+                    .i32_const(i32::from(is_ok)) // [MUTANT: inverted]
++                    .i32_const(i32::from(is_ok))
                      .i32_store(slot_memarg(almide_layout::SUM_TAG));
                  self.fw_store(site, 0);
                  self.f.instructions().local_get(hold);

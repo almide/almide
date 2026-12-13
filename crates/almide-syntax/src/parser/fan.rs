@@ -1,12 +1,3 @@
-//! The `fan.*` surface heads — block forms that are NOT ordinary calls
-//! (a call followed by `{` does not parse), so each gets its own parse:
-//! `fan.bounded(budget) { body }`, `fan.timeout(deadline) { body }`,
-//! `fan.min(clock) { arms }`, `fan.settle { arms }`, plus the legacy-spelling
-//! rebuilds that route retired forms to the checker's E027 migration hints:
-//! the thunk-list calls, the name `fan.race` (renamed to `fan.min` in dialect
-//! epoch 14, ADR-0028) and the removed `fan.any { }` head (a `??` chain says
-//! the same thing). Split out of `primary.rs` (one file per surface family).
-
 use crate::lexer::TokenType;
 use crate::ast::*;
 use crate::ast::ExprKind;
@@ -14,9 +5,6 @@ use crate::intern::sym;
 use super::Parser;
 
 impl Parser {
-    /// Dispatch on the head name after `fan.` — each form owns its parse.
-    /// A bare `fan.<other>` member (fan.map etc.) falls through as an
-    /// identifier; `fan { … }` is the plain fan block.
     pub(crate) fn parse_fan_primary(&mut self) -> Result<Expr, String> {
         let head_is = |p: &Self, name: &str| {
             p.peek_at(1).is_some_and(|t| t.token_type == TokenType::Dot)
@@ -35,9 +23,6 @@ impl Parser {
             return self.parse_fan_race_head("fan.min");
         }
         if head_is(self, "race") && !self.fan_race_is_legacy_thunk_call() {
-            // Renamed to `fan.min` (ADR-0028). E027 names the replacement;
-            // the form still parses in full, so the tree (and `almide fmt`)
-            // keeps the program's shape.
             self.reject_renamed_fan_head("race");
             return self.parse_fan_race_head("fan.race");
         }
@@ -45,16 +30,10 @@ impl Parser {
             return self.parse_fan_settle_head();
         }
         if head_is(self, "any") && head_then(self, TokenType::LBrace) {
-            // Removed in dialect epoch 14 (ADR-0028): a `??` chain is the
-            // same selection. E027 here; the block still parses into the
-            // internal `__any_block` node so the tree keeps its shape.
             self.reject_renamed_fan_head("any");
             return self.parse_fan_any_block_head();
         }
-        // fan { ... } = fan block; fan.map/fan.race = module-like call
         if self.peek_at(1).is_some_and(|t| t.token_type == TokenType::Dot) {
-            // Treat `fan` as an identifier for member access
-            // (`keyword_reads_as_member_head` names this rule for printers).
             let span = Some(self.current_span());
             self.advance();
             return Ok(Expr::new(self.next_id(), span, ExprKind::Ident { name: sym("fan") }));
@@ -63,19 +42,12 @@ impl Parser {
         self.parse_fan_block()
     }
 
-    /// E027 for a head retired in dialect epoch 14 (ADR-0028): `race` →
-    /// `fan.min(clock)`, `any { }` → a `??` chain. Pushed as a parse
-    /// diagnostic so the head still parses into its normal node. The CALL
-    /// spellings (`fan.any(xs, f)`, `fan.race(thunks)`) reach the checker's
-    /// tombstones with the same text (static_dispatch.rs).
     fn reject_renamed_fan_head(&mut self, head: &str) {
         let (message, hint) = renamed_fan_head_text(head);
         let diagnostic = self.diag_error(message, hint, format!("fan.{head}")).with_code("E027");
         self.errors.push(diagnostic);
     }
 
-    /// `fan.race(e)` with no `{` after the `)`: the 0.42 thunk-list CALL, which
-    /// the checker tombstones with its own text. Looks ahead without consuming.
     fn fan_race_is_legacy_thunk_call(&self) -> bool {
         if !self.peek_at(3).is_some_and(|t| t.token_type == TokenType::LParen) {
             return false;
@@ -100,23 +72,18 @@ impl Parser {
         while self.peek_at(j).is_some_and(|t| t.token_type == TokenType::Newline) {
             j += 1;
         }
-        // A mapper call `fan.race(xs, (x) => …)` is the renamed head too.
         let has_lambda_arg = (3..i).any(|k| self.peek_at(k).is_some_and(|t| t.token_type == TokenType::FatArrow));
         !has_lambda_arg && !self.peek_at(j).is_some_and(|t| t.token_type == TokenType::LBrace)
     }
 
-    /// Consume `fan` `.` `<head>`, returning the head's span.
     fn eat_fan_head(&mut self) -> Option<Span> {
         let span = Some(self.current_span());
-        self.advance(); // fan
-        self.advance(); // .
-        self.advance(); // head name
+        self.advance();
+        self.advance();
+        self.advance();
         span
     }
 
-    /// Rebuild the legacy member CALL `fan.<head>(args)` verbatim, so the
-    /// checker's E027 tombstone (a signature-migration hint) fires on the
-    /// retired thunk-list spellings.
     fn legacy_fan_call(&mut self, span: Option<Span>, head: &str, args: Vec<Expr>) -> Expr {
         let fan_ident = Expr::new(self.next_id(), span, ExprKind::Ident { name: sym("fan") });
         let member = Expr::new(self.next_id(), span, ExprKind::Member {
@@ -131,16 +98,6 @@ impl Parser {
         })
     }
 
-    /// Scan a `{ arm, arm, … }` block shared by the fan arm heads. `label`
-    /// names the construct in diagnostics ("fan.race"); `ban_hint` is the
-    /// statement-ban hint tail (the heads phrase it differently and the
-    /// harnesses pin the exact text). At least one arm is required.
-    ///
-    /// Separators: `,` or a newline — arms are PARALLEL SIBLINGS, so they take
-    /// the enumeration separator (match arms, list literals), never `;`, which
-    /// this language reserves for sequencing. A `;` here is a targeted error
-    /// (see `fan_arm_semicolon_error`); INSIDE a block arm it stays legal —
-    /// `{ let x = f(); g(x) }` really is sequential.
     fn parse_fan_arm_block(&mut self, label: &str, ban_hint: &str) -> Result<Vec<Expr>, String> {
         let open = self.current().clone();
         self.expect(TokenType::LBrace)?;
@@ -168,8 +125,6 @@ impl Parser {
         Ok(arms)
     }
 
-    /// The `;`-between-arms error, shared by every fan arm block: name the
-    /// rule (siblings vs sequencing), give the mechanical fix.
     pub(crate) fn fan_arm_semicolon_error(&self, label: &str) -> String {
         let tok = self.current();
         format!(
@@ -178,16 +133,10 @@ impl Parser {
         )
     }
 
-    /// fan.bounded(budget) { body } — a HEAD with args + block.
     fn parse_fan_bounded_head(&mut self) -> Result<Expr, String> {
         let span = self.eat_fan_head();
         self.expect(TokenType::LParen)?;
         let budget = self.parse_expr()?;
-        // The THUNK spelling from pre-Wave-1 training data:
-        // `fan.bounded(budget, () => work())`. A bare "Missing ')'" sent
-        // models in circles (dojo round 1) — teach the block form. A
-        // MAPPER-looking spelling (a 1-param lambda) gets the matrix
-        // answer instead: bounded has no mapper cell BY DESIGN.
         if self.check(TokenType::Comma) {
             let (line, col) = (self.current().line, self.current().col);
             if self.extra_head_args_end_in_mapper()? {
@@ -204,8 +153,6 @@ impl Parser {
                 "fan.bounded requires a body block at line {}:{}\n  Hint: fan.bounded(compute.ms(100)) {{ work(x) }}",
                 self.current().line, self.current().col));
         }
-        // The body is a full BLOCK (T2-1): statements + trailing value,
-        // parsed by the same brace parser as any block expression.
         let body = self.parse_brace_expr()?;
         Ok(Expr::new(self.next_id(), span, ExprKind::FanBounded {
             budget: Box::new(budget),
@@ -213,17 +160,10 @@ impl Parser {
         }))
     }
 
-    /// fan.timeout(deadline) { body } — the oracle-tier head (T5-1),
-    /// parsed exactly like bounded (deadline in parens, block body).
     fn parse_fan_timeout_head(&mut self) -> Result<Expr, String> {
         let span = self.eat_fan_head();
         self.expect(TokenType::LParen)?;
         let deadline = self.parse_expr()?;
-        // Legacy `fan.timeout(ms, thunk)` (2+ args) — rebuild the member
-        // CALL so the checker's E027 signature-migration hint fires,
-        // exactly like race's legacy rebuild. A MAPPER-looking spelling
-        // (1-param lambda tail) instead gets the matrix answer — timeout
-        // has no mapper cell BY DESIGN.
         if self.check(TokenType::Comma) {
             let (line, col) = (self.current().line, self.current().col);
             let mut args = vec![deadline];
@@ -244,7 +184,6 @@ impl Parser {
         self.expect(TokenType::RParen)?;
         self.skip_newlines();
         if !self.check(TokenType::LBrace) {
-            // `fan.timeout(e)` with no block: same legacy rebuild -> E027.
             return Ok(self.legacy_fan_call(span, "timeout", vec![deadline]));
         }
         let body = self.parse_brace_expr()?;
@@ -254,12 +193,6 @@ impl Parser {
         }))
     }
 
-    /// fan.min(clock) { arm; … } — like bounded, a head with a budget and an
-    /// arm block. The clock is REQUIRED under the new name (ADR-0028): it
-    /// says what "least" is measured on, and `fan.min { 3, 5 }` would read
-    /// as the smallest value. `fan.race(e)` NOT followed by `{` is the
-    /// REMOVED 0.42.0 thunk-list form: reconstruct the legacy member call so
-    /// the checker's E027 tombstone (now a signature-migration hint) fires.
     fn parse_fan_race_head(&mut self, label: &str) -> Result<Expr, String> {
         let span = self.eat_fan_head();
         if label == "fan.min" && !self.check(TokenType::LParen) {
@@ -281,9 +214,6 @@ impl Parser {
         self.skip_newlines();
         if !self.check(TokenType::LBrace) {
             if let Some(b) = budget {
-                // Legacy `fan.race(thunks)` call — rebuild it verbatim. (Under
-                // the new name there is no legacy form: fall through to the
-                // arm-block error below.)
                 if label == "fan.race" {
                     return Ok(self.legacy_fan_call(span, "race", vec![b]));
                 }
@@ -302,10 +232,6 @@ impl Parser {
         }))
     }
 
-    /// The comma tail of `fan.min(b, …)`: a 1-param lambda tail is the
-    /// MAPPER form `fan.min(clock, xs, f)` (under the retired `fan.race` name
-    /// also the clockless `fan.race(xs, f)`); anything else with a comma is
-    /// the retired thunk spelling — the migration hint.
     fn parse_fan_race_comma_tail(&mut self, span: Option<Span>, b: Expr, label: &str) -> Result<Expr, String> {
         let (line, col) = (self.current().line, self.current().col);
         let mut rest = Vec::new();
@@ -327,10 +253,7 @@ impl Parser {
                 unreachable!("mapper_tail implies a last argument")
             };
             let (budget, list) = match rest.pop() {
-                // fan.min(clock, xs, f)
                 Some(xs) => (Some(Box::new(b)), Box::new(xs)),
-                // fan.race(xs, f) — the clockless mapper, legal only under the
-                // retired name (the E027 above already named the migration).
                 None if label == "fan.min" => {
                     return Err(format!(
                         "fan.min requires a clock argument at line {line}:{col}\n  Hint: fan.min(compute.ms(5), xs, (x) => ok(f(x))) — the clock says what \"least\" is measured on"));
@@ -347,9 +270,6 @@ impl Parser {
             "{label} takes a BLOCK of arms, not thunk arguments, at line {line}:{col}\n  Hint: fan.min(compute.ms(5)) {{ exact(p), heuristic(p) }} — arms are expressions separated by `,` or a newline, no `() =>` wrappers; a dynamic list goes through the mapper form fan.min(xs, (x) => ok(work(x)))"))
     }
 
-    /// fan.settle { arms } — a REAL node (T2-4): the value is a TUPLE of
-    /// per-arm Results (heterogeneous arms allowed), so the thunk-list
-    /// desugar (which forces one list element type) cannot carry it.
     fn parse_fan_settle_head(&mut self) -> Result<Expr, String> {
         let span = self.eat_fan_head();
         let arms = self.parse_fan_arm_block(
@@ -359,18 +279,12 @@ impl Parser {
         Ok(Expr::new(self.next_id(), span, ExprKind::FanSettle { arms }))
     }
 
-    /// fan.any { arms } — the Wave 1 block form.
-    /// DESUGARS AT PARSE TIME to the literal thunk-list call the checker and
-    /// the MIR inliner already handle (`fan.any([() => a(), () => b()])`),
-    /// so the entire downstream pipeline is unchanged on both targets. The
-    /// user-facing thunk-list SPELLING is tombstoned in the checker; this
-    /// synthesized form is the one internal producer of it.
     fn parse_fan_any_block_head(&mut self) -> Result<Expr, String> {
         let span = Some(self.current_span());
-        self.advance(); // fan
-        self.advance(); // .
+        self.advance();
+        self.advance();
         let head = self.current().value.clone();
-        self.advance(); // any
+        self.advance();
         let arms = self.parse_fan_arm_block(&format!("fan.{head}"), "arms are expressions")?;
         let thunks: Vec<Expr> = arms
             .into_iter()
@@ -386,11 +300,6 @@ impl Parser {
         let fan_ident = Expr::new(self.next_id(), span, ExprKind::Ident { name: sym("fan") });
         let member = Expr::new(self.next_id(), span, ExprKind::Member {
             object: Box::new(fan_ident),
-            // INTERNAL name: the checker types `__any_block`/`__settle_block`
-            // exactly like any/settle, while the PUBLIC 1-arg thunk-list
-            // spelling is tombstoned — this synthesized node is the only
-            // producer of the legacy shape. Frontend lowering normalizes the
-            // name back so the MIR inliner is untouched.
             field: sym(&format!("__{head}_block")),
         });
         Ok(Expr::new(self.next_id(), span, ExprKind::Call {
@@ -401,10 +310,6 @@ impl Parser {
         }))
     }
 
-    /// After the first head argument's comma: scan the remaining args and
-    /// report whether the LAST one is a 1-param lambda (the mapper shape) —
-    /// distinguishes "wanted a mapper cell that doesn't exist" from the
-    /// retired thunk spelling in the E-hints above.
     fn extra_head_args_end_in_mapper(&mut self) -> Result<bool, String> {
         let mut last_is_mapper = false;
         while self.check(TokenType::Comma) {

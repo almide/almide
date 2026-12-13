@@ -1,39 +1,3 @@
-//! `xtarget-fuzz inspect testing.assert_aborts`: the criteria for a function
-//! callable only directly in a test block (E099 elsewhere). Every probe is a
-//! TEST FILE (`generator/aborts_gen.rs`, `// @xf-test`) run by `almide test`
-//! on native (the re-executed test binary) and on the embedded wasm lane (a
-//! fresh instance per call), and compared as a TRANSCRIPT: the verdict, and
-//! for a failing test the failure block normalized across the two reporters
-//! ([`transcript`]).
-//!
-//!   parity      a campaign of generated test files whose closures are
-//!               catalogue terms ending in a defined abort (panic, an index
-//!               out of bounds, a division by zero, a failed assert, an effect
-//!               err propagated with `!`) or, on the failing paths, in none or
-//!               under an expected text the abort does not carry: 0 unique
-//!               findings between native and the embedded lane (a pair that
-//!               differs only where a child died at a host resource limit,
-//!               C-196/C-197, is no verdict, as in the fuzzer's ladder)
-//!   complexity  n = the bytes the child writes to stderr before it aborts,
-//!               which the parent reads whole and scans for the last abort
-//!               header; k = calls of one site in a loop (the program's size
-//!               does not grow with k); a call's child spawn is a constant
-//!   alloc       the embedded lane's PARENT instance: live blocks at exit after
-//!               a site of every abort and k calls (each child is a store of
-//!               its own and is not counted)
-//!   diamond     `assert_aborts` cannot be wrapped (E099), so the diamond is
-//!               the abort's: the same test reaching the aborting fn directly
-//!               and through two wrapper modules, on native and the embedded
-//!               lane — a passing call, then a failing one
-//!
-//! `assert_aborts` is generic over its closure's value (`f: () -> T`), so
-//! complexity, alloc and diamond each run with every closure valued Int and
-//! again valued String, joined as `[vars=Int] … || [vars=String] …` like
-//! every generic's (the 10-16 ruling); parity's campaign draws T from Unit,
-//! Int and String per closure.
-//!
-//! Every criterion has its own reading here; none is skipped.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -43,7 +7,6 @@ use super::{judge, toml_str, Ctx, World};
 use crate::generator::aborts_gen::{self, Fill};
 use crate::generator::Engine;
 
-/// Where `--emit` writes one instantiation's probes.
 fn vars_dir(fill: Fill) -> &'static str {
     match fill {
         Fill::String => "vars-String",
@@ -54,8 +17,6 @@ fn vars_dir(fill: Fill) -> &'static str {
 /// The functions inspected as test files.
 pub const TESTED: &[&str] = &["testing.assert_aborts"];
 
-/// k's ceiling: each call spawns a child process (native) or instantiates
-/// the module (wasm).
 const ABORTS_MAX_K: u64 = 256;
 
 fn default_n(counted: bool) -> u64 {
@@ -68,8 +29,6 @@ fn default_n(counted: bool) -> u64 {
 
 pub(super) fn inspect(ctx: &mut Ctx, engine: &Engine, name: &str, args: &[String]) {
     ctx.max_k = ABORTS_MAX_K;
-    // Every run compiles the test file first (both legs), as the embedded
-    // lane does for `almide run` (see `Ctx::calibrate_scale`).
     ctx.calibrate_scale = 10.0;
     let n: u64 = super::super::flag_value(args, "--n")
         .and_then(|s| s.parse().ok())
@@ -113,10 +72,6 @@ pub(super) fn inspect(ctx: &mut Ctx, engine: &Engine, name: &str, args: &[String
         return;
     }
     let order = super::super::flag_value(args, "--order");
-    // `assert_aborts` is generic (`f: () -> T`): the heap criteria run once
-    // per measured T and are labelled as every generic's are
-    // (`super::both_instantiations`). Parity is one campaign whose closures
-    // draw T from Unit, Int and String (`aborts_gen::synthesize_test`).
     let per_fill =
         |f: &dyn Fn(Fill) -> String| super::both_instantiations(&f(Fill::Int), &f(Fill::String));
     let verdicts = vec![
@@ -147,11 +102,6 @@ pub(super) fn inspect(ctx: &mut Ctx, engine: &Engine, name: &str, args: &[String
     }
 }
 
-// ── running a test file ────────────────────────────────────────────────
-
-/// `almide test <file> --target native|wasm` (the wasm lane's default
-/// runner is the embedded host), in the program's sandbox world. The world
-/// is returned with the command: dropping it removes the sandbox.
 pub(super) fn test_cmd(ctx: &Ctx, file: &Path, wasm: bool) -> Result<(Command, World), String> {
     let src = std::fs::read_to_string(file).unwrap_or_default();
     let world = World::for_program(&ctx.dir, &src)?;
@@ -224,19 +174,6 @@ pub fn transcript(code: Option<i32>, stdout: &str, stderr: &str) -> String {
     out
 }
 
-/// The judge's artifact of a test-file probe, named so `source_of` still
-/// finds `p<hash>.almd`:
-///
-/// - wasm: the source (`p<hash>.wasmtest.almd`), run by `almide test
-///   --target wasm`. That compiles in process on every run (no rustc), and the
-///   counted judge reads it clean (rms 0.0–0.1% on GCE), so it is unchanged.
-/// - native: the libtest binary `almide test --target native` builds
-///   (`p<hash>.nativetest.bin`), built ONCE here, outside the meter, and then
-///   run directly ([`test_art_cmd`]). Counting `almide test` itself counted a
-///   fresh rustc compile per run (the world gives each run its own TMPDIR,
-///   so the build cache never hits): a ~1.5e8-instruction intercept that
-///   wobbled enough to bend the n fit (GCE batch 28). The abort-site children
-///   re-execute this same binary, so they are still counted.
 pub(super) fn test_art(ctx: &Ctx, file: &Path, src: &str, wasm: bool) -> Result<PathBuf, String> {
     if wasm {
         let art = file.with_extension("wasmtest.almd");
@@ -309,7 +246,6 @@ pub fn built_test_bin(tmp: &Path) -> Result<PathBuf, String> {
 
 const TEST_BIN: &str = "almide_test_bin";
 
-/// Some(wasm) for an artifact [`test_art`] named, else None.
 pub(super) fn test_art_leg(art: &Path) -> Option<bool> {
     let name = art.to_string_lossy();
     if name.ends_with(".wasmtest.almd") {
@@ -321,11 +257,6 @@ pub(super) fn test_art_leg(art: &Path) -> Option<bool> {
     }
 }
 
-/// The run of a test artifact, without the world (the caller enters it;
-/// `cwd` is the world's directory). wasm: `almide test <art> --target wasm`.
-/// native: the binary with the argv and env `almide test` gives it
-/// (`src/cli/test_report.rs` HARNESS_FLAGS, `src/cli/run.rs`
-/// `binary_command`: RUST_MIN_STACK and ALMIDE_CWD, the launcher's cwd).
 pub(super) fn test_art_cmd(ctx: &Ctx, art: &Path, wasm: bool, cwd: &Path) -> Command {
     if wasm {
         let mut c = Command::new(&ctx.almide);
@@ -339,8 +270,6 @@ pub(super) fn test_art_cmd(ctx: &Ctx, art: &Path, wasm: bool, cwd: &Path) -> Com
     c
 }
 
-/// A finished test run's transcript; a test that did not pass is a failed
-/// run for the judge (its probes are the success path).
 pub(super) fn output_transcript(out: &std::process::Output) -> String {
     transcript(
         out.status.code(),
@@ -389,16 +318,6 @@ fn run_transcript(
     ))
 }
 
-// ── complexity ─────────────────────────────────────────────────────────
-
-/// Criterion 2. `n` is the bytes the child writes to stderr before its
-/// abort: the parent receives the child's stderr whole and scans it for the
-/// last abort header (D4), so n is the size of the call's own reading. A
-/// "call" is one `assert_aborts` call of one site in a loop, so k..2k is
-/// the marginal cost of k more calls with the program unchanged. Each call
-/// starts a child (a process spawn natively, an instantiation of the
-/// compiled module on the embedded lane): a constant per call, in the
-/// intercept of the fit. The closure is valued `fill` (T).
 fn complexity(ctx: &Ctx, n: u64, order: Option<&str>, fill: Fill) -> String {
     let programs = |m: u64, k: u64| {
         (
@@ -418,11 +337,6 @@ fn complexity(ctx: &Ctx, n: u64, order: Option<&str>, fill: Fill) -> String {
     }
 }
 
-// ── alloc ──────────────────────────────────────────────────────────────
-
-/// Criterion "alloc": the embedded lane's armed counters for the PARENT
-/// instance at exit, after one site of each abort and k=8 calls of one site,
-/// every closure valued `fill` (T).
 pub(super) fn alloc(ctx: &Ctx, fill: Fill) -> String {
     let src = aborts_gen::alloc_test(8, fill);
     let file = ctx
@@ -459,16 +373,6 @@ pub fn alloc_verdict(code: Option<i32>, stderr: &str) -> String {
     }
 }
 
-// ── diamond ────────────────────────────────────────────────────────────
-
-/// Criterion 5, as the abort's diamond: E099 refuses a wrapper of
-/// `assert_aborts` (a call outside a test block), so there is no
-/// `left.call` path to the function under inspection. What a closure may
-/// name is a module's fn, so three projects run the same test, its closure
-/// reaching the aborting fn as `base.boom`, `left.boom` and `right.boom`
-/// (wrappers over it): a passing call, then a failing one. The three
-/// transcripts must be equal on each leg, and the legs equal. `boom`, and so
-/// the closure, is valued `fill` (T).
 fn diamond(ctx: &Ctx, fill: Fill) -> String {
     let mut legs: [Vec<String>; 2] = [Vec::new(), Vec::new()];
     for (p, project) in ["d", "l", "r"]
@@ -508,27 +412,15 @@ pub fn diamond_verdict(native: &[String], wasm: &[String]) -> String {
     }
 }
 
-// ── parity ─────────────────────────────────────────────────────────────
-
 #[derive(Debug, PartialEq, Eq)]
 enum Outcome {
-    /// The checker refused the generated test: a generator miss.
     Rejected(String),
-    /// Both legs passed.
     PassedAlike,
-    /// Both legs failed with the same transcript (a failing path).
     FailedAlike,
-    /// The legs differ only where a child died at a host resource limit
-    /// (C-196 stack depth, C-197 address space): not an observable the ALS
-    /// specifies, so no verdict — the fuzzer's resource-limit family.
     ResourceLimit,
-    /// A divergence, keyed by its signature for de-duplication.
     Finding(String),
 }
 
-/// A child's abort at a host resource limit, as the fuzzer's ladder reads
-/// it (`oracle::ladder::resource_limit`): the abort text a failing call
-/// reports as `found: abort "…"`.
 const RESOURCE_SIGNATURES: [&str; 4] = [
     "Error: out of memory",
     "call stack exhausted",
@@ -544,8 +436,6 @@ pub fn resource_limited(t: &str) -> bool {
     })
 }
 
-/// Criteria 1 and 4: `--count` generated test files (default 200) from
-/// `--seed`, each run on native and the embedded lane.
 fn parity(ctx: &Ctx, engine: &Engine, args: &[String]) -> String {
     let count: u64 = super::super::flag_value(args, "--count")
         .and_then(|s| s.parse().ok())
@@ -635,8 +525,6 @@ fn parity_line(seed: u64, count: u64, results: &[(u64, Outcome)], findings_dir: 
             findings_dir.display()
         ));
     }
-    // Both verdicts must be exercised: a campaign that only passes (or only
-    // fails) compared half of what it claims.
     let pass = sigs.is_empty() && passed > 0 && failed > 0;
     format!("{}: {line}", if pass { "PASS" } else { "FAIL" })
 }
@@ -746,8 +634,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
-    /// The counted native run is the built binary with `almide test`'s argv
-    /// and env — never `almide test` (whose rustc compile the meter counted).
     #[test]
     fn a_native_test_artifact_runs_the_binary_as_almide_test_does() {
         let ctx = Ctx {
@@ -810,8 +696,6 @@ mod tests {
         );
     }
 
-    /// The joined criterion is what the stamp gate reads: one string, PASS
-    /// only when both instantiations pass, with a `[vars=String]` half.
     #[test]
     fn a_heap_criterion_carries_both_instantiations() {
         let pass = alloc_verdict(Some(0), "__ALMD_WASM_ALLOC live=0\n");

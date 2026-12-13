@@ -1,9 +1,3 @@
-//! PeepholePass: detect idiomatic list-operation patterns and replace with
-//! specialized IR nodes (ListSwap, ListReverse, ListRotateLeft, ListCopySlice).
-//!
-//! Target: all targets (target-independent optimization on IR).
-//! Runs AFTER CloneInsertionPass so it sees the final ownership structure.
-
 use almide_ir::*;
 use almide_ir::visit_mut::{IrMutVisitor, walk_expr_mut};
 use super::pass::{NanoPass, PassResult, Target};
@@ -13,14 +7,10 @@ pub struct PeepholePass;
 
 impl NanoPass for PeepholePass {
     fn name(&self) -> &str { "Peephole" }
-    fn targets(&self) -> Option<Vec<Target>> { None } // all targets
+    fn targets(&self) -> Option<Vec<Target>> { None }
 
-    /// The specialized list statements are in place before the Rust lowering
-    /// and the fan lowering read the loop bodies.
     fn depends_on(&self) -> Vec<&'static str> { vec!["CloneInsertion"] }
     fn run_before(&self) -> Vec<&'static str> { vec!["RustLowering", "FanLowering"] }
-    // #559: now enforceable target-conditionally — CloneInsertion is Rust-only,
-    // so on the wasm arm (where it is absent) the edge is vacuous, not a panic.
 
     fn run(&self, mut program: IrProgram, _target: Target) -> PassResult {
         let mut v = Peephole { changed: false };
@@ -42,19 +32,6 @@ impl NanoPass for PeepholePass {
     }
 }
 
-/// Post-order peephole rewriter.
-///
-/// Child recursion goes through the canonical, wildcard-free `walk_expr_mut`, so
-/// the per-expression fusion/copy-loop rewrites are reached inside *every* node
-/// kind (Record fields, `Try`/`Clone` wrappers, map literals, …). A partial
-/// hand-rolled `match … { _ => {} }` would silently skip the unlisted kinds and
-/// drop their subtrees — the native↔WASM divergence class.
-///
-/// The only kinds handled explicitly are those carrying a `Vec<IrStmt>`
-/// (`Block` / `ForIn` / `While`): they route their statement vector through
-/// `rewrite_stmts` so the cross-statement sequence detectors (vec-init / swap /
-/// reverse / rotate idioms) keep running. Those arms early-return from the match
-/// (no `walk_expr_mut`) so the statement bodies are visited exactly once.
 struct Peephole {
     changed: bool,
 }
@@ -74,8 +51,6 @@ impl IrMutVisitor for Peephole {
                 self.visit_expr_mut(cond);
                 self.rewrite_stmts(body);
             }
-            // Every other kind: exhaustive child recursion via the IR visitor —
-            // any future variant is traversed automatically.
             _ => walk_expr_mut(self, expr),
         }
 
@@ -84,21 +59,11 @@ impl IrMutVisitor for Peephole {
 }
 
 impl Peephole {
-    /// Apply the single-expression peephole rewrites to `expr` after its children
-    /// have already been rewritten (post-order). Sets `self.changed` on a hit.
     fn local_rewrite(&mut self, expr: &mut IrExpr) {
         if self.try_fuse_group_count(expr) { return; }
-        // Detect: for i in 0..n { xs[i] = ys[i] } → ListCopySlice
         self.try_rewrite_copy_loop(expr);
     }
 
-    /// `map.map(list.group_by(xs, f), (g) => list.len(g))` →
-    /// `almide_rt_list_group_count(xs, f)`: count per key without building
-    /// the groups. Same keys, same first-seen order, same sizes; `f` runs
-    /// once per element in order either way, and the counting lambda is pure
-    /// and total, so dropping it is unobservable. The group map is a
-    /// temporary of the outer call — nothing else can read it. Fires only on
-    /// a lambda whose whole body is `list.len` of its one parameter.
     fn try_fuse_group_count(&mut self, expr: &mut IrExpr) -> bool {
         let IrExprKind::RuntimeCall { symbol, args } = &mut expr.kind else { return false };
         if symbol.as_str() != "almide_rt_map_map_values" || args.len() != 2 || !is_len_of_param(&args[1]) {
@@ -118,8 +83,6 @@ impl Peephole {
         true
     }
 
-    /// `ForIn` → `ListCopySlice` detection check of `local_rewrite`,
-    /// extracted verbatim (cog>30 decomposition).
     fn try_rewrite_copy_loop(&mut self, expr: &mut IrExpr) {
         let IrExprKind::ForIn { var, var_tuple, iterable, body } = &expr.kind else { return };
         if var_tuple.is_none() && body.len() == 1 {
@@ -130,9 +93,6 @@ impl Peephole {
         }
     }
 
-    /// Cross-statement sequence analysis. Recurses each statement's sub-exprs
-    /// through `visit_expr_mut` (so the per-expr rewrites still fire inside
-    /// statements), then collapses the recognized multi-statement idioms.
     fn rewrite_stmts(&mut self, stmts: &mut Vec<IrStmt>) {
         for stmt in stmts.iter_mut() {
             self.visit_stmt_exprs(stmt);
@@ -140,17 +100,13 @@ impl Peephole {
         *stmts = self.collapse_idioms(std::mem::take(stmts));
     }
 
-    /// Recurse the per-expr rewrites into one statement's sub-expressions.
-    /// Grouped by how many expressions the statement carries.
     fn visit_stmt_exprs(&mut self, stmt: &mut IrStmt) {
         match &mut stmt.kind {
-            // One sub-expression.
             IrStmtKind::Bind { value: e, .. } | IrStmtKind::BindDestructure { value: e, .. }
             | IrStmtKind::Assign { value: e, .. } | IrStmtKind::FieldAssign { value: e, .. }
             | IrStmtKind::Expr { expr: e }
             | IrStmtKind::ListReverse { end: e, .. } | IrStmtKind::ListRotateLeft { end: e, .. }
             | IrStmtKind::ListCopySlice { len: e, .. } => self.visit_expr_mut(e),
-            // Two sub-expressions, left to right.
             IrStmtKind::IndexAssign { index: a, value: b, .. }
             | IrStmtKind::MapInsert { key: a, value: b, .. }
             | IrStmtKind::Guard { cond: a, else_: b }
@@ -158,13 +114,10 @@ impl Peephole {
                 self.visit_expr_mut(a);
                 self.visit_expr_mut(b);
             }
-            // No recursable sub-exprs (Comment / RcInc / RcDec).
             IrStmtKind::Comment { .. } | IrStmtKind::RcInc { .. } | IrStmtKind::RcDec { .. } => {}
         }
     }
 
-    /// The multi-statement peephole: scan the list left to right, replacing any
-    /// recognized idiom with its collapsed form and dropping self-assignments.
     fn collapse_idioms(&mut self, orig: Vec<IrStmt>) -> Vec<IrStmt> {
         let len = orig.len();
         let mut result = Vec::with_capacity(len);
@@ -186,7 +139,6 @@ impl Peephole {
         result
     }
 
-    /// The three-statement idioms, tried in a fixed order at position `i`.
     fn try_three_stmt_idiom(&mut self, stmts: &[IrStmt], i: usize) -> Option<IrStmt> {
         let (a, b, c) = (stmts.get(i)?, stmts.get(i + 1)?, stmts.get(i + 2)?);
         let hit = try_detect_vec_init(a, b, c)
@@ -198,7 +150,6 @@ impl Peephole {
     }
 }
 
-/// `x = x` / `x = x.clone()` — a no-op the earlier passes can leave behind.
 fn is_self_assign(stmt: &IrStmt) -> bool {
     let IrStmtKind::Assign { var, value } = &stmt.kind else { return false };
     match &value.kind {
@@ -208,10 +159,6 @@ fn is_self_assign(stmt: &IrStmt) -> bool {
     }
 }
 
-// ── Pattern detectors ──────────────────────────────────────────
-
-/// `x = x + licm` — the accumulator append this idiom collapses. Either side
-/// may be wrapped in a `Clone` inserted by CloneInsertion.
 fn is_self_append(stmt: &IrStmt, x_var: &VarId, licm_var: &VarId) -> bool {
     let IrStmtKind::Assign { var: assign_var, value } = &stmt.kind else { return false };
     if assign_var != x_var {
@@ -221,7 +168,6 @@ fn is_self_append(stmt: &IrStmt, x_var: &VarId, licm_var: &VarId) -> bool {
     read_var(left) == Some(*x_var) && read_var(right) == Some(*licm_var)
 }
 
-/// The variable a `Var` — or a `Clone` of one — reads.
 fn read_var(expr: &IrExpr) -> Option<VarId> {
     match &expr.kind {
         IrExprKind::Var { id } => Some(*id),
@@ -233,41 +179,27 @@ fn read_var(expr: &IrExpr) -> Option<VarId> {
     }
 }
 
-/// Vec init: `var x = []; let __licm = [val]; for _ in 0..n { x = x + __licm }`
-/// → `var x = vec![val; n]` (O(n) instead of O(n²))
 fn try_detect_vec_init(s1: &IrStmt, s2: &IrStmt, s3: &IrStmt) -> Option<IrStmt> {
-    // s1: Bind { var: x, mutability: Var, value: List { [] } }
     let IrStmtKind::Bind { var: x_var, mutability: Mutability::Var, value: init_val, ty } = &s1.kind else { return None; };
     let IrExprKind::List { elements } = &init_val.kind else { return None; };
     if !elements.is_empty() { return None; }
 
-    // s2: Bind { var: __licm, value: List { [val] } } OR value: Clone { List { [val] } }
     let IrStmtKind::Bind { var: licm_var, value: licm_val, .. } = &s2.kind else { return None; };
     let single_val = match &licm_val.kind {
         IrExprKind::List { elements } if elements.len() == 1 => &elements[0],
         _ => return None,
     };
 
-    // s3: Expr { ForIn { var: _, iterable: Range { 0, n }, body: [Assign { var: x, value: Concat(x, __licm) }] } }
     let IrStmtKind::Expr { expr: for_expr } = &s3.kind else { return None; };
     let IrExprKind::ForIn { iterable, body, .. } = &for_expr.kind else { return None; };
     let IrExprKind::Range { start, end, inclusive: false } = &iterable.kind else { return None; };
     if !matches!(&start.kind, IrExprKind::LitInt { value: 0 }) { return None; }
     if body.len() != 1 { return None; }
 
-    // body[0]: Assign { var: x, value: BinOp { ConcatList, Clone(x), Clone(__licm) } }
     if !is_self_append(&body[0], x_var, licm_var) {
         return None;
     }
 
-    // Match! Replace with: Bind { var: x, value: RenderedCall { "vec![val; n as usize]" } }
-    // We can't render here, so use a Call to a synthetic runtime function
-    // Better: use List { elements } with n copies... no, that's not possible at IR level.
-    // Use RenderedCall as a placeholder that the walker outputs verbatim.
-    // But we need to render `val` and `n`. Use a hack: store them in the RenderedCall.
-    // Actually, cleanest: emit `(0..n).map(|_| val).collect::<Vec<_>>()`  via IterChain!
-
-    // Emit list.repeat(val, n) — target-agnostic, StdlibLowering handles Rust vs WASM
     let repeat_expr = IrExpr {
         kind: IrExprKind::Call {
             target: CallTarget::Module {
@@ -293,7 +225,6 @@ fn try_detect_vec_init(s1: &IrStmt, s2: &IrStmt, s3: &IrStmt) -> Option<IrStmt> 
     })
 }
 
-/// swap: let tmp = xs[a]; xs[a] = xs[b]; xs[b] = tmp
 fn try_detect_swap(s1: &IrStmt, s2: &IrStmt, s3: &IrStmt) -> Option<IrStmt> {
     let IrStmtKind::Bind { var: tmp_var, value: bind_val, .. } = &s1.kind else { return None; };
     let IrExprKind::IndexAccess { object: obj1, index: idx_a } = &bind_val.kind else { return None; };
@@ -310,7 +241,6 @@ fn try_detect_swap(s1: &IrStmt, s2: &IrStmt, s3: &IrStmt) -> Option<IrStmt> {
     let IrExprKind::Var { id: tmp_id } = &tmp_val.kind else { return None; };
     if tmp_id != tmp_var { return None; }
 
-    // Verify index structural equality via Debug
     if format!("{:?}", idx_a) != format!("{:?}", idx_a2) { return None; }
     if format!("{:?}", idx_b) != format!("{:?}", idx_b2) { return None; }
 
@@ -320,7 +250,6 @@ fn try_detect_swap(s1: &IrStmt, s2: &IrStmt, s3: &IrStmt) -> Option<IrStmt> {
     })
 }
 
-/// reverse block: var lo=0; var hi=end; while(lo<hi) { swap(xs,lo,hi); lo++; hi-- }
 fn try_detect_reverse_block(s1: &IrStmt, s2: &IrStmt, s3: &IrStmt) -> Option<IrStmt> {
     let IrStmtKind::Bind { var: lo_id, value: lo_val, mutability: Mutability::Var, .. } = &s1.kind else { return None; };
     let IrExprKind::LitInt { value: 0 } = &lo_val.kind else { return None; };
@@ -335,14 +264,12 @@ fn try_detect_reverse_block(s1: &IrStmt, s2: &IrStmt, s3: &IrStmt) -> Option<IrS
     if body.len() != 5 {
         return None;
     }
-    // body[3] / body[4]: the cursors close in by one per iteration.
     if !is_step_by_one(&body[3], lo_id, BinOp::AddInt) {
         return None;
     }
     if !is_step_by_one(&body[4], hi_id, BinOp::SubInt) {
         return None;
     }
-    // body[0..3]: the three-statement swap of xs[lo] and xs[hi].
     let xs_id = swapped_list(&body[0..3], lo_id, hi_id)?;
 
     Some(IrStmt {
@@ -351,14 +278,12 @@ fn try_detect_reverse_block(s1: &IrStmt, s2: &IrStmt, s3: &IrStmt) -> Option<IrS
     })
 }
 
-/// `lo < hi`, with exactly those two variables on those two sides.
 fn is_lt_of(cond: &IrExpr, lo_id: &VarId, hi_id: &VarId) -> bool {
     let IrExprKind::BinOp { op: BinOp::Lt, left, right } = &cond.kind else { return false };
     matches!(&left.kind, IrExprKind::Var { id } if id == lo_id)
         && matches!(&right.kind, IrExprKind::Var { id } if id == hi_id)
 }
 
-/// `v = v ± 1` for the given variable and direction.
 fn is_step_by_one(stmt: &IrStmt, v: &VarId, op: BinOp) -> bool {
     let IrStmtKind::Assign { var, value } = &stmt.kind else { return false };
     if var != v {
@@ -370,13 +295,6 @@ fn is_step_by_one(stmt: &IrStmt, v: &VarId, op: BinOp) -> bool {
         && matches!(&right.kind, IrExprKind::LitInt { value: 1 })
 }
 
-/// The three-statement `xs[lo] ⇄ xs[hi]` swap:
-///
-/// ```text
-/// let tmp = xs[lo]; xs[lo] = xs[hi]; xs[hi] = tmp
-/// ```
-///
-/// Returns the list being swapped, which must be the same binding throughout.
 fn swapped_list(stmts: &[IrStmt], lo_id: &VarId, hi_id: &VarId) -> Option<VarId> {
     let IrStmtKind::Bind { var: tmp_var, value: bind_val, .. } = &stmts[0].kind else { return None; };
     let IrExprKind::IndexAccess { object, index: swap_lo } = &bind_val.kind else { return None; };
@@ -398,9 +316,6 @@ fn swapped_list(stmts: &[IrStmt], lo_id: &VarId, hi_id: &VarId) -> Option<VarId>
     Some(*xs_id)
 }
 
-/// `for i in 0..end { <one statement> }` as a statement — the loop shape both
-/// the rotate and the copy idioms are built on. Returns the loop variable, the
-/// exclusive end, and the single-statement body.
 fn simple_zero_range_loop(stmt: &IrStmt) -> Option<(VarId, &IrExpr, &[IrStmt])> {
     let IrStmtKind::Expr { expr: for_expr } = &stmt.kind else { return None };
     let IrExprKind::ForIn { var, iterable, body, var_tuple } = &for_expr.kind else { return None };
@@ -414,7 +329,6 @@ fn simple_zero_range_loop(stmt: &IrStmt) -> Option<(VarId, &IrExpr, &[IrStmt])> 
     Some((*var, end, body))
 }
 
-/// `xs[i] = xs[i + 1]` — one step of the rotate-left shift.
 fn is_shift_left_by_one(stmt: &IrStmt, xs_id: &VarId, loop_var: &VarId) -> bool {
     let IrStmtKind::IndexAssign { target, index, value } = &stmt.kind else { return false };
     if target != xs_id || !matches!(&index.kind, IrExprKind::Var { id } if id == loop_var) {
@@ -429,7 +343,6 @@ fn is_shift_left_by_one(stmt: &IrStmt, xs_id: &VarId, loop_var: &VarId) -> bool 
         && matches!(&right.kind, IrExprKind::LitInt { value: 1 })
 }
 
-/// rotate: p0=xs[0]; for i in 0..r { xs[i]=xs[i+1] }; xs[r]=p0
 fn try_detect_rotate(s1: &IrStmt, s2: &IrStmt, s3: &IrStmt) -> Option<IrStmt> {
     let IrStmtKind::Bind { var: p0_var, value: bind_val, .. } = &s1.kind else { return None; };
     let IrExprKind::IndexAccess { object: obj1, index: idx0 } = &bind_val.kind else { return None; };
@@ -445,7 +358,6 @@ fn try_detect_rotate(s1: &IrStmt, s2: &IrStmt, s3: &IrStmt) -> Option<IrStmt> {
     if xs3 != xs_id { return None; }
     if !matches!(&p0_val.kind, IrExprKind::Var { id } if id == p0_var) { return None; }
 
-    // r_idx should match end
     if format!("{:?}", r_idx) != format!("{:?}", end) { return None; }
 
     Some(IrStmt {
@@ -454,7 +366,6 @@ fn try_detect_rotate(s1: &IrStmt, s2: &IrStmt, s3: &IrStmt) -> Option<IrStmt> {
     })
 }
 
-/// copy loop: for i in 0..n { xs[i] = ys[i] }
 fn try_detect_copy_loop(loop_var: VarId, iterable: &IrExpr, body_stmt: &IrStmt) -> Option<IrExpr> {
     let IrExprKind::Range { start, end, inclusive } = &iterable.kind else { return None; };
     if *inclusive { return None; }
@@ -468,7 +379,6 @@ fn try_detect_copy_loop(loop_var: VarId, iterable: &IrExpr, body_stmt: &IrStmt) 
     if !matches!(&val_idx.kind, IrExprKind::Var { id } if *id == loop_var) { return None; }
     if xs_id == ys_id { return None; }
 
-    // Emit as a Block containing a single ListCopySlice stmt, returning Unit
     Some(IrExpr {
         kind: IrExprKind::Block {
             stmts: vec![IrStmt {
@@ -482,8 +392,6 @@ fn try_detect_copy_loop(loop_var: VarId, iterable: &IrExpr, body_stmt: &IrStmt) 
     })
 }
 
-/// `(g) => list.len(g)`: a one-parameter lambda whose body is the length of
-/// that parameter (through the `&` / clone the passes may have wrapped it in).
 fn is_len_of_param(lambda: &IrExpr) -> bool {
     let IrExprKind::Lambda { params, body, .. } = &lambda.kind else { return false };
     let [(param, _)] = params.as_slice() else { return false };

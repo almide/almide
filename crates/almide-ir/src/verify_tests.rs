@@ -1,5 +1,3 @@
-// ── Tests ───────────────────────────────────────────────────────
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -70,7 +68,7 @@ mod tests {
 
     #[test]
     fn detects_var_id_out_of_bounds() {
-        let vt = VarTable::new(); // empty table
+        let vt = VarTable::new();
         let body = var_expr(VarId(99), Ty::Int);
         let prog = make_program(vec![make_fn("main", body)], vt);
         let errors = verify_program(&prog);
@@ -80,7 +78,7 @@ mod tests {
 
     #[test]
     fn assign_checks_var_id_bounds() {
-        let vt = VarTable::new(); // empty
+        let vt = VarTable::new();
         let body = IrExpr {
             kind: IrExprKind::Block {
                 stmts: vec![IrStmt {
@@ -122,7 +120,7 @@ mod tests {
                         end: Box::new(lit_int(10)),
                         inclusive: false,
                     },
-                    ty: Ty::Int, // simplified
+                    ty: Ty::Int,
                     span: None, def_id: None,
                 }),
                 body: vec![IrStmt {
@@ -189,7 +187,6 @@ mod tests {
     fn verifies_pattern_var_ids() {
         let mut vt = VarTable::new();
         let _x = vt.alloc("x".into(), Ty::Int, Mutability::Let, None);
-        // Pattern references VarId(99) which doesn't exist
         let body = IrExpr {
             kind: IrExprKind::Match {
                 subject: Box::new(lit_int(1)),
@@ -213,8 +210,8 @@ mod tests {
         let mut main_vt = VarTable::new();
         let _x = main_vt.alloc("x".into(), Ty::Int, Mutability::Let, None);
 
-        let mod_vt = VarTable::new(); // empty
-        let mod_body = var_expr(VarId(99), Ty::Int); // out of bounds in module table
+        let mod_vt = VarTable::new();
+        let mod_body = var_expr(VarId(99), Ty::Int);
 
         let prog = IrProgram {
             functions: vec![make_fn("main", lit_int(0))],
@@ -421,7 +418,6 @@ mod tests {
     #[test]
     fn pow_int_type_consistency() {
         let vt = VarTable::new();
-        // PowInt with Int operands — should pass
         let body = IrExpr {
             kind: IrExprKind::BinOp {
                 op: BinOp::PowInt,
@@ -434,7 +430,6 @@ mod tests {
         let prog = make_program(vec![make_fn("main", body)], vt);
         assert!(verify_program(&prog).is_empty());
 
-        // PowInt with Float operand — should fail
         let vt2 = VarTable::new();
         let body2 = IrExpr {
             kind: IrExprKind::BinOp {
@@ -463,7 +458,6 @@ mod tests {
             ty: Ty::Unit,
             span: None, def_id: None,
         };
-        // Create program with a module that has a "helper" function but not "nonexistent"
         let mod_fn = make_fn("helper", lit_int(0));
         let prog = IrProgram {
             functions: vec![make_fn("main", body)],
@@ -532,7 +526,6 @@ mod tests {
 
     #[test]
     fn allows_call_to_stdlib_module() {
-        // stdlib modules (like "string") are not in known_module_functions — should not error
         let vt = VarTable::new();
         let body = IrExpr {
             kind: IrExprKind::Call {

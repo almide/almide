@@ -1,9 +1,3 @@
-//! One pass over a function body that validates it (the standard wasm
-//! validation algorithm, restricted to the closed set) and translates it into
-//! the flat IR (REQ-VM-3). An opcode outside the set, a multi-value block, an
-//! f32 block type, an ill-typed operand or a body with values left over is a
-//! `LoadError`: nothing this VM cannot justify reaches the interpreter.
-
 use crate::error::LoadError;
 use crate::ir::{Call, Instr, LOADS, STORES, V128_LOAD, V128_STORE, VECTOR_BYTES};
 use crate::numeric::{self, Semantics};
@@ -49,11 +43,8 @@ struct Ctrl {
     result: Option<ValType>,
     height: usize,
     unreachable: bool,
-    /// Where a branch to a loop label lands.
     start: u32,
-    /// Branches (and the else arm's jump) waiting for this block's end.
     pending: Vec<usize>,
-    /// The `BrUnless` an `if` emitted, until its else or end is known.
     if_jump: Option<usize>,
 }
 
@@ -82,9 +73,6 @@ pub fn translate(ctx: &Context, ty: &FuncType, body: &mut Reader) -> R<Body> {
     Ok(Body { params: ty.params.len() as u32, locals: count, code: tr.code, max_height: tr.max as u32 })
 }
 
-/// A body's local types as runs — `(end, type)`, `end` exclusive — so a
-/// declared count costs one entry however large it is, and the memory a
-/// module takes to load stays proportional to its bytes.
 struct Locals(Vec<(u32, ValType)>);
 
 impl Locals {
@@ -125,7 +113,6 @@ impl Ctrl {
         Ctrl { kind, result, height, unreachable: false, start, pending: Vec::new(), if_jump: None }
     }
 
-    /// The value a branch to this label carries: a loop label takes none.
     fn label_value(&self) -> Option<ValType> {
         if self.kind == Kind::Loop { None } else { self.result }
     }
@@ -135,7 +122,6 @@ struct Tr<'c, 'm> {
     ctx: &'c Context<'m>,
     locals: Locals,
     result: Option<ValType>,
-    /// `None` is a value of unknown type (after an unconditional branch).
     stack: Vec<Option<ValType>>,
     ctrls: Vec<Ctrl>,
     code: Vec<Instr>,
@@ -197,8 +183,6 @@ impl Tr<'_, '_> {
         Ok(self.ctrls.len() - 1 - depth)
     }
 
-    /// Emit a branch to the label `depth` levels out, patched later when it
-    /// jumps forward.
     fn branch(&mut self, depth: u32, conditional: bool, r: &Reader) -> R<()> {
         let at = self.label(depth, r)?;
         let (kind, start, height, value) = {
@@ -214,8 +198,6 @@ impl Tr<'_, '_> {
         Ok(())
     }
 
-    /// A block type: `0x40` (empty) or one value-type byte. A type-index
-    /// block type (multi-value) and the f32 byte are outside the set.
     fn block_type(&mut self, r: &mut Reader) -> R<Option<ValType>> {
         let at = r.offset();
         match r.byte()? {
@@ -226,7 +208,6 @@ impl Tr<'_, '_> {
         }
     }
 
-    /// The values a block leaves must be exactly its result.
     fn check_block_end(&mut self, r: &Reader) -> R<()> {
         if let Some(t) = self.top().result {
             self.pop_expect(t, r)?;
@@ -385,7 +366,6 @@ impl Tr<'_, '_> {
             return r.fail("an `if` without `else` cannot produce a value");
         }
         if self.top().kind == Kind::Func {
-            // a branch to the function's own label returns
             let ret = self.here();
             let c = self.ctrls.pop().expect("the function frame");
             for at in c.pending {
@@ -424,7 +404,7 @@ impl Tr<'_, '_> {
         let tail = op == 0x12 || op == 0x13;
         let index = r.u32()?;
         let ty = if indirect {
-            self.zero_index(r)?; // table index 0
+            self.zero_index(r)?;
             if !self.ctx.has_table {
                 return r.fail("call_indirect in a module without a table");
             }
@@ -547,12 +527,6 @@ impl Tr<'_, '_> {
         }
     }
 
-    /// The two vector instructions (REQ-VM-2). A vector is two cells, pushed
-    /// together and popped together: every other pop names the type it
-    /// takes, and the two that do not (`drop`, `select`) refuse a vector's
-    /// half, so `v128.store` is the only instruction that consumes one. A
-    /// vector's halves therefore never part, and no block or branch height
-    /// falls between them.
     fn vector(&mut self, r: &mut Reader) -> R<()> {
         let sub = r.u32()?;
         match sub {
@@ -576,8 +550,6 @@ impl Tr<'_, '_> {
         }
     }
 
-    /// `what` pops a value whatever its type: it may not take one cell of a
-    /// two-cell vector.
     fn not_half_a_vector(&self, popped: Option<ValType>, what: &str, r: &Reader) -> R<()> {
         if popped == Some(ValType::V128) {
             return r.fail(format!("{what} takes a vector, which only v128.store consumes"));
@@ -599,8 +571,6 @@ impl Tr<'_, '_> {
         if self.ctx.has_memory { Ok(()) } else { r.fail("a memory instruction in a module without a memory") }
     }
 
-    /// A memory or table index that must be 0 (one memory, one table),
-    /// in any valid LEB128 spelling of 0.
     fn zero_index(&mut self, r: &mut Reader) -> R<()> {
         if r.u32()? != 0 { r.fail("a memory or table index is not 0") } else { Ok(()) }
     }

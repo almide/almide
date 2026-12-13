@@ -1,27 +1,7 @@
-//! #3155: SPEC.md §2.1 / GRAMMAR.md promise that an operator may open a
-//! continuation line. `??` could not, and neither could `<` or `>`: the
-//! newline lookahead was a hand-kept list beside the binding-power table,
-//! and the two had drifted apart.
-//!
-//! This gate asks the PARSER which spellings are binary operators instead of
-//! keeping a third list. Every operator and keyword spelling the lexer knows
-//! (scraped from its two tables, so a new operator is enrolled the moment it
-//! gets a lexer row) is tried as `a OP b` on one line. Each spelling that
-//! parses there as a two-operand node is a member of the family, and the same
-//! expression with OP at the head of the next line must parse to the
-//! IDENTICAL tree — same node, same nesting, same diagnostics. One `#[test]`
-//! cell per member, so a red names its operator.
-//!
-//! The deliberate exception is `...`: a line-initial `...` is a spread inside a
-//! multiline record or list literal, so an inclusive range cannot break before
-//! it (Parser::INFIX_TOKENS). It is asserted NOT to continue, so the exception
-//! cannot widen silently either.
-
 use almide::ast::{Decl, ExprKind, Stmt};
 use almide::lexer::Lexer;
 use almide::parser::Parser;
 
-/// Every spelling in the lexer's KEYWORDS and OPERATORS tables.
 fn lexer_spellings() -> Vec<String> {
     let path = format!("{}/crates/almide-syntax/src/lexer.rs", env!("CARGO_MANIFEST_DIR"));
     let text = std::fs::read_to_string(&path).expect("read lexer.rs");
@@ -30,7 +10,6 @@ fn lexer_spellings() -> Vec<String> {
         let rest = &text[i + 2..];
         let Some(end) = rest.find('"') else { continue };
         let spelling = &rest[..end];
-        // Only table rows: `("<spelling>", TokenType::…`.
         let is_row = rest[end + 1..].starts_with(", TokenType::");
         if is_row && !spelling.is_empty() && !out.iter().any(|s: &String| s == spelling) {
             out.push(spelling.to_string());
@@ -39,9 +18,6 @@ fn lexer_spellings() -> Vec<String> {
     out
 }
 
-/// Parse `src`, returning the `let v = …` value's tree as JSON (ids and spans
-/// are not serialized) and the diagnostic codes, or `None` when the parse
-/// failed or did not produce that let.
 fn let_value(src: &str) -> Option<(serde_json::Value, Vec<String>)> {
     let mut parser = Parser::new(Lexer::tokenize(src)).with_file("matrix.almd");
     let prog = parser.parse().ok()?;
@@ -51,8 +27,6 @@ fn let_value(src: &str) -> Option<(serde_json::Value, Vec<String>)> {
         _ => None,
     })?;
     let ExprKind::Block { stmts, expr } = &body.kind else { return None };
-    // The shape is exactly `let v = …` then the tail `v`: a continuation that
-    // failed to join leaves an extra statement behind.
     if stmts.len() != 1 || expr.is_none() {
         return None;
     }
@@ -68,8 +42,6 @@ fn continued(op: &str) -> String {
     format!("fn f() -> Int = {{\n  let v = a\n    {op} b\n  v\n}}\n")
 }
 
-/// A two-operand node with `a` and `b` as its operands — the one-line parse of
-/// `a OP b` for a binary (or postfix-binary, `??`) operator.
 fn is_binary_family(tree: &serde_json::Value) -> bool {
     let kind = tree.get("kind").and_then(|k| k.as_str()).unwrap_or("");
     let names: Vec<&str> = ["left", "right", "start", "end", "expr", "fallback"]
@@ -80,7 +52,6 @@ fn is_binary_family(tree: &serde_json::Value) -> bool {
     !matches!(kind, "member" | "call" | "ident") && names == ["a", "b"]
 }
 
-/// The family, as the parser defines it.
 fn binary_family() -> Vec<String> {
     lexer_spellings()
         .into_iter()
@@ -88,15 +59,11 @@ fn binary_family() -> Vec<String> {
         .collect()
 }
 
-/// The spellings the matrix below has a cell for. A new binary operator must
-/// get a cell here — `the_matrix_names_every_binary_operator` fails until it
-/// does, so the family can only grow WITH its continuation check.
 const CELLS: &[&str] = &[
     "or", "and", "==", "!=", "<", "<=", ">", ">=", "|>", ">>", "..<", "...", "..", "..=", "+", "-",
     "++", "*", "/", "%", "^", "**", "??", "&&", "||",
 ];
 
-/// The one family member that may NOT open a line, and why.
 const NO_CONTINUATION: &[(&str, &str)] =
     &[("...", "a line-initial `...` is a spread in a multiline record/list literal")];
 
@@ -164,14 +131,10 @@ cells! {
     caret_continues => "^",
     star_star_continues => "**",
     unwrap_or_continues => "??",
-    // `&&` / `||` are not Almide; they are reported once and read as `and` /
-    // `or`, so a line opened by one recovers the same way.
     amp_amp_continues => "&&",
     pipe_pipe_continues => "||",
 }
 
-/// `??`'s own line rule (E038, #1112) is untouched: the FALLBACK must still
-/// start on the `??` line, or the next statement would be swallowed.
 #[test]
 fn a_leading_qq_still_needs_its_fallback_on_its_line() {
     let src = "fn f() -> Int = {\n  let v = a\n    ??\n  b\n  v\n}\n";
@@ -183,9 +146,6 @@ fn a_leading_qq_still_needs_its_fallback_on_its_line() {
     );
 }
 
-/// A pipe chain closed by a leading `??` is the issue's own shape: `??` takes
-/// the chain's result (an infix level below `|>` since dialect 16, #4531),
-/// exactly as it does written on one line.
 #[test]
 fn a_leading_qq_closes_a_multiline_pipe_chain() {
     let src = |body: &str| format!("fn f() -> Int = {{\n  let v = {body}\n  v\n}}\n");

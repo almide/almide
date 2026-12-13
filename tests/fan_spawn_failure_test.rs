@@ -1,26 +1,9 @@
-//! A `fan { }` arm whose thread cannot start runs inline (#4141, C-004).
-//!
-//! Native `fan` started every arm with `Scope::spawn`, which panics when the OS
-//! refuses the thread: a recursive two-arm fan of depth 11 under
-//! `ulimit -u 2048` (Linux), or of depth 17 on a stock macOS, ended in exit 101
-//! with `failed to spawn thread` and a std source path on stderr. Fan semantics
-//! are the sequential evaluation (ADR-0024 D1), so an arm that gets no thread
-//! runs on the thread that reached it, and the program answers what it answers
-//! with threads.
-//!
-//! The refusal is injected portably: `RUST_MIN_STACK` sets the stack every
-//! spawned Rust thread asks for, and one PiB is a stack no machine maps, so
-//! every arm spawn fails (EAGAIN/ENOMEM) on Linux and macOS alike, whatever the
-//! process limit. The main thread is not spawned and is unaffected.
-
 use std::process::Command;
 
 fn almide() -> String {
     std::env::var("ALMIDE_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_almide").to_string())
 }
 
-/// Every leaf prints its path, so the arm order of the output is visible: a
-/// fallback that ran an arm out of order, or lost a timeline, changes stdout.
 const PROGRAM: &str = r#"effect fn f(n: Int, tag: String) -> Int = if n == 0 then {
   println(tag)
   1
@@ -90,10 +73,6 @@ fn a_refused_arm_thread_runs_the_arm_inline() {
     }
 }
 
-/// The issue's shape on a real limit: Linux counts threads against
-/// `RLIMIT_NPROC`, so a depth-12 fan under `ulimit -u 512` runs out of
-/// threads. Skipped where the shell or the limit does not apply (macOS counts
-/// processes only; root ignores the limit).
 #[cfg(target_os = "linux")]
 #[test]
 fn a_recursive_fan_under_a_process_limit_answers() {
@@ -120,7 +99,6 @@ fn a_recursive_fan_under_a_process_limit_answers() {
         "build failed:\n{}",
         String::from_utf8_lossy(&b.stderr)
     );
-    // bash: dash, Ubuntu's sh, has no `ulimit -u`
     let out = Command::new("bash")
         .arg("-c")
         .arg(format!("ulimit -u 512 && exec {}", bin.display()))
@@ -139,14 +117,6 @@ fn a_recursive_fan_under_a_process_limit_answers() {
     assert_eq!(String::from_utf8_lossy(&out.stdout), "4096\n");
 }
 
-/// The bound itself (#4141): fan arms (and line-fold workers) share one pool
-/// of live threads, one per available CPU and at most `ALMIDE_FAN_THREADS`;
-/// an arm past it runs inline. A depth-10 two-arm fan asks for 1023 arm
-/// threads at once; its leaves churn long enough that every thread it holds
-/// is alive at the same time, and `/proc/<pid>/task` is sampled until it
-/// exits. The answer must not change. Negative control: with the bound check
-/// in `almide_fan_spawn` removed, the peak is the whole tree (hundreds of
-/// threads) and this test fails.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_deep_fan_holds_at_most_one_arm_thread_per_cpu() {
@@ -211,8 +181,6 @@ effect fn main() -> Unit = {
         let out = child.wait_with_output().expect("output");
         assert_eq!(out.status.code(), Some(0), "ALMIDE_FAN_THREADS={cap:?}: {}", String::from_utf8_lossy(&out.stderr));
         assert_eq!(String::from_utf8_lossy(&out.stdout), "1024\n", "ALMIDE_FAN_THREADS={cap:?}");
-        // the main thread, the arm threads, and room for an arm thread that
-        // has left the pool but not yet left the kernel's task list
         let limit = 1 + 2 * arms + 1;
         assert!(
             peak <= limit,
@@ -222,12 +190,6 @@ effect fn main() -> Unit = {
     }
 }
 
-/// #4618: `ALMIDE_FAN_SEQUENTIAL=1` is the sequential oracle for `fan { }`
-/// blocks too: no arm gets a thread, every arm runs inline in arm order. It
-/// used to serialize only `fan.*` calls, so a block fan under it still ran
-/// its arms on threads. The deep fan below, sampled the same way, must hold
-/// nothing but its main thread and print the same answer; without the switch
-/// it takes arm threads (the negative half).
 #[cfg(target_os = "linux")]
 #[test]
 fn the_sequential_switch_runs_block_fan_arms_inline() {

@@ -1,4 +1,3 @@
-//! #2106: comments survive, retain their owner, and formatting is idempotent.
 use almide::{fmt, lexer::Lexer, parser::Parser};
 
 fn format(source: &str) -> String {
@@ -36,10 +35,6 @@ fn comments_survive_variant_record_call_and_tuple_containers() {
     }
 }
 
-/// #1404's rule is what decides the container's shape: only a comment that
-/// cannot share a line forces physical lines. An inline `/* */` leading a
-/// member leaves the container on one line, next to the member its author
-/// wrote it against — in every bracket kind, and stably across passes.
 #[test]
 fn an_inline_leading_block_comment_keeps_its_container_on_one_line() {
     for (source, want) in [
@@ -65,8 +60,6 @@ fn an_inline_leading_block_comment_keeps_its_container_on_one_line() {
     }
 }
 
-/// The twin: a `//` in the same position still forces the physical lines
-/// #2106 added, so the two rules cannot collapse into one.
 #[test]
 fn an_own_line_leading_comment_still_breaks_its_container() {
     let output = format("fn add(a: Int, b: Int) -> Int = a + b\nfn f() -> Int = add(\n// why\n1, 2)");

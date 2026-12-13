@@ -78,8 +78,6 @@ impl<T> std::ops::DerefMut for AlmideBox<T> {
     }
 }
 
-/// One queued step of a deep walk: the operand addresses and the
-/// monomorphic function that finishes it.
 // SAFETY: (the three step types): each pairs an address with the one
 // monomorphic fn that reads it as its own T; the steps are built only below,
 // from live cells, and each is run exactly once by the outermost walk.
@@ -91,12 +89,9 @@ std::thread_local! {
     static ALMIDE_BOX_DROP_Q: std::cell::Cell<*mut Vec<AlmideBoxDropStep>> = const { std::cell::Cell::new(std::ptr::null_mut()) };
     static ALMIDE_BOX_CLONE_Q: std::cell::Cell<*mut Vec<AlmideBoxCloneStep>> = const { std::cell::Cell::new(std::ptr::null_mut()) };
     static ALMIDE_BOX_EQ_Q: std::cell::Cell<*mut Vec<AlmideBoxEqStep>> = const { std::cell::Cell::new(std::ptr::null_mut()) };
-    // The drops held while a clone walk runs (#5165): non-null exactly when
-    // ALMIDE_BOX_CLONE_Q is, pointing at the outermost clone's list.
     static ALMIDE_BOX_HELD_DROPS: std::cell::Cell<*mut Vec<AlmideBoxDropStep>> = const { std::cell::Cell::new(std::ptr::null_mut()) };
 }
 
-/// Restores a queue slot to "no walk running" however the walk ends.
 struct AlmideBoxQueueReset<Q: 'static>(&'static std::thread::LocalKey<std::cell::Cell<*mut Vec<Q>>>);
 
 impl<Q: 'static> Drop for AlmideBoxQueueReset<Q> {
@@ -105,12 +100,6 @@ impl<Q: 'static> Drop for AlmideBoxQueueReset<Q> {
     }
 }
 
-/// While a walk runs, its queue is reached ONLY through the slot's pointer —
-/// a nested call's push and the outer walk's pop alike (#4303). The outer walk
-/// using its `work` by name between steps retags it, which ends the pointer the
-/// slot holds under Stacked Borrows, so the next nested push was undefined
-/// behaviour Miri reported on every deep recursive-type program.
-/// `Some(step)` back means no walk is running: the caller starts one.
 #[inline(always)]
 fn almide_box_q_push<Q: 'static>(slot: &'static std::thread::LocalKey<std::cell::Cell<*mut Vec<Q>>>, step: Q) -> Option<Q> {
     let w = slot.with(|q| q.get());
@@ -121,7 +110,6 @@ fn almide_box_q_push<Q: 'static>(slot: &'static std::thread::LocalKey<std::cell:
     }
 }
 
-/// The outer walk's next step, popped through the slot's pointer.
 #[inline(always)]
 fn almide_box_q_pop<Q: 'static>(slot: &'static std::thread::LocalKey<std::cell::Cell<*mut Vec<Q>>>) -> Option<Q> {
     let w = slot.with(|q| q.get());
@@ -134,8 +122,6 @@ unsafe fn almide_box_free<T>(p: *mut u8) {
     drop(std::boxed::Box::from_raw(p as *mut T));
 }
 
-/// Frees one box's cell: queued behind the drop walk already running on this
-/// thread, or as the outermost walk that drains what its nested drops queue.
 fn almide_box_drop_walk(step: AlmideBoxDropStep) {
     let Some(step) = almide_box_q_push(&ALMIDE_BOX_DROP_Q, step) else { return };
     let mut work: Vec<AlmideBoxDropStep> = Vec::new();
@@ -153,10 +139,6 @@ fn almide_box_drop_walk(step: AlmideBoxDropStep) {
 impl<T> Drop for AlmideBox<T> {
     fn drop(&mut self) {
         let step: AlmideBoxDropStep = (self.almide_p.as_ptr() as *mut u8, almide_box_free::<T>);
-        // While a clone walk runs on this thread, a box dropped in it may be
-        // one of its copies whose cell no step has written yet: a marking
-        // window's list clone drops each element's clone at once (#5165).
-        // Its drop is held until the outermost clone has written every cell.
         let Some(step) = almide_box_q_push(&ALMIDE_BOX_HELD_DROPS, step) else { return };
         almide_box_drop_walk(step);
     }
@@ -170,9 +152,6 @@ unsafe fn almide_box_clone_into<T: Clone>(src: *const u8, dst: *mut u8) {
 
 impl<T: Clone> Clone for AlmideBox<T> {
     fn clone(&self) -> Self {
-        // The copy's cell is written by the step, before anything reads it:
-        // the outermost clone drains every queued step before it returns, and
-        // frees a copy dropped in the meantime only after that (#5165).
         let cell = std::ptr::NonNull::from(std::boxed::Box::leak(std::boxed::Box::new(std::mem::MaybeUninit::<T>::uninit()))).cast::<T>();
         let step: AlmideBoxCloneStep = (self.almide_p.as_ptr() as *const u8, cell.as_ptr() as *mut u8, almide_box_clone_into::<T>);
         if let Some(step) = almide_box_q_push(&ALMIDE_BOX_CLONE_Q, step) {
@@ -191,8 +170,6 @@ impl<T: Clone> Clone for AlmideBox<T> {
                     unsafe { f(s, d) };
                 }
             }
-            // Every cell is written now and no walk is running: the drops the
-            // walk held run as ordinary drops.
             for step in held {
                 almide_box_drop_walk(step);
             }
@@ -207,9 +184,6 @@ unsafe fn almide_box_eq_at<T: PartialEq>(a: *const u8, b: *const u8) -> bool {
 }
 
 impl<T: PartialEq> PartialEq for AlmideBox<T> {
-    /// Structural `==` is the conjunction of its leaves, so a nested
-    /// comparison may answer `true` for now and run later: the outermost
-    /// one folds every queued step into its verdict.
     fn eq(&self, other: &Self) -> bool {
         let step: AlmideBoxEqStep = (self.almide_p.as_ptr() as *const u8, other.almide_p.as_ptr() as *const u8, almide_box_eq_at::<T>);
         let Some(step) = almide_box_q_push(&ALMIDE_BOX_EQ_Q, step) else { return true };

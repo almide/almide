@@ -1,22 +1,9 @@
-//! #4226: `process.exit(n)` as the tail of a match arm or an `if` branch of a
-//! value-returning `effect fn` rendered as `Ok::<(), String>(almide_rt_process_exit(n))`
-//! in the standard Rust codegen, against the fn's `Result<i64, _>` (rustc E0308),
-//! while `almide check` accepted the program. The call is `Never`-typed: it
-//! yields no value to wrap, so its `!` must reach the fn's channel bare, as a
-//! `panic` tail does (#3118) and a guard else does (#1541).
-//!
-//! `almide run` ships these programs through the v1 render, which never had
-//! the bug, so the pin is on the codegen's own output (`--target rust`), the
-//! route a program the v1 render walls takes: it must compile warning-free,
-//! print what the taken arm yields and exit with the code `process.exit` asks for.
-
 use std::process::Command;
 
 fn almide_bin() -> String {
     std::env::var("ALMIDE_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_almide").to_string())
 }
 
-/// Emit `src` through `--target rust`, compile it with rustc and run it.
 fn emit_compile_run(name: &str, src: &str) -> (String, Option<i32>) {
     let dir = std::env::temp_dir().join(format!("almide-4226-{}-{name}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("mkdir");

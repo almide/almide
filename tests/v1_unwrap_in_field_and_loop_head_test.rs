@@ -1,15 +1,5 @@
-//! A `!` nested in a record literal's field (`ok(Param { name: .., ty: parse(..)! })`)
-//! or under a call in a `for` head (`for part in string.split(read(p)!, sep)`).
-//! The ordered lift that turns a nested `!` into a `let` before its statement
-//! walked calls, tuples, lists and operators but neither record fields nor a
-//! loop's iterable, so the first fell to "heap-result `match` outside the
-//! executable subset" and the second to "unwrap `!` in a call-argument
-//! position". Both are now lifted like an argument: operands written before
-//! the `!` are bound first, in order.
 use std::process::Command;
 
-/// The record-field `!` in a match arm of a Result fn, and the `!` under two
-/// calls in a loop head, each with its failing input.
 const SHAPE: &str = r##"type Param = { name: String, ty: String }
 
 fn parse_ty(s: String) -> Result[String, String] =
@@ -56,9 +46,6 @@ effect fn main() -> Unit = {
 
 const SHAPE_STDOUT: &str = "ok x: Int\nerr parameter without a type: `x`\nerr empty type\npart ab\npart cde\n5\nerr no words\n";
 
-/// Order of evaluation: a field written before the failing `!` has already
-/// run when the error propagates, one written after it never runs, and a
-/// failing `!` in an inner loop head stops the outer loop.
 const CONTROL: &str = r##"type Pair = { left: String, right: String }
 
 fn note(tag: String) -> Result[String, String] = {

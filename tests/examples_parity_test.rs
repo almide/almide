@@ -1,26 +1,6 @@
-//! Every example is either BYTE-IDENTICAL across targets or says why not.
-//!
-//! `examples/` is the shop window: the programs a newcomer runs first, and the
-//! programs that silently rot first. Minesweeper proved it — its wasm build
-//! carried an empty 81-cell minefield for months (#810's census found it),
-//! because nothing executed the examples on the wasm leg. This gate
-//! institutionalizes the lesson, with the same discipline as the wasm skip
-//! ledger: every `examples/*.almd` must appear in exactly one list —
-//!
-//! - [`PARITY`]: deterministic, input-free — `almide run` on BOTH targets must
-//!   produce byte-identical stdout and exit code, on every `cargo test`.
-//! - [`LEDGERED`]: a declared reason it cannot byte-compare today (stdin,
-//!   network, filesystem, an LLM API, or a named subset issue). A row here is
-//!   a fact, not a parking spot — when the blocker lands, the file moves up.
-//!
-//! A NEW example that lands in neither list fails the roster test, so nothing
-//! ships unverified-by-default again. `*_test.almd` files are exempt: they run
-//! under `almide test` on both targets already.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// Deterministic, input-free examples: byte-identical native == wasm, asserted.
 const PARITY: &[&str] = &[
     "balanced-parens.almd",
     "binary-search.almd",
@@ -32,7 +12,6 @@ const PARITY: &[&str] = &[
     "roman-numeral.almd",
 ];
 
-/// Why the rest cannot byte-compare today.
 const LEDGERED: &[(&str, &str)] = &[
     ("almide-grep.almd", "reads files + argv"),
     ("api-client.almd", "network (HTTP)"),
@@ -53,11 +32,6 @@ fn almide() -> &'static str {
     env!("CARGO_BIN_EXE_almide")
 }
 
-/// The wasm leg shells out to the `wasmtime` CLI (src/cli/commands.rs). CI
-/// installs it on the Linux jobs — where this gate ENFORCES — but not on the
-/// windows/macos matrix builds, and a byte-parity check cannot run without the
-/// wasm executor. Skip LOUDLY there rather than fail on a missing tool: the
-/// cross-OS wasm story is owned by the dedicated host-arch determinism job.
 fn wasmtime_available() -> bool {
     Command::new("wasmtime")
         .arg("--version")
@@ -97,7 +71,7 @@ fn every_example_is_rostered() {
     for entry in std::fs::read_dir(repo_root().join("examples")).expect("examples/") {
         let name = entry.expect("entry").file_name().to_string_lossy().to_string();
         if !name.ends_with(".almd") || name.ends_with("_test.almd") {
-            continue; // *_test.almd runs under `almide test` on both targets
+            continue;
         }
         if !known.contains(name.as_str()) {
             unrostered.push(name);
@@ -109,8 +83,6 @@ fn every_example_is_rostered() {
          Add each to PARITY (deterministic, input-free — the default) or to \
          LEDGERED with the reason it cannot byte-compare."
     );
-    // The ledger only shrinks the honest way: a row for a file that no longer
-    // exists is stale.
     for (f, _) in LEDGERED {
         assert!(
             repo_root().join("examples").join(f).exists(),
@@ -158,12 +130,6 @@ fn parity_examples_are_byte_identical_across_targets() {
     assert!(failures.is_empty(), "example parity failures:\n{}", failures.join("\n"));
 }
 
-/// A LEDGERED example still has to COMPILE. The ledger reason exempts a file
-/// from byte-comparison — stdin, network, an LLM API — never from existing as
-/// a valid program. Nothing checked that before, and the shop window rotted
-/// exactly there: md2html, todo-api and dotenv-check shipped uncompilable for
-/// four months behind a green gate (#922 — their import lines were dropped by
-/// the very commit titled "fix broken examples").
 #[test]
 fn every_ledgered_example_still_checks() {
     let mut broken = Vec::new();
@@ -189,13 +155,6 @@ fn every_ledgered_example_still_checks() {
     );
 }
 
-/// The LLM examples (`examples/llm/`) are a real subproject importing the REAL
-/// `almai` package, pinned by `examples/llm/almide.lock` to an exact commit —
-/// so this checks them against the actual API instead of a vendored stub that
-/// would drift (#922; they had been uncompilable as flat examples because
-/// `import almai` had nothing to resolve against). A cold cache fetches the
-/// pinned commit once; CI's network reaches github.com by construction (the
-/// checkout itself does).
 #[test]
 fn the_llm_examples_check_against_the_real_almai() {
     let dir = repo_root().join("examples/llm");
@@ -222,13 +181,6 @@ fn the_llm_examples_check_against_the_real_almai() {
         }
     }
     assert!(checked >= 3, "the llm subproject holds the three llm examples, found {checked}");
-    // KNOWN BROKEN (2026-10-26, #4229): the pinned almai (and the almide/llm
-    // v0.1.0 it pulls) still calls stdlib spellings the redesign removed with
-    // no deprecation window (downstream migrates itself). Until llm → almai →
-    // this lock move to the new names, the examples are expected to fail
-    // checking with removed-spelling diagnostics — every one of them names the
-    // dialect epoch that removed the spelling — and the day they check again
-    // this branch says so, so the exemption cannot outlive the fix.
     if !broken.is_empty() {
         let stale = broken.iter().all(|b| b.contains(" at dialect epoch "));
         assert!(stale, "llm examples broken by something other than #4229:\n{}", broken.join("\n"));
@@ -237,15 +189,6 @@ fn the_llm_examples_check_against_the_real_almai() {
     panic!("the llm examples check again: #4229 has landed — drop this exemption");
 }
 
-/// Minesweeper fell between the two wasm legs for months: the structural leg
-/// walled its `guard … else continue` in a value-returning fn (#3113) and the
-/// incumbent refused its main loop, so `build --target wasm` said E082. The
-/// board is placed by `random` on the first reveal, so a whole game never
-/// byte-compares; everything before the first reveal does — flags, unflags,
-/// rejected input — and so does the EOF loop after the script (`io.read_line`
-/// answers "" and the game keeps asking). Both builds run the same script and
-/// the first `PREFIX` bytes of stdout must be identical. The programs never
-/// exit on their own, so each is killed once its prefix is read.
 #[test]
 fn minesweeper_builds_on_wasm_and_its_scripted_prefix_matches_native() {
     use std::io::{Read, Write};

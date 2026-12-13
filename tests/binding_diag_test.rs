@@ -1,11 +1,3 @@
-//! The binding statements' negative half, cited by ALS-S1 (the accepted
-//! spellings are pinned by `spec/wasm_cross/binding_stmts.almd`, C-241):
-//!
-//! - assigning an immutable `let` binding is E009, and the hint must STEER
-//!   to `var` so the fix is mechanical;
-//! - reassigning a `var` at a different type is E001 — the type is fixed at
-//!   declaration, never silently widened.
-
 use std::process::Command;
 
 fn almide() -> &'static str {

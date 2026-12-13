@@ -1,96 +1,32 @@
-//! A `fan { … }` block's arm reads, its first-err exit and its value (the
-//! loop over the arms is fan.rs `lower_fan_block`).
-//!
-//! In `main` (or a frame with no String err channel) each Result arm's
-//! carrier is read at its arm — the first err's message kept, the payload
-//! taken, an owned spine released — and after the last arm the first err
-//! aborts with the bare message. An arm whose error is not a `String`
-//! (#3470) keeps its err VALUE instead, and the abort renders it the way
-//! native's `fn main` wrapper does (err_channel.rs `emit_abort_message`).
-//!
-//! In an effect frame other than `main` (#3463, C-199 / ADR-0024 D1): every
-//! arm has run, and the LOWEST-INDEX
-//! Err is the block's result, which the frame RETURNS exactly as a `!`
-//! there returns its operand's err block (data_unwrap.rs). Only `main` (and
-//! a frame with no String err channel) aborts with the bare message.
-//!
-//! The arms are lowered in order and each Result arm's CARRIER is kept in a
-//! hold — not read and released at the arm, as the abort mode does — so the
-//! exit can hand one of them back whole. After the last arm, a chain of
-//! one-arm sites in arm order (`if carrier_k is err { … return }`) picks the
-//! first err; on reaching site k every lower arm is known ok. Its arm:
-//!
-//! - releases every OTHER owned carrier whole (its drop reads the tag, so an
-//!   ok or an err one alike) and every owned droppable pure arm value;
-//! - shares a borrowed chosen carrier (`$inc`) — an owned one moves out;
-//! - leaves through the exit plan (`ReturnError`), the frame's credits
-//!   released as on any `!` propagation, with the carrier as the value.
-//!
-//! An arm whose error is not the frame's `String` (#3474's sibling: a typed
-//! `E`, or a `List[String]`) leaves converted, exactly as a `!` on it there
-//! converts (err_channel.rs): its site builds a FRESH `err(<msg>)` block —
-//! the repr text, or the list joined with `", "` — releases an owned chosen
-//! carrier, and returns the fresh block instead of the carrier.
-//!
-//! Past the chain every carrier is ok: its payload is read out and an owned
-//! carrier's spine released (`$dec_flat`), the abort mode's per-arm read.
-//!
-//! The witness mirrors it: an owned carrier is born at its arm (`i`); on
-//! site k's arm the chosen one leaves (`m`) and the others are released
-//! (`d`), a borrowed chosen one is a view shared out (`am`), a released pure
-//! value is born and released there (`id`); on the ok path each owned
-//! carrier's spine is released (`d`) and its payload settles at the slot as
-//! before.
-
 use almide_ir::IrExpr;
 use wasm_encoder::BlockType;
 
 use crate::emitter::Emitter;
 use crate::*;
 
-/// One arm's value: (hold, type, does the hold own its value's credit, the
-/// arm, was it a carrier) — the last two for the witness's slot record.
 pub(crate) type FanVal<'a> = (u32, SliceTy, bool, &'a IrExpr, bool);
 
-/// The abort mode's first-err state (`main`, or a frame with no err
-/// channel): exactly one arm — the lowest-index Err — records itself.
 pub(crate) struct FanAbort {
-    /// The first err's message when its arm's error is a `String` (0 = none).
     msg: u32,
-    /// #3470: which typed-error arm failed first (its id, 0 = none) — held
-    /// from the block's first such arm on.
     first: Option<u32>,
-    /// Each typed-error arm's err value: (id, hold, err type, IR err type).
     typed: Vec<(i32, u32, SliceTy, Option<Ty>)>,
 }
 
-/// One Result arm's carrier, kept until the block decides.
 pub(crate) struct FanCarrier {
-    /// The hold the carrier block lives in.
     hold: u32,
-    /// The carrier's Result type (its whole-block drop).
     ty: SliceTy,
-    /// Does this frame own the carrier's credit?
     owned: bool,
-    /// The recorder's object for an owned carrier.
     obj: Option<u32>,
-    /// The payload's hold and type, filled past the chain.
     hv: u32,
     p: SliceTy,
-    /// The arm's error type and its IR type when it is not the frame's
-    /// (`String`) error: the site converts it on the way out.
     conv: Option<(SliceTy, Option<Ty>)>,
 }
 
 impl Emitter<'_> {
-    /// Does a fan block's Err return from this frame (else abort)? The `!`
-    /// rule (data_unwrap.rs): an effect frame with an err channel returns it
-    /// — a String one, or its own typed error (#3467); `main` aborts.
     pub(crate) fn fan_err_propagates(&self) -> bool {
         self.fan_frame_err().is_some()
     }
 
-    /// The err type a propagating frame returns a fan block's Err in.
     fn fan_frame_err(&self) -> Option<SliceTy> {
         match self.fn_ret {
             Some(SliceTy::Result(_, fe)) if !self.in_main => Some(self.types.el(fe)),
@@ -98,7 +34,6 @@ impl Emitter<'_> {
         }
     }
 
-    /// The arm's carrier (on the stack) into a hold of its own.
     pub(crate) fn fan_keep_carrier(
         &mut self,
         ty: SliceTy,
@@ -112,8 +47,6 @@ impl Emitter<'_> {
         Ok(FanCarrier { hold, ty, owned, obj, hv, p, conv })
     }
 
-    /// The chain of err sites in arm order; `pures` are the owned droppable
-    /// pure arm values (hold, type) an exit releases.
     pub(crate) fn fan_return_first_err(&mut self, carriers: &[FanCarrier], pures: &[(u32, SliceTy)]) -> Result<(), EmitError> {
         for k in 0..carriers.len() {
             self.fan_err_site(carriers, k, pures)?;
@@ -121,8 +54,6 @@ impl Emitter<'_> {
         Ok(())
     }
 
-    /// Site k: carrier k is an err (every lower one was ok) — it is the
-    /// block's result, and the frame returns it.
     fn fan_err_site(&mut self, carriers: &[FanCarrier], k: usize, pures: &[(u32, SliceTy)]) -> Result<(), EmitError> {
         let c = &carriers[k];
         self.f
@@ -174,12 +105,6 @@ impl Emitter<'_> {
         Ok(())
     }
 
-    /// Site k's exit for an arm whose error the frame's `String` channel
-    /// converts: the message (`emit_abort_message`: the repr, or a joined
-    /// `List[String]`) into a FRESH `err(msg)` block that leaves, the owned
-    /// chosen carrier released — `propagate_err_as_repr` /
-    /// `propagate_err_joined`'s exit, read from the kept carrier. The `if`
-    /// is closed here.
     fn fan_err_site_converted(&mut self, c: &FanCarrier, ert: SliceTy, err_ir: Option<&Ty>) -> Result<(), EmitError> {
         let hold = c.hold;
         self.emit_abort_message(ert, err_ir, |s| {
@@ -202,10 +127,6 @@ impl Emitter<'_> {
             let dec = self.dec_fn_of(c.ty);
             self.f.instructions().local_get(hold).call(dec);
         }
-        // The message moves into the err block — the repr text, or the joined
-        // `List[String]` (`$list_join` reads the list and answers a fresh
-        // block, as on a `!`: err_channel.rs `propagate_err_joined`); the
-        // chosen carrier is released.
         if let Some(w) = self.witness.as_mut() {
             w.temp_move();
         }
@@ -225,8 +146,6 @@ impl Emitter<'_> {
         Ok(())
     }
 
-    /// Past the chain the carrier is ok: its payload into its hold, an
-    /// owned carrier's spine released (the payload keeps its credit).
     pub(crate) fn fan_carrier_payload(&mut self, c: &FanCarrier) {
         self.f.instructions().local_get(c.hold);
         self.load_ty_slot(c.p, almide_layout::SUM_FIELD);
@@ -245,8 +164,6 @@ impl Emitter<'_> {
 }
 
 impl Emitter<'_> {
-    /// One arm's value (on the stack) into its hold: a Result arm's carrier
-    /// read at once (abort mode) or kept (propagating mode).
     pub(crate) fn fan_block_arm<'a>(
         &mut self,
         got: SliceTy,
@@ -262,9 +179,6 @@ impl Emitter<'_> {
             vals.push((hv, got, owned, arm, false));
             return Ok(());
         };
-        // A propagating block's arm err must be the one the frame returns:
-        // its own, or any error a `String` frame converts (a `!` there
-        // does). The abort mode renders any error (#3470).
         let ert = self.types.el(er);
         let frame_err = self.fan_frame_err();
         let conv = (abort.is_none() && Some(ert) != frame_err && frame_err == Some(STR))
@@ -285,14 +199,12 @@ impl Emitter<'_> {
         Ok(())
     }
 
-    /// The abort mode's state, its message hold already on the stack of holds.
     pub(crate) fn fan_abort_open(&mut self) -> Result<FanAbort, EmitError> {
         let msg = self.hold_i32()?;
         self.f.instructions().i32_const(0).local_set(msg);
         Ok(FanAbort { msg, first: None, typed: Vec::new() })
     }
 
-    /// The abort mode's holds, given back after the block.
     pub(crate) fn fan_abort_release(&mut self, a: &FanAbort) {
         for &(_, _, t, _) in &a.typed {
             self.release_val(t);
@@ -303,8 +215,6 @@ impl Emitter<'_> {
         self.release_i32();
     }
 
-    /// After the last arm: the first err aborts (abort mode) or is
-    /// returned (propagating mode, whose ok path then reads the payloads).
     pub(crate) fn fan_block_decide(
         &mut self,
         abort: Option<&FanAbort>,
@@ -312,7 +222,6 @@ impl Emitter<'_> {
         vals: &[FanVal<'_>],
     ) -> Result<(), EmitError> {
         if let Some(a) = abort {
-            // first err → the bare-message abort frame
             self.f.instructions().local_get(a.msg).if_(BlockType::Empty);
             self.f.instructions().local_get(a.msg);
             self.emit_error_frame_abort();
@@ -337,8 +246,6 @@ impl Emitter<'_> {
         Ok(())
     }
 
-    /// #3470: the typed-error arm `id` failed first — abort with the message
-    /// rendered from its err value (a fresh block the abort takes with it).
     fn fan_typed_abort_site(&mut self, first: u32, id: i32, hp: u32, ert: SliceTy, err_ir: Option<&Ty>) -> Result<(), EmitError> {
         self.f.instructions().local_get(first).i32_const(id).i32_eq().if_(BlockType::Empty);
         let then_at = self.arm_anchor_here();
@@ -358,12 +265,6 @@ impl Emitter<'_> {
         Ok(())
     }
 
-    /// The abort mode's per-arm read of a Result arm (the carrier is on the
-    /// stack): the first err recorded — a `String` one's message into the
-    /// message hold, any other error's value into a hold of its own (#3470)
-    /// — the ok payload into `hv`, an OWNED carrier's spine released (#2969:
-    /// its payload credit moves into the value; an err aborts below). `err`
-    /// is the arm's error type and its IR type.
     fn fan_arm_first_err(
         &mut self,
         a: &mut FanAbort,
@@ -373,7 +274,6 @@ impl Emitter<'_> {
         (ert, err_ir): (SliceTy, Option<Ty>),
     ) -> Result<(), EmitError> {
         self.witness_fan_block_arm(true, owned);
-        // The typed arm's holds sit below the arm's scratch `ha`.
         let typed = if ert == STR {
             None
         } else {
@@ -423,8 +323,6 @@ impl Emitter<'_> {
         Ok(())
     }
 
-    /// The block's value: the one arm's, or a fresh tuple that owns every
-    /// slot. Returns its type and whether the stack value carries a credit.
     pub(crate) fn fan_block_value(&mut self, vals: &[FanVal<'_>]) -> Result<(SliceTy, bool), EmitError> {
         if let [(hv, p, owned, _, _)] = vals {
             self.f.instructions().local_get(*hv);
@@ -438,8 +336,6 @@ impl Emitter<'_> {
         for ((hv, p, owned, arm, carrier), (fty, off)) in vals.iter().zip(def.fields.clone()) {
             debug_assert_eq!(*p, fty);
             self.f.instructions().local_get(hb).local_get(*hv);
-            // #2969: the fresh tuple owns every slot — a borrowed
-            // value takes its credit here.
             if !owned {
                 self.share_handle_top(*p);
             }

@@ -1,14 +1,3 @@
-//! A dependency's bare `import llm` names the dependency's own `llm`
-//! package, never the root package's `src/llm.almd` (#4270).
-//!
-//! The root's `import self.llm` was registered under the bare key `llm`, the
-//! key a dependency's `import llm` loads its package under. With the root's
-//! module still loading, the dependency's import found that key and the
-//! check stopped with `circular import detected: llm`; a root module loaded
-//! first would have answered the dependency's import with the wrong file.
-//! The root's module now keeps `self.llm` when a dependency is named `llm`,
-//! as a module named like a stdlib module already did (#2864).
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -21,7 +10,6 @@ fn write(path: &Path, content: &str) {
     std::fs::write(path, content).expect("write");
 }
 
-/// llm <- dep <- root, where root also has its own `src/llm.almd`.
 fn scratch() -> PathBuf {
     let base = std::env::temp_dir().join(format!("almide-issue4270-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);

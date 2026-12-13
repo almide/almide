@@ -1,22 +1,3 @@
-//! One level of self-inlining for the accumulator loop (the wasm legs).
-//!
-//! `accum_tre` leaves one self-call per loop round:
-//! ```text
-//! fn fib(n) = { var m = n; var acc = 0
-//!   while m >= 2 { acc = acc + fib(m - 1); m = m - 2 }
-//!   acc + m }
-//! ```
-//! This replaces that call, ONCE, by a copy of the rewritten body with the
-//! argument bound to a fresh `let`; the call inside the copy stays a call.
-//! Half the calls of the loop form remain (a round's `fib(m - 1)` is now a
-//! loop of its own, calling only for its odd steps), and a wasm engine that
-//! does not inline recursive edges keeps the frame setup it saves.
-//!
-//! It is beta-reduction with the argument bound first — evaluated once,
-//! before the copied body, exactly as the call evaluated it — over a body
-//! `accum_tre` already proved pure, total and Int-only, so no value, effect,
-//! allocation or trap moves. Recursion depth only shrinks. The copy costs
-//! the body's bytes once per rewritten function.
 use std::collections::HashMap;
 
 use crate::visit::{walk_expr, IrVisitor};
@@ -51,7 +32,6 @@ impl IrVisitor for Shape {
     }
 }
 
-/// Fresh ids for everything the copy binds (`let`/`var`), parameters seeded.
 struct Rename<'v> {
     vt: &'v mut VarTable,
     map: HashMap<VarId, VarId>,
@@ -77,7 +57,6 @@ impl IrMutVisitor for Rename<'_> {
         walk_expr_mut(self, e);
     }
     fn visit_stmt_mut(&mut self, s: &mut IrStmt) {
-        // The value first: it cannot read the variable it binds.
         walk_stmt_mut(self, s);
         match &mut s.kind {
             IrStmtKind::Bind { var, .. } => *var = self.fresh(*var),

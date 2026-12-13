@@ -1,6 +1,3 @@
-// ── case-of-known-constructor (#3121) ──
-
-/// The constructor a `Result` literal subject is built with, and its payload.
 enum KnownCtor<'a> {
     Ok(&'a IrExpr),
     Err(&'a IrExpr),
@@ -14,9 +11,6 @@ fn known_ctor(e: &IrExpr) -> Option<KnownCtor<'_>> {
     }
 }
 
-/// What one arm pattern does with a known constructor: `Ok(binder)` when it matches
-/// (the binder is the payload's — `None` for a `_` payload), `Err(())` when it cannot
-/// match, and `None` when the arm is not decidable here (a refining payload pattern).
 #[allow(clippy::result_unit_err)]
 fn known_ctor_arm(ctor: &KnownCtor<'_>, pat: &IrPattern) -> Option<Result<Option<VarId>, ()>> {
     let inner = match (ctor, pat) {
@@ -34,8 +28,6 @@ fn known_ctor_arm(ctor: &KnownCtor<'_>, pat: &IrPattern) -> Option<Result<Option
     }
 }
 
-/// An expression with no effect and no allocation of its own that dropping
-/// unevaluated would skip — a variable, a scalar literal, or a tuple of them.
 fn known_ctor_payload_inert(e: &IrExpr) -> bool {
     match &e.kind {
         IrExprKind::Var { .. }
@@ -48,10 +40,6 @@ fn known_ctor_payload_inert(e: &IrExpr) -> bool {
     }
 }
 
-/// May the binder be replaced by the payload itself (no `let`)? A literal (or a
-/// tuple of literals) re-evaluates to the same value anywhere. Any other inert
-/// payload only when the arm IS a constructor of the binder (`err(x)`, `x`), so
-/// nothing runs between the subject and the one use.
 fn known_ctor_payload_substitutable(p: &IrExpr, body: &IrExpr, var: VarId) -> bool {
     fn literal(e: &IrExpr) -> bool {
         match &e.kind {
@@ -74,8 +62,6 @@ fn known_ctor_payload_substitutable(p: &IrExpr, body: &IrExpr, var: VarId) -> bo
         }
 }
 
-/// `{ (); e }` → `e`: the substituted binder can leave an effect-free statement
-/// behind (a Unit payload read as `x` on its own line).
 fn drop_inert_expr_stmts(mut e: IrExpr) -> IrExpr {
     let IrExprKind::Block { stmts, expr } = &mut e.kind else { return e };
     stmts.retain(|s| {
@@ -89,28 +75,18 @@ fn drop_inert_expr_stmts(mut e: IrExpr) -> IrExpr {
     e
 }
 
-/// Reduce one `match <ctor literal> { … }` to the arm the constructor selects.
 fn reduce_known_ctor_match(subject: &IrExpr, arms: &[IrMatchArm], ty: &Ty) -> Option<IrExpr> {
     use almide_ir::{IrStmt, IrStmtKind, Mutability};
-    // Only a match whose VALUE is a Result: then an `err(e)` arm is that value. A
-    // match of another type (a Unit `main`'s `!` desugar) still has an err arm
-    // whose meaning is its position — the abort-line rewrite keys on it there.
     if !ty.is_result() || arms.iter().any(|a| &a.body.ty != ty) {
         return None;
     }
     let ctor = known_ctor(subject)?;
-    // An inert payload (a variable, a literal, a tuple of them) may be substituted or
-    // dropped. Any other payload (`err(("unknown " + cmd, stack))`, the raise a `mut`
-    // param's write-back pairs with the buffer) is evaluated exactly once, first: the
-    // selected arm binds it with a `let`, the same order the match ran it in. Dropping
-    // it unevaluated (a `_` payload) would skip its effects, so that arm declines.
     let (KnownCtor::Ok(payload) | KnownCtor::Err(payload)) = ctor;
     let inert = known_ctor_payload_inert(payload);
     for arm in arms {
         match known_ctor_arm(&ctor, &arm.pattern)? {
             Err(()) => continue,
             Ok(_) if arm.guard.is_some() => return None,
-            // A `_` payload: the inert payload has nothing to evaluate.
             Ok(None) if inert => return Some(arm.body.clone()),
             Ok(None) => return None,
             Ok(Some(var)) if known_ctor_payload_substitutable(payload, &arm.body, var) => {
@@ -142,10 +118,6 @@ fn reduce_known_ctor_match(subject: &IrExpr, arms: &[IrMatchArm], ty: &Ty) -> Op
     None
 }
 
-/// `{ …; let v = <ctor literal>; match v { … } }` with `v` used only as that
-/// subject — the let-bound spelling the heap-branch desugar distributes into each
-/// arm of a raising `if` (`let r = if c then err(m) else ok(()); r!`). The bind
-/// moves into the subject (one evaluation either way) and the match reduces.
 fn reduce_let_bound_known_ctor_match(e: &mut IrExpr) -> bool {
     use almide_ir::{IrStmtKind, Mutability};
     let IrExprKind::Block { stmts, expr: Some(tail) } = &e.kind else { return false };
@@ -162,9 +134,6 @@ fn reduce_let_bound_known_ctor_match(e: &mut IrExpr) -> bool {
     {
         return false;
     }
-    // A non-inert Unit payload (`let r = ok(println(..))`) is first bound on its own
-    // at the same point, `let t = println(..); let r = ok(t)` — it is evaluated
-    // exactly where it was — so the subject's payload is the inert `t`.
     let (hoisted, ctor) = match known_ctor(value) {
         Some(KnownCtor::Ok(p) | KnownCtor::Err(p))
             if !known_ctor_payload_inert(p) && matches!(p.ty, Ty::Unit) =>
@@ -191,8 +160,6 @@ fn reduce_let_bound_known_ctor_match(e: &mut IrExpr) -> bool {
     true
 }
 
-/// Does `body` hold a `match` over a constructor literal, directly or through a
-/// let-bound subject? A cheap read-only scan, so the pass clones only on a hit.
 fn has_known_ctor_subject(body: &IrExpr) -> bool {
     use almide_ir::visit::{walk_expr, IrVisitor};
     struct Scan(bool);
@@ -257,8 +224,6 @@ pub fn desugar_known_ctor_match(body: &IrExpr) -> Option<IrExpr> {
     v.changed.then_some(out)
 }
 
-/// Is `s` a statement that reads a Unit value and does nothing else (`()` or a
-/// Unit-typed variable on its own line)?
 fn is_unit_read_stmt(s: &almide_ir::IrStmt) -> bool {
     matches!(&s.kind, almide_ir::IrStmtKind::Expr { expr }
         if matches!(expr.ty, Ty::Unit)
@@ -311,15 +276,6 @@ pub fn desugar_drop_unit_read_stmts(body: &IrExpr) -> Option<IrExpr> {
     Some(out)
 }
 
-// ── block operands (#3121, #3084) ──
-
-/// `{ stmts; r } ?? fb  ≡  { stmts; r ?? fb }` — a `??` whose operand is a block
-/// absorbs into it, the way a call absorbs a block argument
-/// ([`hoist_block_call_args`]). Exact: the operand's statements already ran
-/// before the fallback could, and the fallback stays lazy. The C-132 call site
-/// of a can-err `mut`-param callee (`f(xs) ?? d`, #3121) is that block — the
-/// write-back `{ let (r, b) = match f(xs) {…}; xs = b; r }`. Returns whether
-/// `e` was rewritten.
 fn absorb_unwrap_or_block_operand(e: &mut IrExpr) -> bool {
     let IrExprKind::UnwrapOr { expr, .. } = &mut e.kind else { return false };
     let IrExprKind::Block { stmts, expr: Some(tail) } = &mut expr.kind else { return false };
@@ -344,21 +300,6 @@ fn absorb_unwrap_or_block_operand(e: &mut IrExpr) -> bool {
     true
 }
 
-/// The operands BEFORE the block argument at `bi` of a call (or the block
-/// element of a list literal, which absorbs it the same way: `[a, { s; r }]` ≡
-/// `{ let t = a; s; [t, r] }`), made safe to evaluate after the block's
-/// statements, and the `let`s that do it, in order. An operand that
-/// calls nothing and reads no variable the block writes stays (re-reading it
-/// later is unobservable). Otherwise it is bound to a fresh `let` first —
-/// `f(g(x), { s; e })` becomes `{ let t = g(x); s; f(t, e) }`, so `g` still runs
-/// before the block (#3084: a nested `mut`-param call, whose write-back block
-/// follows its sibling arguments), and `f(v, { v = w; e })` becomes
-/// `{ let t = v; v = w; f(t, e) }`, so the operand sees `v` from BEFORE the
-/// write-back (C-132, #3230) — when the operand is a scalar, a call or an
-/// interpolation (a fresh value), or the written variable itself (the `let`
-/// shares it, and an in-place write copies on share). Any other operand (a heap
-/// field or index place, an operator) declines with `None`, leaving the call
-/// untouched.
 fn bind_earlier_call_operands(
     all: &mut [IrExpr],
     bi: usize,

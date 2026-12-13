@@ -1,15 +1,5 @@
-//! The typed byte IO MATRIX gate (R-bytes-01/03/09/13/15/19/25, docs/roadmap/
-//! stdlib-redesign/L2-bytes.md). The family is declared as three axes — a type
-//! row, a byte order, and an operation column — and every cell's name AND
-//! signature is derived from them, then diffed against the compiler's own
-//! interface of `bytes` in both directions: a missing cell, a cell with the
-//! wrong shape, and a typed reader/writer outside the matrix (`get_u64_le`,
-//! `put_f32_le_array`) are each a drift. The family can only grow a whole row
-//! or column at a time, here, where the completeness rule is written down.
-
 use almide::interface::{FunctionExport, TypeRef};
 
-/// The type rows: (row, width in bytes, the Almide value type).
 const ROWS: &[(&str, usize, &str)] = &[
     ("u8", 1, "Int"),
     ("i8", 1, "Int"),
@@ -24,13 +14,8 @@ const ROWS: &[(&str, usize, &str)] = &[
     ("bool", 1, "Bool"),
 ];
 
-/// Declared absences, so a guessed name is refused rather than added: `u64`
-/// does not fit `Int` (`get_i64_*` reads the same bits), and the 1-byte rows
-/// have no order suffix and no `_array` (R-bytes-19: `slice` + `to_list`).
-/// Writers and cursors have no `_array` either (R-bytes-19: write one at a time).
 const ABSENT_ROWS: &[&str] = &["u64"];
 
-/// Every cell of the matrix as (name, rendered signature).
 fn cells() -> Vec<(String, String)> {
     let mut out = Vec::new();
     for &(row, width, ty) in ROWS {
@@ -79,8 +64,6 @@ fn signature(f: &FunctionExport) -> String {
     format!("({}) -> {}", params.join(", "), render(&f.ret))
 }
 
-/// A name spelled like a typed reader/writer: an operation, a scalar row
-/// token, an optional order and an optional `_array`.
 fn is_typed_io_name(name: &str) -> bool {
     let Some(rest) = ["get_", "next_", "put_", "append_"].iter().find_map(|op| name.strip_prefix(op)) else {
         return false;
@@ -94,7 +77,6 @@ fn is_typed_io_name(name: &str) -> bool {
             && rest[1..].chars().all(|c| c.is_ascii_digit()))
 }
 
-/// The drifts between the declared matrix and `bytes`' interface.
 pub(super) fn check(functions: &[FunctionExport]) -> Vec<String> {
     let mut drifts = Vec::new();
     let cells = cells();
@@ -128,7 +110,6 @@ mod tests {
     #[test]
     fn the_matrix_has_every_cell_once() {
         let cells = cells();
-        // 3 one-byte rows × 4 columns + 8 multi-byte rows × 2 orders × 5 columns.
         assert_eq!(cells.len(), 3 * 4 + 8 * 2 * 5);
         let mut names: Vec<&String> = cells.iter().map(|(n, _)| n).collect();
         names.sort();

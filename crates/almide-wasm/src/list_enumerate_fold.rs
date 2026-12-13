@@ -1,8 +1,3 @@
-//! Scalar enumerate/fold: a scalar snapshot and one private pair slot,
-//! no intermediate tuple list. The snapshot preserves enumerate's eager
-//! observation of the source even if a callback mutates the original list.
-//! Reusing the pair is sound only when it cannot escape: the callback may
-//! access its scalar fields but may not read/pass/capture the pair itself.
 use almide_ir::{CallTarget, IrExpr, IrExprKind, VarId};
 use almide_ir::visit::{IrVisitor, walk_expr};
 use wasm_encoder::BlockType;
@@ -14,9 +9,6 @@ pub(crate) fn projections_only(body: &IrExpr, pair: VarId) -> bool {
     impl IrVisitor for Scan {
         fn visit_stmt(&mut self, s: &almide_ir::IrStmt) {
             use almide_ir::{IrPattern, IrStmtKind};
-            // A tuple-pattern lambda param (`((j, x)) => …`, #1060) is the
-            // pair destructured on entry: binding each field by name is the
-            // same field read `p.0` / `p.1` is, and binds no alias of it.
             if let IrStmtKind::BindDestructure { pattern: IrPattern::Tuple { elements }, value } = &s.kind
                 && matches!(value.kind, IrExprKind::Var { id } if id == self.pair)
                 && elements.len() == 2
@@ -37,7 +29,6 @@ pub(crate) fn projections_only(body: &IrExpr, pair: VarId) -> bool {
                 IrExprKind::TupleIndex { object, index } if *index < 2
                     && matches!(object.kind, IrExprKind::Var { id } if id == self.pair) => return,
                 IrExprKind::Var { id } if *id == self.pair => self.ok = false,
-                // Deferred bodies could observe the pair after the next iteration.
                 IrExprKind::Lambda { .. } | IrExprKind::Fan { .. } => self.ok = false,
                 _ => {}
             }
@@ -66,9 +57,6 @@ impl Emitter<'_> {
         let pair_ty = self.types.tuple(vec![INT, elem]);
         let def = self.types.tuple_def(pair_ty);
         let (index_offset, value_offset, size) = (def.fields[0].1, def.fields[1].1, def.size);
-        // The source, snapshotted, before the init — argument order, as
-        // native evaluates them (#2045); the snapshot is taken before the
-        // init runs, so an init that rebinds the source cannot reach it.
         let (_, base, count, index) = self.hof_loop_open(&args[0])?;
         self.f.instructions().local_get(base).call(F_BLOCK_COPY).local_set(base);
         self.lower_arg(init, Some(acc), ArgMode::Retain)?;
@@ -76,8 +64,6 @@ impl Emitter<'_> {
         self.f.instructions().i32_const(size as i32).call(F_ALLOC).local_set(pair_p);
         self.f.instructions().block(BlockType::Empty).loop_(BlockType::Empty);
         self.f.instructions().local_get(index).local_get(count).i32_ge_u().br_if(1);
-        // #2755: the enumerate is fused here, never built; scalar acc and
-        // elements, and the private pair is read by projection only.
         self.witness_inline_arg(xs);
         self.witness_callback_open(cb, Some(acc_p));
         self.f.instructions().local_get(pair_p).local_get(index).i64_extend_i32_u();
@@ -92,7 +78,6 @@ impl Emitter<'_> {
         self.hof_step(index);
         self.f.instructions().local_get(pair_p).call(F_DEC_FLAT)
             .local_get(base).call(F_DEC_FLAT).local_get(acc_p);
-        // #4278 B1: the pair slot and the snapshot are the arm's own blocks.
         self.arm_temp_released();
         self.arm_temp_released();
         self.release_i32();

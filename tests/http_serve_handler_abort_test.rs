@@ -1,14 +1,3 @@
-//! #4203: a runtime abort inside an `http.serve` handler fails only that
-//! request. The server answers it with the fixed C-409 500, writes one stderr
-//! line naming the request and the abort, and keeps serving.
-//!
-//! The handler indexes a 3-element list by the request body's length, so a
-//! 1-byte body is served and a 5-byte body reaches an out-of-bounds index.
-//! Before the fix the second request got an empty reply and every later
-//! client got "connection refused".
-//!
-//! Native leg only; tests/http_serve_cross_test.rs runs the same requests
-//! on native and the embedded wasm lane and compares them byte for byte.
 #![cfg(unix)]
 
 use std::io::{Read, Write};
@@ -42,13 +31,10 @@ fn request(port: u16, body: &str) -> std::io::Result<String> {
     Ok(out)
 }
 
-/// A port nothing listens on: the OS's pick for a released bind. A port
-/// derived from the pid could collide with whatever else held it (#4313).
 fn free_port() -> u16 {
     TcpListener::bind("127.0.0.1:0").expect("bind an ephemeral port").local_addr().expect("addr").port()
 }
 
-/// Wait until the server answers a served request (it compiles first).
 fn wait_up(port: u16) {
     let start = Instant::now();
     while start.elapsed() < Duration::from_secs(240) {
@@ -92,17 +78,14 @@ fn check_abort(expression: &str, served: &str, message: &str) {
     let mut server = Server(child);
     wait_up(port);
 
-    // Control: an in-bounds request is served.
     let ok = request(port, "X").expect("served request");
     assert!(ok.starts_with("HTTP/1.1 200") && ok.ends_with(served), "{ok}");
 
-    // The out-of-bounds request: the fixed 500, not an empty reply.
     let bad = request(port, "XXXXX").expect("the aborting request is answered");
     assert!(bad.starts_with("HTTP/1.1 500"), "{bad}");
     assert!(bad.contains("Internal Server Error (request "), "the C-409 body: {bad}");
     assert!(!bad.contains("out of bounds"), "the abort text never reaches the client: {bad}");
 
-    // The server is still up and serving.
     let after = request(port, "X").expect("the server survives the abort");
     assert!(after.starts_with("HTTP/1.1 200") && after.ends_with(served), "{after}");
     assert!(server.0.try_wait().unwrap().is_none(), "the server process is still running");

@@ -1,26 +1,9 @@
-//! #4345: a user item spelled like a runtime helper builds natively.
-//!
-//! The native runtime was spliced flat into the user's crate, so every helper
-//! it defined sat at the crate root beside the user's items: `pub fn mk` in
-//! matrix.rs made a user `fn mk` rustc E0428 / E0308 in any program that
-//! reached `matrix`, after a green `almide check`. The runtime modules now
-//! live in one private module and the crate root gets back only the names in
-//! the runtime's namespace (`almide_ir::is_runtime_item_name`;
-//! `almide_codegen::runtime_namespace` holds the guard). A user fn spelled in
-//! that namespace (`almide_abort`) is escaped like an `almide_rt_` one.
-//!
-//! The rlib fast path hides a collision (`use almide_rt::*` is shadowed
-//! legally by a local item), so the native leg forces the inline build with
-//! `ALMIDE_NO_RTLIB=1`, the path the report's failure came through. Every
-//! program also runs on wasm and must print the same bytes.
-
 use std::process::Command;
 
 fn almide_bin() -> String {
     std::env::var("ALMIDE_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_almide").to_string())
 }
 
-/// `almide run [--target wasm] prog.almd` on `source`; (success, stdout, stderr).
 fn run(tag: &str, source: &str, wasm: bool) -> (bool, String, String) {
     let dir = tempfile::tempdir().expect("tempdir");
     let src = dir.path().join(format!("{tag}.almd"));
@@ -47,7 +30,6 @@ fn assert_builds_and_agrees(tag: &str, source: &str, expected: &str) {
     assert_eq!(stdout, wasm_stdout, "[{tag}] native and wasm disagree");
 }
 
-/// The report's program: a user `fn mk` beside a matrix product.
 #[test]
 fn user_fn_named_mk_builds_beside_matrix() {
     assert_builds_and_agrees(
@@ -57,9 +39,6 @@ fn user_fn_named_mk_builds_beside_matrix() {
     );
 }
 
-/// The same class across the other modules' helpers (hash.rs `sha256`, the
-/// http client core's `request`, json.rs `json_quote`, base64.rs
-/// `decode_str`, regex.rs `rx_compile`) and the prelude's `almide_abort`.
 #[test]
 fn user_fns_named_after_runtime_helpers_build() {
     assert_builds_and_agrees(
@@ -85,7 +64,6 @@ fn user_fns_named_after_runtime_helpers_build() {
     );
 }
 
-/// A user type and fn named after the fs runtime's shared-core items.
 #[test]
 fn user_items_named_after_fs_core_items_build() {
     assert_builds_and_agrees(

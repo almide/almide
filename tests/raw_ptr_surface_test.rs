@@ -1,21 +1,3 @@
-//! Security-table row 5 (memory errors through FFI or raw pointers), after
-//! ADR-0031: a pointer a program can read through carries its provenance.
-//!
-//! - `Handle` is the opaque foreign token. No user-reachable stdlib fn takes
-//!   or gives one, so the only Handles a program holds came out of an
-//!   `@extern` fn, and nothing but foreign code reads through them. There is
-//!   no `Int` → pointer path and no pointer → `Int` path.
-//! - `Region` is a view with base, length, permission and owner. It is
-//!   minted only where the length is known (`ffi.region(b)`, `ffi.alloc(n)`,
-//!   an `@extern` declaring `@region(len = …)`), its fields are opaque, and
-//!   every `ffi.read` / `ffi.write` checks `0 <= off` and `off + n <= len`
-//!   before it touches memory: an access outside the region is an `err` on
-//!   both targets, and a write through a Bytes-made region is refused.
-//!
-//! Every surface rule is derived from the stdlib's declared signatures and
-//! visibility, never from a list of names; every behaviour rule runs a
-//! program on the native leg and on the wasm leg.
-
 use std::path::Path;
 use std::process::Command;
 
@@ -37,8 +19,6 @@ fn sig_holds(s: &FnSig, hit: &dyn Fn(&Ty) -> bool) -> bool {
     holds(&s.ret, hit) || s.params.iter().any(|(_, t)| holds(t, hit))
 }
 
-/// The `local fn`s of a bundled module: reachable from that file only (E420
-/// from anywhere else), so not part of any user's surface.
 fn local_fns(module: &str) -> Vec<String> {
     let Some(src) = stdlib::get_bundled_source(module) else { return Vec::new() };
     let Some(program) = almide_lang::parse_cached(src) else { return Vec::new() };
@@ -52,7 +32,6 @@ fn local_fns(module: &str) -> Vec<String> {
         .collect()
 }
 
-/// Every (module, fn, sig) of a bundled stdlib module, user-nameable or not.
 fn all_sigs() -> Vec<(&'static str, &'static str, FnSig)> {
     let mut out = Vec::new();
     for &m in BUNDLED_MODULES {
@@ -65,8 +44,6 @@ fn all_sigs() -> Vec<(&'static str, &'static str, FnSig)> {
     out
 }
 
-/// The stdlib fns a user file can call: a nameable module (E085 keeps `prim`
-/// out), and not `local` to its file.
 fn user_sigs() -> Vec<(&'static str, &'static str, FnSig)> {
     all_sigs()
         .into_iter()
@@ -74,9 +51,6 @@ fn user_sigs() -> Vec<(&'static str, &'static str, FnSig)> {
         .collect()
 }
 
-/// D1, D4, D7: no user-reachable stdlib fn takes or gives a Handle — not an
-/// address of a Bytes, not an Int cast, not a read through one. The stdlib's
-/// own raw operations exist (non-vacuity) and are `local` to stdlib/ffi.almd.
 #[test]
 fn no_user_reachable_stdlib_fn_holds_a_handle() {
     let reachable: Vec<String> = user_sigs()
@@ -99,9 +73,6 @@ fn no_user_reachable_stdlib_fn_holds_a_handle() {
     );
 }
 
-/// The floor that mints a Handle from an Int is not user-nameable, by the
-/// same declaration E085 reads — and it does exist, so the exclusion above
-/// is load-bearing.
 #[test]
 fn the_floor_that_mints_from_an_int_is_not_user_nameable() {
     let floor_mints: Vec<_> = all_sigs()
@@ -112,13 +83,8 @@ fn the_floor_that_mints_from_an_int_is_not_user_nameable() {
     assert!(!floor_mints.is_empty(), "no non-user module mints a Handle: the E085 exclusion is vacuous");
 }
 
-/// Every user-reachable fn holding a Region is `@memory_unsafe`, so E100 /
-/// `import ffi` and the critical profile see it.
 #[test]
 fn every_stdlib_fn_holding_a_region_is_memory_unsafe() {
-    // A type's convention method (`Region.repr`) is reached through a value of
-    // the type, which a file holds only after an `ffi` call E100 already
-    // gated; the rule is about the module's functions.
     let touching: Vec<_> = user_sigs()
         .into_iter()
         .filter(|(_, f, s)| !f.contains('.') && sig_holds(s, &is_region))
@@ -144,7 +110,6 @@ fn scratch(dir_name: &str, src: &str) -> std::path::PathBuf {
     dir
 }
 
-/// `almide <args> main.almd` in a fresh dir; (success, stdout, stderr).
 fn almide_in(dir_name: &str, src: &str, args: &[&str]) -> (bool, String, String) {
     let dir = scratch(dir_name, src);
     let out = Command::new(almide())
@@ -161,10 +126,6 @@ fn check(dir_name: &str, src: &str) -> (bool, String) {
     (ok, format!("{err}{out}"))
 }
 
-/// Every spelling of a forged pointer, and every way into a Region's fields,
-/// is refused even in a file that opted in with `import ffi`. The control (a
-/// read of an owned region) checks clean, so each refusal is about the
-/// forgery, not about `import ffi`.
 #[test]
 fn a_forged_pointer_or_region_is_refused_in_a_file_that_opted_in() {
     let wrap = |body: &str| {
@@ -195,9 +156,6 @@ fn a_forged_pointer_or_region_is_refused_in_a_file_that_opted_in() {
     }
 }
 
-/// The bounds check and the permission check, on both legs (ADR-0031 D1, D4,
-/// D5). Each line is the program's view of one access; the out-of-bounds and
-/// read-only lines must be `err`, the in-bounds ones `ok` with the bytes.
 const BOUNDS: &str = r#"import ffi
 
 fn show(r: Result[Bytes, String]) -> String = match r {

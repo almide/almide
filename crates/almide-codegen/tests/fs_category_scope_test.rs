@@ -1,10 +1,3 @@
-//! C-460 / C-393: which runtime calls `[permissions] fs` judges, read off the
-//! declarations. A call whose declaration carries an `FS` leaf is judged; one
-//! no path mark guards is refused; a guarded fn the scope cannot see called
-//! is refused; and every `FS` call makes the scope apply. The declarations
-//! here are fresh (a module, symbols and parameter names no stdlib file
-//! has), so a rule keyed on today's names fails them.
-
 #[path = "../../../tests/support/novel.rs"]
 mod novel;
 
@@ -29,8 +22,6 @@ fn novel_an_fs_category_call_with_no_path_mark_is_refused() {
          @intrinsic(\"{seen}\")\n@fs_path({at})\n@category(\"FS.read\")\neffect fn {fs}({at}: String) -> Bool = _\n\n\
          @intrinsic(\"{tick}\")\n@category(\"Time\")\neffect fn {fk}() -> Int = _\n"
     );
-    // A module the stdlib has (its row is read for an undeclared fn); the
-    // declarations, symbols and parameter names in it are fresh.
     let sources = [("unix", src.as_str())];
     let syms = fs_category_symbols_from(&sources).expect("declarations read");
     assert!(!syms.contains(&tick), "a Time call is not a file call: {syms:?}");
@@ -42,13 +33,11 @@ fn novel_an_fs_category_call_with_no_path_mark_is_refused() {
         refused,
         "the unmarked FS calls are refused, the marked one and the Time call are not"
     );
-    // A module whose row is FS makes an undeclared intrinsic an FS call.
     let (sym, f) = (format!("almide_rt_fs_{}", novel::ident("peek")), novel::ident("f"));
     let fs_src = format!("@intrinsic(\"{sym}\")\neffect fn {f}(n: Int) -> Int = _\n");
     let fs_row = [("fs", fs_src.as_str())];
     let reached: HashSet<&str> = [sym.as_str()].into_iter().collect();
     assert_eq!(fs_scope_refusals(&fs_row, &reached).expect("the fs scope reads"), vec![sym.clone()]);
-    // The bundled stdlib has none: every FS call carries its mark.
     let all: HashSet<String> = fs_category_symbols_from(&bundled()).expect("the fs category reads");
     assert!(all.len() > 30, "{all:?}");
     let reached: HashSet<&str> = all.iter().map(String::as_str).collect();

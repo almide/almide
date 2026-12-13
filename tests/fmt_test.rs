@@ -32,8 +32,6 @@ fn fmt_tuple_type() {
 
 #[test]
 fn fmt_one_tuple_keeps_trailing_comma() {
-    // `(e,)` is a 1-tuple, `(e)` is grouping — the comma is load-bearing
-    // (#1265: dropping it changed the program's meaning).
     let out = roundtrip("module app\nfn one() -> Int = {\n  let t = (5,)\n  t.0\n}");
     assert!(out.contains("(5,)"), "1-tuple lost its trailing comma:\n{out}");
 }
@@ -60,9 +58,6 @@ fn fmt_preserves_module_and_imports() {
     assert!(out.contains("import http\n"));
 }
 
-// #1323, fmt(valid) → invalid: `module` parses into decls[0] but must be
-// emitted BEFORE the imports, or the output no longer parses. Its leading
-// comment block owns comment_map slot 0, so it must not land on the imports.
 #[test]
 fn fmt_module_header_precedes_imports_and_keeps_its_comments() {
     let out = roundtrip("// file header\nmodule app\nimport fs\nfn f() -> Int = 1\n");
@@ -73,9 +68,6 @@ fn fmt_module_header_precedes_imports_and_keeps_its_comments() {
     let m = out.find("module app").unwrap();
     let i = out.find("import fs").expect("import kept");
     assert!(m < i, "module must precede every import:\n{out}");
-    // The output must PARSE CLEANLY — the exact property the bug broke. The
-    // reordered output parsed as `Ok` with a recovered error, so checking
-    // `parser.errors` (not just the Result) is what makes this a real gate.
     let mut re = Parser::new(Lexer::tokenize(&out));
     re.parse().expect("formatted output parses");
     assert!(
@@ -111,8 +103,6 @@ fn fmt_tuple_pattern() {
     assert!(out.contains("(a, b) =>"));
 }
 
-// ---- Idempotency ----
-
 #[test]
 fn fmt_idempotent_simple_fn() {
     let input = "fn add(a: Int, b: Int) -> Int = a + b";
@@ -145,8 +135,6 @@ fn fmt_idempotent_variant_type() {
     assert_eq!(first, second);
 }
 
-// ---- Records ----
-
 #[test]
 fn fmt_record_type() {
     let out = roundtrip("type Point = { x: Int, y: Int }");
@@ -164,11 +152,8 @@ fn fmt_record_literal() {
 #[test]
 fn fmt_empty_record() {
     let out = roundtrip("fn f() -> { x: Int } = {}");
-    // Empty record should parse and format without crashing
     assert!(out.contains("fn f"), "should contain function, got:\n{}", out);
 }
-
-// ---- Spread record ----
 
 #[test]
 fn fmt_spread_record() {
@@ -176,8 +161,6 @@ fn fmt_spread_record() {
     assert!(out.contains("...p"));
     assert!(out.contains("x: 1"));
 }
-
-// ---- Lists ----
 
 #[test]
 fn fmt_empty_list() {
@@ -190,8 +173,6 @@ fn fmt_list_literal() {
     let out = roundtrip("fn f() -> List[Int] = [1, 2, 3]");
     assert!(out.contains("[1, 2, 3]"));
 }
-
-// ---- Expressions ----
 
 #[test]
 fn fmt_pipe() {
@@ -235,8 +216,6 @@ fn fmt_range_inclusive() {
     assert!(out.contains("1...10"));
 }
 
-// #966: the formatter is the migration path for the retired spellings — an
-// old-syntax file round-trips to the new spellings.
 #[test]
 fn fmt_migrates_retired_range_spellings() {
     let out = roundtrip("fn f() -> List[Int] = 0..10");
@@ -244,8 +223,6 @@ fn fmt_migrates_retired_range_spellings() {
     let out = roundtrip("fn f() -> List[Int] = 1..=10");
     assert!(out.contains("1...10"), "got: {out}");
 }
-
-// ---- Result/Option ----
 
 #[test]
 fn fmt_ok_err() {
@@ -263,8 +240,6 @@ fn fmt_some_none() {
     assert!(out.contains("none"));
 }
 
-// ---- Declarations ----
-
 #[test]
 fn fmt_effect_fn() {
     let out = roundtrip("effect fn main(args: List[String]) -> Result[Unit, String] = ok(())");
@@ -276,8 +251,6 @@ fn fmt_top_let() {
     let out = roundtrip("let pi = 3");
     assert!(out.contains("let pi = 3"));
 }
-
-// ---- Member/Index access ----
 
 #[test]
 fn fmt_member_access() {
@@ -291,27 +264,19 @@ fn fmt_index_access() {
     assert!(out.contains("xs[0]"));
 }
 
-// ---- While ----
-
 #[test]
 fn fmt_while() {
     let out = roundtrip("fn f() -> Int = {\n  var x = 0\n  while x < 10 {\n    x = x + 1\n  }\n  x\n}");
     assert!(out.contains("while"));
 }
 
-// ---- Generic types ----
-
 #[test]
 fn fmt_generic_type() {
-    // ADR-0010 D3: Option normalizes to the `?` shorthand even as a generic
-    // argument; the enclosing generic keeps its bracket shape.
     let out = roundtrip("fn f(x: List[Option[Int]]) -> List[Option[Int]] = x");
     assert!(out.contains("List[Int?]"), "{out}");
     let out = roundtrip("fn f(x: Map[String, List[Int]]) -> Map[String, List[Int]] = x");
     assert!(out.contains("Map[String, List[Int]]"), "{out}");
 }
-
-// ---- Fn type ----
 
 #[test]
 fn fmt_fn_type() {
@@ -319,24 +284,17 @@ fn fmt_fn_type() {
     assert!(out.contains("fn(Int) -> Int") || out.contains("(Int) -> Int"));
 }
 
-// ---- Todo ----
-
 #[test]
 fn fmt_todo() {
     let out = roundtrip("fn f() -> Int = todo(\"not done\")");
     assert!(out.contains("todo(\"not done\")"));
 }
 
-// ---- Impl block ----
-
 #[test]
 fn fmt_impl_block() {
-    // NOTE: formatter does not yet emit impl blocks; verify it doesn't crash
     let out = roundtrip("type Greeter = { name: String }\nimpl Greeter {\n  fn greet(self: Greeter) -> String = self.name\n}");
     assert!(out.contains("Greeter"), "should at least contain the type, got:\n{}", out);
 }
-
-// ---- Comment preservation ----
 
 #[test]
 fn fmt_top_level_comments() {
@@ -365,10 +323,6 @@ fn fmt_for_in_comments() {
     assert!(out.contains("// process item"));
 }
 
-// A comment inside a record body is the one artifact the compiler cannot
-// reconstruct — the formatter used to collapse the record to one line and drop
-// it silently, so a documented field lost its unit or invariant on every save
-// (#1090).
 #[test]
 fn fmt_record_type_field_comments() {
     let out = roundtrip(
@@ -377,7 +331,6 @@ fn fmt_record_type_field_comments() {
     assert!(out.contains("// ns at monotonic zero"), "field comment dropped: {out}");
     assert!(out.contains("service: String"));
     assert!(out.contains("anchor: Int"));
-    // Idempotent: the multi-line shape the printer emits must reparse to itself.
     assert_eq!(roundtrip(&out), out);
 }
 
@@ -393,22 +346,12 @@ fn fmt_record_type_comments_survive_defaults_and_aliases() {
     assert_eq!(roundtrip(&out), out);
 }
 
-// A record with no field comments keeps the single-line shape, so adding
-// comment support does not churn every existing source file.
 #[test]
 fn fmt_record_type_without_comments_stays_single_line() {
     let out = roundtrip("module app\ntype Point = {\n  x: Int,\n  y: Int,\n}");
     assert!(out.contains("type Point = { x: Int, y: Int }"), "{out}");
 }
 
-// ---- #1129: comment ATTACHMENT (not just idempotence) ----
-
-/// The fmt roundtrip gate is blind to this class: a shifted output is itself
-/// a fixpoint. A leading declaration comment must stay on ITS declaration
-/// even when the file's import list changes during formatting (an unused
-/// import removal used to leave a stale `comment_map` slot, so every later
-/// decl read its predecessor's comments — silent doc corruption, #1090's
-/// "the compiler cannot reconstruct a comment" principle).
 #[test]
 fn fmt_keeps_leading_comments_on_their_declaration() {
     let src = "// header line one\n\
@@ -438,20 +381,8 @@ fn fmt_keeps_leading_comments_on_their_declaration() {
     assert!(out.starts_with("// header line one"), "file header moved:\n{out}");
 }
 
-/// A comment after a variant type declaration belongs to the NEXT declaration,
-/// not to the variant. Both variant parse paths used to end each case with a
-/// bare `skip_newlines()`, which discards `Comment` tokens — so `parse()` never
-/// recorded the comment and `fmt` printed a file with it deleted.
-///
-/// The formatter is the only thing that reads `comment_map`, so this was silent
-/// source loss on a CI-gated path: `almide fmt --check spec/ examples/` reported
-/// such a file as unformatted, and `almide fmt` "fixed" it by dropping the text.
-/// The leading-`|`-less spelling made it worse by hiding one pass deep — pass 1
-/// inserts the `|`, pass 2 takes the eating path — which also broke the
-/// `format(format(x)) == format(x)` contract in almide-tools/CLAUDE.md.
 #[test]
 fn fmt_keeps_comments_after_variant_declarations() {
-    // Both spellings, and both kinds of following declaration.
     for src in [
         "type Aid = | Aid(String)\n\n// c\ntype Bid = | Bid(String)\n\nfn main() -> Unit = println(\"x\")\n",
         "type Aid = Aid(String)\n\n// c\ntype Bid = Bid(String)\n\nfn main() -> Unit = println(\"x\")\n",
@@ -460,22 +391,16 @@ fn fmt_keeps_comments_after_variant_declarations() {
     ] {
         let once = roundtrip(src);
         assert!(once.contains("// c"), "comment deleted by fmt for {src:?}:\n{once}");
-        // …and it must still sit above the declaration it introduces.
         let lines: Vec<&str> = once.lines().collect();
         let ci = lines.iter().position(|l| l.trim() == "// c").unwrap();
         assert!(
             lines.get(ci + 1).is_some_and(|l| l.starts_with("type Bid") || l.starts_with("fn main")),
             "comment drifted off its declaration for {src:?}:\n{once}"
         );
-        // The fixpoint must be reached at pass 1, not pass 2.
         assert_eq!(roundtrip(&once), once, "not idempotent for {src:?}");
     }
 }
 
-// ---- ADR-0010: `T?` Option shorthand ----
-
-// The shorthand round-trips in every type position, and a written
-// `Option[T]` NORMALIZES to it (D3: fmt owns the one canonical spelling).
 #[test]
 fn fmt_option_shorthand_roundtrips_and_normalizes() {
     let out = roundtrip("module app\nfn f(v: Int?) -> Int? = v");
@@ -486,8 +411,6 @@ fn fmt_option_shorthand_roundtrips_and_normalizes() {
     assert!(out.contains("fn f(xs: List[Int?]) -> List[Int?] ="), "{out}");
 }
 
-// The normalized output must re-parse under the atom-binding rule: fn types
-// and nested Option take parens; a tuple is already a parenthesized atom.
 #[test]
 fn fmt_option_shorthand_parenthesizes_non_atoms() {
     let out = roundtrip("module app\ntype Hooks = { on_tick: Option[(Int) -> Unit] }");
@@ -496,7 +419,6 @@ fn fmt_option_shorthand_parenthesizes_non_atoms() {
     assert!(out.contains("-> (Int?)? ="), "{out}");
     let out = roundtrip("module app\nfn f() -> Option[(String, Int)] = none");
     assert!(out.contains("-> (String, Int)? ="), "{out}");
-    // every normalized form reaches a fixpoint
     for src in [
         "module app\ntype Hooks = { on_tick: Option[(Int) -> Unit] }",
         "module app\nfn f() -> Option[Option[Int]] = some(none)",
@@ -507,8 +429,6 @@ fn fmt_option_shorthand_parenthesizes_non_atoms() {
     }
 }
 
-// `?` binds to the type atom, never across `->` (D2): a fn-type slot keeps
-// its Option RETURN unparenthesized, and `?!` layers Result over Option.
 #[test]
 fn fmt_option_shorthand_atom_binding() {
     let out = roundtrip("module app\nfn pick(f: (Int) -> Int?) -> Int = 0");
@@ -517,18 +437,12 @@ fn fmt_option_shorthand_atom_binding() {
     assert!(out.contains("-> Int?! ="), "{out}");
 }
 
-// ---- Roundtrip & Idempotency over all spec/ files ----
-
 #[test]
 fn fmt_roundtrip_idempotency_all_spec_files() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut tested = 0u32;
     let mut failures = Vec::new();
 
-    // No skip list: every checked-in .almd must parse, reformat, reparse, and
-    // reach a fixpoint. A file that stops parsing is a FAILURE, not a skip —
-    // silent skips shrink coverage without anyone noticing. (The old
-    // regex_test.almd raw-string entry was stale: it round-trips today.)
     let mut files = walkdir(root.join("spec").as_path());
     files.extend(walkdir(root.join("examples").as_path()));
 
@@ -541,7 +455,6 @@ fn fmt_roundtrip_idempotency_all_spec_files() {
             }
         };
 
-        // First parse — every checked-in .almd must parse.
         let tokens1 = Lexer::tokenize(&source);
         let mut parser1 = Parser::new(tokens1);
         let prog1 = match parser1.parse() {
@@ -552,10 +465,8 @@ fn fmt_roundtrip_idempotency_all_spec_files() {
             }
         };
 
-        // Format once
         let formatted1 = fmt::format_program(&prog1);
 
-        // Reparse the formatted output
         let tokens2 = Lexer::tokenize(&formatted1);
         let mut parser2 = Parser::new(tokens2);
         let prog2 = match parser2.parse() {
@@ -571,12 +482,9 @@ fn fmt_roundtrip_idempotency_all_spec_files() {
             }
         };
 
-        // Format again
         let formatted2 = fmt::format_program(&prog2);
 
-        // Idempotency check: format(format(x)) == format(x)
         if formatted1 != formatted2 {
-            // Compute a concise diff: find first diverging line
             let lines1: Vec<&str> = formatted1.lines().collect();
             let lines2: Vec<&str> = formatted2.lines().collect();
             let mut diff_info = String::new();
@@ -621,13 +529,11 @@ fn fmt_roundtrip_idempotency_all_spec_files() {
     assert!(tested > 0, "no spec files were tested");
 }
 
-/// The repo-relative key of a corpus path, for the CI slice.
 fn corpus_key(path: &std::path::Path) -> String {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     path.strip_prefix(root).unwrap_or(path).to_string_lossy().into_owned()
 }
 
-/// Recursively collect all .almd files under a directory.
 fn walkdir(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     let mut results = Vec::new();
     if let Ok(entries) = std::fs::read_dir(dir) {
@@ -644,20 +550,6 @@ fn walkdir(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     results
 }
 
-// ---- Semantic preservation (completeness §7) ----
-//
-// The roundtrip gate above asserts reparseability and a formatting fixpoint —
-// it is structurally BLIND to formatting that changes meaning while staying
-// parseable. Two real instances shipped: the unused-import scanner deleted
-// imports whose only uses were in TYPE position, and the record-type printer
-// dropped field DEFAULTS and serialization aliases. The unit pins below lock
-// those exact classes, and `fmt_output_typechecks_single_file_specs` makes
-// the general claim machine-checked: if a file type-checks, its formatted
-// output must type-check too.
-
-/// What `almide fmt` does to a file: the import pass (`auto_imports`, which
-/// removes unused imports) and THEN the printer. `roundtrip` above runs the
-/// printer alone, so an import-survival assertion built on it can never fail.
 fn fmt_with_import_edit(input: &str) -> String {
     let tokens = Lexer::tokenize(input);
     let mut parser = Parser::new(tokens);
@@ -685,12 +577,6 @@ fn fmt_keeps_import_used_only_in_type_decl_payload() {
     assert!(out.contains("import varlib"),
         "an import used only in a variant payload type must survive formatting:\n{}", out);
 }
-
-// #3168: an import used only inside a `${}` hole was deleted when the hole sat
-// somewhere the formatter's own usage walk did not reach — the walk skipped a
-// block's TAIL expression, parameter defaults and record field defaults. The
-// token-level backstop cannot see into a string literal, so nothing kept it.
-// One pin per position; each fails on the pre-fix walk.
 
 #[test]
 fn fmt_keeps_import_used_only_in_block_tail_interpolation() {
@@ -734,7 +620,6 @@ fn fmt_keeps_import_used_only_in_variant_case_field_default() {
 
 #[test]
 fn fmt_keeps_import_used_only_in_convention_method() {
-    // A protocol implementation is a convention method `fn Type.method`.
     assert_keeps_consts(
         "import consts\n\ntype Mem = { n: Int }\n\nfn Mem.describe(self) -> String = {\n  \"${consts.LIMIT}\"\n}\n",
         "a convention (protocol) method body",
@@ -757,19 +642,12 @@ fn fmt_keeps_import_used_only_in_typed_lambda_of_block_tail() {
     );
 }
 
-/// The two "is this import used" verdicts — the checker's E060 and the
-/// formatter's removal — are computed by different code over different
-/// representations (the checker marks a module used while RESOLVING a name;
-/// fmt walks the AST and a token superset). #3168 was those two drifting: the
-/// checker saw a use fmt did not, and fmt deleted a live import. This gate
-/// runs both over every `spec/` file with an import that checks clean and
-/// requires the same set of unused imports from each.
 #[test]
 fn fmt_unused_import_verdict_agrees_with_checker_on_all_spec_files() {
     let bin = {
         if let Ok(b) = std::env::var("ALMIDE_BIN") { b } else {
             let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/release/almide");
-            if !p.exists() { return; } // debug-only invocation: covered in CI by the release run
+            if !p.exists() { return; }
             p.to_str().unwrap().to_string()
         }
     };
@@ -780,20 +658,15 @@ fn fmt_unused_import_verdict_agrees_with_checker_on_all_spec_files() {
     };
     let mut failures = Vec::new();
     let mut tested = 0u32;
-    // The CI slice (ALMIDE_CI_SLICE) of spec/ off a full run; the `tested > 50`
-    // coverage floor counts the whole corpus, so it is a full-run judgement.
     let files = almide_corpus::select(walkdir(root.join("spec").as_path()), "fmt::unused_import_verdict", |p| corpus_key(p));
     for path in files {
         let Ok(source) = std::fs::read_to_string(&path) else { continue };
         let Ok(mut prog) = Parser::new(Lexer::tokenize(&source)).parse() else { continue };
-        // A recovered parse is out of scope for both verdicts (E060 stays
-        // silent on one by design).
         if prog.imports.is_empty() || prog.parse_recovered { continue; }
         let check = std::process::Command::new(&bin)
             .args(["check", "--json", path.to_str().unwrap()])
             .output().expect("almide check");
         if !check.status.success() { continue; }
-        // #4590: one envelope line; the rows are its `diagnostics` array.
         let envelope = serde_json::from_slice::<serde_json::Value>(&check.stdout).unwrap_or_default();
         let checker: std::collections::BTreeSet<String> = envelope["diagnostics"]
             .as_array()
@@ -837,14 +710,10 @@ fn fmt_keeps_variant_case_field_defaults() {
 
 #[test]
 fn fmt_output_typechecks_single_file_specs() {
-    // Shells out to the freshly built binary: `almide fmt` a COPY of every
-    // single-file spec, then `almide check` the formatted copy. Multi-module
-    // corpora (spec/integration) need their sibling modules and are covered
-    // by the unit pins above instead.
     let bin = {
         if let Ok(b) = std::env::var("ALMIDE_BIN") { b } else {
             let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/release/almide");
-            if !p.exists() { return; } // debug-only invocation: covered in CI by the release run
+            if !p.exists() { return; }
             p.to_str().unwrap().to_string()
         }
     };
@@ -852,21 +721,11 @@ fn fmt_output_typechecks_single_file_specs() {
     let mut files = walkdir(root.join("spec/lang").as_path());
     files.extend(walkdir(root.join("spec/stdlib").as_path()));
     files.extend(walkdir(root.join("spec/wasm_cross").as_path()));
-    // The CI slice (ALMIDE_CI_SLICE) off a full run; `tested > 100` counts the
-    // whole corpus, so it is a full-run judgement.
     let files = almide_corpus::select(files, "fmt::output_typechecks_single_file", |p| corpus_key(p));
 
     let dir = tempfile::tempdir().unwrap();
-    // One file's verdict: None = out of scope (the original does not check),
-    // else (counted as tested, failure if any) — a fmt failure is not counted,
-    // a changed meaning is, as before the loop went parallel. Three processes per
-    // file, so the files run on parallel workers (one at a time this was the
-    // slowest single test of a CI shard: 502 s on develop run 41583162285).
-    // Each copy gets its own subdirectory: two specs may share a file name.
     type Verdict = Option<(bool, Option<String>)>;
     let judge = |i: usize, path: &std::path::PathBuf| -> Verdict {
-        // Pre-condition: the ORIGINAL must check clean; files that do not
-        // (deliberate negative fixtures) are out of scope for this gate.
         let orig_check = std::process::Command::new(&bin)
             .args(["check", path.to_str().unwrap()])
             .output().expect("almide check original");
@@ -911,7 +770,6 @@ fn fmt_output_typechecks_single_file_specs() {
             .collect();
         handles.into_iter().flat_map(|h| h.join().expect("fmt worker")).collect()
     });
-    // Report in corpus order, whatever the timing.
     verdicts.sort_by_key(|(i, _)| *i);
     let mut failures = Vec::new();
     let mut tested = 0u32;
@@ -927,16 +785,10 @@ fn fmt_output_typechecks_single_file_specs() {
 
 #[test]
 fn fmt_output_typechecks_multi_module_specs() {
-    // §7 residual (#532): the single-file gate above copies each file ALONE
-    // into a temp dir, so multi-module corpora were excluded (their sibling
-    // modules would be missing). This gate copies the WHOLE spec/integration
-    // tree, formats EVERY .almd in the copy, then re-checks each file with
-    // its (also formatted) siblings present — fmt must preserve meaning
-    // across module boundaries too (imports, cross-module types, aliases).
     let bin = {
         if let Ok(b) = std::env::var("ALMIDE_BIN") { b } else {
             let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/release/almide");
-            if !p.exists() { return; } // debug-only invocation: covered in CI by the release run
+            if !p.exists() { return; }
             p.to_str().unwrap().to_string()
         }
     };
@@ -944,7 +796,6 @@ fn fmt_output_typechecks_multi_module_specs() {
     let src_root = root.join("spec/integration");
     let files = walkdir(src_root.as_path());
 
-    // Copy the entire tree so every sibling/module is present in the copy.
     let dir = tempfile::tempdir().unwrap();
     let dst_root = dir.path().join("integration");
     for path in &files {
@@ -953,10 +804,6 @@ fn fmt_output_typechecks_multi_module_specs() {
         std::fs::create_dir_all(dst.parent().unwrap()).unwrap();
         std::fs::copy(path, &dst).unwrap();
     }
-    // A package fixture (`spec/integration/<pkg>/almide.toml` + `src/`,
-    // #1589) resolves `import self.x` through its manifest, so the copy
-    // needs the manifest beside its sources or every self-import fails to
-    // resolve and the gate reports fmt as having changed meaning.
     for path in &files {
         let Some(pkg) = path.ancestors().skip(1).find(|d| d.join("almide.toml").is_file()) else { continue };
         let Ok(rel) = pkg.strip_prefix(&src_root) else { continue };
@@ -969,8 +816,6 @@ fn fmt_output_typechecks_multi_module_specs() {
 
     let mut failures = Vec::new();
     let mut tested = 0u32;
-    // Precompute which ORIGINALS check clean (negative fixtures are out of
-    // scope), then format every copy, then re-check the clean set.
     let mut clean: Vec<std::path::PathBuf> = Vec::new();
     for path in &files {
         let ok = std::process::Command::new(&bin)
@@ -1008,18 +853,12 @@ fn fmt_output_typechecks_multi_module_specs() {
     assert!(tested > 10, "gate coverage collapsed: only {} files tested", tested);
 }
 
-/// `almide fmt --check` is a GATE: it must report which files are not formatted and
-/// exit NON-ZERO, so a CI job written against it can actually fail. It used to print the
-/// formatted text and exit 0 unconditionally — indistinguishable from success, which made
-/// every gate written against it a no-op (#919). A DIRECTORY argument must recurse; it
-/// used to reach the file reader as-is, print "Is a directory", and still exit 0.
-/// `--dry-run` stays the SHOW mode from `docs/specs/cli.md`: print, never fail.
 #[test]
 fn fmt_check_exits_nonzero_on_unformatted_input_and_recurses_directories() {
     let bin = {
         if let Ok(b) = std::env::var("ALMIDE_BIN") { b } else {
             let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/release/almide");
-            if !p.exists() { return; } // debug-only invocation: covered in CI by the release run
+            if !p.exists() { return; }
             p.to_str().unwrap().to_string()
         }
     };
@@ -1027,7 +866,6 @@ fn fmt_check_exits_nonzero_on_unformatted_input_and_recurses_directories() {
     let nested = dir.path().join("nested");
     std::fs::create_dir_all(&nested).unwrap();
 
-    // Deliberately unformatted: the formatter re-indents this body.
     let messy = nested.join("messy.almd");
     std::fs::write(&messy, "module app\nfn add(a: Int,b: Int) -> Int =\n        a+b\n").unwrap();
 
@@ -1040,7 +878,6 @@ fn fmt_check_exits_nonzero_on_unformatted_input_and_recurses_directories() {
     let one_err = String::from_utf8_lossy(&one.stderr);
     assert!(one_err.contains("not formatted"), "it must NAME the file; got:\n{one_err}");
 
-    // The same file reached through its DIRECTORY: the walk must find it.
     let recursed = run(&["fmt", "--check", dir.path().to_str().unwrap()]);
     assert!(!recursed.status.success(), "fmt --check on a directory must recurse and fail");
     assert!(
@@ -1048,7 +885,6 @@ fn fmt_check_exits_nonzero_on_unformatted_input_and_recurses_directories() {
         "the directory walk must reach nested files"
     );
 
-    // Formatting it makes the same check pass — the gate tracks the file, not a constant.
     let wrote = run(&["fmt", messy.to_str().unwrap()]);
     assert!(wrote.status.success(), "plain fmt must write the file back");
     let after = run(&["fmt", "--check", dir.path().to_str().unwrap()]);
@@ -1058,7 +894,6 @@ fn fmt_check_exits_nonzero_on_unformatted_input_and_recurses_directories() {
         String::from_utf8_lossy(&after.stderr)
     );
 
-    // `--dry-run` prints the formatted text and never fails, even unformatted.
     std::fs::write(&messy, "module app\nfn add(a: Int,b: Int) -> Int =\n        a+b\n").unwrap();
     let dry = run(&["fmt", "--dry-run", messy.to_str().unwrap()]);
     assert!(dry.status.success(), "--dry-run must not fail on unformatted input");
@@ -1068,9 +903,6 @@ fn fmt_check_exits_nonzero_on_unformatted_input_and_recurses_directories() {
     );
 }
 
-// #4192: a dependency module named like a name an existing import already
-// binds (`import self.lexer` binds `lexer`) is not added — the use is
-// resolved, and the edit would make `lexer` ambiguous.
 fn fmt_with_dep_submodule(input: &str, name: &str, full: &str) -> (Vec<String>, String) {
     let tokens = Lexer::tokenize(input);
     let mut parser = Parser::new(tokens);
@@ -1090,8 +922,6 @@ fn fmt_does_not_add_a_dep_module_a_self_import_already_binds() {
     assert!(out.contains("// a comment\neffect fn main"), "the comment left its fn:\n{out}");
 }
 
-// #4192: an import fmt does add takes its own empty comment slot, so the first
-// declaration's comment stays above that declaration.
 #[test]
 fn fmt_added_import_does_not_take_the_first_decls_comment() {
     let src = "import self.util\n\n// a comment\neffect fn main() -> Unit = {\n  println(util.f(lexer.twice(\"a\")))\n}\n";

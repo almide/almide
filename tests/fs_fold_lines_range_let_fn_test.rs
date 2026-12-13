@@ -1,15 +1,3 @@
-//! `fs.fold_lines_range` with a callback held in a `let` (#3668).
-//!
-//! The native runtime takes the callback in a raw generic `F: Fn` slot, so a
-//! closure literal stays a static call. A closure VALUE (a let-bound lambda, a
-//! let-bound fn item, a capturing lambda in a `let`, a fn parameter) is an
-//! `Rc<dyn Fn>` on the native leg, which does not implement `Fn`: rustc E0277
-//! while wasm ran the program. Both legs must print the same bytes and exit 0. The literal call is
-//! pinned beside them, and the emitted Rust must keep it un-boxed.
-//!
-//! The program makes its own temp dir, so it runs on both legs unchanged. Every
-//! subprocess is capped, so a hang fails by name instead of stalling the suite.
-
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -65,8 +53,6 @@ param 20
 literal 57
 "#;
 
-/// Drain a child pipe on its own thread, so a large emit cannot fill the pipe
-/// and stall the child while the poll loop below waits for it to exit.
 fn drain<R: std::io::Read + Send + 'static>(mut r: R) -> std::thread::JoinHandle<String> {
     std::thread::spawn(move || {
         let mut buf = Vec::new();
@@ -75,7 +61,6 @@ fn drain<R: std::io::Read + Send + 'static>(mut r: R) -> std::thread::JoinHandle
     })
 }
 
-/// Run the almide CLI with `args`, killed after 180 s so a hang fails here.
 fn capped(args: &[&str], what: &str) -> (String, String, i32) {
     let mut child = Command::new(almide_bin())
         .args(args)

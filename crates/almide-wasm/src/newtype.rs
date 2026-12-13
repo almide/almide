@@ -1,17 +1,3 @@
-//! Transparent-newtype erasure for the structural leg (#1423 stage 4):
-//! `mod type SafeHtml = String` is a purely NOMINAL wrapper — the checker
-//! rejects every operation that could observe it, so by IR time the
-//! newtype survives only as (1) `Ty::Named(name, [])` tags, (2) a 1-arg
-//! ctor CALL `SafeHtml(s)` and (3) a 1-arg ctor PATTERN `SafeHtml(s) =>`.
-//! All three erase to the inner type — the value IS its payload, so a
-//! bind, a param, equality, print and drop follow the inner type (the
-//! incumbent's newtype_erase.rs doctrine, re-spelled here because the
-//! emitter reads the linked IR directly and cannot depend on almide-mir).
-//! An IR REWRITE, not a lowering-time special case: a ctor call erased
-//! at its call site would hand the bind a BORROWED payload while the
-//! bind's RC rule reads a Call as a fresh owner. Fn types keep their
-//! `is_effect` — the C-221 adapter decision reads it.
-
 use std::collections::HashMap;
 
 use almide_ir::visit_mut::{walk_expr_mut, walk_pattern_mut, walk_stmt_mut, IrMutVisitor};
@@ -23,8 +9,6 @@ use almide_types::types::Ty;
 
 type AliasMap = HashMap<String, Ty>;
 
-/// The erased program, or None when it declares no transparent alias
-/// (the common case: no clone, the caller keeps its borrow).
 pub(crate) fn erase_transparent_aliases(ir: &IrProgram) -> Option<IrProgram> {
     let map = alias_map(ir);
     if map.is_empty() {
@@ -44,7 +28,6 @@ pub(crate) fn erase_transparent_aliases(ir: &IrProgram) -> Option<IrProgram> {
         tl.ty = subst(&tl.ty, &map);
         v.visit_expr_mut(&mut tl.value);
     }
-    // Other decls may hold alias-typed fields (a record carrying a SafeHtml).
     let module_decls = out.modules.iter_mut().flat_map(|m| m.type_decls.iter_mut());
     for d in out.type_decls.iter_mut().chain(module_decls) {
         erase_decl(d, &map);
@@ -52,9 +35,6 @@ pub(crate) fn erase_transparent_aliases(ir: &IrProgram) -> Option<IrProgram> {
     Some(out)
 }
 
-/// Every non-generic alias declaration (program + modules), alias-of-alias
-/// chains resolved to a bounded fixpoint (a cycle is a checker error; the
-/// bound keeps this total and a leftover Named walls downstream honestly).
 fn alias_map(ir: &IrProgram) -> AliasMap {
     let mut map = AliasMap::new();
     let decls = ir.type_decls.iter().chain(ir.modules.iter().flat_map(|m| m.type_decls.iter()));
@@ -150,8 +130,6 @@ struct Eraser<'a> {
 
 impl IrMutVisitor for Eraser<'_> {
     fn visit_expr_mut(&mut self, e: &mut IrExpr) {
-        // Patterns are erased against their subject's type BEFORE the walk
-        // substitutes it away (#4275).
         if let IrExprKind::Match { subject, arms } = &mut e.kind {
             for arm in arms.iter_mut() {
                 self.erase_pattern(&mut arm.pattern, Some(&subject.ty));
@@ -188,11 +166,6 @@ impl IrMutVisitor for Eraser<'_> {
 }
 
 impl Eraser<'_> {
-    /// Is a constructor `name` at a position typed `ty` the newtype `name`'s
-    /// own constructor? The map is keyed by the bare type name, while a
-    /// user's variant may spell a case the same way — `| Path(String)` beside
-    /// `value`'s `mod type Path` (#4275): the position's type decides. A
-    /// position whose type is not known keeps the name's reading.
     fn is_ctor_at(&self, name: &str, ty: Option<&Ty>) -> bool {
         self.map.contains_key(name)
             && match ty {
@@ -201,9 +174,6 @@ impl Eraser<'_> {
             }
     }
 
-    /// The 1-arg newtype ctor PATTERN always matches — it IS the inner.
-    /// `ty` is the type of the value the pattern meets (pre-erasure),
-    /// carried down through the shapes whose sub-position type is evident.
     fn erase_pattern(&self, p: &mut IrPattern, ty: Option<&Ty>) {
         let arg = |i: usize| match ty {
             Some(Ty::Applied(_, args)) => args.get(i).cloned(),
@@ -253,10 +223,6 @@ impl Eraser<'_> {
         }
     }
 
-    /// The 1-arg newtype ctor CALL is its payload (same block, same
-    /// ownership — the arg was already visited). `declared` is the call's
-    /// type before erasure: a construction the checker typed as another
-    /// type's case is that case (#4275).
     fn erase_ctor_call(&self, e: &mut IrExpr, declared: &Ty) {
         let is_ctor = matches!(&e.kind,
             IrExprKind::Call { target: CallTarget::Named { name }, args, .. }
@@ -271,10 +237,6 @@ impl Eraser<'_> {
     }
 }
 
-/// A match REDUCED to one bare-Bind arm by the pattern erasure
-/// (`match h { SafeHtml(s) => s }` → `match h { s => s }`) is a `let`:
-/// `{ let s = h; body }` — the incumbent's tree, lowered by the ordinary
-/// bind path.
 fn fold_unit_bind_match(e: &mut IrExpr) {
     let is_unit = matches!(&e.kind,
         IrExprKind::Match { arms, .. }

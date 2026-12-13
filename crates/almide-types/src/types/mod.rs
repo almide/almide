@@ -1,6 +1,3 @@
-/// Internal resolved type representation for the Almide type checker.
-/// Distinct from ast::TypeExpr which is a syntactic node.
-
 mod compatibility;
 mod heap;
 mod unify;
@@ -16,18 +13,10 @@ pub use unify::{unify, substitute, contains_typevar};
 pub use constructor::{TypeConstructorId, TypeConstructorRegistry, Kind, AlgebraicLaw};
 use crate::intern::Sym;
 
-/// Strip module prefix from a type name: `"patcher.PatchResult"` → `"PatchResult"`.
-/// Returns the original string if no prefix is present.
 fn bare_type_name(name: &str) -> &str {
     name.rsplit_once('.').map(|(_, bare)| bare).unwrap_or(name)
 }
 
-/// Compare two type name Syms ignoring module qualification — except that a
-/// BARE stdlib-owned name (`Value`, `FileStat`, …) is the stdlib's type
-/// itself, and a user declaration of that name is `self.X` / `m.X`, a
-/// different type that never matches it by spelling (#1828: with the
-/// leniency, `let v: Value = json.parse(..)!` unified the user's record with
-/// the json value).
 pub(crate) fn names_match(a: Sym, b: Sym) -> bool {
     if a == b {
         return true;
@@ -190,7 +179,6 @@ pub struct FnSig {
     pub mut_params: Vec<usize>,
 }
 
-/// Convenience macro for creating FnSig without generics (stdlib functions)
 #[macro_export]
 macro_rules! fn_sig {
     (params: $params:expr, ret: $ret:expr, is_effect: $eff:expr) => {
@@ -218,7 +206,6 @@ impl Ty {
             }
             let mut each = |t: &Ty| if *n <= cap { go(t, cap, n) };
             match ty {
-                // A shared list's count is cached (ADR-0030 D5): O(1).
                 Ty::Applied(_, args) | Ty::Tuple(args) | Ty::Union(args) | Ty::Named(_, args) => {
                     *n = n.saturating_add(args.subtree_size());
                 }
@@ -385,15 +372,10 @@ impl Ty {
             Ty::TypeVar(n) => n.to_string(),
             Ty::ConstParam { name, ty } => format!("const {} : {}", name, ty.display()),
             Ty::ConstValue { ty, value } => format!("{} (= {})", ty.display(), value),
-            // Never/Unknown and all unit-like scalars are handled by display_leaf above.
             _ => unreachable!("display_leaf handles all unit-like scalar variants"),
         }
     }
 
-    /// `display()` case for unit-like scalar variants (no payload to render):
-    /// the numeric/String/Bool/Unit/Bytes/Matrix/RawPtr family plus
-    /// Never/Unknown. Returns `None` for every variant that carries data and
-    /// needs the full match in `display()`.
     fn display_leaf(&self) -> Option<&'static str> {
         self.display_leaf_sized_numeric().or_else(|| self.display_leaf_core())
     }
@@ -440,8 +422,6 @@ impl Ty {
         })
     }
 
-    /// `display_leaf` sub-case: the sized integer/float family (Int8..UInt64,
-    /// Float32, Float64).
     fn display_leaf_sized_numeric(&self) -> Option<&'static str> {
         Some(match self {
             Ty::Int8 => "Int8",
@@ -458,8 +438,6 @@ impl Ty {
         })
     }
 
-    /// `display_leaf` sub-case: the remaining unit-like scalars (canonical
-    /// Int/Float, String, Bool, Unit, Bytes, Matrix, RawPtr, Never, Unknown).
     fn display_leaf_core(&self) -> Option<&'static str> {
         Some(match self {
             Ty::Int => "Int",
@@ -476,8 +454,6 @@ impl Ty {
         })
     }
 
-    /// `display()` case for `Ty::Applied(id, args)`: resolve the constructor's
-    /// display name, then append `[T, ...]` when it carries type args.
     fn display_applied(id: &TypeConstructorId, args: &[Ty]) -> String {
         let name = match id {
             TypeConstructorId::List => "List",
@@ -534,7 +510,6 @@ impl Ty {
     /// `is_unresolved()` / `is_unresolved_structural()` unless you specifically
     /// only care about the outermost layer.
     pub fn has_unresolved_deep(&self) -> bool {
-        // Each shared list is entered once (ADR-0030 D5).
         fn go(t: &Ty, seen: &mut std::collections::HashSet<usize>) -> bool {
             match t {
                 Ty::Unknown | Ty::TypeVar(_) | Ty::OpenRecord { .. } => true,
@@ -555,7 +530,6 @@ impl Ty {
     /// Construct a normalized union type: flatten nested unions, deduplicate, sort.
     /// Returns the inner type if only one member remains.
     pub fn union(mut members: Vec<Ty>) -> Ty {
-        // Flatten nested unions
         let mut flat = Vec::new();
         for m in members.drain(..) {
             if let Ty::Union(inner) = m {
@@ -564,7 +538,6 @@ impl Ty {
                 flat.push(m);
             }
         }
-        // Deduplicate
         flat.dedup();
         let mut unique = Vec::new();
         for t in flat {
@@ -572,7 +545,6 @@ impl Ty {
                 unique.push(t);
             }
         }
-        // Sort by display name for canonical ordering
         unique.sort_by(|a, b| a.display().cmp(&b.display()));
         match unique.len() {
             0 => Ty::Unit,
@@ -580,8 +552,6 @@ impl Ty {
             _ => Ty::Union(unique.into()),
         }
     }
-
-    // --- HKT Foundation: Type Constructor Helpers ---
 
     /// Returns the type constructor identifier for this type, if applicable.
     ///
@@ -628,7 +598,6 @@ impl Ty {
     /// occurs_in, contains_typevar, collect_typevars, etc.
     pub fn children(&self) -> Vec<&Ty> {
         match self {
-            // Leaf types — no children
             Ty::Int | Ty::Float | Ty::String | Ty::Bool | Ty::Unit | Ty::Bytes | Ty::Matrix | Ty::RawPtr
             | Ty::Int8 | Ty::Int16 | Ty::Int32 | Ty::Int64
             | Ty::UInt8 | Ty::UInt16 | Ty::UInt32 | Ty::UInt64
@@ -637,27 +606,22 @@ impl Ty {
             | Ty::ConstValue { .. } => vec![],
             Ty::ConstParam { ty, .. } => vec![ty.as_ref()],
 
-            // Parameterized types (List, Option, Result, Map, user-defined)
             Ty::Applied(_, args) => args.iter().collect(),
 
-            // Variable-arity
             Ty::Tuple(tys) => tys.iter().collect(),
             Ty::Named(_, args) => args.iter().collect(),
             Ty::Union(members) => members.iter().collect(),
 
-            // Structural types
             Ty::Record { fields } | Ty::OpenRecord { fields } => {
                 fields.iter().map(|(_, t)| t).collect()
             }
 
-            // Function type
             Ty::Fn { params, ret, is_effect: _ } => {
                 let mut children: Vec<&Ty> = params.iter().collect();
                 children.push(ret.as_ref());
                 children
             }
 
-            // Variant — children are inside payloads
             Ty::Variant { cases, .. } => {
                 let mut children = Vec::new();
                 for c in cases {
@@ -784,7 +748,6 @@ impl Ty {
     where
         F: Fn(&Ty) -> bool,
     {
-        // Each shared list once (ADR-0030 D5).
         self.any_node(&mut |t| pred(t))
     }
 
@@ -793,7 +756,6 @@ impl Ty {
     where
         F: Fn(&Ty) -> bool,
     {
-        // Each shared list once (ADR-0030 D5).
         !self.any_node(&mut |t| !pred(t))
     }
 
@@ -835,10 +797,6 @@ impl Ty {
         }
     }
 
-    // ── Smart constructors (Phase 4: Ty unification prep) ──
-    // Use these instead of Ty::list(...) etc.
-    // When Ty is unified to Applied, only these functions need to change.
-
     /// Construct List[T]
     #[inline]
     pub fn list(inner: Ty) -> Ty { Ty::Applied(TypeConstructorId::List, vec![inner].into()) }
@@ -858,8 +816,6 @@ impl Ty {
     /// Construct Set[T]
     #[inline]
     pub fn set_of(elem: Ty) -> Ty { Ty::Applied(TypeConstructorId::Set, vec![elem].into()) }
-
-    // ── Accessors (Phase 4: uniform access to container type args) ──
 
     /// Get the inner type of a single-param container (List, Option, or Set).
     /// Returns None for non-container types.

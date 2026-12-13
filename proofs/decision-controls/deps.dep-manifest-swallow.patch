@@ -3,7 +3,7 @@
 diff --git a/src/project_fetch.rs b/src/project_fetch.rs
 --- a/src/project_fetch.rs
 +++ b/src/project_fetch.rs
-@@ -925,7 +925,7 @@
+@@ -882,7 +882,7 @@ fn resolve_fetched_dep_manifest(path: &Path, fallback_name: &str, chain: &[Strin
      }
      match parse_toml(&dep_toml) {
          Ok(dep_project) => Ok((dep_project.package.name, src_dir, dep_project.dependencies)),

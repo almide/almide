@@ -1,23 +1,3 @@
-// sys — the native runtime's foreign calls (#4007).
-//
-// The ONE file under runtime/rs/src where `unsafe` is allowed. Every C / OS
-// function the runtime calls is declared here, behind a safe wrapper whose
-// arguments make the call sound, so http.rs, list.rs, process.rs and
-// random.rs hold no `unsafe` of their own. scripts/check-runtime-unsafe.sh
-// counts this file's lines against its row in
-// proofs/runtime-unsafe-allowlist.toml; a new foreign call is added HERE.
-//
-// None of these has a std form: std sets no signal disposition, sends no
-// signal to a thread, has no `_exit` (std::process::exit runs atexit
-// handlers, which a signal handler may not), no `waitpid(WUNTRACED)` (a
-// stop is not an exit, and `Child::try_wait` reports exits only), and no
-// per-thread CPU clock. The generated crate's dependencies (rustls and its
-// tree) offer none of them either.
-//
-// The module is pulled into a program by name: a runtime module that calls
-// `almide_rt_sys_ffi::…` depends on this one (RUNTIME_DEPS keys on the
-// `almide_rt_sys_` prefix), so it is emitted only beside a caller.
-
 #[allow(dead_code, non_snake_case)]
 mod almide_rt_sys_ffi {
     #[cfg(unix)]
@@ -25,9 +5,6 @@ mod almide_rt_sys_ffi {
         /// `struct timespec` on the 64-bit targets thread_cpu_ns serves.
         #[repr(C)]
         pub struct Timespec { pub sec: i64, pub nsec: i64 }
-        // `clockid_t` is `int` on Linux and an unsigned enum on macOS. Declaring
-        // it i32 on both passed the same bits, but a foreign signature that does
-        // not match the real one is UB, and Miri reports it (#4009).
         #[cfg(target_os = "macos")]
         pub type ClockId = u32;
         #[cfg(not(target_os = "macos"))]
@@ -47,7 +24,6 @@ mod almide_rt_sys_ffi {
         }
     }
 
-    // POSIX values, identical on Linux and macOS / BSD.
     pub const SIGINT: i32 = 2;
     pub const SIGPIPE: i32 = 13;
     pub const SIGTERM: i32 = 15;

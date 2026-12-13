@@ -1,18 +1,3 @@
-//! The primitive floor's machine ops, read from their declarations (#4006).
-//!
-//! Every fn of `stdlib/prim.almd` declares what it IS with exactly one
-//! `@prim_op(op, key = value…)`: `@prim_op(load, width=4)` on `load32`,
-//! `@prim_op(alloc, block=owned_slots)` on `alloc_list_str`. The lowering
-//! looks a prim call up here and dispatches on the decoded [`PrimOp`]; no
-//! prim fn's name appears in the compiler, so a prim is added or renamed in
-//! prim.almd alone and the op vocabulary below is the only thing MIR knows.
-//!
-//! The table is parsed once from the compiler's embedded copy of prim.almd
-//! with the real parser. A malformed declaration is not skipped: the table
-//! is `Err` and every prim call walls naming it, and
-//! `crates/almide-mir/tests/prim_op_declared.rs` fails the build's tests on
-//! any fn without exactly one decodable `@prim_op`.
-
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
@@ -86,7 +71,6 @@ pub fn decode(attr: &Attribute) -> Result<PrimOp, String> {
     Err(format!("@prim_op({op}) is not an op"))
 }
 
-/// One `@prim_op(op, …)` being decoded: the attribute and its op name.
 struct Decoder<'a> {
     attr: &'a Attribute,
     op: &'a str,
@@ -118,7 +102,6 @@ impl<'a> Decoder<'a> {
         Err(format!("@prim_op({}, op = {s}) is not an op", self.op))
     }
 
-    /// The memory, integer, allocation and host ops; `None` for any other name.
     fn machine_op(&self) -> Result<Option<PrimOp>, String> {
         Ok(Some(match self.op {
             "addr" => PrimOp::Addr,
@@ -136,7 +119,6 @@ impl<'a> Decoder<'a> {
         }))
     }
 
-    /// The float-floor ops; `None` for any other name.
     fn float_op(&self) -> Result<Option<PrimOp>, String> {
         use crate::PrimKind;
         Ok(Some(match self.op {

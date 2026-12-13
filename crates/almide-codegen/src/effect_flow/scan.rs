@@ -1,19 +1,3 @@
-//! Constraint generation: one walk over a function body (ADR-0026 D1).
-//!
-//! `flow` returns the node holding the category set of the fn value an
-//! expression evaluates to (`None`: it holds no fn), and records what the
-//! expression *performs* on the current performer — the function's own set,
-//! or a lambda's while its body is walked. Creating a lambda performs
-//! nothing; calling one performs its set.
-//!
-//! Tracked positions keep a value's own set: a `let`/`var` local, a fn
-//! parameter, a return value, a record field (by field name), a top-level
-//! `let`. A fn value put anywhere else (a list, an option or variant
-//! payload, a tuple, an argument of a call whose callee is not known) is
-//! *escaped* into the pool of its fn type, and a fn value read from such a
-//! position (a lambda or `for` parameter, a pattern binding, an element)
-//! carries every pool its type may share. So nothing a program can call is dropped.
-
 use std::collections::{BTreeSet, HashMap};
 use almide_ir::*;
 use almide_ir::visit::{walk_expr, walk_pattern, walk_stmt, IrVisitor};
@@ -24,11 +8,6 @@ use super::index::{Index, Pools};
 use almide_base::intern::Sym;
 use super::{module_to_effect, runtime_name_to_effect};
 
-/// A value of this type may be (or directly wrap) a fn: a fn type, a type
-/// variable or unknown (pre-monomorphisation generics), or an
-/// `Option`/`Result` of one (an `effect fn` returning a closure). A type
-/// alias is its target (#4151: `type ReadFn = (String) -> …` held a fn the
-/// scan did not follow, so `r(p)` through an aliased parameter ran nothing).
 pub(super) fn may_hold_fn(ty: &Ty) -> bool {
     match ty {
         Ty::Fn { .. } | Ty::TypeVar(_) | Ty::Unknown => true,
@@ -38,8 +17,6 @@ pub(super) fn may_hold_fn(ty: &Ty) -> bool {
     }
 }
 
-/// The type aliases of the program being solved, by declared name and by
-/// `module.name` (set for the duration of one solve).
 pub(super) mod aliases {
     use std::cell::RefCell;
     use std::collections::HashMap;
@@ -101,7 +78,6 @@ pub(super) fn loc(span: Option<Span>) -> String {
     span.map_or_else(|| "unknown line".to_string(), |s| format!("line {}:{}", s.line, s.col))
 }
 
-/// State every function's scan adds to.
 #[derive(Default)]
 pub(super) struct Shared {
     /// Functions taken as a value (`FnRef`): wired after every scan.
@@ -189,9 +165,6 @@ impl Scan<'_, '_> {
                 if !may_hold_fn(&e.ty) {
                     return None;
                 }
-                // The field's own node, and the pool at the field's type: a
-                // generic body stores a type-variable value in a field
-                // without tracking it, and its caller pooled it there.
                 let f = Some(self.field(*field));
                 let p = self.untracked(&e.ty);
                 self.join(&[f, p])
@@ -199,8 +172,6 @@ impl Scan<'_, '_> {
             IrExprKind::Unwrap { expr } | IrExprKind::Try { expr } | IrExprKind::ToOption { expr }
             | IrExprKind::Clone { expr } | IrExprKind::Deref { expr } | IrExprKind::Borrow { expr, .. }
             | IrExprKind::BoxNew { expr } | IrExprKind::RcWrap { expr, .. } => self.flow(expr),
-            // Pass the wrapped value through for `make()!`, and escape it too:
-            // a `match` reads the payload back through a pattern binding.
             IrExprKind::ResultOk { expr } | IrExprKind::OptionSome { expr } => {
                 let v = self.flow(expr);
                 self.escape(v, &expr.ty);
@@ -230,7 +201,6 @@ impl Scan<'_, '_> {
         }
     }
 
-    /// A fused iterator chain runs every step's callback.
     fn iter_chain(&mut self, source: &IrExpr, steps: &[IterStep], collector: &IterCollector, ty: &Ty) -> Option<NodeId> {
         self.consume(source);
         let lambdas = steps.iter().filter_map(IterStep::lambda).chain(collector.lambda());
@@ -253,24 +223,12 @@ impl Scan<'_, '_> {
     /// A fn value leaves every tracked position: callers of untracked values
     /// of a type it may share are charged with it.
     pub fn escape(&mut self, v: Option<NodeId>, ty: &Ty) {
-        // A value whose type cannot hold a fn carries none (a user call's
-        // result node exists whatever it returns): pooling it at the
-        // wildcard charged every untracked call with it (#4151).
-        // A value typed by a bare type variable (inside a generic body) was
-        // pooled at its concrete type by the call site that passed it in
-        // (`Scan::user_call`); pooling it again at the wildcard made every
-        // signature's reads see every other's (#4151).
         if let Some(v) = v.filter(|_| may_hold_fn(ty) && !super::index::is_bare_typevar(ty)) {
             let to = self.pools.write(self.g, ty);
             self.g.push(Edge::Concretize { to, from: v, scope: self.scope });
         }
     }
 
-    /// The untracked fn values an expression of type `ty` may evaluate to:
-    /// the pool of its signature. A bare type variable reads nothing — a
-    /// generic body never calls such a value, and every concrete-typed place
-    /// it comes back out at reads the pool there (a call's result, a lambda
-    /// parameter, a field).
     fn untracked(&mut self, ty: &Ty) -> Option<NodeId> {
         if !may_hold_fn(ty) || super::index::is_bare_typevar(ty) {
             return None;
@@ -278,7 +236,6 @@ impl Scan<'_, '_> {
         Some(self.pools.read(self.g, ty))
     }
 
-    /// The current performer runs the fn value `v`.
     fn run(&mut self, v: Option<NodeId>) {
         if let Some(v) = v {
             self.g.copy(self.performer, v);
@@ -292,8 +249,6 @@ impl Scan<'_, '_> {
         }
     }
 
-    /// The current performer runs a call no rule answers for (decision row
-    /// effect.flow-categories): every category, ⊤, as an `@extern`.
     fn perform_unknown(&mut self, label: String) {
         let label = format!("unclassified call {label}");
         self.perform(almide_ir::effect::unknown_call_effects(), label.clone());
@@ -301,13 +256,6 @@ impl Scan<'_, '_> {
         self.sh.unknown.push(self.scope);
     }
 
-    /// A protocol requirement `method` called through the type variable `tv`
-    /// of the enclosing generic: each conformer the program may pick
-    /// ([`Callees::conformers`]) is a call with the same arguments, charged
-    /// to a node of its own, and the function's TYPE SLOT for `(tv, method)`
-    /// is what the dispatch performs — each call site supplies the
-    /// conformers of the type it passes (typeslots.rs, #5064). What it
-    /// returns is the join of every conformer's.
     fn dispatch(&mut self, tv: &str, method: &str, bounds: &[String], vals: Vec<Option<NodeId>>, args: &[IrExpr], e: &IrExpr) -> Option<NodeId> {
         let label = format!("{} ({})", method, loc(e.span));
         let mut rets = Vec::new();
@@ -340,8 +288,6 @@ impl Scan<'_, '_> {
         self.join(&rets)
     }
 
-    /// The current performer runs a stdlib `effect fn` the program does not
-    /// scan: it carries the effect bit (#4151).
     fn perform_effect_fn(&mut self, is_effect: bool, label: String) {
         if is_effect {
             self.g.push(Edge::Const { to: self.performer, cats: EFFECT_FN, sym: None, label: Some(label) });
@@ -413,8 +359,6 @@ impl Scan<'_, '_> {
             self.sh.taken.insert(f);
             self.sh.calls.push((self.scope, f));
             let val = self.ix.fns[f].fn_val;
-            // A stdlib fn the program carries (bundled): its category rides
-            // the value too, as a call of it performs it (#4152).
             let cats = match name.split_once('.') {
                 Some((m, func)) if self.ix.is_stdlib_fn(f) => module_to_effect(m, func).into_iter().fold(0, |a, c| a | bit(c)),
                 _ => 0,
@@ -427,11 +371,6 @@ impl Scan<'_, '_> {
             self.g.push(Edge::Const { to: n, cats, sym: None, label: Some(name.to_string()) });
             return Some(n);
         }
-        // A stdlib fn taken as a value: its declaration's category, and the
-        // effect bit when it is an `effect fn` (#4151). A value no stdlib
-        // declaration, classified runtime symbol or builtin answers for is
-        // unknown: every category rides it (decision row
-        // effect.flow-categories).
         let declared = name.split_once('.').is_some_and(|(m, f)| almide_ir::effect::stdlib_declares(m, f));
         let cat = if declared {
             name.split_once('.').map(|(m, f)| module_to_effect(m, f)).unwrap_or_default()
@@ -461,7 +400,6 @@ impl Scan<'_, '_> {
         let saved = (self.performer, self.ret_target.take());
         self.performer = l;
         let tail = self.flow(body);
-        // What a closure returns is read by whoever calls it: untracked.
         self.escape(tail, &body.ty);
         (self.performer, self.ret_target) = saved;
         l
@@ -476,19 +414,11 @@ impl Scan<'_, '_> {
                     return self.user_call(f, vals, args, e);
                 }
                 let label = format!("{} ({})", name, loc(e.span));
-                // A protocol requirement called through a type variable of the
-                // enclosing generic: every conformer the program may pick.
                 if let Some((tv, method)) = dispatch_var(name, self.ix.fns[self.scope].func) {
                     let bounds = bounds_of(tv, self.ix.fns[self.scope].func);
                     return self.dispatch(tv, method, &bounds, vals, args, e);
                 }
-                // An output or abort builtin (`println`, `panic`, …) carries
-                // its D2 leaves (ADR-0026, #4155); a classified runtime symbol
-                // its declaring fn's; a constructor nothing; a derived helper
-                // its registry bodies'; anything else is unknown (⊤).
                 let builtin = almide_ir::effect::builtin_call_effects(name);
-                // A function of the program spelled another way than the
-                // scan's resolver keys it: each one it may be.
                 let own = if builtin.is_none() { self.callees.program_fns(name) } else { Vec::new() };
                 if !own.is_empty() {
                     let mut rets = Vec::new();
@@ -497,9 +427,6 @@ impl Scan<'_, '_> {
                     }
                     return self.join(&rets);
                 }
-                // A monomorphised stdlib instance named `m.__almd_mono…`
-                // (a route judged after mono): its generic's body when held,
-                // else its declaration.
                 if let Some((m, base)) = name.split_once('.').and_then(|(m, f)| almide_ir::mono_name::mono_instance_base(f).map(|b| (m, b))) {
                     if let Some(f) = self.ix.resolve(self.table, &format!("{m}.{base}")) {
                         if self.ix.is_stdlib_fn(f) {
@@ -512,10 +439,6 @@ impl Scan<'_, '_> {
                     self.store_args(&vals, args);
                     return self.untracked(&e.ty);
                 }
-                // A sibling of a stdlib fn the program does not hold — a
-                // foreign-bodied `@intrinsic` such as `value.__value_to_bytes`'s
-                // `__stringify` (#5108): its declaration answers, as it does
-                // for the same fn called `value.__stringify`.
                 if builtin.is_none()
                     && let Some(m) = self.ix.stdlib_module(self.table).map(str::to_string)
                     && almide_ir::effect::stdlib_declares(&m, name)
@@ -550,19 +473,12 @@ impl Scan<'_, '_> {
                 if held.is_none_or(|f| self.ix.is_stdlib_fn(f)) && almide_ir::effect::stdlib_fn_judges_a_place(module.as_str(), func.as_str()) {
                     return self.untracked(&e.ty);
                 }
-                // A function the program holds: a user module's is judged by
-                // its body alone (#2223: a user module may share a stdlib
-                // module's name); a bundled stdlib module's by its declaration
-                // and its body.
                 if let Some(f) = self.ix.resolve(self.table, &format!("{module}.{func}")) {
                     if self.ix.is_stdlib_fn(f) {
                         self.perform(module_to_effect(module, func), label);
                     }
                     return self.user_call(f, vals, args, e);
                 }
-                // A monomorphised instance (`list.__almd_mono4_join__String`,
-                // on a route that judges the program after mono) is its
-                // generic's instance: the generic's body, else its declaration.
                 let func = almide_ir::mono_name::mono_instance_base(func.as_str()).unwrap_or(func.as_str());
                 if let Some(f) = self.ix.resolve(self.table, &format!("{module}.{func}")) {
                     if self.ix.is_stdlib_fn(f) {
@@ -570,14 +486,9 @@ impl Scan<'_, '_> {
                     }
                     return self.user_call(f, vals, args, e);
                 }
-                // Not held: a stdlib declaration (⊤ for a fn no stdlib source
-                // declares — stdlib_call_effect's unknown).
                 self.perform(module_to_effect(module, func), label);
-                // Unscanned: the stdlib declaration says whether it is an
-                // `effect fn` (a scanned one carries the bit on its own node).
                 let is_effect = almide_ir::effect::stdlib_fn_is_effect(module.as_str(), func);
                 self.perform_effect_fn(is_effect, format!("{}.{} ({})", module, func, loc(e.span)));
-                // What its declaration says it does with each fn argument.
                 if let Some(uses) = almide_ir::effect::stdlib_param_uses(module.as_str(), func) {
                     for (i, (v, a)) in vals.iter().zip(args).enumerate() {
                         let u = uses.get(i).copied().unwrap_or(almide_ir::effect::ParamUse { runs: true, keeps: true });
@@ -600,9 +511,6 @@ impl Scan<'_, '_> {
                 if let Some(f) = self.ix.resolve(self.table, method) {
                     return self.user_call(f, vals, &all, e);
                 }
-                // A requirement called on a receiver typed by a type variable:
-                // every conformer the program may pick.
-                // The lowering spells it `<var>.<requirement>` (`H.__self_read`).
                 if let Ty::TypeVar(tv) = &object.ty {
                     let requirement = method.as_str().strip_prefix(&format!("{tv}.")).unwrap_or(method.as_str()).to_string();
                     let bounds = bounds_of(tv.as_str(), self.ix.fns[self.scope].func);
@@ -622,8 +530,6 @@ impl Scan<'_, '_> {
         }
     }
 
-    /// A call whose callee is not a scanned function (stdlib, runtime): it
-    /// may run every fn argument and may keep it.
     fn opaque_call(&mut self, args: &[IrExpr], ret: &Ty) -> Option<NodeId> {
         let vals: Vec<Option<NodeId>> = args.iter().map(|a| self.flow(a)).collect();
         self.opaque_call_vals(&vals, args, ret)
@@ -641,16 +547,11 @@ impl Scan<'_, '_> {
         }
     }
 
-    /// A call of a scanned function `f`: what `f` performs with each of its
-    /// parameter syms replaced by the argument's set, and what it returns
-    /// likewise. Each argument is also recorded as received by `f`.
     fn user_call(&mut self, f: FnIx, mut vals: Vec<Option<NodeId>>, args: &[IrExpr], e: &IrExpr) -> Option<NodeId> {
         self.sh.calls.push((self.scope, f));
         if let Some(func) = self.ix.fns[f].func.filter(|func| super::is_foreign_bodied(func)) {
             return self.foreign_call(f, func, vals, args, e);
         }
-        // A value passed into a type-variable parameter is pooled here, at
-        // its concrete type; the generic body does not pool it (`escape`).
         if let Some(func) = self.ix.fns[f].func {
             for (i, (v, a)) in vals.iter().zip(args).enumerate() {
                 if func.params.get(i).is_some_and(|p| super::index::is_bare_typevar(&p.ty)) {
@@ -663,7 +564,6 @@ impl Scan<'_, '_> {
         for (i, v) in vals.iter_mut().enumerate().take(arity) {
             match v {
                 Some(a) => self.g.push(Edge::Concretize { to: self.g.param_in[f][i], from: *a, scope: self.scope }),
-                // A defaulted argument: whatever the parameter receives.
                 None => *v = Some(self.g.param_in[f][i]),
             }
         }
@@ -680,7 +580,6 @@ impl Scan<'_, '_> {
         let t = self.g.node(None);
         self.g.push(Edge::Inst { to: t, src: ret, callee: f, args: vals.clone() });
         self.sh.types.calls.push(super::typeslots::GenericCall { caller: self.scope, caller_generics, callee: f, edges: vec![first, first + 1], args: vals, binds });
-        // A generic result read back at the call's concrete type.
         if self.ix.fns[f].func.is_some_and(|func| super::index::is_bare_typevar(&func.ret_ty))
             && let Some(p) = self.untracked(&e.ty)
         {
@@ -691,10 +590,6 @@ impl Scan<'_, '_> {
 }
 
 impl Scan<'_, '_> {
-    /// A call of a foreign-bodied fn (`@intrinsic`, `= _`): what its summary
-    /// performs, instantiated with the arguments (the callbacks it runs);
-    /// every other argument that may hold a fn escapes at its own type, and
-    /// the result is read from the pools at the call's type (#4151, #4152).
     fn foreign_call(&mut self, f: FnIx, func: &IrFunction, vals: Vec<Option<NodeId>>, args: &[IrExpr], e: &IrExpr) -> Option<NodeId> {
         let own = self.ix.fns[f].own;
         for (i, (v, a)) in vals.iter().zip(args).enumerate() {
@@ -709,8 +604,6 @@ impl Scan<'_, '_> {
 }
 
 impl IrVisitor for Scan<'_, '_> {
-    /// A child of a node `flow` does not model: evaluated, and a fn value it
-    /// yields escapes.
     fn visit_expr(&mut self, e: &IrExpr) {
         self.consume(e);
     }
@@ -747,8 +640,6 @@ impl IrVisitor for Scan<'_, '_> {
     }
 }
 
-/// Records stored through a record literal: each fn-valued field joins the
-/// field's global set (a stored fn value keeps the set of the value stored).
 pub(super) fn record_fields(scan: &mut Scan<'_, '_>, fields: &[(Sym, IrExpr)]) {
     for (name, value) in fields {
         let v = scan.flow(value);
@@ -756,7 +647,6 @@ pub(super) fn record_fields(scan: &mut Scan<'_, '_>, fields: &[(Sym, IrExpr)]) {
             let to = scan.field(*name);
             scan.g.push(Edge::Concretize { to, from: v, scope: scan.scope });
         }
-        // A pattern (`let { run } = b`, a variant case) reads it back untracked.
         scan.escape(v, &value.ty);
     }
 }

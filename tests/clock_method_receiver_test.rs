@@ -1,9 +1,3 @@
-//! #3960: a method call on a clock value (`Duration`, `Compute`) that names no
-//! function passed `almide check` as `Unknown` and then failed the build with
-//! an internal type-resolution error. The clock types exist only in the
-//! checker, so the "undeclared type" root-cause path swallowed the E002 that
-//! any other concrete receiver gets. The checker must refuse it.
-
 use almide::canonicalize;
 use almide::check::Checker;
 use almide::diagnostic::Level;

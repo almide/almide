@@ -1,27 +1,8 @@
-//! R-http-01 family gate: the one-shot http client is a 2×2 matrix, machine-
-//! checked so it cannot grow point-wise (CLAUDE.md: extended by matrix, never
-//! point-wise). The rows say how the request is named — by its URL alone (a
-//! GET) or in full — and the columns what is answered: the body text or the
-//! whole response. The raw body bytes are `http.body_bytes` of the response
-//! (R-http-02), not a third column.
-//!
-//! |             | text      | response       |
-//! |-------------|-----------|----------------|
-//! | URL (GET)   | `get`     | `get_response` |
-//! | any request | `request` | `send`         |
-//!
-//! `request` takes `(method, url, body, headers)`; `send` takes a built
-//! `HttpRequest` (`new_request`), so a request with a bytes body is sent
-//! through it. The verb shortcuts (`post`, `put`, …) and the
-//! `*_response` / `*_status` twins are gone, and so are the callback streaming
-//! clients — the call handle (`start`) reads a body as it arrives.
-
 use almide_frontend::bundled_sigs;
 
 const TEXT: &str = "Result[String, String]";
 const RESPONSE: &str = "Result[HttpResponse, String]";
 
-/// The matrix: (fn, return).
 const CELLS: &[(&str, &str)] = &[
     ("get", TEXT),
     ("get_response", RESPONSE),
@@ -48,7 +29,6 @@ fn every_cell_of_the_client_matrix_has_its_shape() {
     let full = params("request");
     let names: Vec<&str> = full.iter().map(|(n, _)| n.as_str()).collect();
     assert_eq!(names, ["method", "url", "body", "headers"], "http.request's parameters");
-    // The header list is new_request's: one header shape across the module.
     assert_eq!(full[3].1, params("new_request")[3].1, "request's headers are new_request's");
     assert_eq!(params("send"), vec![("req".to_string(), "HttpRequest".to_string())], "http.send takes a built request");
 }

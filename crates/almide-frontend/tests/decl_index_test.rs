@@ -1,10 +1,3 @@
-//! The declaration index (`almide_types::decl_index`, #4458) is a text scan;
-//! the front end trusts it in place of parsing an unreached bundled module.
-//! This gate parses every stdlib source both ways and refuses any difference:
-//! the function names must be the parser's top-level `fn` declarations, in
-//! order, and the types view must parse to exactly the type declarations of
-//! the whole source (spans and expression ids included) and nothing else.
-
 use almide_lang::ast::Decl;
 use almide_lang::decl_index::{fn_names, types_source, DECL_INDEX};
 

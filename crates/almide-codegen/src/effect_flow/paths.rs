@@ -1,39 +1,21 @@
-//! One representative path per (function, category) — ADR-0026 D4.
-//!
-//! After the solve, a breadth-first search per category runs forward from
-//! every operation that adds it, along the edges whose contribution carries
-//! it, so each node it reaches learns its shortest derivation. A path then
-//! reads off from a function's node to the operation: the functions it goes
-//! through, the parameter a callback came in by (`apply → f (arg 2 of
-//! apply)`), the concrete closure when the value is known, and the operation
-//! with its location. Where several values may flow (a parameter receives
-//! from many call sites, an untracked value), the next step is marked
-//! `e.g.`: it is one of them, never asserted to be the callee.
-
 use std::collections::{HashMap, VecDeque};
 use almide_ir::effect::Effect;
 use super::graph::{bit, Edge, Graph, NodeId, EFFECT_FN};
 
 struct Hop {
-    /// The node one step closer to the operation; `None` at the operation.
     next: Option<NodeId>,
     label: Option<String>,
-    /// The edge this step goes along.
     edge: usize,
 }
 
 #[derive(Clone, Copy)]
 enum Role {
     Plain,
-    /// The value passed as arg i of the callee.
     InstArg(usize),
-    /// What arg i of the scope function receives.
     ConcParam(usize),
 }
 
 pub(super) struct Paths {
-    /// One search per bit: every [`Effect::ALL`] category, in order, then
-    /// the effect bit ([`EFFECT_FN`], #4151).
     per_cat: Vec<HashMap<NodeId, Hop>>,
 }
 
@@ -42,7 +24,6 @@ fn searched_bits(g: &Graph) -> impl Iterator<Item = u64> {
     Effect::ALL.iter().map(|&c| bit(c)).chain(std::iter::once(EFFECT_FN)).chain((0..natives).map(super::graph::native_bit))
 }
 
-/// Longest path rendered; a longer one is cut with `…`.
 const MAX_STEPS: usize = 48;
 
 impl Paths {
@@ -115,7 +96,6 @@ impl Paths {
 #[derive(Default)]
 struct Steps {
     parts: Vec<String>,
-    /// The next printed step is one of several values that may flow here.
     example: bool,
 }
 
@@ -156,8 +136,6 @@ fn search(g: &Graph, out: &[Vec<(usize, Role)>], c: u64) -> HashMap<NodeId, Hop>
     parent
 }
 
-/// The label of stepping along `edge` in `role`; `None` when the edge does
-/// not carry the source's set in that role (a sym the callee never calls).
 fn hop_label(g: &Graph, edge: &Edge, role: Role) -> Option<Option<String>> {
     match (edge, role) {
         (_, Role::Plain) => Some(None),

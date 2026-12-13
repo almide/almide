@@ -1,17 +1,3 @@
-//! CI tool-arming tripwire (#983).
-//!
-//! Every tool-gated suite in tests/ returns early AS A PASS when its tool is
-//! missing — right for local dev, but it let CI legs lose their tools
-//! silently: build-cross never installed wasm-opt on macOS, Windows never had
-//! wasmtime, and a future install regression on the armed Linux leg would
-//! read as green while 18 suites quietly stopped testing anything.
-//!
-//! Jobs that CLAIM full tool coverage set `ALMIDE_EXPECT_TOOLS=1`; under that
-//! flag a missing tool is a FAILURE here, converting the silence to red on
-//! exactly the legs that advertise the coverage. Unarmed environments (local
-//! dev, feature CI, Windows — the recorded #983 decision) leave the variable
-//! unset and this test is a no-op.
-
 use std::path::Path;
 use std::process::Command;
 
@@ -29,7 +15,7 @@ fn almide_bin() -> String {
 #[test]
 fn armed_jobs_actually_have_their_tools() {
     if std::env::var("ALMIDE_EXPECT_TOOLS").ok().as_deref() != Some("1") {
-        return; // nothing claimed, nothing to enforce
+        return;
     }
     for tool in ["wasmtime", "wasm-opt"] {
         assert!(

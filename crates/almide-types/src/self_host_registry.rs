@@ -1,20 +1,3 @@
-//! The self-hosted stdlib runtime registry: (source, &[(impl_fn, call_name)]) tuples.
-//!
-//! This is the SINGLE authority tying a stdlib call name (`"int.__to_int8"`) to the
-//! pure-Almide impl fn (`int_to_int8`) inside its embedded source. Two consumers
-//! read it, and keeping them on one table is the point:
-//!
-//! - the WASM renderer (`almide-mir::render_wasm`) links each source into the
-//!   build to fixpoint, so every wasm binary runs these bodies;
-//! - the interp oracle (`almide-interp`) lowers the same sources once and
-//!   evaluates the same bodies as the third cross-target vote, so a scalar
-//!   stdlib fn is covered by the executable spec WITHOUT hand-written glue —
-//!   the hand-mirrored-bridge drift class (a restated subset of this table's
-//!   semantics) structurally cannot recur.
-//!
-//! It lives here, beside `crate::embedded`'s sources, because the mapping is a
-//! property of the stdlib itself, not of any one backend.
-
 /// One registry row: an embedded source and its (impl fn, call name) pairs.
 pub type SelfHostRow = (&'static str, &'static [(&'static str, &'static str)]);
 
@@ -118,9 +101,6 @@ pub fn self_host_runtime() -> &'static [SelfHostRow] {
             ],
         ),
         (crate::embedded::SRC_LIST_MAP, &[("list_map", "list.map")]),
-        // #850: rc-correct twins for a heap element that is neither String nor Value
-        // (tuples, records, nested lists). Before these the instantiations routed to
-        // an unregistered `_heapelem` name and walled cleanly rather than double-free.
         (crate::embedded::SRC_LIST_HEAPELEM, &[("list_set_heapelem", "list.set_heapelem"), ("list_update_heapelem", "list.update_heapelem"), ("list_insert_heapelem", "list.insert_heapelem"), ("list_remove_at_heapelem", "list.remove_at_heapelem"), ("list_swap_heapelem", "list.swap_heapelem"), ("list_take_end_heapelem", "list.take_end_heapelem"), ("list_drop_end_heapelem", "list.drop_end_heapelem")]),
         (crate::embedded::SRC_LIST_PARTITION, &[("list_partition", "list.partition"), ("list_partition_rc", "list.partition_rc")]),
         (crate::embedded::SRC_LIST_PAIRS, &[("list_enumerate", "list.enumerate"), ("list_enumerate_str", "list.enumerate_str"), ("list_enumerate_h", "list.enumerate_h"), ("list_zip", "list.zip"), ("list_zip_rc", "list.zip_rc"), ("list_zip_sh", "list.zip_sh"), ("list_zip_hs", "list.zip_hs"), ("list_zip_h", "list.zip_h")]),
@@ -274,13 +254,8 @@ pub fn self_host_runtime() -> &'static [SelfHostRow] {
         (crate::embedded::SRC_JSON_CTOR, &[("json_stringify", "json.stringify")]),
                 (crate::embedded::SRC_RESULT_COLLECT, &[("result_partition", "result.partition")]),
         (crate::embedded::SRC_VALUE_UTILS, &[("value_pick", "value.pick"), ("value_omit", "value.omit"), ]),
-        // The http call handle (#2633): `__call_start` / `__request_stream_limited` are
-        // http.almd's private leaves (bare dunder demand keys, the codec-splice
-        // convention); poll / read_new / wait / cancel are its public intrinsics.
         (crate::embedded::SRC_HTTP_CALL, &[("__hc_start_impl", "__call_start"), ("__hc_poll_impl", "http.poll"), ("__hc_read_new_impl", "http.read_new"), ("__hc_wait_impl", "http.wait"), ("__hc_cancel_impl", "http.cancel")]),
         (crate::embedded::SRC_HTTP_SERVE, &[("http_serve", "http.serve")]),
-        // The subprocess family (#2589, ADR-0025): one `almide:process/spawn`
-        // call per fn, over the `__proc_*` host-op leaves.
         (
             crate::embedded::SRC_PROCESS_WASM,
             &[
@@ -404,15 +379,12 @@ pub fn self_host_runtime() -> &'static [SelfHostRow] {
         ),
         (crate::embedded::SRC_FAN_MAP, &[("fan_map", "fan.map"), ("fan_map_is", "fan.map_is"), ("fan_map_ss", "fan.map_ss"), ("fan_map_si", "fan.map_si"), ("fan_map_if", "fan.map_if"), ("fan_map_fi", "fan.map_fi"), ("fan_map_ff", "fan.map_ff"), ("fan_map_fs", "fan.map_fs"), ("fan_map_sf", "fan.map_sf")]),
         (crate::embedded::SRC_FAN_ANY, &[("fan_any", "fan.any_map"), ("fan_any_is", "fan.any_map_is"), ("fan_any_ss", "fan.any_map_ss"), ("fan_any_si", "fan.any_map_si"), ("fan_any_if", "fan.any_map_if"), ("fan_any_fi", "fan.any_map_fi"), ("fan_any_ff", "fan.any_map_ff"), ("fan_any_fs", "fan.any_map_fs"), ("fan_any_sf", "fan.any_map_sf")]),
-        // The self-hosted regex ENGINE (Stage 1: is_match/full_match — v0's
-        // runtime regex ported quirk-for-quirk; see stdlib/regex_engine.almd).
         (crate::embedded::SRC_REGEX_ENGINE, &[("regex_check", "regex.__check"), ("regex_new", "regex.__new"), ("regex_is_match", "regex.__is_match"), ("regex_full_match", "regex.__full_match"), ("regex_find", "regex.__find"), ("regex_find_all", "regex.__find_all"), ("regex_index_of", "regex.__index_of"), ("regex_replace", "regex.__replace"), ("regex_replace_first", "regex.__replace_first"), ("regex_split", "regex.__split"), ("regex_captures", "regex.__captures"), ("regex_scan", "regex.__scan")]),
         (crate::embedded::SRC_LIST_TO_STRING, &[("list_to_string", "list.to_string")]),
         (crate::embedded::SRC_LIST_TO_STRING_LL, &[("list_to_string_ll", "list.to_string_ll"), ("list_to_string_llf", "list.to_string_llf")]),
         (crate::embedded::SRC_LIST_TO_STRING_B, &[("list_to_string_b", "list.to_string_b")]),
         (crate::embedded::SRC_LIST_TO_STRING_S, &[("list_to_string_s", "list.to_string_s")]),
         (crate::embedded::SRC_LIST_TO_STRING_F, &[("list_to_string_f", "list.to_string_f")]),
-        // `${Option[T]}` → `some(<T>)` / `none`, per element type (mirrors the List family).
         (crate::embedded::SRC_OPTION_TO_STRING, &[("option_to_string", "option.to_string")]),
         (crate::embedded::SRC_OPTION_TO_STRING_S, &[("option_to_string_s", "option.to_string_s")]),
         (crate::embedded::SRC_OPTION_TO_STRING_LI, &[("option_to_string_li", "option.to_string_li")]),
@@ -432,9 +404,6 @@ pub fn self_host_runtime() -> &'static [SelfHostRow] {
         (crate::embedded::SRC_LIST_TO_STRING_LOB, &[("list_to_string_lob", "list.to_string_lob")]),
         (crate::embedded::SRC_LIST_TO_STRING_LR, &[("list_to_string_lr", "list.to_string_lr")]),
         (crate::embedded::SRC_MAP_IF, &[("map_from_list_if", "map.from_list_if"), ("map_to_string_if", "map.to_string_if")]),
-        // Single-value compound formatter for record/tuple Display (the `${record}`/`${tuple}`
-        // form): a String field is quoted+escaped like a List[String] element. (The Float form,
-        // `float.to_string_compound`, is the shared printer in SRC_FLOAT_TO_STRING above, #2099.)
         (crate::embedded::SRC_STRING_QUOTE, &[("string_quote", "string.quote")]),
         (crate::embedded::SRC_LIST_LEN, &[("list_len", "list.len"), ("list_length", "list.length")]),
         (crate::embedded::SRC_LIST_FLATTEN, &[("list_flatten", "list.flatten"), ("list_flatten_rc", "list.flatten_rc")]),

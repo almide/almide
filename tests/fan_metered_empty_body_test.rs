@@ -1,7 +1,3 @@
-//! #3783: an empty `fan.bounded` / `fan.timeout` body compiled on native and
-//! was E082 (`Block-no-tail`) on wasm. Decision: an empty body is a Unit block,
-//! as `{}` is in Rust, Kotlin, Swift and Go — accepted on every target, with
-//! the same verdict at any budget (it has no charge site).
 use std::process::Command;
 
 const SOURCE: &str = r#"fn verdict(r: Result[Unit, String]) -> String = match r {

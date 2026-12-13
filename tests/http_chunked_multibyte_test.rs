@@ -1,17 +1,3 @@
-//! #2536: a chunked response whose multibyte character straddles two chunks.
-//!
-//! The text clients used to lossily decode the WHOLE framed response before
-//! removing the chunk framing, so the U+FFFD replacement changed the body's
-//! length under the byte-counted chunk walk and slicing the `&str` panicked
-//! ("end byte index N is not a char boundary"). The streaming client of the
-//! time did not panic but decoded each delivery on its own, so the split
-//! character arrived as two U+FFFD pieces.
-//!
-//! One local server, one program that reads the same response through every
-//! client shape: `send`, `request`, `get_response`, `body_bytes` of a sent request (the
-//! control that was already right) and the call handle's `read_new` (each
-//! chunk flushed separately, so the split also lands between two socket
-//! reads). Every body must be byte-equal to the payload.
 use std::io::{BufRead, Write};
 use std::net::TcpListener;
 use std::process::Command;
@@ -19,7 +5,6 @@ use std::time::{Duration, Instant};
 
 const BODY: &str = "<p>明日の天気</p>";
 
-/// The chunked wire form of `BODY`, split one byte into `天`.
 fn chunks() -> Vec<Vec<u8>> {
     let body = BODY.as_bytes();
     let split = BODY.find('天').unwrap() + 1;
@@ -34,9 +19,6 @@ fn chunks() -> Vec<Vec<u8>> {
     out
 }
 
-/// Build `main_body` as a client of a local server that answers each of its
-/// `requests` connections with the split response, run it, and return its
-/// stdout (panicking with the client's stderr if it failed).
 fn run_client(main_body: &str, requests: usize) -> String {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("chunked.almd");
@@ -49,7 +31,6 @@ fn run_client(main_body: &str, requests: usize) -> String {
     let built = Command::new(bin).arg("build").arg(&source).arg("-o").arg(&app).output().expect("build client");
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
 
-    // Start only after compilation succeeds; a regression cannot strand accept.
     listener.set_nonblocking(true).unwrap();
     let server = std::thread::spawn(move || {
         let deadline = Instant::now() + Duration::from_secs(20);
@@ -59,7 +40,7 @@ fn run_client(main_body: &str, requests: usize) -> String {
                     Ok((socket, _)) => break socket,
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                         if Instant::now() >= deadline {
-                            return; // the client died early; its stderr says why
+                            return;
                         }
                         std::thread::sleep(Duration::from_millis(5));
                     }
@@ -81,7 +62,6 @@ fn run_client(main_body: &str, requests: usize) -> String {
             for c in chunks() {
                 let _ = socket.write_all(&c);
                 let _ = socket.flush();
-                // Separate TCP segments, so the split also falls between reads.
                 std::thread::sleep(Duration::from_millis(30));
             }
         }

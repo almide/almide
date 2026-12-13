@@ -1,14 +1,3 @@
-//! A runtime-backed value (`HttpCall`, `HttpRequest`, …) interpolates
-//! through its DECLARED repr on v1, bare or inside a literal tuple / list /
-//! `some(..)` — never through the self-hosted carrier the newtype erasure leaves
-//! (`list.to_string_s` over an `HttpRequest` would print every header value).
-//! The literal containers are flattened into text parts, so nothing has to be
-//! materialized just to be printed:
-//!   - `spec/embedded_cross/http_call_repr.almd :: main` (`${[c, c]}` / `${(c, 1)}`
-//!     over `let c = http.start(..)!`) walled on the untracked-subject match;
-//!   - `spec/wasm_cross/runtime_backed_value_repr.almd :: main` (`${(req, path, 1)}`,
-//!     inside a list literal) walled on the nested-ownership list literal.
-
 fn lowered(src: &str) -> Vec<almide_mir::MirFunction> {
     almide_mir::pipeline::lowered_functions(src).expect("reaches the MIR lowering")
 }
@@ -39,9 +28,6 @@ fn an_unwrapped_http_call_interpolates_inside_a_list_and_a_tuple_literal() {
 
 const REQ: &str = "  let req = http.new_request(\"POST\", \"/x\", \"b\", [(\"Authorization\", \"Bearer T\")])\n";
 
-/// A response beside the request: a second runtime-backed value with its own
-/// declared repr (`http.__http_response_repr`), as the C-432 fixture
-/// (spec/wasm_cross/runtime_backed_variant_repr.almd) carries it.
 const RESP: &str = "  let resp = http.response(200, \"ok\")\n";
 
 #[test]
@@ -68,9 +54,6 @@ fn a_list_literal_of_runtime_backed_interpolations_lowers() {
     }
 }
 
-/// A RECURSIVE record that mentions no runtime-backed type keeps its own
-/// display route: the pass must not read the recursion as "mentions one"
-/// (a depth cap did, and walled `spec/wasm_cross/compound_repr_recursive_interp.almd`).
 #[test]
 fn a_recursive_record_without_a_runtime_backed_field_is_left_alone() {
     let src = "type RNode = { val: Int, kids: List[RNode] }\n\neffect fn main() -> Unit = {\n  let n: RNode = { val: 1, kids: [] }\n  println(\"${n}\")\n}\n";
@@ -78,9 +61,6 @@ fn a_recursive_record_without_a_runtime_backed_field_is_left_alone() {
     assert_eq!(calls(&ops, "compound.to_string"), 0, "routed to the runtime-backed wall:\n{ops:#?}");
 }
 
-
-/// `main`'s ops, or `None` when `main` walled on v1 (the honest refusal: the
-/// native leg then renders the program with its standard codegen).
 fn main_ops_if_lowered(src: &str) -> Option<Vec<String>> {
     let funcs = lowered(src);
     let f = funcs.iter().find(|f| f.name.as_str() == "main")?;
@@ -88,20 +68,11 @@ fn main_ops_if_lowered(src: &str) -> Option<Vec<String>> {
     Some(f.ops.iter().map(|op| format!("{op:?}")).collect())
 }
 
-/// Calls to the structural repr v1 synthesizes for a user type (`__repr_Ev`,
-/// `__repr_Tag_Int`): after newtype erasure it walks the payload's CARRIER.
 fn synthesized_reprs(ops: &[String], ty: &str) -> usize {
     let needle = format!("name: \"__repr_{ty}");
     ops.iter().filter(|o| o.contains("CallFn") && o.contains(&needle)).count()
 }
 
-/// #4230: a user VARIANT whose payload is runtime-backed (a tuple case, a
-/// record case, and a generic variant whose fixed field is one) reaches the
-/// declared-repr pass the way a record does. Before, `main` lowered and
-/// displayed the value through the structural `__repr_Ev`, which after newtype
-/// erasure walks the carrier (`List[String]`, every header value), the form
-/// C-432 forbids. Now the part routes to the runtime-backed wall, so v1 refuses
-/// `main` rather than certifying the carrier's text.
 #[test]
 fn a_user_variant_with_a_runtime_backed_payload_is_not_displayed_through_its_carrier() {
     let cases = [
@@ -116,9 +87,6 @@ fn a_user_variant_with_a_runtime_backed_payload_is_not_displayed_through_its_car
     }
 }
 
-/// The control for the test above: a variant whose payloads mention no
-/// runtime-backed type keeps its own structural display, so the probe above
-/// does see that route when it is taken.
 #[test]
 fn a_variant_without_a_runtime_backed_payload_is_left_alone() {
     let src = "type P = | A(Int) | B(String) | C\n\neffect fn main() -> Unit = {\n  let p = A(1)\n  println(\"${p}\")\n}\n";

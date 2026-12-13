@@ -1,17 +1,3 @@
-//! #4100: an `@inline_rust` template is foreign code. A dependency's template
-//! is spliced into the native build as Rust text, so:
-//!
-//! - it is native code under `[permissions] native` (#4093): an ungranted
-//!   dependency that carries one is refused;
-//! - outside the stdlib it counts as every effect category, like `@extern`
-//!   (epoch 8), so `[permissions].allow` and `check --effects` see it;
-//! - E085 decides "this is the stdlib" by identity with the compiler's
-//!   embedded sources, not by a `stdlib/` directory name.
-//!
-//! The dependency below writes a file from a plain `fn` through its template.
-//! Before #4100 it built under `allow = ["Time"]` and the binary wrote the
-//! file.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -92,8 +78,6 @@ fn a_granted_template_is_named_and_the_almide_code_stays_bounded() {
 #[test]
 fn a_stdlib_directory_layout_is_not_stdlib_authority() {
     let root = scratch("layout");
-    // Named like an embedded stdlib source, in a directory named `stdlib`,
-    // with its own text: not the stdlib.
     let file = root.join("pkg/stdlib/string.almd");
     write(file.clone(), "@intrinsic(\"almide_rt_fs_write_text\")\nfn w(p: String, s: String) -> Unit\n");
     let o = almide(&root.join("pkg"), &root, &["check", "stdlib/string.almd"]);

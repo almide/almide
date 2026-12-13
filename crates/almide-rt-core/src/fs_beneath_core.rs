@@ -1,48 +1,3 @@
-// fs_beneath_core (#4084): the rooted fs family's calls (`fs.root_*`, C-392)
-// made by descriptor, so the refusal of a symlink is part of the call itself
-// and a tree rewritten between a check and a use cannot steer it out of its
-// root. ONE source for two consumers:
-//
-// - runtime/rs/src/fs.rs `include!`s this file, and the native
-//   `almide_rt_fs_root_*` intrinsics are thin wrappers over these functions;
-// - almide-wasm-run links this crate and serves the embedded host's rooted
-//   ops 120..=125 with the same functions.
-//
-// The root directory is opened by its path (its own symlinks followed: the
-// root is the program's choice, made at `fs.open_root`); everything under it
-// is reached segment by segment from that descriptor, never following a
-// symlink: on Linux one openat2(RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS) for the
-// parent directory (a per-segment walk when the kernel has no openat2), on
-// macOS a per-segment `openat(dir, seg, O_NOFOLLOW | O_DIRECTORY)` walk, on
-// Windows a per-segment NtCreateFile relative to the held directory handle
-// with FILE_OPEN_REPARSE_POINT and the opened entry's reparse attribute
-// refused (#4293), then the last segment opened, removed or listed from its
-// parent's descriptor the same way. A symlink (on Windows any reparse point:
-// a symlink, a junction) met anywhere answers `Escape`; a
-// directory swapped for a symlink after the walk passed it is not followed,
-// because the walk already holds the directory itself, not its name.
-//
-// `rel` is the segment list the Almide side normalized (`.` and `..` applied,
-// no leading `/`), joined by `/`; a `..`, `.` or empty segment is refused here
-// too, so the host never trusts its caller for the bound. Errors other than
-// the escape are the plain call's own io errors, which each consumer spells
-// with its `io_err` over [`fs_beneath_joined`] — the bytes the plain call on
-// `<root>/<rel>` answers.
-//
-// On a platform without the descriptor calls (fs_beneath_sys.rs: Linux,
-// 64- and 32-bit, macOS and Windows have them) the same functions refuse
-// every call below the root ([`fs_beneath_unsupported`]) instead of checking
-// every prefix and then making the plain call — the pre-#4084 check, which a
-// concurrent rewrite could race. Fail-closed: a program there gets an err,
-// never an unbounded path.
-//
-// Under `[permissions] fs` (fs_scoped_core.rs, included below) the root
-// itself is opened beneath the granted directory it falls under, so a rooted
-// call cannot be steered out of the grant through the root's own path either;
-// without the key it is opened by its path, as before.
-//
-// Splice discipline (lib.rs): no `crate::` paths, no `mod`, no `use` lines.
-
 include!("fs_beneath_sys.rs");
 include!("fs_scoped_core.rs");
 
@@ -97,23 +52,6 @@ pub fn fs_beneath_joined(dir: &str, rel: &str) -> String {
     if rel.is_empty() { dir.to_string() } else { format!("{dir}/{rel}") }
 }
 
-/// `rel`'s segments, or `Escape` for an absolute path or a `.` / `..` / empty
-/// segment (the Almide side never sends one), or a segment that is not ONE
-/// plain name on this OS.
-///
-/// Two guards hold on a platform such as Windows, and both stay:
-/// - #4301: a segment must be exactly one `Component::Normal`. On Windows
-///   `C:` is a prefix and `\` a separator, and `PathBuf::push` of a prefixed
-///   or rooted segment REPLACES the path, so `C:/elsewhere` would leave the
-///   root (the Almide side only knows `/`). The check runs here, before any
-///   platform half, so it holds wherever this file is built — including a
-///   descriptor-relative Windows half. On Windows a segment holding `:` (a
-///   drive or an alternate data stream: `a.txt:s` is one `Normal`
-///   component), a control character or a Win32 wildcard is refused too,
-///   the same names the Windows half's `nt_name` refuses (#4293).
-/// - Where the build has no descriptor calls (neither Linux, macOS nor
-///   Windows), the platform half refuses every call below the root
-///   ([`fs_beneath_unsupported`]) instead of checking and then calling.
 fn fs_beneath_segments(rel: &str) -> Result<std::vec::Vec<&str>, FsBeneathError> {
     if rel.is_empty() {
         return Ok(std::vec::Vec::new());
@@ -125,9 +63,6 @@ fn fs_beneath_segments(rel: &str) -> Result<std::vec::Vec<&str>, FsBeneathError>
     Ok(segs)
 }
 
-/// #4301: `seg` is exactly one `Component::Normal` equal to itself on this
-/// OS — no drive prefix, no root, no separator other than `/`, and on
-/// Windows no stream colon, control character or wildcard.
 fn fs_beneath_segment_is_one_name(seg: &str) -> bool {
     let mut cs = std::path::Path::new(seg).components();
     let one = matches!(
@@ -215,8 +150,6 @@ mod fs_beneath_imp {
         }
     }
 
-    /// The directory `<root>/<parents...>`, reached without following any
-    /// symlink below the root.
     fn parent(dir: &str, parents: &[&str], end: (&str, bool), walk_only: bool, hook: &mut dyn FnMut(usize)) -> Result<OwnedFd, FsBeneathError> {
         let below: std::vec::Vec<&str> = parents.iter().copied().chain([end.0]).collect();
         let root = super::almide_sfs::open_dir(dir, &below, end.1).map_err(FsBeneathError::Io)?;
@@ -242,14 +175,7 @@ mod fs_beneath_imp {
                     hook(parents.len());
                     return Ok(fd);
                 }
-                // ELOOP 40: a symlink on the way; EXDEV 18: a step out.
                 Some(Err(e)) if matches!(e.raw_os_error(), Some(40 | 18)) => return Err(FsBeneathError::Escape),
-                // Any other failure is told apart by the walk below: a
-                // symlink as the LAST segment answers ENOTDIR under
-                // O_NOFOLLOW | O_DIRECTORY before RESOLVE_NO_SYMLINKS'
-                // ELOOP, and the walk's per-segment check names it an
-                // escape; a missing or non-directory segment fails there
-                // with the plain call's own errno.
                 Some(Err(_)) | None => {}
             }
         }
@@ -269,8 +195,6 @@ mod fs_beneath_imp {
 
     pub fn read(dir: &str, parents: &[&str], last: &str, walk_only: bool, hook: &mut dyn FnMut(usize)) -> Result<std::vec::Vec<u8>, FsBeneathError> {
         let p = parent(dir, parents, (last, false), walk_only, hook)?;
-        // `Meta` is the O_NONBLOCK read-only open: a FIFO does not block it,
-        // and the bounded read refuses it by its descriptor (#4201).
         let fd = super::almide_fs_beneath_sys::open_at(&p, last, super::almide_fs_beneath_sys::Open::Meta).map_err(|e| classify(&p, last, e))?;
         super::fs_read_bounded_file(&mut std::fs::File::from(fd), super::FS_READ_MAX_BYTES).map_err(FsBeneathError::Io)
     }
@@ -316,8 +240,6 @@ mod fs_beneath_imp {
     }
 }
 
-/// Elsewhere: no descriptor calls, so every call below the root is refused
-/// (fail-closed; see the file header).
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 mod fs_beneath_imp {
     type FsBeneathError = super::FsBeneathError;

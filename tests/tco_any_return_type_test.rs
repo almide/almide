@@ -1,12 +1,3 @@
-//! #3549: a self-tail-recursive function is loop-converted on native whatever
-//! it returns. The loop's result variable used to be initialised with a
-//! placeholder of the return type, and only the types `default_for_type`
-//! could build one for were rewritten. A record, a variant, a `Set` or `Bytes`
-//! stayed plain recursion and overflowed the stack on native at a depth the
-//! wasm leg runs in constant stack. The result is now declared without a value.
-//!
-//! Each function below recurses a million times; both legs must print the
-//! same four lines.
 use std::process::Command;
 
 const SOURCE: &str = r#"type St = { n: Int, s: String }

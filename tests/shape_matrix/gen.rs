@@ -1,28 +1,3 @@
-//! The shape-matrix generator (#3309): a bounded cross product of the program
-//! shapes that one leg could not build while `almide check` accepted them.
-//!
-//! Every cell is a small project (one file, a sibling module, or a
-//! path-dependency package) with a stable name, the files it consists of, the
-//! entry it runs, and the stdout it must print. The expected stdout is known by
-//! construction — each cell computes an `Int` the generator also computes — so
-//! a cell convicts a leg on its own, not only by disagreement.
-//!
-//! Axes (one family per bug class the issue lists; each family crosses the axes
-//! that apply to it, and leaves out the combinations that cannot type-check —
-//! by construction, never by running):
-//!
-//! | family     | axes                                                              | issues            |
-//! |------------|-------------------------------------------------------------------|-------------------|
-//! | `toplet`   | layout × value kind × use site × naming                            | #3286 #3287 #3297 #3305 |
-//! | `modvar`   | layout × mutation form × mutation site × local naming              | #3304 #3307       |
-//! | `mutargs`  | var origin × argument shape (several `mut` args + reads)           | #3306             |
-//! | `bind`     | binding form × payload type × sink (outer var / slot)              | #3303             |
-//! | `samerec`  | layout × import order × literal site (same-field records)          | #3283 #3290       |
-//! | `depclos`  | layout × root form × holder × entry (closures built in a dep fn)   | #3296             |
-//!
-//! std-only on purpose: `tools/xtarget-fuzz` includes this file with `#[path]`
-//! so the random hunt draws from the same shape vocabulary.
-
 #![allow(dead_code)]
 
 use std::fmt::Write as _;
@@ -39,8 +14,6 @@ pub struct Cell {
     /// What the program must print (by construction).
     pub expected: String,
 }
-
-// ───────────────────────────── layouts ─────────────────────────────
 
 /// Where a declaring module lives relative to the entry.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -72,18 +45,12 @@ impl Layout {
     }
 }
 
-/// A non-entry module of a project.
 struct Module {
-    /// The name the entry imports it by (`m`, `a`, `lib`, ...).
     name: String,
-    /// Sibling module of the app, or a path-dependency package of that name.
     package: bool,
     src: String,
 }
 
-/// Lay a project out on disk: the entry plus its modules. With no modules the
-/// project is a single file (no `almide.toml`). With a package module the app
-/// lives in `app/` and every package beside it.
 fn project(modules: Vec<Module>, entry_body: &str) -> (Vec<(String, String)>, String) {
     if modules.is_empty() {
         return (
@@ -122,8 +89,6 @@ fn project(modules: Vec<Module>, entry_body: &str) -> (Vec<(String, String)>, St
     (files, entry)
 }
 
-/// The common two-module shape: declarations in the declaring module of
-/// `layout`, `main_body` in the entry.
 fn layout_project(layout: Layout, decls: &str, main_body: &str) -> (Vec<(String, String)>, String) {
     match layout {
         Layout::Single => project(vec![], &format!("{decls}\n{main_body}")),
@@ -146,7 +111,6 @@ fn layout_project(layout: Layout, decls: &str, main_body: &str) -> (Vec<(String,
     }
 }
 
-/// `effect fn main` that runs `stmts` and prints the Int `v` they bind.
 fn main_printing(stmts: &str) -> String {
     format!(
         "effect fn main() -> Unit = {{\n{}\n  println(int.to_string(v))\n}}\n",
@@ -168,22 +132,12 @@ fn indent(s: &str, n: usize) -> String {
         .join("\n")
 }
 
-// ───────────────────────────── family: toplet ─────────────────────────────
-
-/// A top-level `let` value kind: its supporting declarations, its initializer,
-/// how to observe it as an Int, and the observed value.
 struct LetKind {
     tag: &'static str,
-    /// Observed by calling the let itself. An upper-case name in call
-    /// position is a constructor (E003), so such a kind is never named
-    /// `upper`, and its case twin is an Int constant instead.
     callable: bool,
-    /// Types and helper fns the initializer needs (declaring module, unqualified).
     prelude: &'static str,
     init: &'static str,
-    /// Optional annotation (`: T`) — the type is the declaring module's.
     annot: &'static str,
-    /// Observe `r` (a reference to the let, qualified as the site needs) as an Int.
     obs: fn(&str) -> String,
     val: i64,
 }
@@ -319,7 +273,6 @@ fn let_kinds() -> Vec<LetKind> {
     ]
 }
 
-/// Where the top-level let is read from.
 const LET_USES: [&str; 6] = [
     "direct",
     "closure",
@@ -329,15 +282,8 @@ const LET_USES: [&str; 6] = [
     "own_fn_closure",
 ];
 
-/// How the let is named.
-///  - `upper`: `THING`
-///  - `lower`: `thing`
-///  - `case_twin`: both `thing` and `THING` (#3305 — upper-casing is not injective)
-///  - `gen_static`: a user let in the entry spelled like the native static of
-///    the declaring module's let (`almide_rt_m_thing` beside `m.THING`).
 const LET_NAMINGS: [&str; 4] = ["upper", "lower", "case_twin", "gen_static"];
 
-/// Read site `stmts` that bind `v` from the observation `o`.
 fn read_site(use_: &str, o: &str, q: &str) -> String {
     match use_ {
         "direct" => format!("let v = {o}"),
@@ -356,10 +302,6 @@ fn toplet_cells(out: &mut Vec<Cell>) {
         for kind in let_kinds() {
             for use_ in LET_USES {
                 for naming in LET_NAMINGS {
-                    // `gen_static` needs a module prefix to imitate; a single
-                    // file has none. A callable kind cannot be called through
-                    // an upper-case name (E003: a constructor), so it is never
-                    // `upper`/`gen_static` (both name it `THING`).
                     if naming == "gen_static" && layout == Layout::Single {
                         continue;
                     }
@@ -377,8 +319,6 @@ fn toplet_cells(out: &mut Vec<Cell>) {
                     let mut twin_val = 0;
                     for n in &names {
                         if kind.callable && *n == "THING" {
-                            // The callable kind's twin: an Int constant (#3305's
-                            // shape — `let nest = inc` beside `let NEST = ...`).
                             decls.push_str("let THING = 100\n");
                             twin_val = 100;
                         } else {
@@ -420,9 +360,6 @@ fn toplet_cells(out: &mut Vec<Cell>) {
                     };
                     let mut root_decls = String::new();
                     if naming == "gen_static" {
-                        // The root's own let, spelled as the native static of
-                        // the declaring module's `VALUE` would be before
-                        // upper-casing.
                         let modname = if layout == Layout::Sibling {
                             "m"
                         } else {
@@ -446,16 +383,10 @@ fn toplet_cells(out: &mut Vec<Cell>) {
     }
 }
 
-// ───────────────────────────── family: modvar ─────────────────────────────
-
-/// A module `var` and one way of mutating it.
 struct VarForm {
     tag: &'static str,
     prelude: &'static str,
-    /// `var NAME... = ...` without the name: the annotation and initializer.
     decl: &'static str,
-    /// The mutation, from the place `p`, the local `l` (holding 3) and the
-    /// qualifier `h` of the declaring module's helpers at the site.
     mutate: fn(p: &str, l: &str, h: &str) -> String,
     obs: fn(p: &str) -> String,
     val: i64,
@@ -515,9 +446,6 @@ fn var_forms() -> Vec<VarForm> {
     ]
 }
 
-/// Where the mutation runs. `own_*` sites are fns of the declaring module;
-/// `root_*` sites are fns of the entry module (another module whenever the
-/// layout has one).
 const VAR_SITES: [&str; 8] = [
     "own_fn",
     "own_closure",
@@ -529,8 +457,6 @@ const VAR_SITES: [&str; 8] = [
     "root_hof",
 ];
 
-/// The local feeding the mutation: `k`, or `c` — the parameter name of the
-/// native leg's generated `X.with(|c| ...)` accessor (#3304).
 const VAR_NAMINGS: [&str; 3] = ["local_k", "local_c", "case_twin"];
 
 fn mutation_fn(fn_kw: &str, name: &str, l: &str, site_shape: &str, mutate: &str) -> String {
@@ -557,13 +483,9 @@ fn modvar_cells(out: &mut Vec<Cell>) {
     for layout in Layout::ALL {
         for form in var_forms() {
             for site in VAR_SITES {
-                // In one file the entry IS the declaring module: the root_*
-                // sites would repeat the own_* ones.
                 if layout == Layout::Single && site.starts_with("root_") {
                     continue;
                 }
-                // Another module's `var` is not a `var` binding of the caller:
-                // passing it to a `mut` parameter is E032 by the language.
                 if site.starts_with("root_")
                     && layout != Layout::Single
                     && form.tag.starts_with("mut_arg")
@@ -578,7 +500,6 @@ fn modvar_cells(out: &mut Vec<Cell>) {
                     let _ = writeln!(decls, "var buf{}", form.decl);
                     let mut val = form.val;
                     if naming == "case_twin" {
-                        // A top-level let whose name differs from the var's only in case.
                         decls.push_str("let BUF = 100\n");
                         val += 100;
                     }
@@ -621,11 +542,6 @@ fn modvar_cells(out: &mut Vec<Cell>) {
     }
 }
 
-// ───────────────────────────── family: mutargs ─────────────────────────────
-
-/// Several `mut` arguments plus reads of the same vars in later (or earlier)
-/// arguments (#3306). `(tag, callee decl, call, expected)`; the vars are
-/// `out = [5]` and `w = [0, 7]`, the program prints `w[0] * 100 + len(out)`.
 const MUTARG_SHAPES: [(&str, &str, &str, i64); 6] = [
     ("one_mut_read_same", "fn f1(mut w: List[Int], n: Int) -> Unit = { w[0] = n }", "f1(W, 8 - W[1])", 101),
     (
@@ -655,9 +571,6 @@ const MUTARG_SHAPES: [(&str, &str, &str, i64); 6] = [
     ),
 ];
 
-/// Where the two vars live: locals of `main`, or module vars of the entry.
-/// (A sibling module's `var` passed to a `mut` parameter is E032 — not a
-/// program.)
 const MUTARG_ORIGINS: [&str; 2] = ["local", "module_same"];
 
 fn mutargs_cells(out: &mut Vec<Cell>) {
@@ -685,7 +598,6 @@ fn mutargs_cells(out: &mut Vec<Cell>) {
                 ""
             };
             let stmts = format!("{locals}{call}\nlet v = {wv}[0] * 100 + list.len({outv})");
-            // `val` was written for n landing in w[0]; recompute it.
             let n = match tag {
                 "one_mut_read_same" | "read_before_mut" | "two_mut_read_second" => 1,
                 "two_mut_read_first" | "two_mut_read_both" | "two_mut_read_len" => 1,
@@ -712,10 +624,6 @@ fn mutargs_cells(out: &mut Vec<Cell>) {
     }
 }
 
-// ───────────────────────────── family: bind ─────────────────────────────
-
-/// A payload type a pattern binding can carry, with a value, an initial
-/// value for the sink, and an Int observation.
 struct Payload {
     tag: &'static str,
     prelude: &'static str,
@@ -776,9 +684,6 @@ fn payloads() -> Vec<Payload> {
     ]
 }
 
-/// The binding forms that introduce `b`, each wrapping a `sink` statement
-/// that moves `b` somewhere outside the binding's scope. `TY` / `VAL` are
-/// replaced with the payload's type and value.
 const BIND_FORMS: [&str; 7] = [
     "match_arm",
     "match_option",
@@ -789,12 +694,8 @@ const BIND_FORMS: [&str; 7] = [
     "lambda_param",
 ];
 
-/// Where the bound value comes from: a local of `run`, or a parameter of
-/// `run` (borrowed on the native leg — #3303's `fn pick(p: P)`).
 const BIND_SOURCES: [&str; 2] = ["local", "param"];
 
-/// `(extra declarations, the source's type, the source's value, statements
-/// over the source `src`)` for a binding form.
 fn bind_form(form: &str, sink: &str) -> (&'static str, &'static str, &'static str, String) {
     match form {
         "match_arm" => (
@@ -838,8 +739,6 @@ fn bind_form(form: &str, sink: &str) -> (&'static str, &'static str, &'static st
     }
 }
 
-/// Where `b` goes: an outer local `var`, an element pushed onto an outer list,
-/// a field of an outer record `var`, or a module `var`.
 const BIND_SINKS: [&str; 4] = ["outer_var", "outer_push", "outer_field", "module_var"];
 
 fn bind_cells(out: &mut Vec<Cell>) {
@@ -847,9 +746,6 @@ fn bind_cells(out: &mut Vec<Cell>) {
         for form in BIND_FORMS {
             for source in BIND_SOURCES {
                 for sink in BIND_SINKS {
-                    // A lambda assigning a captured local var / its field is
-                    // refused by the checker (a closure captures by value):
-                    // only the push and module-var sinks are programs.
                     if form == "lambda_param" && (sink == "outer_var" || sink == "outer_field") {
                         continue;
                     }
@@ -890,9 +786,6 @@ fn bind_cells(out: &mut Vec<Cell>) {
                         )
                     };
                     let body = format!("{local}{pre}{stmts}\nlet v = {obs}");
-                    // A closure handing the enclosing `var` to an in-place
-                    // mutator is E011 in a pure fn (dialect epoch 9, #3344):
-                    // that cell's `run` is an effect fn.
                     let (kw, bang) = if form == "lambda_param" && sink == "outer_push" {
                         ("effect fn", "!")
                     } else {
@@ -918,10 +811,6 @@ fn bind_cells(out: &mut Vec<Cell>) {
     }
 }
 
-// ───────────────────────────── family: samerec ─────────────────────────────
-
-/// Where module `b` puts a `{ w, h }` literal that must become ITS `Extent`
-/// while module `a` declares a `Size` with the same fields.
 const REC_SITES: [&str; 11] = [
     "return_slot",
     "annotated_let",
@@ -936,7 +825,6 @@ const REC_SITES: [&str; 11] = [
     "entry_annotated",
 ];
 
-/// Where `a` and `b` live: both siblings, both packages, or one of each.
 const REC_LAYOUTS: [&str; 4] = ["siblings", "packages", "a_pkg_b_sib", "a_sib_b_pkg"];
 
 fn rec_site_body(site: &str) -> String {
@@ -960,7 +848,6 @@ fn rec_site_body(site: &str) -> String {
         "var_reassigned" => {
             format!("pub fn probe(n: Int) -> Int = {{\n  var e: Extent = {{ w: 0, h: 0 }}\n  e = {lit}\n  ext_sum(e)\n}}\n")
         }
-        // The literal sits in the entry, annotated with b's qualified type.
         "entry_annotated" => "pub fn probe(n: Int) -> Int = n * 3\n".to_string(),
         _ => unreachable!(),
     }
@@ -1010,15 +897,8 @@ fn samerec_cells(out: &mut Vec<Cell>) {
     }
 }
 
-// ───────────────────────────── family: depclos ─────────────────────────────
-
-/// A dependency fn builds a record of closures; the fns those closures call
-/// are reachable ONLY through the closure bodies (#3296).
 const DEPCLOS_ROOTS: [&str; 3] = ["named_fn", "lambda", "wrapped_named"];
-/// Who holds the root: a `var` in the dependency (an app registry), a top-level
-/// let in the entry, or nobody (passed straight through).
 const DEPCLOS_HOLDERS: [&str; 3] = ["dep_var", "entry_let", "direct"];
-/// What calls the dispatch: `main`, or an exported fn `main` also calls.
 const DEPCLOS_ENTRIES: [&str; 2] = ["main", "export"];
 
 fn depclos_cells(out: &mut Vec<Cell>) {
@@ -1026,8 +906,6 @@ fn depclos_cells(out: &mut Vec<Cell>) {
         for root in DEPCLOS_ROOTS {
             for holder in DEPCLOS_HOLDERS {
                 for entry_kind in DEPCLOS_ENTRIES {
-                    // A top-level let cannot be bound to a lambda (E061): the
-                    // entry_let holder takes the named fn only.
                     if holder == "entry_let" && root != "named_fn" {
                         continue;
                     }
@@ -1077,7 +955,6 @@ fn depclos_cells(out: &mut Vec<Cell>) {
                         let _ = writeln!(entry_src, "fn ev(n: Int) -> Int = {dispatch_call}");
                         format!("{setup}let v = ev(2)")
                     };
-                    // paint(2 + 1) = 6, key(2) = 3, click = 0
                     let body = format!("{entry_src}{}", main_printing(&stmts));
                     let (files, entry) = layout_project(layout, dep, &body);
                     out.push(Cell {
@@ -1091,17 +968,6 @@ fn depclos_cells(out: &mut Vec<Cell>) {
         }
     }
 }
-
-// ───────────────────────────── random shapes ─────────────────────────────
-//
-// The fuzzer's family (`xtarget-fuzz --family shape`): the same vocabulary as
-// the matrix, sampled past its bounds — several declaring modules at once
-// (each a sibling or a path-dependency package, plus at most one part hosted
-// in the entry itself), several lets per module, closure nesting deeper than
-// two, and names drawn from an adversarial pool: case-only twins, the native
-// leg's generated binders (`c`, `_fn_arg0`, `__cap_*`, `__almide_*`) and
-// spellings of its mangled statics (`almide_rt_<module>_<name>`). Every
-// program still knows its stdout by construction.
 
 /// A random source: the fuzzer passes its SplitMix64, the gate never calls this.
 pub struct Draw<'a>(pub &'a mut dyn FnMut() -> u64);
@@ -1118,9 +984,6 @@ impl Draw<'_> {
     }
 }
 
-/// Names for a top-level let or a module var. None of them is a name the
-/// templates use themselves (`f`, `g`, `v`, `acc`, `i`, `a`, `x`, `n`, `k`
-/// of a mutation site), and none is a stdlib module name.
 const ADV_GLOBALS: [&str; 12] = [
     "thing",
     "THING",
@@ -1135,11 +998,8 @@ const ADV_GLOBALS: [&str; 12] = [
     "__almide_cell",
     "tl",
 ];
-/// Names for the local that feeds a module-var mutation.
 const ADV_LOCALS: [&str; 6] = ["c", "cell", "it", "_fn_arg0", "__almide_cell", "q"];
 
-/// `use_` read site with closures nested `depth` deep (`depth` ≥ 1 for the
-/// closure sites; ignored by the others).
 fn read_site_deep(use_: &str, o: &str, q: &str, probe: &str, depth: usize) -> String {
     match use_ {
         "closure" | "nested_closure" => {
@@ -1178,8 +1038,6 @@ fn random_toplet_part(
     let mut names: Vec<&str> = Vec::new();
     for _ in 0..1 + d.below(3) {
         let n = d.pick(&ADV_GLOBALS);
-        // A callable kind is only ever named with a lower-case initial (an
-        // upper-case one in call position is a constructor, E003).
         if names.contains(&n) || (kind.callable && !n.starts_with(|c: char| c.is_ascii_lowercase()))
         {
             continue;
@@ -1217,7 +1075,6 @@ fn random_toplet_part(
     let mut stmts = read_site_deep(use_, &obs_at(q), q, &probe, depth);
     let mut val = kind.val * names.len() as i64;
     let mut root_decls = String::new();
-    // Spell a root let as this module's mangled static.
     if let Some(m) = modname.filter(|_| d.chance(1, 3)) {
         let spelled = format!("almide_rt_{m}_{}", names[0].to_ascii_lowercase());
         if !root_names.contains(&spelled) {
@@ -1239,8 +1096,6 @@ fn random_modvar_part(d: &mut Draw, q: &str, hosted_in_root: bool, i: usize) -> 
     let forms = var_forms();
     let form = &forms[d.below(forms.len())];
     let mut var = d.pick(&ADV_GLOBALS);
-    // An all-caps name in argument position reads as a constructor, so an
-    // upper-case var cannot be handed to a `mut` parameter (E032 "temporary").
     if form.tag.starts_with("mut_arg") && var.starts_with(|c: char| c.is_ascii_uppercase()) {
         var = "cell";
     }
@@ -1252,7 +1107,6 @@ fn random_modvar_part(d: &mut Draw, q: &str, hosted_in_root: bool, i: usize) -> 
     let _ = writeln!(decls, "var {var}{}", form.decl);
     let mut val = form.val;
     let mut obs = (form.obs)(&format!("{q}{var}"));
-    // A let differing from the var only in case.
     let twin = if var.starts_with(|c: char| c.is_ascii_lowercase()) {
         var.to_ascii_uppercase()
     } else {
@@ -1265,7 +1119,6 @@ fn random_modvar_part(d: &mut Draw, q: &str, hosted_in_root: bool, i: usize) -> 
     }
     let shapes = ["fn", "closure", "nested", "hof"];
     let shape = d.pick(&shapes);
-    // Another module's var cannot be passed to a `mut` parameter (E032).
     let from_root = !hosted_in_root && !form.tag.starts_with("mut_arg") && d.chance(1, 2);
     let mut root_decls = String::new();
     let call = if from_root {
@@ -1362,8 +1215,6 @@ pub fn random_cell(next: &mut dyn FnMut() -> u64, name: &str) -> Cell {
         expected: format!("{total}\n"),
     }
 }
-
-// ───────────────────────────── the matrix ─────────────────────────────
 
 /// Every cell, in a stable order.
 pub fn all_cells() -> Vec<Cell> {

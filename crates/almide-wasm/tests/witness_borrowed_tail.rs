@@ -14,7 +14,6 @@ fn returning_either_borrowed_arm_certifies_the_actual_ret_inc() {
       println("${choose(a, a, false)} ${a} ${b}")
     }"#;
     let ir = almide_spine::s5::lower_to_ir("borrowed_tail.almd", src).expect("front");
-    // One collector: the witness sink is process-global.
     almide_wasm::witness::start_collecting();
     let bytes = {
         let _counts = almide_wasm::alloc_count::CountGuard::set();
@@ -26,7 +25,6 @@ fn returning_either_borrowed_arm_certifies_the_actual_ret_inc() {
         assert!(!cert.starts_with('!'), "{name}: {cert}");
         assert!(almide_verify::check(almide_verify::Property::Ownership, cert.as_bytes()), "{name}: {cert}");
     }
-    // Removing the real ret-inc's shares must fail the independent checker.
     let poison = certs["choose"].replace('a', "");
     assert!(!almide_verify::check(almide_verify::Property::Ownership, poison.as_bytes()));
     let result = harness::run_wasm(&bytes).expect("run");

@@ -1,17 +1,3 @@
-//! A dependency's type referenced by its QUALIFIED spelling while the entry
-//! program declares a same-named type (#1955).
-//!
-//! `almide check` was green and the wasm leg ran, but the native build
-//! constructed the entry program's `Box` for `sh.Box { w: 1 }`: the struct
-//! literal's module part was the spelling the source WROTE (an import alias
-//! `sh`, or the short last segment `shape`) while the type table keyed the
-//! dependency's struct under `dep.shape.Box`, so the lookup missed and the
-//! ctor name fell to the bare `Box` — the local one. With a local `Box` in
-//! scope the same miss made the checker read `shape.Box` annotations as the
-//! local type. Every alias spelling now resolves to the canonical key
-//! (`register_alias_type_keys`, dotted-suffix resolution), in literals,
-//! patterns, and annotations, on both legs.
-
 use std::path::Path;
 use std::process::Command;
 
@@ -37,10 +23,6 @@ fn write(path: &Path, content: &str) {
 
 const DEP_SHAPE: &str = "type Box = { w: Int }\nfn render(b: Box) -> String = \"dep:${int.to_string(b.w)}\"\n";
 
-/// The entry program: a local `Box` that differs in shape from the
-/// dependency's, and the dependency's `Box` reached through `import_line`
-/// with module spelling `m` — in a literal, a parameter annotation, a
-/// `let` annotation, and a record pattern.
 fn app_main(import_line: &str, m: &str) -> String {
     format!(
         "{import_line}\n\

@@ -1,13 +1,3 @@
-//! A `let`-bound closure that cannot outlive its fn and only reads what it
-//! captures is a SCOPE (#3455): it renders as the non-`move` `&|..| ..`, the
-//! params it reads stay borrowed, and no caller clones its argument to make
-//! the call. Called inside a fused fold / map / filter, called directly,
-//! sharing a capture with a sibling closure, reading a record param's field,
-//! or lent to a user fn's `&dyn Fn` slot — all borrowed. A closure that is
-//! returned, stored in a list or record, handed to `fan`, that mutates a
-//! captured `var`, or whose capture is moved after it, keeps the owned
-//! `move` capture it always had. Both legs print the same thing; the
-//! perf cell pins that a call no longer copies the list.
 use std::process::Command;
 
 const PROGRAM: &str = r#"type Cfg = { base: Int, name: String }
@@ -117,8 +107,6 @@ fn emit(src: &str) -> String {
 #[test]
 fn a_non_escaping_read_only_bound_closure_borrows_what_it_captures() {
     let rust = emit(PROGRAM);
-    // The scope: the param stays borrowed, the closure is the non-`move`
-    // `&|..| ..` with no capture bind, and calling it clones no handle.
     for (name, sig) in [
         ("via_closure", "pub fn via_closure(xs: &[i64], n: i64)"),
         ("in_map", "pub fn in_map(xs: &[i64], n: i64)"),
@@ -133,12 +121,9 @@ fn a_non_escaping_read_only_bound_closure_borrows_what_it_captures() {
         assert!(s.contains(": _ = &|") && !s.contains("move |") && !s.contains("__almide_ir2_cap_") && !s.contains("Rc::new"), "{name} must bind a borrowing scope closure:\n{s}");
         assert!(!s.contains(".clone())("), "{name} must call the scope closure directly:\n{s}");
     }
-    // Two closures sharing one capture both borrow it.
     let s = fn_sig_and_body(&rust, "shared");
     assert_eq!(s.matches(": _ = &|i: i64|").count(), 2, "{s}");
 
-    // The closure escapes, or its capture cannot stay borrowed: the owned
-    // `move` capture stays, and so does the owned param.
     for (name, sig) in [
         ("returned", "pub fn returned(xs: AlmideList<i64>)"),
         ("stored_list", "pub fn stored_list(xs: AlmideList<i64>)"),
@@ -152,8 +137,6 @@ fn a_non_escaping_read_only_bound_closure_borrows_what_it_captures() {
         assert!(s.contains("move |") && !s.contains(": _ = &|"), "{name} must keep the owned capture:\n{s}");
     }
 
-    // The caller passes the borrowed scopes' list without a clone; the
-    // escaping ones still clone it, since `xs` stays live.
     let main = fn_sig_and_body(&rust, "__almide_main");
     for name in ["via_closure", "in_map", "in_filter", "direct", "shared", "lent"] {
         assert!(main.contains(&format!("{name}(&xs")), "{name} call must lend xs:\n{main}");
@@ -177,7 +160,6 @@ fn a_non_escaping_read_only_bound_closure_borrows_what_it_captures() {
     }
 }
 
-/// The ablation restores the owned capture: the verdict above is this rule's.
 #[test]
 fn the_ablation_restores_the_owned_capture() {
     let dir = tempfile::tempdir().unwrap();
@@ -191,10 +173,6 @@ fn the_ablation_restores_the_owned_capture() {
     assert!(s.starts_with("pub fn via_closure(xs: AlmideList<i64>, n: i64)") && s.contains("move |"), "{s}");
 }
 
-/// The perf cell: a 200k-element list, the closure called through `N` and
-/// `4N` calls of the fn holding it. Each call used to clone the list into the
-/// closure's owned capture, so the allocation count grew with the calls; a
-/// scope closure borrows it, so the count does not move.
 #[test]
 fn a_call_through_a_scope_closure_does_not_copy_the_list() {
     let prog = |calls: i64| format!(r#"fn via_closure(xs: List[Int], n: Int) -> Int = {{

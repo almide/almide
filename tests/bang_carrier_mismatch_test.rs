@@ -1,12 +1,3 @@
-//! #2607: E022 inside a fn that returns a carrier names the real mismatch.
-//!
-//! The generic E022 says `!` is "only valid inside … a fn returning
-//! Result/Option". That is wrong advice when the fn already returns one. A
-//! Result operand in an Option fn gets its own message and the `?!` fix-it
-//! (tests/diagnostics/e022-result-bang-in-option-fn). A plain value operand
-//! already gets E034 at the operator, and the misleading E022 beside it is
-//! dropped.
-
 use std::process::Command;
 
 fn check(source: &str) -> String {

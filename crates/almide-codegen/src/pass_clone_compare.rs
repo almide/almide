@@ -1,4 +1,3 @@
-//! Stable string operands can be compared as str views, without materializing copies.
 use almide_ir::*;
 use almide_lang::types::Ty;
 use super::pass_clone::{CloneCtx, insert_clones_live};
@@ -9,8 +8,6 @@ fn can_borrow(op: BinOp, left: &IrExpr, right: &IrExpr) -> bool {
         && stable(left) && stable(right)
 }
 
-// Keep snapshot semantics when evaluating either operand can mutate the other.
-// Indexing, calls, blocks, and owned temporaries retain the existing value path.
 pub(super) fn stable(expr: &IrExpr) -> bool {
     match &expr.kind {
         IrExprKind::Var { .. } | IrExprKind::LitStr { .. } => true,
@@ -22,8 +19,6 @@ pub(super) fn stable(expr: &IrExpr) -> bool {
 fn borrow(expr: IrExpr, ctx: &mut CloneCtx) -> Box<IrExpr> {
     let ty = expr.ty.clone();
     let span = expr.span;
-    // Reuse the ordinary Borrow path: it counts the use, removes the redundant
-    // value clone, and leaves literals as str rather than allocating Strings.
     Box::new(insert_clones_live(IrExpr {
         kind: IrExprKind::Borrow { expr: Box::new(expr), as_str: true, mutable: false },
         ty, span, def_id: None,

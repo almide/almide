@@ -264,8 +264,6 @@ fn packages_that_locked_one_branch_at_two_commits_get_its_head_in_either_order()
     }
 }
 
-/// A package that publishes no commit for a branch asked for the branch: what
-/// another package recorded does not take it back to an older commit.
 #[test]
 fn a_published_commit_does_not_roll_back_a_package_that_records_none() {
     let Some(w) = World::new("silent") else { return };

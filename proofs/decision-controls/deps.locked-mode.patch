@@ -3,7 +3,7 @@
 diff --git a/src/dispatch.rs b/src/dispatch.rs
 --- a/src/dispatch.rs
 +++ b/src/dispatch.rs
-@@ -906,9 +906,9 @@
+@@ -888,9 +888,9 @@ pub(crate) fn dispatch(cli: crate::cli_args::Cli) {
          Commands::Run { locked: true, .. }
              | Commands::Build { locked: true, .. }
              | Commands::Test { locked: true, .. }

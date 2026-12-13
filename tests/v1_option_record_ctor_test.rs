@@ -1,10 +1,3 @@
-//! `some(<constructor>)` where the constructor is spelled as a record literal
-//! (`some(Named { kind: k, name: n })`). A variant case is constructed either
-//! by a positional call (`Label(t)`) or by a record literal, and the Option
-//! wrappers asked only for the call: the record spelling in a function tail,
-//! in an `if` or `match` arm, or bound by a `let` was refused ("heap-result
-//! `if` outside the executable subset", "heap-result OptionSome", "OptionSome
-//! heap bind") where the positional one of the same type was built.
 use std::process::Command;
 
 const HEAD: &str = r#"type Shape =
@@ -58,8 +51,6 @@ effect fn main() -> Unit = {
 
 const STDOUT: &str = "a/t\ndot:4,5\nnamed/i\nnone\ndot:1,3\nlabel:label\nnone\nzed/m\nc/b\n";
 
-/// The positional spelling in the same positions: the route the record
-/// spelling now shares, held to the same answers.
 const POSITIONAL: &str = r#"
 fn tail_heap(k: String) -> Option[Shape] = some(Label(k))
 

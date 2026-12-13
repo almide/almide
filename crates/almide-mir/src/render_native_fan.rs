@@ -1,24 +1,7 @@
-
-// `fan { … }` arms on scoped threads (#4006 family H; `include!`d by
-// render_native.rs, sharing its scope and imports).
-//
-// crate::fan_native lifts each arm of a fan block into a function of its own;
-// the MIR calls them in arm order, back to back, and each is certified like
-// any other function. Here the K calls of one group render as the standard
-// codegen's threaded form (crates/almide-codegen/templates/rust.toml
-// `fan_expr`): a fan group opened after a stdout flush, every arm spawned
-// through `almide_fan_spawn` into its own output timeline, the results taken
-// in arm order. The runtime is the shipped prelude_fan text, verbatim
-// (`almide_codegen::fan_timeline_prelude_text`), with the glue this render's
-// header needs ([`fan_glue`]). The TRUSTED step — that running the arms
-// concurrently is observation-equal to the sequential MIR the certificate
-// judges — is proofs/TRUSTED_BASE.md's "fan arms on threads" row.
-
 thread_local! {
     static FAN_RENDERED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Did the program render a threaded fan group (so it needs [`fan_glue`])?
 pub(crate) fn fan_rendered() -> bool {
     FAN_RENDERED.with(|c| c.get())
 }
@@ -31,7 +14,6 @@ pub(crate) fn fan_rendered_reset() {
     FAN_RENDERED.with(|c| c.set(false));
 }
 
-/// One rendered arm call `let mut vN: T = EXPR;`: `(vN, T, EXPR)`.
 fn split_arm_line(line: &str) -> Option<(String, String, String)> {
     let rest = line.trim().strip_prefix("let mut ")?.strip_suffix(';')?;
     let (lhs, expr) = rest.split_once(" = ")?;
@@ -39,9 +21,6 @@ fn split_arm_line(line: &str) -> Option<(String, String, String)> {
     Some((v.to_string(), t.to_string(), expr.to_string()))
 }
 
-/// At op `i`, the first call of a lifted fan group: render the whole group
-/// (its K calls) as the threaded form and consume its ops. `false` when op
-/// `i` is no group's first arm.
 pub(crate) fn render_fan_group<'f>(
     func: &'f MirFunction,
     i: usize,
@@ -69,8 +48,6 @@ pub(crate) fn render_fan_group<'f>(
         }
         for a in args {
             if let CallArg::Handle(v) = a {
-                // ADR-0013 design point 3: a value an arm reads on another
-                // thread is marked thread-shared before the spawn.
                 writeln!(marks, "almide_str_block::almide_str_mark_reachable(&{});", var(*v)).expect("writing to a String cannot fail");
             }
         }
@@ -89,7 +66,6 @@ pub(crate) fn render_fan_group<'f>(
         .expect("writing to a String cannot fail");
         handles.push((v, t));
     }
-    // Consume the group's ops after the first.
     for _ in 1..k {
         ops.next();
     }
@@ -112,10 +88,6 @@ pub(crate) fn render_fan_group<'f>(
     Ok(true)
 }
 
-/// The fan runtime as this render's header needs it: the shipped prelude_fan
-/// text, the stdout handle and stack-guard hooks it calls, the output macros
-/// routed through the arm timelines, and the trap-waiting exit every abort
-/// path takes ([`route_exits`]).
 pub(crate) fn fan_glue() -> String {
     let mut s = String::from(
         "// #4006 family H: the fan runtime (crates/almide-codegen/src/prelude_fan.rs, verbatim)\n\
@@ -144,15 +116,7 @@ pub(crate) fn fan_glue() -> String {
     s
 }
 
-/// Every abort path of the rendered program exits through `almide_v1_exit`,
-/// which first waits for the arms below the trapping one (ADR-0024 D5).
 pub(crate) fn route_exits(program: &str) -> String {
-    // A printed line joins the arm timelines through the routed `print!` /
-    // `println!` / `eprintln!` (the fan glue's macros), never the stream's
-    // lock directly: a threaded arm's line must land in its own timeline so
-    // the block's output is the sequential observation (C-004 / C-386).
-    // ADR-0038's line writer (`rt_println_fmt`, `rt_eprintln_fmt`) locks the
-    // stream itself, so it is routed here too.
     let routed = crate::native_floor::route_process_exits(program, "almide_v1_exit")
         .replace(
             "if std::io::Write::write_all(&mut std::io::stdout().lock(), line).is_err() { print!(\"{}\", String::from_utf8_lossy(line)) }",
@@ -160,15 +124,11 @@ pub(crate) fn route_exits(program: &str) -> String {
         )
         .replace(STDOUT_LINE_DIRECT, "println!(\"{}\", args)")
         .replace(STDERR_LINE_DIRECT, "eprintln!(\"{}\", args)");
-    // Every print shim is routed or the render stops: a shim that still
-    // writes under the lock would print in completion order.
     for direct in [STDOUT_LINE_DIRECT, STDERR_LINE_DIRECT] {
         assert!(!routed.contains(direct), "fan render: a print shim still writes to the stream directly: {direct}");
     }
     routed
 }
 
-/// The ADR-0038 line writer's direct writes (render_native_shims.rs
-/// `PRINT_SHIMS`), as rendered.
 const STDOUT_LINE_DIRECT: &str = "almide_v1_fmt_line(&mut std::io::stdout().lock(), args, |a| print!(\"{}\\n\", a))";
 const STDERR_LINE_DIRECT: &str = "almide_v1_fmt_line(&mut std::io::stderr().lock(), args, |a| eprint!(\"{}\\n\", a))";

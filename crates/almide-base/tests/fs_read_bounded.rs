@@ -1,7 +1,3 @@
-//! #4201: the bounded whole-file reader every leg's `fs.read_*` shares —
-//! a regular file only, at most `FS_READ_MAX_BYTES` (the cap exercised here
-//! at small values, so the boundary costs nothing to test).
-
 use almide_base::fs_errno::{
     FS_READ_MAX_BYTES, FS_READ_NOT_REGULAR_TEXT, FS_READ_TOO_LARGE_TEXT, fs_io_error_text, fs_read_bounded_from,
     fs_read_bounded_path, fs_read_bounded_refusal,
@@ -29,7 +25,6 @@ fn a_read_of_exactly_the_cap_answers_and_one_byte_more_errs() {
     let e = fs_read_bounded_from(&mut &data[..], 15).expect_err("past the cap");
     assert_eq!(fs_io_error_text(&e), FS_READ_TOO_LARGE_TEXT);
     assert!(fs_read_bounded_refusal(&e));
-    // An endless reader is bounded too: it stops at cap + 1 bytes.
     let e = fs_read_bounded_from(&mut std::io::repeat(0), 1024).expect_err("endless");
     assert_eq!(e.to_string(), FS_READ_TOO_LARGE_TEXT);
 }
@@ -42,8 +37,6 @@ fn a_regular_file_reads_whole_and_past_the_cap_errs_by_its_stat() {
     assert_eq!(fs_read_bounded_path(&f, 5).expect("at the cap"), b"hello");
     let e = fs_read_bounded_path(&f, 4).expect_err("past the cap");
     assert_eq!(e.to_string(), FS_READ_TOO_LARGE_TEXT);
-    // A sparse file one byte past the real cap: refused by its stat, before
-    // a byte is read (the test would otherwise allocate 1 GiB).
     let big = d.join("sparse.bin");
     std::fs::File::create(&big).and_then(|h| h.set_len(FS_READ_MAX_BYTES + 1)).expect("sparse");
     let e = fs_read_bounded_path(&big, FS_READ_MAX_BYTES).expect_err("sparse past the cap");
@@ -69,9 +62,6 @@ fn a_device_is_not_a_regular_file() {
     assert_eq!(e.to_string(), FS_READ_NOT_REGULAR_TEXT);
 }
 
-/// A FIFO with no writer: the open must not block (O_NONBLOCK) and the read
-/// is refused. Run on a thread with a deadline so a regression fails by name
-/// instead of hanging the suite.
 #[cfg(unix)]
 #[test]
 fn a_fifo_is_refused_without_blocking() {

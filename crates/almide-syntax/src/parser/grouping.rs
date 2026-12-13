@@ -1,19 +1,3 @@
-//! Where an operand needs parentheses to keep its grouping (#4319).
-//!
-//! A tool that builds an operator node from sub-trees it did not parse in
-//! that position (`almide fix` turning `option.unwrap_or(x, 0 - 1)` into
-//! `x ?? (a or b)`, or `bool.eq(a or b, c)` into `(a or b) == c`) prints the
-//! tree back as text, and the formatter prints an operand as written. An
-//! operand that binds looser than its slot re-parses into a different tree —
-//! `x ?? a or b` is `(x ?? a) or b` — so the tool must group it explicitly.
-//! The dialect-16 migration (#4531, `regroup`) prints a pre-16 tree with the
-//! same table.
-//!
-//! The decision is read off the parser itself: the infix binding powers come
-//! from [`Parser::infix_bp`], the table the Pratt loop uses, and an operator's
-//! spelling is mapped to its token by the lexer. Nothing here lists
-//! operators, so a new operator or a re-ranked one carries its grouping with it.
-
 use super::Parser;
 use crate::ast::{Expr, ExprKind};
 use crate::lexer::{Lexer, TokenType};
@@ -32,17 +16,10 @@ pub enum Slot {
     PostfixBase,
 }
 
-/// How tightly an expression holds together when printed.
 enum Level {
-    /// Self-delimited: a literal, a name, a bracketed form, a postfix chain.
     Closed,
-    /// A prefix form (`-x`, `not x`) — an operand of any infix operator, but
-    /// nothing may follow it as a postfix.
     Unary,
-    /// An infix node, by its operator token.
     Infix(TokenType),
-    /// Anything that runs to the right with no closing token (`if`, `match`,
-    /// a lambda, …) or whose shape this table does not know: always grouped.
     Open,
 }
 
@@ -52,7 +29,6 @@ pub fn infix_token(expr: &Expr) -> Option<TokenType> {
         ExprKind::Binary { op, .. } => Lexer::tokenize(op.as_str()).first().map(|t| t.token_type),
         ExprKind::Pipe { .. } => Some(TokenType::PipeArrow),
         ExprKind::Compose { .. } => Some(TokenType::ComposeArrow),
-        // `??` is an infix level since dialect 16 (#4531).
         ExprKind::UnwrapOr { .. } => Some(TokenType::QuestionQuestion),
         ExprKind::Range { inclusive: true, .. } => Some(TokenType::DotDotDot),
         ExprKind::Range { inclusive: false, .. } => Some(TokenType::DotDotLt),
@@ -94,7 +70,6 @@ fn level(expr: &Expr) -> Level {
         | ExprKind::Some { .. }
         | ExprKind::Ok { .. }
         | ExprKind::Err { .. }
-        // fmt always prints an ascription inside its own parentheses.
         | ExprKind::TypeAscription { .. } => Level::Closed,
         ExprKind::Unary { .. } => Level::Unary,
         ExprKind::Binary { .. }
@@ -147,16 +122,10 @@ pub fn needs_parens(child: &Expr, slot: Slot) -> bool {
         Level::Infix(inner) => {
             let Some((inner_l, inner_r)) = Parser::infix_bp(&inner) else { return true };
             match slot {
-                // `(a op2 b) op c` stays grouped iff the loop that read `b`
-                // stopped at `op`: `op`'s left power is below `op2`'s right.
-                // Comparisons are non-associative: two in a row are refused.
                 Slot::InfixLeft(op) => match Parser::infix_bp(&op) {
                     Some((l, _)) => l >= inner_r || (is_comparison(op) && is_comparison(inner)),
                     None => true,
                 },
-                // `a op (c op3 d)` stays grouped iff the right operand's loop,
-                // run at `op`'s right power, takes `op3`. Ranges are
-                // non-associative too: a range of ranges is refused.
                 Slot::InfixRight(op) => match Parser::infix_bp(&op) {
                     Some((_, r)) => inner_l < r || (is_range(op) && is_range(inner)),
                     None => true,
@@ -221,7 +190,6 @@ mod tests {
         e
     }
 
-    /// Strip `Paren` nodes so two spellings compare by grouping alone.
     fn shape(e: &Expr) -> String {
         match &e.kind {
             ExprKind::Paren { expr } => shape(expr),
@@ -243,8 +211,6 @@ mod tests {
         }
     }
 
-    /// Print a child into a slot the way `fmt` does — parenthesised only when
-    /// `needs_parens` says so — and check the text re-parses into the same tree.
     fn roundtrip(parent: impl Fn(&str, &str) -> String, left: &str, right: &str, slots: (Slot, Slot)) {
         let group = |src: &str, slot: Slot| {
             if needs_parens(&parse(src), slot) { format!("({src})") } else { src.to_string() }
@@ -280,9 +246,6 @@ mod tests {
         }
     }
 
-    /// #4319 and #4531: since dialect 16 `??` sits below the arithmetic, so a
-    /// compound fallback `0 - 1` needs no parentheses, a disjunction does, and
-    /// a prefix value is read as written.
     #[test]
     fn a_compound_fallback_is_grouped() {
         let qq = Slot::InfixRight(TokenType::QuestionQuestion);
@@ -296,7 +259,6 @@ mod tests {
         assert!(!needs_parens(&parse("xs |> f"), qv));
         assert!(needs_parens(&parse("a ?? b"), qv));
         assert!(!needs_parens(&parse("a ?? b"), qq));
-        // `??` next to an arithmetic operator: the `??` side is grouped.
         assert!(needs_parens(&parse("a ?? b"), Slot::InfixLeft(TokenType::Plus)));
         assert!(needs_parens(&parse("a ?? b"), Slot::InfixRight(TokenType::Minus)));
         assert!(needs_parens(&parse("a ?? b"), Slot::InfixLeft(TokenType::PipeArrow)));

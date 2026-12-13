@@ -1,14 +1,3 @@
-//! #2755 / #2758 (#1696 step 4) — INLINED CALLBACKS in the structural
-//! witness. `list.map` / `filter` / `find` / `any` / `all` / `count` / `fold`
-//! lower a literal lambda's body in the calling frame, one loop activation per
-//! element: each param is a view of its element, the body's sites are the
-//! ordinary hooks, and the arm's use of the body's value is hooked (`map`'s
-//! store into the result spine, `find`'s share into the some-cell, a heap
-//! `fold`'s loop-carried accumulator) or carries no RC site (a Bool
-//! predicate, a scalar `fold`). A fused `map |> fold` chain is one
-//! activation over every stage. Every other inlining shape declines by arm
-//! name, never certifies.
-
 const PROGRAM: &str = r#"import fan
 
 effect fn up(s: String) -> Result[String, String] = if s == "" then err("empty") else ok(s + "!")
@@ -56,34 +45,17 @@ fn accepted(cert: &str) -> bool {
 
 #[test]
 fn inlined_callbacks_witness_per_element_and_other_shapes_decline() {
-    // ONE test: the witness sink is process-global.
     let w = witnesses();
     for name in ["bang", "same", "kept", "total", "joined", "first", "any_long", "every", "many", "fan_bang"] {
         let got = w.get(name).unwrap_or_else(|| panic!("{name} must be witnessed"));
         assert!(!got.starts_with('!'), "{name}: {got:?}");
         assert!(accepted(got), "{name}: the portable checker must accept {got:?}");
     }
-    // The fresh concat moves into the spine on each activation; the spine
-    // moves out.
     assert!(w["bang"].ends_with("im\nim\n"), "{:?}", w["bang"]);
-    // A pass-through body hands back the view: the spine takes its share
-    // and moves it in (`am` on the element's view line).
     assert!(w["same"].contains("am\n"), "{:?}", w["same"]);
-    // A heap accumulator is a loop-carried owner: born with the seed, the
-    // dying accumulator moves into `$str_append` each activation (#4261:
-    // extended in place, no fresh copy and no `d` of the old value), and the
-    // final value moves out.
     assert_eq!(w["joined"], "ibd\nim\n\nim\n\n\nim\nim\n");
-    // `find`'s hit is a branch: the element's view shares into the fresh
-    // some-cell (`am`), the other arm carries nothing.
     assert!(w["first"].contains("{|am}\n"), "{:?}", w["first"]);
-    // fan's accumulator: each element's carrier leaves or is released
-    // (`{id|im}`), and map's ok payload moves into the accumulator.
     assert!(w["fan_bang"].contains("{id|im}\n{|im}\n") || w["fan_bang"].contains("{id|im}\n\n{|im}\n"), "{:?}", w["fan_bang"]);
-    // A fold over a list call takes the fused lowering (#2755): one
-    // activation over the inlined map stage and the fold step: the scalar
-    // stage and accumulator carry no credit, the stage param is a view (the
-    // empty line), and the frame's one owned block is born and released.
     assert_eq!(w["fused"], "ibd\n\n");
     assert!(accepted(&w["fused"]));
 }

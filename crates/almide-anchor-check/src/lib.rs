@@ -118,7 +118,6 @@ pub struct At {
     pub op: usize,
 }
 
-/// An anchor token: located, unlocated (`-`), or broken (anything else).
 pub(crate) fn parse_at(t: &str) -> Result<Option<At>, String> {
     if t == "-" {
         return Ok(None);
@@ -183,7 +182,6 @@ impl<'a> Ctx<'_, 'a> {
         Ok(b)
     }
 
-    /// `ops[at.op - back + k]` for `k` in the pattern.
     fn expect(
         &self,
         b: &Body<'a>,
@@ -200,9 +198,6 @@ impl<'a> Ctx<'_, 'a> {
         Ok(())
     }
 
-    /// Nothing in `(from, to)` leaves the control region of depth `d0`:
-    /// no instruction at a depth below it, no branch to a label at or
-    /// outside it.
     fn stays(
         &self,
         b: &Body<'a>,
@@ -288,11 +283,6 @@ pub fn bundle_records(bundle: &[u8], property: &str) -> Result<Vec<(String, Stri
     Ok(out)
 }
 
-/// The `(program)` witness of `property`, which the bundle MUST carry: the
-/// producer writes the init, bounds and fields records for every program
-/// (empty when nothing was recorded), so an absent one is a bundle whose
-/// events were not handed over — refused, never judged as none
-/// (decision row anchor.check).
 fn required_witness(bundle: &[u8], property: &str) -> Result<String, String> {
     if bundle_records(bundle, property)?.iter().any(|(f, _)| f == "(program)") {
         bundle_witness(bundle, property)
@@ -301,12 +291,6 @@ fn required_witness(bundle: &[u8], property: &str) -> Result<String, String> {
     }
 }
 
-/// The RC frames cover the certified functions (decision row anchor.check):
-/// every function the bundle carries an `ownership` record for is named once
-/// on the anchor file's `rcnames` line, and one named at a position has an
-/// `rc` frame there; a frame the producer leaves out is refused, never judged
-/// as fewer functions. A name the bundle does not certify is refused too.
-/// Returns how many certified functions did not ship (`-`: no bytes).
 fn rc_frames_cover(bundle: &[u8], anchors: &str, frames: Option<&[(usize, String)]>) -> Result<usize, String> {
     let certified: Vec<String> = bundle_records(bundle, "ownership")?.into_iter().map(|(f, _)| f).collect();
     if certified.is_empty() {
@@ -345,13 +329,7 @@ pub fn check(wasm: &[u8], bundle: &[u8], anchors: &str) -> Result<Report, String
         &ia,
         &mut rep,
     )?;
-    // The routines the `judges` and `holds` lines name, before any check
-    // reads a site as one (routines.rs).
     check_named_routines(&bodies, function_imports(wasm), alloc, &judges, &holds)?;
-    // The routines the proof script transcribes, held to its lists
-    // (proved.rs). A file that names the reference-count routines names
-    // the flat release and the free routine too: an absent line is refused,
-    // not read as nothing to hold.
     let proved_line = proved_anchors(anchors)?;
     if rc_lines.is_some() && proved_line.is_none() {
         return Err("anchors: an `rcfns` line and no `proved` line (the flat release and the free routine are not named)".into());

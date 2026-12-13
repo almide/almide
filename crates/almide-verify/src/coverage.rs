@@ -1,28 +1,3 @@
-//! The `coverage` record of a version-8 bundle: which function each defined
-//! body of the shipped wasm module is, so that no function the artifact
-//! contains is left out of the verdict.
-//!
-//! ```text
-//! coverage <positions> <unshipped>
-//! <one line per defined body of the artifact, in code-section order:
-//!  `*`, or the function names (tab-separated) whose body it is>
-//! <one line per unshipped function: a name whose body the build pruned>
-//! ```
-//!
-//! What the verifier checks, against the artifact's own bytes:
-//! - the number of position lines is the number of entries of the artifact's
-//!   code section (read here: section framing and one LEB128, no decoder);
-//! - every name in the record is a function the bundle has a witness or an
-//!   `uncertified` record for;
-//! - every function with an `ownership` witness is in the record, at a
-//!   position or as unshipped.
-//!
-//! What it trusts: a `*` position is the producer's claim that the body is a
-//! runtime routine (an allocator, a release, a helper the emitter writes),
-//! not a source function. A function placed `unshipped` is the producer's
-//! claim that its body was pruned. Neither can be checked without decoding
-//! the bodies.
-
 /// A parsed `coverage` record.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Coverage {
@@ -32,13 +7,11 @@ pub struct Coverage {
     pub unshipped: Vec<String>,
 }
 
-/// Parse a `coverage` header's two counts.
 pub(crate) fn header(rest: &str) -> Option<(usize, usize)> {
     let (n, m) = rest.split_once(' ')?;
     Some((n.parse().ok()?, m.parse().ok()?))
 }
 
-/// One position line: `*`, or tab-separated names (none empty).
 pub(crate) fn position(line: &str) -> Option<Vec<String>> {
     if line == "*" {
         return Some(Vec::new());
@@ -47,8 +20,6 @@ pub(crate) fn position(line: &str) -> Option<Vec<String>> {
     names.iter().all(|n| !n.is_empty() && n != "*").then_some(names)
 }
 
-/// The number of defined function bodies of a core wasm module, or `None`
-/// when `bytes` is not a well-framed core module.
 pub(crate) fn defined_bodies(bytes: &[u8]) -> Option<usize> {
     if bytes.get(..8)? != b"\0asm\x01\0\0\0" {
         return None;
@@ -71,7 +42,6 @@ pub(crate) fn defined_bodies(bytes: &[u8]) -> Option<usize> {
     Some(count)
 }
 
-/// An unsigned LEB128 (at most 5 bytes) at `at`: its value and its length.
 fn leb(bytes: &[u8], at: usize) -> Option<(usize, usize)> {
     let mut v: u64 = 0;
     for i in 0..5 {
@@ -133,7 +103,6 @@ mod tests {
 
     #[test]
     fn the_code_section_count_is_read_off_the_framing() {
-        // A type section, then a code section of two (empty) bodies.
         let m = b"\0asm\x01\0\0\0\x01\x04\x01\x60\0\0\x0a\x07\x02\x02\0\x0b\x02\0\x0b";
         assert_eq!(defined_bodies(m), Some(2));
         assert_eq!(defined_bodies(b"\0asm\x01\0\0\0"), Some(0));

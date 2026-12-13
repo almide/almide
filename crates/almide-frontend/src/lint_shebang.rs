@@ -1,15 +1,3 @@
-//! E062 — a shebang that runs on macOS and dies on Linux (#2159).
-//!
-//! `#!/usr/bin/env almide run` works on Darwin, whose kernel splits the
-//! shebang line on whitespace before handing it to `env`. Linux's
-//! `binfmt_script` does not split: `env` receives the rest of the line as ONE
-//! argument and looks for a program literally named `almide run`. `env -S`
-//! (coreutils 8.30, 2018) exists for exactly this split. The failure never
-//! reproduces where the script was written, and the wrong spelling is the one
-//! a writer reaches for — every shebang they have seen is one word.
-//!
-//! The condition is decided by the text alone: no PATH lookup, no host probe.
-
 use almide_base::Diagnostic;
 
 /// The warning for a shebang that calls `env` with more than one word after
@@ -24,7 +12,6 @@ pub fn split_string_warning(file: &str, source: &str) -> Option<Diagnostic> {
     if !is_env {
         return None;
     }
-    // `-S`, `--split-string`, or a flag cluster carrying `S` (`-iS`) all split.
     let splits = args.iter().any(|a| {
         *a == "--split-string" || a.starts_with("--split-string=")
             || (a.starts_with('-') && !a.starts_with("--") && a.contains('S'))
@@ -32,8 +19,6 @@ pub fn split_string_warning(file: &str, source: &str) -> Option<Diagnostic> {
     if splits {
         return None;
     }
-    // What `env` would have to find: everything that is not a flag or an
-    // `NAME=value` assignment. One word is fine on both kernels.
     let program_words = args.iter().filter(|a| !a.starts_with('-') && !a.contains('=')).count();
     if program_words < 2 {
         return None;
@@ -50,15 +35,11 @@ pub fn split_string_warning(file: &str, source: &str) -> Option<Diagnostic> {
         )
         .with_code("E062")
         .with_here(first)
-        // Inserting `-S` is a pure re-spelling of the same command line —
-        // `almide fix` may apply it unattended. Columns are 1-indexed
-        // characters, end exclusive: the whole of line 1.
         .with_machine_fix(1, 1, first.chars().count() + 1, fixed)
         .at(file, 1),
     )
 }
 
-/// The same line with `-S` inserted right after `env`.
 fn fixed_line(interp: &str, args: &[&str]) -> String {
     let mut out = format!("#!{interp} -S");
     for a in args {

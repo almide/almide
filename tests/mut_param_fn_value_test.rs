@@ -1,14 +1,3 @@
-//! #3456: a fn with a `mut` parameter cannot be used as a function value
-//! (E096). A function type has no place for the write-back a `mut` parameter
-//! promises (C-226), so before E096 `let f = bump; f(s)` type-checked, lost
-//! the write on wasm (printed 0, not 2) and failed rustc E0596 natively.
-//!
-//! Every way a name becomes a value is refused here, one cell per shape, and
-//! the forms that keep the write-back (a call, UFCS, a pipe, a lambda naming
-//! the `var`) still check. The runtime half — those forms write back
-//! byte-identically on both targets — is
-//! `spec/wasm_cross/mut_param_fn_value_alternatives.almd` (C-226).
-
 use std::process::Command;
 
 fn almide() -> &'static str {
@@ -21,7 +10,6 @@ fn show(mut x: Int) -> Int = {\n  x = x + 1\n  x\n}\n\
 fn St.add(mut self, n: Int) -> Unit = {\n  self.count = self.count + n\n}\n\
 fn push_twice[T](mut xs: List[T], x: T) -> Unit = {\n  list.push(xs, x)\n  list.push(xs, x)\n}\n";
 
-/// A package with the given `src/<name>.almd` files; `check src/main.almd`.
 fn check_files(files: &[(&str, String)]) -> (bool, String) {
     let dir = tempfile::tempdir().expect("tempdir");
     let src = dir.path().join("src");
@@ -106,14 +94,12 @@ effect fn main() -> Unit = {\n  var c = counter.C { n: 0 }\n  let f = counter.bu
     assert_e096("module member", r, "counter.bump", "c");
 }
 
-/// A method taken by its type (`St.add`) never was a value: it stays refused.
 #[test]
 fn a_method_value_stays_refused() {
     let (ok, text) = check_main("effect fn main() -> Unit = {\n  var s = St { count: 0 }\n  let f = St.add\n  f(s, 1)\n  println(int.to_string(s.count))\n}\n");
     assert!(!ok && text.contains("error["), "method value must not check, got:\n{text}");
 }
 
-/// The hint names the call and the lambda with the fn's own parameters.
 #[test]
 fn the_hint_names_the_direct_call_and_the_lambda() {
     let (_, text) = check_main("effect fn main() -> Unit = {\n  let f = bump\n  println(\"x\")\n}\n");
@@ -124,8 +110,6 @@ fn the_hint_names_the_direct_call_and_the_lambda() {
     );
 }
 
-/// The forms that keep the write-back still check: a call, UFCS, a pipe, the
-/// type-qualified method call and a lambda that names the `var`.
 #[test]
 fn calls_and_lambdas_that_name_the_var_still_check() {
     let (ok, text) = check_main("effect fn main() -> Unit = {\n  var s = St { count: 0 }\n  bump(s)\n  s.add(1)\n  St.add(s, 1)\n  s |> bump\n\
@@ -134,16 +118,12 @@ fn calls_and_lambdas_that_name_the_var_still_check() {
     assert!(ok, "the call forms must check, got:\n{text}");
 }
 
-/// The lambda a slot-shaped E096 hint suggests, if it suggests one.
 fn suggested_lambda(text: &str) -> Option<String> {
     let start = text.find("copies into a local `var`: `")? + "copies into a local `var`: `".len();
     let len = text[start..].find("`.")?;
     Some(text[start..start + len].to_string())
 }
 
-/// #3469: a fn reference filling a fn-typed call slot gets a lambda of the
-/// SLOT's arity, over names the lambda binds itself — and putting that lambda
-/// where the reference stood checks. `@F@` marks the reference.
 fn assert_slot_hint_applies(cell: &str, program: &str, fn_ref: &str, want: &str) {
     let (ok, text) = check_main(&program.replace("@F@", fn_ref));
     assert!(!ok && text.contains("error[E096]"), "{cell}: expected E096, got:\n{text}");

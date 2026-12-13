@@ -1,5 +1,3 @@
-//! Ending the process is distinct from returning a value or continuing an arm.
-//! The compiler and independent format-v6 checker must agree on both paths.
 use almide_mir::{Init, PLACEHOLDER_LAYOUT, MirFunction, Op, PrimKind, Repr, ValueId as V};
 
 fn alloc(v: u32) -> Op {
@@ -58,10 +56,6 @@ fn ordinary_calls_and_nonterminal_primitives_cannot_claim_abort_credit() {
     }
 }
 
-/// The join is credited where the arms' values meet (#4934): the aborting arm
-/// never forms it, and nothing is live at its abort (the else arm's block is
-/// born after it), so no line carries `t`. The surviving value moves into the
-/// join (`im`), and the join's line is that one credit, released (`id`).
 #[test]
 fn a_heap_join_gets_credit_only_from_its_surviving_value() {
     let cert = verdict(vec![Op::ConstInt { dst: V(1), value: 1 },

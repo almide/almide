@@ -8,9 +8,6 @@ fn list_elem_ty(ty: &Ty) -> Option<Ty> {
     ty.inner().cloned()
 }
 
-/// Whether `ty` is a Matrix type — either the bare `Ty::Matrix` alias
-/// or a parametric `Matrix[T]` (post-dtype arc). Used when inheriting
-/// the result type of a lowered matrix call from its arguments.
 fn is_matrix_ty(ty: &Ty) -> bool {
     use almide_lang::types::constructor::TypeConstructorId;
     matches!(
@@ -19,35 +16,6 @@ fn is_matrix_ty(ty: &Ty) -> bool {
     )
 }
 
-// ── Let-split chain inlining ────────────────────────────────────────
-//
-// `MatrixFusionPass` recognises both nested-call shapes
-//   a * matrix.scale(b, s)
-// and let-split shapes
-//   let scaled = matrix.scale(b, s)
-//   a * scaled
-//
-// The egg bridge sees only `IrExprKind::Call`, so let-split chains
-// would lift as a single opaque `Block` slot and never enter
-// saturation. To cover the same pattern surface, we pre-process: when
-// every binding in a Block is a matrix-typed value used exactly once
-// in the trailing expression, inline each `let x = v` into the
-// trailing expression and lift the rewritten tree.
-//
-// The transform is conservative: any Bind whose variable is used 0
-// or >1 times bails out and the original Block is lifted opaquely.
-// The reasoning is that an inline that shares state across uses
-// would change semantics; an inline that drops a binding would lose
-// referential transparency for any side effect (the matrix ops
-// considered here are pure, but we keep the rule simple). The
-// imperative `MatrixFusionPass` is still run after egg, so anything
-// not pulled into the inlined tree falls back to its existing
-// matcher.
-
-/// Try to fold a `Block { stmts; trailing }` whose tail is a matrix
-/// call and whose stmts are `Bind { var, value: matrix_op }` with
-/// each `var` used exactly once downstream. Returns the inlined
-/// trailing expression on success.
 pub(crate) fn inline_let_split_matrix_chain(expr: &IrExpr) -> Option<IrExpr> {
     let IrExprKind::Block { stmts, expr: Some(trailing) } = &expr.kind else {
         return None;
@@ -59,10 +27,6 @@ pub(crate) fn inline_let_split_matrix_chain(expr: &IrExpr) -> Option<IrExpr> {
         return None;
     }
 
-    // Walk stmts in source order, accumulating an inlined trailing
-    // expression. Each Bind's value is itself recursively inlined so
-    // multi-step chains compose. If any stmt isn't an inline-eligible
-    // Bind, give up.
     let mut current: IrExpr = (**trailing).clone();
     let bind_vars: Vec<VarId> = collect_bind_vars(stmts)?;
 
@@ -76,16 +40,11 @@ pub(crate) fn inline_let_split_matrix_chain(expr: &IrExpr) -> Option<IrExpr> {
         if !is_used_exactly_once(&current, *var) {
             return None;
         }
-        // Substitute, then continue inlining inner Binds. Recursive
-        // call handles `value` itself being a Block (rare but
-        // possible after lowering of `do { ... }`-style sugar).
         let value_inlined = inline_let_split_matrix_chain(value)
             .unwrap_or_else(|| value.clone());
         current = substitute_var_in_expr(&current, *var, &value_inlined);
     }
 
-    // Sanity: every bound var must now be gone — no later stmt may
-    // have referenced it without participating in the chain.
     for v in bind_vars {
         if expr_references_var(&current, v) {
             return None;
@@ -94,9 +53,6 @@ pub(crate) fn inline_let_split_matrix_chain(expr: &IrExpr) -> Option<IrExpr> {
     Some(current)
 }
 
-/// Collect all VarIds bound by a sequence of stmts. Bails on
-/// non-Bind stmts so callers can rely on the chain being made of
-/// pure let bindings.
 fn collect_bind_vars(stmts: &[almide_ir::IrStmt]) -> Option<Vec<VarId>> {
     stmts.iter().map(|s| match &s.kind {
         IrStmtKind::Bind { var, .. } => Some(*var),
@@ -104,9 +60,6 @@ fn collect_bind_vars(stmts: &[almide_ir::IrStmt]) -> Option<Vec<VarId>> {
     }).collect()
 }
 
-/// Whether `expr` is a `matrix.<op>(...)` Call. Restricting to this
-/// shape keeps the inline transform from disturbing non-matrix
-/// blocks (where it could subtly change ordering of side effects).
 fn is_matrix_callish(expr: &IrExpr) -> bool {
     matches!(
         &expr.kind,
@@ -123,10 +76,6 @@ fn expr_references_var(expr: &IrExpr, target: VarId) -> bool {
     count_var_refs(expr, target) > 0
 }
 
-/// Count references to `target` inside `expr`. Conservative: counts
-/// each appearance whether or not it's in a tail position. Skips
-/// nothing — every IrExprKind variant recurses via `walk` when it
-/// has children.
 fn count_var_refs(expr: &IrExpr, target: VarId) -> usize {
     use almide_ir::{walk_expr, IrVisitor, IrStmt};
     struct Counter { target: VarId, count: usize }
@@ -153,25 +102,6 @@ fn lambda_ret_ty(expr: &IrExpr) -> Option<Ty> {
     }
 }
 
-/// Produce a uniquely-named `Sym` for lambda parameters synthesised
-/// during lower-time beta reduction. The codegen walker identifies
-/// variables by name (`var_table.get(id).name`), so two distinct
-/// `VarId`s with the same name collide into the same Rust binding —
-/// the Stage-1 `snapshot_pipe_chain` regression was caused by
-/// `compose_map_into_fold_fresh` allocating two params with the
-/// previous fixed name `__egg_v`.
-///
-/// The suffix is `vt.len()`, which equals the `VarId` the imminent
-/// `vt.alloc` will assign (`VarTable::alloc` sets `id = entries.len()`):
-/// unique within the table AND a pure function of allocation order, so it
-/// resets per compile and never depends on process history. A previous
-/// process-global `AtomicU64` drifted across compiles in a long-lived
-/// process (e.g. the in-browser playground compiling repeatedly without
-/// reload), making the SAME input emit `__egg_v0` then `__egg_v1` — a
-/// same-input-different-output determinism bug on the Rust target. Raw
-/// atomics are also forbidden in the compile path by the Determinism Belt
-/// (they don't exist on wasm32-unknown-unknown). See
-/// docs/roadmap/active/determinism-belt.md.
 fn fresh_sym(vt: &VarTable) -> Sym {
     sym(&format!("__egg_v{}", vt.len()))
 }
@@ -198,8 +128,6 @@ fn build_identity_lambda(elem_ty: Ty, vt: &mut VarTable) -> IrExpr {
     }
 }
 
-/// Beta-reduce `compose g f` into `λv. g(f(v))` with a fresh VarId.
-/// Both f and g are expected to be unary `IrExprKind::Lambda`.
 fn compose_lambdas_fresh(
     f: &IrExpr,
     g: &IrExpr,
@@ -215,8 +143,6 @@ fn compose_lambdas_fresh(
         ty: f_param_ty.clone(),
         span: None, def_id: None,
     };
-    // First rename f's own param to fresh so f_body references fresh,
-    // then substitute g's param with the renamed f_body.
     let f_body_fresh = substitute_var_in_expr(f_body, f_param_id, &fresh_var);
     let composed_body = substitute_var_in_expr(g_body, g_param_id, &f_body_fresh);
 
@@ -237,9 +163,6 @@ fn compose_lambdas_fresh(
     })
 }
 
-/// Beta-reduce `and-pred p q` into `λv. p(v) && q(v)` with a fresh
-/// VarId. Both p and q are expected to be unary predicates — i.e.
-/// `IrExprKind::Lambda` whose body has type `Bool`.
 fn compose_predicates_fresh(
     p: &IrExpr,
     q: &IrExpr,
@@ -293,8 +216,6 @@ fn unary_lambda_parts(expr: &IrExpr) -> Result<(VarId, Ty, &IrExpr), LowerError>
     Ok((*id, ty.clone(), body.as_ref()))
 }
 
-/// Like `unary_lambda_parts` but expects two parameters (for fold /
-/// reducers). Returns (acc_id, acc_ty, elem_id, elem_ty, body).
 fn binary_lambda_parts(
     expr: &IrExpr,
 ) -> Result<(VarId, Ty, VarId, Ty, &IrExpr), LowerError> {
@@ -307,32 +228,6 @@ fn binary_lambda_parts(
     Ok((*a_id, a_ty.clone(), *b_id, b_ty.clone(), body.as_ref()))
 }
 
-/// Compose map f into fold reducer g: λ(acc, x). g(acc, f(x)).
-/// Reuses the original `g`'s `acc` param VarId and `f`'s param VarId
-/// so that existing variable names (`acc`, `x`, …) round-trip
-/// through codegen. Substitutes `g`'s elem param with `f`'s body
-/// (re-written to use `f_param_id`). `f` is unary, `g` is binary.
-/// Give `elem` a name distinct from `acc`, renaming it in `body` if they clash.
-///
-/// The two-binder composition rules (`map`-into-`fold`, `filter_map`-into-
-/// `fold`) put params from TWO independently lowered lambdas into ONE binder
-/// list — the only place in this file where that happens, and therefore the
-/// only place their NAMES can collide. Eta-expanding a bare fn argument names
-/// every param `_fn_arg<i>` counting from zero
-/// (`almide-frontend/src/lower/expressions_access.rs`), so
-///
-/// ```text
-/// xs |> list.map(double) |> list.filter(is_positive) |> list.fold(0, sum_pair)
-/// ```
-///
-/// hands a rule two lambdas whose params are both `_fn_arg0`, and the emitted
-/// closure was `move |_fn_arg0: i64, _fn_arg0: i64|` — rustc E0415, so the
-/// whole program failed to build
-/// (`spec/regression/monkey23_higher_order_test.almd`).
-///
-/// Distinct VarIds are NOT enough: the Rust backend prints parameters by NAME,
-/// so distinctness has to hold at the name level too. Both rules route through
-/// here so a future third one cannot fix only its own half.
 fn distinct_elem_binder(
     acc_id: VarId,
     elem_id: VarId,
@@ -383,9 +278,6 @@ fn compose_map_into_fold_fresh(
     })
 }
 
-/// Compose two flat_map functions: λx. list.flat_map(f(x), g). `f`
-/// is unary (x → List[U]), `g` is unary (U → List[V]). Reuses `f`'s
-/// param VarId so the generated binding keeps its original name.
 fn compose_flatmaps_fresh(
     f: &IrExpr,
     g: &IrExpr,
@@ -424,9 +316,6 @@ fn compose_flatmaps_fresh(
     })
 }
 
-/// Compose map f and filter p into a filter_map lambda:
-///   λx. if p(f(x)) then some(f(x)) else none
-/// Reuses `f`'s param VarId as the outer lambda param.
 fn compose_map_filter_fresh(
     f: &IrExpr,
     p: &IrExpr,
@@ -470,10 +359,6 @@ fn compose_map_filter_fresh(
     })
 }
 
-/// Compose filter_map lambda into fold reducer: produce
-///   λ(acc, x). match fm(x) { some(y) ⇒ g(acc, y), none ⇒ acc }
-/// `fm` is unary (x → Option[U]), `g` is binary (acc, U → acc').
-/// Reuses `g.acc`, `fm.param`, and `g.elem` VarIds.
 fn compose_filter_map_into_fold_fresh(
     fm: &IrExpr,
     g: &IrExpr,

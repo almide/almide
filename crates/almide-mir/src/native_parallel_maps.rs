@@ -1,6 +1,3 @@
-//! Preserve the product selector's parallel map sites through MIR lowering.
-//! A fresh wrapper keeps the literal callback and its closure origin. Its
-//! unique name, not a source span or user-spelled prefix, identifies the site.
 use almide_base::intern::{sym, Sym};
 use almide_ir::visit_mut::{walk_expr_mut, IrMutVisitor};
 use almide_ir::*;
@@ -19,9 +16,6 @@ pub(crate) fn is_wrapper(name: &str) -> bool {
     MAPS.with(|m| m.borrow().contains_key(name))
 }
 
-/// Match the registered source call or the implementation the shared registry
-/// links it to. Other calls in this function (including callback bodies) are
-/// not parallel map sites.
 pub(crate) fn selected(function: &str, callee: &str) -> bool {
     MAPS.with(|m| m.borrow().get(function).is_some_and(|site| {
         site.source == callee || site.base == callee || crate::mir_ops::self_host_runtime().iter().any(|(_, pairs)| {
@@ -30,8 +24,6 @@ pub(crate) fn selected(function: &str, callee: &str) -> bool {
     }))
 }
 
-/// Only a checked call actually registered by this render proposes a native
-/// boundary for a pairing beyond the scalar self-host registry matrix.
 pub(crate) fn declared_call(call: &str) -> bool {
     MAPS.with(|m| m.borrow().values().any(|site| site.source == call || site.base == call))
 }
@@ -131,7 +123,6 @@ impl Lift<'_> {
             if self.used.insert(name) { break name; }
             next += 1;
         };
-        // Evaluate the input at the original call site, before reading captures.
         let input = args[0].clone();
         let id = self.vars.alloc_fresh("fan_input", input.ty.clone(), Mutability::Let, input.span);
         args[0] = variable(id, input.ty.clone(), input.span);
@@ -242,9 +233,6 @@ effect fn main() -> Unit = {
         crate::pipeline::try_render_rust_source_certified("effect fn main() -> Unit = println(\"plain\")").unwrap();
         assert!(wrappers.iter().all(|name| !is_wrapper(name)), "registry resets between renders");
     }
-    /// A `fan.map` pairing outside the scalar self-host matrix that the
-    /// product selector keeps sequential (an effect callback): the builtin's
-    /// sequential runtime body serves it, with the closure taken statically.
     #[test]
     fn unselected_heap_pairings_ride_the_sequential_runtime_body() {
         let render = |callback: &str, shown: &str| crate::pipeline::try_render_rust_source_certified(&format!(r#"
@@ -261,7 +249,6 @@ effect fn main() -> Unit = {{
         assert!(sites.values().all(|s| s != "almide_rt_fan_map_par"), "an effect callback is never threaded");
         assert!(rust.contains("almide_rt_fan_map_static("), "the closure is monomorphized, not boxed");
         assert!(certs.iter().any(|(property, _, _)| property == "native-calls"));
-        // Negative control: a pairing inside the matrix keeps its linked body.
         render("loud", "rows").expect("the scalar pairing renders");
         assert!(crate::native_hof::sites().values().all(|s| !s.starts_with("almide_rt_fan_map")));
         assert!(crate::native_hof::sequential_map_call("fan.map_x"));
@@ -269,9 +256,6 @@ effect fn main() -> Unit = {{
             assert!(!crate::native_hof::sequential_map_call(other), "{other}");
         }
     }
-    /// A threaded site offers the builtin's linked scalar body to every
-    /// pairing of the render: the sites it refuses ride the sequential
-    /// runtime body, each at its own element kinds.
     #[test]
     fn pairings_a_threaded_render_hands_to_the_scalar_link_stay_served() {
         let source = r#"

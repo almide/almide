@@ -1,46 +1,3 @@
-//! The linear certificate's TRANSLATION (#4005 A4): the shipped bytes of a
-//! self-host body, read as a RoutineLin program (proofs/RoutineLin.v).
-//!
-//! The proven checker (`RoutineLinCert.check_lbounds_cert`) judges a table
-//! of procedures written in RoutineLin's language. That such a procedure is
-//! the function the module contains is this file's job, and it is TRUSTED:
-//! it reads each function's instructions itself (wasmparser, no compiler
-//! code) and writes the program those instructions are, with a HOLE
-//! wherever the certificate supplies something the bytes do not say — a
-//! Farkas proof, a loop invariant, a contract, the region an access is
-//! proven inside. [`template`] is that program as text with holes; a
-//! certificate's procedure is accepted by [`verify`] only when it is the
-//! template with each hole filled by text of the hole's kind, so a
-//! certificate cannot describe instructions the bytes do not contain. The
-//! untrusted prover fills the holes (crates/almide-lin-prove).
-//!
-//! What the translation states, and so what is trusted:
-//! - a slot is the wasm local of that index (params first); a value the
-//!   translation cannot name linearly gets a fresh slot past the locals,
-//!   bound with `s` (any value) or `r` (a value the instruction bounds: a
-//!   zero-extending load, an `and` with a non-negative constant, an
-//!   unsigned shift right, a compare);
-//! - an i64 add, subtract or multiply by a constant is the exact linear
-//!   value wrapped to 64 bits; an i32 address is that value mod 2^32, plus
-//!   the memarg offset;
-//! - each prim load or store the anchor file's `prims` line locates is an
-//!   `A` / `W` event of its width at its address; no other instruction is
-//!   an event (non-prim accesses are other witnesses' business);
-//! - a heap-typed parameter (the `selfhost` line) holds a block's base:
-//!   `h p r` at entry; a load of its len word at +4 is a count of that
-//!   block at the parameter's stride (`n`, the header invariant) when the
-//!   line names a stride;
-//! - `call $alloc` returns a fresh block of at least the size passed;
-//! - an `i32.const` that is the base of a block in the static block chain
-//!   of an active data segment (headers `[1][len][cap]`, `len == cap`,
-//!   back to back from the segment's start) is that block (`g`);
-//! - a call of a function in the certified table is that procedure's call;
-//!   any other call returns an unknown value and changes no local;
-//! - control: `if` on a compare is `T` (else `B`); a `br` to the innermost
-//!   loop is `c` (its back edge), to the `block` wrapping it `k`, to the
-//!   function `R`; `unreachable` is `x`. Any other shape is refused (the
-//!   body is not translated, and its prim sites are counted).
-
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use wasmparser::{BlockType, Operator as Op, Parser, Payload, ValType};
 
@@ -148,8 +105,6 @@ pub struct Skel {
     pub sites: Vec<usize>,
 }
 
-// ── The module, as the translation reads it ───────────────────────────────
-
 #[derive(Default)]
 pub struct Module<'a> {
     pub imports: u32,
@@ -209,8 +164,6 @@ impl<'a> Module<'a> {
         Ok(m)
     }
 
-    /// The static block chain of a segment at `base`: headers `[1][n][n]`
-    /// back to back from its first byte, each block wholly inside it.
     fn chain(&mut self, base: u32, data: &[u8]) {
         let word = |at: usize| -> Option<u32> { Some(u32::from_le_bytes(data.get(at..at + 4)?.try_into().ok()?)) };
         let mut at = 0usize;
@@ -224,7 +177,6 @@ impl<'a> Module<'a> {
         }
     }
 
-    /// The type of function index `f` (imports first).
     fn ftype(&self, f: u32) -> Option<&(Vec<ValType>, Vec<ValType>)> {
         let t = if f < self.imports {
             *self.import_types.get(f as usize)?
@@ -246,7 +198,6 @@ pub fn selfhost_params(anchors: &str) -> BTreeMap<usize, BTreeMap<u32, Option<i1
     for t in line.split_whitespace() {
         let Some((p, rest)) = t.split_once(':') else { continue };
         let Ok(pos) = p.parse::<usize>() else { continue };
-        // `params[:name]`: the name is for reports only.
         let rest = rest.split_once(':').map_or(rest, |(ps, _)| ps);
         let mut ps = BTreeMap::new();
         if rest != "-" {
@@ -294,8 +245,6 @@ pub fn prim_sites(anchors: &str) -> Result<BTreeMap<usize, BTreeSet<usize>>, Str
     Ok(out)
 }
 
-// ── Control structure ─────────────────────────────────────────────────────
-
 #[derive(Debug)]
 enum Node {
     Op(usize),
@@ -304,7 +253,6 @@ enum Node {
     If { bt: BlockType, thn: Vec<Node>, els: Vec<Node> },
 }
 
-/// The body's instructions as a tree, the final `end` dropped.
 fn tree(ops: &[Op<'_>]) -> Result<Vec<Node>, String> {
     fn seq(ops: &[Op<'_>], i: &mut usize, stop_else: bool) -> Result<(Vec<Node>, bool), String> {
         let mut out = Vec::new();
@@ -340,25 +288,16 @@ fn tree(ops: &[Op<'_>]) -> Result<Vec<Node>, String> {
     Ok(body)
 }
 
-// ── The translation ───────────────────────────────────────────────────────
-
-/// A value on the operand stack.
 #[derive(Clone, Debug)]
 enum Av {
-    /// An i64: the linear value wrapped to 64 bits.
     I64(Lin),
-    /// An i32: the linear value mod 2^32; `exact` when it is a single i32
-    /// slot or a constant in [0, 2^32), so also its value as an integer.
     I32(Lin, bool),
-    /// An i32 0/1 compare of two values (`a op b`), not yet consumed.
     Cmp(Cmp),
-    /// A float or reference: no slot, no fact.
     Other,
 }
 
 #[derive(Clone, Debug)]
 struct Cmp {
-    /// a >= b (`ge`), or a == b (`eq`), negated by `neg`.
     a: Lin,
     b: Lin,
     sgn: bool,
@@ -369,11 +308,8 @@ struct Cmp {
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Label {
     Func,
-    /// A `block` wrapping exactly one loop: `br` to it leaves the loop
-    /// (with the block's result slot, when it has one).
     LoopExit(Option<Slot>),
     Loop,
-    /// An `if` arm or a plain `block`: no `br` may target it.
     Other,
 }
 
@@ -383,11 +319,8 @@ struct Tr<'m, 'a> {
     sites: &'m BTreeSet<usize>,
     table: &'m BTreeSet<usize>,
     alloc: u32,
-    /// The wasm type of every slot (locals, then fresh).
     tys: Vec<ValType>,
-    /// Slot -> the region whose base it holds (cleared on write).
     base_of: HashMap<Slot, Slot>,
-    /// Region -> the len stride of its block (heap params only).
     stride: HashMap<Slot, i128>,
     regions: Vec<Slot>,
     next_region: Slot,
@@ -416,7 +349,6 @@ impl<'m, 'a> Tr<'m, 'a> {
         self.base_of.remove(&x);
     }
 
-    /// The item binding slot x to value v (x is written).
     fn assign(&mut self, out: &mut Vec<It>, x: Slot, v: Av) {
         let ty = self.tys[x as usize];
         let base = match &v {
@@ -442,7 +374,6 @@ impl<'m, 'a> Tr<'m, 'a> {
         }
     }
 
-    /// A fresh slot holding `v`, as a stack value.
     fn bind(&mut self, out: &mut Vec<It>, v: Av, ty: ValType) -> Av {
         let t = self.fresh(ty);
         self.assign(out, t, v);
@@ -473,7 +404,6 @@ impl<'m, 'a> Tr<'m, 'a> {
         }
     }
 
-    /// A value as a linear i64 (an exact i32 is also its integer value).
     fn as_i64(&mut self, out: &mut Vec<It>, v: Av) -> Lin {
         match v {
             Av::I64(l) | Av::I32(l, true) => l,
@@ -484,8 +414,6 @@ impl<'m, 'a> Tr<'m, 'a> {
         }
     }
 
-    /// The stack's values that name a slot `ws` holds: moved to fresh slots
-    /// (the construct about to run writes them).
     fn spill(&mut self, out: &mut Vec<It>, stack: &mut [Av], ws: &BTreeSet<Slot>) {
         for v in stack.iter_mut() {
             let hit = |l: &Lin| l.terms.iter().any(|(x, _)| matches!(x, V::S(s) if ws.contains(s)));
@@ -513,15 +441,12 @@ impl<'m, 'a> Tr<'m, 'a> {
         }
     }
 
-    /// Translate a sequence. `Ok(true)` when it ended in a jump (the rest
-    /// is unreachable and dropped).
     fn seq(&mut self, nodes: &[Node], out: &mut Vec<It>, stack: &mut Vec<Av>, res: Option<(Slot, ValType)>) -> Result<bool, String> {
         for n in nodes {
             if self.node(n, out, stack)? {
                 return Ok(true);
             }
         }
-        // Fall through the construct: its result into its slot.
         if let Some((t, _)) = res {
             let v = stack.pop().ok_or("empty stack at a result")?;
             self.assign(out, t, v);
@@ -534,11 +459,8 @@ impl<'m, 'a> Tr<'m, 'a> {
         Ok((self.labels[i], i))
     }
 
-    /// The items a branch to `depth` is. A branch carrying a value (the
-    /// function's result) assigns it first.
     fn jump(&mut self, depth: u32, out: &mut Vec<It>, stack: &mut Vec<Av>) -> Result<(), String> {
         let (l, i) = self.label_at(depth)?;
-        // No loop may sit between the branch and its target loop/exit.
         let inner_loops = self.labels[i + 1..].iter().filter(|x| **x == Label::Loop).count();
         match l {
             Label::Func => {
@@ -567,11 +489,9 @@ impl<'m, 'a> Tr<'m, 'a> {
         Ok(())
     }
 
-    /// The test `c` as items around two arms.
     fn test(c: Cmp, thn: Vec<It>, els: Vec<It>) -> It {
         let (thn, els) = if c.neg { (els, thn) } else { (thn, els) };
         if c.eq {
-            // a == b: a >= b and b >= a.
             let inner = It::Test { a: c.b.clone(), b: c.a.clone(), sgn: c.sgn, thn, els: els.clone() };
             It::Test { a: c.a, b: c.b, sgn: c.sgn, thn: vec![inner], els }
         } else {
@@ -582,7 +502,6 @@ impl<'m, 'a> Tr<'m, 'a> {
     fn cond(&mut self, v: Av) -> Option<Cmp> {
         match v {
             Av::Cmp(c) => Some(c),
-            // A value as a condition: v != 0.
             Av::I32(l, true) => Some(Cmp { a: l, b: Lin::konst(0), sgn: true, eq: true, neg: true }),
             _ => None,
         }
@@ -623,7 +542,6 @@ impl<'m, 'a> Tr<'m, 'a> {
                 let mut inner = Vec::new();
                 self.seq(body, &mut b, &mut inner, rs)?;
                 self.labels.pop();
-                // After the loop, a slot it writes holds any iteration's value.
                 for x in &ws {
                     self.written(*x);
                 }
@@ -649,7 +567,6 @@ impl<'m, 'a> Tr<'m, 'a> {
                 let ej = self.seq(els, &mut ei, &mut Vec::new(), rs)?;
                 let after_e = std::mem::take(&mut self.base_of);
                 self.labels.pop();
-                // A base survives the join when both arms agree on it.
                 self.base_of = after_t.into_iter().filter(|(k, v)| after_e.get(k) == Some(v)).collect();
                 for x in &ws {
                     if !saved.contains_key(x) {
@@ -668,7 +585,6 @@ impl<'m, 'a> Tr<'m, 'a> {
         }
     }
 
-    /// Every local a subtree writes.
     fn writes(&self, nodes: &[Node]) -> BTreeSet<Slot> {
         let mut out = BTreeSet::new();
         fn walk(ops: &[Op<'_>], nodes: &[Node], out: &mut BTreeSet<Slot>) {
@@ -752,7 +668,6 @@ impl<'m, 'a> Tr<'m, 'a> {
             out.push(It::Acc { store, w, off, addr: addr.clone(), site: k });
             self.covered.push(k);
         }
-        // A len word read off a counted heap parameter's base.
         if !store && w == 4 {
             let at = addr.add(&Lin::konst(off as i128));
             let h = at.as_ref().and_then(|at| match at.terms.as_slice() {
@@ -888,8 +803,6 @@ impl<'m, 'a> Tr<'m, 'a> {
             Op::LocalSet { local_index } | Op::LocalTee { local_index } => {
                 let x = *local_index;
                 let v = self.pop(stack)?;
-                // A value still on the stack that names x is x's OLD value:
-                // it moves to a fresh slot before x changes.
                 self.spill(out, stack, &BTreeSet::from([x]));
                 self.assign(out, x, v);
                 if matches!(op, Op::LocalTee { .. }) {
@@ -1043,7 +956,6 @@ impl<'m, 'a> Tr<'m, 'a> {
                 }
             }
             Op::ReturnCall { function_index } => {
-                // A tail call: the call, then its result returned.
                 let call = Op::Call { function_index: *function_index };
                 self.call_op(&call, out, stack)?;
                 self.ret(out, stack)?;
@@ -1105,9 +1017,6 @@ impl<'m, 'a> Tr<'m, 'a> {
                 let _ = self.access(k, out, stack, true, w, off)?;
             }
             _ => {
-                // Any other instruction: its operands consumed, its results
-                // unknown — by its signature, which only the plain numeric
-                // instructions below have here.
                 let (pops, push) = numeric_arity(op).ok_or_else(|| format!("unsupported instruction {op:?}"))?;
                 for _ in 0..pops {
                     self.pop(stack)?;
@@ -1122,7 +1031,6 @@ impl<'m, 'a> Tr<'m, 'a> {
     }
 }
 
-/// Operand and result shape of the remaining numeric instructions.
 fn numeric_arity(op: &Op<'_>) -> Option<(usize, Option<ValType>)> {
     use ValType::*;
     Some(match op {
@@ -1206,8 +1114,6 @@ pub fn translate(
     }
     Ok(Skel { rslot: t.rslot, body: out, sites: t.covered })
 }
-
-// ── Templates: the certificate text with holes ────────────────────────────
 
 /// What a hole holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1348,9 +1254,6 @@ pub fn template(pos: usize, s: &Skel) -> Vec<Tok> {
     out
 }
 
-// ── Matching a certificate against its template ───────────────────────────
-
-/// The length of a `Z` at the head of `s` (optional `-`, digits).
 fn z_len(s: &[u8]) -> Option<usize> {
     let neg = usize::from(s.first() == Some(&b'-'));
     let d = s[neg..].iter().take_while(|b| b.is_ascii_digit()).count();
@@ -1362,7 +1265,6 @@ fn nat_len(s: &[u8]) -> Option<usize> {
     (d > 0).then_some(d)
 }
 
-/// `( N:Z … )Z` with single spaces between entries.
 fn pf_len(s: &[u8]) -> Option<usize> {
     if s.first() != Some(&b'(') {
         return None;
@@ -1386,7 +1288,6 @@ fn pf_len(s: &[u8]) -> Option<usize> {
     Some(i + z_len(&s[i..])?)
 }
 
-/// `[ V N:Z … ]Z`.
 fn lin_len(s: &[u8]) -> Option<usize> {
     if s.first() != Some(&b'[') {
         return None;
@@ -1414,7 +1315,6 @@ fn lin_len(s: &[u8]) -> Option<usize> {
     Some(i + z_len(&s[i..])?)
 }
 
-/// `unit ( ' ' unit )*` or nothing.
 fn many_len(s: &[u8], unit: impl Fn(&[u8]) -> Option<usize>) -> usize {
     let mut i = match unit(s) {
         Some(n) => n,
@@ -1531,15 +1431,11 @@ pub fn verify(wasm: &[u8], anchors: &str, cert: &str) -> Result<LinReport, Strin
         }
         prims += skel.sites.len();
         located.extend(skel.sites.iter().map(|&op| (id, op)));
-        // `Q<id>{ ` then the precondition's facts: empty when `|` follows.
         let pre = &st[st.find('{').map_or(0, |i| i + 1)..];
         if !pre.trim_start().starts_with('|') {
             nonempty_pre.insert(id);
         }
     }
-    // Linkage: a procedure with a precondition is called only from the
-    // table's bodies (each such call is an LCall there, its precondition
-    // proven), never exported, never in an element segment.
     let exported = exported_or_tabled(wasm, m.imports)?;
     for &f in &nonempty_pre {
         if exported.contains(&f) {

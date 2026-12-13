@@ -1,18 +1,3 @@
-//! A `fan { }` block's Err inside an effect fn other than `main` is
-//! RETURNED to the caller, not an abort of the program (#3463).
-//!
-//! The reading (C-199, ADR-0024 D1): every arm runs, in arm order, and the
-//! lowest-index Err is the block's result. A result in a non-`main` effect
-//! fn is propagated exactly as a `!` there is — the caller sees `err(msg)`
-//! and decides; only `main` turns it into `Error: <msg>` + exit 1.
-//!
-//! Before: the wasm leg lowered every fan block's Err as the abort frame, so
-//! `match f() { err(e) => … }` never ran its err arm and the program died
-//! with `Error: boom 5` / exit 1, where native printed `err boom 5` / exit 0.
-//!
-//! The pin, per cell of the matrix: stdout, stderr and the exit code, equal
-//! to the expected values on both legs (native Rust and wasm).
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -34,7 +19,6 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-/// (stdout, stderr, exit code) of `almide run` on one target.
 fn run(almd: &Path, target: &str) -> (String, String, i32) {
     let out = Command::new(almide_bin())
         .arg("run")
@@ -49,9 +33,6 @@ fn run(almd: &Path, target: &str) -> (String, String, i32) {
     )
 }
 
-/// `boom(n)` prints its arm and fails above 3; `word(n)` is a fresh heap
-/// payload, so an ok arm next to the failing one owns a block the
-/// propagation has to release.
 const HELPERS: &str = "\
 effect fn boom(n: Int) -> Int = {
   println(\"arm ${n}\")
@@ -64,7 +45,6 @@ effect fn word(n: Int) -> String = {
 }
 ";
 
-/// Runs `body` on both legs and asserts the expected observation on each.
 fn check(name: &str, body: &str, stdout: &str, stderr: &str, code: i32) {
     if !tool_available("rustc") || !tool_available("wasmtime") {
         return;
@@ -81,7 +61,6 @@ fn check(name: &str, body: &str, stdout: &str, stderr: &str, code: i32) {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// `f(p, q)` fans two `boom` arms; `main` reports what `f` returned.
 fn pair_program(p: i64, q: i64) -> String {
     format!(
         "\
@@ -210,7 +189,6 @@ effect fn main() -> Unit = {
 ", "arm 1\narm 2\nfirst 3\narm 1\narm 7\n", "Error: boom 7\n", 1);
 }
 
-/// The issue's own program (#3463): pure arms, no output of their own.
 #[test]
 fn the_reported_program() {
     check("issue", "\
@@ -230,11 +208,6 @@ effect fn main() -> Unit = {
 ", "err boom 5\n", "", 0);
 }
 
-/// Every exit of the propagating block releases what it must, once: an
-/// owned pure arm value, the ok carriers and err carriers it does not
-/// return, and a borrowed (let-bound) carrier it does return shares. The
-/// wasm leg's allocation counters see no block alive at exit and as many
-/// frees as allocations, over every arm combination.
 #[test]
 fn no_block_outlives_the_run() {
     if !tool_available("rustc") || !tool_available("wasmtime") {
@@ -298,11 +271,6 @@ effect fn main() -> Unit = {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// #4642: a block that is the operand of a box or a literal — `ok(fan { })`
-/// (what a fan nested as a fan arm is), `some(…)`, a tuple or a list element
-/// — returns its first Err before the enclosing value exists. The box used
-/// to be allocated first and was left behind by that return. The wasm leg
-/// runs on the embedded host, so this needs no external tool.
 #[test]
 fn a_failing_block_inside_a_box_leaves_no_block_behind() {
     let src = "\
@@ -380,11 +348,6 @@ effect fn main() -> Unit = {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// An arm's top-level `!` — the writer's, or the one auto-try puts on a
-/// Result call arm of a TAIL or `let`-bound fan — is the arm's own marker:
-/// every arm still runs, and the lowest-index Err is the block's. Before,
-/// the wasm leg lowered it as the frame's own exit, so an early arm's Err
-/// left the frame (or aborted `main`) before a later arm ran.
 #[test]
 fn an_arm_level_bang_still_runs_every_arm() {
     check("arm-bang", "\
@@ -424,8 +387,6 @@ effect fn main() -> Unit = {
 arm 1\narm 2\nt ok 3\narm 8\narm 2\n", "Error: boom 8\n", 1);
 }
 
-/// A pure `-> Result[_, String]` call arm beside an effect arm, in a tail
-/// fan: the pure arm's Err does not skip the effect arm.
 #[test]
 fn a_pure_result_arm_beside_an_effect_arm() {
     check("pure-arm", "\

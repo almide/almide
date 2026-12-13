@@ -1,12 +1,3 @@
-//! #4920: a host read is built in the list the program gets.
-//!
-//! The generated crate splices net_core.rs and net_unix_core.rs flat, where
-//! `AlmideList` / `almide_list!` are the runtime's own list (ADR-0037). This
-//! test splices them the same way against almide-str's list, so the cores'
-//! results are that list itself: the native wrapper hands it on as is, with
-//! no `AlmideList::from(Vec)` copy after the read. The crate build (and the
-//! embedded wasm host) keeps them as `Vec`.
-
 #[allow(dead_code, unused_imports)]
 mod spliced_net {
     use almide_str::{almide_list, AlmideList};
@@ -32,8 +23,6 @@ fn a_tcp_read_answers_its_own_buffer_as_the_runtime_list() {
     t.tcp_write(c, b"hello").expect("write");
     let got: almide_str::AlmideList<u8> = t.tcp_read(s, 100).expect("read");
     assert!(!got.is_empty() && b"hello".starts_with(&got), "{:?}", &got[..]);
-    // The block is the read's buffer, sized for the 100 bytes asked: a copy
-    // made after the read would be sized to the bytes that arrived.
     assert_eq!(got.capacity(), 100);
     t.tcp_write(c, b"!").expect("write");
     let rest: almide_str::AlmideList<u8> = t.tcp_read_timeout(s, 64, 5000).expect("read_timeout");

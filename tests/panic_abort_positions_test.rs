@@ -1,19 +1,3 @@
-//! #3118: `panic(msg)` aborts through ONE defined path on every leg, in every
-//! position — `PANIC: <msg>` on stderr with no trailing newline, exit 1 (C-219).
-//! Native used to lower `panic` to Rust's unwinding `panic!`, which the verified
-//! native rung never reached for the shapes it walls (a guard else block, a
-//! match arm returning a heap Option): those programs exited 101 with the
-//! thread banner, while wasm and the interp printed `PANIC:` and exited 1. An
-//! effect fn whose tail or arm was a `panic` did not even compile natively
-//! (`Ok::<(), String>(panic)`, E0308).
-//!
-//! Each case builds one program from the shared positions below and takes ONE
-//! abort; native, structural wasm and the reference interpreter must agree on
-//! stdout, stderr and the exit code. The spec fixture
-//! `spec/wasm_cross/panic_abort_positions.almd` pins the positions the MIR rung
-//! also lowers; the guard and match-arm positions it walls live here, where no
-//! walled-real row is needed.
-
 #![allow(dead_code)]
 
 use std::path::Path;
@@ -102,7 +86,6 @@ fn value_pure(n: Int) -> String = {
 }
 "#;
 
-/// (position, the `main` statement that takes its abort, the panic message).
 const CASES: &[(&str, &str, &str)] = &[
     ("tail_pure", r#"println("${tail_pure(-1)}")"#, "tail_pure -1"),
     ("tail_effect", r#"println("${tail_effect(-1)!}")"#, "tail_effect -1"),

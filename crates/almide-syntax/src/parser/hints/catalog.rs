@@ -12,7 +12,6 @@ pub struct HintEntry {
 /// Returns the complete catalog of all hints the parser can produce.
 pub fn all_hints() -> Vec<HintEntry> {
     vec![
-        // ---- missing_comma ----
         HintEntry {
             module: "missing_comma",
             trigger: "Expression token where ',' or ']' expected in list literal",
@@ -38,7 +37,6 @@ pub fn all_hints() -> Vec<HintEntry> {
             hint: "Add a comma after the previous element. Example: fn f(a: Int, b: Int)",
         },
 
-        // ---- operator ----
         HintEntry {
             module: "operator",
             trigger: "'=' where 'then' expected (if condition)",
@@ -100,7 +98,6 @@ pub fn all_hints() -> Vec<HintEntry> {
             hint: "Remove the ';'. Almide uses newlines to separate statements.",
         },
 
-        // ---- keyword_typo ----
         HintEntry {
             module: "keyword_typo",
             trigger: "'function'/'def'/'func'/'fun'/'proc' at top level",
@@ -144,7 +141,6 @@ pub fn all_hints() -> Vec<HintEntry> {
             hint: "All imports must come before other declarations.",
         },
 
-        // ---- delimiter ----
         HintEntry {
             module: "delimiter",
             trigger: "Missing ')'",
@@ -170,7 +166,6 @@ pub fn all_hints() -> Vec<HintEntry> {
             hint: "Missing '=' before value. Write: let x = value",
         },
 
-        // ---- syntax_guide ----
         HintEntry {
             module: "syntax_guide",
             trigger: "'return' in expression/block",

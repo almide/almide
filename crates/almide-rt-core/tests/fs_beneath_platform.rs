@@ -1,31 +1,3 @@
-//! Security table row 10 (#4084, #4293): the rooted fs family and
-//! `[permissions] fs` cannot leave their root, with no path-based window, on
-//! every platform the toolchain builds for. CI runs this file on Linux
-//! (workspace), on i686-unknown-linux-gnu (`fs-beneath-32bit`), on macOS
-//! (`test-arm`) and on Windows (`test-wasm-windows`).
-//!
-//! - `rooted_calls_never_leave_their_root`: `..`, absolute paths, and on
-//!   Windows a drive, `\\?\`, device or UNC prefix and the `:stream` syntax
-//!   are refused before anything is opened; a symlink (on Windows also a
-//!   junction) met at any segment is refused by the call itself; and a
-//!   directory swapped for a link BETWEEN the walk's own steps is never
-//!   followed — the path-based read at that instant reaches the outside
-//!   (asserted first, so the window is real).
-//! - `scoped_calls_never_leave_their_grant`: the same under `[permissions]
-//!   fs`, with the swap landing after the scope's decision and before the
-//!   call, plus the plain calls the scope must still make.
-//! - `a_granted_root_itself_is_acted_on_by_descriptor`: an operation on the
-//!   granted root ITSELF runs on the root's held descriptor, or from its
-//!   parent's after the entry there is checked to be the held root (device
-//!   and inode; on Windows volume serial and file index), so a root replaced
-//!   after the scope opened it is refused and the replacement left alone.
-//! - Where the platform has no descriptor calls (neither Linux, macOS nor
-//!   Windows) every rooted and scoped call below a root is refused instead.
-//!
-//! The scope is process-wide and cargo runs test fns on parallel threads, so
-//! every test that installs it (and every rooted call, whose root is opened
-//! through the scope) holds `SERIAL`.
-
 use almide_rt_core::fs_beneath_core::*;
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 use std::path::{Path, PathBuf};
@@ -50,8 +22,6 @@ fn the_platform_constant_names_the_descriptor_platforms() {
     assert_eq!(fs_scope_platform_check(true).is_ok(), expected, "the build-time check must refuse exactly where the calls would");
 }
 
-/// `p` with its links resolved, in the form a path-based call accepts with
-/// `/` joins (on Windows without the `\\?\` prefix canonicalize adds).
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn real(p: &Path) -> PathBuf {
     let c = std::fs::canonicalize(p).expect("test fixture setup");
@@ -67,8 +37,6 @@ fn s(p: &Path) -> String {
     p.to_str().expect("test fixture setup").to_string()
 }
 
-/// A directory link at `at` to `target`: a symlink; on Windows a directory
-/// symlink, or a junction where the process may not make symlinks.
 #[cfg(unix)]
 fn link_dir(target: &Path, at: &Path) {
     std::os::unix::fs::symlink(target, at).expect("test fixture setup");
@@ -77,8 +45,6 @@ fn link_dir(target: &Path, at: &Path) {
 #[cfg(windows)]
 fn link_dir(target: &Path, at: &Path) {
     if let Err(e) = std::os::windows::fs::symlink_dir(target, at) {
-        // ERROR_PRIVILEGE_NOT_HELD: a junction is the reparse point any
-        // user may make, and the walk refuses it the same way.
         assert_eq!(e.raw_os_error(), Some(1314), "test fixture setup: {e}");
         junction(target, at);
     }
@@ -99,8 +65,6 @@ fn junction(target: &Path, at: &Path) {
     assert!(st.success() && at.is_dir(), "test fixture setup: mklink /J {at:?} {target:?}");
 }
 
-/// A file symlink at `at` to `target`; `false` (with a note) only where the
-/// Windows process may not make symlinks, which has no junction for files.
 #[cfg(unix)]
 fn link_file(target: &Path, at: &Path) -> bool {
     std::os::unix::fs::symlink(target, at).expect("test fixture setup");
@@ -122,8 +86,6 @@ fn link_file(target: &Path, at: &Path) -> bool {
     }
 }
 
-/// `data/sub/{a.txt,deep/a.txt}` = "inside", `outside/sub/{a.txt,deep/a.txt}`
-/// = "outside", `outside/secret.txt` = "secret".
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn tree() -> (tempfile::TempDir, PathBuf) {
     let t = tempfile::tempdir().expect("test fixture setup");
@@ -137,7 +99,6 @@ fn tree() -> (tempfile::TempDir, PathBuf) {
     (t, base)
 }
 
-/// The outside tree is exactly as [`tree`] made it.
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn outside_untouched(base: &Path) {
     let o = base.join("outside");
@@ -153,16 +114,11 @@ fn outside_untouched(base: &Path) {
     assert_eq!(std::fs::read_to_string(o.join("sub").join("deep").join("a.txt")).expect("test fixture setup"), "outside");
 }
 
-/// Replace `data/sub` by a link to `outside/sub` (the original kept aside).
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn swap(base: &Path, link: LinkFn) {
     assert!(try_swap(base, link), "test fixture setup: data/sub could not be renamed");
 }
 
-/// [`swap`], false when the OS refuses the rename. Windows refuses to
-/// rename a directory while a handle to something inside it is open, so a
-/// walk that already holds `sub/deep` makes the swap itself impossible there:
-/// the attacker's window closes in the kernel, not only in the walk.
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn try_swap(base: &Path, link: LinkFn) -> bool {
     match std::fs::rename(base.join("data").join("sub"), base.join("data").join("sub.orig")) {
@@ -179,7 +135,6 @@ fn escapes<T: std::fmt::Debug>(r: Result<T, FsBeneathError>) -> bool {
     matches!(r, Err(FsBeneathError::Escape))
 }
 
-/// Every rooted call on `rel` answers `Escape`.
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn every_rooted_call_escapes(root: &str, rel: &str) {
     assert!(escapes(fs_beneath_read(root, rel)), "read {rel:?}");
@@ -190,12 +145,9 @@ fn every_rooted_call_escapes(root: &str, rel: &str) {
     assert!(escapes(fs_beneath_remove(root, rel)), "remove {rel:?}");
 }
 
-/// A directory-link maker: `(target, at)`.
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 type LinkFn = fn(&Path, &Path);
 
-/// The directory links this platform has: a symlink (or its junction
-/// stand-in), and on Windows an explicit junction too.
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn dir_links() -> Vec<(&'static str, LinkFn)> {
     #[allow(unused_mut)]
@@ -213,7 +165,6 @@ fn rooted_calls_never_leave_their_root() {
     let data = base.join("data");
     let root = s(&data);
 
-    // The plain calls, made by descriptor.
     assert_eq!(fs_beneath_read_text(&root, "sub/a.txt").expect("read under the root"), "inside");
     assert_eq!(fs_beneath_read(&root, "sub/deep/a.txt").expect("read under the root"), b"inside");
     fs_beneath_write(&root, "sub/new.txt", b"new").expect("write under the root");
@@ -227,7 +178,6 @@ fn rooted_calls_never_leave_their_root() {
     assert!(!data.join("sub").join("new.txt").exists());
     assert!(matches!(fs_beneath_read(&root, "sub/none.txt"), Err(FsBeneathError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound));
 
-    // `..` and absolute paths, refused before anything is opened.
     let secret = base.join("outside").join("secret.txt");
     #[cfg_attr(not(windows), allow(unused_mut))]
     let mut rels = vec![
@@ -237,8 +187,6 @@ fn rooted_calls_never_leave_their_root() {
         s(&secret),
         s(&secret).replace('\\', "/"),
     ];
-    // Windows: a drive, verbatim, device or UNC prefix, a backslash walk
-    // and the alternate-data-stream syntax.
     #[cfg(windows)]
     rels.extend([
         format!(r"\\?\{}", s(&secret)),
@@ -259,7 +207,6 @@ fn rooted_calls_never_leave_their_root() {
     assert_eq!(std::fs::read_to_string(data.join("sub").join("a.txt")).expect("untouched"), "inside");
     outside_untouched(&base);
 
-    // A link met at any segment: refused by the call itself, the link left.
     for (kind, link) in dir_links() {
         let at = format!("l{kind}");
         link(&base.join("outside").join("sub"), &data.join(&at));
@@ -276,8 +223,6 @@ fn rooted_calls_never_leave_their_root() {
         outside_untouched(&base);
     }
 
-    // A directory swapped for a link between the walk's own steps: before
-    // `sub` is opened (hook 0), after `sub` is held (1), after `deep` (2).
     for (kind, link) in dir_links() {
         for at in 0..=2usize {
             let (_t, base) = tree();
@@ -287,12 +232,8 @@ fn rooted_calls_never_leave_their_root() {
             let r = fs_beneath_read_with(&root, "sub/deep/a.txt", true, &mut |i| {
                 if i == at && !hook_ran {
                     hook_ran = true;
-                    // Windows refuses the rename once the walk holds a handle
-                    // below `sub` (hooks 1 and 2): no window opens at all.
                     swapped = try_swap(&base, link);
                     if swapped {
-                        // The window is real: a path-based read at this instant
-                        // — the pre-#4084 check-then-use — reaches the outside.
                         let p = base.join("data").join("sub").join("deep").join("a.txt");
                         assert_eq!(std::fs::read_to_string(p).expect("test fixture setup"), "outside");
                     }
@@ -318,7 +259,6 @@ fn rooted_calls_never_leave_their_root() {
 fn scoped_calls_never_leave_their_grant() {
     let _g = serial();
 
-    // The plain calls the scope must still make, by descriptor.
     let (_t, base) = tree();
     let data = base.join("data");
     fs_scoped_install(Some(&[s(&data)][..]));
@@ -344,8 +284,6 @@ fn scoped_calls_never_leave_their_grant() {
     almide_sfs::remove_dir_all(q("sub/n")).expect("remove_dir_all under the grant");
     assert!(!data.join("sub").join("n").exists() && !data.join("sub").join("fresh").exists());
 
-    // Outside the grant, by `..`, by an absolute path or through a link the
-    // decision resolves: refused, nothing touched.
     link_dir(&base.join("outside").join("sub"), &data.join("ldir"));
     assert!(refused(almide_sfs::read_to_string(base.join("outside").join("secret.txt"))));
     assert!(refused(almide_sfs::read_to_string(q("../outside/secret.txt"))));
@@ -353,12 +291,10 @@ fn scoped_calls_never_leave_their_grant() {
     assert!(refused(almide_sfs::read_to_string(q("ldir/a.txt"))));
     assert!(refused(almide_sfs::write(q("ldir/new.txt"), "x")));
     assert!(refused(almide_sfs::create_dir_all(q("ldir/x/y"))));
-    // A no-follow call acts on the link itself, never through it.
     almide_sfs::remove_dir_all(q("ldir")).expect("remove the link itself");
     assert!(std::fs::symlink_metadata(data.join("ldir")).is_err());
     #[cfg(windows)]
     {
-        // The alternate-data-stream syntax and a junction.
         assert!(refused(almide_sfs::write(q("sub/a.txt:evil"), "x")), "a :stream write must be refused");
         assert!(refused(almide_sfs::read(q("sub/a.txt:$DATA"))), "a :stream read must be refused");
         assert!(std::fs::read(data.join("sub").join("a.txt:evil")).is_err(), "a refused write created a stream");
@@ -368,9 +304,6 @@ fn scoped_calls_never_leave_their_grant() {
     }
     outside_untouched(&base);
 
-    // A directory swapped for a link after the scope's decision and before
-    // the call. A fresh tree per call, so one refusal cannot hide another's
-    // escape.
     type Call = fn(&str, &str) -> std::io::Result<String>;
     let calls: &[(&str, &str, Call)] = &[
         ("read", "sub/a.txt", |p, _| almide_sfs::read_to_string(p)),
@@ -423,12 +356,8 @@ fn a_granted_root_itself_is_acted_on_by_descriptor() {
     fs_scoped_install(Some(&[root.clone()][..]));
     let sub = |rel: &str| s(&data.join(rel));
 
-    // The scope opens and holds the root.
     assert_eq!(almide_sfs::read_to_string(sub("a.txt")).expect("read under the root"), "inside");
 
-    // The metadata of an entry the process may not open, by descriptor. (As
-    // root the open succeeds and the fallback is not reached; the answer must
-    // be the same either way.)
     #[cfg(unix)]
     {
         let locked = data.join("locked.txt");
@@ -439,13 +368,9 @@ fn a_granted_root_itself_is_acted_on_by_descriptor() {
         std::fs::set_permissions(&locked, std::os::unix::fs::PermissionsExt::from_mode(0o644)).expect("test fixture setup");
     }
 
-    // The root itself, while it is the held directory.
     assert!(almide_sfs::metadata(&root).expect("root metadata").is_dir());
     almide_sfs::create_dir_all(&root).expect("create_dir_all of an existing root is done");
 
-    // The root replaced after the scope opened it: the entry at the root's
-    // name is no longer the held directory. Every op on the root's NAME is
-    // refused and the replacement survives; the reads answer the held one.
     std::fs::rename(&data, base.join("data.orig")).expect("test fixture setup");
     std::fs::create_dir_all(data.join("other")).expect("test fixture setup");
     std::fs::write(data.join("other").join("keep.txt"), "replacement").expect("test fixture setup");
@@ -455,13 +380,9 @@ fn a_granted_root_itself_is_acted_on_by_descriptor() {
     assert_eq!(std::fs::read_to_string(data.join("other").join("keep.txt")).expect("the replacement survives"), "replacement");
     let names: Vec<_> = almide_sfs::read_dir(&root).expect("list the held root").map(|e| e.expect("entry").file_name()).collect();
     assert!(names.iter().any(|n| n == "a.txt") && !names.iter().any(|n| n == "other"), "the root's listing is the held directory's: {names:?}");
-    // A second listing of the held root starts over (its duplicate shares
-    // the first one's position).
     let again: Vec<_> = almide_sfs::read_dir(&root).expect("list the held root again").map(|e| e.expect("entry").file_name()).collect();
     assert_eq!(names, again, "a second listing of the held root must answer the same entries");
 
-    // Put the held root back: removing it by its name now works, and the
-    // scope lets the descriptor go, so a root created again is the one used.
     std::fs::remove_dir_all(&data).expect("test fixture setup");
     std::fs::rename(base.join("data.orig"), &data).expect("test fixture setup");
     almide_sfs::remove_dir_all(&root).expect("remove_dir_all of the held root");
@@ -483,7 +404,6 @@ fn every_call_below_a_root_is_refused_where_descriptors_are_missing() {
     let unsupported = |e: &std::io::Error| e.kind() == std::io::ErrorKind::Unsupported && e.to_string().contains(FS_BENEATH_UNSUPPORTED);
     let dir = data.to_string_lossy().into_owned();
 
-    // The rooted family below its root.
     let rooted: Vec<(&str, Result<(), FsBeneathError>)> = vec![
         ("read", fs_beneath_read(&dir, "sub/a.txt").map(drop)),
         ("write", fs_beneath_write(&dir, "sub/a.txt", b"pwned")),
@@ -496,7 +416,6 @@ fn every_call_below_a_root_is_refused_where_descriptors_are_missing() {
     }
     assert_eq!(std::fs::read_to_string(data.join("sub/a.txt")).expect("untouched"), "inside");
 
-    // Every scoped call, under an installed scope.
     fs_scoped_install(Some(&[dir.clone()][..]));
     let p = data.join("sub/a.txt").to_string_lossy().into_owned();
     let q = data.join("sub/b.txt").to_string_lossy().into_owned();

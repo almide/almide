@@ -1,25 +1,9 @@
-//! Signature types — the type language of catalogued stdlib functions.
-//!
-//! A [`SigType`] is like a [`GenType`](super::types::GenType) but may
-//! contain *type variables* (`A`, `B`, `K`, …) standing for a generic
-//! parameter. The generator instantiates a signature by choosing a
-//! concrete `GenType` for each variable, consistent with whatever the
-//! goal return type demands — a one-pass unification.
-//!
-//! Conversion from the AST `TypeExpr` is partial on purpose: returning
-//! `None` for any shape the generator cannot synthesize a value of
-//! (records, variants, bytes/matrix, the fixed-width integer family) is
-//! how the catalogue filters its admissible surface.
-
 use std::collections::HashMap;
 
 use almide::ast::TypeExpr;
 
 use super::types::GenType;
 
-/// If `slot` is a bare type variable, force-bind it to `String` in
-/// `out` (the concrete type `instantiate` uses for Map keys / Result
-/// errors). A non-variable slot needs no forcing.
 fn bind_slot_to_string(slot: &SigType, out: &mut HashMap<String, GenType>) {
     if let SigType::Var(n) = slot {
         out.entry(n.clone()).or_insert(GenType::String);
@@ -66,11 +50,6 @@ pub enum SigType {
     Never,
 }
 
-/// Single-letter (or short) names the stdlib uses for generic type
-/// parameters. We treat a `TypeExpr::Simple` whose name is one of these
-/// as a type variable rather than a nominal type.
-/// `S` is the numeric source of the conversions (`int8.from[S: Numeric]`),
-/// `M` an `HttpMessage` (`http.body[M]`), `H` an io handle (`io.read[H: Read]`).
 const TYPE_VAR_NAMES: &[&str] = &["A", "B", "C", "K", "V", "T", "U", "E", "F", "S", "M", "H"];
 
 impl SigType {
@@ -93,8 +72,6 @@ impl SigType {
                     "Bytes" => Some(SigType::Bytes),
                     "Matrix" => Some(SigType::Matrix),
                     "Value" => Some(SigType::Value),
-                    // The fixed-width numbers the value grammar builds; other
-                    // nominal types enter via mutation.
                     other => match GenType::sized(other) {
                         Some(GenType::Sized(s)) => Some(SigType::Sized(s)),
                         _ => super::nominal::get(other).map(|k| SigType::Nominal(k.name)),
@@ -105,9 +82,6 @@ impl SigType {
                 let n = name.as_str();
                 match (n, args.len()) {
                     ("List", 1) => Some(SigType::List(Box::new(Self::from_type_expr(&args[0])?))),
-                    // `A?` parses as `Generic { name: "?" }`: without this arm
-                    // every `option.*` and every `A?`-returning `list.get` /
-                    // `first` / `find` was outside the catalogue.
                     ("Option" | "?", 1) => {
                         Some(SigType::Option(Box::new(Self::from_type_expr(&args[0])?)))
                     }
@@ -119,18 +93,14 @@ impl SigType {
                         Box::new(Self::from_type_expr(&args[0])?),
                         Box::new(Self::from_type_expr(&args[1])?),
                     )),
-                    // A Set is built with `set.from_list`; its element
-                    // must be hashable (checked at `instantiate`).
                     ("Set", 1) => Some(SigType::Set(Box::new(Self::from_type_expr(&args[0])?))),
                     ("Secret", 1) => {
                         Some(SigType::Secret(Box::new(Self::from_type_expr(&args[0])?)))
                     }
-                    // A generic collection (`Deque[A]`, `Heap[A]`).
                     (c, 1) if super::types::COLLECTIONS.iter().any(|(t, _)| *t == c) => {
                         let k = super::types::COLLECTIONS.iter().find(|(t, _)| *t == c)?.0;
                         Some(SigType::Coll(k, Box::new(Self::from_type_expr(&args[0])?)))
                     }
-                    // A nominal spelled with arguments (`Matrix[Float32]`).
                     (_, 1) => match &args[0] {
                         TypeExpr::Simple { name: arg } => {
                             super::nominal::get(&format!("{n}[{}]", arg.as_str()))
@@ -157,8 +127,6 @@ impl SigType {
                 Box::new(Self::from_type_expr(&elements[1])?),
                 Box::new(Self::from_type_expr(&elements[2])?),
             )),
-            // Records, variants, unions, wider tuples, const-literals:
-            // outside the universe.
             _ => None,
         }
     }
@@ -208,12 +176,10 @@ impl SigType {
     /// actually builds.
     pub fn collect_forced_bindings(&self, out: &mut HashMap<String, GenType>) {
         match self {
-            // Map key slot ⇒ String (mirrors `instantiate`'s GenType::Map).
             SigType::Map(k, v) => {
                 bind_slot_to_string(k, out);
                 v.collect_forced_bindings(out);
             }
-            // Result error slot ⇒ String (mirrors GenType::Result).
             SigType::Result(ok, err) => {
                 bind_slot_to_string(err, out);
                 ok.collect_forced_bindings(out);
@@ -264,15 +230,9 @@ impl SigType {
             SigType::List(e) => Some(GenType::List(Box::new(e.instantiate(subst)?))),
             SigType::Option(e) => Some(GenType::Option(Box::new(e.instantiate(subst)?))),
             SigType::Secret(e) => Some(GenType::Secret(Box::new(e.instantiate(subst)?))),
-            // #4758 (`denylist.rs`): a Heap holds only an ordered element.
             SigType::Coll(k, e) => Some(e.instantiate(subst)?)
                 .filter(|g| *k != "Heap" || super::denylist::issue_4758_ord_elem(g))
                 .map(|g| GenType::Coll(k, Box::new(g))),
-            // The error slot is fixed to String regardless of the bound
-            // variable, or is the nominal the signature names
-            // (`Result[T, HttpResponse]`, GenType::ResultNom). Any other
-            // concrete error type is outside the universe: rendered as
-            // `Result[T, String]` it would be a type error, not a program.
             SigType::Result(ok, err) => match **err {
                 SigType::Var(_) | SigType::String => {
                     Some(GenType::Result(Box::new(ok.instantiate(subst)?)))
@@ -295,7 +255,6 @@ impl SigType {
             SigType::Set(e) => Some(e.instantiate(subst)?)
                 .filter(GenType::is_set_elem)
                 .map(|e| GenType::Set(Box::new(e))),
-            // A function type is not a producible value, nor is Never.
             SigType::Fn(_, _) | SigType::Never => None,
         }
     }
@@ -329,9 +288,6 @@ impl SigType {
             (SigType::List(e), GenType::List(g)) => e.unify_with_goal(g, subst),
             (SigType::Option(e), GenType::Option(g)) => e.unify_with_goal(g, subst),
             (SigType::Secret(e), GenType::Secret(g)) => e.unify_with_goal(g, subst),
-            // Result error slot: goal carries no error type (fixed
-            // String), so only the ok arm is unified — unless the slot
-            // names a nominal, whose goal is a ResultNom of that nominal.
             (SigType::Result(ok, err), GenType::Result(g)) => {
                 !matches!(**err, SigType::Nominal(_)) && ok.unify_with_goal(g, subst)
             }

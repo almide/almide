@@ -1,30 +1,9 @@
-//! #4614: which nodes of a sequence can change one object's paths.
-//!
-//! [`super::render`] walks the whole frame once per object. A function that
-//! builds N objects in one straight line (a module-level `List` of N records)
-//! then cost N walks of N nodes. Almost every node names other objects: on a
-//! path of object `o`, `step` changes nothing at an event that names neither
-//! `o` nor a local some live path of `o` holds, and a branch or loop whose
-//! whole subtree is such events leaves every path as it found it (each arm
-//! yields the same path, and the dedup after the node keeps one).
-//!
-//! The index lists, per sequence, the nodes that can matter: those that can
-//! end a path (a `Jump` / `Exit` / `Abort` anywhere in the subtree, for every
-//! object), and the rest by the objects and locals their subtree names. The
-//! walk visits only those. A skipped node still queues the loops the full walk
-//! would have queued — once per live path, in walk order — as activations
-//! that touch nothing ([`super::render_object`]): the queue order (the order
-//! the loop lines are written in), the loop cap and each loop line's path set
-//! are exactly what the full walk produces.
-
 use std::collections::{BTreeSet, HashMap};
 
 use super::{Ev, Node};
 
-/// A loop the walk queues: its body and the locals it carries.
 pub(super) type LoopRef<'t> = (&'t [Node], &'t [u32]);
 
-/// What a subtree names.
 #[derive(Default)]
 struct Touch {
     objs: Vec<u32>,
@@ -60,9 +39,6 @@ fn ev_touch(ev: &Ev) -> Touch {
     Touch { objs, locals, ends }
 }
 
-/// The loops a walk queues when it passes `node`: a loop itself, and the
-/// loops of a branch's arms in arm order (not those inside a loop body — the
-/// body's own walk queues them).
 fn direct_loops<'t>(node: &'t Node, out: &mut Vec<LoopRef<'t>>) {
     match node {
         Node::Loop(body, carried) => out.push((body.as_slice(), carried.as_slice())),
@@ -71,14 +47,11 @@ fn direct_loops<'t>(node: &'t Node, out: &mut Vec<LoopRef<'t>>) {
     }
 }
 
-/// One sequence's index.
 #[derive(Default)]
 pub(super) struct SeqIndex<'t> {
-    /// Nodes whose subtree can end a path.
     always: Vec<usize>,
     by_obj: HashMap<u32, Vec<usize>>,
     by_local: HashMap<u32, Vec<usize>>,
-    /// (node, the loops it queues), by node.
     loops: Vec<(usize, Vec<LoopRef<'t>>)>,
 }
 
@@ -87,8 +60,6 @@ fn first_from(v: &[usize], from: usize) -> Option<usize> {
 }
 
 impl<'t> SeqIndex<'t> {
-    /// The first node at or after `from` that can change a path of object
-    /// `o` whose live paths hold `held`.
     pub(super) fn next(&self, from: usize, o: u32, held: &BTreeSet<u32>) -> Option<usize> {
         let mut best = first_from(&self.always, from);
         let mut take = |c: Option<usize>| {
@@ -103,7 +74,6 @@ impl<'t> SeqIndex<'t> {
         best
     }
 
-    /// The loops the nodes `from..to` queue, in node order.
     pub(super) fn loops_between(&self, from: usize, to: usize) -> impl Iterator<Item = &LoopRef<'t>> {
         let lo = self.loops.partition_point(|(i, _)| *i < from);
         let hi = self.loops.partition_point(|(i, _)| *i < to);
@@ -111,7 +81,6 @@ impl<'t> SeqIndex<'t> {
     }
 }
 
-/// Every sequence of a tree (the frame, each arm, each loop body), by address.
 pub(super) struct Index<'t> {
     seqs: HashMap<*const Node, SeqIndex<'t>>,
 }
@@ -123,7 +92,6 @@ impl<'t> Index<'t> {
         ix
     }
 
-    /// The index of `seq` (`None` for an empty one: nothing to walk).
     pub(super) fn get(&self, seq: &[Node]) -> Option<&SeqIndex<'t>> {
         if seq.is_empty() { None } else { self.seqs.get(&seq.as_ptr()) }
     }

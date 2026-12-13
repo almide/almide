@@ -1,17 +1,3 @@
-//! A file that imports only `self.<sub>` of its own package, where `<sub>`
-//! itself writes a bare `import self` (#4551).
-//!
-//! The resolver skipped a submodule's bare `import self`, so the package root
-//! (`src/mod.almd`) was never loaded unless the entry file imported it too.
-//! With no root loaded, the submodule's import table bound its `self` alias to
-//! the submodule itself: `pkg.g()` resolved to the submodule's own `g`, and the
-//! forwarder `local fn g() -> Int = pkg.g()` compiled to a call to itself.
-//! `almide check` said "No errors found"; `almide test` and `almide run` spun
-//! silently until the CI timeout, on both the native and the wasm route.
-//!
-//! Every run here is under a per-run deadline, so a hang fails the test with
-//! a message instead of stalling CI.
-
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -37,9 +23,6 @@ fn write(path: PathBuf, body: &str) {
     std::fs::write(path, body).expect("write");
 }
 
-/// A package `selfsub` whose submodule forwards to the root through
-/// `import self as selfsub`. `root_imports_sub` makes the root import the
-/// submodule back, the shape whose load order must not read as a cycle.
 fn package(tag: &str, with_root: bool, root_imports_sub: bool) -> PathBuf {
     let root = std::env::temp_dir().join(format!("almide-issue4551-{}-{}", tag, std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
@@ -63,8 +46,6 @@ fn package(tag: &str, with_root: bool, root_imports_sub: bool) -> PathBuf {
     root
 }
 
-/// Run `almide <args>` in `root` with a deadline: (success, stdout+stderr).
-/// A run past the deadline is killed and fails the test as the #4551 hang.
 fn run(root: &Path, args: &[&str], deadline: Duration) -> (bool, String) {
     let mut child = Command::new(almide_bin())
         .current_dir(root)
@@ -73,8 +54,6 @@ fn run(root: &Path, args: &[&str], deadline: Duration) -> (bool, String) {
         .stderr(Stdio::piped())
         .spawn()
         .expect("spawn almide");
-    // Drained on their own threads, so a chatty child never blocks on a full
-    // pipe and reads as a hang.
     let drain = |mut pipe: Box<dyn Read + Send>| {
         std::thread::spawn(move || {
             let mut text = String::new();

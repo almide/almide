@@ -1,26 +1,3 @@
-//! The row-4 census (#4005): every heap access the shipped bytes contain,
-//! and which of them a witness event locates.
-//!
-//! A located access is one the bounds, init or fields witness names (its
-//! anchor is the instruction; an `a` anchored at the release call after
-//! its load counts that load) — the accesses the proven checkers and this
-//! crate's byte checks hold. Every other load, store, `memory.copy` and
-//! `memory.fill` is outside every certificate: the inventory row 4's
-//! trusted list owes. A census, not a verdict: it rejects nothing.
-//!
-//! Each access is classed by where it is — a certified FRAME (a function
-//! the anchor file's `rc` line names: user code and linked self-host
-//! bodies) or a RUNTIME routine (every other defined function: the fixed
-//! helpers, the per-program helpers, drop / copy / equality / display
-//! bodies) — and by its shape: a HEADER word (memarg offset below the
-//! payload and the address a bare `local.get`: a block's rc, len or cap
-//! word), BULK (`memory.copy` / `memory.fill`), or a payload or raw
-//! access.
-//!
-//! [`census_with`] also counts as located the self-host prim sites a
-//! verified linear certificate covers (lin.rs, #4005 A4), tallied apart as
-//! `linear`.
-
 use std::collections::HashSet;
 
 use wasmparser::Operator as Op;
@@ -73,7 +50,6 @@ fn offset(op: &Op<'_>) -> Option<u64> {
     })
 }
 
-/// Every `func:op` token of the anchor file's event lines.
 fn located(anchors: &str) -> Result<HashSet<At>, String> {
     let (_, init, bounds, _, _, _) = parse_anchors_held(anchors)?;
     let fields = crate::fields_anchors(anchors);

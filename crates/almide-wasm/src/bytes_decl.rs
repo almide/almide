@@ -1,24 +1,3 @@
-//! What a stdlib op is DECLARED to do with a byte-buffer parameter (#5013),
-//! read off the stdlib's own declarations and never from a list of names.
-//!
-//! * `@writes_within(b)`: the fn writes bytes of `b` inside the length it
-//!   has, and leaves that length alone. Its arm takes `b` through the
-//!   copy-on-write gate and then writes the block it holds (the receiver
-//!   protocol, bytes_recv.rs), so a loop of such calls judges `b` once
-//!   (cow_hoist.rs).
-//! * `@reads_only(p, …)`: the fn only reads `p`. Its arm takes no credit of
-//!   it, writes nothing through it and keeps no handle to it, so a caller's
-//!   block may be lent to it (param_borrow.rs) and a loop may read a buffer
-//!   through it without sharing it (cow_hoist.rs).
-//!
-//! Both are promises the emitter's own arm for that fn keeps, so a
-//! declaration counts only where an arm can keep it: on an `@intrinsic` fn,
-//! naming a `Bytes` parameter — a `mut` one for `@writes_within`, a plain
-//! one for `@reads_only`. Anything else declares nothing, and the tests
-//! below hold the stdlib to having no such line. The source read is the
-//! bundled stdlib's, so a module of another origin that carries the
-//! attribute declares nothing here.
-
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
@@ -27,24 +6,20 @@ use almide_lang::ast::{AttrValue, Attribute, Decl, Param, Program, TypeExpr};
 const WRITES_WITHIN: &str = "writes_within";
 const READS_ONLY: &str = "reads_only";
 
-/// One fn's declared buffer parameters, by position.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 struct Buffers {
     writes_within: Option<usize>,
     reads_only: Vec<usize>,
 }
 
-/// A module's declarations, by fn name; only the fns that declare something.
 type Table = HashMap<String, Buffers>;
 
-/// The position of the `Bytes` parameter `name`, when its `mut` is `is_mut`.
 fn buffer_param(params: &[Param], name: &str, is_mut: bool) -> Option<usize> {
     params.iter().position(|p| {
         p.name.as_str() == name && p.is_mut == is_mut && matches!(&p.ty, TypeExpr::Simple { name: ty } if ty.as_str() == "Bytes")
     })
 }
 
-/// The parameter names an attribute lists: `@reads_only(a, b)`.
 fn named(attr: &Attribute) -> impl Iterator<Item = &str> {
     attr.args.iter().filter_map(|a| match (&a.name, &a.value) {
         (None, AttrValue::Ident { name }) => Some(name.as_str()),
@@ -71,8 +46,6 @@ fn read(program: &Program) -> Table {
     out
 }
 
-/// The bundled `module`'s declarations; empty for a module the stdlib does
-/// not bundle.
 fn table(module: &str) -> &'static Table {
     static CACHE: OnceLock<Mutex<HashMap<String, &'static Table>>> = OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
@@ -84,12 +57,10 @@ fn table(module: &str) -> &'static Table {
     cache.lock().unwrap_or_else(|e| e.into_inner()).entry(module.to_string()).or_insert(made)
 }
 
-/// The position of the buffer `module.func` is declared to write within.
 pub(crate) fn writes_within(module: &str, func: &str) -> Option<usize> {
     table(module).get(func)?.writes_within
 }
 
-/// Is argument `k` of `module.func` a buffer the fn is declared only to read?
 pub(crate) fn reads_only(module: &str, func: &str, k: usize) -> bool {
     table(module).get(func).is_some_and(|b| b.reads_only.contains(&k))
 }
@@ -104,10 +75,6 @@ mod tests {
         out
     }
 
-    /// The whole declared set of `bytes`. A fn that joins it is a fn whose
-    /// arm must keep the promise: the loop rules reach it with no other
-    /// change, so it lands with its own case in tests/cow_hoist_bytes.rs
-    /// (a store) or tests/bytes_lent_reads.rs (a read).
     #[test]
     fn the_bytes_module_declares_exactly_these() {
         assert_eq!(
@@ -122,7 +89,6 @@ mod tests {
         assert!(table("no_such_module").is_empty());
     }
 
-    /// A declaration counts only where an arm can keep it.
     #[test]
     fn a_declaration_the_arm_cannot_keep_declares_nothing() {
         let program = almide_lang::parse_cached(
@@ -158,16 +124,12 @@ fn no_param(mut b: Bytes) -> Unit = _
         let fns = program.decls.iter().filter(|d| matches!(d, Decl::Fn { .. })).count();
         assert_eq!(fns, 6, "the six declarations above are all read as fns");
         let table = read(program);
-        // No `@intrinsic`; a `mut` the write lacks; a `mut` the read has; no
-        // `Bytes`; no such parameter.
         for refused in ["has_a_body", "not_mut", "reads_mut", "not_bytes", "no_param"] {
             assert!(!table.contains_key(refused), "`{refused}` declares something");
         }
         assert_eq!(rows(&table), [("kept", Some(0), &[1, 3][..])]);
     }
 
-    /// No line of the bundled stdlib is one the reader drops: every fn that
-    /// carries either attribute declares what it lists.
     #[test]
     fn every_declaration_in_the_stdlib_is_read() {
         for module in almide_lang::stdlib_info::BUNDLED_MODULES {

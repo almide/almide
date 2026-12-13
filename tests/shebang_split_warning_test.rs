@@ -1,10 +1,3 @@
-//! E062 — `almide check` warns on an `env` shebang that lacks `-S` (#2159).
-//!
-//! The spelling runs on macOS and dies on Linux, and the failure never
-//! reproduces where the script was written. What is asserted: the warning
-//! fires with its code and the exact `-S` rewrite, the `-S` form stays
-//! quiet, `--json` carries it, and `--deny-warnings` turns it into an exit 1.
-
 use std::process::Command;
 
 fn almide() -> &'static str {
@@ -41,7 +34,6 @@ fn the_split_form_is_quiet() {
 fn json_carries_the_warning() {
     let (ok, text) = check("#!/usr/bin/env almide run", &["--json"]);
     assert!(ok, "{text}");
-    // #4590: one envelope line; the rows are its `diagnostics` array.
     let line = text.lines().find(|l| l.contains("E062")).unwrap_or_else(|| panic!("no E062 JSON line:\n{text}"));
     let envelope: serde_json::Value = serde_json::from_str(line).unwrap_or_else(|e| panic!("not JSON ({e}): {line}"));
     let row = envelope["diagnostics"]

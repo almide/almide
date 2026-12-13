@@ -1,78 +1,8 @@
-//! #2747 — two surface forms the structural leg lowers by rewriting them,
-//! before lowering, into forms its arms already lower (one lowering each,
-//! never a second copy of one — the #2397 lesson).
-//!
-//! 1. `for e in m` over a Map binds `e` to each `(key, value)` entry
-//! as a tuple (native iterates the map's pairs). The structural leg's map
-//! walk loads the key and the value into two locals and never builds the
-//! pair, so the single-binder form is rewritten, before lowering, into the
-//! destructured form it already lowers:
-//!
-//!   for e in m { body }   =>   for (k, v) in m { let e = (k, v); body }
-//!
-//! The pair is an ordinary tuple literal bound by an ordinary `let`: it
-//! takes its shares of the entry's key and value, and the loop body's frame
-//! releases it each iteration like any other local.
-//!
-//! 2. `o?.f` (optional chaining) is `option.map(o, (p) => p.f)` — the
-//! option evaluates once, `none` stays `none`, `some(p)` becomes
-//! `some(p.f)`, and the field read of the borrowed payload takes its share
-//! in the one option.map lowering.
-//!
-//! 3. A Matrix operator is the `matrix` module call native renders it as:
-//! `a * b` → `matrix.__mul(a, b)`, `a + b` / `a - b` → `matrix.__add` /
-//! `matrix.__sub`, and `m * k` / `k * m` → `matrix.scale(m, k)` with the
-//! Matrix first (an Int `k` is converted, as native's `as f64`). The
-//! incumbent makes the same rewrite (almide-mir `matrix_binop_rewrite`).
-//!
-//! 4. A `fan { … }` arm whose top-level node is a `!` (the writer's, or the
-//! one auto-try puts on a Result call arm of a tail or `let` fan) over a
-//! `Result[_, String]` is that arm's own marker, not an exit from the frame
-//! (C-199 / ADR-0024 D1, #3463): the arm IS its Result, and the block joins
-//! every arm, the lowest-index Err being the block's — the reading native's
-//! FanLowering takes (it strips the marker and joins). Lowered as a `!`, an
-//! early arm's Err left the frame (or aborted `main`) before a later arm ran.
-//!
-//!   fan { f(x)!, g(y) }   =>   fan { f(x), g(y) }
-//!
-//! A `!` over an Option has no Result arm to become and stays. In a frame
-//! whose error channel is `String` (`-> Result[_, String]`, or an effect fn
-//! not declared `Result`), a `!` over any other error — a typed `E` the
-//! channel carries as its repr (ADR-0021 D2), a `List[String]` it joins — is
-//! the marker too: the block converts the lowest-index Err on the way out,
-//! as that `!` would have (fan_block.rs). A `!` over
-//! the frame's own typed error `E` (`-> Result[_, E]`) is the marker too
-//! (#3467): the block's Err is returned whole, in that `E`. In `main`'s own
-//! frame every Result arm's `!` is the marker (#3470): the block aborts with
-//! the lowest-index Err after every arm ran, whatever its error type.
-//!
-//! 5. A `match` that takes `string.split_once`'s pair apart in place
-//! never builds the pair (split_match.rs).
-//!
-//! 6. `bytes.get(b, i) ?? d` with a plain Int fallback (a literal or a
-//! variable) reads the byte in place: `bytes.get` answers a fresh `some`
-//! cell, and in a decoder's or a checksum's per-byte loop that cell was an
-//! allocation and a free per byte. The fallback is evaluated whether or not
-//! the index is in range, which only a literal or a variable read allows.
-//!
-//!   bytes.get(b, i) ?? 0   =>   bytes.get#or(b, i, 0)
-//!
-//! 7. The hidden stdlib cells the native floor serves the self-hosted bodies
-//! through (#4006) are the surface forms those bodies implement, lowered as
-//! those forms: `list.__to_string_<T>(xs)` is `"${xs}"`, `list.__eq_<T>(a, b)`
-//! is `a == b`, `bytes.__index(b, i)` is `b[i]`, and `bytes.__append(b, v)` is
-//! `bytes.__concat(b, bytes.from_list([v]))` (both keep the low 8 bits of `v`).
-
 #[path = "split_match.rs"]
 mod split_match;
 pub(crate) use split_match::{AT as SPLIT_AT, HEAD as SPLIT_HEAD, TAIL as SPLIT_TAIL};
 
-/// The in-place `bytes.get(b, i) ?? d` read (item 6): `(b, i, d)`, an Int.
 pub(crate) const BYTES_GET_OR: &str = "get#or";
-/// The room test of a byte window, `(b, pos, w)` with `w` a literal: a Bool,
-/// `pos >= 0 and pos <= bytes.len(b) - w` evaluated without a branch (the
-/// operands are total and pure). A checked reader's guard becomes it when
-/// the reader inlines (inline_calls/readers.rs, #4944).
 pub(crate) const BYTES_ROOM: &str = "room#";
 
 use almide_base::intern::sym;
@@ -81,7 +11,6 @@ use almide_ir::{CallTarget, IrExpr, IrExprKind, IrProgram, IrStmt, IrStmtKind, M
 use almide_types::types::constructor::TypeConstructorId;
 use almide_types::types::Ty;
 
-/// The rewritten program, or `None` when no such loop exists (no clone).
 pub(crate) fn desugar(ir: &IrProgram) -> Option<IrProgram> {
     let mut out = ir.clone();
     let mut changed = false;
@@ -119,19 +48,11 @@ pub(crate) fn desugar(ir: &IrProgram) -> Option<IrProgram> {
 struct Rewriter<'a> {
     vars: &'a mut VarTable,
     changed: &'a mut bool,
-    /// The error type of the fn being rewritten, when it returns a Result.
     frame_err: Option<Ty>,
-    /// Lowering `main`'s own frame (not a lambda inside it), whose fan
-    /// block aborts with any error type.
     in_main: bool,
-    /// Lowering the own frame (not a lambda inside it) of a non-main fn
-    /// whose error channel is `String`, which converts any arm's error.
     string_channel: bool,
 }
 
-/// Is `f`'s error channel `String` — a `-> Result[_, String]` fn, or an
-/// effect fn not declared `Result` (its channel) — outside `main` (which
-/// aborts) and test blocks?
 fn string_channel(f: &almide_ir::IrFunction) -> bool {
     if f.name.as_str() == "main" || f.is_test {
         return false;
@@ -144,7 +65,6 @@ fn string_channel(f: &almide_ir::IrFunction) -> bool {
 
 impl IrMutVisitor for Rewriter<'_> {
     fn visit_expr_mut(&mut self, e: &mut IrExpr) {
-        // A lambda is a frame of its own, never `main`'s.
         let (in_main, string_channel) = (self.in_main, self.string_channel);
         if matches!(e.kind, IrExprKind::Lambda { .. }) {
             self.in_main = false;
@@ -167,7 +87,6 @@ fn is_matrix(t: &Ty) -> bool {
     matches!(t, Ty::Matrix) || matches!(t, Ty::Applied(TypeConstructorId::Matrix, _))
 }
 
-/// The args of a `matrix.<func>(..)` call of `arity` operands.
 fn matrix_call_args<'a>(e: &'a IrExpr, func: &str, arity: usize) -> Option<&'a [IrExpr]> {
     match &e.kind {
         IrExprKind::Call { target: CallTarget::Module { module, func: f, .. }, args, .. }
@@ -179,12 +98,6 @@ fn matrix_call_args<'a>(e: &'a IrExpr, func: &str, arity: usize) -> Option<&'a [
     }
 }
 
-/// R-matrix-03: `scale(a, ka) + scale(b, kb)` is `__fma(a, ka, b, kb)` and
-/// `__fma(..) + scale(c, kc)` is `__fma3(..)` — the same per-cell products and
-/// left-to-right sum over the operands' overlap, with the operands evaluated in
-/// the order they were written, but one pass over the overlap instead of a
-/// whole-operand `scale` copy each (#3644). Children are rewritten first, so a
-/// three-term sum arrives as `__fma(..) + scale(..)`.
 fn fused_fma(func: &str, a: &IrExpr, b: &IrExpr) -> Option<IrExprKind> {
     if func != "__add" {
         return None;
@@ -205,7 +118,6 @@ fn module_call(module: &str, func: &str, args: Vec<IrExpr>) -> IrExprKind {
 }
 
 impl Rewriter<'_> {
-    /// Item 7: a hidden native-floor cell as the surface form it is.
     fn hidden_cell(&mut self, e: &mut IrExpr) {
         let IrExprKind::Call { target: CallTarget::Module { module, func, .. }, args, .. } = &mut e.kind else { return };
         let (module, func) = (module.as_str(), func.as_str());

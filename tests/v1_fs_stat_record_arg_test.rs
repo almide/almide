@@ -1,15 +1,5 @@
-//! `fs.stat`'s result handed to a `FileStat` / `Result[FileStat, String]`
-//! parameter on the native render. The host call's result was the four fields
-//! as a slot list — enough for field reads, but not the record a parameter of
-//! the declared type takes, so `show_stat(dir, fs.stat(p))` was refused ("arg
-//! of another type (Rec(4)) to a record param (RecRef(1))",
-//! `spec/embedded_cross/fs_stat_glob_structural.almd`). The result is now the
-//! program's generated `FileStat` record whenever its labels and kinds are the
-//! runtime struct's.
 use std::process::Command;
 
-/// The stat record as a direct argument, inside a Result argument, through a
-/// list of Results — beside a user record that is also named `FileStat`.
 const STAT_ARGS: &str = r#"import fs
 
 type FileStat = { name: String, n: Int }

@@ -1,14 +1,3 @@
-//! The unary-negation surface has exactly one accepted spelling: the keyword
-//! `not`. Prefix `!` is reserved (postfix `!` is unwrap, ADR-0008), and the
-//! rejection must STEER — the hint names `not` so the fix is mechanical.
-//! ALS-E7 (docs/specs/als/expressions.md) cites this test as the negative
-//! half of the ruling; the accepted spellings are pinned by
-//! `spec/wasm_cross/grouping_unary.almd` (C-235).
-//!
-//! Two positions measured distinct on 0.57.0: a bare expression statement and
-//! an interpolation segment take different lexer paths but must agree on the
-//! steer. Merging the assertions would pass if either path lost its hint.
-
 use std::process::Command;
 
 fn almide() -> &'static str {

@@ -1,6 +1,3 @@
-//! Ty -> SliceTy classification + reason-string helpers — split from
-//! lib.rs for the complexity budget.
-
 use almide_types::types::{Ty, TypeConstructorId};
 
 use crate::types_table::TypeTable;
@@ -8,11 +5,6 @@ use crate::*;
 
 pub(crate) fn scalar_of(ty: &Ty) -> Option<Scalar> {
     match ty {
-        // Sized integers share the ONE i64 slot (the interp's doctrine):
-        // the declared width lives on the expression types and re-wraps
-        // arithmetic (C-180), reads division/ordering unsigned for
-        // UInt64 (C-179), and traps the narrow MIN/-1 (C-002) — all in
-        // the binop lowering, none in the layout.
         Ty::Int
         | Ty::Int64
         | Ty::Int8
@@ -22,12 +14,7 @@ pub(crate) fn scalar_of(ty: &Ty) -> Option<Scalar> {
         | Ty::UInt16
         | Ty::UInt32
         | Ty::UInt64 => Some(Scalar::Int),
-        // RawPtr is an ADDRESS scalar (an i64-carried linear-memory
-        // offset; the identity prim casts move it to/from Int).
         Ty::RawPtr => Some(Scalar::Int),
-        // Float32 rides the WIDENED f64 carrier (the interp's doctrine):
-        // literals narrow at birth; the slot always holds an
-        // f32-representable f64.
         Ty::Float | Ty::Float64 | Ty::Float32 => Some(Scalar::Float),
         Ty::Bool => Some(Scalar::Bool),
         Ty::String => Some(Scalar::Str),
@@ -36,44 +23,24 @@ pub(crate) fn scalar_of(ty: &Ty) -> Option<Scalar> {
     }
 }
 
-
-/// The one field of the `HttpCall` block (#2633) — not an identifier, so
-/// only the stdlib type reaches it.
 pub(crate) const HTTP_CALL_FIELD: &str = "#http_call";
 
-/// A bare (unqualified, arg-free) Named type — split from `slice_ty_of`
-/// for the complexity budget. A user declaration wins; the builtin
-/// dynamic Value is the fallback for the undeclared opaque name; the
-/// PUBLISHED newtype erasures (self-host-owned reps) come next; a BARE
-/// spelling of a module-declared type resolves by unique suffix last
-/// (ambiguity stays None — the unique-or-wall doctrine).
 fn bare_named_of(name: &str, types: &TypeTable) -> Option<SliceTy> {
     types
         .by_name
         .get(name)
         .map(|&i| SliceTy::Named(i))
         .or_else(|| (name == "Value").then_some(SliceTy::Value))
-        // The ADR-0001 clock types are an i64 of nanoseconds; an annotated
-        // binding keeps the checker's tag (#3752).
         .or_else(|| {
             almide_types::time_units::TIME_MODULES.iter().any(|(_, t)| *t == name).then_some(SliceTy::Scalar(Scalar::Int))
         })
         .or_else(|| match name {
-            // stdlib/http_response.almd / http_request.almd own these reps;
-            // the eraser publishes them as List[String].
             "HttpResponse" | "HttpRequest" => {
                 Some(SliceTy::List(types.intern(SliceTy::Scalar(Scalar::Str))))
             }
-            // The http call handle (#2633): this emitter's own one-slot block
-            // holding the embedded host's call id. The field name cannot be
-            // spelled in source, so no user record shares the shape — and
-            // with it the drop glue that cancels the call (rc_ownership.rs).
             "HttpCall" => types.anon_record(&[(almide_base::intern::sym(HTTP_CALL_FIELD), Ty::Int)]).map(SliceTy::Named),
             _ => None,
         })
-        // A stdlib-owned bare name IS the stdlib's identity (#1828): a user
-        // declaration of that name lives under `self.X` / `m.X` and must
-        // never be reached from the bare spelling by suffix.
         .or_else(|| {
             if almide_types::stdlib_info::stdlib_owned_type_owner(name).is_some() {
                 return None;
@@ -105,8 +72,6 @@ pub(crate) fn slice_ty_of(ty: &Ty, types: &TypeTable) -> Option<SliceTy> {
         Ty::Fn { params, ret, is_effect } => fn_slice_ty_of(params, ret, *is_effect, types),
         Ty::Named(name, args) if args.is_empty() => bare_named_of(name.as_str(), types),
         Ty::Named(name, args) => types.instance(name.as_str(), args).map(SliceTy::Named),
-        // Generic user types arrive from the checker as Applied(UserDefined)
-        // — the same instance machinery the Named spelling routes through.
         Ty::Applied(TypeConstructorId::UserDefined(name), args) => {
             if args.is_empty() {
                 types.by_name.get(name.as_str()).map(|&i| SliceTy::Named(i)).or_else(|| {
@@ -116,16 +81,11 @@ pub(crate) fn slice_ty_of(ty: &Ty, types: &TypeTable) -> Option<SliceTy> {
                 types.instance(name.as_str(), args).map(SliceTy::Named)
             }
         }
-        // A TypeVar/Unknown SURVIVING inference is unconstrained — the
-        // checker's #1428 doctrine defaults it to Unit (native spells
-        // the same resolution as a `::<(), _>` turbofish).
         Ty::TypeVar(_) | Ty::Unknown => Some(SliceTy::Unit),
         _ => None,
     }
 }
 
-/// [`slice_ty_of`] of a function type: its params, and its result as the
-/// slot reads it (an effect fn's in its Result layer).
 fn fn_slice_ty_of(params: &[Ty], ret: &Ty, is_effect: bool, types: &TypeTable) -> Option<SliceTy> {
     let mut ps = Vec::new();
     for p in params {
@@ -133,13 +93,10 @@ fn fn_slice_ty_of(params: &[Ty], ret: &Ty, is_effect: bool, types: &TypeTable) -
     }
     let r = match (ret, is_effect) {
         (Ty::Unit, false) => None,
-        // An effect-Unit slot needs a Unit repr — not yet.
         (Ty::Unit, true) => return None,
         (t, eff) => {
             let sty = slice_ty_of(t, types)?;
             Some(match (sty, eff) {
-                // Declared-Result slots are single-layer (probe-
-                // settled, same rule as effect fns).
                 (rs @ SliceTy::Result(..), _) => rs,
                 (sty, true) => {
                     SliceTy::Result(types.intern(sty), types.intern(STR))
@@ -155,9 +112,6 @@ fn fn_slice_ty_of(params: &[Ty], ret: &Ty, is_effect: bool, types: &TypeTable) -
     })))
 }
 
-
-/// The builtin container constructors (Option/Result/List/Map/Set) —
-/// split from slice_ty_of for the complexity budget.
 fn applied_builtin_of(
     ctor: &TypeConstructorId,
     args: &[Ty],
@@ -169,9 +123,6 @@ fn applied_builtin_of(
             Some(SliceTy::Option(types.intern(e)))
         }
         (TypeConstructorId::Result, [a, b]) => {
-            // `Result[Never, E]` is an `effect fn … -> Never`'s carrier
-            // (#3144): its ok payload is never built, so the Unit
-            // placeholder its signature returns stands for it.
             let o = if *a == Ty::Never { SliceTy::Unit } else { slice_ty_of(a, types)? };
             let e = slice_ty_of(b, types)?;
             Some(SliceTy::Result(types.intern(o), types.intern(e)))
@@ -182,9 +133,6 @@ fn applied_builtin_of(
         }
         (TypeConstructorId::Map, [a, b]) => {
             let k = slice_ty_of(a, types)?;
-            // Keys need defined equality: Int/Bool/String/Float via the
-            // word/byte scans, every other shape `==` compares via the
-            // deep-scan lane (#4578 — the same question the list ops ask).
             if !crate::equality::has_structural_eq(k) {
                 return None;
             }
@@ -198,16 +146,11 @@ fn applied_builtin_of(
             }
             Some(SliceTy::Set(types.intern(e)))
         }
-        // `Matrix[Float32]` (the f32 preview family) and a spelled-out
-        // `Matrix[Float]`: native stores every dtype in the one f64
-        // AlmideMatrix (matrix_p2.rs's f32 fns delegate to the f64 ops),
-        // so the value IS this backend's flat f64 Matrix block.
         (TypeConstructorId::Matrix, [Ty::Float | Ty::Float32 | Ty::Float64]) => Some(SliceTy::Matrix),
         _ => None,
     }
 }
 
-// Reason-string name helpers (moved from lib.rs for the file budget).
 pub(crate) fn expr_kind_name(k: &IrExprKind) -> String {
     let dbg = format!("{k:?}");
     dbg.split(&[' ', '(', '{'][..]).next().unwrap_or("?").to_string()
@@ -228,9 +171,6 @@ pub(crate) fn ty_name(t: &Ty) -> String {
     dbg.split(&[' ', '(', '{'][..]).next().unwrap_or("?").to_string()
 }
 
-
-/// The unique module-qualified type whose key ends `.{name}` — or None
-/// (missing OR ambiguous; both refuse downstream, never guess).
 fn named_suffix_unique(types: &TypeTable, name: &str) -> Option<SliceTy> {
     if name.contains('.') {
         return None;

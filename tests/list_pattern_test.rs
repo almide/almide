@@ -1,10 +1,3 @@
-//! Fixed-arity list patterns on the structural wasm leg — the LAST
-//! lowering wall of the #1584 leg census (`pattern:List`). The shape:
-//! `match xs { [] => …, [a, b] => …, ys => … }` — the byte-LEN equality
-//! test plus per-element sub-patterns at payload slots. Byte-identity
-//! native ⇄ wasm on every form, including the census's own repro
-//! (spec/programs/option_first_even.almd).
-
 use std::path::Path;
 use std::process::Command;
 
@@ -62,8 +55,6 @@ fn list_patterns_are_byte_identical_across_targets() {
     assert!(native.status.success(), "{}", String::from_utf8_lossy(&native.stderr));
     assert_eq!(String::from_utf8_lossy(&native.stdout), WANT);
 
-    // Forced structural: a wall here is a hard error, so the leg cannot
-    // silently hand the shape back to the incumbent.
     let out = Command::new(almide_bin())
         .args(["build", src.to_str().unwrap(), "--target", "wasm", "-o"])
         .arg(dir.join("lp.wasm"))
@@ -81,7 +72,7 @@ fn list_patterns_are_byte_identical_across_targets() {
         .output()
         .expect("spawn");
     if !wasm.status.success() {
-        return; // wasmtime absent — the native half + forced build still ran
+        return;
     }
     assert_eq!(
         String::from_utf8_lossy(&wasm.stdout),

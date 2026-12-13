@@ -1,6 +1,3 @@
-//! Native nested sequence patterns expressed as ordinary checked IR.
-//! A row computes Option[bindings]; failed shape tests return None before
-//! any payload/index read. Its success body and its next row each occur once.
 use almide_ir::{visit_mut::{walk_expr_mut, IrMutVisitor}, *};
 use almide_lang::{intern::sym, types::{constructor::TypeConstructorId as TC, Ty}};
 use crate::lower::VariantLayouts;
@@ -55,9 +52,6 @@ fn irrefutable(p: &IrPattern) -> bool {
     }
 }
 
-// Exhaustive Boolean refinements need no wildcard row. Enumerate only the
-// finite Boolean part of the declared type; other fields stay abstract and
-// can be covered only by irrefutable patterns. Bound the expansion cost.
 fn boolean_cases(ty: &Ty) -> Option<Vec<IrPattern>> {
     match ty {
         Ty::Bool => Some([false, true].into_iter().map(|value| IrPattern::Literal {
@@ -152,9 +146,6 @@ fn bindings(p: &IrPattern, out: &mut Vec<(VarId, Ty)>) -> Option<()> {
     }
     Some(())
 }
-// The test of a pattern built of literals, binders, wildcards and tuples of
-// them, with every binder a wildcard, and each binder's projection of
-// `value`. `None` for any other pattern: its binders need a tag test first.
 fn projections(p: &IrPattern, value: &IrExpr, binds: &mut Vec<(VarId, IrExpr)>) -> Option<IrPattern> {
     match p {
         IrPattern::Bind { var, .. } => { binds.push((*var, value.clone())); Some(IrPattern::Wildcard) }
@@ -185,10 +176,6 @@ impl IrMutVisitor for Patterns<'_> {
 }
 impl Patterns<'_> {
     fn fresh(&mut self, ty: &Ty) -> VarId { self.vars.alloc_fresh("pattern_value", ty.clone(), Mutability::Let, None) }
-    // Disjoint Option tags can be selected before testing their payloads.
-    // Preserve the order and guards of all Some rows, and evaluate the
-    // subject once. This exposes exhaustive tuple refinements inside Some
-    // without reading a missing payload or inventing a wildcard fallback.
     fn option_rows(&mut self, subject: &IrExpr, arms: &[IrMatchArm]) -> Option<IrExpr> {
         let Ty::Applied(TC::Option, ts) = &subject.ty else { return None };
         let [ty] = &ts[..] else { return None };
@@ -226,8 +213,6 @@ impl Patterns<'_> {
         }
         let root = self.fresh(&subject.ty);
         let value = var(root, &subject.ty);
-        // Exhaustiveness makes the final row unconditional. Keep its binders,
-        // but do not manufacture a failed-test branch with unbound variables.
         let final_pattern = boolean_final_bindings(&last.pattern);
         let mut rest = self.pattern(&final_pattern, value.clone(), last.body.clone(), last.body.clone())?;
         for arm in init.iter().rev() {
@@ -236,7 +221,6 @@ impl Patterns<'_> {
                 continue;
             }
             let mut bs = Vec::new(); bindings(&arm.pattern, &mut bs)?;
-            // A dummy scalar keeps even a binder-free row's carrier concrete.
             let mut fields = vec![int(0)]; fields.extend(bs.iter().map(|(v, t)| var(*v, t)));
             let tuple_ty = Ty::Tuple(fields.iter().map(|e| e.ty.clone()).collect::<Vec<_>>().into());
             let option_ty = Ty::Applied(TC::Option, vec![tuple_ty.clone()].into());
@@ -261,14 +245,6 @@ impl Patterns<'_> {
         }
         Some(bind(root, subject.clone(), rest))
     }
-    // A row whose binders are plain projections of the subject (a tuple of
-    // literals, binders and wildcards, #4954): its test is a Bool, its body
-    // reads the binders as projections, so `if test then body else rest`
-    // holds the body and the next row once each. Carried as an Option of
-    // bindings instead, the let-bound branch has one leaf per literal test,
-    // and the lowering's tail duplication copied the next row into every
-    // leaf: a 7-row `match (state, ev)` over string literals grew to 111,504
-    // native ops (x3 per row) and the native test render ran for minutes.
     fn projection_row(&mut self, arm: &IrMatchArm, value: &IrExpr, rest: &IrExpr) -> Option<IrExpr> {
         let mut binds = Vec::new();
         let test = projections(&arm.pattern, value, &mut binds)?;

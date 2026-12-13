@@ -1,27 +1,3 @@
-// ══════════════════════════════════════════════════════════════
-// References & rename (#1470) — scope-aware occurrence resolution
-// ══════════════════════════════════════════════════════════════
-//
-// A binding-aware index over ONE document's value namespace: every `Ident`
-// expression, assignment target, and binder is resolved through a lexical
-// scope stack (shadowing-correct), keyed to the definition that governs it.
-// `textDocument/references` reads the index; `textDocument/rename` edits it —
-// and rename is guarded by a TOTAL-ACCOUNTING net: the resolver's occurrence
-// count for a name must equal the lexer's `Ident`-token count for that name
-// over the whole document, or the rename is REFUSED with the reason. A
-// traversal gap can therefore never silently miss an edit (the failure that
-// got the old textual rename withdrawn); it degrades to an honest refusal.
-//
-// Deliberate v1 scope: the VALUE namespace (params, let/var/guard-let
-// binders, lambda/for/match binders, top-level fns and lets). Types, record
-// fields, constructors, and module names refuse rename and answer references
-// with an empty set. Occurrences inside interpolation holes are indexed (the
-// scope walk descends into `${…}`) but their spans are hole-local, so a def
-// with an in-hole occurrence refuses rename — caught automatically by the
-// accounting net, since the lexer sees one InterpolatedString token there.
-
-/// One resolved occurrence of a definition (1-based line, 1-based char cols —
-/// `Span`'s coordinate system).
 struct RefOcc {
     def: usize,
     line: usize,
@@ -29,15 +5,11 @@ struct RefOcc {
     end_col: usize,
 }
 
-/// A definition site. `precise` means the NAME token's own span is known
-/// (directly from an `Ident` expr, or recovered by lexing the declaring
-/// line and finding exactly one candidate token); rename requires it.
 struct RefDef {
     name: crate::intern::Sym,
     line: usize,
     col: usize,
     precise: bool,
-    /// Kind label for refusal messages ("parameter", "function", …).
     kind: &'static str,
 }
 
@@ -45,12 +17,7 @@ struct RefDef {
 struct OccIndex {
     defs: Vec<RefDef>,
     occs: Vec<RefOcc>,
-    /// Value-namespace `Ident`s that resolved to NO local definition
-    /// (module names in `list.map`, undefined names) — counted per name so
-    /// the accounting net can balance the lexer's view.
     unresolved: std::collections::HashMap<crate::intern::Sym, usize>,
-    /// Occurrences whose span is hole-local (inside `${…}`) — counted per
-    /// DEF so rename can refuse; they are excluded from `occs`' edit set.
     in_hole: std::collections::HashMap<usize, usize>,
 }
 
@@ -68,7 +35,6 @@ impl<'a> OccWalker<'a> {
         self.scopes.iter().rev().find_map(|s| s.get(&name)).copied()
     }
 
-    /// Record a use-site occurrence for `name` at `span`.
     fn use_at(&mut self, name: crate::intern::Sym, span: Option<crate::ast::Span>) {
         match self.resolve(name) {
             Some(def) => {
@@ -77,8 +43,6 @@ impl<'a> OccWalker<'a> {
                     return;
                 }
                 let Some(s) = span else {
-                    // A synthesized node with no span cannot be edited —
-                    // poison the def so rename refuses.
                     self.idx.defs[def].precise = false;
                     return;
                 };
@@ -92,11 +56,6 @@ impl<'a> OccWalker<'a> {
         }
     }
 
-    /// Define `name` in the innermost scope. The name-token position is
-    /// recovered by LEXING the declaring line: comments and strings cannot
-    /// match, and more than one candidate token on the line means the
-    /// position is ambiguous → imprecise (rename refuses, references still
-    /// serve the use sites).
     fn define(&mut self, name: crate::intern::Sym, decl_span: Option<crate::ast::Span>, kind: &'static str) {
         let def_id = self.idx.defs.len();
         let (line, col, end_col, precise) = match decl_span {
@@ -115,9 +74,6 @@ impl<'a> OccWalker<'a> {
         self.scopes.last_mut().expect("scope stack never empty").insert(name, def_id);
     }
 
-    /// Lex the 1-based `span.line` and find the single `Ident` token whose
-    /// text is `name`. Returns 1-based char (col, end_col), or None when the
-    /// line is missing or the candidate is not unique.
     fn recover_name_token(&self, name: crate::intern::Sym, span: crate::ast::Span) -> Option<(usize, usize)> {
         let line_text = self.source_lines.get(span.line.saturating_sub(1))?;
         let tokens = crate::lexer::Lexer::tokenize(line_text);
@@ -125,7 +81,7 @@ impl<'a> OccWalker<'a> {
         for t in &tokens {
             if t.token_type == crate::lexer::TokenType::Ident && t.value == name.as_str() {
                 if hit.is_some() {
-                    return Option::None; // ambiguous — refuse precision
+                    return Option::None;
                 }
                 hit = Some((t.col, t.end_col));
             }
@@ -145,7 +101,6 @@ impl<'a> OccWalker<'a> {
             P::Ident { name } => self.define(*name, span, kind),
             P::Constructor { args, .. } => for a in args { self.bind_pattern(a, span, kind); },
             P::RecordPattern { fields, .. } => for f in fields {
-                // `{ x }` binds `x`; `{ x: p }` binds p's binders.
                 match &f.pattern {
                     Some(inner) => self.bind_pattern(inner, span, kind),
                     _ => self.define(f.name, span, kind),
@@ -167,7 +122,7 @@ impl<'a> OccWalker<'a> {
         use crate::ast::Stmt as S;
         match stmt {
             S::Let { name, value, span, .. } | S::Var { name, value, span, .. } => {
-                self.walk_expr(value); // RHS resolves against the OUTER binding
+                self.walk_expr(value);
                 self.define(*name, *span, "binding");
             }
             S::LetDestructure { pattern, value, span, .. } => {
@@ -176,12 +131,10 @@ impl<'a> OccWalker<'a> {
             }
             S::GuardLet { name, scrutinee, else_, fail, span, .. } => {
                 self.walk_expr(scrutinee);
-                // #4543: `else err(e) => …` binds `e` for the else only.
                 self.scoped(|w| {
                     if let Some(p) = fail { w.bind_pattern(p, *span, "match binder"); }
                     w.walk_expr(else_);
                 });
-                // binds for the REST of the enclosing block
                 self.define(*name, *span, "binding");
             }
             S::Assign { name, value, span } => {
@@ -206,9 +159,6 @@ impl<'a> OccWalker<'a> {
         }
     }
 
-    /// An occurrence whose own token span the AST does not carry (assignment
-    /// targets): recover it from the statement's line, imprecise-poisoning
-    /// the def when the token is ambiguous there.
     fn use_at_recovered(&mut self, name: crate::intern::Sym, span: Option<crate::ast::Span>) {
         let Some(def) = self.resolve(name) else {
             if self.in_hole_depth == 0 {
@@ -226,8 +176,6 @@ impl<'a> OccWalker<'a> {
         }
     }
 
-    /// Every expression kind lands in exactly one group here, so a new kind
-    /// is a compile error until it is placed.
     fn walk_expr(&mut self, expr: &crate::ast::Expr) {
         use crate::ast::ExprKind as E;
         match &expr.kind {
@@ -258,7 +206,6 @@ impl<'a> OccWalker<'a> {
         }
     }
 
-    /// The forms that bind names: each opens the scope its binders live in.
     fn walk_binding_form(&mut self, expr: &crate::ast::Expr) {
         use crate::ast::ExprKind as E;
         match &expr.kind {
@@ -307,12 +254,10 @@ impl<'a> OccWalker<'a> {
                 self.walk_expr(cond);
                 self.scoped(|w| w.walk_stmts(body));
             }
-            // `walk_expr` routes only the forms above here.
             _ => {}
         }
     }
 
-    /// The bounded and racing `fan` forms: an optional budget, then the arms.
     fn walk_fan_form(&mut self, expr: &crate::ast::Expr) {
         use crate::ast::ExprKind as E;
         match &expr.kind {
@@ -327,13 +272,10 @@ impl<'a> OccWalker<'a> {
                 self.walk_expr(mapper);
             }
             E::FanTimeout { deadline, body } => { self.walk_expr(deadline); self.walk_expr(body); }
-            // `walk_expr` routes only the forms above here.
             _ => {}
         }
     }
 
-    /// Literal aggregates — lists, tuples, maps, records — and the plain `fan`
-    /// forms: every element, in source order.
     fn walk_aggregate(&mut self, expr: &crate::ast::Expr) {
         use crate::ast::ExprKind as E;
         match &expr.kind {
@@ -346,12 +288,10 @@ impl<'a> OccWalker<'a> {
                 self.walk_expr(base);
                 for f in fields { self.walk_expr(&f.value); }
             }
-            // `walk_expr` routes only the forms above here.
             _ => {}
         }
     }
 
-    /// The remaining forms that bind nothing: walk their operands left to right.
     fn walk_operands(&mut self, expr: &crate::ast::Expr) {
         use crate::ast::ExprKind as E;
         match &expr.kind {
@@ -361,7 +301,6 @@ impl<'a> OccWalker<'a> {
                 for (_, a) in named_args { self.walk_expr(a); }
             }
             E::Member { object, .. } | E::OptionalChain { expr: object, .. } | E::TupleIndex { object, .. } => self.walk_expr(object),
-            // `scoped { … }`: the body is a Block, which opens its own scope.
             E::Scoped { body, .. } => self.walk_expr(body),
             E::IndexAccess { object, index } => { self.walk_expr(object); self.walk_expr(index); }
             E::Pipe { left, right } | E::Compose { left, right } | E::Binary { left, right, .. } => {
@@ -379,13 +318,11 @@ impl<'a> OccWalker<'a> {
             E::UnwrapOr { expr: e, fallback } => { self.walk_expr(e); self.walk_expr(fallback); }
             E::TypeAscription { expr: e, .. } => self.walk_expr(e),
             E::Range { start, end, .. } => { self.walk_expr(start); self.walk_expr(end); }
-            // `walk_expr` routes only the forms above here.
             _ => {}
         }
     }
 }
 
-/// Build the occurrence index for one analyzed document.
 fn build_occ_index(doc: &AnalyzedDoc) -> OccIndex {
     let mut w = OccWalker {
         source_lines: doc.source.lines().collect(),
@@ -393,7 +330,6 @@ fn build_occ_index(doc: &AnalyzedDoc) -> OccIndex {
         scopes: vec![Scope::new()],
         in_hole_depth: 0,
     };
-    // Pass 1: the whole top-level value namespace is mutually visible.
     for d in &doc.program.decls {
         match d {
             crate::ast::Decl::Fn { name, span, .. } => w.define(*name, *span, "function"),
@@ -401,7 +337,6 @@ fn build_occ_index(doc: &AnalyzedDoc) -> OccIndex {
             _ => {}
         }
     }
-    // Pass 2: bodies.
     for d in &doc.program.decls {
         match d {
             crate::ast::Decl::Fn { params, body, span, .. } => w.scoped(|w| {
@@ -419,13 +354,11 @@ fn build_occ_index(doc: &AnalyzedDoc) -> OccIndex {
     w.idx
 }
 
-/// The definition governing the UTF-16 `pos`, via the occurrence whose span
-/// contains it.
 fn def_at_position(idx: &OccIndex, doc: &AnalyzedDoc, pos: Position) -> Option<usize> {
     let lines: Vec<&str> = doc.source.lines().collect();
     let line_text = lines.get(pos.line as usize)?;
     let byte = utf16_col_to_byte(line_text, pos.character);
-    let char_col = line_text[..byte.min(line_text.len())].chars().count() + 1; // 1-based
+    let char_col = line_text[..byte.min(line_text.len())].chars().count() + 1;
     idx.occs.iter()
         .find(|o| o.line == pos.line as usize + 1 && o.col <= char_col && char_col <= o.end_col)
         .map(|o| o.def)
@@ -454,11 +387,7 @@ fn compute_references(doc: &AnalyzedDoc, pos: Position, uri: &Uri, include_decl:
         .collect()
 }
 
-/// Rename, or the REASON it is refused. Every refusal is a message the
-/// editor shows — a silent null reads as "broken", an explained refusal
-/// reads as a guardrail.
 fn compute_rename(doc: &AnalyzedDoc, pos: Position, new_name: &str, uri: &Uri) -> Result<WorkspaceEdit, String> {
-    // The new name must lex as exactly one plain identifier.
     let toks = crate::lexer::Lexer::tokenize(new_name);
     let idents: Vec<_> = toks.iter().filter(|t| t.token_type != crate::lexer::TokenType::EOF && t.token_type != crate::lexer::TokenType::Newline).collect();
     if idents.len() != 1 || idents[0].token_type != crate::lexer::TokenType::Ident || idents[0].value != new_name {
@@ -474,10 +403,6 @@ fn compute_rename(doc: &AnalyzedDoc, pos: Position, new_name: &str, uri: &Uri) -
     if let Some(n) = idx.in_hole.get(&def) {
         return Err(format!("'{}' occurs {n} time(s) inside string interpolation — rename there is not span-precise yet", d.name));
     }
-    // TOTAL ACCOUNTING: every Ident token in the document spelling this name
-    // must be accounted for by the resolver (this def, a shadowing def, or a
-    // recorded unresolved use). A mismatch means the scope walk missed a
-    // site — refuse rather than risk a partial rename.
     let lexer_count = crate::lexer::Lexer::tokenize(&doc.source).iter()
         .filter(|t| t.token_type == crate::lexer::TokenType::Ident && t.value == d.name.as_str())
         .count();
@@ -485,16 +410,13 @@ fn compute_rename(doc: &AnalyzedDoc, pos: Position, new_name: &str, uri: &Uri) -
         + idx.unresolved.get(&d.name).copied().unwrap_or(0)
         + idx.defs.iter().enumerate()
             .filter(|(i, dd)| dd.name == d.name && !dd.precise && *i != def)
-            .count(); // an imprecise same-named def still owns its (uncounted) decl token
+            .count();
     if lexer_count != resolver_count {
         return Err(format!(
             "rename refused: {lexer_count} occurrence(s) of '{}' in the document but only {resolver_count} resolved — the resolver cannot yet account for every site, and a partial rename corrupts code",
             d.name
         ));
     }
-    // Collision guard: the new name must not be bound or used anywhere the
-    // renamed symbol appears (conservative — refuses some legal renames,
-    // never permits a capturing one).
     let clash = idx.defs.iter().any(|dd| dd.name.as_str() == new_name)
         || idx.unresolved.keys().any(|n| n.as_str() == new_name);
     if clash {
@@ -516,10 +438,6 @@ fn compute_rename(doc: &AnalyzedDoc, pos: Position, new_name: &str, uri: &Uri) -
         .collect();
     edits.sort_by_key(|e| (e.range.start.line, e.range.start.character));
     edits.dedup_by_key(|e| (e.range.start.line, e.range.start.character));
-    // clippy::mutable_key_type fires on `Uri` keys throughout this server —
-    // a false positive here: lsp_types::Uri hashes by its string form and
-    // nothing mutates a key in place (the pre-existing documents/analyzed
-    // maps carry the same shape).
     #[allow(clippy::mutable_key_type)]
     let mut changes = std::collections::HashMap::new();
     changes.insert(uri.clone(), edits);

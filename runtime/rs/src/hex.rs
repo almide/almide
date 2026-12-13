@@ -1,5 +1,3 @@
-// hex — lowercase / uppercase hex encoding/decoding.
-
 const ALMIDE_LOWER: &[u8; 16] = b"0123456789abcdef";
 const ALMIDE_UPPER: &[u8; 16] = b"0123456789ABCDEF";
 

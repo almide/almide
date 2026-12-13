@@ -1,52 +1,3 @@
-//! Every runtime error text embeds the program's text through `err_text`
-//! (C-418, #4126, security table row 21).
-//!
-//! C-418 escapes the control and bidi characters of the user data an error
-//! text embeds, so a path holding `\n` cannot forge a log line and one holding
-//! ESC cannot drive the reader's terminal. The rule is one function
-//! (`almide_base::err_text`), and it holds only where it is called. This gate
-//! finds the places it is not, by reading the runtime's own source: it is
-//! derived from the code, not from a list of functions.
-//!
-//! What it reads: every `.rs` file of the native runtime (`runtime/rs/src`),
-//! the shared cores (`crates/almide-rt-core/src`), the embedded wasm host
-//! (`crates/almide-wasm-run/src`) and the interp oracle
-//! (`crates/almide-interp/src`); generated files and `#[cfg(test)]` code
-//! excluded.
-//!
-//! What it asks, per function:
-//!
-//! * TEXT is a parameter whose type is text (`str`, `String`, `AlmideString`,
-//!   `Path`, `PathBuf`, `OsStr`, `OsString`, or a container of them) — a
-//!   `&'static str` is the runtime's own literal and is not — and a local
-//!   bound from text (`let raw = &s[i..]`, `let p = path.trim()`, a `format!`
-//!   that interpolates text).
-//! * A call passes text on only through the parameters whose text reaches the
-//!   callee's result: each function's SUMMARY, computed from its body to a
-//!   fixpoint. The escaper's two entry points (`almide_rt_errtext_escape` /
-//!   `_quote`) pass nothing on, so neither does `fs_q(s) =
-//!   almide_rt_errtext_quote(s)`, while a helper that formats its operand raw
-//!   passes it on to its caller's error.
-//! * An ERROR VALUE is the argument of `Err(..)`, of `.ok_or(..)`, the result
-//!   of the closure given to `.map_err(..)` / `.ok_or_else(..)`, and the
-//!   message of `panic!`.
-//! * The gate fails on every error value that carries text: the text reaches
-//!   the error raw, formatted with `{:?}` (Rust's escaping is not C-418's: it
-//!   differs on every leg that is not Rust, and it quotes), or through a
-//!   quoting loop of its own (`out.push(c)` makes `out` text: only the one
-//!   rule escapes). A text handed back unchanged (`Err(e)`,
-//!   `.ok_or(err.to_string())`) is the program's own value and embeds nothing;
-//!   the error a `.map_err` closure receives is its producer's, gated there.
-//!   A structured error (`Err((path, e))`) is not a text yet; the gate meets
-//!   it where a function formats it. A function that returns no text passes
-//!   none on.
-//!
-//! The analysis is local to a function and does not follow fields or values
-//! read from guest memory; a text that reaches an error that way is held by the
-//! cross-target fixtures of C-418 instead. The control
-//! `control_a_raw_operand_and_a_debug_operand_are_caught` runs the same
-//! analysis over twins of the real shapes and requires each to be caught.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -65,7 +16,6 @@ const SOURCES: [&str; 4] = [
     "crates/almide-interp/src",
 ];
 
-/// The ONE escaper's entry points (crates/almide-base/src/err_text.rs).
 const ESCAPE_ROOTS: [&str; 2] = ["almide_rt_errtext_escape", "almide_rt_errtext_quote"];
 
 const TEXT_TYPES: [&str; 7] = [
@@ -118,8 +68,6 @@ fn last_segment(path: &syn::Path) -> String {
         .unwrap_or_default()
 }
 
-/// A function's tail expression: the last statement of its block when that
-/// is an expression without `;`, looked through blocks and parentheses.
 fn tail(block: &syn::Block) -> Option<&Expr> {
     match block.stmts.last()? {
         Stmt::Expr(e, None) => Some(peel(e)),
@@ -139,9 +87,6 @@ fn peel(e: &Expr) -> &Expr {
     }
 }
 
-/// The text parameters of a signature, by position among its typed
-/// parameters: a `&'static str` is a literal of the runtime's own (a call
-/// name such as `"unix.write_fds"`), never the program's data, so it is not one.
 fn text_params(sig: &syn::Signature) -> Vec<Option<String>> {
     sig.inputs
         .iter()
@@ -159,12 +104,6 @@ fn text_params(sig: &syn::Signature) -> Vec<Option<String>> {
         .collect()
 }
 
-/// What the analysis knows of every function it read: by name, the
-/// positions of the text parameters whose text reaches the function's result
-/// unescaped (its SUMMARY). The escaper roots have an empty summary by
-/// definition; every other summary is computed from the function's body, to a
-/// fixpoint, so `fs_q(s) = almide_rt_errtext_quote(s)` has an empty one and a
-/// helper that formats its operand raw has that operand in its own.
 struct FnFacts {
     summaries: BTreeMap<String, BTreeSet<usize>>,
 }
@@ -208,8 +147,6 @@ impl FnFacts {
             let mut grew = false;
             for (sig, block) in &defs {
                 let name = sig.ident.to_string();
-                // A function that does not return text cannot pass text on
-                // (`fn fields(half: &str) -> Option<Vec<i64>>`).
                 let returns_text =
                     matches!(&sig.output, syn::ReturnType::Type(_, ty) if is_text_type(ty));
                 if ESCAPE_ROOTS.contains(&name.as_str()) || !returns_text {
@@ -233,7 +170,6 @@ impl FnFacts {
     }
 }
 
-/// Does `param`'s text reach the result of `block` (its tail or a `return`)?
 fn result_carries(facts: &FnFacts, param: &str, block: &syn::Block) -> bool {
     let mut sink = Vec::new();
     let mut s = Scan {
@@ -249,7 +185,6 @@ fn result_carries(facts: &FnFacts, param: &str, block: &syn::Block) -> bool {
     tail_text || s.returns_text
 }
 
-/// Methods that keep a text a text (`s.trim()` is still `s`'s bytes).
 const TEXT_KEEPING_METHODS: &[&str] = &[
     "to_string",
     "to_owned",
@@ -307,18 +242,15 @@ const TEXT_KEEPING_METHODS: &[&str] = &[
     "and_then",
 ];
 
-/// One function's analysis.
 struct Scan<'a> {
     facts: &'a FnFacts,
     text: BTreeSet<String>,
     file: String,
     func: String,
     findings: &'a mut Vec<String>,
-    /// Set when a `return` carries text (the summary pass reads it).
     returns_text: bool,
 }
 
-/// The arguments of a format-like macro: (template, inline captures, args).
 fn format_parts(m: &syn::Macro) -> Option<(String, Vec<String>, Vec<Expr>)> {
     let args = m
         .parse_body_with(syn::punctuated::Punctuated::<Expr, syn::Token![,]>::parse_terminated)
@@ -341,7 +273,6 @@ fn format_parts(m: &syn::Macro) -> Option<(String, Vec<String>, Vec<Expr>)> {
     Some((template, captures, rest))
 }
 
-/// The inline captures of a format template (`{raw}`, `{s:?}` -> `raw`, `s`).
 fn format_captures(template: &str) -> Vec<String> {
     let mut captures = Vec::new();
     let mut chars = template.chars().peekable();
@@ -370,7 +301,6 @@ fn macro_name(m: &syn::Macro) -> String {
 }
 
 impl Scan<'_> {
-    /// Does `e`'s value carry text that has not been through an escaper?
     fn carries(&self, e: &Expr) -> bool {
         match e {
             Expr::Path(p) => p
@@ -386,7 +316,6 @@ impl Scan<'_> {
             Expr::Binary(b) if matches!(b.op, syn::BinOp::Add(_)) => {
                 self.carries(&b.left) || self.carries(&b.right)
             }
-            // `(halves.next(), halves.next())`, `[a, b]`: a part carries.
             Expr::Tuple(t) => t.elems.iter().any(|e| self.carries(e)),
             Expr::Array(a) => a.elems.iter().any(|e| self.carries(e)),
             Expr::MethodCall(m) => {
@@ -394,7 +323,6 @@ impl Scan<'_> {
                 if TEXT_KEEPING_METHODS.contains(&name.as_str()) {
                     return self.carries(&m.receiver) || m.args.iter().any(|a| self.carries(a));
                 }
-                // A method of the runtime's own: through its summary.
                 self.facts.summaries.get(&name).is_some_and(|sum| {
                     m.args
                         .iter()
@@ -408,13 +336,11 @@ impl Scan<'_> {
                 };
                 let name = last_segment(&p.path);
                 match self.facts.summaries.get(&name) {
-                    // A function of the runtime's own: through its summary.
                     Some(sum) => c
                         .args
                         .iter()
                         .enumerate()
                         .any(|(i, a)| sum.contains(&i) && self.carries(a)),
-                    // `String::from`, `PathBuf::from`, `Path::new`, `Some(..)`, …
                     None => {
                         matches!(
                             name.as_str(),
@@ -437,8 +363,6 @@ impl Scan<'_> {
         }
     }
 
-    /// A `format!`-like macro carries text when an argument or an inline
-    /// capture does, or when it formats a text with `{:?}`.
     fn macro_carries(&self, m: &syn::Macro) -> bool {
         if !matches!(macro_name(m).as_str(), "format" | "panic" | "format_args") {
             return false;
@@ -450,14 +374,9 @@ impl Scan<'_> {
     }
 
     fn error_value(&mut self, e: &Expr, site: &str) {
-        // A text handed back unchanged — `option.to_result(o, err)`'s `err`, a
-        // collected `Err(e)` — is the program's own value: nothing is embedded
-        // in a text of the runtime's.
         if is_pass_through(e) {
             return;
         }
-        // A structured error (`Err((rel.to_string(), e))`) is not a text yet:
-        // the text is made where a caller formats it, and gated there.
         if matches!(peel(e), Expr::Tuple(_) | Expr::Struct(_)) {
             return;
         }
@@ -475,8 +394,6 @@ impl Scan<'_> {
         }
     }
 
-    /// Bind every name `pat` introduces: text when `from_text`, otherwise
-    /// not (a shadowing binding clears an earlier text of the same name).
     fn bind(&mut self, pat: &Pat, from_text: bool) {
         let mut names = Vec::new();
         pat_idents(pat, &mut names);
@@ -490,8 +407,6 @@ impl Scan<'_> {
     }
 }
 
-/// A bare name, or one through methods that keep it as it is (`err.to_string()`,
-/// `e.clone()`, `msg.into()`).
 fn is_pass_through(e: &Expr) -> bool {
     match peel(e) {
         Expr::Path(p) => p.path.get_ident().is_some(),
@@ -507,7 +422,6 @@ fn is_pass_through(e: &Expr) -> bool {
     }
 }
 
-/// Every identifier a pattern binds (`(a, b)`, `Some(x)`, `S { f, .. }`, …).
 fn pat_idents(p: &Pat, out: &mut Vec<String>) {
     match p {
         Pat::Ident(i) => {
@@ -539,9 +453,6 @@ impl<'ast> Visit<'ast> for Scan<'_> {
         self.bind(&l.pat, from_text);
     }
 
-    // A pattern matched against text binds text: `for p in paths`,
-    // `if let Some((a, b)) = s.split_once(..)`, a `match` arm, and the
-    // parameters of a closure given to a method of text (`s.split(..).map(|p| ..)`).
     fn visit_expr_for_loop(&mut self, f: &'ast syn::ExprForLoop) {
         let from_text = self.carries(&f.expr);
         self.visit_expr(&f.expr);
@@ -550,8 +461,6 @@ impl<'ast> Visit<'ast> for Scan<'_> {
     }
 
     fn visit_expr_closure(&mut self, c: &'ast syn::ExprClosure) {
-        // A closure parameter typed as text is text (`|s: &str| ..`); the
-        // error a `.map_err` closure receives is its producer's, not one.
         for p in &c.inputs {
             if matches!(p, Pat::Type(t) if is_text_type(&t.ty)) {
                 self.bind(p, true);
@@ -588,9 +497,6 @@ impl<'ast> Visit<'ast> for Scan<'_> {
     }
 
     fn visit_expr_method_call(&mut self, m: &'ast syn::ExprMethodCall) {
-        // Writing text into a buffer makes the buffer text: `out.push(c)` for
-        // a `c` of the program's text. So a hand-rolled quoting loop is not
-        // an escaper unless it goes through err_text; only the one rule is.
         if matches!(
             m.method.to_string().as_str(),
             "push" | "push_str" | "extend" | "insert" | "insert_str"
@@ -656,8 +562,6 @@ impl<'ast> Visit<'ast> for Scan<'_> {
             self.findings
                 .push(format!("{} :: {} :: panic!: {shown}", self.file, self.func));
         }
-        // The arguments of a format-like macro are expressions too: an `Err`
-        // built inside one is still an error value.
         if let Some((_, _, args)) = format_parts(m) {
             for a in &args {
                 self.visit_expr(a);
@@ -672,7 +576,6 @@ impl<'ast> Visit<'ast> for Scan<'_> {
         visit::visit_expr_return(self, r);
     }
 
-    // A nested fn is its own scope.
     fn visit_item_fn(&mut self, _: &'ast syn::ItemFn) {}
 }
 
@@ -716,8 +619,6 @@ impl<'ast> Visit<'ast> for PerFn<'_> {
     }
 }
 
-/// The findings over `(label, source)` files, the summaries derived from all
-/// of them.
 fn findings_in(files: &[(String, String)]) -> Vec<String> {
     let parsed: Vec<(String, syn::File)> = files
         .iter()
@@ -770,9 +671,6 @@ fn every_runtime_error_text_embeds_text_through_err_text() {
     );
 }
 
-/// The control: the analysis catches each shape it claims to, in twins of
-/// the real ones, with the real sources present so the summaries are the real
-/// ones — and it passes the escaped originals.
 #[test]
 fn control_a_raw_operand_and_a_debug_operand_are_caught() {
     let twins = r#"

@@ -1,43 +1,3 @@
-//! A `Value` built and consumed exactly once by a known consumer is not
-//! materialized.
-//!
-//! Two rewrites, both over the ROOT program (one var table, one binding site
-//! per id — the `sink_inline` discipline), both read off the shape of the
-//! code; no user function is named, and no stdlib function either: what a
-//! stdlib function is to a `Value` (a constructor of one kind, a reader of
-//! one kind at a key, the JSON parse, the JSON text) is its `@value_op`
-//! declaration in the embedded stdlib source ([`declared_value_op`]). The
-//! names below (`value.int`, `json.parse`, ..) are the functions that carry
-//! the declaration today.
-//!
-//! **Reader.** A parsed document whose every use reads a scalar at a static
-//! key path is read off the text by one scan of it; `read.rs` holds the
-//! rule, the plan and the rewrite.
-//!
-//! **Writer.** `json.stringify(value.array(xs |> list.map((x) => g(x))))`,
-//! where the tail of `g` is a constructor tree (`value.object` /
-//! `value.array` literals over `value.int` / `value.bool` / `value.string` /
-//! `value.null`, and calls to other such functions), writes the text
-//! directly: `g` gets a writer twin (`__almd_json_text_<g>`) with the same
-//! parameters and statements whose tail is one interpolation, the field
-//! expressions its holes IN SOURCE ORDER, and the site becomes
-//! `json.__array_text(xs |> list.map((x) => twin(x)))`. Each hole is
-//! evaluated exactly where its constructor argument was, so effects and
-//! aborts keep their order; the text between them is pure. A sub-value the
-//! pass cannot see through is a hole holding `json.stringify(<it>)`, the
-//! runtime writer's own answer. A key or a literal that needs an escape, a
-//! repeated key and a string hole that is not an Int or a Bool leave that
-//! constructor to the runtime writer. A `let`-bound array is rewritten
-//! where it is bound (nothing moves), when its only use is the stringify.
-//! A lone tree written once is left alone: nothing per element to save.
-//!
-//! Both kernels are functions of the `json` module, kept live by
-//! `bundled_reach::REWRITE_INSERTED` once the call they replace
-//! (`json.parse`, `json.stringify`) is live, stamped `@on_demand` here and so
-//! dropped after mono when no rewrite named them.
-//!
-//! Ablation: `ALMIDE_VALUE_FUSE_OFF=1` skips the pass.
-
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 
@@ -54,16 +14,10 @@ mod read;
 
 const ARRAY_WRITER: &str = "__array_text";
 
-/// The kernels and their helpers (`__jr_*`) in the `json` module.
 fn is_kernel(name: &str) -> bool {
     name == read::SPANS || name == "__rows" || name.starts_with("__leaf_") || name == ARRAY_WRITER || name.starts_with("__jr_")
 }
 
-/// Stamps the kernels `@on_demand`: `bundled_reach` keeps them live for
-/// every program whose `json.parse` / `json.stringify` is live, and
-/// `on_demand::prune_unreached` drops
-/// them after mono unless a rewrite named them. Runs whether or not the
-/// rewrites do.
 pub(crate) fn stamp_kernels(program: &mut IrProgram) {
     for m in program.modules.iter_mut().filter(|m| m.name.as_str() == "json") {
         for f in m.functions.iter_mut().filter(|f| is_kernel(f.name.as_str())) {
@@ -88,7 +42,6 @@ pub(crate) fn fuse_value_round_trips(program: &mut IrProgram) {
     let readers = if reader_live { read::reader_fns(&program.functions) } else { read::Readers::new() };
     let mut writers: HashSet<Sym> = HashSet::new();
     if writer_live {
-        // A producer may call another producer: grow to the fixpoint.
         loop {
             let before = writers.len();
             for f in &program.functions {
@@ -118,7 +71,6 @@ pub(crate) fn fuse_value_round_trips(program: &mut IrProgram) {
     for f in functions.iter_mut() {
         cx.visit_expr_mut(&mut f.body);
     }
-    // Twins, and the twins their bodies call.
     let mut built: HashSet<Sym> = HashSet::new();
     while let Some(name) = cx.twins_wanted.pop() {
         if !built.insert(name) {
@@ -137,9 +89,6 @@ pub(crate) fn fuse_value_round_trips(program: &mut IrProgram) {
     functions.extend(new_funcs);
 }
 
-// ── shapes ──────────────────────────────────────────────────────────────
-
-/// A JSON kind of a `Value`, as `@value_op` spells it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum ValueKind {
     Null,
@@ -151,18 +100,6 @@ pub(crate) enum ValueKind {
     Object,
 }
 
-/// What a stdlib fn declared `@value_op(..)` is to a `Value`.
-///
-/// * `@value_op("make", K)`: the `Value` of kind `K` holding its one
-///   argument (none for `"null"`).
-/// * `@value_op("get")`: `some` of the member at the key (2nd argument) when
-///   the 1st is an Object that has it, `none` otherwise.
-/// * `@value_op("get", K)`: that member's payload when it is of kind `K`,
-///   `none` otherwise.
-/// * `@value_op("as", K)`: `ok` of the argument's payload when it is of kind
-///   `K`, `err` otherwise.
-/// * `@value_op("parse")`: the `Value` a JSON text denotes, or `err`.
-/// * `@value_op("text")`: the compact JSON text of a `Value`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum ValueOp {
     Make(ValueKind),
@@ -198,9 +135,6 @@ fn value_op_of(args: &[&str]) -> Option<ValueOp> {
     })
 }
 
-/// The `@value_op` the embedded stdlib source declares on `module.func`.
-/// Read from the stdlib's own text, so a module of another origin that
-/// carries the attribute declares nothing here.
 pub(crate) fn declared_value_op(module: &str, func: &str) -> Option<ValueOp> {
     type Table = HashMap<(Sym, Sym), Option<ValueOp>>;
     static CACHE: OnceLock<Mutex<Table>> = OnceLock::new();
@@ -230,20 +164,12 @@ pub(crate) fn declared_value_op(module: &str, func: &str) -> Option<ValueOp> {
     made
 }
 
-/// The stdlib fn declared `@value_op` as `op` (the first, in bundled-module
-/// order), as the `module.fn` a built call names: a rewrite that must SPELL
-/// a declared op (the null a scan answers where the document is absent)
-/// finds it the way a reader recognises it, not by a name.
 fn op_fn(op: ValueOp) -> Option<(Sym, Sym)> {
     static FOUND: OnceLock<Mutex<HashMap<ValueOp, Option<(Sym, Sym)>>>> = OnceLock::new();
     let cache = FOUND.get_or_init(Default::default);
     if let Some(hit) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(&op) {
         return *hit;
     }
-    // Only a module whose source spells the attribute can declare the op: the
-    // others are never parsed. Parsing every bundled module to find one
-    // declaration was most of what a `json.parse` program's build spent past
-    // the program itself (#4695).
     let attr = format!("@{VALUE_OP_ATTR}");
     let found = almide_lang::stdlib_info::BUNDLED_MODULES.iter().find_map(|m| {
         let source = almide_lang::stdlib_info::bundled_source(m).filter(|s| s.contains(attr.as_str()))?;
@@ -257,7 +183,6 @@ fn op_fn(op: ValueOp) -> Option<(Sym, Sym)> {
     found
 }
 
-/// The arguments of a call to a stdlib fn declared `@value_op` as `op`.
 fn op_call(e: &IrExpr, op: ValueOp) -> Option<&[IrExpr]> {
     match &e.kind {
         IrExprKind::Call { target: CallTarget::Module { module: m, func: f, .. }, args, .. }
@@ -273,7 +198,6 @@ fn make_call(e: &IrExpr, kind: ValueKind) -> Option<&[IrExpr]> {
     op_call(e, ValueOp::Make(kind))
 }
 
-/// `<the declared JSON text fn>(<x>)` → (the fn, `x`).
 fn text_of_call(e: &IrExpr) -> Option<(&CallTarget, &IrExpr)> {
     let [x] = op_call(e, ValueOp::Text)? else { return None };
     let IrExprKind::Call { target, .. } = &e.kind else { return None };
@@ -303,7 +227,6 @@ fn is_value_ty(ty: &Ty) -> bool {
     matches!(ty, Ty::Named(n, args) if n.as_str() == "Value" && args.is_empty())
 }
 
-/// A body is the tail of an empty block as much as it is itself.
 fn tail(e: &IrExpr) -> &IrExpr {
     match &e.kind {
         IrExprKind::Block { stmts, expr: Some(t) } if stmts.is_empty() => tail(t),
@@ -330,7 +253,6 @@ fn is_literal_ctor(e: &IrExpr) -> bool {
     make_call(e, ValueKind::Object).is_some_and(literal) || make_call(e, ValueKind::Array).is_some_and(literal)
 }
 
-/// A function whose tail is a constructor tree the writer can spell.
 fn writer_fn(f: &IrFunction, writers: &HashSet<Sym>) -> bool {
     if !plain_fn(f) || !is_value_ty(&f.ret_ty) {
         return false;
@@ -344,14 +266,9 @@ fn writer_fn(f: &IrFunction, writers: &HashSet<Sym>) -> bool {
     (is_literal_ctor(t) || producer_call) && renamable(&f.body) && Spell { writers, wanted: None, text: None }.text_of(t).is_some()
 }
 
-// ── the writer's spelling of a constructor tree ─────────────────────────
-
 struct Spell<'a> {
     writers: &'a HashSet<Sym>,
-    /// `None` while only asking whether a tree can be spelled.
     wanted: Option<&'a mut Vec<Sym>>,
-    /// The declared JSON text fn the rewritten site called: what a hole the
-    /// writer cannot see through calls. `None` while only asking.
     text: Option<&'a CallTarget>,
 }
 
@@ -376,20 +293,16 @@ fn text_call(target: CallTarget, arg: IrExpr) -> IrExpr {
     str_expr(IrExprKind::Call { target, args: vec![arg], type_args: vec![] }, span)
 }
 
-/// A call to one of this pass's own kernels in the `json` module.
 fn kernel_call(func: &str, arg: IrExpr) -> IrExpr {
     text_call(CallTarget::Module { module: sym("json"), func: sym(func), def_id: None }, arg)
 }
 
 impl Spell<'_> {
-    /// The text of the Value `e` as interpolation parts, or `None` when `e`
-    /// is not a shape the writer spells.
     fn text_of(&mut self, e: &IrExpr) -> Option<Vec<IrStringPart>> {
         let mut parts = Vec::new();
         self.spell(e, &mut parts).then_some(parts)
     }
 
-    /// A sub-value: spelled, or left to the runtime writer as one hole.
     fn value(&mut self, e: &IrExpr, parts: &mut Vec<IrStringPart>) {
         let mut own = Vec::new();
         if self.spell(e, &mut own) {
@@ -438,7 +351,6 @@ impl Spell<'_> {
                 lit(parts, "]");
                 return true;
             }
-            // value.array(xs |> list.map((x) => g(x))) over a producer g
             let Some([src, f]) = module_call(arg, "list", "map") else { return false };
             let IrExprKind::Lambda { params, body, lambda_id } = &f.kind else { return false };
             let [(p, _)] = params.as_slice() else { return false };
@@ -538,8 +450,6 @@ impl Spell<'_> {
     }
 }
 
-// ── the rewrite ─────────────────────────────────────────────────────────
-
 struct Fuser<'a> {
     vt: &'a mut VarTable,
     readers: &'a read::Readers,
@@ -549,8 +459,6 @@ struct Fuser<'a> {
     writer_live: bool,
     new_funcs: Vec<IrFunction>,
     twins_wanted: Vec<Sym>,
-    /// The declared JSON text fn of the stringify site being rewritten (and
-    /// of the twins it wants).
     text_fn: Option<CallTarget>,
     counter: u32,
 }
@@ -578,7 +486,6 @@ fn occurrences_in(stmts: &[IrStmt], tail: Option<&IrExpr>, var: VarId) -> usize 
     c.n
 }
 
-/// Replaces every read of `from` with a copy of `to`.
 struct Subst<'e> {
     from: VarId,
     to: &'e IrExpr,
@@ -594,8 +501,6 @@ impl IrMutVisitor for Subst<'_> {
     }
 }
 
-/// Gives every variable a copied body binds a fresh id (`sink_inline`'s
-/// rule: binding sites are met before their uses in walk order).
 struct Rename<'v> {
     vt: &'v mut VarTable,
     map: HashMap<VarId, VarId>,
@@ -648,8 +553,6 @@ impl IrMutVisitor for Rename<'_> {
     }
 }
 
-/// Only `let`, destructuring, expression, guard and comment statements name
-/// their variables where `Rename` rewrites them.
 fn renamable(e: &IrExpr) -> bool {
     struct Scan {
         ok: bool,
@@ -710,8 +613,6 @@ fn own_param(var: VarId, name: Sym, ty: Ty) -> IrParam {
 }
 
 impl Fuser<'_> {
-    /// `let d = <tree>` read once, by `json.stringify(d)`: the bind holds
-    /// the text and the stringify reads it.
     fn fuse_bound_trees(&mut self, stmts: &mut [IrStmt], tail: &mut Option<Box<IrExpr>>) {
         for i in 0..stmts.len() {
             let (head, rest) = stmts.split_at_mut(i + 1);
@@ -745,12 +646,6 @@ impl Fuser<'_> {
         }
     }
 
-    /// The Value expression `e` as the String expression that is its text.
-    /// At a `json.stringify` site (`site`) only an array of produced records
-    /// is taken — `value.array(xs |> list.map((x) => g(x)))` — where the
-    /// tree not built is one per element; a lone tree written once would
-    /// trade a few constructor calls for a longer interpolation and gain
-    /// nothing. Inside a twin every spelled shape is taken.
     fn spelled(&mut self, e: &IrExpr, site: bool) -> Option<IrExpr> {
         if site && !make_call(e, ValueKind::Array).is_some_and(|a| matches!(a, [x] if module_call(x, "list", "map").is_some())) {
             return None;
@@ -765,8 +660,6 @@ impl Fuser<'_> {
         })
     }
 
-    /// The writer twin of producer `src`: the same parameters and
-    /// statements under fresh ids, the tail tree spelled as text.
     fn twin(&mut self, src: &IrFunction) -> IrFunction {
         let mut body = src.body.clone();
         let mut params = src.params.clone();
@@ -792,12 +685,10 @@ impl Fuser<'_> {
     }
 }
 
-/// Counts (`text` unset) or rewrites (`text` set) `json.stringify(<var>)`.
 struct StringifyOf {
     var: VarId,
     text: Option<VarId>,
     hits: usize,
-    /// The text fn the counted site calls.
     target: Option<CallTarget>,
 }
 
@@ -829,8 +720,6 @@ impl IrMutVisitor for Fuser<'_> {
         if self.reader_live {
             self.fuse_inline_doc(e);
         }
-        // Outermost first: a block's bound forms are rewritten where they
-        // are bound before the inline forms inside them are looked at.
         if let IrExprKind::Block { stmts, expr } = &mut e.kind {
             if self.reader_live {
                 self.fuse_bound_docs(stmts, expr);
@@ -868,10 +757,6 @@ mod tests {
         ("object", ValueKind::Object),
     ];
 
-    /// The family is declared whole: a constructor per kind, and for every
-    /// kind that has a payload the read at a key and the read of the value
-    /// itself. The pass asks for a kind, never for a name, so a cell missing
-    /// here is a shape it silently stops seeing.
     #[test]
     fn the_value_family_declares_every_cell() {
         for (name, kind) in KINDS {
@@ -887,9 +772,6 @@ mod tests {
         assert_eq!(declared_value_op("json", "stringify"), Some(ValueOp::Text));
     }
 
-    /// A fn without the declaration is nothing to the pass, whatever its
-    /// name or module: the pretty writer, a merge, the pass's own kernels, a
-    /// module the stdlib does not embed.
     #[test]
     fn an_undeclared_fn_is_no_value_op() {
         for (m, f) in [
@@ -908,9 +790,6 @@ mod tests {
         }
     }
 
-    /// Every `@value_op` in the embedded stdlib is one the reader
-    /// understands and sits on a fn of the arity its role has: a malformed
-    /// declaration would otherwise read as "no declaration" and say nothing.
     #[test]
     fn every_declaration_in_the_stdlib_is_well_formed() {
         let mut seen = 0;
@@ -932,7 +811,6 @@ mod tests {
                 assert_eq!(params.len(), arity, "{module}.{name} is declared {op:?}");
             }
         }
-        // 7 constructors, 6 keyed kind reads, the keyed read, 6 kind reads, parse, text.
         assert_eq!(seen, 22, "the declared family changed size: extend the_value_family_declares_every_cell with it");
     }
 

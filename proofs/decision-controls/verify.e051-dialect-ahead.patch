@@ -3,7 +3,7 @@
 diff --git a/crates/almide-frontend/src/dialect_check.rs b/crates/almide-frontend/src/dialect_check.rs
 --- a/crates/almide-frontend/src/dialect_check.rs
 +++ b/crates/almide-frontend/src/dialect_check.rs
-@@ -31,7 +31,7 @@
+@@ -17,7 +17,7 @@ pub fn check_dialect_stamp_in(
  ) {
      check_regrouped_coalesce(module, program, diagnostics);
      let Some(stamp) = program.dialect else { return };

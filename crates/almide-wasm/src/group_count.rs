@@ -1,9 +1,3 @@
-//! `map.map(list.group_by(xs, key), (group) => list.len(group))` needs
-//! only each group's count, not its list of elements. The key callback
-//! still runs once per source element in the original order. The removed
-//! callback is exactly list.len of its sole parameter: no effects, capture,
-//! trap, or additional reads may disappear with the group lists.
-
 use almide_ir::{CallTarget, IrExpr, IrExprKind};
 use wasm_encoder::{BlockType, MemArg};
 
@@ -26,9 +20,6 @@ fn group_count_parts<'e>(m: &'e IrExpr, count: &IrExpr) -> Option<(&'e IrExpr, &
     (params.len() == 1).then_some((xs, key))
 }
 
-/// The mapper is the only remaining user callback. It may have effects or
-/// abort: neither an identity key nor list.len can observe or abort between
-/// its invocations. Stored scalar keys retain value semantics under COW.
 fn mapped_identity_source<'e>(xs: &'e IrExpr, key: &IrExpr) -> Option<(&'e IrExpr, &'e IrExpr)> {
     let IrExprKind::Lambda { params, body, .. } = &key.kind else { return None };
     let [(param, _)] = params.as_slice() else { return None };
@@ -43,16 +34,10 @@ fn mapped_identity_source<'e>(xs: &'e IrExpr, key: &IrExpr) -> Option<(&'e IrExp
 impl Emitter<'_> {
     pub(crate) fn lower_group_count(&mut self, m: &IrExpr, count: &IrExpr) -> ArmResult {
         let Some((xs, key)) = group_count_parts(m, count) else { return Ok(None) };
-        // With an identity key, map's output is only used as the counted
-        // key. Its one callback can run directly over the source: hashing
-        // and incrementing have no user observations or traps to reorder.
-        // Do not fuse through a nonidentity key or a second map stage.
         let streamed = mapped_identity_source(xs, key);
         let (source, callback) = streamed.unwrap_or((xs, key));
         let (params, body) = self.hof_lambda(callback, 1)?;
         let kt = self.infer(body)?;
-        // The ordinary group_by arm admits scalar keys. Keep its fallback
-        // for every other shape, without partially emitting instructions.
         if !matches!(kt, SliceTy::Scalar(_)) { return Ok(None); }
         self.witness_inline_arg(m);
         self.witness_inline_arg(count);
@@ -60,9 +45,6 @@ impl Emitter<'_> {
             self.witness_inline_arg(xs);
             self.witness_inline_arg(key);
         }
-        // Keep a block source when the callback can mutate its binding or
-        // elements. This is the same snapshot rule as a materialized map.
-        // A range can instead be counted, with both bounds evaluated first.
         let src = self.loop_src_open(source, body)?;
         let scan = self.keyed_find(kt)?;
         let append = self.keyed_append(kt);
@@ -84,8 +66,6 @@ impl Emitter<'_> {
         self.witness_callback_open(callback, None);
         self.lower(body, Some(kt))?;
         let owned = self.rc_owned_result(body);
-        // Only the key is retained: absent moves/shares it into the map,
-        // present releases an owned result. The element is never stored.
         self.witness_member_step(body, kt, owned);
         {
             let mut i = self.f.instructions();
@@ -113,8 +93,6 @@ impl Emitter<'_> {
             i.local_get(hm);
             i.local_get(hm).i32_load(len_memarg()).i32_const(esz as i32).i32_add();
             i.i32_store(len_memarg());
-            // No allocation between reserve and append: a relocated map's
-            // address must be retired before the allocator can reuse it.
             if let Some(append) = append {
                 i.local_get(ho).local_get(hm).i32_const(esz as i32).i32_const(koff as i32).call(append).drop();
             }

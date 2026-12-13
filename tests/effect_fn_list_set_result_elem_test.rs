@@ -1,10 +1,3 @@
-//! #3591: inside an effect fn, `x = list.set(x, i, v)` is rewritten to an
-//! in-place write through a hoisted `let __set_v = v`. When the list holds
-//! Results, auto_try read that synthetic bind as an implicit-propagation site
-//! and unwrapped `v` with `?`: native emitted `let v: i64 = (Ok(2))?` (rustc
-//! E0308) and wasm walled with `ty-mismatch`. The element is written as the
-//! Result it is, on both legs, for an ok and an err value, in a loop, and
-//! next to a read of the list.
 use std::process::Command;
 
 const SOURCE: &str = r#"effect fn main() -> Unit = {

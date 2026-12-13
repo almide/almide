@@ -1,12 +1,3 @@
-//! `[permissions] proc` (#2589, ADR-0025): the commands `process.*` may
-//! start. The compiler checks it statically — a spawning call whose command
-//! is a string literal outside the list, or not a literal at all, is refused
-//! on `check`, `run` and `build`, native and wasm alike — and the embedded
-//! host carries the same list as its run-time bound (unit-tested in
-//! crates/almide-wasm-run/src/tests/host_process_test.rs). Without the key
-//! nothing changes. `"."` on the list is this program itself, started as
-//! `process.current_exe()!` (#5202).
-
 use std::path::Path;
 use std::process::Command;
 
@@ -62,9 +53,6 @@ fn a_command_the_list_cannot_check_is_refused_too() {
     let o = almide(td.path(), &["check", "src/main.almd"]);
     assert!(!o.status.success(), "{}", text(&o));
     assert!(text(&o).contains("the command is not a string literal, so [permissions] proc cannot check it"), "{}", text(&o));
-    // A spawning fn passed as a value: its command is not visible at any call
-    // site, so the build routes refuse it (they judge the linked IR, where the
-    // value is the wrapper that calls it).
     project(td.path(), SH_ONLY, "  let f = process.exec\n  let out = f(\"cargo\", [\"--version\"])!\n  println(out)");
     for args in [&["run", "src/main.almd"][..], &["run", "src/main.almd", "--target", "wasm"]] {
         let o = almide(td.path(), args);
@@ -107,9 +95,6 @@ fn a_listed_command_runs_on_both_targets_and_every_command_written_bounds_nothin
     }
 }
 
-/// #4125: process.kill starts no child but reaches processes, so the
-/// list bounds them as the `kill` command they used to run — on every route,
-/// with the refused-spawn text. Listing `kill` lifts it.
 #[test]
 fn signalling_needs_kill_on_the_list() {
     let td = tempfile::TempDir::new().unwrap();
@@ -138,8 +123,6 @@ fn signalling_needs_kill_on_the_list() {
     }
 }
 
-/// A project whose `main` starts a command with the argument `again`, and
-/// prints `second` when it is the one started so.
 fn self_starter(dir: &Path, proc: &str, start: &str) {
     std::fs::create_dir_all(dir.join("src")).unwrap();
     std::fs::write(
@@ -184,8 +167,6 @@ fn starting_itself_is_refused_when_the_list_does_not_name_it() {
     }
 }
 
-/// `"."` opens the one written form. A path that went through a variable, a
-/// fallback or a function is a computed command, as it was.
 #[test]
 fn naming_itself_opens_no_other_command() {
     for start in [
@@ -208,9 +189,6 @@ fn naming_itself_opens_no_other_command() {
     assert!(!o.status.success() && text(&o).contains("`sh` is not in [permissions] proc"), "{}", text(&o));
 }
 
-/// A call that also takes a file place is judged where it is used, which moves
-/// its arguments out of the call: the command is still the literal the source
-/// writes there (process.spawn_detached and its log).
 #[test]
 fn a_computed_log_leaves_the_command_as_the_source_wrote_it() {
     let call = |cmd: &str| format!("    let name = env.args() |> list.len\n    match process.spawn_detached(process.ProcessCommand {{ cmd: {cmd}, args: [\"-c\", \"true\"] }}, \"data/${{name}}.log\") {{\n      ok(_) => println(\"started\"),\n      err(e) => println(e),\n    }}");

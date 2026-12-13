@@ -1,70 +1,14 @@
-//! Size bounds for the native build caches (#2608).
-//!
-//! #2500 and #2504 bound the caches by AGE: an artifact nothing has used for
-//! `build_dir::CACHE_MAX_AGE` (a week) is evicted, at most once a day. Nothing
-//! bounded the total. A workload that tests many DISTINCT files — a task
-//! bank, a corpus sweep, one suite from several worktrees — grows
-//! `$TMPDIR/almide-test/native/` by one worker dir per absolute test-file
-//! path (~12 MB each), and the age rule never fires inside the burst: on
-//! 2026-09-24 it reached 7,144 dirs / 84.9 GB in about two hours and the
-//! volume hit ENOSPC.
-//!
-//! The bound here is LRU by total bytes, on each cache root separately:
-//!
-//! - the `almide test` worker cache: whole worker dirs, least recently used
-//!   first, each emptied under its own lock exactly like the age sweep
-//!   (non-blocking, lockfile kept, "still the same last use" re-asked under
-//!   the lock);
-//! - a build scratch dir (`$TMPDIR/almide-run`, and each worker dir): the
-//!   per-program artifacts the age sweep owns — the content-keyed `almide-*`
-//!   binaries in `target/<profile>/` and the `almide_out-*` objects in
-//!   `target/<profile>/deps/` — oldest first, under the build lock the caller
-//!   already holds. Dependency rlibs and the incremental session store are
-//!   not per-program and are left alone, as the age sweep leaves them.
-//!
-//! "Last used" is the newest file mtime, the same signal the age rule reads:
-//! a cache hit `touch_used`s the binary it execs. An entry used within
-//! [`EVICT_GRACE`] is never evicted, however far over the bound the cache is:
-//! a lock-free cache hit checks that its binary exists and then execs it, and
-//! the grace is what keeps this sweep out of that window. The bound is
-//! therefore soft by at most what the machine builds in the grace window.
-//!
-//! The sweep is rate-limited to once per [`SIZE_SWEEP_INTERVAL`] per root (a
-//! stamp file, like the age sweep's daily one): a burst of `almide test`
-//! processes pays one walk a minute, not one per process.
-//!
-//! `ALMIDE_CACHE_MAX_BYTES` sets the bound (`4G`, `512M`, a byte count);
-//! `0` / `off` turns it off. The default and how it was chosen are on
-//! [`DEFAULT_CACHE_MAX_BYTES`].
-
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-/// The default per-cache-root bound: 4 GiB.
-///
-/// Chosen as twice the largest week-long working set measured on a heavily
-/// used development machine (2026-09-27: several worktrees of this repo and
-/// five concurrent agents running `almide test` / `almide run`):
-///
-/// - `almide test` worker cache: 65 dirs, 2.0 GB (median 15 MB, p90 105 MB,
-///   max 142 MB per dir) — everything the week's native-fallback files built;
-/// - `almide run` scratch dir: 2.0 GB of per-program artifacts (1,539
-///   binaries = 1.07 GB, 7,528 `almide_out` objects = 0.97 GB).
-///
-/// So a normal edit loop never evicts anything the age rule would keep, and
-/// the #2608 burst (84.9 GB) stops at 4 GiB plus what one grace window builds.
 pub(crate) const DEFAULT_CACHE_MAX_BYTES: u64 = 4 << 30;
 
-/// Nothing used this recently is evicted — see the module doc.
 pub(crate) const EVICT_GRACE: Duration = Duration::from_secs(120);
 
-/// How often the size sweep may walk one cache root.
 const SIZE_SWEEP_INTERVAL: Duration = Duration::from_secs(60);
 
-/// The stamp file the size sweep's rate limit reads.
 const SIZE_STAMP_FILE: &str = ".almide-size-stamp";
 
-/// The bound in force: `None` when turned off.
 pub(crate) fn cache_max_bytes() -> Option<u64> {
     match almide_base::env::var("ALMIDE_CACHE_MAX_BYTES") {
         None => Some(DEFAULT_CACHE_MAX_BYTES),
@@ -78,8 +22,6 @@ pub(crate) fn cache_max_bytes() -> Option<u64> {
     }
 }
 
-/// `4G` / `512m` / `100MiB` / `1073741824` → bytes (binary units);
-/// `0` / `off` → `Some(None)` (no bound); anything else → `None`.
 pub(crate) fn parse_size(s: &str) -> Option<Option<u64>> {
     let s = s.trim();
     if s.eq_ignore_ascii_case("off") {
@@ -99,13 +41,10 @@ pub(crate) fn parse_size(s: &str) -> Option<Option<u64>> {
     Some(if bytes == 0 { None } else { Some(bytes) })
 }
 
-/// Is `root`'s size sweep due (not run within [`SIZE_SWEEP_INTERVAL`])?
-/// Stamps the root when it is, so concurrent processes mostly skip.
 fn claim_size_sweep(root: &Path) -> bool {
     claim_size_sweep_by(&root.join(SIZE_STAMP_FILE))
 }
 
-/// [`claim_size_sweep`] on an explicit stamp file.
 fn claim_size_sweep_by(stamp: &Path) -> bool {
     let due = match std::fs::metadata(stamp).and_then(|m| m.modified()) {
         Ok(t) => SystemTime::now().duration_since(t).map(|since| since >= SIZE_SWEEP_INTERVAL).unwrap_or(true),
@@ -117,18 +56,8 @@ fn claim_size_sweep_by(stamp: &Path) -> bool {
     due
 }
 
-/// The stamp of the rlib-dir size sweep, in the temp dir beside the dirs it
-/// bounds (they are siblings there, not children of one cache root).
 const RTLIB_SIZE_STAMP_FILE: &str = ".almide-rtlib-size-stamp";
 
-/// Bound the prebuilt-runtime rlib dirs (`<temp>/almide-rtlib-*`) to `cap`
-/// bytes in total, least recently used first (#4911). A v1 runtime rlib is
-/// keyed by the runtime SUBSET its program reaches, so the dirs grow with the
-/// number of distinct programs built: the week-long age sweep alone let them
-/// reach 65 GB within a day of generated-program campaigns. Each victim is
-/// emptied to its lockfile under its own lock, the age sweep's protocol;
-/// `in_use` (the dir this build links) is never chosen. Returns how many
-/// dirs were emptied.
 pub(crate) fn bound_rtlib_dirs(temp: &Path, in_use: &Path, cap: u64) -> usize {
     if !claim_size_sweep_by(&temp.join(RTLIB_SIZE_STAMP_FILE)) {
         return 0;
@@ -136,7 +65,6 @@ pub(crate) fn bound_rtlib_dirs(temp: &Path, in_use: &Path, cap: u64) -> usize {
     bound_rtlib_dirs_now(temp, in_use, cap, SystemTime::now())
 }
 
-/// [`bound_rtlib_dirs`] without the rate limit, at a given `now`.
 pub(crate) fn bound_rtlib_dirs_now(temp: &Path, in_use: &Path, cap: u64, now: SystemTime) -> usize {
     let Ok(entries) = std::fs::read_dir(temp) else { return 0 };
     let dirs: Vec<(PathBuf, SystemTime, u64)> = entries
@@ -145,7 +73,6 @@ pub(crate) fn bound_rtlib_dirs_now(temp: &Path, in_use: &Path, cap: u64, now: Sy
         .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
         .filter_map(|e| {
             let dir = e.path();
-            // An emptied dir (only its lockfile) has no last use and no bytes.
             let used = last_used(&dir)?;
             let bytes = dir_bytes(&dir);
             Some((dir, used, bytes))
@@ -164,10 +91,6 @@ pub(crate) fn bound_rtlib_dirs_now(temp: &Path, in_use: &Path, cap: u64, now: Sy
     emptied
 }
 
-/// The LRU decision, kept pure so it is testable without a filesystem: the
-/// entries to evict, least recently used first, until the total is at most
-/// `cap`. An entry used within `grace` of `now` is never chosen — if only
-/// such entries remain, the cache stays over the bound until they age.
 pub(crate) fn lru_victims<K: Clone>(
     entries: &[(K, SystemTime, u64)],
     cap: u64,
@@ -187,7 +110,6 @@ pub(crate) fn lru_victims<K: Clone>(
         }
         let recent = now.duration_since(*used).map(|age| age < grace).unwrap_or(true);
         if recent {
-            // Sorted oldest first: everything after this is recent too.
             break;
         }
         victims.push(key.clone());
@@ -196,7 +118,6 @@ pub(crate) fn lru_victims<K: Clone>(
     victims
 }
 
-/// Total bytes of the regular files under `dir` (symlinks not followed).
 pub(crate) fn dir_bytes(dir: &Path) -> u64 {
     let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
     entries
@@ -209,9 +130,6 @@ pub(crate) fn dir_bytes(dir: &Path) -> u64 {
         .sum()
 }
 
-/// When a worker dir was last used: the newest file mtime in the dir itself
-/// and in `target/<profile>/`, where the cached binaries a hit touches live
-/// — the files `build_dir::used_since` reads for the age rule.
 pub(crate) fn last_used(dir: &Path) -> Option<SystemTime> {
     [dir.to_path_buf(), dir.join("target").join("debug"), dir.join("target").join("release")]
         .iter()
@@ -223,9 +141,6 @@ pub(crate) fn last_used(dir: &Path) -> Option<SystemTime> {
         .max()
 }
 
-/// Bound the `almide test` worker cache (`root` = `<temp>/almide-test/native`)
-/// to `cap` bytes by emptying whole worker dirs, least recently used first.
-/// Returns how many dirs were emptied.
 pub(crate) fn bound_worker_cache(root: &Path, cap: u64) -> usize {
     if !claim_size_sweep(root) {
         return 0;
@@ -233,7 +148,6 @@ pub(crate) fn bound_worker_cache(root: &Path, cap: u64) -> usize {
     bound_worker_cache_now(root, cap, SystemTime::now())
 }
 
-/// [`bound_worker_cache`] without the rate limit, at a given `now`.
 pub(crate) fn bound_worker_cache_now(root: &Path, cap: u64, now: SystemTime) -> usize {
     let Ok(entries) = std::fs::read_dir(root) else { return 0 };
     let workers: Vec<(PathBuf, SystemTime, u64)> = entries
@@ -241,7 +155,6 @@ pub(crate) fn bound_worker_cache_now(root: &Path, cap: u64, now: SystemTime) -> 
         .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
         .filter_map(|e| {
             let dir = e.path();
-            // An emptied worker (only its lockfile) has no last use and no bytes.
             let used = last_used(&dir)?;
             let bytes = dir_bytes(&dir);
             Some((dir, used, bytes))
@@ -250,8 +163,6 @@ pub(crate) fn bound_worker_cache_now(root: &Path, cap: u64, now: SystemTime) -> 
     let mut emptied = 0;
     for dir in lru_victims(&workers, cap, now, EVICT_GRACE) {
         let seen = workers.iter().find(|(d, ..)| *d == dir).map(|(_, used, _)| *used);
-        // Under the dir's own lock: a build in flight keeps it (skipped), and
-        // a dir used since the scan is no longer the LRU entry it was.
         if super::build_dir::clear_build_dir_if_idle(&dir, || last_used(&dir) <= seen) {
             emptied += 1;
         }
@@ -259,9 +170,6 @@ pub(crate) fn bound_worker_cache_now(root: &Path, cap: u64, now: SystemTime) -> 
     emptied
 }
 
-/// Bound a build scratch dir's per-program artifacts to `cap` bytes, oldest
-/// first. The caller holds the dir's `BuildDirLock`. Returns the number of
-/// files removed.
 pub(crate) fn bound_build_artifacts(project_dir: &Path, cap: u64) -> usize {
     if !claim_size_sweep(project_dir) {
         return 0;
@@ -269,7 +177,6 @@ pub(crate) fn bound_build_artifacts(project_dir: &Path, cap: u64) -> usize {
     bound_build_artifacts_now(project_dir, cap, SystemTime::now())
 }
 
-/// [`bound_build_artifacts`] without the rate limit, at a given `now`.
 pub(crate) fn bound_build_artifacts_now(project_dir: &Path, cap: u64, now: SystemTime) -> usize {
     let mut files: Vec<(PathBuf, SystemTime, u64)> = Vec::new();
     let mut collect = |dir: &Path, prefix: &str| {
@@ -286,7 +193,6 @@ pub(crate) fn bound_build_artifacts_now(project_dir: &Path, cap: u64, now: Syste
             files.push((entry.path(), modified, meta.len()));
         }
     };
-    // `wasm`: the embedded leg's cached modules (`wasm_run_cache`).
     for profile in ["debug", "release", "wasm"] {
         let dir = project_dir.join("target").join(profile);
         collect(&dir, "almide-");
@@ -320,7 +226,6 @@ mod tests {
         assert_eq!(parse_size("lots"), None);
         assert_eq!(parse_size(""), None);
         assert_eq!(parse_size("-1G"), None);
-        // An overflowing product is not a size, not a wrapped small one.
         assert_eq!(parse_size("99999999999T"), None);
     }
 
@@ -340,7 +245,6 @@ mod tests {
             ("old", t(5_000, now), 30),
             ("mid", t(1_000, now), 30),
         ];
-        // 130 bytes against 70: drop `oldest` (100 left), then `old` (70).
         assert_eq!(lru_victims(&e, 70, now, EVICT_GRACE), vec!["oldest", "old"]);
     }
 
@@ -348,9 +252,7 @@ mod tests {
     fn nothing_used_within_the_grace_window_is_evicted() {
         let now = SystemTime::now();
         let e = vec![("stale", t(3_600, now), 10), ("hot", t(5, now), 100), ("hot2", t(60, now), 100)];
-        // Far over a cap of 1, but only the stale entry is outside the grace.
         assert_eq!(lru_victims(&e, 1, now, EVICT_GRACE), vec!["stale"]);
-        // A future mtime (clock skew) counts as recent, never as the oldest.
         let skew = vec![("future", now + Duration::from_secs(3_600), 50)];
         assert!(lru_victims(&skew, 1, now, EVICT_GRACE).is_empty());
     }
@@ -373,8 +275,6 @@ mod tests {
         f.set_modified(SystemTime::now() - Duration::from_secs(secs_ago)).unwrap();
     }
 
-    /// A worker dir shaped like the real ones: lockfile, `src/main.rs`, a
-    /// cached binary in `target/debug/`, bulk in `target/debug/deps/`.
     fn worker(root: &Path, name: &str, bytes: usize, secs_ago: u64) -> PathBuf {
         let d = root.join(name);
         std::fs::create_dir_all(&d).unwrap();
@@ -391,17 +291,14 @@ mod tests {
         let a = worker(&root, "a_test-1", 4_000, 30_000);
         let b = worker(&root, "b_test-2", 4_000, 20_000);
         let c = worker(&root, "c_test-3", 4_000, 10_000);
-        let d = worker(&root, "d_test-4", 4_000, 10); // in use right now
-        // ~16 KB against 9,000 bytes: `a` then `b` go; `c` fits; `d` is hot.
+        let d = worker(&root, "d_test-4", 4_000, 10);
         assert_eq!(bound_worker_cache_now(&root, 9_000, SystemTime::now()), 2);
         for gone in [&a, &b] {
-            // Emptied, not removed: the lockfile stays (the #2500 protocol).
             let left: Vec<_> = std::fs::read_dir(gone).unwrap().flatten().map(|e| e.file_name()).collect();
             assert_eq!(left, vec![std::ffi::OsString::from(super::super::build_dir::BUILD_LOCK_FILE)]);
         }
         assert!(c.join("target/debug/deps/libbulk.rlib").exists());
         assert!(d.join("target/debug/deps/libbulk.rlib").exists());
-        // An emptied dir counts for nothing on the next sweep.
         assert_eq!(bound_worker_cache_now(&root, 9_000, SystemTime::now()), 0);
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -412,8 +309,6 @@ mod tests {
         let a = worker(&root, "a_test-1", 4_000, 30_000);
         let _b = worker(&root, "b_test-2", 4_000, 20_000);
         let lock = super::super::build_dir::BuildDirLock::acquire(&a).unwrap();
-        // `a` is the LRU choice but is locked; `b` alone does not bring 8 KB
-        // under 1 byte, and the sweep never waits for `a`.
         assert_eq!(bound_worker_cache_now(&root, 1, SystemTime::now()), 1);
         assert!(a.join("target/debug/deps/libbulk.rlib").exists());
         drop(lock);
@@ -431,8 +326,6 @@ mod tests {
         write_aged(&old_obj, 3_000, 40_000);
         write_aged(&new_bin, 3_000, 1_000);
         write_aged(&dep, 50_000, 90_000);
-        // Artifacts total 9,000; bound 4,000 → the two oldest artifacts go.
-        // The dependency rlib is older and larger, and is not an artifact.
         assert_eq!(bound_build_artifacts_now(&dir, 4_000, SystemTime::now()), 2);
         assert!(!old_bin.exists() && !old_obj.exists());
         assert!(new_bin.exists() && dep.exists());
@@ -453,7 +346,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// An rlib dir shaped like the real ones: lockfile, `lib.rs`, the rlib.
     fn rtlib(root: &Path, key: &str, bytes: usize, secs_ago: u64) -> PathBuf {
         let d = root.join(format!("{}v1-{key}", super::super::build_dir::RTLIB_DIR_PREFIX));
         std::fs::create_dir_all(&d).unwrap();
@@ -470,12 +362,9 @@ mod tests {
         let b = rtlib(&root, "bbbb", 4_000, 20_000);
         let c = rtlib(&root, "cccc", 4_000, 10_000);
         let in_use = rtlib(&root, "dddd", 4_000, 0);
-        // Not an rlib dir: older and larger, never counted or touched.
         let other = root.join("run");
         write_aged(&other.join("target/debug/deps/libbulk.rlib"), 50_000, 90_000);
-        // Control: at a bound the dirs fit under, nothing is emptied.
         assert_eq!(bound_rtlib_dirs_now(&root, &in_use, 16_100, SystemTime::now()), 0);
-        // ~16 KB against 9,000 bytes: `a` then `b` go; `c` fits; the dir in use stays.
         assert_eq!(bound_rtlib_dirs_now(&root, &in_use, 9_000, SystemTime::now()), 2);
         for gone in [&a, &b] {
             let left: Vec<_> = std::fs::read_dir(gone).unwrap().flatten().map(|e| e.file_name()).collect();

@@ -1,11 +1,11 @@
 diff --git a/crates/almide-wasm/src/list_fuse.rs b/crates/almide-wasm/src/list_fuse.rs
-index b95275ba93..e1af3b2d2f 100644
+index 070c900..1f8d147 100644
 --- a/crates/almide-wasm/src/list_fuse.rs
 +++ b/crates/almide-wasm/src/list_fuse.rs
-@@ -455,11 +455,7 @@ impl Emitter<'_> {
-             // an element the list's own release then freed: a wrong byte on
-             // wasm, no trap, only through a chain that fuses (#2397). A
-             // fresh body result already carries its credit and takes no +1.
+@@ -354,11 +354,7 @@ impl Emitter<'_> {
+         owners.extend(pending.take().map(|t| (item, t)));
+         if let (Some(cb), Some((_, fold_body))) = (cb, fold) {
+             self.lower_fold_body(cb, fold_body, acc_ty)?;
 -            self.rc_share_guard(fold_body, acc_ty);
 -            if let Some(dec) = self.elem_is_handle(acc_ty).then(|| self.dec_fn_of(acc_ty)) {
 -                self.f.instructions().local_get(acc).call(dec);
@@ -13,20 +13,18 @@ index b95275ba93..e1af3b2d2f 100644
 -            self.witness_fold_step(fold_body, acc, acc_ty);
 +            self.witness_taken_for_owned(acc_ty);
          } else {
-             // Do not reassociate Float or swap the operands (NaNs and
-             // signed zero included): exactly acc + element, from +0.0.
+             let mut i = self.f.instructions();
+             i.local_get(acc).local_get(item);
 diff --git a/crates/almide-wasm/src/witness_hooks.rs b/crates/almide-wasm/src/witness_hooks.rs
-index 28c5c59db5..de4eebbabe 100644
+index 1642357..cc44c05 100644
 --- a/crates/almide-wasm/src/witness_hooks.rs
 +++ b/crates/almide-wasm/src/witness_hooks.rs
-@@ -685,3 +685,52 @@ impl Emitter<'_> {
+@@ -482,3 +482,44 @@ impl Emitter<'_> {
  
  #[path = "witness_hooks_tail.rs"]
  mod hooks_tail;
 +
 +impl Emitter<'_> {
-+    /// Replay probe: the local a store hook would record a share of (`am`):
-+    /// a borrowed, handle-shaped local whose credit is not moving in.
 +    fn replay_shared_local(&self, e: &almide_ir::IrExpr, ty: SliceTy) -> Option<u32> {
 +        if let almide_ir::IrExprKind::Var { id } = &e.kind
 +            && !self.owned_call_marks.is_moving(e)
@@ -41,8 +39,6 @@ index 28c5c59db5..de4eebbabe 100644
 +        }
 +    }
 +
-+    /// Replay probe: the store hook of an emitter that takes no share here
-+    /// and records nothing for the store.
 +    pub(crate) fn witness_store_dropped(&mut self, e: &almide_ir::IrExpr, ty: SliceTy) {
 +        if self.replay_shared_local(e, ty).is_some() {
 +            return;
@@ -50,8 +46,6 @@ index 28c5c59db5..de4eebbabe 100644
 +        self.witness_store(e, ty);
 +    }
 +
-+    /// Replay probe: the store hook of an emitter that takes no share here
-+    /// and records the local's credit as moved into the holder.
 +    pub(crate) fn witness_store_as_move(&mut self, e: &almide_ir::IrExpr, ty: SliceTy) {
 +        if let Some(l) = self.replay_shared_local(e, ty) {
 +            if let Some(w) = self.witness.as_mut() {
@@ -62,8 +56,6 @@ index 28c5c59db5..de4eebbabe 100644
 +        self.witness_store(e, ty);
 +    }
 +
-+    /// Replay probe: a callback value an emitter takes for owned whatever it
-+    /// is: born here and moved to its holder (`im`).
 +    pub(crate) fn witness_taken_for_owned(&mut self, t: SliceTy) {
 +        if self.rc_droppable(t)
 +            && let Some(w) = self.witness.as_mut()

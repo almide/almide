@@ -1,17 +1,3 @@
-//! A sized numeric type may not be mixed with a canonical `Int`/`Float` VALUE
-//! (#902).
-//!
-//! The mixed-width rule was enforced only when BOTH sides were sized, so the
-//! same mistake slipped through whenever the wide side was spelled `Int`:
-//! `fn add32(a: Int32, b: Int) -> Int32 = a + b` passed `check`, failed the
-//! native build with a rustc E0308, and on wasm — where every scalar rides one
-//! i64 — computed a value outside the declared width. Spelling that parameter
-//! `Int64` WAS caught, so the rule was enforcing a spelling, not a type.
-//!
-//! The canonical side stays exempt when it is a LITERAL-ONLY expression, which
-//! is what the permissive pair exists for: a literal adopts the sized width at
-//! lowering, a value does not.
-
 use almide::lexer::Lexer;
 use almide::parser::Parser;
 use almide::canonicalize;
@@ -51,7 +37,6 @@ fn a_sized_int_parameter_may_not_meet_a_canonical_int_value() {
     assert_rejected("fn add32(a: Int32, b: Int) -> Int32 = a + b");
     assert_rejected("fn sub32(a: Int32, b: Int) -> Int32 = a - b");
     assert_rejected("fn mul8(a: Int8, b: Int) -> Int8 = a * b");
-    // Either order.
     assert_rejected("fn add32r(a: Int, b: Int32) -> Int32 = a + b");
 }
 
@@ -71,7 +56,6 @@ fn a_canonical_int_local_is_rejected_too() {
 #[test]
 fn a_literal_still_adopts_the_sized_width() {
     assert_accepted("fn main() -> Unit = {\n  let x: Int32 = 1\n  println(int32.to_string(x + 2))\n}");
-    // Literal-only ARITHMETIC counts as a literal: nothing in it chose a width.
     assert_accepted("fn main() -> Unit = {\n  let x: Int32 = 1\n  println(int32.to_string(x + 2 * 3))\n}");
     assert_accepted("fn main() -> Unit = {\n  let x: Int32 = 1\n  println(int32.to_string(x - -2))\n}");
     assert_accepted("fn main() -> Unit = {\n  let f: Float32 = 1.5\n  println(float32.to_string(f + 0.5))\n}");

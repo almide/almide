@@ -1,46 +1,5 @@
-//! Stdlib-LINKING size ladder (#2141) — the shipped bytes of programs that
-//! pull the stdlib in by degrees, pinned per rung in golden/size-ladder.txt.
-//!
-//! `size_ratchet` pins every manifest fixture, so it sees a byte move on
-//! 700 programs at once — but nearly all of them link almost nothing, and
-//! the five programs the README's size story was drawn from (hello /
-//! fizzbuzz / fibonacci / closure / variant) are the most favourable points
-//! of the set. The neighbour-arena measurement (arena-breakthroughs §2.4,
-//! 2026-09-13) showed the size story is decided by programs that LINK the
-//! stdlib — Map / String / JSON — where the bump lane lost every cell to a
-//! peer while hello won. Nothing ratcheted those. This gate does.
-//!
-//! The corpus is a ladder: one or more programs per rung, each rung linking
-//! one more stdlib regime than the last (T0 nothing → T7 regex), every one
-//! an existing program of the tree — the perf corpus's own programs where
-//! it has one, a `spec/wasm_cross` fixture where it does not. Two rungs
-//! carry both the imperative and the documented-idiom spelling of the same
-//! program (#2098), so a size tax on the documented style cannot return
-//! unnoticed either.
-//!
-//! What is pinned is the SHIPPED form — the module after `to_wasi`, the
-//! bytes `almide build --target wasm` writes — because that is the number a
-//! peer comparison reads. The row is a shrink-only ceiling pinned EXACTLY:
-//! a measurement above its row is a REGRESSION and a measurement below it
-//! is a stale row (a tolerance let rows drift unclaimed, #2309); either way
-//! the change that moves a byte claims it by regenerating:
-//!
-//!   ALMIDE_UPDATE_SIZE_LADDER=1 cargo test --release -p almide-wasm --test size_ladder
-//!
-//! Raising a row is a deliberate commit with the reason in its message
-//! (`scripts/check-ratchet-separation.sh` keeps that commit apart from the
-//! implementation it judges). The ledger also carries the ladder's total,
-//! so a spread of small growths that no single row names still reads red.
-//! The table below is printed on every run — pass or fail — so a reader of
-//! the gate output sees which rung grew, by how much, without a diff.
-//! Two broken-measurement guards (as in `size_ratchet`): a module under
-//! 100 bytes, or a total collapsing under half the ledger, is an
-//! INSTRUMENTATION FAILURE, never a win.
-
 use std::path::{Path, PathBuf};
 
-/// The ladder: (rung, corpus-relative path). Order is the table's order.
-/// A rung's name says what the program links beyond the rung before it.
 const LADDER: &[(&str, &str)] = &[
     ("T0 nothing", "research/benchmark/perf/wasm-size/hello.almd"),
     ("T1 Int print", "research/benchmark/perf/wasm-size/fibonacci.almd"),
@@ -59,7 +18,6 @@ const LADDER: &[(&str, &str)] = &[
     ("T7 regex", "spec/wasm_cross/regex_engine.almd"),
 ];
 
-/// The ledger row that carries the ladder's sum.
 const TOTAL: &str = "total";
 const LEDGER: &str = "size-ladder.txt";
 const UPDATE: &str = "ALMIDE_UPDATE_SIZE_LADDER";
@@ -72,11 +30,6 @@ fn ledger_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden").join(LEDGER)
 }
 
-/// One rung measured: emitted bytes and shipped (`to_wasi`) bytes. A program
-/// the structural leg refuses is a hole in the ladder, not a row: the CLI
-/// would reroute it to the incumbent and the ledger would pin a module that
-/// never ships — so it fails here, loudly, until it emits or is swapped for
-/// a program of the same rung that does.
 fn measure(root: &Path, rung: &str, rel: &str) -> (u64, u64) {
     let text = std::fs::read_to_string(almide_corpus::resolve(root, rel)).expect("ladder program readable");
     let ir = almide_spine::s5::lower_to_ir(rel, &text)
@@ -90,13 +43,10 @@ fn measure(root: &Path, rung: &str, rel: &str) -> (u64, u64) {
     let wasi = almide_wasm_run::wasi::to_wasi(&bytes, &host_ops)
         .unwrap_or_else(|e| panic!("{rel}: to_wasi failed on an emitted module — an Almide bug: {e}"));
     let w = wasi.len() as u64;
-    // Not `w >= n`: the shipped form drops the emitted module's unreached
-    // fixed-slot helper stubs (#3136), so it can be the smaller of the two.
     assert!(w >= 100, "{rel}: shipped {w} B — too small to be a real module, measurement broken");
     (n, w)
 }
 
-/// The ledger's rows: `shipped<TAB>rung<TAB>rel`, the total last.
 fn parse_ledger(text: &str) -> Vec<(String, String, u64)> {
     almide_corpus::manifest_rows(text)
         .map(|l| {
@@ -122,7 +72,6 @@ fn render_ledger(rows: &[(&str, &str, u64)], total: u64) -> String {
     out
 }
 
-/// The table every run prints: rung, program, emitted, shipped, pinned, delta, verdict.
 fn render_table(rows: &[(&str, &str, u64, u64)], pinned: &[(String, String, u64)], total: u64) -> String {
     let pin = |rel: &str| pinned.iter().find(|(r, _, _)| r == rel).map(|(_, _, n)| *n);
     let verdict = |got: u64, pinned: Option<u64>| match pinned {

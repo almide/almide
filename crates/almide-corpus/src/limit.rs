@@ -1,11 +1,3 @@
-//! A per-fixture wall-clock limit for the corpus sweeps (#3768).
-//!
-//! A sweep that runs every fixture in one loop with no limit turns one hung
-//! program into a hung job: the job's own timeout cancels it and the log names
-//! the test, never the fixture. Each fixture here runs under its own limit,
-//! and on expiry the sweep fails naming the fixture's path and the limit — a
-//! hang is a failure, not a wait (#2567's rule for the output-parity sweep).
-
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::Arc;
@@ -76,8 +68,6 @@ pub fn run_limited<R: Send + 'static>(
             stop.0.store(true, Ordering::Relaxed);
             let grace = limit.min(STOP_GRACE);
             let after = match rx.recv_timeout(grace) {
-                // Finished (with a result or a panic): reap the thread, so a
-                // reported stop is a stopped thread.
                 Ok(_) | Err(RecvTimeoutError::Disconnected) => {
                     let _ = worker.join();
                     "cut and stopped".to_string()
@@ -108,9 +98,6 @@ mod tests {
             .unwrap_or_default()
     }
 
-    /// The helper is driven from a thread of its own with an outer deadline,
-    /// so a helper that does not cut the run fails this test instead of
-    /// hanging it.
     fn cut_message(fixture: &'static str, limit: Duration) -> String {
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
@@ -133,13 +120,9 @@ mod tests {
         let msg = cut_message("spec/lang/loops_forever.almd", Duration::from_millis(200));
         assert!(msg.contains("spec/lang/loops_forever.almd"), "the fixture is not named: {msg}");
         assert!(msg.contains("200ms"), "the limit is not named: {msg}");
-        // This work never polls its stop: the cut says it is left running.
         assert!(msg.contains("did not stop"), "a run that ignores its stop is reported as stopped: {msg}");
     }
 
-    /// #3809: a cut run must STOP, not keep a core busy for the rest of the
-    /// test process. The work spins on a shared counter and honours the stop
-    /// it is handed; after the cut the counter must stand still.
     #[test]
     fn a_cut_run_stops_its_thread() {
         use std::sync::atomic::{AtomicU64, Ordering};

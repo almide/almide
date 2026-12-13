@@ -1,23 +1,3 @@
-//! #3103 ruling (A): a `mut` argument is copied in and written back, so a
-//! callee that reads the module-level `var` its argument is rooted at sees
-//! the global's PRE-call value — on every leg. Native and the interpreter
-//! pass a copy. The structural leg hands the callee the global's own block
-//! (in place, no copy), so a callee reading the global mid-call saw its own
-//! in-progress writes.
-//!
-//! The copy is paid only where it is observable: when the callee can REACH
-//! that global — its body, or anything it calls transitively, reads or
-//! writes it. Reach is a compile-time over-approximation over the program's
-//! call graph: a call through a closure or fn value (a `Computed` or
-//! `Method` target, or a fn reference that does not resolve) reaches every
-//! global, and a lambda's body counts toward the fn that holds it. A callee
-//! that cannot reach the global keeps the in-place, zero-copy call.
-//!
-//! The copy itself ([`Emitter::detach_global_mut_arg`]) runs after the
-//! argument is read: the global is repointed at a fresh copy of the place
-//! (the pre-call value), and the block the argument holds is the callee's
-//! alone. The C-132 write-back stores the returned buffer into the place.
-
 use std::collections::{HashMap, HashSet};
 
 use almide_ir::visit::{walk_expr, walk_stmt, IrVisitor};
@@ -26,10 +6,8 @@ use almide_ir::{CallTarget, IrExpr, IrExprKind, IrFunction, IrStmt, IrStmtKind, 
 use crate::emitter::Emitter;
 use crate::*;
 
-/// The globals a fn can reach; `None` = any (an unresolvable call).
 pub(crate) type Reach = Option<HashSet<GVar>>;
 
-/// Per table index: the globals the fn reaches, transitively.
 pub(crate) fn global_reach(
     program_fns: &[(&IrFunction, Option<String>, u32)],
     table: &FnTable,
@@ -68,7 +46,6 @@ pub(crate) fn global_reach(
     }
 }
 
-/// `into ∪= from`; true when `into` grew.
 fn merge(into: &mut Reach, from: Reach) -> bool {
     match (into.as_mut(), from) {
         (None, _) => false,
@@ -103,9 +80,6 @@ impl Scan<'_> {
         }
     }
 
-    /// Every table fn a name may denote, as the emitter resolves it (the
-    /// current module, the entry program, a qualified or `Type.method`
-    /// suffix key) — over-approximated: more edges only cost a copy.
     fn named(&mut self, name: &str) -> bool {
         let before = self.callees.len();
         let suffix = format!(".{name}");
@@ -126,7 +100,6 @@ impl IrVisitor for Scan<'_> {
         match &e.kind {
             IrExprKind::Var { id } => self.global(*id),
             IrExprKind::Call { target, .. } | IrExprKind::TailCall { target, .. } => match target {
-                // An unresolved bare name is a builtin or a constructor.
                 CallTarget::Named { name } => {
                     self.named(name.as_str());
                 }
@@ -160,14 +133,6 @@ impl IrVisitor for Scan<'_> {
 }
 
 impl Emitter<'_> {
-    /// After a `mut` argument rooted at a module-level `var` was read for
-    /// a call to table fn `callee`: when the callee can reach that global,
-    /// repoint the global at a fresh copy of the place, so the callee's
-    /// in-place writes land in the block the argument holds and a read of
-    /// the global inside the call sees the pre-call value. Only an OWNED
-    /// argument position is detached (a `mut` param always is): the site's
-    /// share keeps the argument's block alive when the global lets go of it.
-    /// A place with a tuple step keeps the in-place call.
     pub(crate) fn detach_global_mut_arg(&mut self, arg: &IrExpr, callee: usize) -> Result<(), EmitError> {
         let mut path: Vec<almide_base::intern::Sym> = Vec::new();
         let mut cur = arg;
@@ -206,8 +171,6 @@ impl Emitter<'_> {
             i.global_get(gidx).call(dec);
             i.local_get(h).global_set(gidx);
             self.release_i32();
-            // The global's old block released, the copy its new credit: a
-            // rebind of the global holder (`o`, witness_mut.rs).
             self.witness_mut_rebind(id, true);
             return Ok(());
         }

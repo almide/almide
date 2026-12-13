@@ -1,13 +1,7 @@
-//! Body-shape predicates of the call inliner, split from inline_calls.rs for
-//! the file budget: what a callee's body is built of (a forwarder, a tree of
-//! calls, a portable body) and which param it reads first.
-
 use almide_ir::{CallTarget, IrExpr, IrExprKind, VarId};
 
 use super::{is_byte_view_var, visit};
 
-/// The variable a body reads before it does anything else: the leftmost
-/// operand of its outermost calls and operators, when that is a variable.
 pub(super) fn first_read(body: &IrExpr) -> Option<VarId> {
     match &body.kind {
         IrExprKind::Var { id } => Some(*id),
@@ -19,10 +13,6 @@ pub(super) fn first_read(body: &IrExpr) -> Option<VarId> {
     }
 }
 
-/// A body built only of calls over its params and literals
-/// (`int.__to_uint8(int.band(a, b))` once the conversions are inlined):
-/// its copy makes exactly the calls the callee would make, with no
-/// operator, branch or `let` of its own.
 pub(super) fn is_call_tree(body: &IrExpr) -> bool {
     match &body.kind {
         IrExprKind::Call { target: CallTarget::Module { .. }, args, .. }
@@ -36,8 +26,6 @@ pub(super) fn is_call_tree(body: &IrExpr) -> bool {
     }
 }
 
-/// A module call with scalar arguments that reads no byte view: admitted only
-/// in a FORWARDER (see `is_forwarder`) or a call tree (`is_call_tree`).
 pub(super) fn has_scalar_module_call(body: &IrExpr) -> bool {
     let mut found = false;
     visit(body, &mut |x| {
@@ -52,10 +40,6 @@ pub(super) fn has_scalar_module_call(body: &IrExpr) -> bool {
     found
 }
 
-/// A body that is ONE module call whose arguments are the params or literals
-/// (`float.from[S]`'s specialization is `int.__to_float(x)`): inlining it
-/// trades a call for a call, so the module never grows for it, and the call
-/// it forwards to may be an inline arm.
 pub(super) fn is_forwarder(body: &IrExpr, params: &[VarId]) -> bool {
     let (IrExprKind::Call { target: CallTarget::Module { .. }, args, .. }
     | IrExprKind::TailCall { target: CallTarget::Module { .. }, args }) = &body.kind
@@ -69,12 +53,6 @@ pub(super) fn is_forwarder(body: &IrExpr, params: &[VarId]) -> bool {
     })
 }
 
-/// A transparent forwarding body: f(a, b) = module.g(a, b), with no
-/// omitted, duplicated or reordered parameter and no other computation.
-/// Unlike general inlining this admits collection arguments: evaluating
-/// g's arguments still evaluates exactly the original argument expressions,
-/// once and in order. Exposing the original collection expression lets its
-/// consumer fuse a chain (e.g. Numeric's sum wrappers), without a name list.
 pub(super) fn is_ordered_forwarder(body: &IrExpr, params: impl ExactSizeIterator<Item = VarId>) -> bool {
     let (IrExprKind::Call { target: CallTarget::Module { .. }, args, .. }
     | IrExprKind::TailCall { target: CallTarget::Module { .. }, args }) = &body.kind else {
@@ -85,9 +63,6 @@ pub(super) fn is_ordered_forwarder(body: &IrExpr, params: impl ExactSizeIterator
     })
 }
 
-/// Whether a body names nothing of its own space — every variable is one of
-/// its `params` (a module's top-level `let` is a var of that space too) — and
-/// does not call `key` (its own `module.fn` spelling) again.
 pub(super) fn is_portable(body: &IrExpr, key: &str, params: &[VarId]) -> bool {
     let mut ok = true;
     visit(body, &mut |x| match &x.kind {

@@ -1,17 +1,3 @@
-//! #2932 — a `map.get` / `list.get` read with a `??` default hands back an
-//! OWNED value and releases everything else it touched, so a loop over it balances:
-//! every block the module allocates is freed (`allocs == frees`).
-//!
-//! Before the fix both arms declared their result a view. The default is
-//! lowered with a Retain credit, so a heap default (`some(0)`, a computed
-//! string, a list) leaked one block per call, hit or miss; and
-//! the `list.get` hit leaked the Option shell `$list_get` allocates even
-//! for a scalar list. The printed output was right — the leak showed only
-//! in the counters, or as an OOM under `--heap-cap` (heap_cap_test's
-//! map-literal churn).
-//!
-//! Each probe's stdout is the native leg's, recorded from `almide run`.
-
 mod harness;
 use harness::run_wasm;
 
@@ -26,8 +12,6 @@ fn counts(src: &str) -> (String, u64, u64) {
     (r.stdout, c.allocs, c.frees)
 }
 
-/// The issue's repro, both halves: a hit and a miss per iteration over a
-/// `Map[String, Option[Int]]` with an Option default.
 const MAP_OPTION_DEFAULT: &str = r#"effect fn main() -> Unit = {
   var i = 0
   var acc = 0
@@ -41,7 +25,6 @@ const MAP_OPTION_DEFAULT: &str = r#"effect fn main() -> Unit = {
 }
 "#;
 
-/// `list.get(..) ?? d` over a scalar list: the hit's Option shell.
 const LIST_SCALAR: &str = r#"effect fn main() -> Unit = {
   var i = 0
   var acc = 0
@@ -55,9 +38,6 @@ const LIST_SCALAR: &str = r#"effect fn main() -> Unit = {
 }
 "#;
 
-/// Heap values of every shape both arms select between — Option, String,
-/// List, record — as fresh defaults, a shared (let-bound) default reused
-/// across iterations, and results that outlive their container.
 const HEAP_SHAPES: &str = r#"type P = { name: String, n: Int }
 
 fn pick(m: Map[String, List[String]], k: String, d: List[String]) -> List[String] = map.get(m, k) ?? d

@@ -1,8 +1,8 @@
 diff --git a/crates/almide-wasm/src/arg_rebind.rs b/crates/almide-wasm/src/arg_rebind.rs
-index 0a7acac02a..c72afdbd4d 100644
+index 028325f..805767c 100644
 --- a/crates/almide-wasm/src/arg_rebind.rs
 +++ b/crates/almide-wasm/src/arg_rebind.rs
-@@ -217,7 +217,13 @@ impl IrMutVisitor for Orderer<'_, '_> {
+@@ -172,7 +172,13 @@ impl IrMutVisitor for Orderer<'_, '_> {
          let mut later: Vec<HashSet<u32>> = vec![HashSet::new(); ops.len()];
          for i in (0..ops.len() - 1).rev() {
              let mut s = later[i + 1].clone();

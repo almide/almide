@@ -1,15 +1,3 @@
-//! Writing findings to disk.
-//!
-//! Each finding lands in its own subdirectory under `findings/`, named
-//! by its dedup key, containing:
-//!   - `repro.almd`      — the minimized reproducer
-//!   - `original.almd`   — the un-minimized program (for context)
-//!   - `meta.txt`        — seed, index, rung, kind, summary
-//!   - `native.out` / `wasm.out` — captured stdout/stderr/exit of both
-//!
-//! Findings are deduplicated by `(kind, summary)` so a campaign that
-//! re-discovers the same divergence thousands of times writes it once.
-
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -110,14 +98,10 @@ impl FindingSink {
     }
 }
 
-/// Dedup key: kind + a normalized summary. The summary already encodes
-/// the differing line, which is specific enough to separate distinct
-/// bugs while collapsing re-discoveries.
 fn dedup_key(f: &Finding) -> String {
     format!("{:?}::{}", f.kind, f.summary)
 }
 
-/// Turn a dedup key into a filesystem-safe directory name.
 fn sanitize(key: &str) -> String {
     let mut out = String::with_capacity(key.len());
     for ch in key.chars() {
@@ -127,12 +111,10 @@ fn sanitize(key: &str) -> String {
             out.push('_');
         }
     }
-    // Cap length so pathological summaries do not overflow path limits.
     out.truncate(MAX_DIR_NAME_LEN);
     out
 }
 
-/// Maximum length of a generated finding-directory name.
 const MAX_DIR_NAME_LEN: usize = 120;
 
 fn render_meta(seed: u64, index: u64, family: &str, origin: &Origin, f: &Finding) -> String {
@@ -149,9 +131,6 @@ fn render_meta(seed: u64, index: u64, family: &str, origin: &Origin, f: &Finding
             format!("shape family, a {files}-file project bundled in repro.almd (oracle: by construction, #3309)")
         }
     };
-    // An identity repro carries its own oracle, so `ladder repro.almd` is
-    // the more robust replay: it does not depend on the corpus (or this
-    // generator) being byte-identical to the campaign's.
     let ladder_hint = match origin {
         Origin::Identity { .. } | Origin::Composition { .. } => {
             "\nreproduce2  = xtarget-fuzz ladder <this dir>/repro.almd"
@@ -184,17 +163,6 @@ fn render_evidence(ev: &RunEvidence) -> String {
     )
 }
 
-// ---------------------------------------------------------------------------
-// Byte caps on what a finding writes (#3207).
-//
-// A program that prints a 2^31-1-wide `pad_start` produced a 2 GiB stdout
-// line. It reached `meta.txt` twice over (the `summary` line embedded the
-// whole line) and `native.out` once, and the nightly verdict job that turns
-// `meta.txt` into the findings issue died with SIGSEGV pulling it into a shell
-// variable — so no issue was filed for a real correctness finding. Every byte
-// a finding writes is now bounded, and every cut says how much was there.
-// ---------------------------------------------------------------------------
-
 /// Bytes of each side (native / wasm, expected / got) a finding summary
 /// quotes before it cuts to a "... (N bytes total)" marker.
 pub const SUMMARY_SIDE_CAP: usize = 2 * 1024;
@@ -207,7 +175,6 @@ pub const SUMMARY_LINE_CAP: usize = 8 * 1024;
 /// from the head, half from the tail, with the elided count and true size.
 pub const EVIDENCE_STREAM_CAP: usize = 1024 * 1024;
 
-/// The largest char boundary of `s` at or below `at`.
 fn floor_boundary(s: &str, at: usize) -> usize {
     if at >= s.len() {
         return s.len();
@@ -219,7 +186,6 @@ fn floor_boundary(s: &str, at: usize) -> usize {
     i
 }
 
-/// The smallest char boundary of `s` at or above `at`.
 fn ceil_boundary(s: &str, at: usize) -> usize {
     if at >= s.len() {
         return s.len();
@@ -241,9 +207,6 @@ pub fn quoted_excerpt(s: &str, cap: usize) -> String {
     format!("{head:?}... ({} bytes total)", s.len())
 }
 
-/// The `summary` field as `meta.txt` writes it: whole when it fits in
-/// [`SUMMARY_LINE_CAP`], else the head with the true size. Newlines are
-/// escaped so the field stays one `key = value` line.
 fn capped_summary(summary: &str) -> String {
     let head = &summary[..floor_boundary(summary, SUMMARY_LINE_CAP)];
     let mut out = head.replace('\n', "\\n");
@@ -294,8 +257,8 @@ mod cap_tests {
 
     #[test]
     fn a_cut_never_splits_a_char() {
-        let line = "日".repeat(1000); // 3 bytes each, 3000 bytes
-        let q = quoted_excerpt(&line, 1000); // 1000 is not a boundary
+        let line = "日".repeat(1000);
+        let q = quoted_excerpt(&line, 1000);
         assert!(q.starts_with('"'));
         assert!(q.ends_with("... (3000 bytes total)"));
         let h = head_tail(&line, 1001);
@@ -323,8 +286,6 @@ mod cap_tests {
         assert_eq!(head_tail("small", EVIDENCE_STREAM_CAP), "small");
     }
 
-    /// The #3207 shape end to end: an `OutputDivergence` whose differing
-    /// line is the whole (huge) output renders a bounded `meta.txt`.
     #[test]
     fn a_huge_divergence_renders_a_bounded_meta() {
         use crate::oracle::{Finding, FindingKind, Rung};

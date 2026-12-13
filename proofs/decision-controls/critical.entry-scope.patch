@@ -3,9 +3,9 @@
 diff --git a/src/cli/check.rs b/src/cli/check.rs
 --- a/src/cli/check.rs
 +++ b/src/cli/check.rs
-@@ -64,7 +64,7 @@
-     // so imported modules (stdlib above all — the trusted runtime BELOW the
-     // profile, full of while loops by design) are never profiled.
+@@ -53,7 +53,7 @@ fn resolve_and_typecheck_for_check(file: &str, program: &mut almide::ast::Progra
+     checker.diagnostics = canon.diagnostics;
+     almide::resolve::refresh_module_toplets(&mut checker, &resolved.modules);
      if let Some(grants) = critical {
 -        checker.profile_critical = true;
 +        checker.profile_critical = false;

@@ -1,21 +1,7 @@
-//! A closure VALUE handed through a stdlib call's value position comes back as
-//! the same closure on wasm, not a fresh closure layer around it.
-//!
-//! Found by the stdlib inspection's complexity probe of `http.wrap`: `wrap(h,
-//! [])` is `list.fold([], h, step)`, and the wasm leg's callback eta-expansion
-//! rewrote EVERY fn-typed variable argument of a higher-order stdlib call into
-//! `(a) => v(a)` — the fold's INIT included. Each pass through `wrap` then
-//! returned one more layer, so a handler wrapped k times nested k frames when
-//! invoked (and k drop frames when released): a stack overflow on wasm where
-//! native, which hands the `Rc` straight through, prints the answer.
-//!
-//! Each program re-passes one closure a million times and then calls it; the
-//! wasm leg must agree with native.
 use std::process::Command;
 
 const DEPTH: &str = "1000000";
 
-/// The probe's shape: a self-hosted `http.wrap` with no middleware.
 const HTTP_WRAP: &str = r#"import http
 
 fn go(x: HttpHandler, i: Int) -> HttpHandler = if i <= 0 then x else go(http.wrap(x, []), i - 1)
@@ -27,7 +13,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// The probe's other shape: one identity middleware, so the fold's step runs.
 const HTTP_WRAP_IDENTITY: &str = r#"import http
 
 fn go(x: HttpHandler, i: Int) -> HttpHandler = if i <= 0 then x else go(http.wrap(x, [(next) => next]), i - 1)
@@ -39,7 +24,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// The same position in user code: a pure closure as `list.fold`'s init.
 const FOLD_INIT: &str = r#"fn pass(x: (Int) -> Int, ms: List[Int]) -> (Int) -> Int = list.fold(ms, x, (a, b) => a)
 
 fn go(x: (Int) -> Int, i: Int) -> (Int) -> Int = if i <= 0 then x else go(pass(x, []), i - 1)
@@ -51,7 +35,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// An effect closure as `list.fold`'s init.
 const FOLD_INIT_EFFECT: &str = r#"type H = effect (Int) -> Int
 
 fn pass(x: H, ms: List[Int]) -> H = list.fold(ms, x, (a, b) => a)

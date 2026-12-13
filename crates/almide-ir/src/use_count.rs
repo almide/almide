@@ -1,5 +1,3 @@
-// ── Use-count computation (post-pass) ───────────────────────────
-
 use std::borrow::Cow;
 use std::collections::HashSet;
 use super::*;
@@ -15,12 +13,6 @@ pub fn compute_use_counts(program: &mut IrProgram) {
     reset_use_counts(&mut program.var_table);
     count_uses_in_decls(&program.functions, &program.top_lets, &mut program.var_table);
 
-    // Modules: if the module still owns a populated VarTable (i.e.
-    // unify hasn't run yet or the module happens to be empty), count
-    // into the module's own table — that's what pre-unify callers
-    // like `almide_optimize::optimize_program` rely on. After unify,
-    // the module's table is empty and its VarIds live in
-    // `program.var_table`, so we walk there instead.
     for module in program.modules.iter_mut() {
         if module.var_table.entries.is_empty() {
             count_uses_in_decls(&module.functions, &module.top_lets, &mut program.var_table);
@@ -31,14 +23,12 @@ pub fn compute_use_counts(program: &mut IrProgram) {
     }
 }
 
-/// Zero out every use-count slot in `table`, in place.
 fn reset_use_counts(table: &mut VarTable) {
     for i in 0..table.len() {
         table.entries[i].use_count = 0;
     }
 }
 
-/// Count uses in every function body and top-level let value, into `table`.
 fn count_uses_in_decls(functions: &[IrFunction], top_lets: &[IrTopLet], table: &mut VarTable) {
     for func in functions {
         count_uses_in_expr(&func.body, table);
@@ -48,15 +38,10 @@ fn count_uses_in_decls(functions: &[IrFunction], top_lets: &[IrTopLet], table: &
     }
 }
 
-/// Grouped by CHILD SHAPE, mirroring [`crate::visit::walk_expr`]: every variant
-/// with the same traversal shape shares one arm (or-pattern binding renames line
-/// the field names up). Exhaustive with no wildcard, so a new `IrExprKind`
-/// variant is a compile error here until its shape is declared.
 fn count_uses_in_expr(expr: &IrExpr, table: &mut VarTable) {
     match &expr.kind {
         IrExprKind::Var { id } => table.increment_use(*id),
 
-        // ── No children (FnRef / ClosureCreate name a function, not a VarId) ──
         IrExprKind::FnRef { .. } | IrExprKind::RenderedCall { .. }
         | IrExprKind::LitInt { .. } | IrExprKind::LitFloat { .. } | IrExprKind::LitStr { .. }
         | IrExprKind::LitBool { .. } | IrExprKind::Unit | IrExprKind::OptionNone
@@ -65,7 +50,6 @@ fn count_uses_in_expr(expr: &IrExpr, table: &mut VarTable) {
         | IrExprKind::EmptyMap
         | IrExprKind::EnvLoad { .. } | IrExprKind::ClosureCreate { .. } => {}
 
-        // ── One child ──
         IrExprKind::UnOp { operand: e, .. }
         | IrExprKind::Member { object: e, .. } | IrExprKind::TupleIndex { object: e, .. }
         | IrExprKind::OptionalChain { expr: e, .. }
@@ -78,7 +62,6 @@ fn count_uses_in_expr(expr: &IrExpr, table: &mut VarTable) {
             count_uses_in_expr(e, table);
         }
 
-        // ── Two children ──
         IrExprKind::BinOp { left: a, right: b, .. }
         | IrExprKind::Range { start: a, end: b, .. }
         | IrExprKind::IndexAccess { object: a, index: b }
@@ -88,19 +71,16 @@ fn count_uses_in_expr(expr: &IrExpr, table: &mut VarTable) {
             count_uses_in_expr(b, table);
         }
 
-        // ── Three children ──
         IrExprKind::If { cond, then, else_ } => {
             count_uses_in_expr(cond, table);
             count_uses_in_expr(then, table);
             count_uses_in_expr(else_, table);
         }
 
-        // ── A flat sequence of children ──
         IrExprKind::List { elements: xs } | IrExprKind::Tuple { elements: xs }
         | IrExprKind::Fan { exprs: xs } | IrExprKind::RuntimeCall { args: xs, .. }
         | IrExprKind::RustMacro { args: xs, .. } => count_uses_in_each(xs, table),
 
-        // ── Name-tagged children (record fields, inline-Rust args) ──
         IrExprKind::Record { fields, .. } | IrExprKind::InlineRust { args: fields, .. } => {
             count_uses_in_fields(fields, table)
         }
@@ -109,29 +89,17 @@ fn count_uses_in_expr(expr: &IrExpr, table: &mut VarTable) {
             count_uses_in_fields(fields, table);
         }
 
-        // ── Shapes with their own counting rule ──
         IrExprKind::Match { subject, arms } => count_uses_in_match(subject, arms, table),
         IrExprKind::Block { stmts, expr } => count_uses_in_block(stmts, expr.as_deref(), table),
         IrExprKind::Call { target, args, .. } | IrExprKind::TailCall { target, args } => {
             count_uses_in_call(target, args, table)
         }
         IrExprKind::MapLiteral { entries } => count_uses_in_map_entries(entries, table),
-        // ForIn/While: count the loop body once, then extra-count every
-        // outer-scope var referenced in it (both need the same treatment —
-        // a loop body runs N times, so outer captures are used N times too).
-        // The ForIn's own binders are rebound on every iteration, so they
-        // are body-locals, not outer captures — bumping them made every
-        // `for v in xs { f(v) }` clone `v` for a body that consumed it once
-        // (#1673).
         IrExprKind::ForIn { iterable, body, var, var_tuple } => {
             let mut loop_vars = vec![*var];
             if let Some(t) = var_tuple { loop_vars.extend(t.iter().copied()); }
             count_uses_in_loop_body(iterable, body, &loop_vars, table)
         }
-        // A `while` condition runs on every iteration too, unlike a `for`
-        // head: an outer var it reads is used N times, so it is bumped like
-        // the body's (#4752 — a borrowed `String` param handed on to an
-        // owned slot in the condition was emitted as a bare `&str`).
         IrExprKind::While { cond, body } => {
             count_uses_in_loop_body(cond, body, &[], table);
             let mut cond_locals = HashSet::new();
@@ -146,18 +114,15 @@ fn count_uses_in_expr(expr: &IrExpr, table: &mut VarTable) {
     }
 }
 
-/// The "flat sequence of children" arm of [`count_uses_in_expr`].
 fn count_uses_in_each(exprs: &[IrExpr], table: &mut VarTable) {
     for e in exprs { count_uses_in_expr(e, table); }
 }
 
-/// `Block` arm of [`count_uses_in_expr`]: statements, then the tail expression.
 fn count_uses_in_block(stmts: &[IrStmt], tail: Option<&IrExpr>, table: &mut VarTable) {
     for s in stmts { count_uses_in_stmt(s, table); }
     if let Some(e) = tail { count_uses_in_expr(e, table); }
 }
 
-/// `MapLiteral` arm of [`count_uses_in_expr`]: each entry's key, then its value.
 fn count_uses_in_map_entries(entries: &[(IrExpr, IrExpr)], table: &mut VarTable) {
     for (k, v) in entries {
         count_uses_in_expr(k, table);
@@ -165,7 +130,6 @@ fn count_uses_in_map_entries(entries: &[(IrExpr, IrExpr)], table: &mut VarTable)
     }
 }
 
-/// `Match` arm of [`count_uses_in_expr`]: subject + each arm's guard/body.
 fn count_uses_in_match(subject: &IrExpr, arms: &[IrMatchArm], table: &mut VarTable) {
     count_uses_in_expr(subject, table);
     for arm in arms {
@@ -174,7 +138,6 @@ fn count_uses_in_match(subject: &IrExpr, arms: &[IrMatchArm], table: &mut VarTab
     }
 }
 
-/// `Call`/`TailCall` arm of [`count_uses_in_expr`]: resolve the call target, then args.
 fn count_uses_in_call(target: &CallTarget, args: &[IrExpr], table: &mut VarTable) {
     match target {
         CallTarget::Method { object, .. } => count_uses_in_expr(object, table),
@@ -184,10 +147,6 @@ fn count_uses_in_call(target: &CallTarget, args: &[IrExpr], table: &mut VarTable
     for a in args { count_uses_in_expr(a, table); }
 }
 
-/// `ForIn`/`While` arms of [`count_uses_in_expr`]: count the loop-controlling
-/// expression, then the body normally, then extra-count outer-scope vars
-/// referenced in the body (a loop body runs N times, so outer captures used
-/// inside it are used N times too — this is what triggers clone insertion).
 fn count_uses_in_loop_body(lead: &IrExpr, body: &[IrStmt], loop_vars: &[VarId], table: &mut VarTable) {
     count_uses_in_expr(lead, table);
     let mut body_locals = collect_bound_vars(body);
@@ -196,12 +155,10 @@ fn count_uses_in_loop_body(lead: &IrExpr, body: &[IrStmt], loop_vars: &[VarId], 
     bump_outer_vars_in_loop(body, &body_locals, table);
 }
 
-/// `Record`/`SpreadRecord` field-value loop shared by [`count_uses_in_expr`].
 fn count_uses_in_fields(fields: &[(Sym, IrExpr)], table: &mut VarTable) {
     for (_, e) in fields { count_uses_in_expr(e, table); }
 }
 
-/// `StringInterp` arm of [`count_uses_in_expr`]: count each interpolated sub-expression.
 fn count_uses_in_string_interp(parts: &[IrStringPart], table: &mut VarTable) {
     for part in parts {
         if let IrStringPart::Expr { expr } = part {
@@ -210,21 +167,13 @@ fn count_uses_in_string_interp(parts: &[IrStringPart], table: &mut VarTable) {
     }
 }
 
-/// `Lambda` arm of [`count_uses_in_expr`]: count the body normally, then
-/// extra-count outer-scope vars captured by the closure (captures move by
-/// default, so a var used inside the lambda body is used once per call).
 fn count_uses_in_lambda(params: &[(VarId, Ty)], body: &IrExpr, table: &mut VarTable) {
     count_uses_in_expr(body, table);
-    // Everything the body binds is local to one call, wherever it binds it:
-    // a block's statements, its tail, and the pattern of a `match` (a body
-    // that is a bare `match o { some(v) => v }` binds `v` per call too).
     let mut lambda_locals: HashSet<u32> = params.iter().map(|(v, _)| v.0).collect();
     collect_bound_vars_in_expr(body, &mut lambda_locals);
     bump_vars_in_expr(body, &lambda_locals, table);
 }
 
-/// `IterChain` arm of [`count_uses_in_expr`]: source, then each step's lambda,
-/// then the collector.
 fn count_uses_in_iter_chain(
     source: &IrExpr,
     steps: &[IterStep],
@@ -297,7 +246,6 @@ fn count_uses_in_stmt(stmt: &IrStmt, table: &mut VarTable) {
     }
 }
 
-/// Collect VarIds that are bound (let/var) inside a list of statements.
 fn collect_bound_vars(stmts: &[IrStmt]) -> HashSet<u32> {
     let mut locals = HashSet::new();
     for s in stmts {
@@ -321,7 +269,6 @@ fn collect_bound_vars(stmts: &[IrStmt]) -> HashSet<u32> {
     locals
 }
 
-/// Collect VarIds bound inside expressions (match arm patterns, nested blocks).
 fn collect_bound_vars_in_expr(expr: &IrExpr, vars: &mut HashSet<u32>) {
     match &expr.kind {
         IrExprKind::Match { subject, arms } => {
@@ -368,8 +315,6 @@ fn collect_pattern_vars(pat: &IrPattern, vars: &mut HashSet<u32>) {
     }
 }
 
-/// Extra-count Var references in loop body for variables defined OUTSIDE the loop.
-/// This makes use_count > 1 for outer vars, triggering clone insertion.
 fn bump_outer_vars_in_loop(stmts: &[IrStmt], locals: &HashSet<u32>, table: &mut VarTable) {
     let mut b = OuterBump { locals: Cow::Borrowed(locals), table };
     for s in stmts {
@@ -377,20 +322,10 @@ fn bump_outer_vars_in_loop(stmts: &[IrStmt], locals: &HashSet<u32>, table: &mut 
     }
 }
 
-/// Bump every `Var` reference under `expr` whose id is not in `locals`.
 fn bump_vars_in_expr(expr: &IrExpr, locals: &HashSet<u32>, table: &mut VarTable) {
     OuterBump { locals: Cow::Borrowed(locals), table }.visit_expr(expr);
 }
 
-/// The extra count for a body that runs many times (a loop body, a closure
-/// body): every reference to a var bound OUTSIDE it, at any depth and in
-/// EVERY node kind — through the exhaustive `walk_expr`, not a hand-picked
-/// subset of shapes. The hand-picked walk skipped iterator chains, so a fused
-/// `list.find(ids, f)` in a loop body left `ids` single-use, it moved on the
-/// first iteration and rustc refused the program (E0382, #3208); a match
-/// guard, a method receiver and inline-Rust / macro args were skipped the
-/// same way. A nested closure's own params and the lets in its body are fresh
-/// per call, so they are locals of that closure, never bumped.
 struct OuterBump<'a, 't> {
     locals: Cow<'a, HashSet<u32>>,
     table: &'t mut VarTable,
@@ -529,12 +464,6 @@ pub fn collect_unused_var_warnings(program: &IrProgram, file: &str) -> Vec<almid
         .collect()
 }
 
-/// Callee names of every `CallTarget::Named` call in the program. A call to a
-/// LOCAL fn-typed value (`let f = adder(3); f(5)`) lowers with a `Named`
-/// target — a Sym, not a VarId — so `compute_use_counts` cannot credit the
-/// binding and `f` reads as unused (#1158). Matching by NAME over-suppresses
-/// under shadowing (a local named after a real free fn), which is the safe
-/// direction for a warning — the #857 mutated-set precedent.
 fn collect_named_callee_names(program: &IrProgram) -> HashSet<String> {
     use crate::visit::{walk_expr, IrVisitor};
     struct C(HashSet<String>);
@@ -558,11 +487,6 @@ fn collect_named_callee_names(program: &IrProgram) -> HashSet<String> {
     c.0
 }
 
-/// The two exclusion sets consulted by [`unused_var_warning`]: every function
-/// parameter's VarId, and every VarId written in place (`ys[i] = v`, `m[k] = v`,
-/// `r.f = v`, …). `use_count` misses the latter because a write is not a read,
-/// so without this the warning tells the author to rename to `_ys` for a binding
-/// the program genuinely writes (#857).
 fn collect_params_and_mutations(program: &IrProgram) -> (HashSet<u32>, HashSet<u32>) {
     let mut param_ids: HashSet<u32> = HashSet::new();
     let mut mutated: HashSet<u32> = HashSet::new();
@@ -578,10 +502,6 @@ fn collect_params_and_mutations(program: &IrProgram) -> (HashSet<u32>, HashSet<u
     (param_ids, mutated)
 }
 
-/// A binding earns an "unused variable" warning only when it is user-named
-/// (no `_` prefix, which means intentionally unused), is not a parameter,
-/// carries a source span (pattern bindings and loop vars have none), is never
-/// read, and is never written in place.
 fn unused_var_warning(
     info: &VarInfo,
     id: u32,
@@ -592,8 +512,6 @@ fn unused_var_warning(
 ) -> Option<almide_base::Diagnostic> {
     if info.name.starts_with('_') || param_ids.contains(&id) { return None; }
     if info.use_count > 0 || mutated.contains(&id) { return None; }
-    // A fn-typed binding invoked by name (`f(5)`) is a use `use_count` cannot
-    // see — the callee is a name-only `CallTarget::Named` (#1158).
     if named_callees.contains(info.name.as_str()) { return None; }
     let span = info.span?;
     Some(almide_base::Diagnostic::warning(
@@ -613,13 +531,11 @@ pub fn classify_top_let_kind(expr: &IrExpr) -> TopLetKind {
 /// Pass 2: with known const VarIds, reclassify Lazy → Const for expressions
 ///          that reference other const top-level lets (e.g., `4.0 * PI * PI`).
 pub fn reclassify_top_lets(program: &mut IrProgram) {
-    // Collect VarIds of top_lets already classified as Const
     let mut const_vars: std::collections::HashSet<u32> = program.top_lets.iter()
         .filter(|tl| matches!(tl.kind, TopLetKind::Const))
         .map(|tl| tl.var.0)
         .collect();
 
-    // Iterate until fixpoint (typically 1-2 rounds)
     loop {
         let mut changed = false;
         for tl in &mut program.top_lets {
@@ -633,22 +549,12 @@ pub fn reclassify_top_lets(program: &mut IrProgram) {
     }
 }
 
-/// Check if an expression can be evaluated at compile time (Rust `const`).
-/// Recognizes: literals, unary/binary ops on const operands, references to known const vars.
 fn is_const_expr(expr: &IrExpr, const_vars: &std::collections::HashSet<u32>) -> bool {
     match &expr.kind {
         IrExprKind::LitInt { .. } | IrExprKind::LitFloat { .. }
         | IrExprKind::LitBool { .. } | IrExprKind::Unit => true,
-        // String requires heap allocation — not const-compatible in Rust
         IrExprKind::LitStr { .. } => false,
         IrExprKind::UnOp { operand, .. } => is_const_expr(operand, const_vars),
-        // Integer `/` and `%` render as the almide_div!/almide_mod! totality macros
-        // (abort with `Error: <msg>` + exit 1) or, by a literal, `almide_rem_const`,
-        // none of which is const-evaluable Rust —
-        // a top-level let containing one must take the Lazy (runtime) path, where the
-        // abort fires at startup exactly like wasm's top-let evaluation. Plain
-        // literal-by-nonzero-literal division is folded by pass_const_fold before
-        // classification, so `10 / 2` still reaches codegen as a Const literal.
         IrExprKind::BinOp { op: crate::BinOp::DivInt | crate::BinOp::ModInt, .. } => false,
         IrExprKind::BinOp { left, right, .. } => is_const_expr(left, const_vars) && is_const_expr(right, const_vars),
         IrExprKind::Var { id } => const_vars.contains(&id.0),
@@ -665,9 +571,6 @@ mod mut_arg_write_tests {
         IrExpr { kind, ty: Ty::Unknown, span: None, def_id: None }
     }
 
-    /// The #2952 GATE, enumerated from the stdlib declarations: a `var` whose
-    /// only write is a stdlib call's `mut` param stays a `var`. Demoted, native
-    /// took a closure capture of it as a snapshot where wasm shared it.
     #[test]
     fn a_var_written_only_through_a_stdlib_mut_param_stays_a_var() {
         let resolve = |t: &CallTarget| match t {
@@ -735,7 +638,6 @@ mod loop_bump_tests {
         Box::new(e(IrExprKind::Lambda { params: vec![(param, Ty::Unknown)], body: Box::new(body), lambda_id: None }))
     }
 
-    /// `for j in [] { <read> }`, counted: the use counts of every var.
     fn counts_in_loop(table: VarTable, j: VarId, read: IrExpr) -> VarTable {
         let body = vec![IrStmt { kind: IrStmtKind::Expr { expr: read }, span: None }];
         let lp = e(IrExprKind::ForIn { var: j, var_tuple: None, iterable: Box::new(e(IrExprKind::List { elements: vec![] })), body });
@@ -744,10 +646,6 @@ mod loop_bump_tests {
         table
     }
 
-    /// #3208: an outer list read once inside a loop body is read on every
-    /// iteration, whichever node kind holds the read — an iterator chain's
-    /// source, a fold seed, a match guard, an inline-Rust arg. A chain
-    /// callback's own param is fresh per call and keeps its single count.
     #[test]
     fn an_outer_read_in_a_loop_body_counts_twice_in_every_node_kind() {
         let mut t = VarTable::new();

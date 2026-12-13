@@ -3,9 +3,9 @@
 diff --git a/crates/almide-mir/src/native_fs_scope.rs b/crates/almide-mir/src/native_fs_scope.rs
 --- a/crates/almide-mir/src/native_fs_scope.rs
 +++ b/crates/almide-mir/src/native_fs_scope.rs
-@@ -22,7 +22,9 @@
- /// symbol prefix (#4825) — `Ok(None)` when none is reached or no scope is
- /// set; `Err` when one reached cannot be bounded.
+@@ -16,7 +16,9 @@ impl Drop for ScopeGuard {
+ }
+ 
  pub(crate) fn plan(used: &[&str], bodies: &str) -> Result<Option<almide_codegen::fs_scope::FsScope>, String> {
 -    let Some(roots) = ROOTS.with(|r| r.borrow().clone()) else { return Ok(None) };
 +    let Some(_roots) = ROOTS.with(|r| r.borrow().clone()) else { return Ok(None) };

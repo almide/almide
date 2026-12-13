@@ -1,22 +1,5 @@
-//! A call argument that is a heap-result `if` is bound to a `let` before the
-//! call, and so are the call's other arguments. When the call sits in a
-//! conditionally evaluated position — an `if` arm, a `match` arm, the right
-//! side of `and` / `or`, a `??` fallback — those binds have to stay in that
-//! position. The certified native render moved them in front of the whole
-//! branch (#4640), so:
-//!
-//! - a recursive call in the arm ran before the base-case test and never
-//!   returned (`Error: stack overflow`);
-//! - a sibling argument's effects ran for the arm that was not taken;
-//! - a name bound by the arm's pattern was read outside the arm, which the
-//!   render refused (`use of unbound var`).
-//!
-//! Each shape runs on the native leg under the ownership certificate with no
-//! fallback to the standard codegen, and on wasm.
 use std::process::Command;
 
-/// The program on the native leg under the ownership certificate with no
-/// fallback to the standard codegen, and on wasm: both print `expected`.
 fn renders_and_agrees(name: &str, source: &str, expected: &str) {
     let dir = tempfile::tempdir().expect("scratch");
     let file = dir.path().join(format!("{name}.almd"));
@@ -32,7 +15,6 @@ fn renders_and_agrees(name: &str, source: &str, expected: &str) {
     }
 }
 
-/// The recursive call is an argument beside the heap `if`: it runs only past the base case.
 const RECURSIVE_ARM: &str = r##"type T =
   | Leaf
   | Node(T, List[Int])
@@ -50,8 +32,6 @@ effect fn main() -> Unit = {
 }
 "##;
 
-/// A printing argument beside the heap `if`, in an `if` arm, a `match` arm, the right of
-/// `and` / `or`, a `??` fallback and a loop body: it prints only where its arm runs.
 const EFFECT_ORDER: &str = r##"type T =
   | Leaf
   | Node(String, List[Int])
@@ -112,7 +92,6 @@ effect fn main() -> Unit = {
 
 const EFFECT_ORDER_STDOUT: &str = "leaf\neval if\nif!1\nleaf\neval match\nmatch!0\nno\neval and\nyes\nyes\neval or\nno\nheld\neval fallback\nfallback!1\neval loop\neval loop\n.loop!0.loop!1\n";
 
-/// The heap `if` and its sibling read names the arm's pattern binds.
 const PATTERN_NAMES: &str = r##"type Raw =
   | RName(String)
   | RApp(Raw, Raw)

@@ -1,27 +1,3 @@
-//! #3644 — the fused-multiply-add composed forms `matrix.scale(a, ka) +
-//! matrix.scale(b, kb)` (and the three-operand sum) cost the OVERLAP of their
-//! operands, not the largest operand, on both legs: the rewrite rules replace
-//! the composed form with the internal fused kernel (R-matrix-03).
-//!
-//! Native zips the operands (`a.iter().zip(b.iter())`, twice), so a call
-//! touches only the cells the result has. The wasm leg linked the composition
-//! `add(scale(a, ka), scale(b, kb))` (stdlib/matrix_fused.almd), and `scale`
-//! walks and allocates a whole copy of each operand before `add` truncates to
-//! the overlap: a 1×1 against n×n fma cost O(n²) there. 200 calls took 0.08 s at
-//! n = 1000 and 0.33 s at n = 2000 on wasm, against a flat ~0.02 s natively.
-//!
-//! The values are pinned by spec/wasm_cross/matrix_composition_family.almd
-//! (the overlap shapes, the unfused rounding) and matrix_fma_ieee_specials.almd
-//! (NaN / ±inf / -0.0 as bits);
-//! this file pins the cost. The program times only the fma loop (it reads the
-//! monotonic clock around it) with a 1×1 operand against an n×n one, at n and
-//! 2n: a whole-operand pass takes about 4× per call, an overlap pass about
-//! 1×; the bound 2.0 sits between them.
-//!
-//! Every subprocess runs under a wall-clock cap. The cell is release-only (a
-//! debug compiler's embedded wasm engine would time itself); CI's
-//! release-only root step names this file.
-
 use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -51,10 +27,8 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// Wall-clock cap on one subprocess (a compile included).
 const PER_RUN_LIMIT: Duration = Duration::from_secs(180);
 
-/// `almide run [--target wasm] --release <file> -- <args>` under the cap.
 fn run_capped(file: &Path, wasm: bool, args: &[&str]) -> (i32, String, String) {
     let mut c = Command::new(env!("CARGO_BIN_EXE_almide"));
     c.arg("run").arg("--release").arg(file);
@@ -96,11 +70,8 @@ fn run_capped(file: &Path, wasm: bool, args: &[&str]) -> (i32, String, String) {
     (status.code().unwrap_or(-1), out, err)
 }
 
-/// Nanoseconds the loop of `d` rounds takes at size `n`: the best of three
-/// runs of the program's own clock around the loop.
 fn loop_ns(file: &Path, wasm: bool, n: u64, d: u64) -> f64 {
     let (n_s, d_s) = (n.to_string(), d.to_string());
-    // fma(1.5*2 + 1*3) = 6 and fma3(1 + 1.5 + 0.5) = 3 per round
     let want = format!("{}", 9 * d);
     (0..3)
         .map(|_| {

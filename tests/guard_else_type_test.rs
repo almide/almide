@@ -1,12 +1,5 @@
-//! The else of a `guard` / `guard let` is held to the type it returns through:
-//! the fn's, or the enclosing lambda's (#5223).
-//!
-//! `guard let x = r else E` took any `E`, and inside a lambda both forms did,
-//! so a wrong type passed `almide check`. The native build then failed on
-//! invalid Rust, and wasm refused the program or ran it wrong.
 use std::process::Command;
 
-/// `almide check`'s verdict and output on `src`.
 fn check(src: &str) -> (bool, String) {
     let dir = tempfile::tempdir().expect("scratch");
     let file = dir.path().join("t.almd");
@@ -53,7 +46,6 @@ fn a_lambdas_guard_else_is_held_to_the_lambda() {
     accepted(&unwrap("0"));
 }
 
-/// A lambda with a `!` of its own returns through `Result[T, E]`.
 #[test]
 fn a_fallible_lambdas_guard_else_is_held_to_its_ok_side() {
     let f = |e: &str| {
@@ -64,7 +56,6 @@ fn a_fallible_lambdas_guard_else_is_held_to_its_ok_side() {
     accepted(&f("err(\"empty\")"));
 }
 
-/// What was accepted and ran right stays accepted.
 #[test]
 fn the_elses_that_leave_another_way_stay_accepted() {
     accepted(&format!("fn f(x: Int?) -> Int = {{\n  guard let n = x else panic(\"no\")\n  n\n}}{MAIN}"));

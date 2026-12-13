@@ -1,9 +1,9 @@
 diff --git a/crates/almide-wasm/src/calls_modules.rs b/crates/almide-wasm/src/calls_modules.rs
-index a6152a33a..95cdffcec 100644
+index d8119cb..975a223 100644
 --- a/crates/almide-wasm/src/calls_modules.rs
 +++ b/crates/almide-wasm/src/calls_modules.rs
-@@ -136,7 +136,7 @@ impl Emitter<'_> {
-                 // unreachable value arms must not invent a returned credit.
+@@ -100,7 +100,7 @@ impl Emitter<'_> {
+                 let _ = i;
                  let plan = self.exit_plan(crate::exit_plan::Continuation::Abort);
                  self.emit_exit(&plan);
 -                self.f.instructions().call(F_EXIT_IMPORT).unreachable();

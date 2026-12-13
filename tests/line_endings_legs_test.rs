@@ -1,17 +1,3 @@
-//! #2813: a line ending is `\n` or `\r\n`; a BARE `\r` is content — native's
-//! `str::lines` / `BufRead::read_line` + pop-`\n`-then-`\r` rule, which the
-//! structural leg followed and the incumbent did not. The incumbent's self-host
-//! walkers stripped a `\r` from the final line whether or not a `\n` ended it
-//! (`string.lines`, and through it `fs.read_lines*`; the `fs.fold_lines` /
-//! `for_each_line` / `_range` / `_chunked` walk), the interp's fallible
-//! fold_lines carrier did the same, and the incumbent `io.read_line` floor cut
-//! ONE trailing `\r` where native's `trim_end_matches('\r')` cuts them all.
-//!
-//! The matrix: every line-splitting surface × inputs with the CR at the end, in
-//! the middle and doubled, on each leg one binary drives — native and the
-//! wasm leg — all byte-identical to one pinned expectation (native is
-//! `str::lines`, so the pin is its output). A new line-aware surface belongs in PROBE_ALL or
-//! PROBE_PARTITIONED, never in a point test.
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::io::Write;
@@ -222,10 +208,8 @@ fn probe_dir(tag: &str, src: &str) -> PathBuf {
     d
 }
 
-/// One leg: (label, extra args, env).
 type Leg = (&'static str, &'static [&'static str], &'static [(&'static str, &'static str)]);
 
-/// The legs one binary drives.
 const LEGS: [Leg; 2] = [("native", &[], &[]), ("wasm", &["--target", "wasm"], &[])];
 
 fn run_leg(dir: &Path, args: &[&str], env: &[(&str, &str)], stdin: &[u8]) -> String {
@@ -264,8 +248,6 @@ fn bare_cr_is_content_in_the_partitioned_fold_walkers() {
     every_leg("partitioned", PROBE_PARTITIONED, b"", EXPECTED_PARTITIONED);
 }
 
-/// `io.read_line` / `read_line_opt` cut the `\n` and then EVERY trailing
-/// `\r` (native `trim_end_matches`): "ab\r\r" reads as "ab", not "ab\r".
 #[test]
 fn stdin_line_readers_cut_every_trailing_cr() {
     every_leg("stdin", PROBE_STDIN, b"ab\r\r\ncd\r\r", "2 2\n");

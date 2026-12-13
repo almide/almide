@@ -1,15 +1,8 @@
-// matrix extern — Rust native implementations
-// Pure implementation using Vec<Vec<f64>> (no external dependencies)
-// Will be replaced with ndarray for almide build, burn for --target cuda
-
-// Flat, row-major matrix — the ABI almide-kernel needs (no nested→flat copy).
-// Compatibility traits below keep existing `m[r][c]`, `m.iter()`, and
-// `collect()` call sites working, so the 64 ops mostly stay as written.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AlmideMatrix {
     pub rows: usize,
     pub cols: usize,
-    pub data: std::vec::Vec<f64>, // row-major, length rows*cols
+    pub data: std::vec::Vec<f64>,
 }
 
 #[inline]
@@ -20,7 +13,7 @@ pub fn mk(rows: usize, cols: usize, data: std::vec::Vec<f64>) -> AlmideMatrix {
 
 impl AlmideMatrix {
     #[inline]
-    pub fn len(&self) -> usize { self.rows } // row count (matches old AlmideList<AlmideList<>> semantics)
+    pub fn len(&self) -> usize { self.rows }
     #[inline]
     pub fn is_empty(&self) -> bool { self.rows == 0 }
     /// The rows, in order — exactly `rows` of them. NOT `data.chunks(cols)`:
@@ -51,10 +44,6 @@ impl std::ops::IndexMut<usize> for AlmideMatrix {
     }
 }
 
-// `vec![vec![x; cols]; rows].into()` keeps working. Rows collect through
-// the std-Vec `FromIterator` below only: a second `FromIterator` over
-// `AlmideList<f64>` rows makes every untyped inner `.collect()` ambiguous
-// (E0283), in this runtime and in host code alike.
 impl From<AlmideList<AlmideList<f64>>> for AlmideMatrix {
     fn from(v: AlmideList<AlmideList<f64>>) -> Self {
         let r = v.len();
@@ -63,8 +52,6 @@ impl From<AlmideList<AlmideList<f64>>> for AlmideMatrix {
     }
 }
 
-// The host's rows (ADR-0037 ruling (A): a host builds a matrix from std
-// vectors, as the documented ABI says).
 impl FromIterator<std::vec::Vec<f64>> for AlmideMatrix {
     fn from_iter<I: IntoIterator<Item = std::vec::Vec<f64>>>(iter: I) -> Self {
         let rows: std::vec::Vec<std::vec::Vec<f64>> = iter.into_iter().collect();
@@ -80,12 +67,6 @@ impl From<std::vec::Vec<std::vec::Vec<f64>>> for AlmideMatrix {
     }
 }
 
-// Almide-literal repr for compound string interpolation (a derived record
-// `Repr` over a Matrix field calls `self.w.almide_repr()`). Almide has no
-// matrix literal, so a matrix renders in CONSTRUCTOR form
-// `matrix.from_lists([[1, 2], [3, 4]])` — the Set precedent
-// (`set.from_list([…])`) — rows in row-major order, elements via the same
-// Display path as bare `${f}` interpolation.
 impl AlmideRepr for AlmideMatrix {
     fn almide_repr(&self) -> String {
         let mut o = String::from("matrix.from_lists([");
@@ -117,13 +98,6 @@ pub const ALMIDE_MATRIX_MAX_ELEMS: i64 = 1 << 28;
 pub fn almide_rt_matrix_dims(rows: i64, cols: i64) -> (usize, usize) {
     let r = rows.max(0);
     let c = cols.max(0);
-    // The ROW COUNT is bounded ALONE, not only the r*c product: `zeros(2^31, -7)`
-    // has 0 elements after the cols clamp but still asks for 2^31 ROW headers —
-    // 16 GiB of row-pointer array on wasm (OOM kill) while native's unused-value
-    // allocation was elided by LLVM (ran clean): two verdicts for one program
-    // (differential fuzz, 2026-08-10 night). Rows over the element ceiling can
-    // never produce an in-ceiling matrix anyway (cols >= 1 overflows the product;
-    // cols = 0 is useless at that scale), so both targets die in the T6 form.
     if r > ALMIDE_MATRIX_MAX_ELEMS || r.saturating_mul(c) > ALMIDE_MATRIX_MAX_ELEMS {
         almide_abort("matrix dimensions too large");
     }
@@ -168,17 +142,11 @@ pub fn almide_rt_matrix_rows_uniform(rows: &[AlmideList<f64>]) {
 
 pub fn almide_rt_matrix_zeros(rows: i64, cols: i64) -> AlmideMatrix {
     let (r, c) = almide_rt_matrix_dims(rows, cols);
-    // Row-lazy on purpose (#1532 confirm night, seed 514359535655/2163):
-    // `vec![vec![0.0; c]; r]` evaluates the ROW expression once even at
-    // r == 0, and (0, i64::MAX) passes the dims guard with zero elements —
-    // the eager row was a raw capacity-overflow panic where the wasm leg
-    // answered the empty matrix.
     (0..r).map(|_| almide_list![0.0; c]).collect::<AlmideList<_>>().into()
 }
 
 pub fn almide_rt_matrix_ones(rows: i64, cols: i64) -> AlmideMatrix {
     let (r, c) = almide_rt_matrix_dims(rows, cols);
-    // Row-lazy, same as `zeros` — see the note there.
     (0..r).map(|_| almide_list![1.0; c]).collect::<AlmideList<_>>().into()
 }
 
@@ -208,7 +176,6 @@ pub fn almide_rt_matrix_in_range(idx: i64, extent: usize) -> bool {
 pub fn almide_rt_matrix_get(m: &AlmideMatrix, row: i64, col: i64) -> Option<f64> {
     if !almide_rt_matrix_in_range(row, m.len()) { return None; }
     let r = &m[row as usize];
-    // The COL extent is this row's own width, so a ragged matrix is exact.
     if !almide_rt_matrix_in_range(col, r.len()) { return None; }
     Some(r[col as usize])
 }
@@ -222,16 +189,12 @@ pub fn almide_rt_matrix_window_fits(len: usize, offset: i64, need: usize) -> boo
 }
 
 pub fn almide_rt_matrix_transpose(m: &AlmideMatrix) -> AlmideMatrix {
-    // flat → almide-kernel f64 SIMD directly (no nested conversion): AVX f64x4 /
-    // wasm simd128 / naive, bitwise-exact, statically proven the transpose
-    // permutation for all inputs. This is the flat ABI win — the kernel reads
-    // m.data straight, no copy.
     if m.rows == 0 || m.cols == 0 {
         return mk(0, 0, ::std::vec::Vec::new());
     }
     let mut out = ::std::vec![0.0f64; m.rows * m.cols];
     almide_kernel::transpose_f64::transpose_matrix_f64(&m.data, m.rows, m.cols, &mut out);
-    mk(m.cols, m.rows, out) // transposed shape is cols × rows
+    mk(m.cols, m.rows, out)
 }
 
 pub fn almide_rt_matrix_from_lists(rows: &[AlmideList<f64>]) -> AlmideMatrix {
@@ -240,12 +203,6 @@ pub fn almide_rt_matrix_from_lists(rows: &[AlmideList<f64>]) -> AlmideMatrix {
 }
 
 pub fn almide_rt_matrix_from_bytes_f32_le(data: &AlmideList<u8>, offset: i64, rows: i64, cols: i64) -> Option<AlmideMatrix> {
-    // #1503: a negative dimension clamps to the empty matrix (the C-034 /
-    // C-161 rule the constructors already follow) and a negative offset is
-    // out of bounds by definition — the raw `as usize` casts turned either
-    // into a multi-exabyte size and died in the forbidden T6 form (capacity
-    // overflow, exit 101). `almide_rt_matrix_dims` also enforces the element
-    // ceiling, and the window is judged buffer-side (C-341).
     let (r, c) = almide_rt_matrix_dims(rows, cols);
     let need = r * c * 4;
     if !almide_rt_matrix_window_fits(data.len(), offset, need) {
@@ -268,15 +225,6 @@ pub fn almide_rt_matrix_from_bytes_f32_le(data: &AlmideList<u8>, offset: i64, ro
 }
 
 pub fn almide_rt_matrix_from_bytes_f16_le(data: &AlmideList<u8>, offset: i64, rows: i64, cols: i64) -> Option<AlmideMatrix> {
-    // IEEE-754 half-precision → f32 → f64, inlined to keep the matrix.rs
-    // file a single contiguous block of `pub fn almide_rt_matrix_*` functions
-    // (simplifies the runtime-stripping logic in src/cli/mod.rs).
-    // #1503: a negative dimension clamps to the empty matrix (the C-034 /
-    // C-161 rule the constructors already follow) and a negative offset is
-    // out of bounds by definition — the raw `as usize` casts turned either
-    // into a multi-exabyte size and died in the forbidden T6 form (capacity
-    // overflow, exit 101). `almide_rt_matrix_dims` also enforces the element
-    // ceiling, and the window is judged buffer-side (C-341).
     let (r, c) = almide_rt_matrix_dims(rows, cols);
     let need = r * c * 2;
     if !almide_rt_matrix_window_fits(data.len(), offset, need) {
@@ -344,23 +292,12 @@ pub fn almide_rt_matrix_neg(m: &AlmideMatrix) -> AlmideMatrix {
 
 
 pub fn almide_rt_matrix_mul(a: &AlmideMatrix, b: &AlmideMatrix) -> AlmideMatrix {
-    // Dense matmul: almide-kernel's register-tiled SIMD (5.23x over Almide's
-    // tiled-scalar). #4007 removed the `cfg(have_blas)` cblas_dgemm path: no
-    // build ever set the cfg, so it was unsafe code no test or program reached.
-    // #3651: a 0-row operand's stored width is unobservable (`shape` and `cols`
-    // report 0), so the kernel reads the observable width too. Its own
-    // `mk(0, n)` result kept `cols = n`, and that hidden width then failed the
-    // inner-dimension check below as a right operand — C-278 exempts empty
-    // operands on every entry, and the wasm leg answered r×0.
     let m = a.rows;
     let k = if m == 0 { 0 } else { a.cols };
     let n = if b.rows == 0 { 0 } else { b.cols };
     if m == 0 || k == 0 || n == 0 {
         return mk(m, n, ::std::vec![0.0f64; m * n]);
     }
-    // #2481: the inner dimension is a precondition, not a clamp — `b` was
-    // indexed as if it had `k` rows (a raw slice panic past its data) while
-    // the wasm body summed over `min(k, rows(b))` and printed a product.
     almide_rt_matrix_shape_eq(k, b.rows);
     let mut out = ::std::vec![0.0f64; m * n];
     almide_kernel::matmul::matmul(&a.data, m, k, &b.data, n, &mut out);
@@ -406,17 +343,7 @@ pub fn almide_rt_matrix_broadcast_add_row(m: &AlmideMatrix, bias: &[f64]) -> Alm
 }
 
 pub fn almide_rt_matrix_split_cols_even(m: &AlmideMatrix, n: i64) -> AlmideList<AlmideMatrix> {
-    // #2480: a part count of 0 or less is the EMPTY list, the same answer
-    // `n == 0` has always had here and on the self-hosted leg (the C-034
-    // signed-clamp reading: a negative count is no parts). Cast raw, -1
-    // became 18446744073709551615 parts and the collect died in a raw
-    // `capacity overflow` panic (exit 101) where wasm printed 0.
     if m.is_empty() || n <= 0 { return almide_list![].into(); }
-    // #4914, C-161: the result holds n parts of rows(m) rows each, so the
-    // part count is a row count — n x rows(m) row slots take the shared
-    // ceiling (tested by division), or a huge n allocated gigabytes natively
-    // and died in a raw abort past the allocator where wasm aborted out of
-    // memory.
     if n > ALMIDE_MATRIX_MAX_ELEMS / (m.len() as i64).max(1) {
         almide_abort("matrix dimensions too large");
     }
@@ -434,11 +361,6 @@ pub fn almide_rt_matrix_concat_cols_many(matrices: &[AlmideMatrix]) -> AlmideMat
     if matrices.is_empty() { return almide_list![].into(); }
     let rows = matrices[0].len();
     if rows == 0 { return almide_list![almide_list![]].into(); }
-    // #2482: every NON-EMPTY member must have the first member's row count —
-    // a member with fewer rows left the output ragged (the flat store's
-    // assertion panic) while the wasm leg built the ragged value; a member
-    // with more rows silently lost its tail on both. An EMPTY member
-    // contributes no columns and no shape (C-278's empty-operand rule).
     for m in matrices {
         if !m.is_empty() {
             almide_rt_matrix_shape_eq(m.len(), rows);
@@ -459,11 +381,6 @@ pub fn almide_rt_matrix_concat_cols_many(matrices: &[AlmideMatrix]) -> AlmideMat
 
 
 pub fn almide_rt_matrix_slice_rows(m: &AlmideMatrix, start: i64, end: i64) -> AlmideMatrix {
-    // `list.slice` over the rows: both bounds clamp into [0, len] — a
-    // negative bound is 0 (#4147; it used to follow the `as usize` wrap, a
-    // negative start empty and a negative end `len`) — and `start >= end` is
-    // the 0-row matrix (#2475 — the self-hosted leg clamped only `end` and
-    // read the list header as a row pointer).
     let len = m.len();
     let e = (end.max(0) as u64).min(len as u64) as usize;
     let s = (start.max(0) as u64).min(len as u64) as usize;

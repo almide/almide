@@ -1,10 +1,3 @@
-//! The identifier expression's negative half, cited by ALS-E17 (resolution
-//! to the nearest binding is pinned by the S1 shadowing fixture and
-//! `spec/wasm_cross/string_interpolation.almd`, C-246): an unresolved name
-//! is check-time E003, and the diagnostic must carry the name it failed to
-//! resolve — a bare "undefined" with no name would leave an LLM guessing
-//! which of its identifiers was wrong.
-
 use std::process::Command;
 
 fn almide() -> &'static str {

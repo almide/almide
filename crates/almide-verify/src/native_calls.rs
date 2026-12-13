@@ -1,19 +1,3 @@
-//! The native call-binding checker — the Rust mirror of
-//! `proofs/NativeCalls.v`'s `check_native_calls_cert` (#4006, class P).
-//!
-//! The witness is one block per function of a natively rendered program,
-//! `#`-separated: `<modes>|<sites>|<marks>`, a newline, then the function's
-//! ownership lines (heap parameters first), with an optional fourth header
-//! field `|<hosts>`: one id per native host call (#4006 class E), each an
-//! index into [`NATIVE_FS_HOST_CALLS`] followed by [`NATIVE_UNIX_HOST_CALLS`] and
-//! [`NATIVE_ROW_HOST_CALLS`]. The program's signature table is
-//! the list of every block's modes. A block is accepted iff its modes are 0
-//! or 1, every site agrees with its callee block's modes, the marks are as
-//! many as the arguments the sites move, each names a line of the block, and
-//! every line holds exactly as many `M` bytes as marks name it, and its lines
-//! balance from the references their modes declare, and every host id names a
-//! function of the named set.
-
 use crate::nat::{pnats, split_bar, split_semi, Nat};
 
 struct Block<'a> {
@@ -24,7 +8,6 @@ struct Block<'a> {
     body: &'a [u8],
 }
 
-/// `split_first is_nl`: the header before the first newline, and the rest.
 fn split_nl(b: &[u8]) -> (&[u8], &[u8]) {
     match b.iter().position(|&c| c == b'\n') {
         Some(i) => (&b[..i], &b[i + 1..]),
@@ -32,7 +15,6 @@ fn split_nl(b: &[u8]) -> (&[u8], &[u8]) {
     }
 }
 
-/// `parse_block`.
 fn parse_block(b: &[u8]) -> Block<'_> {
     let (header, body) = split_nl(b);
     let (modes, rest) = split_bar(header);
@@ -189,14 +171,11 @@ pub const NATIVE_ROW_HOST_CALLS: &[&str] = &[
     "almide_rt_uuid___v7_stamp",
 ];
 
-/// `hosts_ok`: every host id names a function of `native_host_calls`, the
-/// fs set, then the unix set, then the row calls.
 fn hosts_ok(b: &Block<'_>) -> bool {
     let named = NATIVE_FS_HOST_CALLS.len() + NATIVE_UNIX_HOST_CALLS.len() + NATIVE_ROW_HOST_CALLS.len();
     b.hosts.iter().all(|h| h.as_index().is_some_and(|i| i < named))
 }
 
-/// `site_ok` (CallModes.v).
 fn site_ok(sigs: &[&[Nat]], site: &[Nat]) -> bool {
     match site.split_first() {
         Some((callee, actual)) => callee.as_index().and_then(|i| sigs.get(i)).is_some_and(|sig| *sig == actual),
@@ -204,12 +183,10 @@ fn site_ok(sigs: &[&[Nat]], site: &[Nat]) -> bool {
     }
 }
 
-/// `site_moves`: the arguments a site moves (its `1` modes).
 fn site_moves(site: &[Nat]) -> usize {
     site.split_first().map_or(0, |(_, actual)| actual.iter().filter(|m| m.as_index() == Some(1)).count())
 }
 
-/// `marks_ok`.
 fn marks_ok(b: &Block<'_>) -> bool {
     let raw: Vec<&[u8]> = b.body.split(|&c| c == b'\n').collect();
     let moved: usize = b.sites.iter().map(|s| site_moves(s)).sum();
@@ -222,7 +199,6 @@ fn marks_ok(b: &Block<'_>) -> bool {
             .all(|(j, l)| l.iter().filter(|&&c| c == b'M').count() == idx.iter().filter(|m| **m == Some(j)).count())
 }
 
-/// `check_native_calls_cert`.
 pub(crate) fn check_native_calls_cert(witness: &[u8]) -> bool {
     let blocks: Vec<Block<'_>> = witness.split(|&c| c == b'#').map(parse_block).collect();
     let sigs: Vec<&[Nat]> = blocks.iter().map(|b| b.modes.as_slice()).collect();
@@ -241,7 +217,6 @@ mod tests {
 
     #[test]
     fn the_coq_examples_verdict_for_verdict() {
-        // proofs/NativeCalls.v's examples.
         assert!(c(b"|1 1|0\niM\nid#1||\nm"));
         assert!(c(b"|1 0|\nid\nid#0||\nam"));
         assert!(!c(b"|1 1|0\nid\nid#1||\nm"));

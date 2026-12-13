@@ -1,10 +1,6 @@
-//! #2106: preserve variant-case trivia without making it semantic type data.
 use crate::ast::ExprComments;
 use crate::lexer::{Token, TokenType};
 
-/// The per-case comments of a variant declaration, and whether its cases were
-/// written on more than one line (#3393: fmt keeps that layout instead of
-/// folding a one-case-per-line declaration onto a single long line).
 pub(super) fn collect(tokens: &[Token]) -> (Vec<ExprComments>, bool) {
     let mut cases: Vec<ExprComments> = Vec::new();
     let mut case_lines: Vec<usize> = Vec::new();

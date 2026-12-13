@@ -1,12 +1,3 @@
-//! #1456: module names are ASCII. A caseless name is type-side by spelling
-//! wherever a qualifier is read (`地理.作る` would be a convention method of a
-//! type `地理`, and `type 別名 = 地理.住所` would make `地理` a type), and a
-//! module name is also a FILE name, whose non-ASCII spelling the file system
-//! may store decomposed (macOS) — the reason Rust refuses a non-ASCII `mod`
-//! that maps to a file (E0754). So `import` / `module` path segments and an
-//! `import … as` alias must be ASCII, refused at parse time with the rule
-//! named, instead of being read as a type three stages later.
-
 use std::process::Command;
 
 fn check_project(main: &str, extra: &[(&str, &str)]) -> (bool, String) {

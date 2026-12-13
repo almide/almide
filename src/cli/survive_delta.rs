@@ -1,48 +1,3 @@
-//! The before/after comparison of `almide survive` (#2147): which diagnostic,
-//! test and contract outcome is the SAME one on both sides of an edit, and
-//! which of the four buckets it falls in.
-//!
-//! ## Diagnostic identity (the crux)
-//!
-//! A diagnostic has no stable id; its position is the only thing that says
-//! WHICH `E001` it is, and an edit moves positions — insert one line at the
-//! top and every diagnostic below it is renumbered without anything having
-//! changed. So identity is decided on the edited file's LINE MAP, not on raw
-//! line numbers:
-//!
-//! 1. A line diff (LCS over lines) between the before- and after-text maps
-//!    every UNCHANGED before-line to its after-line; an edited line maps to
-//!    nothing. Files other than the edited one map every line to itself.
-//! 2. **position** — a before- and an after-diagnostic are one diagnostic when
-//!    they come from the same checked entry, name the same file, and have the
-//!    same level, code and message, and the before-position mapped through
-//!    the line map equals the after-position (same column: an unchanged line
-//!    did not move horizontally).
-//! 3. **position_renumbered** — as 2, but the messages are equal only once
-//!    every digit run is erased: a message that quotes a line number ("first
-//!    defined at line 12") is renumbered by the same insertion that moved it.
-//! 4. **content** — for a diagnostic that sits on an EDITED line on either
-//!    side (its position has no image, or its after-position has no
-//!    pre-image), same entry, file, level, code and message suffice. An edit
-//!    that rewrites a line and leaves its error in place did not fix it.
-//!
-//! Everything left unpaired is a before-only diagnostic (`newly_fixed`) or an
-//! after-only one (`newly_broken`). A diagnostic is itself the bad state, so
-//! the `removed` bucket is always empty on the check leg.
-//!
-//! ## Buckets (tests and contracts)
-//!
-//! Keyed by identity (file + test name; fixture + contract id), with a status
-//! per side that is either good (a test passes, a contract holds) or not:
-//!
-//! | before | after | bucket |
-//! |---|---|---|
-//! | present | absent | `removed` |
-//! | absent or not good | good | `newly_fixed` |
-//! | absent or good | not good | `newly_broken` |
-//! | good | good | `unchanged` |
-//! | not good | not good | `unchanged` |
-
 use serde_json::{json, Value};
 
 /// Unchanged before-lines → their after-lines, for one edited file.
@@ -53,8 +8,6 @@ pub struct LineMap {
     after_kept: Vec<bool>,
 }
 
-/// Above this many cells the middle of a rewrite is treated as wholly
-/// replaced (no anchors inside it) instead of paying the quadratic table.
 const LCS_CELL_BUDGET: usize = 4_000_000;
 
 impl LineMap {
@@ -100,7 +53,6 @@ impl LineMap {
     }
 }
 
-/// The matched index pairs of a longest common subsequence of lines.
 fn lcs_pairs(a: &[&str], b: &[&str]) -> Vec<(usize, usize)> {
     let (n, m) = (a.len(), b.len());
     let w = m + 1;
@@ -216,7 +168,6 @@ pub fn diagnostic_delta(before: &[Diag], after: &[Diag], map: &LineMap) -> Delta
         b.in_edited && (map.map(b.pos().0).is_none() || !map.after_kept(a.pos().0))
     };
 
-    // Passes 1 and 2: anchored by the mapped position.
     for (pass, renumbered) in [("position", false), ("position_renumbered", true)] {
         for (bi, b) in before.iter().enumerate() {
             if b_pair[bi].is_some() {
@@ -239,7 +190,6 @@ pub fn diagnostic_delta(before: &[Diag], after: &[Diag], map: &LineMap) -> Delta
             }
         }
     }
-    // Pass 3: same content, when either side sits on an edited line.
     for (bi, b) in before.iter().enumerate() {
         if b_pair[bi].is_some() {
             continue;
@@ -317,9 +267,9 @@ mod tests {
     #[test]
     fn the_line_map_follows_an_insertion_and_marks_the_edited_lines() {
         let m = LineMap::new("a\nb\nc\n", "x\na\nb2\nc\n");
-        assert_eq!(m.map(1), Some(2)); // a moved down one
-        assert_eq!(m.map(2), None); // b was rewritten
-        assert_eq!(m.map(3), Some(4)); // c moved down one
+        assert_eq!(m.map(1), Some(2));
+        assert_eq!(m.map(2), None);
+        assert_eq!(m.map(3), Some(4));
         assert!(!m.after_kept(1) && !m.after_kept(3) && m.after_kept(4));
     }
 
@@ -333,15 +283,10 @@ mod tests {
 
     #[test]
     fn the_content_pass_pairs_only_across_an_edited_line() {
-        // Line 1 (carrying the error) was rewritten and the same error now
-        // shows on line 3: the before-side sits on an edited line, so the
-        // content pass pairs them — the edit moved the error, it did not fix it.
         let map = LineMap::new("bad\nok\nok2\n", "good\nok\nok2\n");
         let d = diagnostic_delta(&[diag(1, 1, "E001", "m")], &[diag(3, 1, "E001", "m")], &map);
         assert_eq!(d.unchanged.len(), 1);
         assert_eq!(d.unchanged[0]["matched_by"], "content");
-        // Both lines unchanged: a diagnostic that vanished from line 2 and one
-        // that appeared on line 3 are two different diagnostics.
         let map = LineMap::new("x\nok\nok2\n", "y\nok\nok2\n");
         let d = diagnostic_delta(&[diag(2, 1, "E001", "m")], &[diag(3, 1, "E001", "m")], &map);
         assert_eq!((d.unchanged.len(), d.newly_broken.len(), d.newly_fixed.len()), (0, 1, 1));

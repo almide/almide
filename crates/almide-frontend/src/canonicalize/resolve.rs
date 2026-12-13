@@ -1,8 +1,3 @@
-//! Canonical type expression resolution.
-//!
-//! Single source of truth for converting `ast::TypeExpr` → `Ty`.
-//! Used by both the checker (with type lookup) and lowering (without).
-
 use std::collections::HashMap;
 use almide_lang::ast;
 use crate::types::{Ty, TypeConstructorId, VariantCase, VariantPayload};
@@ -91,8 +86,6 @@ pub fn entry_own_type_key(name: &str) -> Sym {
 pub fn register_entry_own_type_keys(env: &mut crate::types::TypeEnv, decls: &[ast::Decl]) {
     for decl in decls {
         if let ast::Decl::Type { name, .. } = decl {
-            // Only the key's presence is read; `Unit` names no type, so no
-            // scan of the table reads the record as an alias or a record.
             env.types.insert(entry_own_type_key(name.as_str()), Ty::Unit);
         }
     }
@@ -119,9 +112,6 @@ pub fn register_scoped_bare_type_keys(env: &mut crate::types::TypeEnv, scope: Op
     if visible.is_empty() {
         return;
     }
-    // One scan of the type table, not one per imported module: a key
-    // `m.Name` belongs to module `m` exactly when `m` is its prefix before
-    // the LAST dot.
     let mut owners: HashMap<String, Vec<Sym>> = HashMap::new();
     for (k, v) in &env.types {
         if !matches!(v, Ty::Record { .. } | Ty::Variant { .. }) {
@@ -137,13 +127,6 @@ pub fn register_scoped_bare_type_keys(env: &mut crate::types::TypeEnv, scope: Op
             env.types.insert(scoped_bare_type_key(scope, &name), Ty::Named(*only, Default::default()));
         }
     }
-    // The file's ALIAS spellings too (#2877): `import self.boxes as bx` makes
-    // `bx.Box` mean `boxes.Box` in THIS file. `register_alias_type_keys`
-    // mirrors aliases program-wide only while one file is being checked, so
-    // a module's own alias spelling was unknown when its declarations were
-    // REGISTERED (a `var n: bx.Box[Int]` recorded the bare `Box`) and when
-    // it was LOWERED (unless the entry happened to bind the same alias).
-    // Scoped like the bare keys, so every resolver reads one answer per file.
     let mut alias_adds: Vec<(Sym, Ty)> = Vec::new();
     for (alias, canonical) in &env.import_table.aliases {
         if alias == canonical || almide_lang::stdlib_info::is_bundled_module(canonical.as_str()) {
@@ -224,8 +207,6 @@ pub fn stdlib_shadow_key(name: &str, cur_mod: Option<&str>) -> Option<String> {
     Some(format!("{}.{}", scope, name))
 }
 
-/// The `stdlib_shadow_key` entry when the program declares one, whatever its
-/// shape (record, variant, alias) — the user's declaration under that name.
 fn stdlib_shadow_entry<'t>(name: &str, types: &'t HashMap<Sym, Ty>, cur_mod: Option<&str>) -> Option<(Sym, &'t Ty)> {
     let key = sym(&stdlib_shadow_key(name, cur_mod)?);
     types.get(&key).map(|t| (key, t))
@@ -246,29 +227,15 @@ fn stdlib_shadow_entry<'t>(name: &str, types: &'t HashMap<Sym, Ty>, cur_mod: Opt
 ///   also falls through to bare).
 /// - Stdlib / local / unknown names → None (stay bare).
 pub fn canonical_user_type_sym(name: &str, types: &HashMap<Sym, Ty>, cur_mod: Option<&str>) -> Option<Sym> {
-    // A name the CURRENT resolution scope binds as a type variable (a
-    // generic letter shadowed in by an overlay or registration scope) is a
-    // bound variable, never a reference to a module's nominal type —
-    // `fn go[Q](c: Q)` must not resolve `Q` to an imported `infra.Q`
-    // (#1577). Without this the qualified canonicalization outranked the
-    // TypeVar binding, mono saw a nominal param with no type var anywhere,
-    // and the call site dangled unspecialized on both targets.
     if matches!(types.get(&sym(name)), Some(Ty::TypeVar(_) | Ty::ConstParam { .. })) {
         return None;
     }
-    // A user declaration of a stdlib-owned name lives under its shadow key
-    // (#1828); the bare key is the stdlib's and is never consulted for it.
     if let Some((key, Ty::Record { .. } | Ty::Variant { .. })) = stdlib_shadow_entry(name, types, cur_mod) {
         return Some(key);
     }
     if let Some(own) = canonical_user_type_sym_own_module(name, types, cur_mod) {
         return Some(own);
     }
-    // The module declares the name itself as an ALIAS (`type Ctx =
-    // List[String]`): its own declaration is the answer, and it is not
-    // nominal, so no `X.Type` key may stand in for it. Without this the
-    // unique-owner fallback below handed a module's bare `Ctx` to ANOTHER
-    // module's same-named record (#3401).
     if own_module_alias(name, types, cur_mod).is_some() {
         return None;
     }
@@ -298,16 +265,6 @@ pub fn follow_record_alias(key: Sym, types: &HashMap<Sym, Ty>) -> Sym {
     }
 }
 
-// A SIBLING submodule's type, referenced by the short module name the source
-// actually writes: `domain.Span` inside `collidelib.wire` is
-// `collidelib.domain.Span`.
-//
-// Inside a package reached by `import self.x` the two spellings coincide, so
-// this only matters once that package is itself a DEPENDENCY and every module
-// carries the package prefix. Without it the qualified reference fell through
-// to the bare fallback below, which strips the module and finds the
-// REFERENCING file's own same-named type — silently, since a structurally
-// compatible type still type-checks (#1094).
 fn canonical_user_type_sym_sibling(name: &str, types: &HashMap<Sym, Ty>, cur_mod: Option<&str>) -> Option<Sym> {
     let pkg = cur_mod?.split('.').next()?;
     if !name.contains('.') || almide_lang::stdlib_info::is_bundled_module(pkg) {
@@ -320,7 +277,6 @@ fn canonical_user_type_sym_sibling(name: &str, types: &HashMap<Sym, Ty>, cur_mod
         .then_some(qual)
 }
 
-// A user module's own bare reference to its own declared type → `mod.Type`.
 fn canonical_user_type_sym_own_module(name: &str, types: &HashMap<Sym, Ty>, cur_mod: Option<&str>) -> Option<Sym> {
     let m = cur_mod?;
     if !name.contains('.') && !almide_lang::stdlib_info::is_bundled_module(m) {
@@ -334,10 +290,6 @@ fn canonical_user_type_sym_own_module(name: &str, types: &HashMap<Sym, Ty>, cur_
     None
 }
 
-// A user module's own bare reference to a type ALIAS it declares (#3401):
-// the alias target registered under `mod.Name`. A record or variant is
-// answered by `canonical_user_type_sym_own_module`; a generic letter in scope
-// is a bound variable, not this declaration.
 fn own_module_alias<'t>(name: &str, types: &'t HashMap<Sym, Ty>, cur_mod: Option<&str>) -> Option<&'t Ty> {
     let m = cur_mod?;
     if name.contains('.') || almide_lang::stdlib_info::is_bundled_module(m) {
@@ -352,9 +304,6 @@ fn own_module_alias<'t>(name: &str, types: &'t HashMap<Sym, Ty>, cur_mod: Option
     }
 }
 
-// A qualified spelling through THIS file's import alias (`bx.Box` under
-// `import self.boxes as bx`) → the aliased module's type, as recorded by
-// `register_scoped_bare_type_keys` (#2877).
 fn canonical_user_type_sym_scoped_alias(name: &str, types: &HashMap<Sym, Ty>, cur_mod: Option<&str>) -> Option<Sym> {
     if !name.contains('.') {
         return None;
@@ -365,7 +314,6 @@ fn canonical_user_type_sym_scoped_alias(name: &str, types: &HashMap<Sym, Ty>, cu
     }
 }
 
-// An already-qualified reference to a USER module's type → kept qualified.
 fn canonical_user_type_sym_qualified(name: &str, types: &HashMap<Sym, Ty>) -> Option<Sym> {
     let (m, _bare) = name.rsplit_once('.')?;
     if almide_lang::stdlib_info::is_bundled_module(m) {
@@ -373,19 +321,10 @@ fn canonical_user_type_sym_qualified(name: &str, types: &HashMap<Sym, Ty>) -> Op
     }
     match types.get(&sym(name)) {
         Some(Ty::Record { .. } | Ty::Variant { .. }) => return Some(sym(name)),
-        // An import-alias spelling registered by `register_alias_type_keys`:
-        // follow the indirection to the canonical key.
         Some(Ty::Named(k, args)) if args.is_empty()
             && matches!(types.get(k), Some(Ty::Record { .. } | Ty::Variant { .. })) => return Some(*k),
         _ => {}
     }
-    // The source writes a DEPENDENCY module by its short spelling
-    // (`shape.Box` for `import dep.shape`) while the table keys the type
-    // under the package-prefixed canonical (`dep.shape.Box`). An explicitly
-    // qualified reference must never fall through to the bare fallback: with
-    // a same-named LOCAL type that fallback answered the local one, so
-    // `fn take(b: shape.Box)` was checked as the entry program's `Box`
-    // (#1955). Resolve by unique dotted suffix instead.
     let suffix = format!(".{}", name);
     let mut owners = types.iter().filter(|(k, v)| {
         matches!(v, Ty::Record { .. } | Ty::Variant { .. }) && k.as_str().ends_with(&suffix)
@@ -397,22 +336,8 @@ fn canonical_user_type_sym_qualified(name: &str, types: &HashMap<Sym, Ty>) -> Op
     None
 }
 
-// A bare reference to an IMPORTED user-module type (the unique owner's
-// `X.Type` key), or a genuine LOCAL type that shadows a same-name
-// dependency type (#433).
 fn canonical_user_type_sym_bare(name: &str, types: &HashMap<Sym, Ty>, cur_mod: Option<&str>) -> Option<Sym> {
     if name.contains('.') { return None; }
-    // A LOCAL (main-program, unprefixed) type registered under the bare name
-    // shadows a dependency's same-name type for unqualified use (#433). Prefer
-    // the bare entry when it is structurally DISTINCT from every qualified
-    // `<pkg>.name` owner — i.e. it is a genuine local type, not merely the
-    // dependency's bare alias (which mirrors its qualified entry exactly).
-    // Only for the main program (`cur_mod` is None); a user module's own types
-    // are already qualified and handled by `canonical_user_type_sym_own_module`.
-    // A `<mod>.name` key is a USER module's type when `<mod>` is neither a
-    // bundled module nor the entry program's own shadow scope (#1828): the
-    // entry program's declarations are not importable, so they are never a
-    // bare reference's owner from anywhere else.
     let user_module_owner = |k: &Sym| {
         k.as_str().rsplit_once('.').map_or(false, |(p, base)| {
             base == name && p != ROOT_TYPE_SCOPE && !almide_lang::stdlib_info::is_bundled_module(p)
@@ -420,42 +345,22 @@ fn canonical_user_type_sym_bare(name: &str, types: &HashMap<Sym, Ty>, cur_mod: O
     };
     if cur_mod.is_none() {
         if let Some(bare) = types.get(&sym(name)) {
-            // The value test first: it rejects almost every entry without
-            // resolving the key's text (#3509).
-            // The entry's own declaration answers first (#4352): the
-            // structural test below cannot tell it from a dependency's bare
-            // alias when the two declare the same fields.
             let declared_here = types.contains_key(&entry_own_type_key(name));
             let is_alias_of_a_qualified = || types.iter().any(|(k, v)| v == bare && user_module_owner(k));
             match bare {
                 Ty::Record { .. } | Ty::Variant { .. } if declared_here || !is_alias_of_a_qualified() => return Some(sym(name)),
-                // The entry program's own ALIAS of the name (#3401): not
-                // nominal, so it has no key to answer with, but it shadows an
-                // imported module's same-named record just as a local record
-                // does — the bare lookup after this returns it.
                 Ty::Record { .. } | Ty::Variant { .. } | Ty::TypeVar(_) | Ty::ConstParam { .. } | Ty::Named(..) => {}
                 _ if !is_alias_of_a_qualified() => return None,
                 _ => {}
             }
         }
     }
-    // A bundled module's body never references a user type: its bare names
-    // are its own or the stdlib's, so the unique-owner fallback must not
-    // hand it a user module's same-named type.
     if cur_mod.is_some_and(almide_lang::stdlib_info::is_bundled_module) {
         return None;
     }
-    // The one module THIS file imports that declares the name (#2715), when
-    // the file's scope has been recorded — never another module's type that
-    // happens to be unique program-wide or to have registered last.
     if let Some(Ty::Named(k, _)) = types.get(&scoped_bare_type_key(cur_mod, name)) {
         return Some(*k);
     }
-    // A stdlib-owned name (`Secret`, `Value`) that no module this file
-    // imports declares is the stdlib's (#5153). Its key is the bare name, so
-    // the scan below never sees it as an owner, and it answered with a user
-    // module's same-named type the file does not import: `Secret[String]`
-    // after `import secret` became `keys.Secret` (E093).
     if almide_lang::stdlib_info::stdlib_owned_type_owner(name).is_some() {
         return None;
     }
@@ -478,8 +383,6 @@ fn canonical_user_type_sym_bare(name: &str, types: &HashMap<Sym, Ty>, cur_mod: O
 pub fn resolve_type_expr_in(te: &ast::TypeExpr, known_types: Option<&HashMap<Sym, Ty>>, cur_mod: Option<&str>) -> Ty {
     match te {
         ast::TypeExpr::Simple { name } => match builtin_type_head(name.as_str(), TypeSpelling::Bare) {
-            // The file declares a type under this builtin's bare name: in
-            // that file the bare spelling is its own type (#2858).
             Some(_) if declares_builtin_named_type(known_types, cur_mod, name.as_str()) => {
                 resolve_simple_type_other(name.as_str(), known_types, cur_mod)
             }
@@ -583,10 +486,6 @@ pub struct BuiltinTypeHead {
 /// (`FileTypeScope::locate`) asks the same table, so the two cannot disagree
 /// about which spellings are builtin. A new builtin is added here or nowhere.
 pub const BUILTIN_TYPE_HEADS: &[BuiltinTypeHead] = &[
-    // Sized numeric types (Stage 1a of the sized-numeric-types arc). `Int64`
-    // / `Float64` alias to `Ty::Int` / `Ty::Float` — writing either form is
-    // indistinguishable at the type checker layer, so existing code that
-    // uses `Int` keeps compiling while new code can use the precise width.
     BuiltinTypeHead { name: "Int", arity: BuiltinArity::Bare, build: |_| Ty::Int },
     BuiltinTypeHead { name: "Float", arity: BuiltinArity::Bare, build: |_| Ty::Float },
     BuiltinTypeHead { name: "Int64", arity: BuiltinArity::Bare, build: |_| Ty::Int64 },
@@ -603,31 +502,14 @@ pub const BUILTIN_TYPE_HEADS: &[BuiltinTypeHead] = &[
     BuiltinTypeHead { name: "Bool", arity: BuiltinArity::Bare, build: |_| Ty::Bool },
     BuiltinTypeHead { name: "Unit", arity: BuiltinArity::Bare, build: |_| Ty::Unit },
     BuiltinTypeHead { name: "Bytes", arity: BuiltinArity::Bare, build: |_| Ty::Bytes },
-    // Bare `Matrix` (no args) stays `Ty::Matrix` — the compat rule in
-    // `types/mod.rs` bridges bare `Matrix` ↔ `Matrix[Float]`.
     BuiltinTypeHead { name: "Matrix", arity: BuiltinArity::Bare, build: |_| Ty::Matrix },
-    // ADR-0031 D1: the opaque foreign token, passed back to an `@extern` fn
-    // only. Its pre-epoch-15 spelling `RawPtr` is gone (E029 names the
-    // rewrite, `almide fix` applies it — proofs/dialect-epochs.toml).
     BuiltinTypeHead { name: "Handle", arity: BuiltinArity::Bare, build: |_| Ty::RawPtr },
     BuiltinTypeHead { name: "Path", arity: BuiltinArity::Bare, build: |_| Ty::String },
-    // `Never` is the bottom type — used by `process.exit` and similar
-    // diverging fns. It has to surface as `Ty::Never` (not
-    // `Ty::Named("Never", [])`); otherwise bundled sigs that spell
-    // `-> Never` would be unifiable only with another nominal `Never` type,
-    // which doesn't exist.
     BuiltinTypeHead { name: "Never", arity: BuiltinArity::Bare, build: |_| Ty::Never },
-    // ADR-0002 Phase 1 (#1103): the pseudo-generic `!` is the pure-fallible
-    // return marker — `-> T!` ≡ `-> Result[T, String]`. ADR-0012 D2 (#1193):
-    // the 2-arg marker carries a TYPED error — `T!E` ≡ `Result[T, E]`.
     BuiltinTypeHead {
         name: "!", arity: BuiltinArity::Between(1, 2),
         build: |ra| Ty::result(ra[0].clone(), ra.get(1).cloned().unwrap_or(Ty::String)),
     },
-    // ADR-0010: the pseudo-generic `?` is the Option marker — `T?` ≡
-    // `Option[T]` in EVERY type position (unlike `!`, which is a
-    // return-position marker: `?` is a property of the value, `!` of the
-    // arrow).
     BuiltinTypeHead { name: "?", arity: BuiltinArity::Between(1, 1), build: |ra| Ty::option(ra[0].clone()) },
     BuiltinTypeHead { name: "List", arity: BuiltinArity::Params(&["T"]), build: |ra| Ty::list(ra[0].clone()) },
     BuiltinTypeHead { name: "Option", arity: BuiltinArity::Params(&["T"]), build: |ra| Ty::option(ra[0].clone()) },
@@ -640,9 +522,6 @@ pub const BUILTIN_TYPE_HEADS: &[BuiltinTypeHead] = &[
         build: |ra| Ty::map_of(ra[0].clone(), ra[1].clone()),
     },
     BuiltinTypeHead { name: "Set", arity: BuiltinArity::Params(&["T"]), build: |ra| Ty::set_of(ra[0].clone()) },
-    // Sized Numeric Types P4 kickoff: `Matrix[T]` resolves to
-    // `Applied(Matrix, [T])` so the checker can discriminate
-    // `Matrix[Float32]` / `Matrix[Float64]`.
     BuiltinTypeHead {
         name: "Matrix", arity: BuiltinArity::Params(&["T"]),
         build: |ra| Ty::Applied(TypeConstructorId::Matrix, ra.to_vec().into()),
@@ -677,9 +556,6 @@ pub fn builtin_type_params(name: &str) -> Option<&'static [&'static str]> {
     Some(params)
 }
 
-/// The mark that makes a builtin's name the generated-source spelling. The
-/// lexer never puts it in a name, backticks included, so no declaration can
-/// take the spelling.
 const GENERATED_BUILTIN_MARK: char = '%';
 
 /// How compiler-GENERATED source names a builtin type (#2870): the same head
@@ -733,9 +609,6 @@ impl FileTypeScope {
         own: std::collections::HashSet<Sym>,
         names: &std::collections::HashSet<Sym>,
     ) -> Self {
-        // The file's spelled names are checked first, so a key no file
-        // spells costs no module lookup; the module set is the env's own,
-        // probed by symbol rather than copied into a string set per file.
         let mut owners: HashMap<Sym, Vec<Sym>> = HashMap::new();
         for k in env.types.keys() {
             if let Some((m, base)) = k.as_str().rsplit_once('.') {
@@ -753,9 +626,6 @@ impl FileTypeScope {
             mods.sort_by(|a, b| a.as_str().cmp(b.as_str()));
             mods.dedup();
         }
-        // `locate` asks `visible` only about a module in `owners`, so only
-        // those are decided — not a copy of every module the file can see
-        // (#3340: that copy, per file, was most of this check's cost).
         let here = scope.map(sym);
         let visible: std::collections::HashSet<Sym> = owners.values().flatten().copied()
             .filter(|m| {
@@ -769,8 +639,6 @@ impl FileTypeScope {
 
     /// Where `name`, spelled as `spelling`, goes in this file.
     pub fn locate(&self, name: Sym, spelling: TypeSpelling) -> TypeNameOrigin {
-        // The file's own declaration answers a bare spelling before the
-        // builtin of the same name, as `resolve_type_expr_in` does (#2858).
         if spelling == TypeSpelling::Bare && self.own.contains(&name) {
             return TypeNameOrigin::OwnDecl;
         }
@@ -784,8 +652,6 @@ impl FileTypeScope {
         if mods.iter().any(|m| self.visible.contains(m)) {
             return TypeNameOrigin::InScope;
         }
-        // A stdlib type of the same name is what the bare spelling means
-        // here (the auto-import); only a user-module-only name is out of scope.
         if almide_lang::stdlib_info::stdlib_owned_type_owner(name.as_str()).is_some()
             || crate::bundled_sigs::bundled_type_owner(name.as_str()).is_some()
         {
@@ -795,37 +661,18 @@ impl FileTypeScope {
     }
 }
 
-// The nominal (non-builtin) arm of `TypeExpr::Simple` resolution.
 fn resolve_simple_type_other(other: &str, known_types: Option<&HashMap<Sym, Ty>>, cur_mod: Option<&str>) -> Ty {
-    // #433: a user module's (qualified) reference to a namespaced
-    // type resolves to its canonical `mod.Type` name; falls through
-    // to the existing bare resolution for stdlib / local types.
     if let Some(qualified) = known_types.and_then(|types| canonical_user_type_sym(other, types, cur_mod)).map(|s| Ty::Named(s, Default::default())) {
         return qualified;
     }
     if let Some((_, alias)) = known_types.and_then(|types| scoped_alias_entry(other, types, cur_mod)) {
         return alias.clone();
     }
-    // - Generic type parameters (T, U, Self, ...) resolve via
-    //   known_types as `Ty::TypeVar`.
-    // - Record/Variant declarations must keep their nominal
-    //   identity — expanding them to the structural form here
-    //   would collapse two distinct types with identical shapes
-    //   (e.g. Dog and Cat both `{name: String}`). They come back
-    //   as `Ty::Named` and are expanded on demand via
-    //   `canonical_user_type_sym` above.
-    // - OpenRecord aliases (`type Named = { name: String, .. }`)
-    //   are *shape aliases* meant to act as structural bounds,
-    //   not nominal types. Keep them transparent so they can
-    //   still accept any record with at least those fields.
-    // - Transparent aliases (e.g. `type Score = Int`) follow
-    //   through to the target type so `a + b` works.
     if let Some(types) = known_types {
         if let Some((_, found)) = table_type_entry(other, types) {
             match found {
                 Ty::TypeVar(tv) => return Ty::TypeVar(*tv),
                 Ty::Record { .. } | Ty::Variant { .. } => {
-                    // nominal — keep as Named, but use the canonical name
                     if let Some((_, bare)) = other.rsplit_once('.') {
                         return Ty::Named(sym(bare), Default::default());
                     }
@@ -834,7 +681,6 @@ fn resolve_simple_type_other(other: &str, known_types: Option<&HashMap<Sym, Ty>>
             }
         }
     }
-    // For module-qualified names, use the bare name for Ty::Named
     if let Some((_, bare)) = other.rsplit_once('.') {
         Ty::Named(sym(bare), Default::default())
     } else {
@@ -842,11 +688,6 @@ fn resolve_simple_type_other(other: &str, known_types: Option<&HashMap<Sym, Ty>>
     }
 }
 
-// The alias entry a name means in `cur_mod` ahead of the plain table lookup:
-// the module's own alias of the name (#3401) — read under its qualified key,
-// since the bare key belongs to whichever module registered last — or a user
-// alias of a stdlib-owned name (`type Value = Int`), which lives under the
-// shadow key (#1828). The nominal shapes are `canonical_user_type_sym`'s.
 fn scoped_alias_entry<'t>(name: &str, types: &'t HashMap<Sym, Ty>, cur_mod: Option<&str>) -> Option<(Sym, &'t Ty)> {
     if let Some(alias) = own_module_alias(name, types, cur_mod) {
         return Some((sym(&format!("{}.{}", cur_mod?, name)), alias));
@@ -854,8 +695,6 @@ fn scoped_alias_entry<'t>(name: &str, types: &'t HashMap<Sym, Ty>, cur_mod: Opti
     stdlib_shadow_entry(name, types, cur_mod)
 }
 
-// The table entry a type name falls back to: the exact key (`Instr` or
-// `binary.Instr`), else a qualified name's bare key.
 fn table_type_entry<'t>(name: &str, types: &'t HashMap<Sym, Ty>) -> Option<(Sym, &'t Ty)> {
     let exact = sym(name);
     if let Some(t) = types.get(&exact) {
@@ -865,10 +704,6 @@ fn table_type_entry<'t>(name: &str, types: &'t HashMap<Sym, Ty>) -> Option<(Sym,
     types.get(&bare).map(|t| (bare, t))
 }
 
-// The TRANSPARENT alias a non-nominal name resolves to, with the key it is
-// registered under — the same lookup `resolve_simple_type_other` makes for
-// the bare spelling, so `Pair` and `Pair[Int]` name one declaration. A
-// record, variant or type variable is not an alias.
 fn transparent_alias_entry<'t>(name: &str, types: &'t HashMap<Sym, Ty>, cur_mod: Option<&str>) -> Option<(Sym, &'t Ty)> {
     let (key, body) = scoped_alias_entry(name, types, cur_mod).or_else(|| table_type_entry(name, types))?;
     match body {
@@ -877,21 +712,11 @@ fn transparent_alias_entry<'t>(name: &str, types: &'t HashMap<Sym, Ty>, cur_mod:
     }
 }
 
-// The nominal (non-builtin) arm of `TypeExpr::Generic` resolution, given the
-// already-resolved argument types `ra`.
 fn resolve_nominal_generic_type_expr(name: &Sym, ra: Vec<Ty>, known_types: Option<&HashMap<Sym, Ty>>, cur_mod: Option<&str>) -> Ty {
-    // #433: qualify a user module's generic type to its canonical `mod.Type`
-    // name; stdlib / local generics stay bare.
     let qualified = known_types.and_then(|types| canonical_user_type_sym(name.as_str(), types, cur_mod));
     if let Some(qn) = qualified {
         return Ty::Named(qn, ra.into());
     }
-    // A generic TRANSPARENT alias applied to its arguments (#3403) is its
-    // body with each declared letter replaced by its argument, as a
-    // non-generic alias is its body: `Pair[Int]` under `type Pair[T] =
-    // (T, T)` is `(Int, Int)`. Records and variants stay nominal (above).
-    // A wrong argument count keeps the alias's `Named` key, which the
-    // checker's annotation sweep reports (E093).
     if let Some((key, body)) = known_types.and_then(|types| transparent_alias_entry(name.as_str(), types, cur_mod)) {
         let params = known_types.and_then(|types| declared_type_params(key.as_str(), types)).unwrap_or(&[]);
         if params.len() != ra.len() {
@@ -906,8 +731,6 @@ fn resolve_nominal_generic_type_expr(name: &Sym, ra: Vec<Ty>, known_types: Optio
     Ty::Named(resolved_name, ra.into())
 }
 
-// `TypeExpr::Variant { cases, .. }` resolution: lower each AST variant case form
-// (Unit/Tuple/Record) to its `VariantCase` counterpart.
 fn resolve_variant_type_expr(cases: &[ast::VariantCase], known_types: Option<&HashMap<Sym, Ty>>, cur_mod: Option<&str>) -> Ty {
     let cs = cases.iter().map(|c| match c {
         ast::VariantCase::Unit { name } => VariantCase {

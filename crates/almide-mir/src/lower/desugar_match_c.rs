@@ -25,7 +25,6 @@ pub fn desugar_tuple_empty_list_match(body: &IrExpr) -> Option<IrExpr> {
         out_ty: &Ty,
         span: &Option<almide_lang::span::Span>,
     ) -> IrExpr {
-        // First-match pruning: rows after the first all-`_` row are unreachable.
         let mut live: Vec<&(Vec<Cp>, IrExpr)> = Vec::new();
         for r in rows {
             live.push(r);
@@ -72,11 +71,6 @@ pub fn desugar_tuple_empty_list_match(body: &IrExpr) -> Option<IrExpr> {
         changed: bool,
     }
     impl V {
-        /// The rows of the specialization matrix: one `(column patterns, body)`
-        /// per non-wildcard arm, plus the catch-all as an all-`Any` row.
-        /// `None` when any arm is outside the admitted shape (a non-tuple
-        /// pattern, a wrong arity, a column that is neither `[]` nor `_`, an
-        /// all-`_` row, or a duplicated `_`-column body that binds).
         fn collect_rows(
             init: &[almide_ir::IrMatchArm],
             last: &almide_ir::IrMatchArm,
@@ -92,17 +86,12 @@ pub fn desugar_tuple_empty_list_match(body: &IrExpr) -> Option<IrExpr> {
                 rows.push((cps, a.body.clone()));
             }
             rows.push((vec![Cp::Any; k], last.body.clone()));
-            // A row with an `_` column can land in both spec branches — its body
-            // duplicates, so it must not introduce binders.
             let dup_binds = rows
                 .iter()
                 .any(|(cps, b)| cps.iter().any(|c| *c == Cp::Any) && introduces_binder(b));
             (!dup_binds).then_some(rows)
         }
 
-        /// Bind every non-Var subject column to a fresh temp so the built tree
-        /// can test it more than once. Returns the pre-tree binds and the
-        /// per-column reference expressions.
         fn bind_subject_columns(
             &mut self,
             elements: &[IrExpr],
@@ -137,9 +126,6 @@ pub fn desugar_tuple_empty_list_match(body: &IrExpr) -> Option<IrExpr> {
         }
     }
 
-    /// One arm's column patterns: `[]` is a TEST column, `_` matches anything.
-    /// `None` when a column is some other pattern, or when the row tests
-    /// nothing (an all-`_` row is the catch-all, handled separately).
     fn column_patterns(pats: &[IrPattern]) -> Option<Vec<Cp>> {
         let mut cps = Vec::with_capacity(pats.len());
         let mut cond_n = 0usize;
@@ -191,13 +177,6 @@ pub fn desugar_tuple_empty_list_match(body: &IrExpr) -> Option<IrExpr> {
     let mut v = V { next: crate::lower::desugar_var_seed(), changed: false };
     let mut out = body.clone();
     v.visit_expr_mut(&mut out);
-    // GROWTH CAP (arc v1-join-completeness, J0): this rewrite duplicates a
-    // catch-all body per specialization branch and runs OUTSIDE the
-    // desugar_heap_branches fixpoint, so MAX_DESUGARED_NODES never sees its
-    // output — it was one of the two UNCAPPED duplicators of the 2026-07-27
-    // incident class. Growth-based so a big-but-undupped body is not punished;
-    // past the cap the rewrite is DISCARDED and the un-desugared match walls
-    // honestly (the desugar_heap_branches discard precedent, one level out).
     if v.changed && count_expr_nodes(&out) > count_expr_nodes(body) + 50_000 {
         return None;
     }
@@ -257,7 +236,6 @@ pub fn desugar_record_destructure_match(body: &IrExpr) -> Option<IrExpr> {
                         span: e.span.clone(),
                     }),
                     Some(IrPattern::Wildcard) => {}
-                    // A shorthand/nested field pattern — outside this brick.
                     _ => return,
                 }
             }
@@ -313,9 +291,6 @@ fn list_pattern_match_impl(body: &IrExpr, scalar_elems: bool) -> Option<IrExpr> 
     use almide_ir::visit_mut::{walk_expr_mut, IrMutVisitor};
     use almide_ir::{BinOp, IrPattern};
     use almide_lang::types::constructor::TypeConstructorId;
-    /// Extracted verbatim from `desugar_list_pattern_match`'s `visit_expr_mut`
-    /// (codopsy r2, #852): decides SUBJECT admission — a `List[T]` whose single
-    /// element type is scalar (non-heap) — and returns that element type.
     fn scalar_list_elem_ty(subject_ty: &Ty) -> Option<Ty> {
         match subject_ty {
             Ty::Applied(TypeConstructorId::List, a)
@@ -326,9 +301,6 @@ fn list_pattern_match_impl(body: &IrExpr, scalar_elems: bool) -> Option<IrExpr> 
             _ => None,
         }
     }
-    /// Nonempty fixed-length String patterns use owned indexed reads beneath
-    /// the length test, for binders as well as literals. Plain empty/rest
-    /// matches retain their existing direct route.
     fn str_list_with_literal_elem(subject_ty: &Ty, arms: &[almide_ir::IrMatchArm]) -> Option<Ty> {
         let is_str_list = matches!(subject_ty,
             Ty::Applied(TypeConstructorId::List, a) if a.len() == 1 && matches!(a[0], Ty::String));
@@ -336,12 +308,6 @@ fn list_pattern_match_impl(body: &IrExpr, scalar_elems: bool) -> Option<IrExpr> 
             IrPattern::List { elements, rest: None } if !elements.is_empty()));
         (is_str_list && fixed_elements).then_some(Ty::String)
     }
-    /// Extracted verbatim from `desugar_list_pattern_match`'s `visit_expr_mut`
-    /// (codopsy r2, #852): decides ARM admission and groups the non-terminal arms
-    /// by pattern length. Admit only list patterns of Bind/Wildcard/Literal
-    /// elements; at least one arm must need this desugar (a length > 0 or a
-    /// guard/literal — the plain 2-arm `[] / bind` forms already lower elsewhere)
-    /// — that requirement is the returned "interesting" flag.
     #[allow(clippy::type_complexity)]
     fn group_arms_by_pattern_len<'a>(
         init: &'a [almide_ir::IrMatchArm],
@@ -367,11 +333,6 @@ fn list_pattern_match_impl(body: &IrExpr, scalar_elems: bool) -> Option<IrExpr> 
         }
         Some((groups, interesting))
     }
-    /// Extracted verbatim from `desugar_list_pattern_match`'s `visit_expr_mut`
-    /// (codopsy r2, #852): decides whether the catch-all body will be DUPLICATED —
-    /// a group without an unconditional terminal (a no-guard arm whose elements are
-    /// all Bind/Wildcard) falls through to its own copy of the final else, in
-    /// addition to the chain's final else.
     fn catch_all_duplication_needed(groups: &[(usize, Vec<&almide_ir::IrMatchArm>)]) -> bool {
         groups.iter().any(|(_, gas)| {
             !gas.iter().any(|a| {
@@ -382,8 +343,6 @@ fn list_pattern_match_impl(body: &IrExpr, scalar_elems: bool) -> Option<IrExpr> 
             })
         })
     }
-    /// Extracted verbatim from `desugar_list_pattern_match`'s `visit_expr_mut`
-    /// (codopsy r2, #852, was the `mk_int` closure): an Int literal node.
     fn mk_int(v: i64, span: &Option<almide_lang::span::Span>) -> IrExpr {
         IrExpr {
             kind: IrExprKind::LitInt { value: v },
@@ -392,8 +351,6 @@ fn list_pattern_match_impl(body: &IrExpr, scalar_elems: bool) -> Option<IrExpr> 
             def_id: None,
         }
     }
-    /// Extracted verbatim from `desugar_list_pattern_match`'s `visit_expr_mut`
-    /// (codopsy r2, #852, was the `mk_eq` closure): a Bool `==` node.
     fn mk_eq(l: IrExpr, r: IrExpr, span: &Option<almide_lang::span::Span>) -> IrExpr {
         IrExpr {
             kind: IrExprKind::BinOp { op: BinOp::Eq, left: Box::new(l), right: Box::new(r) },
@@ -402,9 +359,6 @@ fn list_pattern_match_impl(body: &IrExpr, scalar_elems: bool) -> Option<IrExpr> 
             def_id: None,
         }
     }
-    /// Extracted verbatim from `desugar_list_pattern_match`'s `visit_expr_mut`
-    /// (codopsy r2, #852): hoists the SUBJECT — a Var subject is referenced
-    /// directly; anything else binds to a fresh temp so the list evaluates once.
     fn hoist_subject_var(
         next: &mut u32,
         stmts: &mut Vec<IrStmt>,
@@ -433,9 +387,6 @@ fn list_pattern_match_impl(body: &IrExpr, scalar_elems: bool) -> Option<IrExpr> 
             }
         }
     }
-    /// Extracted verbatim from `desugar_list_pattern_match`'s `visit_expr_mut`
-    /// (codopsy r2, #852): binds `$len = list.len($t)` to a fresh temp and returns
-    /// the Var reference the length tests compare against.
     fn bind_list_len(
         next: &mut u32,
         stmts: &mut Vec<IrStmt>,
@@ -473,10 +424,6 @@ fn list_pattern_match_impl(body: &IrExpr, scalar_elems: bool) -> Option<IrExpr> 
             def_id: None,
         }
     }
-    /// Extracted verbatim from `desugar_list_pattern_match`'s `visit_expr_mut`
-    /// (codopsy r2, #852): binds one fresh temp per element (`$ei = $t[i]`) —
-    /// element loads sit UNDER their length test (no out-of-range read) — and
-    /// returns the group statements plus the Var references to the element temps.
     fn bind_group_element_temps(
         next: &mut u32,
         k: usize,
@@ -515,10 +462,6 @@ fn list_pattern_match_impl(body: &IrExpr, scalar_elems: bool) -> Option<IrExpr> 
         }
         (gstmts, elem_refs)
     }
-    /// Extracted verbatim from `desugar_list_pattern_match`'s `visit_expr_mut`
-    /// (codopsy r2, #852): per-arm — hoist binds (aliases of element temps) at the
-    /// group top, then the cond chain (literal eqs AND the guard); a group's first
-    /// unconditional arm terminates it, else the catch-all body fills in.
     fn build_group_arm_chain(
         gas: &[&almide_ir::IrMatchArm],
         elem_refs: &[IrExpr],
@@ -598,11 +541,6 @@ fn list_pattern_match_impl(body: &IrExpr, scalar_elems: bool) -> Option<IrExpr> 
         let _ = terminated;
         inner
     }
-    /// Extracted verbatim from `desugar_list_pattern_match`'s `visit_expr_mut`
-    /// (codopsy r2, #852): builds each group's body (element temps, per-arm conds,
-    /// terminal) and chains the groups on `$len == k` tests, innermost group first,
-    /// with the catch-all body as the final else. Lengths are mutually exclusive,
-    /// so grouping preserves first-match.
     fn build_length_dispatch_chain(
         next: &mut u32,
         groups: &[(usize, Vec<&almide_ir::IrMatchArm>)],
@@ -663,18 +601,14 @@ fn list_pattern_match_impl(body: &IrExpr, scalar_elems: bool) -> Option<IrExpr> 
             if !interesting {
                 return;
             }
-            // A duplicated catch-all (a group without an unconditional terminal, plus
-            // the final else) must not introduce binders.
             if catch_all_duplication_needed(&groups) && introduces_binder(&last.body) {
                 return;
             }
             let span = e.span.clone();
             let out_ty = e.ty.clone();
-            // Hoist the subject (Var direct) and its length.
             let mut stmts: Vec<IrStmt> = Vec::new();
             let t_ref = hoist_subject_var(&mut self.next, &mut stmts, subject, &span);
             let len_ref = bind_list_len(&mut self.next, &mut stmts, &t_ref, &span);
-            // Build each group's body: element temps, per-arm conds, terminal.
             let chain = build_length_dispatch_chain(
                 &mut self.next,
                 &groups,
@@ -697,13 +631,6 @@ fn list_pattern_match_impl(body: &IrExpr, scalar_elems: bool) -> Option<IrExpr> 
     let mut v = V { next: crate::lower::desugar_var_seed(), changed: false, scalar_elems };
     let mut out = body.clone();
     v.visit_expr_mut(&mut out);
-    // GROWTH CAP (arc v1-join-completeness, J0): this rewrite duplicates a
-    // catch-all body per specialization branch and runs OUTSIDE the
-    // desugar_heap_branches fixpoint, so MAX_DESUGARED_NODES never sees its
-    // output — it was one of the two UNCAPPED duplicators of the 2026-07-27
-    // incident class. Growth-based so a big-but-undupped body is not punished;
-    // past the cap the rewrite is DISCARDED and the un-desugared match walls
-    // honestly (the desugar_heap_branches discard precedent, one level out).
     if v.changed && count_expr_nodes(&out) > count_expr_nodes(body) + 50_000 {
         return None;
     }

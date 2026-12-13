@@ -3,7 +3,7 @@
 diff --git a/src/project_fetch.rs b/src/project_fetch.rs
 --- a/src/project_fetch.rs
 +++ b/src/project_fetch.rs
-@@ -1228,7 +1228,7 @@
+@@ -1078,7 +1078,7 @@ fn fetch_one_dep_recursive(dep: &Dependency, walk: &mut Walk, chain: &[String],
      }
  
      if !transitive_deps.is_empty() {

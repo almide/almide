@@ -1,64 +1,3 @@
-//! #5013: a `mut`-parameter fn that also answers a scalar hands the scalar
-//! back through a module-level register, not a heap tuple.
-//!
-//! The C-132 rewrite (`almide_ir::mut_param`) turns
-//!
-//!   fn put(mut out: Bytes, at: Int, v: Int) -> Int = { …; at + 2 }
-//!   at = put(out, at, v)
-//!
-//! into the tuple form
-//!
-//!   fn put(out, at, v) -> (Int, Bytes) = { let __mp_ret = { …; at + 2 }; (__mp_ret, out) }
-//!   at = { let (__mp_res, __mp_buf) = put(out, at, v); out = __mp_buf; __mp_res }
-//!
-//! and on this leg a tuple is a heap block: every call allocated one, stored
-//! both halves, loaded them back at the site and freed it — 17 ns a call on
-//! a two-byte writer, several times the write itself. A second wasm result
-//! would carry the pair for nothing, but the in-house VM refuses a function
-//! type with more than one result (almide-wasm-vm `module.rs`).
-//!
-//! So the scalar rides a module-level `var` this pass declares — one per
-//! scalar type, and only in a program that has such a fn:
-//!
-//!   var __mp_answer_int = 0
-//!   fn put(out, at, v) -> Bytes = { let __mp_ret = { …; at + 2 }; __mp_answer_int = __mp_ret; out }
-//!   at = { let __mp_buf = put(out, at, v); out = __mp_buf; let __mp_res = __mp_answer_int; __mp_res }
-//!
-//! That is the Unit-returning `mut` fn's convention — the one whose site
-//! moves its buffer into the call and back (writeback_move.rs) — plus one
-//! global store and one global load.
-//!
-//! WHY THE REGISTER IS NEVER STALE. The fn stores it as the last statement
-//! of its body (or of a `guard`'s exit). Between that store and the site's
-//! load run the fn's frame exit and the statements the load is placed
-//! after: the longest run that only stores a variable, a field or a tuple
-//! slot of one into a variable or a field (`inert`, the write-back's whole
-//! vocabulary). None of them enters a program fn, so no other store to the
-//! register happens in between. Recursion and nesting are safe for the same
-//! reason: every store-to-load window is free of calls. A statement this
-//! file does not recognize only moves the load EARLIER (right after the
-//! call), which costs the site its move-in and never its meaning.
-//!
-//! ALL OR NOTHING per fn. A fn is converted only when every mention of its
-//! name in the whole program is a call destructured in a statement list of
-//! an entry-program fn (`site_of`). A fn value, a tail call, a method
-//! spelling, a mention from a linked module or a top-level initializer, or a
-//! call in any other position keeps the tuple form for the fn and all its
-//! sites. Effect, generic, test and attributed fns and declared exports are
-//! left alone, as is a program that brackets a budget or timeout region.
-//!
-//! THE HOST'S VIEW DOES NOT MOVE. An entry-program fn is a wasm export under
-//! its own name unless it is declared otherwise (emit.rs), and its exported
-//! signature is the tuple form. So a host-callable fn is split: the body
-//! moves to a worker the program's sites call (`__mp_answer_<name>`, a
-//! synthesized name, never exported), and the fn's own name stays on an
-//! adapter with the same signature whose body is one site of the worker —
-//!
-//!   fn put(out, at, v) -> (Int, Bytes) =
-//!     { let b = __mp_answer_put(out, at, v); out = b; let r = __mp_answer_int; (r, out) }
-//!
-//! at the fn's old position, so the export section reads as before.
-
 use std::collections::{HashMap, HashSet};
 
 use almide_base::intern::{sym, Sym};
@@ -71,7 +10,6 @@ use almide_ir::{
 };
 use almide_types::types::Ty;
 
-/// A convertible fn: the scalar it answers and its `mut` parameter.
 #[derive(Clone)]
 struct Shape {
     scalar: Ty,
@@ -87,7 +25,6 @@ fn is_var(e: &IrExpr, v: VarId) -> bool {
     matches!(&e.kind, IrExprKind::Var { id } if *id == v)
 }
 
-/// The scalar half of `(x, p)` typed as the fn's tuple.
 fn paired<'e>(e: &'e IrExpr, ret: &Ty, param: VarId) -> Option<&'e IrExpr> {
     let IrExprKind::Tuple { elements } = &e.kind else { return None };
     match elements.as_slice() {
@@ -96,9 +33,6 @@ fn paired<'e>(e: &'e IrExpr, ret: &Ty, param: VarId) -> Option<&'e IrExpr> {
     }
 }
 
-/// The value-form body the C-132 rewrite builds: `{ let r = <old body>;
-/// (r, p) }` answering a scalar top-let class (`copy_class`), `p` the fn's
-/// one `mut` parameter.
 fn shape_of(f: &IrFunction) -> Option<Shape> {
     let name = f.name.as_str();
     if f.is_effect
@@ -132,11 +66,6 @@ fn shape_of(f: &IrFunction) -> Option<Shape> {
     exits.ok.then(|| Shape { scalar: scalar.clone(), param: p.var, buf: buf.clone() })
 }
 
-/// The ways an old body leaves early. The C-132 rewrite pairs a `guard`'s
-/// value exit with the buffer (`guard c else (v, p)`); that is the one exit
-/// this pass rewrites. Anything else typed as the fn's tuple, or as a Result
-/// over it (a raise retyped to the fn's carrier), is an exit it does not
-/// know and refuses the fn. A lambda's guards are the lambda's own.
 struct Exits<'a> {
     ret: &'a Ty,
     scalar: &'a Ty,
@@ -165,8 +94,6 @@ impl IrVisitor for Exits<'_> {
                     _ => self.ok = false,
                 }
             }
-            // A destructured call is a SITE (of this fn recursing, or of
-            // another tuple-form fn), not an exit: its operands are read.
             IrStmtKind::BindDestructure { value, .. } if matches!(value.kind, IrExprKind::Call { .. }) => {
                 walk_expr(self, value);
             }
@@ -175,7 +102,6 @@ impl IrVisitor for Exits<'_> {
     }
 }
 
-/// One site: `let (res, buf) = f(…)`, `f` a candidate of matching types.
 struct Site<'s> {
     name: &'s str,
     res: VarId,
@@ -193,17 +119,10 @@ fn site_of<'s, T>(s: &'s IrStmt, shapes: &HashMap<String, (Shape, T)>) -> Option
     (*res_ty == shape.scalar && *buf_ty == shape.buf).then_some(Site { name: name.as_str(), res: *res, buf: *buf, call: value })
 }
 
-/// Every mention of a candidate's name. A site's call is admitted (by its
-/// address, noted when its statement list is entered); any other mention
-/// refuses the fn.
 struct Mentions<'a> {
     shapes: &'a HashMap<String, (Shape, ())>,
-    /// Statement lists of the entry program's fn bodies hold sites; a linked
-    /// module's or a top-level initializer's do not.
     entry: bool,
     sites: HashSet<usize>,
-    /// The fns that have a site. One with none (only the host calls it, or
-    /// mut_inline.rs wrote every site out) gains nothing from a worker.
     called: HashSet<String>,
     refused: HashSet<String>,
 }
@@ -246,10 +165,6 @@ impl IrVisitor for Mentions<'_> {
     }
 }
 
-/// A statement of the write-back's vocabulary
-/// (`almide_ir::mut_param_place::writeback_stmts`): it stores a variable, a
-/// field or a tuple slot of one, or a tuple of those, into a variable or a
-/// field. It enters no fn.
 fn inert(s: &IrStmt) -> bool {
     fn place(e: &IrExpr) -> bool {
         match &e.kind {
@@ -280,15 +195,12 @@ fn reads(s: &IrStmt, var: VarId) -> bool {
     f.1
 }
 
-/// A converted fn's register, and the name its sites call: the worker's
-/// for a host-callable fn, its own otherwise.
 #[derive(Clone, Copy)]
 struct Answer {
     register: VarId,
     callee: Sym,
 }
 
-/// The site rewrite, over the same statement lists `Mentions` admitted.
 struct Sites<'a> {
     kept: &'a HashMap<String, (Shape, Answer)>,
 }
@@ -335,8 +247,6 @@ impl IrMutVisitor for Sites<'_> {
     }
 }
 
-/// The paired `guard` exits of a converted body: `guard c else (v, p)`
-/// becomes `guard c else { <register> = v; p }`.
 struct GuardExits<'a> {
     ret: &'a Ty,
     shape: &'a Shape,
@@ -364,8 +274,6 @@ impl IrMutVisitor for GuardExits<'_> {
     }
 }
 
-/// `{ let r = <old>; (r, p) }` → `{ let r = <old>; <register> = r; p }`,
-/// the fn now returning its buffer.
 fn convert_callee(f: &mut IrFunction, shape: &Shape, register: VarId) {
     let ret = std::mem::replace(&mut f.ret_ty, shape.buf.clone());
     let IrExprKind::Block { stmts, expr } = &mut f.body.kind else { return };
@@ -378,18 +286,13 @@ fn convert_callee(f: &mut IrFunction, shape: &Shape, register: VarId) {
     f.body.ty = shape.buf.clone();
 }
 
-/// Does the fn's own name reach the host (emit.rs's implicit-export rule,
-/// minus the reserved names, for which the adapter is merely unreached)?
 fn host_callable(f: &IrFunction) -> bool {
     matches!(f.visibility, IrVisibility::Public) && !almide_ir::is_synthesized_entry_fn(f.name.as_str())
 }
 
-/// The host-facing twin of a converted fn: its name, position and tuple-form
-/// signature, over fresh parameters, the body one site of `worker`.
 fn adapter_of(f: &IrFunction, shape: &Shape, answer: Answer, vars: &mut VarTable) -> IrFunction {
     let mut adapter = f.clone();
     let mut args = Vec::with_capacity(adapter.params.len());
-    // The adapter's own `mut` parameter (`shape.param` is one of `f`'s).
     let mut out = shape.param;
     for p in &mut adapter.params {
         let mutability = vars.get(p.var).mutability;
@@ -420,7 +323,6 @@ fn adapter_of(f: &IrFunction, shape: &Shape, answer: Answer, vars: &mut VarTable
     adapter
 }
 
-/// The zero a register starts at (it is stored before it is ever loaded).
 fn zero(ty: &Ty) -> IrExprKind {
     match ty {
         Ty::Float => IrExprKind::LitFloat { value: 0.0 },
@@ -437,8 +339,6 @@ fn register_name(ty: &Ty) -> &'static str {
     }
 }
 
-/// Convert every fn of the entry program that qualifies. `None` when none
-/// does, so the common program is not cloned.
 pub(crate) fn answer_scalars_by_register(ir: &IrProgram) -> Option<IrProgram> {
     let mut copies: HashMap<&str, usize> = HashMap::new();
     for f in &ir.functions {
@@ -472,8 +372,6 @@ pub(crate) fn answer_scalars_by_register(ir: &IrProgram) -> Option<IrProgram> {
     for f in &ir.functions {
         let name = f.name.as_str();
         let Some((shape, ())) = shapes.get(name) else { continue };
-        // The worker's name must be free (a second fn of it would be a
-        // second table entry under one key).
         let worker = format!("__mp_answer_{name}");
         if refused.contains(name) || !called.contains(name) || copies.contains_key(worker.as_str()) {
             continue;
@@ -512,8 +410,6 @@ pub(crate) fn answer_scalars_by_register(ir: &IrProgram) -> Option<IrProgram> {
             convert_callee(f, shape, answer.register);
             continue;
         }
-        // Host-callable: the adapter takes the fn's place, the body moves
-        // to the worker.
         let adapter = adapter_of(f, shape, *answer, &mut program.var_table);
         let mut worker = std::mem::replace(f, adapter);
         worker.name = answer.callee;

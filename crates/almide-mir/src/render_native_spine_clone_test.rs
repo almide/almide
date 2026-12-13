@@ -1,5 +1,3 @@
-//! `render_native_spine_clone`: which types get the loop copy, and its text.
-
 use super::*;
 
 fn case(tag: u32, own_box: &[bool]) -> Case {
@@ -8,7 +6,6 @@ fn case(tag: u32, own_box: &[bool]) -> Case {
 
 #[test]
 fn a_chain_of_the_types_own_last_field_is_copied_in_a_loop() {
-    // enum T { C0, C1(Box<T>), C2(Box<T>, i64, Box<T>), C3(String) }
     let text = clone_impl("T", &[case(0, &[]), case(1, &[true]), case(2, &[true, false, true]), case(3, &[false])]).expect("a loop copy");
     assert_eq!(
         text,
@@ -25,10 +22,7 @@ fn the_placeholder_is_the_first_case_without_fields() {
 
 #[test]
 fn a_type_with_no_fieldless_case_or_no_own_last_field_keeps_the_derived_copy() {
-    // enum E { Num(i64), Add(Box<E>, Box<E>), Neg(Box<E>) }: nothing to put in the hole.
     assert!(clone_impl("E", &[case(0, &[false]), case(1, &[true, true]), case(2, &[true])]).is_none());
-    // The type's own box is not the last field of any case.
     assert!(clone_impl("T", &[case(0, &[]), case(1, &[true, false])]).is_none());
-    // No recursion at all.
     assert!(clone_impl("T", &[case(0, &[]), case(1, &[false])]).is_none());
 }

@@ -1,6 +1,3 @@
-//! #4531: which `??` sites the parser names as regrouped at dialect 16, and
-//! the migration's paren insertion over a pre-16 tree.
-
 #[cfg(test)]
 mod tests {
     use crate::lexer::Lexer;
@@ -34,7 +31,6 @@ mod tests {
             "fn f(x: Int?) -> Int = x ?? (0 - 1)\n",
             "fn f(x: Int?, y: Int) -> Bool = x ?? 0 == y\n",
             "fn f(x: Int?, y: Int?) -> Int = x ?? y ?? 0\n",
-            // ADR-0005 D6: the pre-16 checker re-associated this to the pipe's fallback
             "fn f(xs: List[Int]) -> Int = xs |> list.first ?? 0\n",
             "fn f(xs: List[Int]) -> Int = xs |> list.filter((x) => x > 1) |> list.first ?? -4\n",
             "fn f(xs: List[Int]) -> Int = xs |> list.first ?? {\n  -8\n}\n",
@@ -68,7 +64,6 @@ mod tests {
         assert!(moved > 0 && alike > 0, "moved {moved}, alike {alike}");
     }
 
-    /// Only the innermost moved `??` of a nest is named.
     #[test]
     fn a_nest_names_its_innermost_site() {
         assert_eq!(regrouped("fn f(a: Int?, s: Int, b: Int?) -> Int = a ?? (s + b ?? 0)\n").len(), 1);
@@ -80,10 +75,6 @@ mod tests {
         assert_eq!(regrouped("@dialect(15)\n\nfn f(x: Int?) -> Int = x ?? 0 - 1\n").len(), 1);
     }
 
-    /// The migration's core adds parentheses to every moved site and nothing
-    /// else: the structure under them is the pre-16 tree. That the CURRENT
-    /// grammar reads the printed result back as that tree is asserted where
-    /// the printer lives (almide-tools `regroup`, and the corpus test).
     #[test]
     fn parenthesizing_a_legacy_tree_keeps_its_grouping() {
         for body in [

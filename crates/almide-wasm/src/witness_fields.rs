@@ -1,46 +1,11 @@
-//! The structural leg's FIELDS witness (#4013, #4279) — record, tuple and
-//! variant construction sites and field accesses, judged by
-//! `FieldCert.check_fields_cert` (proofs/FieldCert.v, `almide-verify
-//! fields`). `;`-separated items:
-//!
-//!   `L R c C n N z S o O w W ...`   the layout of kind (R, C)
-//!   `k R c C s I ...`               a construction site, then its stores
-//!   `a R c C f I`                   a load or store of field I
-//!   `t R`                           a read of a variant's tag word
-//!
-//! R names the type: `3 * index` for a record, `3 * index + 1` for a
-//! variant, `3 * index + 2` for a tuple (types_table.rs indices); C is 0 for
-//! a record or tuple and the case's tag for a variant; N is the case count;
-//! S the payload bytes and (O, W) each field's payload offset and width.
-//! A variant case's field 0 is its tag word (0, 4). Every kind an item names
-//! is laid out once per pass, from the type table — the one source the
-//! emitted offsets come from.
-//!
-//! Each event is recorded where its instruction is emitted — the site at
-//! its block's `local.set` / `local.tee`, a store right after it, an access
-//! right after its load or store — and keeps its ANCHOR (witness_anchor.rs),
-//! which almide-anchor-check holds to the shipped bytes: the allocation's
-//! size, each store's width and offset against the layout, each access's,
-//! and a variant case field's read against the tag test that guards it.
-//!
-//! COVERAGE: record, tuple and variant literals and constructors, member and
-//! positional reads, the slot a dying read takes, pattern tests and binds,
-//! and spread overwrites. The runtime's own routines over these blocks (a
-//! typed drop, copy, equality, comparison or display body) record nothing
-//! yet (#4278).
-
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
-/// A site's place in the pass's item list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Site(usize);
 
-/// A kind: (representation, case).
 pub(crate) type Kind = (u32, u32);
 
-/// A kind's layout: the case count, the payload bytes, and each field's
-/// payload offset and width.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Layout {
     pub(crate) n: u32,
@@ -52,8 +17,6 @@ pub(crate) struct Layout {
 struct State {
     pass: usize,
     layouts: BTreeMap<Kind, Layout>,
-    /// One kind laid out two ways in a pass: the witness is made
-    /// unparseable, so it is rejected rather than read with either.
     clash: bool,
     items: Vec<String>,
     anchors: Vec<String>,
@@ -75,7 +38,6 @@ pub(crate) fn start() {
     *state().lock().expect("fields sink") = Some(State::default());
 }
 
-/// Whether a sweep collects (the emitter skips building layouts otherwise).
 pub(crate) fn armed() -> bool {
     state().lock().expect("fields sink").is_some()
 }
@@ -120,7 +82,6 @@ fn layout_text((r, c): Kind, l: &Layout) -> String {
     s
 }
 
-/// A new emission pass begins: the previous one's witness is complete.
 pub(crate) fn begin_pass(pass: usize) {
     with(|s| {
         s.flush();
@@ -128,13 +89,10 @@ pub(crate) fn begin_pass(pass: usize) {
     });
 }
 
-/// Lay out kind `k` in this pass.
 pub(crate) fn declare(k: Kind, l: &Layout) {
     with(|s| s.declare(k, l));
 }
 
-/// The block of a construction site of kind `k` was just set (or teed) into
-/// its local, right after its allocation.
 pub(crate) fn site(k: Kind, at: &wasm_encoder::Function) -> Option<Site> {
     let a = crate::witness::anchor::at(at);
     with(|s| {
@@ -144,7 +102,6 @@ pub(crate) fn site(k: Kind, at: &wasm_encoder::Function) -> Option<Site> {
     })
 }
 
-/// Field `i` of `site` was just stored.
 pub(crate) fn store(site: Option<Site>, i: usize, at: &wasm_encoder::Function) {
     if let Some(Site(k)) = site {
         let a = crate::witness::anchor::at(at);
@@ -159,13 +116,10 @@ pub(crate) fn store(site: Option<Site>, i: usize, at: &wasm_encoder::Function) {
     }
 }
 
-/// Field `i` of a block of kind `k` was just loaded or stored.
 pub(crate) fn access(k: Kind, i: usize, at: &wasm_encoder::Function) {
     access_back(k, i, at, 0);
 }
 
-/// As [`access`], for the instruction that ended `back` bytes before the
-/// body's current end.
 pub(crate) fn access_back(k: Kind, i: usize, at: &wasm_encoder::Function, back: usize) {
     let a = crate::witness::anchor::at_back(at, back);
     with(|s| {
@@ -174,7 +128,6 @@ pub(crate) fn access_back(k: Kind, i: usize, at: &wasm_encoder::Function, back: 
     });
 }
 
-/// The tag word of a block of variant representation `r` was just loaded.
 pub(crate) fn tag(r: u32, at: &wasm_encoder::Function) {
     let a = crate::witness::anchor::at(at);
     with(|s| {

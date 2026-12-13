@@ -1,6 +1,3 @@
-// datetime extern — Rust native implementations (no chrono crate)
-// All timestamps are Unix epoch seconds (i64).
-
 pub fn almide_rt_datetime_now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() as i64
 }
@@ -47,8 +44,6 @@ pub fn almide_rt_datetime_from_parts(y: i64, m: i64, d: i64, h: i64, min: i64, s
     almide_rt_datetime_civil_fields(y, m, d, h, min, s).map_err(Into::into)
 }
 
-/// The one range check of both constructors, then the exact arithmetic (every
-/// field bounded, so no step can wrap).
 fn almide_rt_datetime_civil_fields(y: i64, mo: i64, dd: i64, h: i64, mi: i64, sec: i64) -> Result<i64, String> {
     if !(0..=9999).contains(&y) { return Err(format!("year out of range: {y}")); }
     if !(1..=12).contains(&mo) { return Err(format!("month out of range: {mo}")); }
@@ -97,7 +92,6 @@ pub fn almide_rt_datetime_parse_iso(s: &str) -> Result<i64, AlmideString> {
         let (Some(date), Some(time_raw), None) = (halves.next(), halves.next(), halves.next()) else {
             return Err("expected YYYY-MM-DDTHH:MM:SSZ".into());
         };
-        // Digits-only fields: one refused part refuses the whole string.
         fn fields(half: &str, sep: char) -> Option<AlmideList<i64>> {
             half.split(sep)
                 .map(|p| if almide_rt_iso_digits(p) { p.parse::<i64>().ok() } else { None })
@@ -108,7 +102,6 @@ pub fn almide_rt_datetime_parse_iso(s: &str) -> Result<i64, AlmideString> {
             None => (time_raw, false),
         };
         let sign_at = time_z.find(['+', '-']);
-        // `Z` and an offset are exclusive spellings of the same thing.
         if had_z && sign_at.is_some() { return Err("invalid datetime format".into()); }
         let hms = sign_at.map_or(time_z, |i| &time_z[..i]);
         let (Some(d), Some(tm)) = (fields(date, '-'), fields(hms, ':')) else {
@@ -135,11 +128,9 @@ pub fn almide_rt_datetime_parse_iso(s: &str) -> Result<i64, AlmideString> {
     __almide_r.map_err(Into::into)
 }
 
-// `string.is_digit`'s rule (runtime/rs/src/string.rs): non-empty, ASCII digits only.
 fn almide_rt_iso_digits(p: &str) -> bool { !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) }
 
 fn almide_rt_days_in_month(y: i64, m: i64) -> i64 {
-    // Proleptic Gregorian; `%` on an exact multiple is 0 for either sign.
     let leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
     if m == 2 { if leap { 29 } else { 28 } }
     else if m == 4 || m == 6 || m == 9 || m == 11 { 30 }
@@ -152,10 +143,6 @@ pub fn almide_rt_datetime_format(ts: i64, pattern: &str) -> AlmideString {
         let h = almide_rt_datetime_hour(ts);
         let mi = almide_rt_datetime_minute(ts);
         let s = almide_rt_datetime_second(ts);
-        // strftime-style specifiers, substituted sequentially. The wasm + self-hosted
-        // backends run the identical sequence, so datetime.format is byte-identical
-        // across targets. `%` is special only before one of these specifiers; there is
-        // no `%%` escape (see docs/stdlib/datetime.md).
         pattern
             .replace("%Y", &format!("{:04}", y))
             .replace("%m", &format!("{:02}", m))
@@ -172,17 +159,8 @@ pub fn almide_rt_datetime_add_hours(ts: i64, n: i64) -> i64 { ts + n * 3600 }
 pub fn almide_rt_datetime_add_minutes(ts: i64, n: i64) -> i64 { ts + n * 60 }
 pub fn almide_rt_datetime_add_seconds(ts: i64, n: i64) -> i64 { ts + n }
 
-// The day number of a timestamp, FLOORED (#2488): `ts / 86400` truncates toward
-// zero, so every pre-epoch second that is not on a day boundary landed on the
-// day AFTER its own — `to_iso(-1)` was `1970-01-01T23:59:59Z`, `weekday(-1)`
-// was Thursday. The time-of-day extractors always floor-modded (`(x % m + m)
-// % m` = rem_euclid); the day number must floor the same way or the two halves
-// describe different days. `div_euclid` floors for a positive divisor and
-// cannot overflow (only a divisor of -1 can). The self-host twin is
-// `__c_days` in stdlib/datetime_calendar.almd.
 fn almide_rt_days_from_epoch(ts: i64) -> i64 { ts.div_euclid(86400) }
 
-// Civil date ↔ epoch conversion (Howard Hinnant's algorithm)
 fn almide_rt_civil_from_epoch(ts: i64) -> (i64, i64, i64) {
     let z = almide_rt_days_from_epoch(ts) + 719468;
     let era = if z >= 0 { z } else { z - 146096 } / 146097;
@@ -197,12 +175,6 @@ fn almide_rt_civil_from_epoch(ts: i64) -> (i64, i64, i64) {
     (y, m as i64, d as i64)
 }
 
-// Hinnant's civil-from-days, in i64 THROUGHOUT. The `as u64` casts this replaces were
-// safe for a valid 1..=12 month — yoe is 0..399 there — but they are an UNSIGNED step in
-// the middle of a signed calendar, and `from_parts(2020, -1, 1, …)` turned the month into
-// 18446744073709551615: `153 * (m - 3)` then wrapped, and this leg answered 1540840320
-// where the self-host, which had always been i64, answered 1572566400. Neither number
-// means anything for month -1; the point is that they must be the SAME nothing.
 fn almide_rt_epoch_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
     let era = if y >= 0 { y } else { y - 399 } / 400;

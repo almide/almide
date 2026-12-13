@@ -1,6 +1,3 @@
-// the assert call-subject hoist of desugar_guard.rs, include!-spliced back at module
-// level (a code move under the 800-line ceiling the codopsy gate holds this crate to).
-
 /// ASSERT-SUBJECT HOIST (a pre-lowering program pass, shared chain like the
 /// block-arg hoist above): a call-bearing operand of a statement- or
 /// tail-position `assert` / `assert_eq` / `assert_ne` hoists into a `let`
@@ -43,16 +40,6 @@ pub fn hoist_assert_call_subjects(program: &mut almide_ir::IrProgram) {
         found
     }
 
-    /// When `e` is an assert whose comparable operands carry calls, hoist
-    /// those operands into fresh binds (returned) and rewrite the args to
-    /// read the bound Vars. The Bool condition of 1/2-arg `assert` hoists as
-    /// a whole; the message arg (index 1 of 2-arg assert) never hoists.
-    /// SCOPE: only RESULT-typed operands — the lifted-effect-call subject that
-    /// needs the rewrap (`assert_eq(pick(5), ok(5))`). Other heap operand
-    /// classes stay INLINE deliberately: the inline eq path materializes a
-    /// fresh call result directly, while a hoisted Var must be in the tracked
-    /// read-shape sets — hoisting an `Option[String]` operand REGRESSED
-    /// map_higher_order_test onto the linearization wall.
     fn hoist_assert(e: &mut IrExpr, next: &mut u32) -> Vec<IrStmt> {
         use almide_lang::types::constructor::TypeConstructorId;
         let IrExprKind::Call { target: CallTarget::Named { name }, args, .. } = &mut e.kind
@@ -60,7 +47,7 @@ pub fn hoist_assert_call_subjects(program: &mut almide_ir::IrProgram) {
             return Vec::new();
         };
         let hoistable: usize = match (name.as_str(), args.len()) {
-            ("assert", 1 | 2) => 1, // the Bool cond only; a 2-arg msg stays lazy
+            ("assert", 1 | 2) => 1,
             ("assert_eq" | "assert_ne", 2) => 2,
             _ => return Vec::new(),
         };

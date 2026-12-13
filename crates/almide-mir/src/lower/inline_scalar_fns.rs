@@ -1,42 +1,7 @@
-// #806 step 2 — the MIR-level SMALL-FUNCTION INLINER, taken at the IR layer.
-//
-// The hot-loop cost this removes: `sum = sum + eval_a(i, j) * v[j]` emits a
-// `call $eval_a` per iteration (~80M calls on spectralnorm) that wasmtime never
-// inlines across, while native's LLVM reduces the same callee to a few
-// instructions. Instead of splicing MIR ops and COMPOSING certificates (the
-// engineering mountain the issue names), a PURE-SCALAR callee is reduced to a
-// SINGLE EXPRESSION — its `let`s substituted away, its params replaced by the
-// call's argument expressions — and substituted at the call site BEFORE
-// lowering. Scalars carry NO ownership events, so the inlined tree lowers to
-// exactly the certificate it would need: the composition problem dissolves.
-// Applied desugar-before-both (pipeline + classify), so the caps counter and
-// the lowering see one tree and `mir == ir` accounting is untouched.
-//
-// ADMISSION (all conservative, decline = keep the call):
-//   - the callee is a MAIN-PROGRAM fn (module fns keep their flatten-name
-//     calls), non-effect, non-test, non-generic, not `main`, and the call
-//     DENOTES it: a module or stdlib body's bare call of a name its own
-//     module defines is that module's fn, whatever the main program spells
-//     the same way (#3831, #3832; see `Scope`);
-//   - every param and the return are SCALAR (Int/Float/Bool);
-//   - the body has NO free vars beyond its params (no globals/cells);
-//   - the body REDUCES to a pure scalar expression: Block-of-`let`s + tail,
-//     If, BinOp/UnOp, scalar literals, Vars, and PURE `module.func` calls —
-//     no user Named calls (no cascade, no recursion), no Lambda/Match/loops,
-//     no heap-typed node anywhere;
-//   - the reduced expression stays under a node cap (duplication from a
-//     multiply-used `let`/param is bounded);
-//   - every ARGUMENT at the call site, and every dissolved `let` init, is
-//     SPECULATION-SAFE (`almide_ir::speculation`): no call and no runtime
-//     error, because substitution re-evaluates, delays or drops it (#2947).
-
 fn is_scalar_ty(ty: &Ty) -> bool {
     matches!(ty, Ty::Int | Ty::Float | Ty::Bool)
 }
 
-/// Reduce `e` (a candidate callee body node) to a pure expression with `env`
-/// substituted for Vars. Returns `None` when the node is outside the pure-scalar
-/// subset; `budget` decrements per produced node (duplication-bounded).
 fn reduce_expr(
     e: &IrExpr,
     env: &HashMap<VarId, IrExpr>,
@@ -80,8 +45,6 @@ fn reduce_expr(
                 ..e.clone()
             })
         }
-        // A PURE stdlib module call (`float.__from_int(x)`) stays a call — its
-        // arguments substitute. The counting sees the same node on both sides.
         IrExprKind::Call { target: CallTarget::Module { module, func, def_id }, args, type_args } => {
             if !crate::purity::is_pure(module.as_str(), func.as_str()) {
                 return None;
@@ -103,8 +66,6 @@ fn reduce_expr(
                 ..e.clone()
             })
         }
-        // A Block of scalar `let`s: substitute each init into the env, reduce
-        // the tail — the `let`s dissolve into the expression.
         IrExprKind::Block { stmts, expr: Some(tail) } => {
             let mut env = env.clone();
             for s in stmts {
@@ -113,10 +74,6 @@ fn reduce_expr(
                     return None;
                 }
                 let init = reduce_expr(value, &env, budget)?;
-                // The `let` dissolves: its init is evaluated wherever the
-                // tail reads it — once, twice, in one branch, or never. Only a
-                // speculation-safe init may move like that; a trapping one
-                // (`a / b`, `xs[i]`, a call) keeps the call (#2947).
                 if !almide_ir::speculation::is_speculation_safe(&init) {
                     return None;
                 }
@@ -128,12 +85,7 @@ fn reduce_expr(
     }
 }
 
-/// Is `f` an inlinable pure-scalar callee (see the module header)? On success,
-/// returns nothing — the reduction happens per call site (each site's args form
-/// the env), but the STRUCTURAL admission is site-independent and cached.
 fn is_inlinable_shape(f: &almide_ir::IrFunction) -> bool {
-    // An extern's body is only a fallback for targets without that binding.
-    // Substituting it here would bypass target selection and its capability.
     if f.is_effect
         || !f.extern_attrs.is_empty()
         || f.is_test
@@ -149,9 +101,6 @@ fn is_inlinable_shape(f: &almide_ir::IrFunction) -> bool {
     if !almide_ir::free_vars::free_vars(&f.body, &bound).is_empty() {
         return false;
     }
-    // A dry-run reduction with the params bound to themselves proves the body
-    // is in the reducible subset (and inside the node cap) BEFORE any call
-    // site commits.
     let env: HashMap<VarId, IrExpr> = f
         .params
         .iter()
@@ -171,27 +120,14 @@ fn is_inlinable_shape(f: &almide_ir::IrFunction) -> bool {
     reduce_expr(&f.body, &env, &mut budget).is_some()
 }
 
-/// An admitted callee: its params and its body, reduced per call site.
 struct Callee {
     params: Vec<VarId>,
     body: IrExpr,
 }
 
-/// The entry-program fn a bare `Named` call denotes from a body, by
-/// DEFINITION, not by spelling (#3831, #3832). A body resolves a bare name
-/// in its own scope first — a module fn's call of `step` is that module's
-/// own `step`, a stdlib body's call of `zlib_deflate` its own sibling — and
-/// reaches the entry program only when its scope defines no such fn: the
-/// emitters' resolution (`resolve_named_fn`: the current module's qualified
-/// key, then the entry's). The entry program's fns are indexed by name only
-/// where the name is unique among them; a duplicated spelling names no
-/// definition here, so no call inlines to either.
 struct Scope<'a> {
-    /// Entry-program fn index by (unique) name.
     entry: &'a HashMap<&'a str, usize>,
-    /// The names the body's own module defines; `None` for an entry body.
     own: Option<std::collections::HashSet<&'a str>>,
-    /// The entry fn whose body this is (never inlined into itself).
     this: Option<usize>,
 }
 
@@ -214,7 +150,6 @@ pub fn inline_small_scalar_fns(program: &mut almide_ir::IrProgram) {
     for f in &program.functions {
         *spelled.entry(f.name.as_str()).or_insert(0) += 1;
     }
-    // Owned names: the program's bodies are rewritten while these are read.
     let mut entry_names: HashMap<String, usize> = HashMap::new();
     let mut inlinable: HashMap<usize, Callee> = HashMap::new();
     for (i, f) in program.functions.iter().enumerate() {
@@ -258,14 +193,6 @@ pub fn inline_small_scalar_fns(program: &mut almide_ir::IrProgram) {
             if args.len() != params.len() {
                 return;
             }
-            // Every argument must be SPECULATION-SAFE: a param read twice
-            // duplicates its argument, one read in a single branch or never
-            // read delays or drops it. So an argument may carry no call (an
-            // effect, or a caps-count shift) and no runtime error — `10 / z`
-            // or `xs[7]` handed to an unread param lost its division-by-zero
-            // or out-of-bounds error on the inlining legs only (#2947). The
-            // trap rules are `almide_ir::speculation`'s, shared with native
-            // LICM. Hot-loop args are plain vars.
             if !args.iter().all(almide_ir::speculation::is_speculation_safe) {
                 return;
             }
@@ -277,9 +204,6 @@ pub fn inline_small_scalar_fns(program: &mut almide_ir::IrProgram) {
             }
         }
     }
-    // Rewrite every function body (main program + modules) EXCEPT the callee's
-    // own body (no self-inlining; the reducible subset already forbids user
-    // calls inside a callee, so cascades cannot occur).
     for i in 0..program.functions.len() {
         let mut inl = Inliner {
             inlinable: &inlinable,

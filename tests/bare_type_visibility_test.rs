@@ -1,21 +1,9 @@
-//! #2715: a bare type or protocol name resolves only among the modules the
-//! file can see: its own module, the modules it imports, and the stdlib.
-//!
-//! The bare-name fallback scanned the whole program. A type declared only by a
-//! module the file never imports resolved anyway, and which module's type a
-//! bare name meant depended on which other modules were in the program and on
-//! the order they registered (the last writer of the program-wide bare key).
-//! A file that never mentioned a module could change meaning or stop
-//! compiling when that module gained a same-named type. Every cell runs
-//! under several import orders so no single order can hide the dependence.
-
 use std::process::Command;
 
 fn almide() -> &'static str {
     env!("CARGO_BIN_EXE_almide")
 }
 
-/// A package with the given `src/<name>.almd` files.
 fn package(files: &[(&str, String)]) -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("tempdir");
     let src = dir.path().join("src");
@@ -40,8 +28,6 @@ const A: &str = "type X = { a_only: Int }\nfn mk() -> X = X { a_only: 1 }\n";
 const B: &str = "type X = { b_only: String }\nfn mk() -> X = X { b_only: \"b\" }\n";
 const Z: &str = "type Y = { z_only: Bool }\nfn mk() -> Y = Y { z_only: true }\n";
 
-/// `c` imports `a` (and `z`) and spells `X` bare; `b`, which `c` never
-/// imports, declares an `X` of its own and is pulled in by `main`.
 fn visible_and_foreign(main_order: &[&str], c_order: &[&str]) -> tempfile::TempDir {
     package(&[
         ("a", A.to_string()),
@@ -83,8 +69,6 @@ fn a_bare_name_means_the_imported_modules_type_on_both_legs() {
 
 #[test]
 fn a_type_only_an_unimported_module_declares_is_e029_naming_the_import() {
-    // `main` imports `c` and `z`; only `c` imports `b`, the one module that
-    // declares `X`.
     for order in [["c", "z"], ["z", "c"]] {
         let dir = package(&[
             ("b", B.to_string()),
@@ -116,9 +100,6 @@ fn a_protocol_only_an_unimported_module_declares_is_e029() {
     assert!(text.contains("protocol 'Named' is not in scope here") && text.contains("`p.Named`"), "got:\n{text}");
 }
 
-/// #5153: a module `keys` declares types named like stdlib types (`Secret`,
-/// `Value`). A file that does not import `keys` spells them bare and means
-/// the stdlib's; a file that imports `keys` means `keys`'s.
 fn stdlib_names_beside_a_module_declaring_them(main_order: &[&str]) -> tempfile::TempDir {
     package(&[
         ("keys", "type Secret = { name: String }\ntype Value = { label: String }\n\

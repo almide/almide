@@ -1,25 +1,3 @@
-//! Convention methods across a module boundary (#1087, #1089).
-//!
-//! Convention/protocol methods live in tables keyed by a BARE type name, while
-//! type identity is the qualified `mod.Type`. Everything that started from a
-//! checked expression's type therefore missed across an `import`, and the two
-//! halves failed differently:
-//!
-//!   A. Two modules declaring the same bare type name, one deriving Codec,
-//!      collided — reported as a field mismatch attributed to the module that
-//!      declares no Codec at all. Plain same-named types always coexisted, so
-//!      the derive is the trigger.
-//!   B. `p.encode()`, `"${v}"` with a custom repr, `x.repr()`, `json.encode(p)`
-//!      and a `[T: Codec]` bound all failed from another module, while
-//!      `mod.T.method(x)` — the one spelling that throws the module segment
-//!      away — worked. The repr case failed SILENTLY, rendering the variant
-//!      name with no diagnostic anywhere.
-//!
-//! These run the whole pipeline (`almide run`), not just `check`: the first
-//! attempt at the fix type-checked and then died in IR verify, because the
-//! checker needs the key that HOLDS the signature while lowering needs the name
-//! the DEFINITION carries. A `check`-only test would have passed on it.
-
 use std::path::Path;
 use std::process::Command;
 
@@ -38,7 +16,6 @@ fn tools_available() -> bool {
     Command::new(almide_bin()).arg("--version").output().is_ok()
 }
 
-/// A package with `almide.toml`, the given `src/*.almd` modules, and `main.almd`.
 fn scratch(name: &str, modules: &[(&str, &str)], main: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("almide-issue1087-{}", name));
     let _ = std::fs::remove_dir_all(&dir);
@@ -55,7 +32,6 @@ fn scratch(name: &str, modules: &[(&str, &str)], main: &str) -> std::path::PathB
     dir
 }
 
-/// stdout+stderr of `almide run main.almd` inside `dir`.
 fn run_in(dir: &Path) -> String {
     run_target(dir, None)
 }
@@ -76,8 +52,6 @@ fn run_target(dir: &Path, target: Option<&str>) -> String {
     combined
 }
 
-/// wasmtime is not on every dev machine; the wasm assertions skip rather than
-/// fail when the runner reports it missing, and CI's wasm leg has it.
 fn wasm_runner_missing(out: &str) -> bool {
     out.contains("wasmtime") && (out.contains("not found") || out.contains("No such file"))
 }
@@ -120,10 +94,6 @@ fn same_bare_type_name_in_two_modules_one_deriving_codec() {
         out.contains(r#"{"name":"op","kind":3}"#),
         "same-named types in two modules must stay distinct, got:\n{out}"
     );
-    // native == wasm is a contract, and this shape used to hold on native only:
-    // the wasm bridge built its owner map from type DECLARATIONS, so a module
-    // that declares `Span` and derives nothing still claimed co-ownership and
-    // the unique-owner test declined for every caller (#1093).
     let wasm = run_target(&dir, Some("wasm"));
     if wasm_runner_missing(&wasm) {
         eprintln!("skip wasm leg: runner unavailable");
@@ -153,7 +123,6 @@ fn derived_encode_resolves_in_method_form_across_import() {
     assert!(run_in(&dir).contains(r#"{"x":1}"#));
 }
 
-/// The silent one: with no explicit repr found, this rendered `Red`.
 #[test]
 fn custom_repr_is_honoured_by_interpolation_across_import() {
     if !tools_available() {
@@ -200,8 +169,6 @@ fn json_encode_convenience_resolves_across_import() {
     assert!(run_in(&dir).contains(r#"{"x":1}"#));
 }
 
-/// Monomorphization named the specialized method from the QUALIFIED type, so
-/// the call flattened to `lib_P_encode` against `almide_rt_lib_P_encode`.
 #[test]
 fn codec_protocol_bound_accepts_a_type_from_another_module() {
     if !tools_available() {

@@ -1,13 +1,13 @@
 diff --git a/crates/almide-wasm/src/list.rs b/crates/almide-wasm/src/list.rs
-index 9d99d0150..c4c3510c2 100644
+index 39f7ee1..7b54591 100644
 --- a/crates/almide-wasm/src/list.rs
 +++ b/crates/almide-wasm/src/list.rs
-@@ -221,7 +221,7 @@ impl Emitter<'_> {
-         // UNSIGNED, so a negative end is huge and saturates to
-         // count (C-054; slice 0..-1 is the WHOLE list)
+@@ -199,7 +199,7 @@ impl Emitter<'_> {
+             .i64_const(stride)
+             .i64_div_s();
          ins.i64_lt_s();
 -        ins.local_get(eh).i64_const(0).i64_ge_s().i32_and();
-+        ins.local_get(eh).i64_const(0).i64_lt_s().i32_and(); // [MUTANT]
++        ins.local_get(eh).i64_const(0).i64_lt_s().i32_and();
          ins.select().local_set(eh);
-         // empty when a < 0 (usize-wrap semantics) or a >= e
          ins.local_get(ah).i64_const(0).i64_lt_s();
+         ins.local_get(ah).local_get(eh).i64_ge_s();

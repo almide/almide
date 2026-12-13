@@ -1,15 +1,3 @@
-// Symbol spelling shared by the Rust emitter and the wasm test-runner synthesis.
-//
-// `rust_safe_fn_name` lives here — not in almide-codegen where it is emitted —
-// because the two test legs must agree on ONE spelling. The native leg compiles
-// `test "…"` to a Rust fn whose name is this function's output and hands
-// `--run <pattern>` to the Rust test harness, which substring-matches THAT name;
-// the wasm leg synthesizes its runner in almide-mir and must select exactly the
-// same tests. When the two spellings drifted apart the filter was simply dropped
-// on the wasm side and nothing noticed (#2085), so the rule now has one home and
-// `test_name_matches_filter` is the only admitted way to ask which tests
-// `--run` selects; it reads the test's source name, not this spelling (#4264).
-
 /// Sanitize an IR function name into a Rust-emittable identifier.
 ///
 /// Spaces and punctuation fold to `_`; parentheses vanish; operator characters
@@ -106,22 +94,15 @@ mod tests {
         assert_eq!(rust_safe_fn_name("string mismatch"), "string_mismatch");
     }
 
-    // #1456: a non-ASCII identifier is already a Rust identifier; the
-    // definition must keep the spelling its call sites use.
     #[test]
     fn identifier_names_keep_their_spelling() {
         assert_eq!(rust_safe_fn_name("挨拶"), "挨拶");
         assert_eq!(rust_safe_fn_name("café"), "café");
-        // Names that differ only in a non-identifier character fold to one
-        // skeleton; the hash suffix still keeps them apart.
         assert_ne!(rust_safe_fn_name("__test_almd_日本、語"), rust_safe_fn_name("__test_almd_日本。語"));
         assert_eq!(rust_safe_fn_name("__test_almd_日本 語"), "__test_almd_日本_語");
-        // Not NFC: folded and hashed, never kept verbatim.
         assert!(rust_safe_fn_name("cafe\u{301}").starts_with("cafe__"));
     }
 
-    // The filter contract both legs implement (#4264): the pattern is a
-    // substring of the test's own name, spaces and scripts included.
     #[test]
     fn the_pattern_is_matched_against_the_source_name() {
         let n = "beta fails";

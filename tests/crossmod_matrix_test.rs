@@ -1,19 +1,3 @@
-//! Cross-module shape matrix gate — completeness-by-construction §2.
-//!
-//! #484, #486, and the record-literal canonicalization bug all lived for many
-//! releases because the spec corpus barely exercised cross-module shapes: a
-//! shape the corpus never builds is a shape where a codegen bug lives
-//! forever. This gate GENERATES multi-file projects from a cell table
-//! (definition site × reference shape × type class × binding position),
-//! builds every cell on the Rust target — **any rustc failure on generated
-//! code is a compiler bug and fails CI** — runs it, and cross-checks the wasm
-//! target byte-for-byte when wasmtime is available.
-//!
-//! Adding a cell is adding a row. A cell that is red at introduction is
-//! declared `KnownBroken` (with the tracking reason); the gate then asserts
-//! it KEEPS failing — fixing it without removing the flag fails the suite,
-//! so the ledger only shrinks (the @xt-allow ratchet pattern).
-
 use std::path::Path;
 use std::process::Command;
 
@@ -28,7 +12,6 @@ fn wasmtime_available() -> bool {
     Command::new("wasmtime").arg("--version").output().map(|o| o.status.success()).unwrap_or(false)
 }
 
-/// The shared definition-site module: one of each definable entity class.
 const MOD_ALMD: &str = r#"type Emotion = Happy | Sad
 
 type Cfg = { name: String }
@@ -128,14 +111,6 @@ effect fn confirm(tag: String) -> Result[Unit, String] = {
 
 enum Status {
     Works,
-    /// Red at introduction — the gate asserts it KEEPS failing until fixed
-    /// (then the flag must be removed). The string names why / the tracker.
-    ///
-    /// `dead_code` is CORRECT right now and must stay allowed: the ledger is
-    /// empty (every cell is `Works`), which is the state this ratchet exists
-    /// to hold. Deleting the variant because nothing constructs it would
-    /// delete the vocabulary the next red cell has to be declared in — and
-    /// the `(KnownBroken, true)` arm below that forces the flag off again.
     #[allow(dead_code)]
     KnownBroken(&'static str),
 }
@@ -151,13 +126,6 @@ fn cells() -> Vec<Cell> {
     vec![
         Cell {
             name: "module_toplet_initializer_with_inner_binds",
-            // #1627: a module-space top-let whose initializer carries inner
-            // binds walled the structural leg (`modinit:inner-binds`) and
-            // the incumbent reroute walled too (unbound VarId) — the
-            // program was unbuildable on wasm while native ran it fine.
-            // The initializer now lowers as a synthetic zero-param entry
-            // in its OWN frame (module space + module name), called from
-            // main's prologue through the funcref table.
             main: r#"import self as m
 effect fn main() -> Unit = println(m.DERIVED)
 "#,
@@ -166,12 +134,6 @@ effect fn main() -> Unit = println(m.DERIVED)
         },
         Cell {
             name: "generic_fn_mutates_module_var",
-            // #788: a MONOMORPHIZED copy of a generic module fn alpha-renamed
-            // its free reference to the module-level `var` (a fresh VarId the
-            // storage annotation does not key), so native rendered a bare
-            // local `count = …` and rustc E0425'd. Two distinct instantiations
-            // force two specializations; both must route through the
-            // thread_local static.
             main: r#"import self as m
 effect fn main() -> Unit = {
   let a = m.stash(41)
@@ -286,11 +248,6 @@ effect fn main() -> Unit = println(int.to_string(m.N + 1))
             status: Status::Works,
         },
         Cell {
-            // #1931: `for r in RULES` over the module's own unannotated
-            // `let RULES = [Rule {..}]` lowered `r` as Unknown — the seeded
-            // `List[Unknown]` entry was never upgraded (the refresh replaced
-            // only a bare `Unknown`), a ConcretizeTypes refusal behind a
-            // green check. Single-file and annotated forms were fine.
             name: "list_record_toplet_for_in_within_module",
             main: r#"import self as m
 effect fn main() -> Unit = println(int.to_string(m.cfg_name_len()))
@@ -362,9 +319,6 @@ effect fn main() -> Unit =
             status: Status::Works,
         },
         Cell {
-            // ADR-0008 (#1123 N+1): the cross-module effect call spells its
-            // propagation explicitly — the auto-try this cell used to pin is
-            // E041 now; what it still pins is the cross-boundary effect ABI.
             name: "effect_fn_cross_call_explicit_bang",
             main: r#"import self as m
 effect fn main() -> Unit = {
@@ -490,12 +444,6 @@ effect fn main() -> Unit = {
             expected: "hi!",
             status: Status::Works,
         },
-        // #609 / C-098: a derived Codec whose subject + element types live in
-        // ANOTHER module. The call site carries only `Type.method` (no module);
-        // the WASM dispatcher used to ICE on the unflattened dotted name and on
-        // the `__decode_list_m.Pigment` helper name. Covers direct / List / Option
-        // fields. `almide test` masked this via native fallback — this gate runs
-        // the wasm leg explicitly and asserts byte-identical.
         Cell {
             name: "cross_module_derived_codec_roundtrip",
             main: r#"import self as m
@@ -516,12 +464,6 @@ effect fn main() -> Unit = {
             expected: "b=3",
             status: Status::Works,
         },
-        // STRUCTURAL TWINS: the checker unifies same-BASE-NAME same-SHAPE record
-        // decls across modules (values flow both directions freely), so codegen
-        // merges them into one canonical struct (flatten twin-merge). Before,
-        // whichever sites resolved to the "other" twin's name failed as
-        // generated-Rust E0308 (`expected almide_rt_m_Twin, found Twin`) —
-        // the almai root-vs-provider LLMResponse class.
         Cell {
             name: "structural_twin_records_flow_both_directions",
             main: r#"import self as m
@@ -537,11 +479,6 @@ effect fn main() -> Unit = {
             expected: "from-mod\nfrom-root",
             status: Status::Works,
         },
-        // RECURSIVE record type across the module boundary: unifying `El`
-        // with its module twin `lib.El` expands both to record form and
-        // recurses into `children: List[El]` — without the equi-recursive
-        // pair guard in unify_structural this re-reached El×lib.El forever
-        // (compiler stack overflow; the svg `render(group(..))` shape).
         Cell {
             name: "recursive_record_type_cross_module",
             main: r#"import self as m
@@ -553,12 +490,6 @@ effect fn main() -> Unit = {
             expected: "<g><rect/><g><circle/></g></g>",
             status: Status::Works,
         },
-        // A user package's `@inline_rust` fn with a REAL Almide body: native
-        // pastes the template (whose bare struct tokens must survive the
-        // flatten mangle — requalified by StdlibLowering), wasm compiles the
-        // body (the attr is a native-only optimization). Both used to fail
-        // cross-module: E0422 on the unmangled struct name / `no WASM
-        // dispatch` ICE (the aes cfb8_encrypt shape).
         Cell {
             name: "inline_rust_with_fallback_body_cross_module",
             main: r#"import self as m
@@ -570,11 +501,6 @@ effect fn main() -> Unit = {
             expected: "5",
             status: Status::Works,
         },
-        // ResultPropagation Phase 2b: an `effect fn main() -> Result[..]` whose
-        // body tail is a `match` must NOT Ok-wrap an arm that calls a
-        // Result-DECLARED effect fn (never sig-lifted, so not in `lifted_fns`,
-        // but its call ty IS already the Result) — the porta `__almide_main`
-        // double-wrap (E0308 `Result<Result<..>>` on native).
         Cell {
             name: "effect_main_match_tail_calls_result_effect_fn",
             main: r#"import self as m
@@ -589,10 +515,6 @@ effect fn main() -> Result[Unit, String] = {
             expected: "confirmed:go",
             status: Status::Works,
         },
-        // auto-? skip set: a `match r { ok/err }` sitting BEHIND a value wrapper
-        // (here the `ok(...)` tail) must still keep `r`'s binding a Result — the
-        // old checker/lowering walk stopped at Match/Block/If, so the binding was
-        // auto-?'d out from under the match (porta mcp handle_builtin_exec).
         Cell {
             name: "result_match_behind_ok_wrapper",
             main: r#"import self as m
@@ -607,10 +529,6 @@ effect fn main() -> Result[Unit, String] = {
             expected: "ok:y",
             status: Status::Works,
         },
-        // auto-? skip set, depth: the binding + Result-match live INSIDE another
-        // match arm. The skip set used to apply only to top-level binds, so the
-        // nested `let parsed` was unconditionally auto-?'d while the match kept
-        // its ok/err arms (porta mcp handle_tools_call, E0308 on native).
         Cell {
             name: "result_match_bind_inside_match_arm",
             main: r#"import self as m
@@ -698,13 +616,6 @@ fn run_cell(cell: &Cell, check_wasm: bool) -> CellResult {
     CellResult { native_ok: true, detail: String::new() }
 }
 
-/// `@extern(rs, "bridge", "fn")` declared in an IMPORTED module: the definition
-/// is emitted as a `use bridge::fn as <name>;` alias, and every cross-module
-/// call site renders the flatten prefix `almide_rt_<module>_<fn>` — the alias
-/// must carry that same prefixed name (porta wasm_rt: 28× E0425 when the alias
-/// kept the bare name). Needs a native/ dir + [native-deps], so it can't be a
-/// matrix cell (run_cell writes no native assets). Native-only: @extern(rs) has
-/// no wasm leg.
 #[test]
 fn extern_rs_fn_in_module_native() {
     if Command::new(almide_bin()).arg("--version").output().is_err() { return; }
@@ -713,8 +624,6 @@ fn extern_rs_fn_in_module_native() {
     let native = dir.path().join("native");
     std::fs::create_dir_all(&src).unwrap();
     std::fs::create_dir_all(&native).unwrap();
-    // A [native-deps] entry forces the self-contained cargo build with
-    // source_root set — the path that injects native/*.rs into the crate.
     std::fs::write(
         dir.path().join("almide.toml"),
         "[package]\nname = \"externpkg\"\nversion = \"0.1.0\"\n\n[native-deps]\nonce_cell = \"1\"\n\n[permissions]\nallow = [\"IO.stdout\"]\nnative = [\".\"]\n",
@@ -751,8 +660,6 @@ fn crossmod_shape_matrix() {
     let check_wasm = wasmtime_available();
 
     let mut failures: Vec<String> = Vec::new();
-    // Every cell on a full run; the CI slice (ALMIDE_CI_SLICE) of them, keyed
-    // by name, otherwise. Every verdict here is per cell.
     let cells = almide_corpus::select(cells(), "crossmod_shape_matrix", |c| {
         format!("tests/crossmod_matrix_test.rs#{}", c.name)
     });

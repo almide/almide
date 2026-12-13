@@ -1,19 +1,16 @@
 diff --git a/crates/almide-wasm/src/sums.rs b/crates/almide-wasm/src/sums.rs
-index 44cf3a2f3..71b3b390d 100644
+index 44396c6..7cd7d68 100644
 --- a/crates/almide-wasm/src/sums.rs
 +++ b/crates/almide-wasm/src/sums.rs
-@@ -224,10 +224,7 @@ impl Emitter<'_> {
-             i.local_get(hok).local_get(hwo).i32_add();
+@@ -197,7 +197,6 @@ impl Emitter<'_> {
              i.local_get(hr);
          }
--        // Each payload copied out is a SHARE (+1), as in `option.zip`: the
--        // output lists' drops release them, the input results keep their own.
          self.load_ty_slot(t, almide_layout::SUM_FIELD);
 -        self.arm_share_handle_top(t);
          self.store_ty_slot(t, 0);
          {
              let mut i = self.f.instructions();
-@@ -237,7 +234,6 @@ impl Emitter<'_> {
+@@ -207,7 +206,6 @@ impl Emitter<'_> {
              i.local_get(hr);
          }
          self.load_ty_slot(e, almide_layout::SUM_FIELD);
@@ -21,14 +18,8 @@ index 44cf3a2f3..71b3b390d 100644
          self.store_ty_slot(e, 0);
          {
              let mut i = self.f.instructions();
-@@ -553,17 +549,11 @@ impl Emitter<'_> {
-                     i.i32_const(size as i32).call(F_ALLOC).local_tee(hp);
-                     let _ = i;
+@@ -496,11 +494,9 @@ impl Emitter<'_> {
                  }
--                // Each payload copied into the tuple is a SHARE (+1), as in
--                // `to_list`: the tuple's drop releases it and the inputs keep
--                // their own. Without it a temporary input freed its string
--                // under the tuple, and a let-bound one was released twice.
                  self.f.instructions().local_get(hla);
                  self.load_ty_slot(a, almide_layout::OPTION_FIELD);
 -                self.arm_share_handle_top(a);
@@ -37,5 +28,5 @@ index 44cf3a2f3..71b3b390d 100644
                  self.load_ty_slot(b, almide_layout::OPTION_FIELD);
 -                self.arm_share_handle_top(b);
                  self.store_ty_slot(b, boff);
-                 // the tuple base doubles as the some-payload: a tuple-typed
-                 // some stores the BLOCK ADDRESS at OPTION_FIELD
+                 let hs = self.hold_i32()?;
+                 self.f

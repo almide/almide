@@ -71,12 +71,6 @@ fn cl_lift_in_fns(
     counter: &mut u32,
     layouts: &ClLayouts<'_>,
 ) {
-    // TRANSACTIONAL per fn: the lift may only IMPROVE the fn's standing. The
-    // original poisons but lowers (the executable verifier covers it); if any
-    // piece of the split chain walled or still poisoned, committing it would
-    // trade a covered fn for a walled-real one. So: split the whole chain on
-    // a clone-backed fn, validate EVERY piece (parent + synths) lowers with a
-    // clean cert, and roll back to the untouched original otherwise.
     let n = functions.len();
     for i in 0..n {
         if (!cl_prefilter(&functions[i]) && !cl_loop_arm_candidate(&functions[i]))
@@ -84,10 +78,6 @@ fn cl_lift_in_fns(
             continue;
         }
         let original = functions[i].clone();
-        // Split the fn, then keep splitting each synthesized continuation
-        // that still has the `!`-then-loop shape (round 1 showed the fully
-        // split chain is what lowers; a half-split middle piece can wall).
-        // Each split strictly shrinks a continuation, so this terminates.
         let mut chain: Vec<almide_ir::IrFunction> = Vec::new();
         {
             let ret_ty = functions[i].ret_ty.clone();
@@ -107,21 +97,15 @@ fn cl_lift_in_fns(
                 chain[j].body = body;
                 if !more.is_empty() {
                     chain.extend(more);
-                    continue; // re-check the same piece
+                    continue;
                 }
             }
             j += 1;
         }
-        // An EMPTY chain means the split found nothing to lift, so the outcome
-        // is already decided: restore the original and move on. Falling through
-        // ran `lower_function` over `functions[i]` — a full BRANCH_PASSES pass —
-        // inside `all_clean`, only for the `!chain.is_empty()` test below to
-        // throw the result away (#1232).
         if chain.is_empty() {
             functions[i] = original;
             continue;
         }
-        // Validate: every piece must lower AND certify without poison.
         let dbg = almide_base::env::flag("ALMIDE_DBG_CONTLIFT");
         let all_clean = std::iter::once(&functions[i]).chain(chain.iter()).all(|f| {
             match lower_function_all_with_layouts(f, globals_ty, layouts.records, layouts.variants) {
@@ -143,15 +127,11 @@ fn cl_lift_in_fns(
         if all_clean {
             functions.extend(chain);
         } else {
-            // Roll back: the original poisons but stays lowered and
-            // verifier-covered — strictly better than a walled chain.
             functions[i] = original;
         }
     }
 }
 
-/// Cheap syntactic gate before the (lowering-cost) oracle: an effect fn whose
-/// top block has a `!`-statement followed by a loop-bearing continuation.
 fn cl_prefilter(func: &almide_ir::IrFunction) -> bool {
     if !func.is_effect || func.generics.is_some() {
         return false;
@@ -162,8 +142,6 @@ fn cl_prefilter(func: &almide_ir::IrFunction) -> bool {
     cl_split_index(stmts, tail).is_some()
 }
 
-/// The oracle: lower the UN-lifted fn and ask its certificate. A fn that
-/// walls (`Err`) never reaches a cert — not poisoned, never lifted.
 fn cl_oracle_says_poisoned(
     func: &almide_ir::IrFunction,
     globals_ty: &std::collections::HashMap<almide_ir::VarId, Ty>,
@@ -175,9 +153,6 @@ fn cl_oracle_says_poisoned(
     }
 }
 
-/// Split the fn-body block at the FIRST qualifying `!`-statement, returning
-/// the synthesized continuation fn (empty when a guard declines). The body's
-/// tail becomes `__almd_cont_N(free…)!`.
 fn cl_lift_top_block(
     body: &mut almide_ir::IrExpr,
     ret_ty: &Ty,
@@ -210,7 +185,6 @@ fn cl_lift_top_block(
     vec![helper]
 }
 
-/// The same checked continuation ABI is used for an entire loop-bearing arm.
 fn cl_outline_continuation(
     cont_body: almide_ir::IrExpr,
     ret_ty: &Ty,
@@ -228,7 +202,6 @@ fn cl_outline_continuation(
 
     let id = *counter;
     *counter = id + 1;
-    // In the compiler's `__` fn-name space, which no user fn shares (#3483).
     let func_name = sym(&format!("__almd_cont_{}", id));
 
     let func_params: Vec<IrParam> = params
@@ -261,15 +234,6 @@ fn cl_outline_continuation(
     let mut stmts = Vec::new();
     let tail;
 
-    // The call-site ty is the effect CARRIER (`Result[T, String]`) — the
-    // frontend's convention for a named effect call under `!`; the Unwrap
-    // above it carries the unwrapped T. A plain-T call ty made the unwrap
-    // desugar read the subject as a non-Result ("empty deferred heap value").
-    // A fn that DECLARES its Result (`effect fn f() -> Result[Int, String]`)
-    // is its own carrier: the frontend types a call to it as that Result, not
-    // a Result of it, and the continuation's tail already builds it (#4749 —
-    // wrapping it again read the callee's Ok payload slot as a nested Result).
-    // Its value continuation binds the call's Result as is and returns it.
     let declares_carrier = crate::lower::is_result_ty(ret_ty);
     let call = IrExpr {
         kind: IrExprKind::Call {
@@ -281,14 +245,6 @@ fn cl_outline_continuation(
         span,
         def_id: None,
     };
-    // The explicit `!` in the PROVEN positions: for a Unit continuation
-    // (every test fn) the call is a `!`-STATEMENT with no tail — exactly the
-    // stmt-control shape the unwrap desugar already lowers; for a value
-    // continuation, the bind-position `!` (`let __cl_ret = cont(…)!`) with
-    // the var as tail. A bare tail call left the callee's carrier block on
-    // the wasm stack (round 1's invalid module), a tail-position
-    // `Unwrap(call)` walled inside a preceding err-check arm, and a
-    // Unit-typed BIND walled as an empty deferred heap value.
     let value = if declares_carrier {
         call
     } else {
@@ -342,9 +298,6 @@ fn cl_outline_continuation(
     (IrExpr { kind: IrExprKind::Block { stmts, expr: tail }, ty: ret_ty.clone(), span, def_id: None }, helper)
 }
 
-/// A loop carrying an effect error slot may poison inside a tail match even
-/// without a preceding `!` statement. Outlining its whole arm puts that loop
-/// at function level, where the existing flat witness can represent it.
 fn cl_loop_arm_candidate(f: &almide_ir::IrFunction) -> bool {
     fn tail(e: &almide_ir::IrExpr) -> bool {
         use almide_ir::IrExprKind;
@@ -387,9 +340,6 @@ fn cl_lift_loop_arms(
     }
 }
 
-/// The first index k where `stmts[k]` carries a statement-level effect `!`
-/// AND the continuation (`stmts[k+1..]` + tail) is non-empty, carries a
-/// loop, and passes the lost-write guard.
 fn cl_split_index(
     stmts: &[almide_ir::IrStmt],
     tail: &Option<Box<almide_ir::IrExpr>>,
@@ -406,7 +356,7 @@ fn cl_split_index(
             continue;
         }
         if cl_continuation_writes_outer(after) {
-            return None; // conservative: a later split point would drop the writes too
+            return None;
         }
         return Some(k);
     }
@@ -466,8 +416,6 @@ fn cl_continuation_has_loop(
     f.found
 }
 
-/// Does the continuation write (assign / in-place mutate) a var it does not
-/// itself bind? Such a var would become a by-value param and the write lost.
 fn cl_continuation_writes_outer(stmts: &[almide_ir::IrStmt]) -> bool {
     struct Scan {
         bound: std::collections::HashSet<almide_ir::VarId>,

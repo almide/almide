@@ -1,17 +1,3 @@
-// process_core's byte-level calls: process.output_bytes and
-// process.spawn_detached (#5129, #5128). `include!`d by process_core.rs, so
-// both of its consumers compile it, and inlined at embed time like every
-// runtime `include!`.
-
-// ── output_bytes and spawn_detached (#5129, #5128) ──
-//
-// Both consumers run these: native's wrappers add the stdout flush, SIGPIPE
-// ignored around the stdin write and the `waitpid` stop probe; the embedded
-// host serves them as host ops 162 and 163 (host_process.rs).
-
-/// Copy `r` into `buf` until it ends, keeping at most `max` bytes (0: all)
-/// and reading the rest away, so the child never waits on a full pipe; `cut`
-/// is set when anything was dropped.
 fn almide_proc_capped_pump<R: std::io::Read + Send + 'static>(
     r: Option<R>,
     buf: std::sync::Arc<std::sync::Mutex<std::vec::Vec<u8>>>,
@@ -39,10 +25,6 @@ fn almide_proc_capped_pump<R: std::io::Read + Send + 'static>(
     })
 }
 
-/// Write `input` into the child's stdin on a thread of its own, so a child
-/// that writes before it reads never deadlocks against the parent. A child
-/// that exits without reading makes the write fail (the caller ignores
-/// SIGPIPE), never the program end.
 fn almide_proc_stdin_writer(w: std::process::ChildStdin, input: std::vec::Vec<u8>) -> std::io::Result<std::thread::JoinHandle<()>> {
     std::thread::Builder::new().spawn(move || {
         let mut w = w;
@@ -57,16 +39,12 @@ pub struct AlmideProcBytesLimits {
     pub max: i64,
 }
 
-/// What the output pumps fill: stdout, stderr, and whether anything was cut.
 struct AlmideProcBytesCapture {
     out: std::sync::Arc<std::sync::Mutex<std::vec::Vec<u8>>>,
     err: std::sync::Arc<std::sync::Mutex<std::vec::Vec<u8>>>,
     cut: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
-/// The command `process.output_bytes` spawns: both outputs piped, stdin
-/// piped only when there is something to write, in a process group of its
-/// own on unix.
 fn almide_proc_bytes_command(cmd: &str, args: &[impl AsRef<str>], dir: &str, stdin: &[u8]) -> std::process::Command {
     let mut command = almide_rt_launch_command(cmd);
     command
@@ -84,8 +62,6 @@ fn almide_proc_bytes_command(cmd: &str, args: &[impl AsRef<str>], dir: &str, std
     command
 }
 
-/// Starts the two output pumps, then the stdin writer when the child has a
-/// stdin; the threads to join.
 fn almide_proc_bytes_threads(
     child: &mut std::process::Child,
     stdin: &[u8],
@@ -102,8 +78,6 @@ fn almide_proc_bytes_threads(
     Ok(threads)
 }
 
-/// The call's operand for an error text: the directory, if one was given, and
-/// the program, each quoted by C-418's rule.
 fn almide_proc_bytes_operand(cmd: &str, dir: &str) -> String {
     if dir.is_empty() {
         almide_proc_q(cmd)
@@ -112,8 +86,6 @@ fn almide_proc_bytes_operand(cmd: &str, dir: &str) -> String {
     }
 }
 
-/// One look at the child: its status once it has exited. A terminal stop or
-/// a failed look stops the child's tree and is the call's error.
 fn almide_proc_bytes_poll(
     child: &mut std::process::Child,
     poll: fn(&mut std::process::Child) -> std::io::Result<AlmideChildPoll>,
@@ -191,10 +163,6 @@ pub fn almide_proc_output_bytes(
     }
 }
 
-/// How `process.spawn_detached` opens its log: the opener a consumer that
-/// bounds the file system installs (`[permissions] fs`, C-393), which opens it
-/// beneath the granted root's held descriptor, or the plain open. A refused
-/// log's error holds the scope's marker, and the consumer names the path.
 static ALMIDE_PROC_LOG_OPENER: std::sync::OnceLock<fn(&str) -> std::io::Result<std::fs::File>> = std::sync::OnceLock::new();
 
 /// Install the log opener (once per process).
@@ -232,8 +200,6 @@ pub fn almide_proc_spawn_detached(
         return Err(format!("{call}({operand}): a detached child has no deadline, so c.timeout_ms must be 0"));
     }
     let logged = || format!("{operand}, {}", almide_proc_q(log));
-    // Opened once, here: a log the program could not write is this call's
-    // err, and the child writes to this file whatever the path names later.
     let file = almide_proc_open_log(log).map_err(|e| almide_proc_call_err(call, &logged(), e))?;
     #[cfg(unix)]
     {
@@ -243,7 +209,6 @@ pub fn almide_proc_spawn_detached(
             && std::fs::metadata(std::path::Path::new(dir).join(&program))
                 .is_ok_and(|m| m.is_file() && std::os::unix::fs::PermissionsExt::mode(&m.permissions()) & 0o111 != 0);
         if !found {
-            // ENOENT, the err a failed exec of a missing program gives the other spawns.
             return Err(almide_proc_call_err(call, &operand, std::io::Error::from_raw_os_error(2)));
         }
         let args: Vec<&std::ffi::OsStr> = args.iter().map(|a| std::ffi::OsStr::new(a.as_ref())).collect();

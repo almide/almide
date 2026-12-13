@@ -1,43 +1,3 @@
-// `include!`d part of wasi_p3.rs (#4306): UDP and name lookup on the WASI 0.3
-// component over wasi:sockets@0.3.0 `udp-socket` and `ip-name-lookup` — the
-// destination R-net-02 (b) names for ops 140..=145, which the embedded host
-// serves with native's net core in the interim.
-//
-// The guest side is unchanged: stdlib/net_wasm.almd's bodies call the same
-// six ops with the same operands on every wasm leg, and this shim answers
-// what native's `net_core` answers:
-//
-// - handles are the core's table indices — the lowest free slot of ONE
-//   udp table, reused after a close — kept guest-side, each slot holding the
-//   `udp-socket` resource (-1 once closed);
-// - an IP literal (`[...]` stripped) is parsed by Rust's `IpAddr` grammar
-//   here and never reaches the resolver; only a name goes to
-//   `resolve-addresses` (whose own literal grammar is WHATWG's and whose
-//   grant would otherwise be needed for `127.0.0.1` too);
-// - every err text is rendered from almide-rt-core's net core, executed at
-//   emit time with marker operands (`NetTexts::new`), plus the classified
-//   `error-code` text of `net_error_core` — one table on every leg (C-443);
-// - an address is printed as Rust's `Display` prints it (RFC 5952, the
-//   IPv4-mapped form as `::ffff:a.b.c.d`).
-//
-// Where it blocks: `send`, `receive` and `resolve-addresses` are async funcs
-// lowered SYNCHRONOUSLY (the fs `open-at` precedent, baseline
-// component-model-async): the run task blocks for the datagram or the
-// answer, as native's call blocks its thread. On this component that is the
-// whole program — `fan` arms already run sequentially here (op 74 answers
-// "not served") — and the serve export imports no sockets at all
-// (`check_service` refuses ops 140..=145), so no request is ever held behind
-// a datagram wait.
-//
-// Memory: the answer is built in one grow-only buffer the shim keeps; what
-// the host lowers into guest memory for a call (a datagram, an address list,
-// an `other(string)` err) is dropped when the op returns by rewinding the
-// bump frontier to where the op found it — nothing else allocates in
-// between — so a receive loop does not grow the heap per datagram.
-
-/// The net texts and scratch: the serve statics' slot of the park's text
-/// page. A serve-shaped program never carries the net shim (`check_service`
-/// refuses its ops), so the two never share an artifact.
 const NET_TEXT: u64 = SERVE_TEXT;
 
 const OP_NET_BIND: i32 = almide_wasm::host_ops::nth(almide_wasm::host_ops::UDP, 0);
@@ -47,35 +7,20 @@ const OP_NET_RECV_FROM: i32 = almide_wasm::host_ops::nth(almide_wasm::host_ops::
 const OP_NET_CLOSE: i32 = almide_wasm::host_ops::nth(almide_wasm::host_ops::UDP, 4);
 const OP_NET_LOOKUP: i32 = almide_wasm::host_ops::nth(almide_wasm::host_ops::UDP, 5);
 
-/// The reservation (#2119) before a call whose only landing is an
-/// `other(option<string>)` err text.
 const NET_RESERVE: i32 = 4096;
-/// The most of a datagram a receive answers: native's buffer bound
-/// (net_core.rs, `n.min(65535)`).
 const NET_DATAGRAM: i32 = 65535;
-/// The declared ceilings before a receive (one datagram plus an err text)
-/// and a lookup (the address list) lower into guest memory.
 const NET_RECV_RESERVE: i32 = 65536 + NET_RESERVE;
 const NET_LOOKUP_RESERVE: i32 = 65536;
 
-/// Scratch inside the net text page: an `ip-address` element for a parsed
-/// literal (and for a received sender), the flat `ip-socket-address`
-/// operands, and the two IPv6 halves' groups (16 bytes + 4 for an IPv4 tail).
 const NET_SCR_EL: u64 = 0;
 const NET_SCR_EL2: u64 = 32;
 const NET_SCR_SA: u64 = 64;
 const NET_SCR_HEAD: u64 = 128;
 const NET_SCR_TAIL: u64 = 160;
-/// The tcp copy race's waitable-set event (waitable @0, payload @4) and
-/// accept's one-handle landing.
 const NET_SCR_EV: u64 = 112;
 const NET_SCR_ACCEPT: u64 = 120;
 const NET_SCR_SPAN: u64 = 192;
 
-/// The `error-code` cases of wasi:sockets/types, by name, and the class
-/// net_error_core gives each. The class enum is declared in sockets.wit's
-/// order; the shim still maps by NAME, so a reordered WIT cannot shift a
-/// text onto the wrong case.
 const NET_EC_NAMES: &[(&str, almide_rt_core::net_core::NetErrorClass)] = {
     use almide_rt_core::net_core::NetErrorClass as C;
     &[
@@ -97,35 +42,20 @@ const NET_EC_NAMES: &[(&str, almide_rt_core::net_core::NetErrorClass)] = {
     ]
 };
 
-/// Canonical-ABI facts of the sockets interfaces, DERIVED from the vendored
-/// WIT (the fs_abi doctrine): case indices, payload and field offsets, the
-/// flat slot of every `ip-socket-address` field, and each import's core
-/// signature.
 struct NetAbi {
-    /// `ip-address-family` discriminants: [ipv4, ipv6].
     fam: [i32; 2],
-    /// `ip-address`: case discriminants [ipv4, ipv6], payload offset, size.
     ia_case: [i32; 2],
     ia_payload: u64,
     ia_size: u64,
-    /// `ip-socket-address`: case discriminants, payload offset; the port and
-    /// first address byte / group of each record (bytes and groups are
-    /// contiguous, asserted).
     sa_case: [i32; 2],
     sa_payload: u64,
     sa4_port: u64,
     sa4_addr: u64,
     sa6_port: u64,
     sa6_addr: u64,
-    /// The flat slot (0 = the discriminant) of each field: v4 [port,
-    /// octets 0..4], v6 [port, flow-info, groups 0..8, scope-id], and the
-    /// whole variant's flat width.
     flat4: [usize; 5],
     flat6: [usize; 11],
     flat_len: usize,
-    /// Result payload offsets: create's `result<udp-socket, error-code>`,
-    /// bind / send's `result<_, error-code>`, receive's (and its tuple's
-    /// list and address), get-local-address's, resolve-addresses'.
     create_payload: u64,
     unit_payload: u64,
     recv_payload: u64,
@@ -133,13 +63,8 @@ struct NetAbi {
     recv_addr: u64,
     local_payload: u64,
     lookup_payload: u64,
-    /// The socket `error-code` cases' classes, in discriminant order.
     ec_class: Vec<almide_rt_core::net_core::NetErrorClass>,
-    /// The imports in index order: module, name, core params, core results.
     imports: Vec<(&'static str, &'static str, Vec<ValType>, Vec<ValType>)>,
-    /// tcp result payload offsets: create's, bind / connect's (and the
-    /// futures' `result<_, error-code>`), listen's stream, get-local-address's;
-    /// receive's `tuple<stream, future>` fields.
     tcp_create_payload: u64,
     tcp_unit_payload: u64,
     tcp_listen_payload: u64,
@@ -150,7 +75,6 @@ struct NetAbi {
 const NET_TYPES_IFACE: &str = "wasi:sockets/types@0.3.0";
 const NET_LOOKUP_IFACE: &str = "wasi:sockets/ip-name-lookup@0.3.0";
 
-/// The imports' index order within the net block.
 const NI_CREATE: u32 = 0;
 const NI_BIND: u32 = 1;
 const NI_SEND: u32 = 2;
@@ -158,11 +82,6 @@ const NI_RECEIVE: u32 = 3;
 const NI_LOCAL: u32 = 4;
 const NI_DROP: u32 = 5;
 const NI_RESOLVE: u32 = 6;
-// The tcp block (#3620, the net/tcp design step 4): the socket's funcs (all
-// sync lowers), then the builtins of the streams and futures they hand over
-// — every copy the `[async-lower]` form, every cancel the baseline sync one
-// (no 🚝 builtin, ADR-0023 step 1) — and the async-lowered `wait-for` a
-// timeout races a copy against.
 const NI_T_CREATE: u32 = 7;
 const NI_T_BIND: u32 = 8;
 const NI_T_CONNECT: u32 = 9;
@@ -171,20 +90,20 @@ const NI_T_SEND: u32 = 11;
 const NI_T_RECEIVE: u32 = 12;
 const NI_T_LOCAL: u32 = 13;
 const NI_T_DROP: u32 = 14;
-const NI_T_LREAD: u32 = 15; // listen's stream<tcp-socket>: read one client
+const NI_T_LREAD: u32 = 15;
 const NI_T_LDROP: u32 = 16;
-const NI_T_SNEW: u32 = 17; // send's stream<u8>: the guest keeps the writable end
+const NI_T_SNEW: u32 = 17;
 const NI_T_SWRITE: u32 = 18;
 const NI_T_SCANCEL: u32 = 19;
 const NI_T_SDROP: u32 = 20;
-const NI_T_SFREAD: u32 = 21; // send's future<result<_, error-code>>
+const NI_T_SFREAD: u32 = 21;
 const NI_T_SFDROP: u32 = 22;
-const NI_T_RREAD: u32 = 23; // receive's stream<u8>
+const NI_T_RREAD: u32 = 23;
 const NI_T_RCANCEL: u32 = 24;
 const NI_T_RDROP: u32 = 25;
-const NI_T_RFREAD: u32 = 26; // receive's future<result<_, error-code>>
+const NI_T_RFREAD: u32 = 26;
 const NI_T_RFDROP: u32 = 27;
-const NI_T_WAIT: u32 = 28; // [async-lower] monotonic-clock.wait-for
+const NI_T_WAIT: u32 = 28;
 const NET_IMPORTS: u32 = 29;
 
 fn net_abi(resolve: &wit_parser::Resolve, world: wit_parser::WorldId) -> anyhow::Result<NetAbi> {
@@ -203,7 +122,6 @@ fn net_abi(resolve: &wit_parser::Resolve, world: wit_parser::WorldId) -> anyhow:
     let mut sa = wit_parser::SizeAlign::default();
     sa.fill(resolve, world)?;
     let size = |t: &Type| sa.size(t).size_wasm32() as u64;
-    // Follow `type x = y` aliases to the definition.
     fn def_of(resolve: &wit_parser::Resolve, mut t: Type) -> &TypeDefKind {
         loop {
             match t {
@@ -250,7 +168,6 @@ fn net_abi(resolve: &wit_parser::Resolve, world: wit_parser::WorldId) -> anyhow:
         Ok(())
     };
 
-    // ip-address-family.
     let fam_t = named("ip-address-family")?;
     let fam = match def(fam_t) {
         TypeDefKind::Enum(e) => {
@@ -260,7 +177,6 @@ fn net_abi(resolve: &wit_parser::Resolve, world: wit_parser::WorldId) -> anyhow:
         k => anyhow::bail!("ip-address-family is not an enum: {k:?}"),
     };
 
-    // ip-address.
     let ia_t = named("ip-address")?;
     let ia = variant(ia_t)?;
     let ia_payload = payload(ia);
@@ -268,7 +184,6 @@ fn net_abi(resolve: &wit_parser::Resolve, world: wit_parser::WorldId) -> anyhow:
     contiguous(&tuple_offsets(case_ty(ia, "ipv6")?)?, 2, "ipv6-address")?;
     anyhow::ensure!(tuple_offsets(case_ty(ia, "ipv4")?)?.len() == 4 && tuple_offsets(case_ty(ia, "ipv6")?)?.len() == 8);
 
-    // ip-socket-address and its two records.
     let isa_t = named("ip-socket-address")?;
     let isa = variant(isa_t)?;
     let record = |t: Type, want: &[&str]| -> anyhow::Result<(Vec<u64>, Vec<usize>, Vec<Type>)> {
@@ -276,7 +191,6 @@ fn net_abi(resolve: &wit_parser::Resolve, world: wit_parser::WorldId) -> anyhow:
         let names: Vec<&str> = r.fields.iter().map(|f| f.name.as_str()).collect();
         anyhow::ensure!(names == want, "socket address fields drifted: {names:?}");
         let offs = sa.field_offsets(r.fields.iter().map(|f| &f.ty)).into_iter().map(|(o, _)| o.size_wasm32() as u64).collect();
-        // The flat slot each field starts at, past the variant's discriminant.
         let mut at = 1usize;
         let mut starts = Vec::new();
         for f in &r.fields {
@@ -301,7 +215,6 @@ fn net_abi(resolve: &wit_parser::Resolve, world: wit_parser::WorldId) -> anyhow:
     flat6[10] = s6[3];
     anyhow::ensure!(flat4.iter().chain(flat6.iter()).all(|s| *s < flat_len), "a field's flat slot past the variant");
 
-    // Functions and their results.
     let func = |iface: &wit_parser::Interface, name: &str| -> anyhow::Result<wit_parser::Function> {
         iface.functions.get(name).cloned().ok_or_else(|| anyhow::anyhow!("wasi:sockets {name} not found"))
     };
@@ -325,7 +238,6 @@ fn net_abi(resolve: &wit_parser::Resolve, world: wit_parser::WorldId) -> anyhow:
     let (local_payload, _) = result_parts(&f_local)?;
     let (lookup_payload, _) = result_parts(&f_resolve)?;
 
-    // error-code classes, by name.
     let ec = variant(named("error-code")?)?;
     let ec_class = ec
         .cases
@@ -339,7 +251,6 @@ fn net_abi(resolve: &wit_parser::Resolve, world: wit_parser::WorldId) -> anyhow:
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
 
-    // Core signatures: the sync lowering of each func.
     let sig = |f: &wit_parser::Function| -> anyhow::Result<(Vec<ValType>, Vec<ValType>)> {
         use wit_parser::abi::{AbiVariant, WasmType};
         let s = resolve.wasm_signature(world, AbiVariant::GuestImport, f);
@@ -403,22 +314,13 @@ fn net_abi(resolve: &wit_parser::Resolve, world: wit_parser::WorldId) -> anyhow:
         ] {
             imports.push((NET_TYPES_IFACE, name, p, r));
         }
-        // `wait-for(duration)` lowered async: the duration flat, the packed
-        // subtask status back.
         imports.push(("wasi:clocks/monotonic-clock@0.3.0", "[async-lower]wait-for", vec![I64], vec![I32]));
     }
     assert_eq!(imports.len() as u32, NET_IMPORTS);
-    // The shapes the shim pushes: create (family, retptr); bind (self, the
-    // address, retptr); send (self, data ptr/len, the option's
-    // discriminant, the address, retptr); receive / get-local-address
-    // (self, retptr); resolve (name ptr/len, retptr) — all into a retptr,
-    // none answering a flat value.
     let want = [2, 2 + flat_len, 5 + flat_len, 2, 2, 1, 3];
     for ((_, n, p, r), w) in imports.iter().zip(want) {
         anyhow::ensure!(p.len() == w && p.iter().all(|t| *t == ValType::I32) && r.is_empty(), "{n}'s core signature drifted");
     }
-    // tcp: create / bind / connect / listen / receive / get-local-address
-    // into a retptr; send answers its future flat.
     let want_tcp: [(usize, usize); 7] = [(2, 0), (2 + flat_len, 0), (2 + flat_len, 0), (2, 0), (2, 1), (2, 0), (2, 0)];
     for ((_, n, p, r), (wp, wr)) in imports[NI_T_CREATE as usize..].iter().zip(want_tcp) {
         anyhow::ensure!(p.len() == wp && r.len() == wr && p.iter().chain(r).all(|t| *t == ValType::I32), "{n}'s core signature drifted");
@@ -455,16 +357,12 @@ fn net_abi(resolve: &wit_parser::Resolve, world: wit_parser::WorldId) -> anyhow:
     })
 }
 
-/// The net block's import indices (present when the op set names an op of
-/// the udp family): `base` is the first.
 #[derive(Clone, Copy)]
 struct NetImports {
     base: u32,
 }
 
 impl NetImports {
-    /// The block ships whole when the op set names a udp or a tcp op; the
-    /// p1-style prune drops the family a program never dispatches to.
     fn plan(host_ops: &[i32], base: u32) -> (Option<Self>, u32) {
         if host_ops.iter().any(|op| almide_wasm::host_ops::UDP.contains(op) || tcp_served(*op)) {
             (Some(NetImports { base }), base + NET_IMPORTS)
@@ -486,52 +384,34 @@ impl NetImports {
     }
 }
 
-/// A text piece's absolute address and length.
 #[derive(Clone, Copy, Default)]
 struct NetPiece {
     at: i32,
     len: i32,
 }
 
-/// The texts the net shim renders from, laid out at `park + NET_TEXT` past
-/// the scratch. Every piece is cut out of what almide-rt-core's net core
-/// ANSWERS for marker operands at emit time — the code native runs — so a
-/// changed text in the core changes this shim with it.
 struct NetTexts {
     blob: Vec<u8>,
     base: u64,
-    /// `udp_bind(` / `udp_send_to(` / `lookup_host(`: a head's opening, then
-    /// `:` between the host and the port, `)` after the port.
     bind_open: NetPiece,
     send_open: NetPiece,
     lookup_open: NetPiece,
     colon: NetPiece,
     close: NetPiece,
-    /// `: port out of range 0..=65535` after a head.
     port_range: NetPiece,
-    /// `: cannot resolve host "` and `"` around the escaped host.
     unres: [NetPiece; 2],
-    /// `: ` between a head and a class text.
     class_sep: NetPiece,
-    /// The io-failure heads of the calls whose err carries no operand.
     local_head: NetPiece,
     send_head: NetPiece,
     recv_head: NetPiece,
-    /// `invalid UdpSocket handle: ` / `UdpSocket handle `, ` is closed`
-    /// around the handle, and `udp_recv_from: negative length ` before it.
     invalid: [NetPiece; 2],
     closed: [NetPiece; 2],
     negative: [NetPiece; 2],
-    /// `::ffff:` — Rust's IPv4-mapped spelling.
     mapped: NetPiece,
-    /// One (address, length) entry per `error-code` case: its class text.
     ec_table: i32,
-    /// The tcp family's pieces (wasi_p3_tcp.rs).
     tcp: TcpTexts,
 }
 
-/// Markers no text of the core contains: a private-use host and handle /
-/// port / length numbers no test reaches.
 const NET_MARK_HOST: &str = "\u{e000}";
 const NET_MARK_HOST2: &str = "\u{e001}";
 const NET_MARK_NUM: i64 = 7_654_321;
@@ -544,44 +424,34 @@ impl NetTexts {
             (a.to_string(), b.to_string())
         };
         let num = NET_MARK_NUM.to_string();
-        let big = 70_000i64; // past 0..=65535: the port-range text, no transport touched
+        let big = 70_000i64;
         let bigs = big.to_string();
         let mut t = nc::AlmideNetTables::default();
-        // `udp_bind(<host>:<port>): port out of range 0..=65535`.
         let bind = t.udp_bind(NET_MARK_HOST, big).expect_err("udp_bind's port range");
         let range_tail = nc::net_err_port_range("");
         let (bind_open, rest) = split2(&bind, NET_MARK_HOST);
         let rest = rest.strip_suffix(&range_tail).expect("udp_bind's range text ends with the core's tail").to_string();
         let (colon, close) = split2(&rest, &bigs);
-        // `udp_send_to(<host>:<port>)`: the same head shape.
         let send = t.udp_send_to(0, b"", NET_MARK_HOST, big).expect_err("udp_send_to's port range");
         let (send_open, srest) = split2(&send, NET_MARK_HOST);
         assert_eq!(srest, format!("{colon}{bigs}{close}{range_tail}"), "udp_send_to's head differs from udp_bind's");
-        // `udp_recv_from: negative length <n>`.
         let neg = t.udp_recv_from(0, -NET_MARK_NUM).expect_err("udp_recv_from's negative length");
         let (neg_pre, neg_post) = split2(&neg, &format!("-{num}"));
         let recv_head = neg_pre.split_once(':').map(|(h, _)| h.to_string()).expect("udp_recv_from's head");
-        // `invalid UdpSocket handle: <h>` from an empty table; the closed text
-        // names the same kind.
         let inv = t.udp_local_port(NET_MARK_NUM).expect_err("an empty table's handle");
         let (inv_pre, inv_post) = split2(&inv, &num);
         let kind = inv_pre.strip_prefix("invalid ").and_then(|k| k.strip_suffix(" handle: ")).expect("the handle kind");
         let (cl_pre, cl_post) = split2(&nc::net_err_closed_handle(kind, NET_MARK_NUM), &num);
-        // `<f>: cannot resolve host "<host>"`.
         let unres = nc::net_err_unresolvable(NET_MARK_HOST, NET_MARK_HOST2);
         let (u0, urest) = split2(&unres, NET_MARK_HOST);
         assert!(u0.is_empty(), "the unresolvable text starts with its head");
         let (u_mid, u_post) = split2(&urest, NET_MARK_HOST2);
-        // `<head>: <class text>`.
         let io = nc::net_io_error_text(NET_MARK_HOST, &std::io::Error::from(std::io::ErrorKind::ConnectionRefused));
         let (_, io_rest) = split2(&io, NET_MARK_HOST);
         let class_sep = io_rest
             .strip_suffix(nc::net_class_text(nc::NetErrorClass::ConnectionRefused))
             .expect("an io err ends with its class text")
             .to_string();
-        // The heads of the io failures without an operand: the call's own
-        // name, as the core passes it (`udp_local_port` names no operand, so
-        // its name is spelled from the open-head family's).
         let send_head = send_open.strip_suffix('(').expect("udp_send_to's head opens with `(`").to_string();
         let local_head = "udp_local_port".to_string();
         assert!(bind_open.starts_with("udp_") && send_head.starts_with("udp_"), "the udp heads' family");
@@ -614,7 +484,6 @@ impl NetTexts {
             blob: Vec::new(),
             base,
         };
-        // The class texts, then the table of (address, length) per case.
         let texts: Vec<NetPiece> = abi.ec_class.iter().map(|c| put(nc::net_class_text(*c).as_bytes())).collect();
         while !(base + blob.len() as u64).is_multiple_of(4) {
             blob.push(0);
@@ -633,9 +502,6 @@ impl NetTexts {
     }
 }
 
-/// The net shim's globals: the udp slot table (base, count, capacity), the
-/// answer buffer (base, capacity) and the address list the last resolve
-/// left.
 #[derive(Clone, Copy)]
 struct NetGlobals {
     tab: u32,
@@ -644,7 +510,6 @@ struct NetGlobals {
     buf: u32,
     bufcap: u32,
     addrs: u32,
-    /// The tcp stream table (base, count, capacity) and listener table.
     st_tab: u32,
     st_n: u32,
     st_cap: u32,
@@ -681,9 +546,6 @@ impl NetGlobals {
     }
 }
 
-/// The net shim's helper functions, by index: the shim itself (the fs_call
-/// ABI), then `$esc`, `$dec`, `$int`, `$v4`, `$side`, `$ip_parse`,
-/// `$ip_fmt`, `$sa`, `$resolve`.
 #[derive(Clone, Copy)]
 struct NetFns {
     shim: u32,
@@ -696,7 +558,6 @@ struct NetFns {
     ip_fmt: u32,
     sa: u32,
     resolve: u32,
-    /// The tcp shim (the fs_call ABI) and its copy-with-deadline helper.
     tcp: u32,
     tcp_await: u32,
 }
@@ -721,28 +582,25 @@ impl NetFns {
         }
     }
 
-    /// The helpers' core types (registered before the type section is
-    /// written), in `NetFns` order past the shim.
     fn types(types: &mut Vec<(Vec<ValType>, Vec<ValType>)>) -> Vec<u32> {
         use ValType::{I32, I64};
         [
-            (&[I32, I32, I32][..], &[I32][..]), // esc (dst, src, len) -> dst
-            (&[I32, I64], &[I32]),              // dec (dst, v) -> dst
-            (&[I32, I32], &[I64]),              // int (ptr, len) -> v
-            (&[I32, I32, I32], &[I32]),         // v4 (ptr, len, out) -> ok
-            (&[I32, I32, I32], &[I32]),         // side (ptr, len, tmp) -> count | v4<<8, -1
-            (&[I32, I32, I32], &[I32]),         // ip_parse (ptr, len, el) -> 0 v4 / 1 v6 / -1
-            (&[I32, I32], &[I32]),              // ip_fmt (dst, el) -> dst
-            (&[I32, I32], &[]),                 // sa (el, port) -> () into NET_SCR_SA
-            (&[I32, I32], &[I32]),              // resolve (host ptr, len) -> count
-            (&[I32, I32, I64, I32], &[I32]),    // tcp_await (end, rc, ms, write) -> word
+            (&[I32, I32, I32][..], &[I32][..]),
+            (&[I32, I64], &[I32]),
+            (&[I32, I32], &[I64]),
+            (&[I32, I32, I32], &[I32]),
+            (&[I32, I32, I32], &[I32]),
+            (&[I32, I32, I32], &[I32]),
+            (&[I32, I32], &[I32]),
+            (&[I32, I32], &[]),
+            (&[I32, I32], &[I32]),
+            (&[I32, I32, I64, I32], &[I32]),
         ]
         .into_iter()
         .map(|(p, r)| type_index(types, p, r))
         .collect()
     }
 
-    /// The function-section entries, in index order.
     fn declare(functions: &mut FunctionSection, t_fs: u32, helper_types: &[u32]) {
         assert_eq!(helper_types.len() as u32 + 2, Self::COUNT);
         let (helpers, tcp_helpers) = helper_types.split_at(9);
@@ -756,6 +614,3 @@ impl NetFns {
         }
     }
 }
-
-// The helper bodies and the shim: wasi_p3_net_fns.rs, wasi_p3_net_shim.rs
-// (included by wasi_p3.rs next to this file). Tests: tests/p3_net_test.rs.

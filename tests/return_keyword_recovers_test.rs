@@ -1,13 +1,3 @@
-//! `return EXPR` is reported once and the parse continues with EXPR.
-//!
-//! `return` is not Almide (the last expression is the value), and the hint
-//! says so. But the parser used to stop at it: the rest of the statement was
-//! dropped, so `fn f(x: Int) -> Int = { return x + 1 }` also reported
-//! `expected Int but got Unit`. Inside a loop it lost its place entirely:
-//! `Expected top-level declaration … (got None 'none')`. Three errors for one
-//! mistake send a model repairing the program after the wrong two. The
-//! `return` is now skipped after its diagnostic, and EXPR is parsed as the
-//! value it was meant to be.
 use std::process::Command;
 
 fn errors(src: &str) -> Vec<String> {
@@ -50,8 +40,6 @@ fn a_return_in_a_loop_does_not_lose_the_parse() {
     assert!(!errs.iter().any(|e| e.contains("Expected top-level declaration")), "the parser keeps its place: {errs:#?}");
 }
 
-/// `let mut x = …` (Rust) is reported once and binds as the `var` it means,
-/// so a later read of `x` is not also `undefined variable 'x'`.
 #[test]
 fn let_mut_is_one_error_and_binds_the_var() {
     let errs = errors(&format!("fn f(x: Int) -> Int = {{\n  let mut y = x\n  y = y + 1\n  y\n}}\n{MAIN}"));
@@ -59,9 +47,6 @@ fn let_mut_is_one_error_and_binds_the_var() {
     assert!(errs[0].contains("'let mut' is not valid"), "{errs:#?}");
 }
 
-/// A brace-style `if` (`if (c) { a } else { b }`, C / Rust / JS) is reported
-/// once — Almide's `if` takes `then` — and the braces parse as the branches,
-/// instead of losing the parse at `else` and also failing the fn's type.
 #[test]
 fn a_brace_style_if_is_one_error() {
     for body in ["if (x > 0) { 1 } else { 2 }", "if x > 0 { 1 } else { 2 }"] {
@@ -71,10 +56,6 @@ fn a_brace_style_if_is_one_error() {
     }
 }
 
-/// `===` / `!==` (JavaScript) lexes as `==` / `!=` and a stray `=`; the stray
-/// `=` was reported as "Assignments return Unit", which sends the reader to
-/// look for an assignment, and the comparison was lost. It is now one error
-/// naming `==` / `!=`, and the comparison parses.
 #[test]
 fn a_triple_equals_is_one_error_naming_double_equals() {
     for (op, want) in [("===", "=="), ("!==", "!=")] {
@@ -85,9 +66,6 @@ fn a_triple_equals_is_one_error_naming_double_equals() {
     }
 }
 
-/// `elif` / `elsif` / `elseif` (Python / Ruby / PHP) is reported once and read
-/// as the `else if` it means — before, the chain stopped there, the `then`
-/// branch's type had no `else` to agree with, and the fn's type failed too.
 #[test]
 fn an_elif_is_one_error_and_reads_as_else_if() {
     for kw in ["elif", "elsif", "elseif"] {
@@ -97,22 +75,15 @@ fn an_elif_is_one_error_and_reads_as_else_if() {
     }
 }
 
-/// `c ? a : b` (C / JS / Java) is reported once and read as
-/// `if c then a else b` — before, `?` took the last operand as a Result→Option
-/// conversion, the parse stopped at the `a`, and the fn's type failed too.
 #[test]
 fn a_ternary_is_one_error_and_reads_as_if() {
     let errs = errors(&format!("fn f(x: Int) -> Int = x > 0 ? 1 : 2\n{MAIN}"));
     assert_eq!(errs.len(), 1, "{errs:#?}");
     assert!(errs[0].contains("if") && errs[0].contains("then"), "names `if … then … else`: {errs:#?}");
-    // the postfix `?` that IS Almide keeps its meaning
     let (ok, errs) = check(&format!("fn f(x: Int) -> Int = int.parse(int.to_string(x))? ?? 0\n{MAIN}"));
     assert!(ok && errs.is_empty(), "{errs:#?}");
 }
 
-/// `&&`, `||` and prefix `!` (C / JS / Rust) are reported once each and read
-/// as `and` / `or` / `not` — before, the parse stopped at the operator and
-/// the fn's type failed too.
 #[test]
 fn c_style_boolean_operators_are_one_error_and_read_as_words() {
     for (body, op) in [
@@ -126,10 +97,6 @@ fn c_style_boolean_operators_are_one_error_and_read_as_words() {
     }
 }
 
-/// A match arm written `p -> e` (Haskell / OCaml / Kotlin `when`), `p: e`
-/// (Python dicts, YAML) or `case p => e` (Scala / Swift) is reported once per
-/// arm — each is a place to edit — and parsed as `p => e`. Before, the parse
-/// stopped at the first arm and the fn's type failed too.
 #[test]
 fn a_foreign_match_arm_is_one_error_and_reads_as_fat_arrow() {
     for (body, needle) in [
@@ -143,10 +110,6 @@ fn a_foreign_match_arm_is_one_error_and_reads_as_fat_arrow() {
     }
 }
 
-/// A top-level `def` / `function` / `func` / `fun` (Python / JS / Go /
-/// Kotlin) heading a function, or `const` / `val` heading a constant, is
-/// reported once and the declaration parses as the `fn` / `let` it means —
-/// before, the declaration was dropped and every use of it failed too.
 #[test]
 fn a_foreign_declaration_keyword_is_one_error_and_keeps_the_declaration() {
     for src in [
@@ -163,9 +126,6 @@ fn a_foreign_declaration_keyword_is_one_error_and_keeps_the_declaration() {
     }
 }
 
-/// Inside a body, `const y = …` / `val y = …` is reported once and binds `y`
-/// as the `let` it means — before, `const` read as an undefined variable and
-/// `y` as an assignment to an undefined binding, three errors in all.
 #[test]
 fn a_local_const_is_one_error_and_binds() {
     for kw in ["const", "val"] {
@@ -175,9 +135,6 @@ fn a_local_const_is_one_error_and_binds() {
     }
 }
 
-/// A Rust macro call (`println!(…)`, `format!(…)`, `panic!(…)`) is reported
-/// once, naming the plain call — before, the `!` read as error propagation
-/// on a function value and three errors followed.
 #[test]
 fn a_rust_macro_call_is_one_error_and_reads_as_the_call() {
     let src = "effect fn main() -> Unit = {\n  println!(\"hi\")\n}\n";
@@ -186,10 +143,6 @@ fn a_rust_macro_call_is_one_error_and_reads_as_the_call() {
     assert!(errs[0].contains("println("), "names the plain call: {errs:#?}");
 }
 
-/// A lowercase or Rust-style builtin type (`int`, `i64`, `string`, `bool`,
-/// `f64`, `u8`) is reported once, naming the Almide type, and read as it —
-/// before, a param's type error dropped the fn and a let's dropped the bind,
-/// so every use failed too.
 #[test]
 fn a_foreign_builtin_type_is_one_error_naming_the_almide_type() {
     for (src, almide) in [
@@ -208,9 +161,6 @@ fn a_foreign_builtin_type_is_one_error_naming_the_almide_type() {
     }
 }
 
-/// A Rust closure (`|a| a + 1`, `|a, b| a + b`, `|| 0`) is reported once and
-/// parsed as the `(a) => a + 1` it means — before, the binding it initialised
-/// was dropped and every call of it failed too.
 #[test]
 fn a_rust_closure_is_one_error_and_reads_as_a_lambda() {
     for body in [
@@ -225,9 +175,6 @@ fn a_rust_closure_is_one_error_and_reads_as_a_lambda() {
     }
 }
 
-/// An `if` whose `then` is missing (`if c` and the branch on the next line,
-/// Python / Ruby habit) is reported once and the branches parse — before,
-/// the parse stopped there and the fn's type failed too.
 #[test]
 fn an_if_without_then_is_one_error_and_keeps_the_branches() {
     let errs = errors(&format!("fn f(x: Int) -> Int = {{\n  if x > 0\n    1\n  else 2\n}}\n{MAIN}"));

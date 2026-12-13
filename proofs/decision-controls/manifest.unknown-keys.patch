@@ -3,7 +3,7 @@
 diff --git a/src/project.rs b/src/project.rs
 --- a/src/project.rs
 +++ b/src/project.rs
-@@ -1168,7 +1168,7 @@
+@@ -1433,7 +1433,7 @@ fn refuse_unknown_keys(path: &Path, content: &str, manifest: &Manifest<'_>) -> R
          for (site, table) in section_tables(&manifest.spans, section.at) {
              for (k, _) in table.iter() {
                  let key = k.get_ref().as_ref();

@@ -1,17 +1,9 @@
-//! Module Interface extraction: IR → JSON description of the public API.
-//!
-//! Used by external binding generators (almide-export) to produce
-//! language-specific packages (pip, npm, gem, etc.) without needing
-//! to parse Almide source or understand the IR format.
-
 use std::collections::{HashMap, HashSet};
 use serde::{Serialize, Deserialize};
 use almide_ir::*;
 use almide_lang::ast::{Decl, TypeExpr};
 use almide_lang::types::Ty;
 use almide_lang::types::constructor::TypeConstructorId;
-
-// ── Interface types ──
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ModuleInterface {
@@ -200,16 +192,12 @@ pub enum TypeRef {
     Unknown,
 }
 
-// ── Extraction ──
-
 /// Extract the public module interface from a type-checked IR program.
 /// `source` is the original source text (for doc/example/deprecation extraction).
 pub fn extract(program: &IrProgram, module_name: &str, source: Option<&str>) -> ModuleInterface {
     extract_with_version(program, module_name, source, None)
 }
 
-/// Shared lookup context for the per-section extractors below — the two
-/// type-name lookups plus the doc/deprecation index parsed from source.
 struct ExtractCtx {
     record_names: RecordLookup,
     variant_names: VariantLookup,
@@ -234,7 +222,6 @@ pub fn extract_with_version(program: &IrProgram, module_name: &str, source: Opti
     }
 }
 
-/// The `types` section: every public type decl, with its ABI layout and docs.
 fn extract_types(program: &IrProgram, cx: &ExtractCtx) -> Vec<TypeExport> {
     let ExtractCtx { record_names, variant_names, doc_info, spelling } = cx;
     let mut types = Vec::new();
@@ -288,30 +275,23 @@ fn extract_types(program: &IrProgram, cx: &ExtractCtx) -> Vec<TypeExport> {
     types
 }
 
-/// The `functions` section: every public fn (plus wasm imports, which are
-/// part of the contract whether or not they are `pub`).
 fn extract_functions(program: &IrProgram, cx: &ExtractCtx) -> Vec<FunctionExport> {
     let ExtractCtx { record_names, variant_names, doc_info, spelling } = cx;
     let mut functions = Vec::new();
     for func in &program.functions {
         if func.is_test { continue; }
-        // Imports (@extern(wasm, ...)) are always part of the contract —
-        // the host must supply them — so include them even if they're not `pub`.
         let is_wasm_import = func.extern_attrs.iter().any(|a| a.target.as_str() == "wasm");
         if !is_wasm_import && !matches!(func.visibility, IrVisibility::Public) { continue; }
         let generics = func.generics.as_ref()
             .filter(|g| !g.is_empty())
             .map(|g| g.iter().map(|p| p.name.to_string()).collect());
 
-        let name = user_fn_source_name(func.name.as_str()).to_string(); // #3483: an escaped entry fn
-        // The declaration as written, when its parameters line up with the IR's.
+        let name = user_fn_source_name(func.name.as_str()).to_string();
         let written = spelling.fns.get(name.as_str()).filter(|(ps, _)| ps.len() == func.params.len());
         let written_ret = written.map(|(_, r)| r);
         let (ret, error) = if func.is_effect {
             match &func.ret_ty {
                 Ty::Applied(TypeConstructorId::Result, args) if args.len() == 2 => {
-                    // The declared return of an effect fn is its success type,
-                    // unless the source spelled the Result itself.
                     let ok_written = written_ret.and_then(|r| match r {
                         TypeExpr::Generic { name, args: a } if name.as_str() == "Result" && a.len() == 2 => a.first(),
                         other => Some(other),
@@ -354,7 +334,6 @@ fn extract_functions(program: &IrProgram, cx: &ExtractCtx) -> Vec<FunctionExport
     functions
 }
 
-/// The `constants` section: top-level lets, with values for literals.
 fn extract_constants(program: &IrProgram, cx: &ExtractCtx) -> Vec<ConstantExport> {
     let ExtractCtx { record_names, variant_names, doc_info, .. } = cx;
     let mut constants = Vec::new();
@@ -371,7 +350,6 @@ fn extract_constants(program: &IrProgram, cx: &ExtractCtx) -> Vec<ConstantExport
     constants
 }
 
-/// The `dependencies` section: imported modules, stdlib-flagged.
 fn extract_dependencies(program: &IrProgram) -> Vec<DependencyExport> {
     let mut dependencies = Vec::new();
     for m in &program.modules {
@@ -385,8 +363,6 @@ fn extract_dependencies(program: &IrProgram) -> Vec<DependencyExport> {
     dependencies
 }
 
-// ── Constant value extraction ──
-
 fn extract_const_value(expr: &IrExpr) -> Option<ConstValue> {
     match &expr.kind {
         IrExprKind::LitInt { value } => Some(ConstValue::Int(*value)),
@@ -396,8 +372,6 @@ fn extract_const_value(expr: &IrExpr) -> Option<ConstValue> {
         _ => None,
     }
 }
-
-// ── Type resolution ──
 
 type RecordLookup = HashMap<Vec<std::string::String>, std::string::String>;
 type VariantLookup = HashMap<Vec<std::string::String>, std::string::String>;
@@ -426,14 +400,6 @@ fn build_variant_lookup(program: &IrProgram) -> VariantLookup {
     map
 }
 
-/// Serialize a `Ty` into the interface's `TypeRef`.
-///
-/// Split by TYPE FAMILY rather than kept as one 51-arm match: the scalar and
-/// sized-numeric arms are a flat lookup table, the applied/aggregate arms are
-/// structural recursion, and the structural record/variant arms need the
-/// `records`/`variants` name lookups. Each helper returns `None` for "not my
-/// family" so the dispatch order here is the only place that matters, and it is
-/// exhaustive-by-fallthrough exactly as the original chain was.
 fn resolve_ty(ty: &Ty, records: &RecordLookup, variants: &VariantLookup) -> TypeRef {
     resolve_ty_scalar(ty)
         .or_else(|| resolve_ty_applied(ty, records, variants))
@@ -442,12 +408,6 @@ fn resolve_ty(ty: &Ty, records: &RecordLookup, variants: &VariantLookup) -> Type
         .unwrap_or(TypeRef::Unknown)
 }
 
-/// The nullary families: the canonical scalars, and the SIZED numerics.
-///
-/// The sized numerics are their own `Ty` variants, not `Named`, so without these
-/// arms every `int8`/`uint32`/`float32` signature serialized as `unknown` — the
-/// module interface could not name the very types those modules exist to convert
-/// between, and the machine-owned signature index in docs/stdlib rendered `x: ?`.
 fn resolve_ty_scalar(ty: &Ty) -> Option<TypeRef> {
     let named = |n: &str| TypeRef::Named { name: n.into(), args: Vec::new() };
     Some(match ty {
@@ -468,16 +428,12 @@ fn resolve_ty_scalar(ty: &Ty) -> Option<TypeRef> {
         Ty::UInt64 => named("UInt64"),
         Ty::Float32 => named("Float32"),
         Ty::Float64 => named("Float64"),
-        // #1832: the raw pointer and the bottom type used to fall through to
-        // `Unknown`, which the signature index rendered as `?`.
         Ty::RawPtr => named("Handle"),
         Ty::Never => named("Never"),
         _ => return None,
     })
 }
 
-/// `Ty::Applied` — the built-in constructors, keyed by arity as before. An arity
-/// that does not match its constructor falls through to `Unknown`, unchanged.
 fn resolve_ty_applied(ty: &Ty, records: &RecordLookup, variants: &VariantLookup) -> Option<TypeRef> {
     let Ty::Applied(id, args) = ty else { return None };
     let each = |ts: &[Ty]| -> Vec<TypeRef> {
@@ -495,8 +451,6 @@ fn resolve_ty_applied(ty: &Ty, records: &RecordLookup, variants: &VariantLookup)
             TypeRef::Map { key: one(&args[0]), value: one(&args[1]) }
         }
         TypeConstructorId::Tuple => TypeRef::Tuple { elements: each(args) },
-        // #1832: `Matrix[Float32]` is the applied matrix constructor; spell it as a
-        // named type with its element argument instead of `Unknown`.
         TypeConstructorId::Matrix => TypeRef::Named { name: "Matrix".into(), args: each(args) },
         TypeConstructorId::UserDefined(name) => {
             TypeRef::Named { name: name.clone(), args: each(args) }
@@ -505,10 +459,6 @@ fn resolve_ty_applied(ty: &Ty, records: &RecordLookup, variants: &VariantLookup)
     })
 }
 
-/// The families that recurse structurally over named children: tuples, named
-/// types, function types, type variables, and a union (a 1-member union is its
-/// member; wider ones serialize as a tuple of alternatives and the binding
-/// generators decide how to render them).
 fn resolve_ty_aggregate(ty: &Ty, records: &RecordLookup, variants: &VariantLookup) -> Option<TypeRef> {
     let each = |ts: &[Ty]| -> Vec<TypeRef> {
         ts.iter().map(|t| resolve_ty(t, records, variants)).collect()
@@ -527,10 +477,6 @@ fn resolve_ty_aggregate(ty: &Ty, records: &RecordLookup, variants: &VariantLooku
     })
 }
 
-/// STRUCTURAL records and variants — matched back to a declared type name by
-/// their sorted field/case names. An unmatched record keeps its structural shape
-/// as the name (`{a, b}`); an unmatched variant has no printable form, so it is
-/// `Unknown`. `OpenRecord` resolves exactly like `Record`.
 fn resolve_ty_structural(ty: &Ty, records: &RecordLookup, variants: &VariantLookup) -> Option<TypeRef> {
     let by_fields = |fields: &[(almide_base::intern::Sym, Ty)]| -> TypeRef {
         let mut sorted: Vec<std::string::String> = fields.iter().map(|(n, _)| n.to_string()).collect();
@@ -556,26 +502,10 @@ fn resolve_ty_structural(ty: &Ty, records: &RecordLookup, variants: &VariantLook
     })
 }
 
-// ── Alias spelling ──
-//
-// A transparent alias (`type HttpHandler = effect (HttpRequest) -> HttpResponse`)
-// is expanded by the checker, so the IR `Ty` of a parameter declared
-// `HttpHandler` no longer says so and the interface printed the expansion. The
-// declaration's own type expression still does. `Spelling` keeps each public
-// fn's and type's written type expressions, and `ExtractCtx::spelled` walks one
-// beside the IR `Ty`: wherever the source wrote the name of a public alias the
-// module declares, the interface keeps that name; everywhere else the `Ty`
-// decides, exactly as `resolve_ty` does. Nothing here knows any alias by name:
-// the set is read from the module's own type declarations.
-
-/// The written type expressions of one module, read from its source.
 #[derive(Default)]
 struct Spelling {
-    /// Public non-generic transparent aliases the module declares.
     aliases: HashSet<std::string::String>,
-    /// fn name → (parameter types, return type), as written.
     fns: HashMap<std::string::String, (Vec<TypeExpr>, TypeExpr)>,
-    /// type name → its right-hand side, as written.
     types: HashMap<std::string::String, TypeExpr>,
 }
 
@@ -626,8 +556,6 @@ impl WrittenFields for TypeExpr {
 }
 
 impl ExtractCtx {
-    /// `ty` serialized as `resolve_ty` does, except that a public alias the
-    /// `written` expression names stays named.
     fn spelled(&self, written: Option<&TypeExpr>, ty: &Ty) -> TypeRef {
         let base = resolve_ty(ty, &self.record_names, &self.variant_names);
         let Some(te) = written else { return base };
@@ -659,8 +587,6 @@ impl ExtractCtx {
         with_children(base, kids)
     }
 
-    /// An `effect (…) -> T` type's return expands to `Result[T, String]`; the
-    /// written `T` then spells the success side.
     fn spelled_fn_ret(&self, is_effect: bool, written: &TypeExpr, ty: &Ty) -> TypeRef {
         let written_result = matches!(written, TypeExpr::Generic { name, args } if name.as_str() == "Result" && args.len() == 2);
         match ty {
@@ -675,9 +601,6 @@ impl ExtractCtx {
     }
 }
 
-/// `base` with its direct children replaced, in the order `resolve_ty` builds
-/// them (a fn's parameters, then its return). A count that does not match
-/// leaves `base` as it is.
 fn with_children(base: TypeRef, kids: Vec<TypeRef>) -> TypeRef {
     let mut it = kids.into_iter();
     match base {
@@ -703,11 +626,7 @@ fn with_children(base: TypeRef, kids: Vec<TypeRef>) -> TypeRef {
     }
 }
 
-// ── ABI layout computation ──
-
-/// Compute C ABI layout for a type, if it has a fixed layout (no generics, no opaque types).
 fn compute_abi(td: &IrTypeDecl) -> Option<AbiLayout> {
-    // Skip generic types — layout depends on type parameters
     if td.generics.as_ref().map_or(false, |g| !g.is_empty()) {
         return None;
     }
@@ -724,7 +643,6 @@ fn compute_record_abi(fields: &[IrFieldDecl]) -> Option<AbiLayout> {
     let mut max_align = 1usize;
     for f in fields {
         let (size, align) = c_abi_size_align(&f.ty)?;
-        // Pad to alignment
         let padding = (align - (offset % align)) % align;
         offset += padding;
         abi_fields.push(AbiField {
@@ -735,14 +653,12 @@ fn compute_record_abi(fields: &[IrFieldDecl]) -> Option<AbiLayout> {
         offset += size;
         max_align = max_align.max(align);
     }
-    // Pad struct size to alignment
     let padding = (max_align - (offset % max_align)) % max_align;
     offset += padding;
     Some(AbiLayout { size: offset, align: max_align, fields: abi_fields })
 }
 
 fn compute_variant_abi(cases: &[IrVariantDecl]) -> Option<AbiLayout> {
-    // C repr enum: tag (i32 = 4 bytes) + max payload
     let tag_size = 4usize;
     let tag_align = 4usize;
     let mut max_payload_size = 0usize;
@@ -753,14 +669,12 @@ fn compute_variant_abi(cases: &[IrVariantDecl]) -> Option<AbiLayout> {
         max_payload_align = max_payload_align.max(payload_align);
     }
     let total_align = tag_align.max(max_payload_align);
-    // tag + padding + max_payload
     let payload_offset = tag_size + (total_align - (tag_size % total_align)) % total_align;
     let raw_size = if max_payload_size == 0 { tag_size } else { payload_offset + max_payload_size };
     let total_size = raw_size + (total_align - (raw_size % total_align)) % total_align;
     Some(AbiLayout { size: total_size, align: total_align, fields: vec![] })
 }
 
-/// (size, align) of one variant case's payload under C ABI rules.
 fn c_abi_variant_case_size_align(kind: &IrVariantKind) -> Option<(usize, usize)> {
     match kind {
         IrVariantKind::Unit => Some((0, 1)),
@@ -789,19 +703,16 @@ fn c_abi_variant_case_size_align(kind: &IrVariantKind) -> Option<(usize, usize)>
     }
 }
 
-/// Return (size, align) for a type under C ABI rules (64-bit platform).
 fn c_abi_size_align(ty: &Ty) -> Option<(usize, usize)> {
     match ty {
         Ty::Bool => Some((1, 1)),
-        Ty::Int => Some((8, 8)),    // i64
-        Ty::Float => Some((8, 8)),  // f64
-        // String, Bytes, Matrix are pointer-based (opaque fat pointer: ptr + metadata)
-        Ty::String => Some((16, 8)),  // (ptr, len)
+        Ty::Int => Some((8, 8)),
+        Ty::Float => Some((8, 8)),
+        Ty::String => Some((16, 8)),
         Ty::Bytes => Some((16, 8)),
-        Ty::Matrix => Some((16, 8)), // opaque pointer-based
-        Ty::RawPtr => Some((8, 8)),  // *mut u8, C-compatible pointer
+        Ty::Matrix => Some((16, 8)),
+        Ty::RawPtr => Some((8, 8)),
         Ty::Unit => Some((0, 1)),
-        // Named user types: would need full type table lookup — skip for now
         Ty::Named(_, _) => None,
         Ty::Applied(_, _) => None,
         Ty::Tuple(elems) => {
@@ -821,9 +732,6 @@ fn c_abi_size_align(ty: &Ty) -> Option<(usize, usize)> {
     }
 }
 
-// ── Doc comment extraction ──
-
-/// Extracted documentation info for a declaration.
 #[derive(Debug, Default)]
 struct DocInfo {
     doc: Option<String>,
@@ -831,15 +739,11 @@ struct DocInfo {
     deprecated: Option<String>,
 }
 
-/// Extract doc comments, examples, and deprecation markers from source text.
 fn extract_docs(source: &str) -> HashMap<std::string::String, DocInfo> {
     let mut result = HashMap::new();
     let lines: Vec<&str> = source.lines().collect();
 
     for (i, line) in lines.iter().enumerate() {
-        // #4035: only a top-level declaration (column 0) takes a doc — a
-        // body-level `let count = …` inside some fn is not a declaration and
-        // must not overwrite the doc of a public `fn count`.
         if line.starts_with(|c: char| c.is_whitespace()) { continue; }
         if let Some(name) = detect_decl_name(line.trim()) {
             result.insert(name, collect_preceding_doc(&lines, i));
@@ -848,8 +752,6 @@ fn extract_docs(source: &str) -> HashMap<std::string::String, DocInfo> {
     result
 }
 
-/// Recognize a declaration line (`fn`/`effect fn`/`type`/`let`) and pull out
-/// the name it declares.
 fn detect_decl_name(trimmed: &str) -> Option<std::string::String> {
     if let Some(rest) = trimmed.strip_prefix("fn ") {
         extract_decl_name(rest)
@@ -864,17 +766,6 @@ fn detect_decl_name(trimmed: &str) -> Option<std::string::String> {
     }
 }
 
-/// Walk backward from the declaration at `lines[i]` over the contiguous run
-/// of `//` / `///` comment lines directly above it, splitting them into doc
-/// text, `example:` entries, and a `deprecated[: reason]` marker.
-///
-/// `///` is the DOC form (#2436): when the run holds any `///` line, only
-/// those lines are the doc and the plain `//` lines in the same run are
-/// design notes, dropped. A run of plain `//` lines only is still the doc
-/// (the pre-#2436 reading, which every user module on the file route relies
-/// on). This is what makes the two routes agree for a documented stdlib fn:
-/// the embedded source keeps `///` and blanks `//`, so the by-name route
-/// sees exactly the lines the file route selects.
 fn collect_preceding_doc(lines: &[&str], i: usize) -> DocInfo {
     let mut doc_lines = Vec::new();
     let mut note_lines = Vec::new();
@@ -910,12 +801,6 @@ fn collect_preceding_doc(lines: &[&str], i: usize) -> DocInfo {
                 }
             }
             None => {
-                // Attribute lines sit BETWEEN the doc comments and the
-                // declaration (`@intrinsic(..)`, `@deprecated(..)`) —
-                // skip through them so the comments above still attach,
-                // and read the `@deprecated` attribute itself (#1735):
-                // the interface JSON's `deprecated` field is what the
-                // doc-index generator annotates from.
                 if prev.starts_with('@') {
                     if let Some(args) = prev
                         .strip_prefix("@deprecated(")
@@ -959,11 +844,6 @@ fn extract_decl_name(rest: &str) -> Option<std::string::String> {
 mod attr_doc_tests {
     use super::extract_docs;
 
-    /// #1735 follow-up: attribute lines (`@intrinsic(..)`, `@deprecated(..)`)
-    /// sit between a declaration and its doc comment. The doc walk skips
-    /// THROUGH them (previously every attributed fn silently lost its doc
-    /// comment in the interface JSON), and the `@deprecated` attribute
-    /// itself feeds the `deprecated` field the doc-index annotates from.
     #[test]
     fn docs_attach_through_attributes_and_deprecated_reads_the_attr() {
         let src = "\
@@ -989,9 +869,6 @@ fn gone() -> Unit = ()
         assert_eq!(gone.deprecated.as_deref(), Some("removed with the v2 surface"));
     }
 
-    /// #2436: `///` is the doc form. In a mixed run the `///` lines are the
-    /// doc and the `//` lines are notes (dropped); the `///` prefix itself
-    /// never leaks into the text; a `//`-only run is still read as before.
     #[test]
     fn triple_slash_selects_the_doc_and_drops_notes_in_the_same_run() {
         let src = "\
@@ -1016,8 +893,6 @@ fn empty_doc() -> Unit = ()
         assert_eq!(docs["empty_doc"].doc.as_deref(), Some(""));
     }
 
-    /// #4035: a body-level `let` that shares a public fn's name is not a
-    /// declaration — the top-level fn keeps its doc.
     #[test]
     fn a_body_level_let_does_not_take_a_top_level_fns_doc() {
         let src = "\

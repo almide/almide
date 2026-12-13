@@ -1,37 +1,22 @@
-// ── IR Linker ────────────────────────────────────────────────────────
-//
-// Phase 1: Collect used_stdlib_modules across all modules.
-// Phase 2: Flatten modules into root (called inside codegen, after
-//          UnifyVarTablesPass has merged VarTables).
-
 use almide_ir::*;
 use almide_base::intern::sym;
 use std::collections::HashSet;
 
 /// Phase 1: Collect stdlib modules from deps + validate exports.
 pub fn ir_link(program: &mut IrProgram) {
-    // Log export counts for diagnostics (visible in --emit-ast)
     for module in &program.modules {
         let fn_count = module.exports.iter().filter(|e| matches!(e, IrExport::Function { .. })).count();
         let ty_count = module.exports.iter().filter(|e| matches!(e, IrExport::Type { .. })).count();
         let const_count = module.exports.iter().filter(|e| matches!(e, IrExport::Constant { .. })).count();
         if fn_count + ty_count + const_count > 0 {
-            // Exports are available for downstream validation
             let _ = (module.name, fn_count, ty_count, const_count);
         }
     }
 
-    // #1839: a spelled stdlib type is a use of its owner module — the pulled
-    // owners join the set the call scan below builds.
     let pulled_owners = pull_spelled_stdlib_type_decls(program);
     let mut stdlib_modules = std::mem::take(&mut program.used_stdlib_modules);
     stdlib_modules.extend(pulled_owners);
     for module in &program.modules {
-        // A module in program.modules was imported (explicitly or auto-import).
-        // Its functions will be merged into root by IrLinkFlattenPass, so the
-        // corresponding runtime module is needed.  Register the module name
-        // so that codegen includes the runtime source without falling back to
-        // generated-code text scanning.
         let name = module.name.as_str().to_string();
         if almide_lang::stdlib_info::is_any_stdlib(&name) {
             stdlib_modules.insert(name);
@@ -65,7 +50,6 @@ pub fn ir_link_flatten(program: &mut IrProgram) {
             .map(|v| almide_base::names::module_ident(v.as_str()))
             .unwrap_or_else(|| almide_base::names::module_ident(module.name.as_str()));
 
-        // Merge type declarations (deduplicate by name)
         for td in module.type_decls {
             let name = td.name.as_str().to_string();
             if !emitted_types.contains(&name) {
@@ -74,7 +58,6 @@ pub fn ir_link_flatten(program: &mut IrProgram) {
             }
         }
 
-        // Merge functions with prefixed names
         for mut func in module.functions {
             let clean_name = func.name.as_str()
                 .replace(' ', "_").replace('-', "_").replace('.', "_");
@@ -83,27 +66,18 @@ pub fn ir_link_flatten(program: &mut IrProgram) {
             program.functions.push(func);
         }
 
-        // Merge top_lets (already prefixed by lower_module)
         for tl in module.top_lets {
             program.top_lets.push(tl);
         }
     }
 }
 
-/// Scan an expression tree for stdlib module references.
-///
-/// Router: dispatches to a group helper by expr kind. Each helper handles an
-/// independent subset of `IrExprKind` and returns whether it matched — `used`
-/// is a write-only accumulator (no arm ever reads back what an earlier arm
-/// wrote), so grouping is behavior-preserving. Mirrors the split used for
-/// `scan_expr` in `lower/module_lowering.rs`.
 fn scan_expr_stdlib(expr: &IrExpr, used: &mut HashSet<String>) {
     if scan_expr_stdlib_calls(expr, used) { return; }
     if scan_expr_stdlib_control(expr, used) { return; }
     scan_expr_stdlib_containers(expr, used);
 }
 
-// Call-like nodes: the only arms that can add a module name to `used`.
 fn scan_expr_stdlib_calls(expr: &IrExpr, used: &mut HashSet<String>) -> bool {
     match &expr.kind {
         IrExprKind::Call { target, args, .. } => {
@@ -129,13 +103,11 @@ fn scan_expr_stdlib_calls(expr: &IrExpr, used: &mut HashSet<String>) -> bool {
     }
 }
 
-// Control-flow nodes: recurse into sub-blocks/statements/arms.
 fn scan_expr_stdlib_control(expr: &IrExpr, used: &mut HashSet<String>) -> bool {
     if scan_expr_stdlib_block_like(expr, used) { return true; }
     scan_expr_stdlib_loop_like(expr, used)
 }
 
-// Block/If/Match: nodes that carry statement lists or arms.
 fn scan_expr_stdlib_block_like(expr: &IrExpr, used: &mut HashSet<String>) -> bool {
     match &expr.kind {
         IrExprKind::Block { stmts, expr: tail } => {
@@ -161,7 +133,6 @@ fn scan_expr_stdlib_block_like(expr: &IrExpr, used: &mut HashSet<String>) -> boo
     }
 }
 
-// Lambda/ForIn/While: nodes with a body and (for loops) an iterable/cond.
 fn scan_expr_stdlib_loop_like(expr: &IrExpr, used: &mut HashSet<String>) -> bool {
     match &expr.kind {
         IrExprKind::Lambda { body, .. } => { scan_expr_stdlib(body, used); true }
@@ -179,15 +150,11 @@ fn scan_expr_stdlib_loop_like(expr: &IrExpr, used: &mut HashSet<String>) -> bool
     }
 }
 
-// Plain container/wrapper nodes: straight recursive descent, no module names
-// to record here.
 fn scan_expr_stdlib_containers(expr: &IrExpr, used: &mut HashSet<String>) {
     if scan_expr_stdlib_wrappers(expr, used) { return; }
     scan_expr_stdlib_collections(expr, used);
 }
 
-// Single/dual-child wrapper nodes: UnOp, unwrap-like variants, UnwrapOr,
-// IndexAccess/Range — each recurses directly into its 1-2 sub-expressions.
 fn scan_expr_stdlib_wrappers(expr: &IrExpr, used: &mut HashSet<String>) -> bool {
     match &expr.kind {
         IrExprKind::UnOp { operand, .. } => { scan_expr_stdlib(operand, used); true }
@@ -210,13 +177,11 @@ fn scan_expr_stdlib_wrappers(expr: &IrExpr, used: &mut HashSet<String>) -> bool 
     }
 }
 
-// Collection-literal nodes: recurse over a list/map of sub-expressions.
 fn scan_expr_stdlib_collections(expr: &IrExpr, used: &mut HashSet<String>) {
     if scan_expr_stdlib_seq_literals(expr, used) { return; }
     scan_expr_stdlib_keyed_literals(expr, used);
 }
 
-// BinOp/List/Tuple/Fan/Record: sequence-shaped literals and BinOp.
 fn scan_expr_stdlib_seq_literals(expr: &IrExpr, used: &mut HashSet<String>) -> bool {
     match &expr.kind {
         IrExprKind::BinOp { left, right, .. } => {
@@ -237,7 +202,6 @@ fn scan_expr_stdlib_seq_literals(expr: &IrExpr, used: &mut HashSet<String>) -> b
     }
 }
 
-// StringInterp/SpreadRecord/MapLiteral: keyed/mixed literal forms.
 fn scan_expr_stdlib_keyed_literals(expr: &IrExpr, used: &mut HashSet<String>) {
     match &expr.kind {
         IrExprKind::StringInterp { parts } => {
@@ -268,31 +232,6 @@ fn scan_stmt_stdlib(stmt: &IrStmt, used: &mut HashSet<String>) {
     }
 }
 
-// ── #1839: the type-owner pull ────────────────────────────────────────
-
-/// Hand the program the bundled declaration of every stdlib-DECLARED nominal
-/// type it SPELLS whose declaration did not arrive with a loaded module.
-///
-/// The checker registers every bundled `type` for name resolution, so a
-/// stdlib-owned type can be spelled with its module never loaded; but a
-/// bundled module's DECLARATIONS reach the IR only when the resolver loaded
-/// the module — the explicit-import path. Every
-/// consumer keyed on the declaration — the structural wasm emitter's type
-/// table, the incumbent's variant layouts, both repr generators — then met a
-/// `Named(..)` it could not resolve, and the wasm leg walled each shape
-/// the explicit import served (`bind-ty:Named`, an UNTRACKED match subject,
-/// an unlinked `__repr_<T>`).
-///
-/// Spelled from the PROGRAM, not from calls: a type annotation, a ctor's
-/// result type, a param, a match subject, a top-let — any `Ty::Named` in the
-/// linked IR (entry and modules alike). A name the program or a loaded module
-/// already declares is left alone (the user's own `type FileStat` is the
-/// user's; an explicitly imported `fs` carries its own). The pulled decl is the one
-/// `lower_module` would have produced (`lower_bundled_type_decl`), so the
-/// explicit-import and auto-import programs link the same IR. The type
-/// reference IS a use of the owner module, so the owners are returned for
-/// `used_stdlib_modules` — native's inline splice then defines the runtime
-/// twin (`AlmideFileStat`) exactly as it does under `import fs`.
 fn pull_spelled_stdlib_type_decls(program: &mut IrProgram) -> Vec<String> {
     let declared: HashSet<String> = program
         .type_decls
@@ -313,7 +252,6 @@ fn pull_spelled_stdlib_type_decls(program: &mut IrProgram) -> Vec<String> {
         spelled.visit_expr(&tl.value);
     }
     let mut owners = Vec::new();
-    // BTreeSet: the pull order (and so the decl order) is deterministic.
     for name in spelled.names {
         if name.contains('.') || declared.contains(&name) {
             continue;
@@ -326,9 +264,6 @@ fn pull_spelled_stdlib_type_decls(program: &mut IrProgram) -> Vec<String> {
     owners
 }
 
-/// Every bare-or-qualified `Named` type name an IR tree spells: expression
-/// types, lambda params, `let` annotations — the walk `IrVisitor` gives, plus
-/// the type slots it does not visit.
 #[derive(Default)]
 struct SpelledNamedTypes {
     names: std::collections::BTreeSet<String>,
@@ -352,8 +287,6 @@ impl IrVisitor for SpelledNamedTypes {
     }
 }
 
-/// The `Named` (and named `Variant`) type names inside one `Ty`, recursively
-/// through every container position.
 fn collect_named_types(ty: &crate::types::Ty, out: &mut std::collections::BTreeSet<String>) {
     use crate::types::{Ty, VariantPayload};
     match ty {

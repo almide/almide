@@ -3,7 +3,7 @@
 diff --git a/src/cli/verify.rs b/src/cli/verify.rs
 --- a/src/cli/verify.rs
 +++ b/src/cli/verify.rs
-@@ -126,7 +126,7 @@
+@@ -97,7 +97,7 @@ fn produce(file: &str, pin: Pin<'_>, out: &Path) -> Result<(), i32> {
          Pin::Default => (default_out, false),
      };
      let artifact = match std::fs::read(&path) {

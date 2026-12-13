@@ -1,8 +1,3 @@
-//! The declared-targets probes of `fs.append_text_private` (#5200), declared
-//! `@targets(native)`. Every program appends to a file in a directory it makes
-//! and prints what the file then holds, so a line it prints can only come from
-//! the append. Each program states the stdout it must print.
-
 use std::fmt::Write as _;
 
 use super::identity::EXPECT_MARKER;
@@ -13,7 +8,6 @@ const HEAD: &str = "\neffect fn main() -> Unit = {\n  let dir = fs.create_temp_d
 const TAIL: &str = "  fs.remove_all(dir)!\n}\n";
 const SHOWN: &str = "fn shown(r: Result[Unit, String]) -> String = match r {\n  ok(_) => \"ok\",\n  err(e) => if string.starts_with(e, \"fs.append_text_private(\") then \"refused\" else \"err ${e}\",\n}\n";
 
-/// One parity case on its own file: (the lines it adds, the line it prints).
 fn case(rng: &mut SplitMix64, c: u64) -> (String, String) {
     let n = *rng.pick(&[0u64, 1, 5, 64, 1000, 70000]);
     let file = format!("dir + \"/f{c}\"");

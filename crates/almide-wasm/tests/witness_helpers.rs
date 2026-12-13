@@ -1,11 +1,3 @@
-//! #2758 (#1696 step 4) — the Emitter-built HELPER frames in the structural
-//! witness: the display, equality and ordering bodies of a recursive type, and the
-//! deep-equality scan of a composite key.
-//! Their block params are lent (no credit here); their only RC events are
-//! the temporaries the walk creates. The certificate is audited against the helper's bytes
-//! (witness_helper.rs): a helper whose emitted RC calls differ from what
-//! was recorded withdraws.
-
 const PROGRAM: &str = r#"type Tree =
   | Leaf
   | Node(Tree, Float, Tree)
@@ -46,17 +38,11 @@ fn accepted(cert: &str) -> bool {
 
 #[test]
 fn recursive_types_display_and_comparison_helpers_witness_their_lent_blocks_and_temporaries() {
-    // ONE test: the witness sink is process-global.
     let w = witnesses();
     let pinned = [
-        // The lent block: known, no credit here, no event (the empty first
-        // line). A Float field's printed text: a block the linked printer
-        // hands over, copied into the line and released at the site (`id`).
         ("<display:0>", "\nid\n"),
         ("<display:2>", "\nid\n"),
-        // No Float field: a pure walk over the lent block.
         ("<display:1>", "\n"),
-        // Equality and ordering read both lent operands and allocate nothing.
         ("<named-op:Eq:0>", "\n\n"),
         ("<named-op:Eq:2>", "\n\n"),
         ("<named-op:Cmp:1>", "\n\n"),
@@ -67,9 +53,6 @@ fn recursive_types_display_and_comparison_helpers_witness_their_lent_blocks_and_
         assert!(accepted(cert), "{name}: the portable checker must accept {cert:?}");
         assert_eq!(cert, want, "{name}");
     }
-    // A composite-key scan (map_rich_variant_key: a Map keyed by a rich
-    // variant): its entry block is lent, and the deep `==` it runs per entry
-    // allocates nothing.
     let rel = "spec/wasm_cross/map_rich_variant_key.almd";
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let text = std::fs::read_to_string(root.join(rel)).expect("fixture readable");
@@ -77,8 +60,6 @@ fn recursive_types_display_and_comparison_helpers_witness_their_lent_blocks_and_
     let cert = w.get("<scan:ETy(0)>").unwrap_or_else(|| panic!("the scan helper is witnessed: {w:?}"));
     assert!(accepted(cert), "the portable checker must accept {cert:?}");
     assert_eq!(cert, "\n", "<scan:ETy(0)>");
-    // A temporary the walk leaks, or releases twice, and a release of a
-    // lent operand, are refused.
     for (bad, what) in [
         ("\ni\n", "leaked temporary"),
         ("\nidd\n", "double-released temporary"),

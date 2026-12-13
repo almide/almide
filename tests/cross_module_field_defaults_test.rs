@@ -1,16 +1,3 @@
-//! #3165: a record literal in one module that omits a field whose default the
-//! declaring module wrote over its own names. `spec/integration/
-//! cross_module_field_defaults` holds every shape: a default naming the
-//! module's constant, calling its fn, naming another module's constant through
-//! the declaring module's import alias (which the caller binds to a different
-//! module), a caller local spelled like the default's constant, a
-//! record-payload case, and literals inside the declaring module beside
-//! same-named locals, with a default calling the module's fn (#3167). Before
-//! the fix the native leg failed with rustc E0425 (or
-//! silently read a caller local) and the wasm leg walled on a type mismatch.
-//! `almide test` runs one leg, so this net runs the project's `src/main.almd`
-//! on both and demands one output.
-
 use std::path::PathBuf;
 use std::process::Command;
 

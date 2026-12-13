@@ -1,12 +1,3 @@
-//! Whole-program synthesis: assemble a `fn main` body from a sequence
-//! of typed `let` bindings, then print the observable ones.
-//!
-//! The shape is deliberately a *data-flow chain*: each binding may
-//! reference earlier ones, and every binding is observed (printed) or
-//! consumed by a later binding, so the program has no dead code (which
-//! would trip the unused-variable warning the checker emits — and which
-//! we treat as a generator bug, not a finding).
-
 use crate::rng::SplitMix64;
 
 use super::sig_type::SigType;
@@ -16,17 +7,9 @@ use super::term::{
 use super::types::{render_print, GenType};
 use super::{Generated, Origin, Signature};
 
-/// Number of top-level `let` bindings in a synthesized program, chosen
-/// from this inclusive range. Small programs minimize compile time and
-/// keep repros readable; the range gives variety without bloat.
 const MIN_BINDINGS: i64 = 2;
 const MAX_BINDINGS: i64 = 6;
 
-/// Scalar goal types the driver picks top-level bindings from, with
-/// weights. String and Float dominate because they carry the densest
-/// divergence surface (Unicode case/offsets, float formatting); the
-/// compound types appear less often since they nest more cheaply via
-/// the term generator's own recursion.
 const GOAL_TYPE_WEIGHTS: &[(GoalKind, u32)] = &[
     (GoalKind::String, 10),
     (GoalKind::Float, 8),
@@ -39,7 +22,6 @@ const GOAL_TYPE_WEIGHTS: &[(GoalKind, u32)] = &[
     (GoalKind::Map, 3),
 ];
 
-/// The top-level goal-type shapes the driver chooses from.
 #[derive(Debug, Clone, Copy)]
 enum GoalKind {
     Int,
@@ -53,12 +35,8 @@ enum GoalKind {
     Map,
 }
 
-/// Scalar element types used when building a compound goal type.
 const ELEM_CHOICES: &[GenType] = &[GenType::Int, GenType::String, GenType::Bool, GenType::Float];
 
-/// Pick a concrete top-level goal type. ELEM_CHOICES are all depth-1,
-/// so any compound goal here is at most depth-2 — within
-/// `MAX_GOAL_DEPTH` by construction (asserted in debug builds).
 fn pick_goal(rng: &mut SplitMix64) -> GenType {
     let weights: Vec<u32> = GOAL_TYPE_WEIGHTS.iter().map(|(_, w)| *w).collect();
     let kind = GOAL_TYPE_WEIGHTS[rng.pick_weighted(&weights)].0;
@@ -78,9 +56,6 @@ fn pick_goal(rng: &mut SplitMix64) -> GenType {
         goal.depth() <= MAX_GOAL_DEPTH,
         "synthesized goal type exceeded MAX_GOAL_DEPTH"
     );
-    // Every top-level goal must be printable+comparable across targets,
-    // since each binding is observed. This holds by construction for the
-    // chosen kinds; the assert documents and guards the invariant.
     debug_assert!(
         goal.is_observable(),
         "synthesized goal type is not observable"
@@ -88,7 +63,6 @@ fn pick_goal(rng: &mut SplitMix64) -> GenType {
     goal
 }
 
-/// Pick a depth-1 scalar element type for a compound goal.
 fn pick_elem(rng: &mut SplitMix64) -> GenType {
     ELEM_CHOICES[rng.below(ELEM_CHOICES.len() as u32) as usize].clone()
 }
@@ -118,11 +92,8 @@ pub fn synthesize_focused(
         effect: false,
     };
 
-    // The observables: (binding name, type) we will println at the end.
     let mut observables: Vec<(String, GenType)> = Vec::new();
 
-    // A focus that never returns is the program's last statement, its
-    // arguments bound here so the bindings after them may read them.
     let mut last = None;
     if let Some(idx) = focus.filter(|i| catalogue[*i].ret == SigType::Never) {
         builder.fuel = START_FUEL;
@@ -130,9 +101,6 @@ pub fn synthesize_focused(
     } else if let Some(idx) = focus {
         builder.fuel = START_FUEL;
         match gen_focus_call(&mut builder, idx) {
-            // A `Unit` call (`env.set`, `io.print`) runs as a statement: a
-            // Unit has no string form to print (E089).
-            // (an effect call already ran as one and left `()`).
             Some((call, GenType::Unit)) => {
                 if call != "()" {
                     builder.stmts.push(call)
@@ -159,11 +127,6 @@ pub fn synthesize_focused(
         builder.fuel = START_FUEL;
         let value_src = gen_expr(&mut builder, &goal);
 
-        // Bind the result to a fresh name (unless gen_expr already
-        // hoisted and returned a bare reference — in which case we still
-        // add a thin alias binding so every top-level value is observed
-        // uniformly). Binding-then-printing also defeats the unused-var
-        // warning for hoisted intermediates.
         let name = format!("r{}", builder.fresh);
         builder.fresh += 1;
         builder
@@ -176,24 +139,18 @@ pub fn synthesize_focused(
         observables.push((name, goal));
     }
 
-    // Print every observable. This consumes all bindings (incl. hoisted
-    // intermediates that flow into these), so no unused-variable warning
-    // fires.
     let mut body = builder.stmts.clone();
     for (name, ty) in &observables {
         body.push(render_print(name, ty));
     }
     body.extend(last);
 
-    // An observation through an effect fn (`ffi.to_bytes(r)!`) needs an
-    // effect body as much as an effect call does.
     let effect = builder.effect || observables.iter().any(|(_, t)| t.observe_calls_effect());
     let source = render_main(&body, effect);
 
     Generated::plain(source, Origin::Synthesis)
 }
 
-/// Wrap a list of statement lines into a complete `fn main` program.
 fn render_main(body: &[String], effect: bool) -> String {
     let mut main = String::from(if effect {
         "effect fn main() -> Unit = {\n"

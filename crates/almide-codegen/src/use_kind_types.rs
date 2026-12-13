@@ -1,9 +1,3 @@
-//! The vocabulary of the use walk (`use_kind.rs`): what a callee does with a
-//! slot ([`SlotMode`]), the position an occurrence sits in ([`Site`] and its
-//! constructor kinds), a place-projection chain, and the [`Use`] record one
-//! occurrence produces. Split from the walk so each file stays readable on
-//! its own; the walk re-exports everything here.
-
 use almide_ir::*;
 
 /// What the callee does with one argument slot.

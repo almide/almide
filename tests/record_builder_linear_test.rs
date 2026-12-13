@@ -1,28 +1,3 @@
-//! Appending to a field of a rebuilt record, or to a fold accumulator, is
-//! linear on native (#4260, #4261).
-//!
-//! `b = add(b, i)` with `fn add(b: Box, i: Int) -> Box = { ...b, m:
-//! map.set(b.m, …), n: b.n + 1 }` (#3404, regressed as #4260) and the
-//! inline rebuilds `r = { ...r, xs: r.xs + [i], n: r.n + 1 }`, `r = { ...r,
-//! s: r.s + "x" }`, `r = { ...r, m: map.set(r.m, i, i) }` copied the whole
-//! record — every collection in it — and the rebuilt field on every step:
-//! 160 000 list appends took 23.6 s, 80 000 map updates 38 s. The rebuild is
-//! the rhs of `r`'s own reassignment, so its base read is `r`'s last use and
-//! moves, and the field it rebuilds moves into the append or the `map.set`
-//! (`pass_clone_record_fields::rewrite_spread_reassign`). The fold
-//! accumulator rows were linear on native already and are pinned so they
-//! stay so.
-//!
-//! The gate is the PROPERTY, not the output (#4260: #3418's fixtures checked
-//! what the program printed, so the regression passed CI): each shape runs at
-//! N and 4N and the time ratio must stay under 8. In place it is ~4, a copy
-//! per step is ~16. A small run already slower than any linear reading fails
-//! at once, so a regression does not spend minutes on the large run. The
-//! emit cells say which rule went away when a ratio fails.
-//!
-//! Skips cleanly when the `almide` binary is unavailable (CI builds it in the
-//! build step; locally run `cargo build --release` first).
-
 use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -128,7 +103,6 @@ fn scratch(tag: &str) -> std::path::PathBuf {
     dir
 }
 
-/// Best of three wall-clock runs of `bin shape n`, checking the printed count.
 fn best_of_three(bin: &Path, shape: &str, n: u64) -> Duration {
     (0..3).map(|_| {
         let t = Instant::now();
@@ -152,11 +126,6 @@ fn four_times_the_updates_is_not_sixteen_times_the_time() {
         .output()
         .expect("spawn almide build");
     assert!(build.status.success(), "build failed:\n{}", String::from_utf8_lossy(&build.stderr));
-    // Measured on x86-64 (GCE n2): copying, the list row took 43 ms / 955 ms
-    // at 10k / 40k and the map row 1.5 s at 20k; in place every row is a few
-    // ms at 100k. The sizes are large enough that the work, not the process
-    // start, dominates the in-place reading; a small run over 2 s is already
-    // no linear reading (the copying list row needs ~9 s at 100k).
     let (n, big) = (100_000u64, 400_000u64);
     for shape in ["call", "call_dead", "list", "str", "map", "fold_rec", "fold_str"] {
         let small = best_of_three(&bin, shape, n);

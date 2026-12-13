@@ -1,20 +1,7 @@
-// Where an in-out param may occur in a body, and which vars a call may lend:
-// the use analyses of `native_inout`, split out for length (a pure text move;
-// `include!`d, so it shares that module's imports and privacy).
-
-/// Does `p` occur in `body` only where the in-out convention can carry it:
-/// read by a call argument, an operator, an access or an interpolation;
-/// rebound by an assignment or an in-place mutator; lent to an in-out
-/// position of a candidate; read by a closure that does not outlive the
-/// call it is passed to ([`scoped_read`]). A bind, a return, any other
-/// capture, a container element, a match subject or an iteration keeps the
-/// move-mode convention.
 fn body_uses_ok(body: &IrExpr, p: VarId, cands: &Cands, writes: &HashMap<String, Vec<usize>>) -> bool {
     uses_ok(body, p, cands, writes, false)
 }
 
-/// [`body_uses_ok`]; with `read_only`, `p` is only read: no rebind, no field
-/// write, no lend to a written position.
 fn uses_ok(body: &IrExpr, p: VarId, cands: &Cands, writes: &HashMap<String, Vec<usize>>, read_only: bool) -> bool {
     struct C<'a> {
         p: VarId,
@@ -24,7 +11,6 @@ fn uses_ok(body: &IrExpr, p: VarId, cands: &Cands, writes: &HashMap<String, Vec<
         ok: bool,
     }
     impl C<'_> {
-        /// The use that keeps `p` out of the convention (traced once).
         fn no(&mut self, why: &str) {
             if self.ok && !self.read_only {
                 crate::trace::trace("ALMIDE_DBG_INOUT", || format!("[inout] {:?} stays move-mode: {why}", self.p));
@@ -54,8 +40,6 @@ fn uses_ok(body: &IrExpr, p: VarId, cands: &Cands, writes: &HashMap<String, Vec<
                         Some(ks) if ks.contains(&i) => {
                             !args.iter().enumerate().any(|(j, b)| j != i && (mentions(b, self.p) || !simple_operand(b)))
                         }
-                        // A read position of a candidate: a borrow, unless the
-                        // same call also lends the place out.
                         Some(ks) => !ks.iter().any(|&k| args.get(k).is_some_and(|b| mentions(b, self.p))),
                         None => !self.writes.get(name.as_str()).is_some_and(|ks| ks.contains(&i)),
                     },
@@ -129,8 +113,6 @@ fn uses_ok(body: &IrExpr, p: VarId, cands: &Cands, writes: &HashMap<String, Vec<
                 IrStmtKind::Assign { var, .. } | IrStmtKind::FieldAssign { target: var, .. } if self.read_only && *var == self.p => {
                     self.no("read-only write")
                 }
-                // A snapshot of the place (`var trial = sol`): the bind owns a
-                // copy of what the place holds now, as any bind of a var does.
                 IrStmtKind::Bind { value, .. } if is_var(value, self.p) => {}
                 IrStmtKind::Assign { value, .. } => self.read_assign(value),
                 IrStmtKind::FieldAssign { target, value, .. } if *target == self.p && field_write_ok(value) => {
@@ -148,8 +130,6 @@ fn uses_ok(body: &IrExpr, p: VarId, cands: &Cands, writes: &HashMap<String, Vec<
         }
     }
     impl C<'_> {
-        /// A block's statements (a scoped-closure `let` is the call's to judge)
-        /// and its tail.
         fn block(&mut self, stmts: &[IrStmt], expr: Option<&IrExpr>) {
             for (i, st) in stmts.iter().enumerate() {
                 if !scoped_let_closure(stmts, expr, i, self.p, self.writes) {
@@ -160,8 +140,6 @@ fn uses_ok(body: &IrExpr, p: VarId, cands: &Cands, writes: &HashMap<String, Vec<
                 self.visit_expr(t);
             }
         }
-        /// The operands of an in-place mutator rebinding `p`: simple, and none
-        /// names `p`.
         fn mutator_operands(&mut self, operands: &[IrExpr]) {
             for a in operands {
                 if mentions(a, self.p) || !simple_operand(a) {
@@ -177,7 +155,6 @@ fn uses_ok(body: &IrExpr, p: VarId, cands: &Cands, writes: &HashMap<String, Vec<
                 }
             }
         }
-        /// The value of an assignment: a bare `p` there would alias the slot.
         fn read_assign(&mut self, value: &IrExpr) {
             if is_var(value, self.p) {
                 self.no("assign alias");
@@ -191,10 +168,6 @@ fn uses_ok(body: &IrExpr, p: VarId, cands: &Cands, writes: &HashMap<String, Vec<
     c.ok
 }
 
-/// A call that lends a place evaluates its other operands first, in order,
-/// then lends: an operand with control flow (`!`, `??`, a branch) or one that
-/// reads the lent place is bound to a `let` before the call, as the call
-/// would evaluate it anyway. The call is then a lend beside plain values.
 fn bind_operands_before_lends(ir: &mut IrProgram, cands: &Cands) {
     struct B<'a> {
         cands: &'a Cands,
@@ -272,11 +245,6 @@ fn bind_operands_before_lends(ir: &mut IrProgram, cands: &Cands) {
     }
 }
 
-/// `stmts[i]` binds a closure that only reads `p` (`let member = (n) =>
-/// lookup(env, n)`), and the closure lives no longer than a call: every use of
-/// the name is a direct argument of a call that cannot keep it, and nothing
-/// writes `p` from the bind until the last use is evaluated. A `for` whose
-/// iterable holds the last use evaluates it before its body runs.
 fn scoped_let_closure(stmts: &[IrStmt], tail: Option<&IrExpr>, i: usize, p: VarId, writes: &HashMap<String, Vec<usize>>) -> bool {
     let IrStmtKind::Bind { var: v, value, .. } = &stmts[i].kind else { return false };
     let IrExprKind::Lambda { body, .. } = &value.kind else { return false };
@@ -293,7 +261,6 @@ fn scoped_let_closure(stmts: &[IrStmt], tail: Option<&IrExpr>, i: usize, p: VarI
         IrStmtKind::Expr { expr } => Some(expr.clone()),
         _ => None,
     };
-    // The rest of the block, as expressions (a statement wrapped in a block).
     let wrap = |s: &IrStmt| IrExpr {
         kind: IrExprKind::Block { stmts: vec![s.clone()], expr: None },
         ty: Ty::Unit,
@@ -307,8 +274,6 @@ fn scoped_let_closure(stmts: &[IrStmt], tail: Option<&IrExpr>, i: usize, p: VarI
         return false;
     }
     let read_only = |e: &IrExpr| !mentions(e, p) || uses_ok(e, p, &none, writes, true);
-    // Another closure bound here that only reads `p` writes nothing either
-    // (its own uses are checked where it is bound).
     let reading_bind = |k: usize| {
         stmts.get(i + 1 + k).is_some_and(|s| matches!(&s.kind,
             IrStmtKind::Bind { value, .. } if matches!(&value.kind, IrExprKind::Lambda { body, .. } if uses_ok(body, p, &none, writes, true))))
@@ -329,8 +294,6 @@ fn scoped_let_closure(stmts: &[IrStmt], tail: Option<&IrExpr>, i: usize, p: VarI
     ok
 }
 
-/// Every use of `v` in `e` is a direct argument of a call that cannot keep it
-/// (its answer holds no function, no `mut` param of it can hold one).
 fn only_called_with(e: &IrExpr, v: VarId, writes: &HashMap<String, Vec<usize>>) -> bool {
     struct U<'a>(VarId, &'a HashMap<String, Vec<usize>>, bool);
     impl IrVisitor for U<'_> {
@@ -362,8 +325,6 @@ fn has_fn(ty: &Ty) -> bool {
     matches!(ty, Ty::Fn { .. }) || ty.children().into_iter().any(has_fn)
 }
 
-/// A call that cannot keep a closure past itself: its answer holds no
-/// function value, and a user callee has no `mut` param that can hold one.
 fn keeps_nothing(target: &CallTarget, args: &[IrExpr], ty: &Ty, writes: &HashMap<String, Vec<usize>>) -> bool {
     let callee = match target {
         CallTarget::Module { .. } => true,
@@ -375,11 +336,6 @@ fn keeps_nothing(target: &CallTarget, args: &[IrExpr], ty: &Ty, writes: &HashMap
     callee && !has_fn(ty)
 }
 
-/// A call that passes a closure capturing `p` lends it the place for the
-/// call alone: the callee's answer holds no function value and no `mut`
-/// param of the callee can hold one (the closure cannot leave the call), and
-/// every argument, the closure bodies included, only reads `p` — nothing
-/// writes the place while a closure that reads it is alive.
 fn scoped_read(target: &CallTarget, args: &[IrExpr], ty: &Ty, p: VarId, writes: &HashMap<String, Vec<usize>>) -> bool {
     let none = Cands::new();
     keeps_nothing(target, args, ty, writes)
@@ -389,9 +345,6 @@ fn scoped_read(target: &CallTarget, args: &[IrExpr], ty: &Ty, p: VarId, writes: 
         })
 }
 
-/// The vars a call in `f` may lend: its `var` locals no closure captures,
-/// plus its own `mut` params (`selected` or move-mode: the native
-/// preparation owns a written param in a local).
 fn lendable_vars(f: &IrFunction, writes: &HashMap<String, Vec<usize>>) -> HashSet<VarId> {
     struct Vars<'a>(HashSet<VarId>, HashSet<VarId>, &'a HashMap<String, Vec<usize>>, HashSet<VarId>);
     impl IrVisitor for Vars<'_> {
@@ -405,9 +358,6 @@ fn lendable_vars(f: &IrFunction, writes: &HashMap<String, Vec<usize>>) -> HashSe
         }
         fn visit_expr(&mut self, e: &IrExpr) {
             match &e.kind {
-                // A closure passed straight to a call that it cannot outlive
-                // and that only reads the var ([`scoped_read`]) leaves the
-                // var lendable around the call.
                 IrExprKind::Call { target, args, .. } if args.iter().any(|a| matches!(a.kind, IrExprKind::Lambda { .. })) => {
                     for a in args {
                         let IrExprKind::Lambda { params, body, .. } = &a.kind else {
@@ -441,23 +391,15 @@ fn lendable_vars(f: &IrFunction, writes: &HashMap<String, Vec<usize>>) -> HashSe
     let mut v = Vars(HashSet::new(), HashSet::new(), writes, HashSet::new());
     v.visit_expr(&f.body);
     let mut out: HashSet<VarId> = v.0.difference(&v.1).copied().collect();
-    // A move-mode fn keeps a `mut` param any closure captures in a write-back
-    // cell, which has no place to lend (a candidate's own params are added
-    // where its body passed `body_uses_ok`).
     out.extend(f.params.iter().filter(|p| p.is_mut && lendable(&p.ty) && !v.3.contains(&p.var)).map(|p| p.var));
     out
 }
 
-/// Does `e` mention `r` other than as a place lent to a candidate's in-out
-/// position or a scalar read through it? Two lends side by side borrow the
-/// place one after the other, and a scalar read is a copy; a heap read may
-/// stay borrowed across the other's lend.
 fn reads_besides_lends(e: &IrExpr, r: VarId, cands: &Cands) -> bool {
     struct R<'a>(VarId, &'a Cands, bool);
     impl IrVisitor for R<'_> {
         fn visit_expr(&mut self, e: &IrExpr) {
             match &e.kind {
-                // A scalar read through the place is a copy: it holds nothing.
                 IrExprKind::Member { .. } | IrExprKind::TupleIndex { .. } | IrExprKind::IndexAccess { .. }
                     if place_root(e) == Some(self.0) && !crate::lower::is_heap_ty(&e.ty) =>
                 {
@@ -483,8 +425,6 @@ fn reads_besides_lends(e: &IrExpr, r: VarId, cands: &Cands) -> bool {
     v.2
 }
 
-/// The candidate calls inside `e` (outside closures) and the root of each
-/// place they lend.
 fn nested_lends(e: &IrExpr, cands: &Cands) -> Vec<(String, VarId)> {
     struct N<'a>(&'a Cands, Vec<(String, VarId)>);
     impl IrVisitor for N<'_> {

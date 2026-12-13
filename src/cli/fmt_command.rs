@@ -1,9 +1,5 @@
-//! `almide fmt`: format, check, or show each file, auto-managing imports
-//! against the package's dependencies.
-
 use crate::{parse_file, fmt, out, out_no_nl, err};
 
-/// Load dependency names and submodule map from almide.toml for fmt auto-import.
 fn load_dep_info_for_fmt() -> (Vec<String>, std::collections::HashMap<String, String>) {
     let toml_path = std::path::Path::new("almide.toml");
     if !toml_path.exists() {
@@ -15,17 +11,12 @@ fn load_dep_info_for_fmt() -> (Vec<String>, std::collections::HashMap<String, St
     };
     let dep_names: Vec<String> = project.dependencies.iter().map(|d| d.name.clone()).collect();
 
-    // Discover submodules for each dependency by scanning its package as the
-    // cache-only resolution finds it (ADR-0035): the tree the lock and the
-    // index name, re-hashed before it is read, never fetched. A dependency
-    // that is not cached contributes nothing.
     let mut submodules = std::collections::HashMap::new();
     let cached = crate::project_fetch::resolve_cached_deps(&project).unwrap_or_default();
     for dep in &project.dependencies {
         if let Some(fd) = cached.iter().find(|f| f.pkg_id.name == dep.name) {
             scan_submodules(&fd.package_dir, &dep.name, &mut submodules);
         }
-        // Also check local: {name}/ next to almide.toml
         let local_dir = std::path::Path::new(&dep.name);
         if local_dir.is_dir() {
             scan_submodules(local_dir, &dep.name, &mut submodules);
@@ -34,8 +25,6 @@ fn load_dep_info_for_fmt() -> (Vec<String>, std::collections::HashMap<String, St
     (dep_names, submodules)
 }
 
-/// Recursively scan a package's src/ directory to discover submodules.
-/// Maps last path segment → full dotted path (e.g., "python" → "bindgen.bindings.python").
 fn scan_submodules(base_dir: &std::path::Path, pkg_name: &str, out: &mut std::collections::HashMap<String, String>) {
     let src_dir = base_dir.join("src");
     let scan_dir = if src_dir.is_dir() { &src_dir } else { base_dir };
@@ -50,7 +39,6 @@ fn scan_submodules_recursive(dir: &std::path::Path, prefix: &str, out: &mut std:
     for entry in entries.flatten() {
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().to_string();
-        // Symlinks are neither followed nor read (#4140).
         let Ok(kind) = entry.file_type() else { continue };
         if kind.is_file() && name.ends_with(".almd") {
             let stem = name.trim_end_matches(".almd");
@@ -86,15 +74,11 @@ pub enum FmtMode {
 }
 
 impl FmtMode {
-    /// True for the two comparing modes — neither writes a file.
     fn is_check(self) -> bool {
         matches!(self, FmtMode::Check | FmtMode::CheckJson)
     }
 }
 
-/// `cmd_fmt`'s `--check` verdict. Text mode prints it to stderr and JSON mode
-/// prints it as one object to stdout; both exit 1 on any drift, so a gate
-/// written against either spelling fails identically.
 fn report_fmt_check(mode: FmtMode, total: usize, unformatted: &[String], unreadable: &[String], verify_failed: bool) {
     let ok = unformatted.is_empty() && unreadable.is_empty() && !verify_failed;
     if mode == FmtMode::CheckJson {
@@ -124,10 +108,6 @@ fn report_fmt_check(mode: FmtMode, total: usize, unformatted: &[String], unreada
     std::process::exit(1);
 }
 
-/// Write `formatted` over `file` (#4140): into a fresh temp file beside it,
-/// then renamed onto it, so the file is replaced whole and a symlink at
-/// `file` is never written through. A symlink is refused: `fmt` rewrites
-/// regular files only, never a target somewhere else.
 fn write_formatted(file: &str, formatted: &str) -> std::io::Result<()> {
     let path = std::path::Path::new(file);
     if std::fs::symlink_metadata(path)?.file_type().is_symlink() {
@@ -155,10 +135,7 @@ fn write_formatted(file: &str, formatted: &str) -> std::io::Result<()> {
 }
 
 pub fn cmd_fmt(files: &[String], mode: FmtMode, no_import_edit: bool) {
-    // Load dependency info from almide.toml (if present)
     let (dep_names, dep_submodules) = load_dep_info_for_fmt();
-    // `--check` is a gate: a file that differs, and a file that cannot even be parsed,
-    // both make the run fail. Under the other modes a parse error stays a skip.
     let mut unformatted: Vec<String> = Vec::new();
     let mut unreadable: Vec<String> = Vec::new();
     let mut verify_failed = false;
@@ -166,9 +143,6 @@ pub fn cmd_fmt(files: &[String], mode: FmtMode, no_import_edit: bool) {
     for file in files {
         let (mut program, source_text, parse_errors) = parse_file(file);
         if !parse_errors.is_empty() {
-            // A partially-parsed program silently drops unparseable top-level
-            // items — formatting it and writing back would delete that code
-            // from the file on disk. Report and skip instead.
             for e in &parse_errors {
                 err(&format!("{}", crate::diagnostic_render::display_with_source(e, &source_text)));
             }
@@ -176,9 +150,6 @@ pub fn cmd_fmt(files: &[String], mode: FmtMode, no_import_edit: bool) {
             unreadable.push(file.clone());
             continue;
         }
-        // Auto-manage imports: add missing, remove unused. `--no-import-edit`
-        // keeps the import list byte-for-byte — the stdlib's splice-context
-        // sources would be corrupted by an inserted import line.
         if !no_import_edit {
             let import_changes = fmt::auto_imports_in(&mut program, &source_text, &dep_names, &dep_submodules, fmt::stdlib_source_module(file).as_deref());
             for msg in &import_changes {
@@ -186,14 +157,8 @@ pub fn cmd_fmt(files: &[String], mode: FmtMode, no_import_edit: bool) {
             }
         }
         let formatted = fmt::format_program(&program);
-        // #1309 safety verifier (Black's --safe model): if formatting would
-        // change the file, the output must re-parse, carry the same AST, and
-        // keep every line comment — otherwise the file is left untouched and
-        // the run fails. A formatter that corrupts is worse than none.
         if formatted != source_text {
             if let Err(why) = fmt::verify_format(&source_text, &program, &formatted) {
-                // E054 (#1464): the verifier's refusal is a coded diagnostic,
-                // not an anonymous string — `almide explain E054` owns the story.
                 err(&fmt::verify_format_diagnostic(file, &why).display());
                 verify_failed = true;
                 continue;

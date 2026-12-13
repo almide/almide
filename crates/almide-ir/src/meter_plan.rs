@@ -1,13 +1,3 @@
-//! The deterministic meter's plan (ALS-DT2), read from the IR by every leg
-//! that meters a region: the wasm emitter and the standard native codegen
-//! (#3673). One definition, so the two legs charge the same fns.
-//!
-//! The ENTRY-EXEMPT analysis mirrors the interp's `det_entry_exempt` cell for
-//! cell: a USER fn whose body holds no While/ForIn anywhere and that cannot
-//! reach itself through user-fn call edges is the class the shared-MIR
-//! inliner folds away, entry charge included. Names are SIMPLE names on both
-//! sides — the mirror is deliberately bug-compatible with the oracle's keying.
-
 use std::collections::{HashMap, HashSet};
 
 use crate::visit::{walk_expr, IrVisitor};
@@ -106,7 +96,7 @@ pub fn meter_plan(ir: &IrProgram, registry_names: &HashSet<&str>) -> MeterPlan {
     for m in &ir.modules {
         for f in &m.functions {
             if registry_names.contains(f.name.as_str()) {
-                continue; // pool bodies never charge
+                continue;
             }
             user.insert(f.name.as_str().to_string());
             bodies.push((f.name.as_str(), &f.body));
@@ -131,7 +121,6 @@ pub fn meter_plan(ir: &IrProgram, registry_names: &HashSet<&str>) -> MeterPlan {
     MeterPlan { user, exempt }
 }
 
-/// Can `start` reach itself through the user call edges?
 fn reaches_self(edges: &HashMap<String, HashSet<String>>, start: &str) -> bool {
     let mut seen: HashSet<&str> = HashSet::new();
     let mut stack: Vec<&str> = edges.get(start).into_iter().flatten().map(String::as_str).collect();

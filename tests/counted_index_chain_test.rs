@@ -1,46 +1,9 @@
-//! #3604: a `list.range(a, b)` chain that COLLECTS fails the way the list it
-//! stands for fails.
-//!
-//! The native leg already counts a `list.range(a, b)` chain source instead of
-//! building the `Vec<i64>` (`list_range_bounds`). For a collecting chain that
-//! rendered `(a..b).map(f).collect::<Vec<_>>()`, and `collect` sizes its vector
-//! from the range: on a span no machine can hold it panicked with
-//! `capacity overflow` (exit 101, a Rust panic message on stderr), where the
-//! wasm leg and `almide_rt_list_range` itself abort with C-197's
-//! `Error: out of memory` (exit 1). The chain now fills one vector reserved
-//! for the span with `try_reserve_exact` and the C-197 abort — the reservation
-//! the runtime twin makes — and then extends it from the counted range.
-//!
-//! ## Family completeness rule
-//!
-//! Covered — one row per already-counted collecting shape in `ROWS`, each
-//! asserted on the emitted shape, on its output, and on its huge-span abort,
-//! native byte-identical to wasm: a `list.range(a, b)` source collected after
-//! steps that keep the length (`map`, `enumerate`), so the span IS the
-//! result's length.
-//!
-//! Deliberately left out (asserted in `left_out_shapes_are_unchanged`):
-//! - `list.range` collected after a length-changing step (`filter`,
-//!   `filter_map`, `flat_map`, `take`): there is no span to reserve, and
-//!   `collect` reserves only the step's lower bound, so it never sizes from
-//!   the span and has no capacity panic to replace.
-//! - the literal `a..<b` and `a...b` collected: they keep the built head
-//!   (`range_literal_fold_bounds`), whose reservation is already the C-197
-//!   abort. Counting that outer head was measured and not taken: it made the
-//!   idiom spellings 12–20% slower under LLVM's generic aarch64 tuning
-//!   (research/benchmark/perf/spectralnorm/README.md).
-//! - fold-shaped collectors: they build no vector, so they have no failure
-//!   form to align.
-//! - `list.enumerate(list.range(a, b))` with nothing after it: a runtime call,
-//!   not a chain; it already aborts through `almide_rt_list_range`.
 use std::process::Command;
 
 fn almide() -> String {
     std::env::var("ALMIDE_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_almide").to_string())
 }
 
-/// `(name, result type, chain over the span 0..n, expected output for n = 4
-/// and n = -2)`.
 const ROWS: &[(&str, &str, &str, &str)] = &[
     ("range_map", "List[Int]", "list.map(list.range(0, n), (i) => i * 2)", "[0, 2, 4, 6] []"),
     (
@@ -57,8 +20,6 @@ const ROWS: &[(&str, &str, &str, &str)] = &[
     ),
 ];
 
-/// 2^62: `try_reserve_exact` refuses it before allocating on every machine,
-/// and the wasm leg's i32 floor is far below it, so the abort costs nothing.
 const HUGE: &str = "4611686018427387904";
 
 fn program(ty: &str, chain: &str, n: &str) -> String {
@@ -90,7 +51,6 @@ fn fn_body<'a>(rust: &'a str, name: &str) -> &'a str {
     rust[i..].split("\n}\n").next().unwrap()
 }
 
-/// Build `src` on both legs and run each, returning (native, wasm).
 fn run_both(dir: &std::path::Path, tag: &str, src: &str) -> (Run, Run) {
     let path = dir.join(format!("{tag}.almd"));
     std::fs::write(&path, src).unwrap();
@@ -125,14 +85,6 @@ fn assert_same(tag: &str, n: &Run, w: &Run) {
     );
 }
 
-/// Where the certified v1 render ships a row (since the `${xs}` repr cells,
-/// #4006, it renders `range_map`), its text is the shipped one. Since #4006's
-/// direct range source it counts the span instead of building it, like v0, so
-/// it reserves its result the way the runtime does — `try_reserve_exact` and
-/// C-197's abort — and never sizes a vector with `with_capacity` or a sized
-/// `collect`, so it has no capacity panic either. The shape check below stays
-/// on the v0 codegen, the fallback every row v1 walls on ships; the huge-span
-/// run compares what ships.
 #[test]
 fn a_row_the_v1_render_ships_reserves_its_span_through_the_aborting_reservation() {
     for (name, ty, chain, _) in ROWS {
@@ -175,8 +127,6 @@ fn every_row_prints_the_same_on_both_legs() {
     }
 }
 
-/// The span no machine holds: both legs print what ran before it, then abort
-/// with C-197's message and exit 1 — never a Rust `capacity overflow` panic.
 #[test]
 fn every_row_aborts_the_same_on_a_huge_span() {
     let dir = tempfile::tempdir().unwrap();
@@ -190,10 +140,6 @@ fn every_row_aborts_the_same_on_a_huge_span() {
     }
 }
 
-/// The family's left-out cells keep their shapes: a filtered `list.range`
-/// still collects without a span reservation, a range literal keeps its
-/// built head when collected and counts when folded, and the enumerate
-/// adapter keeps its `.enumerate()` index.
 #[test]
 fn left_out_shapes_are_unchanged() {
     let dir = tempfile::tempdir().unwrap();

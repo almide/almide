@@ -1,35 +1,3 @@
-//! E110, phase 2 (row 22, #4232): request data decoded by hand into a type
-//! that is also sent out.
-//!
-//! Phase 1 judges the stdlib's own request-decode path: `http.decode_json[T]`
-//! is an `@input_sink`, and its `T` must be an input type (a `: Decode` type
-//! that is not also `Encode`). A handler that parses the body itself,
-//! `User.decode(json.parse(http.body(req))!)`, never calls the sink, so
-//! the checker never saw it. This pass follows request data the way E109
-//! follows an effect: through bindings, patterns, containers, closures and
-//! user helpers, to the place it is decoded.
-//!
-//! - **Source.** A value whose type is an *untrusted-input type*: the
-//!   declared parameter type of an `@input_sink` fn (`http.decode_json(req:
-//!   HttpRequest)` makes `HttpRequest` one). Read off the declarations of
-//!   the modules the program reaches, never a list of names. Everything a
-//!   call computes from such a value (`http.body(req)`, `json.parse(..)`,
-//!   `value.*`) carries the taint; a user helper carries it exactly where its
-//!   body does (a per-parameter summary, solved to a fixpoint).
-//! - **Sink.** A call of a `Decode` requirement (`T.decode`,
-//!   `T.decode_strict`) whose `T` is also sent out — its protocol closure
-//!   holds `Encode` — or is an input type holding such a record at any depth,
-//!   or is a type parameter of a fn that is not itself `@input_sink` (its
-//!   callers' types are then never judged).
-//! - **Verdict.** A source reaching a sink is E110 at the decode site, or at
-//!   the call that hands request data to a helper that decodes it.
-//!
-//! The body of an `@input_sink` fn is not judged here: its type parameters
-//! are judged at each of its call sites by the checker (phase 1).
-//!
-//! Like E109 the analysis runs on the lowered program, before the optimizer,
-//! on every route (`check`, `build`, `run`, `test`, both targets).
-
 use std::collections::{HashMap, HashSet};
 
 use almide_base::intern::Sym;
@@ -74,21 +42,17 @@ pub struct HandDecodeViolation {
     pub site: Option<Span>,
 }
 
-/// A sink some parameter of a fn reaches.
 #[derive(Debug, Clone)]
 struct Hit {
     why: HandDecode,
     decode: String,
-    /// The calls between the parameter and the decode, outermost first.
     via: Vec<String>,
     site: Option<Span>,
 }
 
 #[derive(Debug, Clone, Default)]
 struct Summary {
-    /// Parameter `i` flows to the return value.
     ret_from: Vec<bool>,
-    /// Parameter `i` reaches a sink.
     sink_from: Vec<Option<Hit>>,
 }
 
@@ -99,11 +63,7 @@ struct FnEntry<'a> {
 
 struct TypeInfo<'a> {
     decl: &'a IrTypeDecl,
-    /// The declaring module (`None`: the entry file). A name written inside
-    /// this declaration resolves in this module first (#4884).
     module: Option<&'a str>,
-    /// Declared by a bundled stdlib module: a leaf value with no input
-    /// surface of its own.
     stdlib: bool,
 }
 
@@ -149,10 +109,6 @@ impl<'a> Cx<'a> {
         }
     }
 
-    /// #4884: a type by its nominal identity — the canonical name the
-    /// checker typed it with (`acct.User` for a module's, `User` for the
-    /// entry's), or a bare name written inside a declaration of module `ctx`,
-    /// which is that module's own. Never another module's same-named type.
     fn type_info(&self, name: &str, ctx: Option<&str>) -> Option<&TypeInfo<'a>> {
         self.types.get(name).or_else(|| {
             let m = ctx.filter(|_| !name.contains('.'))?;
@@ -160,7 +116,6 @@ impl<'a> Cx<'a> {
         })
     }
 
-    /// The canonical name `name` resolves to (see `type_info`).
     fn type_key(&self, name: &str, ctx: Option<&str>) -> Option<String> {
         let info = self.type_info(name, ctx)?;
         let bare = last_segment(info.decl.name.as_str());
@@ -170,8 +125,6 @@ impl<'a> Cx<'a> {
         })
     }
 
-    /// `Some("Codec")` / `Some("Encode")` when the type's declared protocol
-    /// closure holds `Encode`.
     fn sent_out_as(&self, name: &str) -> Option<&'static str> {
         let declared: Vec<Sym> = self.type_info(name, None)?.decl.deriving.clone().unwrap_or_default();
         if !declared.iter().any(|p| protocol_closure(p.as_str()).contains(&ENCODE_PROTOCOL)) {
@@ -183,7 +136,6 @@ impl<'a> Cx<'a> {
             .unwrap_or(ENCODE_PROTOCOL))
     }
 
-    /// `outer` is a canonical name (`type_key`).
     fn nested_sent_out(&self, outer: &str, seen: &mut HashSet<String>) -> Option<HandDecode> {
         if !seen.insert(outer.to_string()) {
             return None;
@@ -227,11 +179,6 @@ impl<'a> Cx<'a> {
         None
     }
 
-    /// The verdict on a call of `name` inside `holder`: `Some` when `name`
-    /// is a `Decode` requirement of a type that may not take request data.
-    /// #4884: the decoded type is the one the checker typed the call's
-    /// result with (`Result[T, String]`), never the spelling before the dot,
-    /// which another module may declare too.
     fn sink(&self, name: &str, holder: &FnEntry<'a>, ret: &Ty) -> Option<HandDecode> {
         let (ty, method) = name.rsplit_once('.')?;
         if !self.decode_methods.iter().any(|m| m == method) {
@@ -267,7 +214,6 @@ fn qualified(e: &FnEntry<'_>) -> String {
     }
 }
 
-/// The nominal types a field type names, through the standard containers.
 fn leaf_nominals(ty: &Ty, out: &mut Vec<Sym>) {
     match ty {
         Ty::Named(n, args) => {
@@ -281,14 +227,10 @@ fn leaf_nominals(ty: &Ty, out: &mut Vec<Sym>) {
     }
 }
 
-/// One function's taint walk: the variables request data reaches, solved to
-/// a fixpoint over the body, and the sinks it reaches.
 struct Walk<'c, 'a> {
     cx: &'c Cx<'a>,
     summaries: &'c [Summary],
     entry: &'c FnEntry<'a>,
-    /// Values of an untrusted-input type are sources (the judging run);
-    /// off for a summary run, which seeds one parameter only.
     source_mode: bool,
     tainted: HashSet<VarId>,
     changed: bool,
@@ -306,7 +248,6 @@ impl<'c, 'a> Walk<'c, 'a> {
         es.iter().any(|e| self.taint(e))
     }
 
-    /// Does `e`'s value carry request data?
     fn taint(&self, e: &IrExpr) -> bool {
         if self.source_mode && self.cx.is_source(&e.ty) {
             return true;
@@ -356,8 +297,6 @@ impl<'c, 'a> Walk<'c, 'a> {
 
     fn call(&mut self, target: &CallTarget, args: &[IrExpr], ret: &Ty, site: Option<Span>) {
         let (cx, summaries) = (self.cx, self.summaries);
-        // The sink first: a derived `User.decode` is also a fn of the
-        // program, and its summary must not stand in for the verdict.
         if let CallTarget::Named { name } = target
             && let Some(why) = cx.sink(name.as_str(), self.entry, ret)
         {
@@ -387,7 +326,6 @@ impl<'c, 'a> Walk<'c, 'a> {
             CallTarget::Computed { callee } => self.taint(callee),
             _ => false,
         };
-        // A higher-order stdlib call hands its data to the callbacks.
         if tainted_in {
             for a in args {
                 self.mark_lambda_params(a);
@@ -395,7 +333,6 @@ impl<'c, 'a> Walk<'c, 'a> {
         }
     }
 
-    /// Bind and judge until no variable is added.
     fn solve(&mut self, body: &IrExpr) {
         loop {
             self.changed = false;
@@ -487,8 +424,6 @@ impl IrVisitor for Walk<'_, '_> {
     }
 }
 
-/// Does any user fn name a `Decode` requirement at all? Most programs do
-/// not, and then there is nothing to judge.
 struct NamesDecode<'d> {
     methods: &'d [String],
     found: bool,
@@ -512,7 +447,6 @@ impl IrVisitor for NamesDecode<'_> {
     }
 }
 
-/// The modules a program reaches through a call target.
 struct ModulesCalled(HashSet<String>);
 
 impl IrVisitor for ModulesCalled {
@@ -553,7 +487,6 @@ pub fn hand_decode_violations(program: &IrProgram) -> Vec<HandDecodeViolation> {
     judge(&cx, &summaries)
 }
 
-/// The Decode protocol's method names, the strict decode among them.
 fn decode_method_names() -> Vec<String> {
     let mut decode_methods: Vec<String> = builtin_protocol(DECODE_PROTOCOL)
         .map(|p| p.method_names())
@@ -564,8 +497,6 @@ fn decode_method_names() -> Vec<String> {
     decode_methods
 }
 
-/// The fns that are judged: the entry's and every user module's. A bundled
-/// module's fns are called as opaque transforms.
 fn judged_fns(program: &IrProgram) -> Vec<FnEntry<'_>> {
     let entry = program.functions.iter().map(|f| FnEntry { module: None, f });
     let modules = program
@@ -576,10 +507,6 @@ fn judged_fns(program: &IrProgram) -> Vec<FnEntry<'_>> {
     entry.chain(modules).collect()
 }
 
-/// Sources: the declared parameter types of every stdlib `@input_sink` fn in
-/// the modules the program reaches. A user's own `@input_sink` fn names a
-/// sink, not a source: its parameter (often a plain `String`) is not request
-/// data by declaration.
 fn source_types(program: &IrProgram, fns: &[FnEntry<'_>]) -> Vec<Ty> {
     let mut reached: HashSet<String> = program.used_stdlib_modules.iter().cloned().collect();
     reached.extend(program.modules.iter().map(|m| m.name.to_string()));
@@ -599,15 +526,11 @@ fn source_types(program: &IrProgram, fns: &[FnEntry<'_>]) -> Vec<Ty> {
     sources
 }
 
-/// Every declared type by its nominal identity: the entry's by its name, a
-/// module's by `module.Name`.
 fn type_table(program: &IrProgram) -> HashMap<String, TypeInfo<'_>> {
     let mut types: HashMap<String, TypeInfo<'_>> = HashMap::new();
     for d in &program.type_decls {
         types.entry(d.name.to_string()).or_insert(TypeInfo { decl: d, module: None, stdlib: false });
     }
-    // #4884: a module's type only under `module.Name` — its nominal identity.
-    // Under its bare name it shadowed (or was shadowed by) another module's.
     for m in &program.modules {
         let stdlib = almide_lang::stdlib_info::is_bundled_module(m.name.as_str());
         for d in &m.type_decls {
@@ -618,8 +541,6 @@ fn type_table(program: &IrProgram) -> HashMap<String, TypeInfo<'_>> {
     types
 }
 
-/// Each judged fn's index by `(module, name)`, a module fn also by its last
-/// segment.
 fn fn_keys(fns: &[FnEntry<'_>]) -> HashMap<(Option<String>, String), usize> {
     let mut by_key = HashMap::new();
     for (i, e) in fns.iter().enumerate() {
@@ -635,14 +556,12 @@ fn judged(e: &FnEntry<'_>) -> bool {
     !has_attr(e.f, INPUT_SINK_ATTR)
 }
 
-/// Per-parameter summaries, to a fixpoint (a summary only grows).
 fn solve_summaries(cx: &Cx<'_>) -> Vec<Summary> {
     let mut summaries: Vec<Summary> = cx
         .fns
         .iter()
         .map(|e| Summary { ret_from: vec![false; e.f.params.len()], sink_from: vec![None; e.f.params.len()] })
         .collect();
-    // Each pass only grows a summary, so this stops.
     loop {
         if !summarize_once(cx, &mut summaries) {
             break;
@@ -651,7 +570,6 @@ fn solve_summaries(cx: &Cx<'_>) -> Vec<Summary> {
     summaries
 }
 
-/// One pass over every judged fn's parameters; whether a summary grew.
 fn summarize_once(cx: &Cx<'_>, summaries: &mut [Summary]) -> bool {
     let mut grew = false;
     for (ix, e) in cx.fns.iter().enumerate().filter(|(_, e)| judged(e)) {
@@ -677,7 +595,6 @@ fn summarize_once(cx: &Cx<'_>, summaries: &mut [Summary]) -> bool {
     grew
 }
 
-/// The judging run: untrusted-input values are the sources.
 fn judge(cx: &Cx<'_>, summaries: &[Summary]) -> Vec<HandDecodeViolation> {
     let mut out = Vec::new();
     let mut seen: HashSet<(String, usize, usize)> = HashSet::new();

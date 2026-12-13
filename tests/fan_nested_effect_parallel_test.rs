@@ -1,16 +1,3 @@
-//! #2594: a `fan.map` whose callback is an effect fn runs in parallel on
-//! native when that fn's only effect is a nested fan over proven work. Before,
-//! every effect callback took the sequential runtime, so a map of maps
-//! (`fan.map(xs, (x) => inner(x))` with `inner` fanning out itself) ran its
-//! outer elements one at a time (docs/benchmarks/fan-floor.md, `nest`).
-//!
-//! The fan view of the purity analysis (pass_stream_fusion `Purity::for_fan`)
-//! admits an `effect fn` whose body reaches nothing but proven fns, nested
-//! `fan`s and `!`. A fn that reaches any effect module call, here
-//! `env.sleep_ms`, directly or through another fn, stays sequential, so the
-//! order of its effects is unchanged. This test pins the routing in the
-//! generated Rust, and that the parallel output is byte-identical to the
-//! sequential run and to wasm. It times nothing, so it cannot flake.
 use std::process::Command;
 
 const SOURCE: &str = r#"import env
@@ -47,7 +34,6 @@ effect fn main() -> Unit = {
 
 fn almide(args: &[&str], file: &std::path::Path, env: Option<(&str, &str)>) -> String {
     let mut c = Command::new(env!("CARGO_BIN_EXE_almide"));
-    // `run` takes the file after the subcommand; emission is `almide <file> --target rust`.
     match args.split_first() {
         Some((&"run", rest)) => c.arg("run").arg(file).args(rest),
         _ => c.arg(file).args(args),
@@ -67,7 +53,6 @@ fn an_effect_callback_that_only_fans_out_routes_parallel_and_one_that_sleeps_doe
     std::fs::write(&file, SOURCE).expect("source");
     let rust = almide(&["--target", "rust"], &file, None);
     let main = rust.split("fn __almide_main").nth(1).expect("main is emitted");
-    // a, b and e reach only nested fans; c and d reach env.sleep_ms.
     assert_eq!(main.matches("almide_rt_fan_map_par(").count(), 3, "a, b and e route parallel:\n{main}");
     assert_eq!(main.matches("almide_rt_fan_map(").count(), 2, "c and d stay sequential:\n{main}");
     let parallel = almide(&["run"], &file, None);

@@ -1,20 +1,3 @@
-// ── faithfulness over the read shapes (#3259) ──
-// `gen_wellformed` draws no prims and no calls, so it never compared the
-// certificate and `verify_ownership` on a dereference or a call handle
-// argument — the shapes #3233 added to the certificate. This generator draws
-// them: addresses built from a handle (`prim.handle` + offset, `ElemAddr`),
-// `LoadHandle` / `Load` / `Store` through an address made EARLIER (so the
-// object may have been freed in between), direct loads through a handle, and
-// `Call` handle args — over owned objects and a borrowed heap param. #3261:
-// the loaded CHILD handles are reused — read, dereferenced, loaded from, and
-// `Dup`'d (a reference of the frame's own on the child). #3263: a child
-// loaded through an `ElemAddr` address is reused like any other, and a call
-// arg may be any handle — one released while a sibling keeps its object, or a
-// `prim.handle` carrier — since both sides now check a call arg per object.
-
-/// The generator state: the op list, the live owned handles, which object each
-/// handle denotes, the address pool, the raw loaded children, and the
-/// `prim.handle` carriers.
 struct ReadGen {
     st: u64,
     next: u32,
@@ -41,13 +24,10 @@ impl ReadGen {
         Some(pool[(next_rand(&mut self.st) as usize) % pool.len()])
     }
 
-    /// Every handle that denotes an object (live or not), plus the param.
     fn handles(&self) -> Vec<ValueId> {
         self.obj.keys().copied().collect()
     }
 
-    /// The call-arg pool: every handle, live or released, every raw child and
-    /// every `prim.handle` carrier.
     fn call_arg_pool(&self) -> Vec<ValueId> {
         let mut pool = self.handles();
         pool.extend(self.children.iter().copied());
@@ -83,8 +63,6 @@ impl ReadGen {
         self.ops.push(Op::Drop { v });
     }
 
-    /// `prim.handle(h) + off`, or `ElemAddr(h, idx)` (which reads the list's
-    /// bounds, so it is itself a dereference), kept for a later load.
     fn address(&mut self) {
         let mut pool = self.handles();
         pool.extend(self.children.iter().copied());
@@ -101,8 +79,6 @@ impl ReadGen {
         self.addrs.push(a);
     }
 
-    /// A load or store through an address from the pool, or directly through a
-    /// handle, a raw child or a carrier. A `LoadHandle` result joins the child pool.
     fn deref(&mut self) {
         let mut pool = self.addrs.clone();
         pool.extend(self.handles());
@@ -123,20 +99,16 @@ impl ReadGen {
         }
     }
 
-    /// A runtime call borrowing one handle.
     fn call(&mut self) {
         let Some(v) = self.pick(&self.call_arg_pool()) else { return };
         self.ops.push(Op::Call { dst: None, func: RtFn::PrintStr, args: vec![CallArg::Handle(v)], result: None });
     }
 
-    /// #3321: `MakeUnique` on a live handle — on a `Dup` of the param or of a
-    /// raw child it copies, and the handle owns the copy from here.
     fn make_unique(&mut self) {
         let Some(v) = self.pick(&self.live.clone()) else { return };
         self.ops.push(Op::MakeUnique { v });
     }
 
-    /// A `Borrow` of a live handle or a raw child.
     fn borrow(&mut self) {
         let mut pool = self.live.clone();
         pool.extend(self.children.iter().copied());
@@ -144,15 +116,7 @@ impl ReadGen {
         self.ops.push(Op::Borrow { v });
     }
 
-    /// #3269: rebind a slot (`xs = list.set(xs, i, v)`): a new block, the
-    /// old block's `Drop`, the `SetLocal`. The slot keeps its handle, now on the
-    /// new block; the old block's children are no longer kept by the slot.
     fn rebind(&mut self) {
-        // A slot no other handle ever denoted: a `Dup` of it (live or
-        // released) is a handle on the old block after the rebind, which the
-        // certificate's per-object line cannot tell from the slot (the
-        // existing per-handle difference); a view of it (child, address,
-        // carrier) is what this step exercises.
         let slots: Vec<ValueId> = self
             .live
             .iter()
@@ -167,8 +131,6 @@ impl ReadGen {
     }
 
     fn step(&mut self) {
-        // The high bits: the LCG's low three bits cycle with period 8, so a
-        // `% 8` on them never draws some arms between the other draws.
         match (next_rand(&mut self.st) >> 33) % 9 {
             0 => self.alloc(),
             1 => self.dup(),
@@ -206,8 +168,6 @@ fn gen_reads(seed: u64) -> MirFunction {
     for _ in 0..steps {
         g.step();
     }
-    // Usually release what is left, so most draws are leak-free and the read
-    // checks decide the verdict.
     if next_rand(&mut g.st) % 4 != 0 {
         for v in std::mem::take(&mut g.live) {
             g.ops.push(Op::Drop { v });
@@ -217,12 +177,6 @@ fn gen_reads(seed: u64) -> MirFunction {
     MirFunction { name: "reads".into(), params, ops: g.ops, ..Default::default() }
 }
 
-/// #3267: the read shapes around one two-armed `if`. The generator's pools
-/// are NOT scoped to the path, so an arm reads handles the other arm defined
-/// and the code after the join reads handles one arm defined: both sides must
-/// reject those, and agree everywhere else.
-/// A cut never splits a rebind (`Alloc new; Drop l; SetLocal l = new`) across
-/// a branch boundary: the lowering emits the three together.
 fn whole_rebind_cut(ops: &[Op], mut k: usize) -> usize {
     let is_set = |i: usize| matches!(ops.get(i), Some(Op::SetLocal { .. }));
     if is_set(k + 1) {
@@ -237,7 +191,6 @@ fn gen_branch_reads(seed: u64) -> MirFunction {
     let mut f = gen_reads(seed);
     let mut st = seed.wrapping_add(11);
     let n = f.ops.len();
-    // Cut the body into prefix / then / else / suffix at three points.
     let mut cuts: Vec<usize> = (0..3).map(|_| whole_rebind_cut(&f.ops, (next_rand(&mut st) as usize) % (n + 1))).collect();
     cuts.sort_unstable();
     let c = ValueId(10_000);
@@ -294,15 +247,9 @@ fn certificate_verdict_matches_verify_ownership_on_reads() {
             rejected += 1;
         }
     }
-    // The corpus spans both verdicts.
     assert!(accepted > 400 && rejected > 400, "accepted {accepted}, rejected {rejected}");
 }
 
-/// #3261: a `LoadHandle` CHILD (a payload loaded through an address into its
-/// parent) is live while its parent is, or while a reference the frame took
-/// on it (`Dup`) is held. A raw read probes the child's own line when that is
-/// positive, else its parent's — so both sides reject a raw read after the
-/// parent's last release, and both accept it while a `Dup` keeps the child.
 #[test]
 fn loaded_child_reads_agree_with_verify_ownership() {
     let (o, h, off, addr, c, d) = (ValueId(0), ValueId(1), ValueId(2), ValueId(3), ValueId(4), ValueId(5));
@@ -319,37 +266,28 @@ fn loaded_child_reads_agree_with_verify_ownership() {
         ops.extend(tail);
         func(ops)
     };
-    // A raw read after the parent's last release: rejected by both.
     let raw = case(vec![Op::Drop { v: o }, read()]);
     assert_eq!(ownership_certificate(&raw), "ibdb\n");
     assert!(!cert_all_balanced(&ownership_certificate(&raw)));
     assert!(verify_ownership(&raw).is_err());
-    // A Dup keeps the child: the raw read probes the child's own line.
     let kept = case(vec![Op::Dup { dst: d, src: c }, Op::Drop { v: o }, read(), Op::Drop { v: d }]);
     assert_eq!(ownership_certificate(&kept), "ibbd\nabd\n");
     assert!(cert_all_balanced(&ownership_certificate(&kept)));
     assert_eq!(verify_ownership(&kept), Ok(()));
-    // The Dup released too: nothing keeps the child, rejected by both.
     let gone = case(vec![Op::Dup { dst: d, src: c }, Op::Drop { v: d }, Op::Drop { v: o }, read()]);
     assert_eq!(ownership_certificate(&gone), "ibbdb\nad\n");
     assert!(!cert_all_balanced(&ownership_certificate(&gone)));
     assert!(verify_ownership(&gone).is_err());
-    // A Dup of a child whose parent is gone reads a freed block.
     let late = case(vec![Op::Drop { v: o }, Op::Dup { dst: d, src: c }, Op::Drop { v: d }]);
     assert_eq!(ownership_certificate(&late), "ibdb\nad\n");
     assert!(!cert_all_balanced(&ownership_certificate(&late)));
     assert!(verify_ownership(&late).is_err());
-    // The poisoned certificate is `gone`'s witness.
     assert_eq!(
         ownership_certificate(&gone),
         include_str!("../../../proofs/poisoned-certs/3261-loaded-child-after-parent-free.cert")
     );
 }
 
-/// #3261: a `Dup` of a GRANDCHILD (loaded through the raw child) keeps the
-/// grandchild, not the child. `verify_ownership` counted every child `Dup` on
-/// the root parent, so it read the raw child as live after the parent was
-/// freed; both sides now reject the read.
 #[test]
 fn a_grandchild_dup_does_not_keep_the_child() {
     let v = ValueId;
@@ -370,18 +308,12 @@ fn a_grandchild_dup_does_not_keep_the_child() {
     assert_eq!(ownership_certificate(&f), "ibbbdb\nad\n");
     assert!(!cert_all_balanced(&ownership_certificate(&f)));
     assert!(verify_ownership(&f).is_err());
-    // Reading the GRANDCHILD there is fine: its own Dup holds it.
     let mut ok = f.clone();
     ok.ops[10] = Op::Call { dst: None, func: RtFn::PrintStr, args: vec![CallArg::Handle(v(7))], result: None };
     assert!(cert_all_balanced(&ownership_certificate(&ok)));
     assert_eq!(verify_ownership(&ok), Ok(()));
 }
 
-/// #3263: a `prim.handle` carrier of a raw child, passed as a call arg. Both
-/// sides accept it while the child's parent is live (`string.eq(prim.handle
-/// (child))` in every derived `eq`), and both reject it after the parent's
-/// last release. The certificate used to miss the second case: the carrier
-/// sits only in `addr_of`, so its call-arg probe found no line.
 #[test]
 fn a_child_carrier_call_arg_is_probed_on_the_child() {
     let v = ValueId;
@@ -403,10 +335,6 @@ fn a_child_carrier_call_arg_is_probed_on_the_child() {
     assert!(verify_ownership(&freed).is_err());
 }
 
-/// #3263: a child loaded through an `ElemAddr` address is tracked like one
-/// loaded through `prim.handle + off`. Over a borrowed list param (every
-/// `__list_dec_go` / `__list_enc_go`) a call on the element is fine; over an
-/// owned list it is fine until the list's last release.
 #[test]
 fn an_elem_addr_child_is_tracked() {
     let v = ValueId;
@@ -431,12 +359,6 @@ fn an_elem_addr_child_is_tracked() {
     assert!(verify_ownership(&freed).is_err());
 }
 
-/// #3267: a handle the then arm defines, read in the else arm. The guard err
-/// arm of a `mut`-param effect fn wrote back the then arm's copy-on-write
-/// clone, a value the err path never computes. The certificate's handle map
-/// was not scoped to the path, so the else arm's `Dup` counted on the param
-/// (`adad`, accepted). The maps now restart at each arm: the read lands on the
-/// out-of-path handle's own line at count 0 (`bad`), and both sides reject.
 #[test]
 fn a_handle_from_the_other_arm_is_not_defined() {
     let v = ValueId;
@@ -462,18 +384,11 @@ fn a_handle_from_the_other_arm_is_not_defined() {
     );
     assert!(!cert_all_balanced(&ownership_certificate(&cross)));
     assert!(verify_ownership(&cross).is_err());
-    // The else arm reading the param itself is fine on both sides.
     let own = f(p);
     assert!(cert_all_balanced(&ownership_certificate(&own)));
     assert_eq!(verify_ownership(&own), Ok(()));
 }
 
-/// #3269: a child loaded from a slot's block, read after the slot is rebound
-/// (`xs = list.set(xs, 2, v)` under its bounds check: the new block, the old
-/// block's `Drop`, the `SetLocal`). The slot's line carries the new block's
-/// `i`, so it never reaches 0 and the child's probe landed on a positive line
-/// although the block the child lives in was freed (accepted). A rebind ends
-/// the old block's children: the read lands on the child's own line at 0.
 #[test]
 fn a_child_of_a_rebound_slot_dies_with_the_old_block() {
     let v = ValueId;
@@ -513,7 +428,6 @@ fn a_child_of_a_rebound_slot_dies_with_the_old_block() {
         let cert = ownership_certificate(&gone);
         assert!(!cert_all_balanced(&cert), "in_branch {in_branch}: {cert:?}");
         assert!(verify_ownership(&gone).is_err(), "in_branch {in_branch}");
-        // A `Dup` of the child keeps it across the rebind on both sides.
         let held = f(true, in_branch);
         assert!(cert_all_balanced(&ownership_certificate(&held)), "in_branch {in_branch}: {:?}", ownership_certificate(&held));
         assert_eq!(verify_ownership(&held), Ok(()), "in_branch {in_branch}");
@@ -524,11 +438,6 @@ fn a_child_of_a_rebound_slot_dies_with_the_old_block() {
     );
 }
 
-/// #3279: a module-global slot root. `LoadHandle` of the slot's constant
-/// address yields a handle the slot holds; the lowering `Dup`s it to read the
-/// global, or `MakeUnique`s it and stores it back. The certificate counts it
-/// as a line with no `i` (a root kept alive outside the frame), and
-/// `verify_ownership` as a borrowed root, while the slot keeps it.
 #[test]
 fn a_global_slot_load_is_a_borrowed_root() {
     let v = ValueId;
@@ -537,7 +446,6 @@ fn a_global_slot_load_is_a_borrowed_root() {
     let read = func(vec![slot(0), load.clone(), Op::Dup { dst: v(2), src: v(1) }, Op::Drop { v: v(2) }]);
     assert!(cert_all_balanced(&ownership_certificate(&read)));
     assert_eq!(verify_ownership(&read), Ok(()));
-    // The in-place write: unique the slot's block, store it back, mutate it.
     let call = |h: u32| Op::Call { dst: None, func: RtFn::PrintStr, args: vec![CallArg::Handle(v(h))], result: None };
     let write = func(vec![
         slot(0),
@@ -550,9 +458,6 @@ fn a_global_slot_load_is_a_borrowed_root() {
     ]);
     assert!(cert_all_balanced(&ownership_certificate(&write)));
     assert_eq!(verify_ownership(&write), Ok(()));
-    // The slot no longer keeps the handle after a call (which may reassign
-    // the global) or after another value is stored in it: a read then is
-    // rejected (stricter than the certificate, which has no slot model).
     let after_call = func(vec![slot(0), load.clone(), call(9), Op::Dup { dst: v(2), src: v(1) }, Op::Drop { v: v(2) }]);
     assert!(verify_ownership(&after_call).is_err());
     let after_store = func(vec![
@@ -567,12 +472,6 @@ fn a_global_slot_load_is_a_borrowed_root() {
     assert!(verify_ownership(&after_store).is_err());
 }
 
-/// #3279: a heap branch result stored into a container slot without a
-/// `Consume` (a list element built from an `if`). The arms move their values
-/// into the merge, and the merge's value moves on into the list, which
-/// releases it: the certificate opens no line for the merge dst, and
-/// `verify_ownership` no longer owns it (it reported a leak). A merge that is
-/// released afterwards still owns its reference on both sides.
 #[test]
 fn a_merge_stored_into_a_container_holds_no_reference() {
     let v = ValueId;
@@ -607,12 +506,6 @@ fn a_merge_stored_into_a_container_holds_no_reference() {
     assert_eq!(verify_ownership(&released), Ok(()));
 }
 
-/// #3279: an arm rebinds a `var` slot onto a `Dup` of a payload loaded before
-/// the branch (the C-132 write-back), the other arm keeps the slot's old
-/// object. Both paths leave the slot holding one reference; per object the
-/// arms disagree, and neither object is arm-fresh. The certificate's slot line
-/// balances; `verify_ownership` moves the slot's reference onto a slot object
-/// and agrees. Rebinding without releasing the old object is rejected by both.
 #[test]
 fn a_slot_rebound_onto_a_pre_branch_payload_balances() {
     let v = ValueId;
@@ -645,10 +538,6 @@ fn a_slot_rebound_onto_a_pre_branch_payload_balances() {
     assert!(verify_ownership(&leak).is_err());
 }
 
-/// #3298: a loop that rebinds a BORROWED param slot functionally (`m =
-/// map.set(m, …)` in a tail-recursive `mut` fn): `Drop p; SetLocal p = new`.
-/// The first iteration's drop releases the caller's reference. The slot fold
-/// read the param's line as `(id)` — rc-preserving from 0 — and certified it.
 fn borrowed_slot_loop(precopy: bool) -> MirFunction {
     let v = ValueId;
     let (p, c, n) = (v(0), v(1), v(2));
@@ -683,7 +572,6 @@ fn a_loop_slot_rooted_at_a_borrowed_param_is_not_folded() {
     );
     assert!(!cert_all_balanced(&ownership_certificate(&bad)));
     assert!(verify_ownership(&bad).is_err());
-    // The lowering's pre-loop copy: the slot owns its first object.
     let good = borrowed_slot_loop(true);
     assert!(cert_all_balanced(&ownership_certificate(&good)), "{}", ownership_certificate(&good));
     assert_eq!(verify_ownership(&good), Ok(()));
@@ -691,12 +579,6 @@ fn a_loop_slot_rooted_at_a_borrowed_param_is_not_folded() {
 
 include!("certificate_c_gen_loops.rs");
 
-/// #3321: a copy-on-write `Dup` of a borrowed param, `MakeUnique`d (so it
-/// owns a fresh block), released, then read — or `Dup`'d again and moved out.
-/// The `Dup` put the copy on the param's line, which no read probe watches (the
-/// caller keeps the param's block alive), so both shapes certified while
-/// `verify_ownership` rejected them. `MakeUnique` now gives the copy its own
-/// `i`-born line: the read is probed and the late `Dup` is a resurrection.
 #[test]
 fn a_released_copy_on_write_dup_is_not_read() {
     let v = ValueId;
@@ -709,23 +591,18 @@ fn a_released_copy_on_write_dup_is_not_read() {
         f
     };
     let read = |h: ValueId| Op::Call { dst: None, func: RtFn::PrintStr, args: vec![CallArg::Handle(h)], result: None };
-    // Read while held, then released: fine on both sides.
     let live = f(vec![read(copy), Op::Drop { v: copy }]);
     assert!(cert_all_balanced(&ownership_certificate(&live)), "{:?}", ownership_certificate(&live));
     assert_eq!(verify_ownership(&live), Ok(()));
-    // Read after the release: rejected by both.
     let late_read = f(vec![Op::Drop { v: copy }, read(copy)]);
     assert!(!cert_all_balanced(&ownership_certificate(&late_read)), "{:?}", ownership_certificate(&late_read));
     assert!(verify_ownership(&late_read).is_err());
-    // `Dup` after the release, moved out: the resurrection, rejected by both.
     let late_dup = f(vec![Op::Drop { v: copy }, Op::Dup { dst: again, src: copy }, Op::Consume { v: again }]);
     assert!(!cert_all_balanced(&ownership_certificate(&late_dup)), "{:?}", ownership_certificate(&late_dup));
     assert!(verify_ownership(&late_dup).is_err());
-    // The param itself is still the caller's after the copy's release.
     let param_read = f(vec![Op::Drop { v: copy }, read(p)]);
     assert!(cert_all_balanced(&ownership_certificate(&param_read)), "{:?}", ownership_certificate(&param_read));
     assert_eq!(verify_ownership(&param_read), Ok(()));
-    // The poisoned witness: both late uses after the copy's release.
     let both = f(vec![
         read(p),
         Op::Drop { v: copy },

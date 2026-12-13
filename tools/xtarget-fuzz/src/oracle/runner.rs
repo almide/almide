@@ -1,16 +1,3 @@
-//! Subprocess plumbing for the oracle ladder.
-//!
-//! Every rung shells out to the freshly built `almide` binary (and, for
-//! execution, `wasmtime`) rather than linking the compiler in-process.
-//! This is deliberate: a compiler ICE then crashes a *child* process we
-//! can observe (non-zero exit, panic on stderr), instead of taking down
-//! the fuzzer. It also exercises the exact binary a user runs.
-//!
-//! Per-worker isolation: each worker owns a distinct scratch directory
-//! passed to `almide run`/`build` via `ALMIDE_RUN_PROJECT_DIR`, so the
-//! native cargo build caches do not contend on the shared-`/tmp` flock.
-//! Workers therefore scale across cores.
-
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -52,8 +39,6 @@ impl ProcResult {
     }
 }
 
-/// The first bytes of a wasm "artifact" that is a pointer to its source,
-/// for the embedded host to run (`build_wasm`).
 const EMBEDDED_LEG: &str = "almide-embedded-leg:";
 
 /// Address-space ceiling for a fuzzed program's NATIVE run: wasm32's own
@@ -91,8 +76,6 @@ pub fn killed_by_host_oom(run: &ProcResult) -> bool {
     killed && run.host_oom_kills.is_some_and(|n| n > 0)
 }
 
-/// The host kernel's cumulative out-of-memory kill count (`oom_kill` in
-/// `/proc/vmstat`, Linux 4.13+), or `None` where it cannot be read.
 fn host_oom_kill_count() -> Option<u64> {
     let vmstat = std::fs::read_to_string("/proc/vmstat").ok()?;
     vmstat
@@ -174,13 +157,8 @@ impl Toolchain {
 
     /// `almide build <file> --target wasm -o <out>` — direct WASM emit.
     pub fn build_wasm(&self, file: &Path, out: &Path) -> ProcResult {
-        // A program only the embedded host can serve (ADR-0027 D1): its
-        // "artifact" names the checked source, and `run_wasm` runs it there.
         let src = std::fs::read_to_string(file).unwrap_or_default();
         if crate::generator::needs_embedded(&src) {
-            // `check --target wasm` audits the STOCK artifact, which refuses
-            // these functions (E081) by design; the embedded host's own run
-            // is the build.
             let checked = self.run_almide(&["check", &file.to_string_lossy()]);
             if checked.success() {
                 let _ = std::fs::write(out, format!("{EMBEDDED_LEG}{}", absolute(file).display()));
@@ -233,7 +211,6 @@ impl Toolchain {
     }
 }
 
-/// `cmd` with no inherited environment: `env`, then what `cmd` set itself.
 fn isolated(mut cmd: Command, env: &[(String, String)]) -> Command {
     let own: Vec<(std::ffi::OsString, std::ffi::OsString)> = cmd
         .get_envs()
@@ -246,11 +223,6 @@ fn isolated(mut cmd: Command, env: &[(String, String)]) -> Command {
 }
 
 impl Toolchain {
-    /// The environment every leg's program sees for a run in sandbox `dir`:
-    /// the fixed env and the fixtures' addresses, the temp root beside the
-    /// tree, colourless diagnostics and this worker's project dir (the
-    /// embedded host is `almide` itself, so what it needs its guest sees),
-    /// and the harness's own `PATH` and `HOME`, the same value on every leg.
     fn guest_env(&self, dir: &Path) -> Vec<(String, String)> {
         let mut env: Vec<(String, String)> = super::sandbox::ENV
             .iter()
@@ -271,29 +243,13 @@ impl Toolchain {
                 env.push((k.into(), v));
             }
         }
-        // What `almide run` exports to the program it launches, on either
-        // target (`src/cli/run.rs` `launcher_env`): the embedded leg's host
-        // adds it, so the bare native binary and a stock runtime see it too.
         env.push(("RUST_MIN_STACK".into(), "8388608".into()));
         env.push(("ALMIDE_CWD".into(), absolute(dir).to_string_lossy().into_owned()));
         env
     }
 }
 
-/// The native address-space cap, applied before exec.
 fn native_memory_cap(cmd: &mut Command) {
-    // The address-space cap (#2611). A corpus mutation can raise a loop
-    // bound to 4294967295 around an allocation (seed 578090231173 index
-    // 4323: a fresh Map pushed per iteration). Native then allocates at
-    // GB/s for the whole 30 s budget, well past the runner's 16 GB, and the
-    // hosted runner is shut down ("The runner has received a shutdown
-    // signal", exit 143) with the shard's campaign and upload lost. That
-    // was the shard-loss mechanism on the aarch64 runners, measured with
-    // the in-step sampler: mem_used went from ~1.3 GB to 13.5-15.6 GB with
-    // mem_avail at 297-343 MB in the last sample before every kill.
-    // The wasm leg already has this ceiling (wasm32's 4 GiB), so the cap
-    // gives native the same one, and a program that reaches it is skipped
-    // by the ladder (`native_hit_memory_cap`), never compared.
     #[cfg(unix)]
     unsafe {
         use std::os::unix::process::CommandExt;
@@ -302,16 +258,12 @@ fn native_memory_cap(cmd: &mut Command) {
                 rlim_cur: NATIVE_MEMORY_CAP_BYTES as libc::rlim_t,
                 rlim_max: NATIVE_MEMORY_CAP_BYTES as libc::rlim_t,
             };
-            // Best effort: an OS that refuses the cap runs the program
-            // uncapped, exactly as before.
             let _ = libc::setrlimit(libc::RLIMIT_AS, &lim);
             Ok(())
         });
     }
 }
 
-/// `p` resolved against the current directory: a sandboxed child runs in
-/// another cwd, where a relative program or module path would not resolve.
 fn absolute(p: &Path) -> PathBuf {
     if p.is_absolute() {
         p.to_path_buf()
@@ -345,7 +297,6 @@ impl Toolchain {
             .and_then(|b| String::from_utf8(b).ok())
             .and_then(|s| s.strip_prefix(EMBEDDED_LEG).map(String::from))
         {
-            // Absolute: the run's cwd is its sandbox.
             let almide = absolute(&self.almide);
             return self.run_sandboxed(|_, _| {
                 let mut cmd = Command::new(&almide);
@@ -360,12 +311,7 @@ impl Toolchain {
             cmd.args(super::sandbox::stock_grants(&wasm));
             cmd.arg(format!("--dir={}::.", dir.display()));
             cmd.arg(format!("--dir={}::/tmp", tmp.display()));
-            // `TMPDIR` names the host path on every leg: the guest finds it
-            // preopened at that same path.
             cmd.arg(format!("--dir={}::{}", tmp.display(), tmp.display()));
-            // `ALMIDE_CWD` (the launcher env every leg sees) names the tree's
-            // host path, which the guest resolves relative paths against: it
-            // finds the tree preopened at that same path too.
             let abs = absolute(dir);
             cmd.arg(format!("--dir={}::{}", abs.display(), abs.display()));
             for (k, v) in env {
@@ -377,15 +323,9 @@ impl Toolchain {
         })
     }
 
-    /// Spawn `almide` with the given args under this worker's isolated
-    /// scratch dir.
     fn run_almide(&self, args: &[&str]) -> ProcResult {
         let mut cmd = Command::new(&self.almide);
         cmd.args(args);
-        // A project program (the shape family, #3309) is `<root>/src/x.almd`
-        // under a `<root>/almide.toml`: almide resolves the manifest — and
-        // its path dependencies — from the working directory, so run there.
-        // A loose single file (no `src/` + manifest pair) runs as before.
         if let Some(root) = args
             .iter()
             .find(|a| a.ends_with(".almd"))
@@ -394,30 +334,18 @@ impl Toolchain {
             cmd.current_dir(root);
         }
         cmd.env("ALMIDE_RUN_PROJECT_DIR", &self.scratch);
-        // Force deterministic, colourless diagnostics so captured stderr
-        // is comparable and free of ANSI codes.
         cmd.env("NO_COLOR", "1");
         self.spawn_timed(cmd)
     }
 
-    /// Spawn a command, capture stdout/stderr on dedicated reader
-    /// threads (so a child that fills a pipe buffer never deadlocks),
-    /// and enforce the timeout by polling, killing on overrun.
     fn spawn_timed(&self, cmd: Command) -> ProcResult {
         self.spawn_timed_with(cmd, None)
     }
 
-    /// [`Self::spawn_timed`] with stdin read from `stdin` (null when `None`).
     fn spawn_timed_with(&self, mut cmd: Command, stdin: Option<std::fs::File>) -> ProcResult {
         cmd.stdin(stdin.map(Stdio::from).unwrap_or_else(Stdio::null));
         cmd.stdout(Stdio::piped());
         cmd.stderr(Stdio::piped());
-        // Make the child its own process-GROUP leader, so a timeout kill can
-        // signal the whole tree. `almide run` executes the built program as a
-        // GRANDCHILD: killing only the parent orphaned a hung program, which
-        // kept the stdout pipe open — the reader threads below never saw EOF,
-        // wedging this worker AND the campaign's final join — and leaked the
-        // process forever.
         #[cfg(unix)]
         {
             use std::os::unix::process::CommandExt;
@@ -443,9 +371,6 @@ impl Toolchain {
             }
         };
 
-        // Drain both pipes concurrently on threads. A blocked writer in
-        // the child (full 64 KiB pipe buffer) would otherwise deadlock
-        // the timeout poll — these readers keep the pipes flowing.
         let out_pipe = child.stdout.take();
         let err_pipe = child.stderr.take();
         let out_handle = out_pipe.map(|mut o| {
@@ -471,9 +396,6 @@ impl Toolchain {
                 Ok(Some(_status)) => break false,
                 Ok(None) => {
                     if Instant::now() >= deadline {
-                        // Kill the whole process GROUP (pgid == child pid via
-                        // process_group(0) above): the grandchild program dies
-                        // with the parent, closing every pipe writer.
                         #[cfg(unix)]
                         unsafe {
                             libc::kill(-(child.id() as i32), libc::SIGKILL);
@@ -488,12 +410,8 @@ impl Toolchain {
             }
         };
 
-        // The child is done (or killed) HERE — measure before the reader
-        // joins, which cost nothing extra but are not the program.
         let duration = started.elapsed();
 
-        // Join the readers (they finish once the child's pipe ends close,
-        // which the kill above guarantees).
         let stdout = out_handle.and_then(|h| h.join().ok()).unwrap_or_default();
         let mut stderr = err_handle.and_then(|h| h.join().ok()).unwrap_or_default();
         crate::incomplete::take(&mut stderr);
@@ -523,23 +441,10 @@ impl Toolchain {
         }
     }
 
-    /// Run `cmd` in a fresh sandbox (docs/roadmap/active/effect-inspection-harness.md,
-    /// tier E1): cwd = the seeded tree, the fixed env, stdin from the fixed
-    /// file. `build` makes the command for the sandbox it is given and places
-    /// the program arguments itself. The tree after the run is kept.
-    ///
-    /// Every leg's program sees one environment, [`Self::guest_env`], and
-    /// nothing inherited: the native binary and the embedded host's guest
-    /// read their process's environment, a stock runtime's guest its
-    /// `--env` list, and `env.vars()` must answer the same on all of them.
-    /// What `build` sets itself (a counter switch) comes on top.
     fn run_sandboxed(
         &self,
         build: impl FnOnce(&Path, &[(String, String)]) -> Command,
     ) -> ProcResult {
-        // One name per thread: a worker runs a program's legs one after
-        // another, so each leg sees the same sandbox path, and two threads
-        // sharing a scratch dir never share a sandbox.
         let name = format!(
             "sbx-{}-{:?}",
             std::process::id(),
@@ -560,8 +465,6 @@ impl Toolchain {
     }
 }
 
-/// `<root>` when `file` is `<root>/src/<name>.almd` and `<root>/almide.toml`
-/// exists — the layout of a generated project.
 fn project_root(file: &Path) -> Option<PathBuf> {
     let src = file.parent()?;
     if src.file_name()? != "src" {
@@ -573,8 +476,6 @@ fn project_root(file: &Path) -> Option<PathBuf> {
         .then(|| root.to_path_buf())
 }
 
-/// Polling granularity while waiting on a child. Small enough that a
-/// hung program is killed promptly, large enough not to busy-spin.
 const POLL_INTERVAL_MS: u64 = 10;
 
 /// Whether `wasm` is an embedded-lane artifact (it names the checked source).
@@ -598,9 +499,6 @@ mod tests {
         }
     }
 
-    /// #2611: the native run carries the address-space cap. `ulimit -v`
-    /// reports RLIMIT_AS in KiB; Linux is where CI runs and where the cap is
-    /// enforced (macOS accepts RLIMIT_AS without enforcing it).
     #[cfg(target_os = "linux")]
     #[test]
     fn a_native_run_is_capped_at_the_wasm32_ceiling() {
@@ -654,32 +552,22 @@ mod tests {
         }
     }
 
-    /// #4587: a SIGKILL while the host's oom_kill counter advanced is a host
-    /// memory event — and every neighbouring shape is not.
     #[test]
     fn a_host_oom_kill_is_recognised_by_signal_and_counter_only() {
-        // The #4587 shape: SIGKILL, no stderr, counter advanced.
         assert!(killed_by_host_oom(&killed(Some(9), None, Some(1))));
-        // A wrapper's 128+SIGKILL form, same counter evidence.
         assert!(killed_by_host_oom(&killed(None, Some(137), Some(2))));
-        // Controls: no memory-pressure evidence keeps the kill a finding.
         assert!(!killed_by_host_oom(&killed(Some(9), None, Some(0))));
         assert!(!killed_by_host_oom(&killed(Some(9), None, None)));
         assert!(!killed_by_host_oom(&killed(None, Some(137), None)));
-        // A real crash under the same memory pressure stays a crash.
         assert!(!killed_by_host_oom(&killed(Some(11), None, Some(1))));
         assert!(!killed_by_host_oom(&killed(Some(7), None, Some(1))));
         assert!(!killed_by_host_oom(&killed(Some(6), None, Some(1))));
-        // A program's own exit code is not a kill.
         assert!(!killed_by_host_oom(&killed(None, Some(1), Some(1))));
-        // The harness's own timeout kill is the hang family.
         let mut hung = killed(Some(9), None, Some(1));
         hung.timed_out = true;
         assert!(!killed_by_host_oom(&hung));
     }
 
-    /// The signal is read from the wait status of a real child: SIGKILL and
-    /// SIGSEGV come back as themselves, a plain exit as no signal.
     #[cfg(unix)]
     #[test]
     fn the_terminating_signal_is_captured_from_the_wait_status() {

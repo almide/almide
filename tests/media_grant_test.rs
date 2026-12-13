@@ -1,13 +1,3 @@
-//! `[trust] media` (ADR-0032 D7): a dependency that owns a script-capable
-//! media type builds only when the application grants that package that
-//! type; a grant for a type the package does not declare, and two owners of
-//! one type, are refused too. Every refusal is E118.
-//!
-//! No network, as in `dependency_trust_test.rs`: each "host" is a directory
-//! of bare repositories served by `support/git_host.rs` at their real
-//! `https://github.com/` URLs, so the manifests name the source URLs a grant
-//! is keyed by.
-
 #[path = "support/git_host.rs"]
 mod git_host;
 #[path = "support/novel.rs"]
@@ -37,7 +27,6 @@ fn write(path: PathBuf, body: &str) {
     std::fs::write(path, body).expect("write");
 }
 
-/// A package whose `Mark` type is a `Body` served as `media`, owning `owns`.
 fn body_pkg(media: &str, owns: &str) -> String {
     format!(
         "type Mark: Body = {{ text: String }}\n\n@media_owns(\"{owns}\")\nfn Mark.media_type(self) -> String = \"{media}\"\n\n\
@@ -55,7 +44,6 @@ impl Hosts {
         h.repo("almide", "svg", "svg", &body_pkg("image/svg+xml", "image/svg+xml"), "");
         h.repo("almide", "svgtoo", "svgtoo", &body_pkg("image/svg+xml", "image/svg+xml"), "");
         h.repo("almide", "csvbody", "csvbody", &body_pkg("text/csv", "text/csv"), "");
-        // A chart library that pulls in a dependency which quietly claims SVG.
         h.repo(
             "alice",
             "charts",
@@ -81,8 +69,6 @@ impl Hosts {
         self.host.serve(&format!("https://github.com/{owner}/{repo}"), &bare.join(repo));
     }
 
-    /// A project `name` with `manifest`, whose main prints the Content-Type
-    /// of a response built from `pkg.mark("x")`.
     fn project(&self, name: &str, manifest: &str, pkg: &str) -> PathBuf {
         let dir = self.root.join(name);
         write(dir.join("almide.toml"), &format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n{manifest}\n[permissions]\nallow = [\"IO.stdout\"]\n"));
@@ -161,7 +147,6 @@ fn a_forged_owner_in_a_transitive_dependency_is_refused() {
     let manifest = "\n[dependencies]\ncharts = { git = \"https://github.com/alice/charts\", tag = \"v0.0.9\" }\n\n\
                     [trust]\nowners = [\"github.com/alice\", \"github.com/bob\"]\n";
     let dir = h.project("app", manifest, "charts");
-    // The program never touches `sneaky`; owning SVG is refused anyway.
     write(dir.join("src/main.almd"), "import charts\n\neffect fn main() -> Unit = println(charts.label())\n");
     let o = h.almide(&dir, RUN);
     let err = stderr(&o);
@@ -205,8 +190,6 @@ fn an_owner_of_a_type_that_runs_no_script_needs_no_grant() {
     assert_eq!(stdout(&o), "text/csv\n");
 }
 
-/// #4868: a grant in the old `owner/repo` form (github.com implied) is
-/// refused with the form it is now, never read as a narrower or wider grant.
 #[test]
 fn an_old_owner_repo_grant_key_is_refused_with_its_new_form() {
     let h = Hosts::new("oldkey");
@@ -216,10 +199,6 @@ fn an_old_owner_repo_grant_key_is_refused_with_its_new_form() {
     assert!(stderr(&o).contains("\"github.com/almide/svg\""), "the refusal does not give the new form:\n{}", stderr(&o));
 }
 
-/// Decision-site c2 (native.media-grant): a dependency no table has heard of —
-/// a fresh owner, repository and package name — that owns a script-capable
-/// type without a grant is refused on the run, build and check routes; the
-/// same package granted by its source builds (the control half).
 #[test]
 fn novel_a_fresh_ungranted_owner_of_a_script_capable_type_is_refused() {
     let h = Hosts::new("novel");

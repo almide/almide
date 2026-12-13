@@ -1,10 +1,10 @@
 # Negative control of proc.command-path-resolution (proofs/decision-sites.toml): a bare command name is spawned through the PATH the program last set again (the #4844 shape).
 # control_test: tests/decision_launch_path_novel_test.rs::novel_a_name_planted_on_a_path_the_program_set_is_not_found
 diff --git a/crates/almide-rt-core/src/launch_core.rs b/crates/almide-rt-core/src/launch_core.rs
-index 7b9c86645c..e95c5ca286 100644
+index 89a1feb..7b53ee2 100644
 --- a/crates/almide-rt-core/src/launch_core.rs
 +++ b/crates/almide-rt-core/src/launch_core.rs
-@@ -69,17 +69,5 @@ fn almide_rt_launch_is_program(p: &std::path::Path) -> bool {
+@@ -57,17 +57,5 @@ fn almide_rt_launch_is_program(p: &std::path::Path) -> bool {
  /// `PATH` set on the child, so the platform's lookup — and its not-found
  /// error — runs over the launch `PATH`, not the one `env.set` wrote.
  pub fn almide_rt_launch_command(cmd: &str) -> std::process::Command {

@@ -1,19 +1,3 @@
-//! `for x in xs` clone elision (#1673).
-//!
-//! The idiomatic loop lowered to `xs.clone().iter().cloned()` and cloned the
-//! loop variable again at every consuming use: a whole-list copy on loop
-//! entry, one element copy per iteration, and a third copy at the call. The
-//! first is a borrow (`.iter()` never consumes `xs`), the third is a move
-//! (the loop rebinds `x` every iteration). These tests pin the emitted
-//! shapes: the two redundant clones are gone, and the cases where a copy IS
-//! load-bearing — the body writes the list, an outer loop variable is used
-//! inside an inner loop, a closure captures it — keep theirs.
-//!
-//! Emit-shape tests, in the mold of `tco_accumulator_move_test.rs`: they
-//! assert on `--target rust` output, so a regression shows up as the exact
-//! `.clone()` that came back. Skips cleanly when the `almide` binary is
-//! unavailable (CI builds it first; locally `cargo build --release`).
-
 use std::path::Path;
 use std::process::Command;
 
@@ -32,8 +16,6 @@ fn tool_available() -> bool {
     Command::new(almide_bin()).arg("--version").output().is_ok()
 }
 
-/// Emit Rust for `source` and return the body of `pub fn main`.
-/// (Shared by the clone-elision and the borrowed-binder tests below.)
 fn emitted_main(source: &str, tag: &str) -> String {
     let dir = std::env::temp_dir().join(format!("almide-forin-clone-{}-{}", tag, std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -46,8 +28,6 @@ fn emitted_main(source: &str, tag: &str) -> String {
     let rust = String::from_utf8_lossy(&output.stdout).to_string();
     std::fs::remove_dir_all(&dir).ok();
     assert!(output.status.success(), "--target rust emit failed:\n{}", String::from_utf8_lossy(&output.stderr));
-    // Since #1950 every native main is wrapped: the user's body renders as
-    // `pub fn __almide_main(` and `fn main()` is the process-setup shell.
     let start = rust
         .find("pub fn __almide_main(")
         .or_else(|| rust.find("pub fn main("))
@@ -57,8 +37,6 @@ fn emitted_main(source: &str, tag: &str) -> String {
     rest[..end].to_string()
 }
 
-// `hit` only READS its Value (borrow inference makes it `&Value`, #1679);
-// `keep` stores it in a list, so the callee must own it — the consuming case.
 const PRELUDE: &str = "type U = { a: Int }\n\
     fn hit(v: Value) -> Int = match value.as_int(v) { ok(n) => n, err(_) => 0 }\n\
     fn keep(v: Value) -> Int = list.len([v])\n\
@@ -139,21 +117,6 @@ fn loop_variable_captured_by_a_closure_moves_into_the_capture_bind() {
           }}\n\
           println(\"${{t}}\")\n\
         }}\n"), "closure");
-    // The capture pass hands the closure its own copy (`__cap_N`), and the
-    // closure body clones THAT on every call — the loop variable itself is
-    // consumed once, by the capture bind. Before #1673 that bind read
-    // `v.clone().clone()`: the capture pass's copy, cloned again by the
-    // in-loop always-clone rule.
-    //
-    // EXPECTATION FLIPPED (#2410): the bind now MOVES. `v` is the for-in
-    // binder, so it is loop-FRESH — a different value every iteration — and
-    // the capture-move rule's `in_loop` veto existed only for a variable bound
-    // OUTSIDE the loop, where a per-iteration closure would move one value
-    // twice. This test previously pinned that veto's over-reach as if it were
-    // the rule. The move is safe in the direction that cannot be silent: an
-    // over-aggressive capture move is a use-after-move, which rustc refuses at
-    // compile time — and the emitted program still builds and prints `4` on
-    // both legs. The clone it removes ran once per iteration.
     assert!(body.contains("= v;"), "the capture bind MOVES the loop variable (it is loop-fresh):\n{body}");
     assert!(!body.contains("= v.clone();"), "the loop-fresh capture must not clone:\n{body}");
     assert!(!body.contains("v.clone().clone()"), "the double clone on the capture bind is back:\n{body}");
@@ -207,9 +170,6 @@ fn binder_that_is_consumed_or_matched_keeps_the_element_copy() {
           for u in us {{ t = t + (match u {{ U {{ a }} => a }}) }}\
           println(\"${{t}}\")\
         }}\n"), "consumed-binder");
-    // Each list is at its last use here, so the loop consumes it and moves
-    // every element out (#3217); a list still read after its loop is copied
-    // element by element instead (tests/loop_consumes_owned_list_at_last_use_test.rs).
     assert!(body.contains("for v in data.into_iter() {") && body.contains("keep(v)"), "an owned-arg call consumes the element — it must be owned in the loop, moved out of the dying list:\n{body}");
     assert!(body.contains("for u in us.into_iter() {"), "a match subject binds payloads by value — the element stays owned:\n{body}");
 }

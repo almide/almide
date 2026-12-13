@@ -1,14 +1,3 @@
-// bytes extern — Rust native implementations
-// Signatures match TOML templates: &Vec<u8> for read-only
-
-// A NEGATIVE `pos` becomes a huge `usize`, so the historical `p + N > b.len()`
-// guards WRAPPED back into range and the slice index then panicked (exit 101,
-// a forbidden T6 form: `bytes.read_f16_le(b, -1)` reproduced it). Every offset
-// guard in this file is `checked_add`, so an out-of-range read takes its
-// documented default on both targets instead.
-
-/// The `N` bytes at `p` as an array, for `from_le_bytes` / `from_be_bytes`.
-/// Every caller has checked `p + N <= b.len()` first.
 #[inline(always)]
 fn bytes_fixed<const N: usize>(b: &[u8], p: usize) -> [u8; N] {
     let mut a = [0u8; N];
@@ -16,20 +5,7 @@ fn bytes_fixed<const N: usize>(b: &[u8], p: usize) -> [u8; N] {
     a
 }
 
-#[inline(always)] /// The byte window `[pos, pos + width)` inside a buffer of `len`, or `None`
-/// when it does not fit — **including when `pos` is negative** (#1408).
-///
-/// `pos as usize` on a negative value is `usize::MAX`, and the `p + width <=
-/// b.len()` guard the writers below used then WRAPPED past its own check:
-/// `usize::MAX + 4` is 3, `3 <= 8` passes, and the slice index panics with a
-/// raw `range start index 18446744073709551615` — a native abort on input the
-/// wasm leg handles. The bounds check failed in exactly the case it existed
-/// for.
-///
-/// `try_from` rejects the negative BEFORE it can become a huge positive, and
-/// `checked_add` keeps the sum honest. This is the shape the `read_*` family
-/// already used, which is why reads never carried the bug — this makes the
-/// writers agree with them.
+#[inline(always)]
 fn window(pos: i64, width: usize, len: usize) -> Option<usize> {
     let p = usize::try_from(pos).ok()?;
     (p.checked_add(width)? <= len).then_some(p)
@@ -44,31 +20,16 @@ pub fn almide_rt_bytes_eq(a: &[u8], b: &[u8]) -> bool { a == b }
 pub fn almide_rt_bytes_is_empty(b: &AlmideList<u8>) -> bool { b.is_empty() }
 #[inline(always)] pub fn almide_rt_bytes_get(b: &AlmideList<u8>, i: i64) -> Option<i64> { b.get(i as usize).map(|&x| x as i64) }
 pub fn almide_rt_bytes_set(b: &AlmideList<u8>, i: i64, val: i64) -> AlmideList<u8> { let mut b = b.clone(); if (i as usize) < b.len() { b[i as usize] = val as u8; } b }
-// The point write (#3577): `b = bytes.set(b, i, v)` copied the whole buffer
-// every step; the twin writes into the source it owns. A Bytes value is an
-// `AlmideRcCow` in generated code, so the source arrives as whatever becomes
-// the raw buffer: the wrapper hands its buffer over (moved when it is the
-// only holder, copied when shared), a raw `Vec<u8>` is itself.
 pub fn almide_rt_bytes_set_owned(b: impl Into<AlmideList<u8>>, i: i64, val: i64) -> AlmideList<u8> { let mut b = b.into(); if (i as usize) < b.len() { b[i as usize] = val as u8; } b }
-// `bytes.drop_end` (#4756): b without its last n bytes, a negative n is 0.
-// The owned twin (`@reuse(b)`) truncates a sole owner in place, so a rebind
-// loop that trims one byte per step is O(1) per step, as list.drop_end.
 pub fn almide_rt_bytes_drop_end(b: &AlmideList<u8>, n: i64) -> AlmideList<u8> { let k = (n.max(0) as u64).min(b.len() as u64) as usize; AlmideList::from(&b[..b.len() - k]) }
 pub fn almide_rt_bytes_drop_end_owned(b: impl Into<AlmideList<u8>>, n: i64) -> AlmideList<u8> { let mut b = b.into(); let k = (n.max(0) as u64).min(b.len() as u64) as usize; let end = b.len() - k; b.truncate(end); b }
 pub fn almide_rt_bytes_slice(b: &AlmideList<u8>, start: i64, end: i64) -> AlmideList<u8> {
-    // Range bounds clamp into [0, len]; a negative bound is 0 (#4147).
     let s = (start.max(0) as usize).min(b.len());
     let e = (end.max(0) as usize).min(b.len());
     if s >= e { AlmideList::new() } else { AlmideList::from(&b[s..e]) }
 }
-// Takes a slice (not `&Vec`) so a `List[Int]` function PARAMETER — emitted as
-// `&[i64]` — passes directly, while a local `Vec<i64>` still deref-coerces. The
-// `&Vec` form rejected the param with E0308 (#665).
 pub fn almide_rt_bytes_from_list(xs: &[i64]) -> AlmideList<u8> { xs.iter().map(|&x| x as u8).collect() }
 pub fn almide_rt_bytes_to_list(b: &AlmideList<u8>) -> AlmideList<i64> { almide_rt_bytes_to_list_iter(b).collect() }
-// The streaming twin of `to_list` (native render, `render_native_loops`): the
-// same Ints in the same order, read off the bytes; a loop over the list that
-// dies at the loop walks this and builds no list.
 pub fn almide_rt_bytes_to_list_iter(b: &AlmideList<u8>) -> impl Iterator<Item = i64> + '_ { b.iter().map(|&x| x as i64) }
 pub fn almide_rt_bytes_concat(a: &AlmideList<u8>, b: &AlmideList<u8>) -> AlmideList<u8> { let mut r = a.clone(); r.extend_from_slice(b); r }
 /// `bytes.__join` (the Text requirement `list.join` reads): the parts with `sep` between them.
@@ -80,24 +41,7 @@ pub fn almide_rt_bytes_join<B: std::ops::Deref<Target = AlmideList<u8>> + Clone>
     }
     r
 }
-// C-197: an allocation the process cannot satisfy is the DEFINED abort
-// (`Error: out of memory` + exit 1) on BOTH targets — the wasm render's $oom
-// prints the same line. The infallible `vec![0; n]` here instead died on the
-// Rust allocator abort (SIGABRT, no exit code — fuzz seed 500705518626
-// index 711, `bytes.new(i64::MAX)`).
 
-// The shared 2^31-BYTE ceiling for the bytes allocators, in the T6 form (C-161). Sized
-// BELOW the wasm 4 GiB address space so a size one leg can satisfy and the other cannot
-// does not become a native success against a wasm out-of-memory — which is exactly how
-// `bytes.new(u32::MAX)` diverged: this leg happily allocated 4 GiB and the other aborted.
-// `alloc_bytes_or_oom` below still guards a size UNDER the ceiling that this particular
-// machine cannot satisfy; the two are different failures and both are needed.
-/// try_reserve-backed output buffer for the bulk readers: a count the machine
-/// cannot satisfy is the C-197 abort — never a raw capacity-overflow panic and
-/// never a CHOSEN ceiling (ratified A, 2026-08-17; the nine-compiler survey in
-/// ../almide-references/RESEARCH-allocation-ceilings.md found zero precedent
-/// for a chosen cross-target cap — the cohort unifies the failure form and
-/// lets the threshold stay structural per target).
 fn alloc_elems_or_oom<T: Clone>(n: usize) -> AlmideList<T> {
     let mut v: AlmideList<T> = AlmideList::new();
     if v.try_reserve_exact(n).is_err() {
@@ -118,17 +62,8 @@ fn alloc_bytes_or_oom(n: usize) -> AlmideList<u8> {
 /// and string.rs is not always linked beside this module.
 pub const ALMIDE_BYTES_REPEAT_MAX_BYTES: i64 = 1 << 31;
 pub fn almide_rt_bytes_repeat(b: &AlmideList<u8>, n: i64) -> AlmideList<u8> {
-    // An EMPTY base is empty at ANY count (#2690): the extend loop below
-    // runs `n` times whatever `b.len()` is, so `repeat(empty, i64::MAX)`
-    // never returned.
     if b.is_empty() { return AlmideList::new(); }
     let n = n.max(0);
-    // The repeat family's shared 2^31-byte ceiling (C-054/C-161), the
-    // `string.repeat` guard verbatim: `bytes.repeat([1, 2], 2^30 + 1)` built
-    // a 2 GiB buffer and exited 0 here while wasm died `out of memory`
-    // (#4154). The value is rostered in scripts/check-alloc-ceilings.sh
-    // beside ALMIDE_REPEAT_MAX_BYTES (string.rs) and the `bytes_repeat`
-    // guard in stdlib/bytes_core.almd.
     if (b.len() as i64).saturating_mul(n) > ALMIDE_BYTES_REPEAT_MAX_BYTES {
         almide_abort("repeat result too large");
     }
@@ -144,11 +79,6 @@ pub fn almide_rt_bytes_zeros(len: i64) -> AlmideList<u8> {
     v.resize(n, 0);
     v
 }
-// The refilling twin of `almide_rt_bytes_zeros` (render-only, #4661): leaves
-// in `b` what `almide_rt_bytes_zeros(len)` returns, in the buffer `b` already
-// holds when that is large enough. `bytes.clear(buf)` reaches the certified
-// render as `buf = bytes.zeros(0)`; built afresh, a line buffer cleared per
-// line was freed and regrown per line. Not an Almide-visible function.
 pub fn almide_rt_bytes_zeros_into(b: &mut AlmideList<u8>, len: i64) {
     let n = len.max(0) as usize;
     if n > b.capacity() {
@@ -159,28 +89,12 @@ pub fn almide_rt_bytes_zeros_into(b: &mut AlmideList<u8>, len: i64) {
     }
 }
 pub fn almide_rt_bytes_push(b: &mut AlmideList<u8>, val: i64) { b.push(val as u8); }
-// The functional push (`bytes.__append`): a fresh copy of `b` with `val`'s low 8 bits appended.
 pub fn almide_rt_bytes_append_fresh(b: &AlmideList<u8>, val: i64) -> AlmideList<u8> { let mut r = AlmideList::with_capacity(b.len() + 1); r.extend_from_slice(b); r.push(val as u8); r }
-// Its owned twin (`@reuse(b)`): the source at its last use grows in place.
 #[inline(always)] pub fn almide_rt_bytes_append_fresh_owned(b: impl Into<AlmideList<u8>>, val: i64) -> AlmideList<u8> { let mut b = b.into(); b.push(val as u8); b }
-// The checked `b[pos]` (`bytes.__index`): out of range aborts as every index read does.
 pub fn almide_rt_bytes_index_checked(b: &AlmideList<u8>, pos: i64) -> i64 { if pos < 0 || pos as usize >= b.len() { eprintln!("Error: index out of bounds"); std::process::exit(1); } b[pos as usize] as i64 }
-// C-213: `copy_within` moves only when the source range is non-empty AND the
-// destination window fits; a window that does not fit — past the end, or a
-// NEGATIVE offset — is a silent no-op. The guard used to cast `dst as usize`
-// and ADD: `-1` became `usize::MAX`, `usize::MAX + 2` wrapped to 1 (release
-// arithmetic), `1 <= 6` passed, and `Vec::copy_within` panicked `dest is out
-// of bounds` — exit 101, the form ALS-T6 forbids — where the incumbent wasm
-// leg answered the unchanged buffer and the structural leg, which had copied
-// this guard verbatim, stored one byte before the payload (#2474). The sign
-// test now runs BEFORE any cast, and the fit test is the same `window()` the
-// `set_*` writers use (#1408), so no offset can reach the move unless
-// `[d, d + (e - s))` lies inside `[0, len)`.
 pub fn almide_rt_bytes_copy_within(b: &mut AlmideList<u8>, src_start: i64, src_end: i64, dst: i64) {
     let len = b.len();
     let Ok(s) = usize::try_from(src_start) else { return; };
-    // A negative `src_end` is enormous as `usize` and clamps to the length —
-    // the documented clamp, unchanged; only the OFFSETS carry a sign test.
     let e = usize::try_from(src_end).map_or(len, |e| e.min(len));
     if s >= e { return; }
     if let Some(d) = window(dst, e - s, len) {
@@ -189,8 +103,6 @@ pub fn almide_rt_bytes_copy_within(b: &mut AlmideList<u8>, src_start: i64, src_e
 }
 pub fn almide_rt_bytes_clear(b: &mut AlmideList<u8>) { b.clear(); }
 pub fn almide_rt_bytes_from_string(s: &str) -> AlmideList<u8> { AlmideList::from(s.as_bytes()) }
-
-// ── i16 / u16 BE single-value reads ──
 
 pub fn almide_rt_bytes_read_i16_le(b: &AlmideList<u8>, pos: i64) -> i64 {
     let p = pos as usize;
@@ -218,15 +130,9 @@ pub fn almide_rt_bytes_read_f32_be(b: &AlmideList<u8>, pos: i64) -> f64 {
     f32::from_be_bytes([b[p], b[p+1], b[p+2], b[p+3]]) as f64
 }
 
-// ── i16 / u16 array readers ──
-
-// Keep the entry points as ordinary declarations: the native runtime index
-// reads their signatures and dependency closure without expanding Rust macros.
 #[inline]
 fn almide_bytes_read_16_array(b: &AlmideList<u8>, pos: i64, count: i64, read: fn([u8; 2]) -> i64) -> AlmideList<i64> {
     let mut p = pos as usize;
-    // `count` is the OUTPUT size: negative reads NOTHING (C-054), and there
-    // is no chosen ceiling. Allocation failure uses C-197's common abort.
     let n = if count < 0 { 0usize } else { count as usize };
     let mut out = alloc_elems_or_oom(n);
     for _ in 0..n {
@@ -249,8 +155,6 @@ pub fn almide_rt_bytes_read_i16_be_array(b: &AlmideList<u8>, pos: i64, count: i6
 pub fn almide_rt_bytes_read_u16_be_array(b: &AlmideList<u8>, pos: i64, count: i64) -> AlmideList<i64> {
     almide_bytes_read_16_array(b, pos, count, |v| u16::from_be_bytes(v) as i64)
 }
-
-// ── i16 append + set i16/BE writers ──
 
 pub fn almide_rt_bytes_append_i16_le(b: &mut AlmideList<u8>, val: i64) {
     b.extend_from_slice(&((val as i16).to_le_bytes()));
@@ -291,8 +195,6 @@ pub fn almide_rt_bytes_set_f64_be(b: &mut AlmideList<u8>, pos: i64, val: f64) {
     if let Some(p) = window(pos, 8, b.len()) { b[p..p+8].copy_from_slice(&bytes); }
 }
 
-// ── XOR / pad / copy ──
-
 pub fn almide_rt_bytes_xor(a: &AlmideList<u8>, b: &AlmideList<u8>) -> AlmideList<u8> {
     let n = a.len().min(b.len());
     let mut out = AlmideList::with_capacity(n);
@@ -303,15 +205,9 @@ pub fn almide_rt_bytes_xor(a: &AlmideList<u8>, b: &AlmideList<u8>) -> AlmideList
 }
 
 pub fn almide_rt_bytes_pad_left(b: &AlmideList<u8>, target_len: i64, val: i64) -> AlmideList<u8> {
-    // `target_len as usize` made a NEGATIVE target ~1.8e19, so `b.len() >= target` was false
-    // and the pad allocation then aborted the process — where the other leg read the same
-    // negative target as "already long enough" and returned the input unchanged.
     if target_len <= b.len() as i64 {
         return b.clone();
     }
-    // No chosen ceiling (ratified A, 2026-08-17): the try_reserve inside
-    // alloc_bytes_or_oom carries an unsatisfiable target to the C-197 abort;
-    // the wasm leg fails identically at its own i32 floor bound.
     let target = target_len as usize;
     let mut out = alloc_bytes_or_oom(target);
     out.resize(target - b.len(), val as u8);
@@ -320,15 +216,9 @@ pub fn almide_rt_bytes_pad_left(b: &AlmideList<u8>, target_len: i64, val: i64) -
 }
 
 pub fn almide_rt_bytes_pad_right(b: &AlmideList<u8>, target_len: i64, val: i64) -> AlmideList<u8> {
-    // `target_len as usize` made a NEGATIVE target ~1.8e19, so `b.len() >= target` was false
-    // and the pad allocation then aborted the process — where the other leg read the same
-    // negative target as "already long enough" and returned the input unchanged.
     if target_len <= b.len() as i64 {
         return b.clone();
     }
-    // No chosen ceiling (ratified A, 2026-08-17): the try_reserve inside
-    // alloc_bytes_or_oom carries an unsatisfiable target to the C-197 abort;
-    // the wasm leg fails identically at its own i32 floor bound.
     let target = target_len as usize;
     let mut out = alloc_bytes_or_oom(target);
     out.extend_from_slice(b);
@@ -343,9 +233,6 @@ pub fn almide_rt_bytes_copy_from(
     src_off: i64,
     len: i64,
 ) {
-    // A negative length is a no-op — the wasm leg's in-range rule (`n >= 0`)
-    // and the family's `negative = miss`; the bare `len as usize` wrapped it
-    // to huge and the `min` below turned it into "copy the whole run" (#1910).
     if len <= 0 || dst_off < 0 || src_off < 0 {
         return;
     }
@@ -358,8 +245,6 @@ pub fn almide_rt_bytes_copy_from(
     len = len.min(dst.len() - dst_off).min(src.len() - src_off);
     dst[dst_off..dst_off + len].copy_from_slice(&src[src_off..src_off + len]);
 }
-
-// ── Transform / split ──
 
 pub fn almide_rt_bytes_reverse(b: &AlmideList<u8>) -> AlmideList<u8> {
     let mut out = b.clone();
@@ -407,8 +292,6 @@ pub fn almide_rt_bytes_split(b: &AlmideList<u8>, sep: &AlmideList<u8>) -> Almide
     if sep.is_empty() {
         return almide_list![b.clone()];
     }
-    // Non-overlapping, left to right: each search resumes where the last
-    // separator ended, so the whole split is one linear pass (#4206).
     let fail = almide_bytes_kmp_table(sep);
     let mut out: AlmideList<AlmideList<u8>> = AlmideList::new();
     let mut start = 0usize;
@@ -420,18 +303,6 @@ pub fn almide_rt_bytes_split(b: &AlmideList<u8>, sep: &AlmideList<u8>) -> Almide
     out
 }
 
-
-// ── Search & comparison ──
-
-// Substring search is Knuth–Morris–Pratt (#4206): the window-by-window
-// compare it replaced re-read up to `pat.len()` bytes at every position, so
-// a haystack of `a`s and a needle of `a`s ending in `b` took O(n·m) — 23 s at
-// n = 1.6M. With the failure table the haystack index never moves back, so a
-// search is O(n + m) whatever the input. The wasm leg runs the same algorithm
-// (stdlib/bytes_core.almd, crates/almide-wasm/src/kmp.rs).
-
-/// `fail[q]`: the length of the longest proper prefix of `pat[..=q]` that is
-/// also its suffix. `pat` is non-empty.
 fn almide_bytes_kmp_table(pat: &[u8]) -> AlmideList<usize> {
     let mut fail = almide_list![0usize; pat.len()];
     let mut k = 0usize;
@@ -447,7 +318,6 @@ fn almide_bytes_kmp_table(pat: &[u8]) -> AlmideList<usize> {
     fail
 }
 
-/// The first index `>= from` where non-empty `pat` occurs in `hay`.
 fn almide_bytes_kmp_find(hay: &[u8], pat: &[u8], fail: &[usize], from: usize) -> Option<usize> {
     let mut k = 0usize;
     let mut i = from;
@@ -527,8 +397,6 @@ pub fn almide_rt_bytes_is_valid_utf8(b: &AlmideList<u8>) -> bool {
     std::str::from_utf8(b).is_ok()
 }
 
-// ── Bridge protocol: big-endian pack/unpack ──
-
 pub fn almide_rt_bytes_write_bool(b: &mut AlmideList<u8>, val: bool) { b.push(if val { 1 } else { 0 }); }
 
 pub fn almide_rt_bytes_read_i64_be(b: &AlmideList<u8>, pos: i64) -> i64 {
@@ -549,7 +417,6 @@ pub fn almide_rt_bytes_read_u32_be(b: &AlmideList<u8>, pos: i64) -> i64 {
 pub fn almide_rt_bytes_read_bool(b: &AlmideList<u8>, pos: i64) -> bool {
     b.get(pos as usize).map(|&x| x != 0).unwrap_or(false)
 }
-// ── In-place little-endian writes ──
 
 pub fn almide_rt_bytes_set_f32_le(b: &mut AlmideList<u8>, pos: i64, val: f64) {
     let bytes = canonical_f32(val).to_le_bytes();
@@ -580,8 +447,6 @@ pub fn almide_rt_bytes_set_f64_le(b: &mut AlmideList<u8>, pos: i64, val: f64) {
     if let Some(p) = window(pos, 8, b.len()) { b[p..p+8].copy_from_slice(&bytes); }
 }
 
-// ── Cursor family ──
-
 pub fn almide_rt_bytes_skip(b: &AlmideList<u8>, pos: i64, n: i64) -> i64 {
     let np = (pos + n) as i64;
     if np > b.len() as i64 { b.len() as i64 } else { np }
@@ -590,20 +455,6 @@ pub fn almide_rt_bytes_skip(b: &AlmideList<u8>, pos: i64, n: i64) -> i64 {
 pub fn almide_rt_bytes_eof(b: &AlmideList<u8>, pos: i64) -> bool {
     (pos as usize) >= b.len()
 }
-
-// Each cursor read returns (next_pos, Option<T>). On EOF the position is
-// unchanged so the caller can detect the end without losing track.
-//
-// The window is judged by `window()` — the #1408 fix reached the fourteen
-// hand-written `set_*` accessors and recorded the readers as already
-// `checked_add`-guarded, but these two macros (every `read_*_at` of width
-// 1/2/4/8, both endians) were not in that set: they cast `pos as usize` and
-// ADDED, so `read_u32_le_at(b, -2)` computed `usize::MAX - 1 + 4 = 2`, passed
-// `2 > 8` as false, and the slice index panicked `range start index
-// 18446744073709551614` (exit 101) where both wasm legs answered `(-2, none)`
-// (#2479). A negative pos is rejected before the cast now, and a pos near the
-// top of i64 cannot wrap the sum, so every width answers `(pos, none)` for any
-// window that leaves the buffer.
 
 macro_rules! cursor_read_int {
     ($name:ident, $width:expr, $convert:expr) => {
@@ -648,18 +499,11 @@ pub fn almide_rt_bytes_read_bool_at(b: &AlmideList<u8>, pos: i64) -> (i64, Optio
     (pos + 1, Some(b[p] != 0))
 }
 
-
-// Same window rule as the cursor macros above. This one was already correct,
-// but only by accident of the cast (a negative `pos` or `n` became huge and the
-// `checked_add` then failed); the two sign tests are written out so the rule is
-// visible where it is applied (#2479).
 pub fn almide_rt_bytes_take_at(b: &AlmideList<u8>, pos: i64, n: i64) -> (i64, Option<AlmideList<u8>>) {
     let Ok(nn) = usize::try_from(n) else { return (pos, None); };
     let Some(p) = window(pos, nn, b.len()) else { return (pos, None); };
     (pos + n, Some(AlmideList::from(&b[p..p + nn])))
 }
-
-// ── Big-endian appenders ──
 
 pub fn almide_rt_bytes_append_u16_be(b: &mut AlmideList<u8>, val: i64) {
     b.extend_from_slice(&((val as u16).to_be_bytes()));
@@ -673,12 +517,6 @@ pub fn almide_rt_bytes_append_i32_be(b: &mut AlmideList<u8>, val: i64) {
 pub fn almide_rt_bytes_append_i64_be(b: &mut AlmideList<u8>, val: i64) {
     b.extend_from_slice(&val.to_be_bytes());
 }
-// Every bytes float writer — `append_f*`, `set_f*`, `set_float32`,
-// `write_f64_be`, `write_float32` — is a NaN observation boundary (C-210): a
-// NaN writes the one canonical pattern, as `float.to_bits` reads it, never its
-// raw sign/payload bits (#3647: x86 arithmetic sets the NaN sign where aarch64
-// does not, and `float.from_bits` smuggles any payload; #3658: the sets and
-// writes too). Every writer takes its value through these two helpers.
 fn canonical_f64(val: f64) -> f64 {
     if val.is_nan() { f64::from_bits(0x7FF8_0000_0000_0000) } else { val }
 }
@@ -692,16 +530,8 @@ pub fn almide_rt_bytes_append_f64_be(b: &mut AlmideList<u8>, val: f64) {
     b.extend_from_slice(&canonical_f64(val).to_be_bytes());
 }
 
-// ── Big-endian bulk readers ──
-
 pub fn almide_rt_bytes_read_u32_be_array(b: &AlmideList<u8>, pos: i64, count: i64) -> AlmideList<i64> {
     let mut p = pos as usize;
-    // `count` is the OUTPUT size: negative reads NOTHING (C-054 — `count as usize`
-    // used to turn -1 into ~1.8e19 iterations), and there is NO chosen ceiling
-    // (ratified A, 2026-08-17): this leg allocates to its own structural bound and
-    // takes the C-197 abort when the machine cannot satisfy it. The wasm leg fails
-    // the same way at ITS bound (i32 sizes at the prim floor) — the contracted
-    // divergence C-197 declares.
     let n = if count < 0 { 0usize } else { count as usize };
     let mut out = alloc_elems_or_oom(n);
     for _ in 0..n {
@@ -713,12 +543,6 @@ pub fn almide_rt_bytes_read_u32_be_array(b: &AlmideList<u8>, pos: i64, count: i6
 }
 pub fn almide_rt_bytes_read_i32_be_array(b: &AlmideList<u8>, pos: i64, count: i64) -> AlmideList<i64> {
     let mut p = pos as usize;
-    // `count` is the OUTPUT size: negative reads NOTHING (C-054 — `count as usize`
-    // used to turn -1 into ~1.8e19 iterations), and there is NO chosen ceiling
-    // (ratified A, 2026-08-17): this leg allocates to its own structural bound and
-    // takes the C-197 abort when the machine cannot satisfy it. The wasm leg fails
-    // the same way at ITS bound (i32 sizes at the prim floor) — the contracted
-    // divergence C-197 declares.
     let n = if count < 0 { 0usize } else { count as usize };
     let mut out = alloc_elems_or_oom(n);
     for _ in 0..n {
@@ -730,12 +554,6 @@ pub fn almide_rt_bytes_read_i32_be_array(b: &AlmideList<u8>, pos: i64, count: i6
 }
 pub fn almide_rt_bytes_read_i64_be_array(b: &AlmideList<u8>, pos: i64, count: i64) -> AlmideList<i64> {
     let mut p = pos as usize;
-    // `count` is the OUTPUT size: negative reads NOTHING (C-054 — `count as usize`
-    // used to turn -1 into ~1.8e19 iterations), and there is NO chosen ceiling
-    // (ratified A, 2026-08-17): this leg allocates to its own structural bound and
-    // takes the C-197 abort when the machine cannot satisfy it. The wasm leg fails
-    // the same way at ITS bound (i32 sizes at the prim floor) — the contracted
-    // divergence C-197 declares.
     let n = if count < 0 { 0usize } else { count as usize };
     let mut out = alloc_elems_or_oom(n);
     for _ in 0..n {
@@ -747,12 +565,6 @@ pub fn almide_rt_bytes_read_i64_be_array(b: &AlmideList<u8>, pos: i64, count: i6
 }
 pub fn almide_rt_bytes_read_f32_be_array(b: &AlmideList<u8>, pos: i64, count: i64) -> AlmideList<f64> {
     let mut p = pos as usize;
-    // `count` is the OUTPUT size: negative reads NOTHING (C-054 — `count as usize`
-    // used to turn -1 into ~1.8e19 iterations), and there is NO chosen ceiling
-    // (ratified A, 2026-08-17): this leg allocates to its own structural bound and
-    // takes the C-197 abort when the machine cannot satisfy it. The wasm leg fails
-    // the same way at ITS bound (i32 sizes at the prim floor) — the contracted
-    // divergence C-197 declares.
     let n = if count < 0 { 0usize } else { count as usize };
     let mut out = alloc_elems_or_oom(n);
     for _ in 0..n {
@@ -764,12 +576,6 @@ pub fn almide_rt_bytes_read_f32_be_array(b: &AlmideList<u8>, pos: i64, count: i6
 }
 pub fn almide_rt_bytes_read_f64_be_array(b: &AlmideList<u8>, pos: i64, count: i64) -> AlmideList<f64> {
     let mut p = pos as usize;
-    // `count` is the OUTPUT size: negative reads NOTHING (C-054 — `count as usize`
-    // used to turn -1 into ~1.8e19 iterations), and there is NO chosen ceiling
-    // (ratified A, 2026-08-17): this leg allocates to its own structural bound and
-    // takes the C-197 abort when the machine cannot satisfy it. The wasm leg fails
-    // the same way at ITS bound (i32 sizes at the prim floor) — the contracted
-    // divergence C-197 declares.
     let n = if count < 0 { 0usize } else { count as usize };
     let mut out = alloc_elems_or_oom(n);
     for _ in 0..n {
@@ -779,8 +585,6 @@ pub fn almide_rt_bytes_read_f64_be_array(b: &AlmideList<u8>, pos: i64, count: i6
     }
     out
 }
-
-// ── Little-endian reads (match stdlib/defs/bytes.toml) ──
 
 pub fn almide_rt_bytes_read_i32_le(b: &AlmideList<u8>, pos: i64) -> i64 {
     let p = pos as usize;
@@ -812,7 +616,6 @@ pub fn almide_rt_bytes_read_f64_le(b: &AlmideList<u8>, pos: i64) -> f64 {
     if p.checked_add(8).is_none_or(|__e| __e > b.len()) { return 0.0; }
     f64::from_le_bytes(bytes_fixed::<8>(b, p))
 }
-// F16 → F32: reassemble the u16 bits and expand.
 pub fn almide_rt_bytes_read_f16_le(b: &AlmideList<u8>, pos: i64) -> f64 {
     let p = pos as usize;
     if p.checked_add(2).is_none_or(|__e| __e > b.len()) { return 0.0; }
@@ -820,17 +623,8 @@ pub fn almide_rt_bytes_read_f16_le(b: &AlmideList<u8>, pos: i64) -> f64 {
     f16_bits_to_f64(bits) as f64
 }
 
-
-// Bulk array reads: avoid per-element Almide-side loops.
-
 pub fn almide_rt_bytes_read_i32_le_array(b: &AlmideList<u8>, pos: i64, count: i64) -> AlmideList<i64> {
     let mut p = pos as usize;
-    // `count` is the OUTPUT size: negative reads NOTHING (C-054 — `count as usize`
-    // used to turn -1 into ~1.8e19 iterations), and there is NO chosen ceiling
-    // (ratified A, 2026-08-17): this leg allocates to its own structural bound and
-    // takes the C-197 abort when the machine cannot satisfy it. The wasm leg fails
-    // the same way at ITS bound (i32 sizes at the prim floor) — the contracted
-    // divergence C-197 declares.
     let n = if count < 0 { 0usize } else { count as usize };
     let mut out = alloc_elems_or_oom(n);
     for _ in 0..n {
@@ -843,12 +637,6 @@ pub fn almide_rt_bytes_read_i32_le_array(b: &AlmideList<u8>, pos: i64, count: i6
 
 pub fn almide_rt_bytes_read_i64_le_array(b: &AlmideList<u8>, pos: i64, count: i64) -> AlmideList<i64> {
     let mut p = pos as usize;
-    // `count` is the OUTPUT size: negative reads NOTHING (C-054 — `count as usize`
-    // used to turn -1 into ~1.8e19 iterations), and there is NO chosen ceiling
-    // (ratified A, 2026-08-17): this leg allocates to its own structural bound and
-    // takes the C-197 abort when the machine cannot satisfy it. The wasm leg fails
-    // the same way at ITS bound (i32 sizes at the prim floor) — the contracted
-    // divergence C-197 declares.
     let n = if count < 0 { 0usize } else { count as usize };
     let mut out = alloc_elems_or_oom(n);
     for _ in 0..n {
@@ -861,12 +649,6 @@ pub fn almide_rt_bytes_read_i64_le_array(b: &AlmideList<u8>, pos: i64, count: i6
 
 pub fn almide_rt_bytes_read_u32_le_array(b: &AlmideList<u8>, pos: i64, count: i64) -> AlmideList<i64> {
     let mut p = pos as usize;
-    // `count` is the OUTPUT size: negative reads NOTHING (C-054 — `count as usize`
-    // used to turn -1 into ~1.8e19 iterations), and there is NO chosen ceiling
-    // (ratified A, 2026-08-17): this leg allocates to its own structural bound and
-    // takes the C-197 abort when the machine cannot satisfy it. The wasm leg fails
-    // the same way at ITS bound (i32 sizes at the prim floor) — the contracted
-    // divergence C-197 declares.
     let n = if count < 0 { 0usize } else { count as usize };
     let mut out = alloc_elems_or_oom(n);
     for _ in 0..n {
@@ -879,12 +661,6 @@ pub fn almide_rt_bytes_read_u32_le_array(b: &AlmideList<u8>, pos: i64, count: i6
 
 pub fn almide_rt_bytes_read_f64_le_array(b: &AlmideList<u8>, pos: i64, count: i64) -> AlmideList<f64> {
     let mut p = pos as usize;
-    // `count` is the OUTPUT size: negative reads NOTHING (C-054 — `count as usize`
-    // used to turn -1 into ~1.8e19 iterations), and there is NO chosen ceiling
-    // (ratified A, 2026-08-17): this leg allocates to its own structural bound and
-    // takes the C-197 abort when the machine cannot satisfy it. The wasm leg fails
-    // the same way at ITS bound (i32 sizes at the prim floor) — the contracted
-    // divergence C-197 declares.
     let n = if count < 0 { 0usize } else { count as usize };
     let mut out = alloc_elems_or_oom(n);
     for _ in 0..n {
@@ -897,12 +673,6 @@ pub fn almide_rt_bytes_read_f64_le_array(b: &AlmideList<u8>, pos: i64, count: i6
 
 pub fn almide_rt_bytes_read_f32_le_array(b: &AlmideList<u8>, pos: i64, count: i64) -> AlmideList<f64> {
     let mut p = pos as usize;
-    // `count` is the OUTPUT size: negative reads NOTHING (C-054 — `count as usize`
-    // used to turn -1 into ~1.8e19 iterations), and there is NO chosen ceiling
-    // (ratified A, 2026-08-17): this leg allocates to its own structural bound and
-    // takes the C-197 abort when the machine cannot satisfy it. The wasm leg fails
-    // the same way at ITS bound (i32 sizes at the prim floor) — the contracted
-    // divergence C-197 declares.
     let n = if count < 0 { 0usize } else { count as usize };
     let mut out = alloc_elems_or_oom(n);
     for _ in 0..n {
@@ -915,12 +685,6 @@ pub fn almide_rt_bytes_read_f32_le_array(b: &AlmideList<u8>, pos: i64, count: i6
 
 pub fn almide_rt_bytes_read_f16_le_array(b: &AlmideList<u8>, pos: i64, count: i64) -> AlmideList<f64> {
     let mut p = pos as usize;
-    // `count` is the OUTPUT size: negative reads NOTHING (C-054 — `count as usize`
-    // used to turn -1 into ~1.8e19 iterations), and there is NO chosen ceiling
-    // (ratified A, 2026-08-17): this leg allocates to its own structural bound and
-    // takes the C-197 abort when the machine cannot satisfy it. The wasm leg fails
-    // the same way at ITS bound (i32 sizes at the prim floor) — the contracted
-    // divergence C-197 declares.
     let n = if count < 0 { 0usize } else { count as usize };
     let mut out = alloc_elems_or_oom(n);
     for _ in 0..n {
@@ -932,20 +696,16 @@ pub fn almide_rt_bytes_read_f16_le_array(b: &AlmideList<u8>, pos: i64, count: i6
     out
 }
 
-
-// IEEE-754 half precision → f32. Hardware-free reference impl.
 fn f16_bits_to_f64(bits: u16) -> f32 {
     let sign = (bits >> 15) & 1;
     let exp = ((bits >> 10) & 0x1f) as i32;
     let mant = (bits & 0x3ff) as u32;
     let sign_f = if sign == 1 { -1.0f32 } else { 1.0 };
     if exp == 0 {
-        // subnormal or zero: value = sign * mant * 2^-24
         sign_f * (mant as f32) * (2.0f32).powi(-24)
     } else if exp == 31 {
         if mant == 0 { sign_f * f32::INFINITY } else { f32::NAN }
     } else {
-        // normal: (1 + mant/1024) * 2^(exp - 15)
         let m = 1.0f32 + (mant as f32) / 1024.0;
         sign_f * m * (2.0f32).powi(exp - 15)
     }

@@ -1,13 +1,9 @@
-//! Named-fn values and map literals — split from emitter.rs for the
-//! file budget.
-
 use almide_ir::{IrExpr, IrExprKind};
 
 use crate::emitter::Emitter;
 use crate::*;
 
 impl Emitter<'_> {
-    /// A named fn as a VALUE (split from lower for the complexity budget).
     pub(crate) fn lower_fn_ref(
         &mut self,
         e: &IrExpr,
@@ -50,14 +46,11 @@ impl Emitter<'_> {
                     }
                 };
                 let slot = self.work.slot(entry);
-                // Fn value = closure BLOCK [slot@0]; capture-free blocks
-                // are pool statics (dedup by content, zero runtime alloc).
                 let block = self.pool.intern_block(&(slot).to_le_bytes());
                 self.f.instructions().i32_const(block as i32);
                 Ok(ty)
     }
 
-    /// A lambda as a VALUE (split from lower for the complexity budget).
     pub(crate) fn lower_lambda_value(
         &mut self,
         e: &IrExpr,
@@ -91,9 +84,6 @@ impl Emitter<'_> {
                 } else {
                     None
                 };
-                // Closure block layout: [slot:i32][drop:i32][captures
-                // packed...] (`ENV_DROP_OFF`, #2010 ruling B). A C-319 cell
-                // travels as its 4-byte ADDRESS.
                 let widths: Vec<u32> = [4, 4]
                     .into_iter()
                     .chain(captured.iter().map(|(v, t)| {
@@ -134,15 +124,9 @@ impl Emitter<'_> {
                         self.f.instructions().local_get(hb).local_get(idx);
                         self.witness_capture(idx, *t, *is_cell);
                         if *is_cell {
-                            // the local already holds the cell address; the
-                            // env co-owns the cell (+1, released by its glue)
                             self.f.instructions().call(F_INC).local_get(idx);
                             self.f.instructions().i32_store(slot_memarg(*off));
                         } else {
-                            // The env is a holder: a captured handle takes +1,
-                            // released by the env's drop glue (#2010) — a
-                            // tail-called closure returning its capture read
-                            // the frame's released local (fuzz 20260909).
                             self.share_handle_top(*t);
                             self.store_ty_slot(*t, *off);
                         }
@@ -155,9 +139,6 @@ impl Emitter<'_> {
 }
 
 impl Emitter<'_> {
-    /// `["k": v, …]` — the map literal, split from `lower` for the
-    /// complexity budget. Desugars to the SAME insertion-ordered upsert
-    /// `map.from_list` runs (last write wins on duplicate keys).
     pub(crate) fn lower_map_literal(
         &mut self,
         e: &IrExpr,
@@ -183,9 +164,6 @@ impl Emitter<'_> {
                     TypeConstructorId::List,
                     vec![pair_ty.clone()].into(),
                 );
-                // Pinned: the marks its nodes' lowering writes are keyed
-                // by address, and a pairs list dropped here handed its
-                // marks to the next literal's (#3139 / #3143).
                 let pairs = self.owned_call_marks.pin(IrExpr {
                     kind: IrExprKind::List {
                         elements: entries
@@ -204,9 +182,6 @@ impl Emitter<'_> {
                     span: e.span,
                     def_id: None,
                 });
-                // The literal is `map.from_list`'s arm lowered inline: a
-                // compound routine whose window holds the upserts' own RC (a
-                // grown block's release, a duplicate key's) — #4277.
                 let lowered = self.routine(
                     |_: &Option<_>| true,
                     |em| em.arm_scope(|em| em.lower_map_call("from_list", std::slice::from_ref(&*pairs), Some(ty))),
@@ -219,9 +194,6 @@ impl Emitter<'_> {
 }
 
 impl Emitter<'_> {
-    /// The funcref slot of the drop glue for one env layout (#2010 ruling
-    /// B): every handle capture released by its own typed drop. A C-319
-    /// cell capture is released by the cell's glue (`dec_cell_fn`).
     pub(crate) fn env_drop_slot(&self, captures: &[(VarId, SliceTy, u32, bool)]) -> u32 {
         let slots: Vec<(u32, u32)> = captures
             .iter()

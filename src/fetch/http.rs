@@ -1,16 +1,3 @@
-//! The https half of the fetch (ADR-0035 D2): HTTP/1.1 over rustls, in
-//! process. The request target is built from a [`GitSource`] only.
-//!
-//! - Certificates: the platform's roots (`SSL_CERT_FILE` / `SSL_CERT_DIR`
-//!   replace them, as for other tools), else the bundled Mozilla roots.
-//! - A proxy: `HTTPS_PROXY` / `https_proxy` / `ALL_PROXY` / `all_proxy`
-//!   (`http://host:port`), skipped for hosts `NO_PROXY` / `no_proxy` lists.
-//!   The proxy only carries the TLS stream (`CONNECT`); the certificate is
-//!   still checked against the source's host.
-//! - No redirect is followed: a repository that moved is reported with its
-//!   new location, so trust is decided on the URL the manifest names.
-//! - No credentials are sent.
-
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::Arc;
@@ -50,10 +37,6 @@ fn tls_config() -> Result<Arc<rustls::ClientConfig>, HttpError> {
     static CONFIG: std::sync::OnceLock<Result<Arc<rustls::ClientConfig>, String>> = std::sync::OnceLock::new();
     CONFIG
         .get_or_init(|| {
-            // The same roots as the stdlib http client
-            // (almide-rt-core `http_tls_config`, #2820): the bundled webpki
-            // set plus the platform store, or what SSL_CERT_FILE /
-            // SSL_CERT_DIR name instead of the platform store.
             let mut roots = rustls::RootCertStore::empty();
             roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
             let native = rustls_native_certs::load_native_certs();
@@ -63,9 +46,6 @@ fn tls_config() -> Result<Arc<rustls::ClientConfig>, HttpError> {
                 return Err(format!("TLS error: could not load the CA certificates {} names: {}", named.join(" / "), why));
             }
             roots.add_parsable_certificates(native.certs);
-            // The same offer as the stdlib http client: versions, suites and
-            // key exchange groups come from the one table in almide-rt-core
-            // (http_kx_core.rs), hybrid X25519MLKEM768 first.
             almide_rt_core::http_client_core::https_client_config(roots)
                 .map(Arc::new)
                 .map_err(|e| format!("TLS setup failed: {e}"))
@@ -74,7 +54,6 @@ fn tls_config() -> Result<Arc<rustls::ClientConfig>, HttpError> {
         .map_err(HttpError::Failed)
 }
 
-/// `host:port` of the proxy for `host`, from the environment.
 fn proxy_for(host: &str) -> Option<String> {
     let var = |names: &[&str]| names.iter().find_map(|n| std::env::var(n).ok().filter(|v| !v.trim().is_empty()));
     let proxy = var(&["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"])?;
@@ -87,7 +66,6 @@ fn proxy_for(host: &str) -> Option<String> {
             return None;
         }
     }
-    // `http://host:port` is the form; a bare `host:port` is accepted too.
     let rest = proxy.trim().split_once("://").map_or(proxy.trim(), |(_, r)| r);
     let rest = rest.trim_end_matches('/');
     let hostport = rest.rsplit_once('@').map_or(rest, |(_, h)| h);
@@ -165,8 +143,6 @@ pub fn request(src: &GitSource, dot_git: bool, suffix: &str, body: Option<(&str,
                 "{shown} answered with a redirect to `{to}`; a redirect is not followed\n  hint: if the repository moved, write its new URL in the manifest"
             )));
         }
-        // No credentials are sent over https (ADR-0035): a private
-        // repository is fetched over ssh, so the refusal prints that form.
         401 | 403 => {
             return Err(HttpError::NotFound(format!(
                 "{shown}: the server answered {status}: no such repository, or it is private\n  \
@@ -212,7 +188,6 @@ fn status_of(head: &str) -> Result<u16, String> {
     }
 }
 
-/// The status line and headers, up to the blank line (at most 64 KiB).
 fn read_head(r: &mut impl Read) -> Result<String, String> {
     let mut head = Vec::new();
     let mut byte = [0u8; 1];
@@ -252,7 +227,6 @@ fn read_chunked(r: &mut impl Read) -> Result<Vec<u8>, String> {
         let size_text = line.split(';').next().unwrap_or("").trim();
         let n = usize::from_str_radix(size_text, 16).map_err(|_| "a malformed chunk size".to_string())?;
         if n == 0 {
-            // Trailers, up to the blank line.
             while !read_line(r)?.is_empty() {}
             return Ok(out);
         }
@@ -274,8 +248,6 @@ fn read_to_end_capped(r: &mut impl Read) -> Result<Vec<u8>, String> {
     match n {
         Ok(_) if out.len() > MAX_BODY => Err(format!("a body over {MAX_BODY} bytes")),
         Ok(_) => Ok(out),
-        // A server that closes without TLS close_notify after a
-        // Connection: close body: what arrived is the body.
         Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => Ok(out),
         Err(e) => Err(e.to_string()),
     }

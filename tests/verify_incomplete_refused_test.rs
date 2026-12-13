@@ -1,21 +1,3 @@
-//! C-462 (ALS-I5, owner ruling 2026-11-24 on decision-site row
-//! `verify.gate-build-incomplete-accepted`): every route that makes a wasm
-//! module judges the module's own certificate, and INCOMPLETE — every
-//! witness accepted, some function the compiler declared uncertified — is
-//! refused by default: exit 1, no artifact written, nothing run, each
-//! uncertified function named with its reason. `--allow-incomplete-
-//! verification` lets it through with a `warning[verification-incomplete]`,
-//! and `almide build` records the pass on its `Built` line.
-//!
-//! The program declines on purpose: an Option `?` at a fn's tail over an
-//! owned temporary is a frame shape the structural wasm leg's ownership
-//! witness does not certify yet (`tail:view-result`, witness_hooks.rs; the
-//! guarded list rest and then the match-arm select this test used certify
-//! since the 29th and 31st engineers).
-//! When that shape is certified,
-//! this test needs another declining shape — it asserts the program IS
-//! declined before it asserts anything about the refusal.
-
 use std::path::Path;
 use std::process::{Command, Output};
 
@@ -47,8 +29,6 @@ fn an_incomplete_certificate_is_refused_unless_the_flag_allows_it() {
     let dir = td.path();
     std::fs::write(dir.join("main.almd"), PROGRAM).unwrap();
 
-    // The program is INCOMPLETE, not REJECTED: the refusal below is about
-    // the declined frame, and names it.
     let routes: [(&str, Vec<&str>); 4] = [
         ("build", vec!["build", "main.almd", "--target", "wasm", "-o", "app.wasm"]),
         ("run", vec!["run", "main.almd", "--target", "wasm"]),
@@ -66,7 +46,6 @@ fn an_incomplete_certificate_is_refused_unless_the_flag_allows_it() {
     }
     assert!(!dir.join("app.wasm").exists(), "the refused build wrote a module");
 
-    // With the flag every route passes, warns, and the build records it.
     for (route, args) in &routes {
         let mut args = args.clone();
         args.push(FLAG);
