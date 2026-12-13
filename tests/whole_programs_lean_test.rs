@@ -53,7 +53,7 @@ fn walls(target: &str) -> BTreeMap<String, String> {
 }
 
 fn almide(args: &[&str], file: &Path) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_almide")).arg(args[0]).arg(file).args(&args[1..]).output().expect("run almide")
+    Command::new(env!("CARGO_BIN_EXE_almide")).arg(args[0]).arg(file).args(&args[1..]).env("ALMIDE_CERTIFY_OWNERSHIP", "off").output().expect("run almide")
 }
 
 fn text(out: &Output) -> String {

@@ -149,6 +149,7 @@ fn ctor_set(ty: &Ty, env: &TypeEnv) -> CtorSet {
         | Ty::UInt8 | Ty::UInt16 | Ty::UInt32 | Ty::UInt64
         | Ty::Float | Ty::Float32 | Ty::Float64
         | Ty::String | Ty::Bytes | Ty::Matrix | Ty::RawPtr | Ty::Fn { .. } => CtorSet::Infinite,
+        Ty::TypeVar(name) if !name.as_str().starts_with('?') => CtorSet::Infinite,
         _ => CtorSet::Opaque,
     }
 }
