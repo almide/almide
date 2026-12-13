@@ -12,7 +12,9 @@
 //!   answers the git requests of a moved repository's old URL without a
 //!   redirect, so for github.com the repository's page is asked first
 //!   ([`page_redirect`], #5319).
-//! - No credentials are sent.
+//! - No credentials are sent to a repository. A question to GitHub's API
+//!   about which repository a URL names ([`api_get`], ADR-0048) carries
+//!   `GITHUB_TOKEN` when it is set, to `api.github.com` only.
 
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
@@ -212,6 +214,61 @@ pub fn page_redirect(src: &GitSource) -> Result<Option<String>, HttpError> {
         301 | 302 | 303 | 307 | 308 => Ok(Some(location.map(|l| crate::fetch::pktline::shown(l.as_bytes())).unwrap_or_default())),
         _ => Ok(None),
     }
+}
+
+pub struct ApiAnswer {
+    pub status: u16,
+    pub location: Option<String>,
+    pub body: Vec<u8>,
+}
+
+const MAX_API_BODY: usize = 1 << 20;
+
+pub fn api_get(host: &str, path: &str, bearer: Option<&str>) -> Result<ApiAnswer, HttpError> {
+    let mut tcp = tunnel(host, 443)?;
+    let name = rustls::pki_types::ServerName::try_from(host.to_string()).map_err(|e| failed(format!("{host}: {e}")))?;
+    let conn = rustls::ClientConnection::new(tls_config()?, name).map_err(|e| failed(format!("TLS to {host}: {e}")))?;
+    let mut tls = rustls::StreamOwned::new(conn, &mut tcp);
+    let shown = format!("https://{host}{path}");
+    let mut req = format!(
+        "GET {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: almide/{}\r\nAccept: application/vnd.github+json\r\nConnection: close\r\n",
+        env!("CARGO_PKG_VERSION")
+    );
+    if let Some(token) = bearer {
+        req.push_str(&format!("Authorization: Bearer {token}\r\n"));
+    }
+    req.push_str("\r\n");
+    tls.write_all(req.as_bytes()).and_then(|_| tls.flush()).map_err(|e| failed(format!("{shown}: {e}")))?;
+    let head = read_head(&mut tls).map_err(|e| failed(format!("{shown}: {e}")))?;
+    let status = status_of(&head).map_err(|e| failed(format!("{shown}: {e}")))?;
+    let header = |name: &str| {
+        head.lines().skip(1).find_map(|l| l.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case(name)).map(|(_, v)| v.trim().to_string()))
+    };
+    let location = header("location").map(|l| crate::fetch::pktline::shown(l.as_bytes()));
+    if status != 200 {
+        return Ok(ApiAnswer { status, location, body: Vec::new() });
+    }
+    if header("content-encoding").is_some_and(|e| !e.eq_ignore_ascii_case("identity")) {
+        return Err(failed(format!("{shown}: the server sent a compressed body, which was not asked for")));
+    }
+    let chunked = header("transfer-encoding").is_some_and(|t| t.to_ascii_lowercase().contains("chunked"));
+    let length = header("content-length").and_then(|l| l.parse::<usize>().ok());
+    let body = if chunked {
+        read_chunked(&mut tls)
+    } else if let Some(n) = length {
+        if n > MAX_API_BODY {
+            return Err(failed(format!("{shown}: a body of {n} bytes (max {MAX_API_BODY})")));
+        }
+        let mut b = vec![0u8; n];
+        tls.read_exact(&mut b).map(|_| b).map_err(|e| e.to_string())
+    } else {
+        read_to_end_capped(&mut tls)
+    }
+    .map_err(|e| failed(format!("{shown}: {e}")))?;
+    if body.len() > MAX_API_BODY {
+        return Err(failed(format!("{shown}: a body of {} bytes (max {MAX_API_BODY})", body.len())));
+    }
+    Ok(ApiAnswer { status, location, body })
 }
 
 fn tunnel(host: &str, port: u16) -> Result<TcpStream, HttpError> {

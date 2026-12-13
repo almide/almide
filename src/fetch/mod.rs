@@ -51,6 +51,16 @@ pub mod http {
     pub fn page_redirect(src: &GitSource) -> Result<Option<String>, HttpError> {
         Err(HttpError::Failed(format!("{}: no https fetch on this target", src.host.as_str())))
     }
+
+    pub struct ApiAnswer {
+        pub status: u16,
+        pub location: Option<String>,
+        pub body: Vec<u8>,
+    }
+
+    pub fn api_get(host: &str, _path: &str, _bearer: Option<&str>) -> Result<ApiAnswer, HttpError> {
+        Err(HttpError::Failed(format!("{host}: no https fetch on this target")))
+    }
 }
 pub mod objects;
 pub mod pack;
@@ -194,6 +204,74 @@ fn refuse_moved(src: &GitSource) -> Result<(), FetchError> {
         }
         Err(e) => Err(FetchError::Unreachable(format!("{src}: could not confirm which repository {MOVES_SILENTLY} serves under this URL: {}", e.text()))),
     }
+}
+
+const GITHUB_API: &str = "api.github.com";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GithubRepository {
+    Here { id: u64 },
+    Moved { to: String },
+    Missing,
+}
+
+fn github_token() -> Option<String> {
+    std::env::var("GITHUB_TOKEN").ok().filter(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_graphic()))
+}
+
+fn api_repository(path: &str) -> Result<(u16, Option<String>, Option<(u64, String)>), FetchError> {
+    let token = github_token();
+    let answer = http::api_get(GITHUB_API, path, token.as_deref()).map_err(|e| FetchError::Unreachable(e.text().to_string()))?;
+    if answer.status != 200 {
+        return Ok((answer.status, answer.location, None));
+    }
+    let json: serde_json::Value = serde_json::from_slice(&answer.body)
+        .map_err(|e| FetchError::Unreachable(format!("https://{GITHUB_API}{path}: the answer is not JSON: {e}")))?;
+    let id = json.get("id").and_then(serde_json::Value::as_u64);
+    let full_name = json.get("full_name").and_then(serde_json::Value::as_str).map(|s| pktline::shown(s.as_bytes()));
+    match (id, full_name) {
+        (Some(id), Some(name)) => Ok((200, None, Some((id, name)))),
+        _ => Err(FetchError::Unreachable(format!("https://{GITHUB_API}{path}: the answer names no repository id"))),
+    }
+}
+
+pub fn github_repository(src: &GitSource) -> Result<Option<GithubRepository>, FetchError> {
+    if src.transport != Transport::Https || src.host.as_str() != MOVES_SILENTLY || src.port.is_some() {
+        return Ok(None);
+    }
+    static ASKED: std::sync::Mutex<Vec<(String, GithubRepository)>> = std::sync::Mutex::new(Vec::new());
+    let key = src.https_url(false).to_ascii_lowercase();
+    if let Some((_, known)) = ASKED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().find(|(k, _)| *k == key) {
+        return Ok(Some(known.clone()));
+    }
+    let path = format!("/repos{}", src.remote_path(false));
+    let rate_hint = "hint: GitHub allows 60 unauthenticated API requests an hour from one address; set GITHUB_TOKEN to ask with your own allowance, or try again later";
+    let answer = match api_repository(&path)? {
+        (200, _, Some((id, name))) if format!("/{name}").eq_ignore_ascii_case(&src.remote_path(false)) => GithubRepository::Here { id },
+        (200, _, Some((_, name))) => GithubRepository::Moved { to: format!("https://{MOVES_SILENTLY}/{name}") },
+        (301 | 302 | 307 | 308, Some(location), _) => {
+            let to = location
+                .strip_prefix(&format!("https://{GITHUB_API}"))
+                .filter(|p| p.starts_with("/repositories/") && p[14..].bytes().all(|b| b.is_ascii_digit()))
+                .map(|p| match api_repository(p) {
+                    Ok((200, _, Some((_, name)))) => format!("https://{MOVES_SILENTLY}/{name}"),
+                    _ => location.clone(),
+                })
+                .unwrap_or(location);
+            GithubRepository::Moved { to }
+        }
+        (404 | 410, _, _) => GithubRepository::Missing,
+        (status @ (401 | 403 | 429), _, _) => {
+            return Err(FetchError::Unreachable(format!(
+                "could not confirm which repository answers at {src}: https://{GITHUB_API}{path} answered {status} (a rate limit, or a refused token)\n  {rate_hint}"
+            )))
+        }
+        (status, _, _) => {
+            return Err(FetchError::Unreachable(format!("could not confirm which repository answers at {src}: https://{GITHUB_API}{path} answered {status}")))
+        }
+    };
+    ASKED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((key, answer.clone()));
+    Ok(Some(answer))
 }
 
 fn hex_ok(s: &str, format: ObjectFormat) -> bool {
