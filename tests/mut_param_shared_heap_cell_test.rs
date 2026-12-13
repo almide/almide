@@ -275,7 +275,8 @@ fn ar1(mut l: List[Int], d: Deep) -> Int = {
 fn ar2(mut l: List[Int], fs: List[() -> Int]) -> Int = {
   list.push(l, 1)
   var t = 0
-  for f in fs {
+  let held = fs // iterating `fs` itself trips the ownership certifier (#5317)
+  for f in held {
     t = t + f()
   }
   t
