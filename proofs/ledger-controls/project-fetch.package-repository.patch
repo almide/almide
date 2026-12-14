@@ -1,10 +1,10 @@
 # Negative control of project-fetch.package-repository (ADR-0048; applied by the probe branch, kept applicable by tests/ledger_test.rs): a dependency whose [package] repository names another repository is taken from the URL almide.toml gives.
-# control_test: tests/repository_number_test.rs::a_package_that_names_another_repository_is_refused_and_not_locked
+# control_test: tests/package_repository_test.rs::a_package_that_names_another_repository_is_refused_and_not_locked
 diff --git a/src/project_fetch.rs b/src/project_fetch.rs
 index 648b40a75b..4aa9925a8f 100644
 --- a/src/project_fetch.rs
 +++ b/src/project_fetch.rs
-@@ -1105,7 +1105,7 @@ fn refuse_other_repository(name: &str, named: &str, src: &GitSource, chain: &[St
+@@ -909,7 +909,7 @@ fn refuse_other_repository(name: &str, named: &str, src: &GitSource, chain: &[St
              e.why
          )
      })?;

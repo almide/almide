@@ -9,8 +9,11 @@
 #   own   = "<path>"   the workflow delivers its own verdict; the path is the
 #           file that writes the issue.
 #
-# scripts/check-red-routes.py refuses a workflow with neither, a stale row, and
-# a row the listener does not listen to.
+# A workflow that delivers only some of its reds has both, and `delivered` lists
+# the job and step names (regexes) its own route covers; the listener takes the rest.
+#
+# scripts/check-red-routes.py refuses a workflow with neither, a stale row, a row
+# the listener does not listen to, and an `own` that some failing job never reaches.
 
 [[route]]
 workflow = "acceptance-ring.yml"
@@ -51,6 +54,8 @@ means = "Generated Rust no longer builds under the Ferrocene-pinned rustc. Fix t
 [[route]]
 workflow = "fuzz-nightly.yml"
 own = "scripts/fuzz-night-route.sh"
+delivered = ["^Generative differential fuzz", "\\(#566\\)$", "^Fail the night on correctness findings$"]
+means = "The night produced no evidence: the compiler or the fuzzer did not build, a fuzzer self-test failed, or no shard reported. Findings have their own issue; until this is green nothing is being fuzzed. Reproduce with `cargo test --manifest-path tools/xtarget-fuzz/Cargo.toml`."
 
 [[route]]
 workflow = "history-replay-nightly.yml"
@@ -59,6 +64,8 @@ own = ".github/workflows/history-replay-nightly.yml"
 [[route]]
 workflow = "ledger-counts.yml"
 own = ".github/workflows/ledger-counts.yml"
+delivered = ["^Fail the run while the refresh waits for a PR$"]
+means = "The stamped totals were not measured, or the refresh could not be delivered. Drift has its own pull request and issue; this red is the measurement itself failing."
 
 [[route]]
 workflow = "memory-traps-nightly.yml"
@@ -83,6 +90,8 @@ means = "The certified native render lost to the standard codegen on a program p
 [[route]]
 workflow = "readme-freshness.yml"
 own = ".github/workflows/readme-freshness.yml"
+delivered = ["^Fail the run when a section is stale"]
+means = "The README's measured sections were not aged, or the reading could not be posted. A stale section is reported on its own issue; this red is the check itself failing."
 
 [[route]]
 workflow = "shape-matrix-nightly.yml"
