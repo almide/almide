@@ -483,9 +483,12 @@ files under `native/`, an SDK record hashes each covered module's runtime as the
 compiler embeds it, includes expanded (`runtime:<module>`), and its `[[unsafe]]`
 lines are lines of that text; its `[[fn]]` rows are the module's native fns,
 each an `@intrinsic` bound to a runtime symbol (the binding is part of the
-declaration that is hashed). Every `build`, `run`, `test`, `bench`, `emit` and
-`check` holds each SDK record to the SDK it ships, with or without a manifest,
-and a difference is E127 or E128 as for a package. A covered SDK fn is charged
+declaration that is hashed). The record and the SDK it binds are both embedded
+in the compiler, so they are held to each other, by the rule a package's record
+is held to (E127, E128), when the compiler is built and tested: a compiler whose
+SDK differs from its record does not pass its own tests. A running compiler
+takes the fns the record covers, with or without a manifest, and verifies only
+the record's signatures, since whom to trust is the user's policy. A covered SDK fn is charged
 its `@category` leaves through the record, its literal places are judged at
 check time through the record, and under `--profile critical` a call of it is
 admitted when the record is trusted (judged by its declared kinds, E076
