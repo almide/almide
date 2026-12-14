@@ -462,6 +462,7 @@ fn an_anchored_arm_takes_only_calls_in_its_shipped_arm() -> Result<(), String> {
     assert!(check(both, "( ^@1-1 | ^@5-5 d0 d1 )").is_err(), "separator moved by one event");
     assert!(check(both, "( ^@5-5 d0 | ^@1-1 d1 )").is_err(), "arms swapped");
     assert!(check(both, "( ^@2-2 d0 | ^@5-5 d1 )").unwrap_err().contains("opens no arm"), "an anchor on no arm");
+    assert!(check(both, "( ^@? d0 | ^@5-5 d1 )").unwrap_err().contains("name no instruction"), "an arm anchor lost");
     let one = "local.get 2 (if (then local.get 0 call $alloc drop)) local.get 1 call $alloc drop";
     check(one, "( ^@1-1 d0 | ^@5-5 ) d1")?;
     assert!(check(one, "( ^@1-1 | ^@5-5 d0 ) d1").is_err(), "an event in the empty arm");
