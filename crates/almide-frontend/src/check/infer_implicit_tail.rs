@@ -45,7 +45,8 @@ impl Checker {
 
     fn called_for_its_effect(&self, e: &ast::Expr) -> bool {
         match &e.kind {
-            ExprKind::Paren { expr } | ExprKind::Unwrap { expr, .. } => self.called_for_its_effect(expr),
+            ExprKind::Paren { expr } => self.called_for_its_effect(expr),
+            ExprKind::Unwrap { .. } => true,
             ExprKind::Pipe { right, .. } => match &right.kind {
                 ExprKind::Call { callee, .. } => self.callee_declared_for_effect(callee),
                 _ => self.callee_declared_for_effect(right),
@@ -58,10 +59,7 @@ impl Checker {
     fn callee_declared_for_effect(&self, callee: &ast::Expr) -> bool {
         let for_effect = |sig: &crate::types::FnSig| sig.is_effect || !sig.mut_params.is_empty();
         match &callee.kind {
-            ExprKind::Ident { name, .. } if self.env.lookup_var(name).is_some() => {
-                let t = self.env.lookup_var(name).map(|t| resolve_ty(t, &self.uf));
-                matches!(t, Some(Ty::Fn { is_effect: true, .. }) | Some(Ty::Unknown) | Some(Ty::TypeVar(_)))
-            }
+            ExprKind::Ident { name, .. } if self.env.lookup_var(name).is_some() => true,
             ExprKind::Member { object, field } if self.object_shadowed_by_local(object) || !matches!(object.kind, ExprKind::Ident { .. }) => {
                 let Some(obj_ty) = self.type_map.get(&object.id).map(|t| resolve_ty(t, &self.uf)) else { return true };
                 let mut sigs: Vec<crate::types::FnSig> = Vec::new();
@@ -75,18 +73,15 @@ impl Checker {
                 }
                 sigs.extend(self.env.functions.get(&sym(field.as_str())).cloned());
                 if let Ty::Record { fields } = self.env.resolve_named(&obj_ty)
-                    && let Some((_, Ty::Fn { is_effect, .. })) = fields.iter().find(|(n, _)| n == field)
+                    && fields.iter().any(|(n, t)| n == field && matches!(t, Ty::Fn { .. }))
                 {
-                    return *is_effect;
+                    return true;
                 }
                 sigs.is_empty() || sigs.iter().any(for_effect)
             }
             ExprKind::Ident { .. } | ExprKind::Member { .. } => self.lookup_call_sig(callee).is_none_or(|s| for_effect(&s)),
             ExprKind::TypeName { .. } => false,
-            _ => match self.type_map.get(&callee.id).map(|t| resolve_ty(t, &self.uf)) {
-                Some(Ty::Fn { is_effect, .. }) => is_effect,
-                _ => true,
-            },
+            _ => true,
         }
     }
 

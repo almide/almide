@@ -1,4 +1,5 @@
 effect fn main() -> Unit = {
   let names = ["a", "b"]
   for n in names { println(n) }
+  println("done")
 }

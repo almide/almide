@@ -1,4 +1,5 @@
 effect fn main() -> Unit = {
   let names = ["a", "b"]
   names |> list.map((n) => println(n))
+  println("done")
 }
