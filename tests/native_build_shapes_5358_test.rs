@@ -110,3 +110,23 @@ effect fn main() -> Unit = println("${k(err("abc"))} ${k(ok(0))}")
         "5 1\n",
     );
 }
+
+#[test]
+fn curried_call_value_also_captured_by_next_argument() {
+    prints_everywhere(
+        r#"fn f(xs: List[String]) -> List[Bool] = ((a: List[String]) => ((b: List[String]) => [true]))(xs)(((c: Option[Bool]) => xs)(some(true)))
+effect fn main() -> Unit = println("${list.len(f(["a"]))}")
+"#,
+        "1\n",
+    );
+}
+
+#[test]
+fn called_closure_captures_the_value_its_argument_moves() {
+    prints_everywhere(
+        r#"fn f(xs: List[String]) -> Int = ((c: List[String]) => list.len(xs) + list.len(c))(xs)
+effect fn main() -> Unit = println("${f(["a", "b"])}")
+"#,
+        "4\n",
+    );
+}
