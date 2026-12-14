@@ -14,8 +14,14 @@ def surfaceTypes : List (String × Ty) :=
    ("Result[Int, String]", .res (.int .canonical) .str), ("Result[Int8, String]", .res (.int .i8) .str),
    ("(Int, Int)", .pair (.int .canonical) (.int .canonical)), ("(Int, Int8)", .pair (.int .canonical) (.int .i8)),
    ("Map[String, Int]", .map (.int .canonical)), ("Map[String, Float]", .map (.float .canonical)),
-   ("Rec", .named "Rec"), ("Rec2", .named "Rec2"), ("Col", .named "Col"),
-   ("Box[Int]", .box "Box" (.int .canonical)), ("Box[Int8]", .box "Box" (.int .i8))]
+   ("Rec", .box "Rec" (.int .canonical)), ("Rec2", .box "Rec2" (.int .canonical)), ("Col", .named "Col"),
+   ("Box[Int]", .box "Box" (.int .canonical)), ("Box[Int8]", .box "Box" (.int .i8)),
+   ("{ n: Int }", .anon "n" (.int .canonical)), ("{ n: Int8 }", .anon "n" (.int .i8)), ("{ v: Int }", .anon "v" (.int .canonical)),
+   ("List[Rec]", .list (.box "Rec" (.int .canonical))), ("List[{ n: Int }]", .list (.anon "n" (.int .canonical)))]
+
+def fieldOf : Decls := fun name => if name = "Box" then "v" else "n"
+
+def recordFits (field : String) (n : Int) (dst : Ty) : Bool := fits fieldOf (fun _ => .bool) (.record field (.literal n)) dst
 
 def edges : List Int :=
   [0, 1, 300] ++ [IntWidth.i8, .i16, .i32, .i64, .u8, .u16, .u32, .u64].flatMap fun w =>
@@ -26,6 +32,8 @@ def row (kind source : String) (accept : Bool) (target : String) : String :=
 
 def tableRows : List String :=
   (surfaceTypes.flatMap fun (b, dst) => surfaceTypes.map fun (a, src) => row "value" a (flows src dst) b) ++
-  (surfaceTypes.flatMap fun (b, dst) => edges.eraseDups.map fun n => row "literal" (toString n) (literalFits n dst) b)
+  (surfaceTypes.flatMap fun (b, dst) => edges.eraseDups.map fun n => row "literal" (toString n) (literalFits n dst) b) ++
+  (surfaceTypes.flatMap fun (b, dst) => [("n", 1), ("v", 1), ("n", 300), ("v", 300)].map fun (f, n) =>
+    row "literal" ("{ " ++ f ++ ": " ++ toString n ++ " }") (recordFits f n dst) b)
 
 end AlmideFlow
