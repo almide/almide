@@ -67,3 +67,26 @@ effect fn main() -> Unit = println("${f(P { b: [2, 3], c: 5 })} ${f(P { b: [], c
         "7 -1\n",
     );
 }
+
+#[test]
+fn block_callback_captures_an_owned_record_param() {
+    prints_on(
+        r#"type P = { c: String }
+fn f(p: P) -> List[P] = list.map([1], { let k = 1; (n: Int) => p })
+effect fn main() -> Unit = println("${list.len(f(P { c: "a" }))}")
+"#,
+        "1\n",
+        &[&["--target", "rust"], &["--target", "wasm", "--allow-incomplete-verification"]],
+    );
+}
+
+#[test]
+fn block_callback_captures_a_block_local() {
+    prints_natively(
+        r#"fn g(xs: List[Int]) -> List[Int] = list.map(xs, { let k = 1 + list.len(xs); (n: Int) => n + k })
+fn h(xs: List[Int]) -> List[Int] = list.filter(xs, { let k = list.len(xs); (n: Int) => n < k })
+effect fn main() -> Unit = println("${g([1, 2])} ${h([1, 5])}")
+"#,
+        "[4, 5] [1]\n",
+    );
+}
