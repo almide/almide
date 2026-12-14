@@ -198,3 +198,32 @@ effect fn main() -> Unit = {
         "C[5, 6, 3]\n16\n",
     );
 }
+
+#[test]
+fn returned_closure_captures_a_variant_payload() {
+    prints_everywhere(
+        r#"type P586T0 = | P586T0C0(Int) | P586T0C1
+fn p586f0(x0: P586T0) -> ((Bool, Int)) -> Result[Int, String] = (match x0 { P586T0C0(x1) => ((x2: (Bool, Int)) => ok(x1)), _ => ((x1: (Bool, Int)) => ok(1)) })
+fn show(r: Result[Int, String]) -> String = match r { ok(n) => "ok(${n})", err(e) => "err(${e})" }
+effect fn main() -> Unit = println("${show(p586f0(P586T0C0(9))((true, 2)))} ${show(p586f0(P586T0C1)((false, 0)))}")
+"#,
+        "ok(9) ok(1)\n",
+    );
+}
+
+#[test]
+fn returned_closures_capture_scalar_binders_of_a_borrowed_subject() {
+    prints_everywhere(
+        r#"type T = | C0(Int) | C1
+type R = { n: Float, ok: Bool, s: String }
+fn f(x: T) -> (Int) -> Int = match x { C0(n) => (y: Int) => n + y, _ => (y: Int) => y }
+fn g(r: R) -> (Float) -> String = match r { R { n, ok, .. } => (y: Float) => if ok then float.to_string(n + y) else "no" }
+fn nested(x: T) -> (Int) -> (Int) -> Int = match x { C0(n) => (a: Int) => (b: Int) => n * a + b, _ => (a: Int) => (b: Int) => 0 }
+effect fn main() -> Unit = {
+  let r = R { n: 1.5, ok: true, s: "s" }
+  println("${f(C0(3))(1)} ${f(C1)(5)} ${g(r)(1.0)} ${g(R { n: 0.0, ok: false, s: "no" })(1.0)} ${nested(C0(2))(3)(4)}")
+}
+"#,
+        "4 5 2.5 no 10\n",
+    );
+}
