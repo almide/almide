@@ -74,11 +74,9 @@
 # with `-W max-memory-size=<budget>`, so a request past the budget takes the
 # defined C-197 abort on EVERY machine, and the `i32_max` cells that read
 # AGREE and DIVERGE from one binary minutes apart now read one thing. The
-# native leg is uncapped: RLIMIT_AS is unenforced on Darwin (setrlimit ->
-# EINVAL), so a native cap would split the local and CI verdicts, and its 2 GiB
-# request at `i32_max` is the same availability claim this file already makes
-# at 4 GiB for every `u32_max` row (#2387 item 2, open). The verdict that moved
-# in every recorded reading was the wasm leg's, and that one is pinned.
+# native leg has `native_budget_bytes` of address space (RLIMIT_AS, #5372), which
+# only Linux enforces, so a run on Darwin is refused: measure with
+# `gh workflow run domain-edges.yml --ref <branch>`.
 #
 # What the pin changed, measured 2026-09-21 on `almide 0.63.0 (dev)`, three runs
 # plus one under a 6 GiB memory hog, identical on all four: the five 1-byte-
@@ -99,6 +97,7 @@
 # `scripts/check-domain-edges.sh --selftest` proves that with forged cells.
 
 wasm_budget_bytes = 1073741824
+native_budget_bytes = 8589934592
 count = 23
 skip_count = 126
 
