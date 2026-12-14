@@ -167,3 +167,34 @@ effect fn main() -> Unit = println("${f()} ${g()} ${h()} ${k()}")
         "yes 3 7 eight\n",
     );
 }
+
+#[test]
+fn closure_in_a_lifted_match_arm_captures_a_nested_list_pattern_binder() {
+    prints_everywhere(
+        r#"type T = | C(List[Int])
+effect fn main() -> Unit = { let fs: List[(String) -> T] = match 1 { _ => (match [[3]] { [[], [b, a, ..], ..r] => [((s: String) => C([b]))], _ => [] }) }; println("${list.len(fs)}") }
+"#,
+        "0\n",
+    );
+}
+
+#[test]
+fn lifted_match_arm_closures_capture_list_and_as_pattern_binders() {
+    prints_everywhere(
+        r#"type T = | C(List[Int])
+fn show(t: T) -> String = match t { C(xs) => "C${xs}" }
+effect fn main() -> Unit = {
+  let xss = [[], [5, 6, 7], [8]]
+  let fs: List[(String) -> T] = match 1 { _ => (match xss { [[], [b, a, ..], ..r] => [((s: String) => C([b, a, string.len(s) + list.len(r)]))], _ => [] }) }
+  let gs: List[(Int) -> Int] = match 1 { _ => (match [[4, 9]] { [h @ [x, ..], ..] => [((n: Int) => n + x + list.len(h))], _ => [] }) }
+  for f in fs {
+    println(show(f("ab")))
+  }
+  for g in gs {
+    println("${g(10)}")
+  }
+}
+"#,
+        "C[5, 6, 3]\n16\n",
+    );
+}
