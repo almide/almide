@@ -227,3 +227,39 @@ effect fn main() -> Unit = {
         "4 5 2.5 no 10\n",
     );
 }
+
+#[test]
+fn unwrap_or_beside_a_call_of_an_opened_result_holding_a_function() {
+    prints_on(
+        r#"fn p434main() -> Result[String, String] = ((("a", { let t: Result[Result[String, String], String] = err("b"); t })).1 ?? (({ let t: Result[(Option[String]) -> Result[String, String], String] = err(""); t })!)({ let t: Option[String] = none; t }))
+fn p434show() -> String = (match p434main() { ok(v0) => "ok(" + v0 + ")", err(v0) => "err(" + v0 + ")" })
+effect fn main() -> Unit = println(p434show())
+"#,
+        "err()\n",
+        &[&["--target", "rust"], &["--target", "wasm", "--allow-incomplete-verification"]],
+    );
+}
+
+#[test]
+fn let_annotations_with_a_function_inside_a_container() {
+    prints_natively(
+        r#"fn a() -> Int = {
+  let t: Result[(Int) -> Int, String] = err("e")
+  match t { ok(f) => f(1), err(_) => 0 }
+}
+fn d() -> Int = {
+  let t: Result[Int, (Int) -> Int] = ok(3)
+  match t { ok(n) => n, err(_) => 0 }
+}
+fn g() -> Int = {
+  let k = 5
+  let t: (Int, (Int) -> Int) = (1, (x: Int) => x + k)
+  let o: Option[(Int) -> Int] = none
+  let m: Map[String, (Int) -> Int] = ["a": (x: Int) => x + 100]
+  t.1(1) + (match o { some(f) => f(1), none => 0 }) + (match map.get(m, "a") { some(f) => f(1), none => 0 })
+}
+effect fn main() -> Unit = println("${a()} ${d()} ${g()}")
+"#,
+        "0 3 107\n",
+    );
+}
