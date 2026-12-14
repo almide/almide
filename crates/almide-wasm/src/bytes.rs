@@ -645,6 +645,9 @@ impl Emitter<'_> {
     }
 
     fn lower_bytes_push(&mut self, b: &IrExpr, v: &IrExpr) -> ArmResult {
+        if self.emit_push_field_bytes(b, v)? {
+            return Ok(None);
+        }
         if let Some((id, path)) = crate::list_mut::record_field_receiver(b) {
             self.field_assign_with(&id, &path, false, |s, fty| {
                 if fty != BYTES {
