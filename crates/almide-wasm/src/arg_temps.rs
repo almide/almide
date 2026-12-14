@@ -289,6 +289,23 @@ impl Binder<'_> {
     }
 }
 
+fn unwrap_operand_unnamed(e: &IrExpr) -> bool {
+    let (IrExprKind::Try { expr } | IrExprKind::Unwrap { expr }) = &e.kind else {
+        return false;
+    };
+    match &expr.kind {
+        IrExprKind::Var { .. }
+        | IrExprKind::Call { .. }
+        | IrExprKind::ResultErr { .. }
+        | IrExprKind::ResultOk { .. }
+        | IrExprKind::OptionSome { .. } => false,
+        IrExprKind::If { .. } | IrExprKind::Match { .. } | IrExprKind::Block { .. } => {
+            !crate::witness_unwrap::owned_carrier_leaves(expr)
+        }
+        _ => true,
+    }
+}
+
 fn is_born_here(e: &IrExpr) -> bool {
     matches!(
         &e.kind,
@@ -375,7 +392,8 @@ impl IrMutVisitor for Binder<'_> {
         self.tail = false;
         self.walk_with_tail(e, tail);
         self.tail = tail;
-        if tail && matches!(e.kind, IrExprKind::Try { .. } | IrExprKind::Unwrap { .. }) {
+        let unnamed_carrier = unwrap_operand_unnamed(e);
+        if tail && matches!(e.kind, IrExprKind::Try { .. } | IrExprKind::Unwrap { .. }) && !unnamed_carrier {
             return;
         }
         if self.hoist_propagating_elements(e) {
@@ -400,6 +418,8 @@ impl IrMutVisitor for Binder<'_> {
             IrExprKind::Member { .. } | IrExprKind::TupleIndex { .. } | IrExprKind::OptionalChain { .. }
         );
         let unboxes = matches!(e.kind, IrExprKind::Try { .. } | IrExprKind::Unwrap { .. });
+        let rootless = matches!(e.kind, IrExprKind::Member { .. } | IrExprKind::TupleIndex { .. })
+            && !crate::witness_unwrap::slot_read_of_var(e);
         let operands: Vec<&mut IrExpr> = match &mut e.kind {
             IrExprKind::BinOp { left, right, .. } => vec![left.as_mut(), right.as_mut()],
             IrExprKind::ForIn { iterable, .. } => vec![iterable.as_mut()],
@@ -430,9 +450,13 @@ impl IrMutVisitor for Binder<'_> {
             .map(|a| {
                 let core = tail_of(a);
                 let produced = if projection {
-                    unwrap_or_joins_owned(core) || is_produced_by_call(core, false) || is_constructed_here(core)
+                    rootless
+                        || unwrap_or_joins_owned(core)
+                        || is_produced_by_call(core, false)
+                        || is_constructed_here(core)
                 } else {
-                    is_produced_by_call(core, unboxes)
+                    unnamed_carrier
+                        || is_produced_by_call(core, unboxes)
                         || (is_born_here(core) && !(unboxes && is_constructed_here(core)))
                 };
                 bindable_ty(&a.ty) && produced
