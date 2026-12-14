@@ -86,26 +86,32 @@ pub(super) fn insert_clones_call(target: CallTarget, args: Vec<IrExpr>, type_arg
             owned: ctx.owned,
             loops: ctx.loops, captured: ctx.captured,
         };
+        let target = match target {
+            CallTarget::Computed { callee } => CallTarget::Computed {
+                callee: Box::new(insert_clones_live(*callee, &mut call_ctx)),
+            },
+            other => other,
+        };
         let args = args.into_iter().map(|a| insert_clones_live(a, &mut call_ctx)).collect();
         let target = match target {
             CallTarget::Method { object, method } => CallTarget::Method {
                 object: Box::new(insert_clones_live(*object, &mut call_ctx)),
                 method,
             },
-            CallTarget::Computed { callee } => CallTarget::Computed {
-                callee: Box::new(insert_clones_live(*callee, &mut call_ctx)),
-            },
             other => other,
         };
         return IrExprKind::Call { target, args, type_args };
     }
+    let target = match target {
+        CallTarget::Computed { callee } => CallTarget::Computed {
+            callee: Box::new(insert_clones_live(*callee, ctx)),
+        },
+        other => other,
+    };
     let args = args.into_iter().map(|a| insert_clones_live(a, ctx)).collect();
     let target = match target {
         CallTarget::Method { object, method } => CallTarget::Method {
             object: Box::new(insert_clones_live(*object, ctx)), method,
-        },
-        CallTarget::Computed { callee } => CallTarget::Computed {
-            callee: Box::new(insert_clones_live(*callee, ctx)),
         },
         other => other,
     };

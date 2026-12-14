@@ -90,3 +90,23 @@ effect fn main() -> Unit = println("${g([1, 2])} ${h([1, 5])}")
         "[4, 5] [1]\n",
     );
 }
+
+#[test]
+fn called_match_and_argument_match_read_one_value() {
+    prints_everywhere(
+        r#"fn f(r: Result[Int, String]) -> Int = (match r { err("") => ((x: Int) => 0), _ => ((x: Int) => x) })(match r { _ => 1 })
+effect fn main() -> Unit = println("${f(err("a"))} ${f(err(""))} ${f(ok(3))}")
+"#,
+        "1 0 1\n",
+    );
+}
+
+#[test]
+fn called_match_binds_a_payload_the_argument_reads() {
+    prints_natively(
+        r#"fn k(r: Result[Int, String]) -> Int = (match r { err(e) => ((x: Int) => x + string.len(e)), _ => ((x: Int) => x) })(match r { err(e) => 2, _ => 1 })
+effect fn main() -> Unit = println("${k(err("abc"))} ${k(ok(0))}")
+"#,
+        "5 1\n",
+    );
+}
