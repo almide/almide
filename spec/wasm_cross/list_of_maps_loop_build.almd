@@ -13,7 +13,7 @@ fn main() -> Unit = {
   var i = 0
   while i < 3 {
     var e: Map[String, Int] = map.new()
-    map.set(e, "id", i)
+    e = map.set(e, "id", i)
     list.push(lm, e)
     i = i + 1
   }

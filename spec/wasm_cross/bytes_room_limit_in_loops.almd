@@ -176,7 +176,7 @@ fn shrinking_inside(n: Int) -> Int = {
       h = mix(h, bytes.get_u32_le(b, bytes.len(b) - 4 + j) ?? -3)
       h = mix(h, bytes.get_i64_le(b, bytes.len(b) - 8 - j) ?? -7)
     }
-    bytes.drop_end(b, 1)
+    b = bytes.drop_end(b, 1)
     h = mix(h, bytes.get_u16_le(b, bytes.len(b) - 1) ?? -5)
     i = i + 1
   }
