@@ -371,7 +371,7 @@ dependencies = [
  "almide-wasm-run",
  "almide-wasm-vm",
  "anyhow",
- "gimli 0.34.0",
+ "gimli 0.34.1",
  "sha2 0.11.3",
  "wasm-encoder 0.264.0",
  "wasmparser 0.264.0",
@@ -1557,9 +1557,9 @@ dependencies = [
 
 [[package]]
 name = "gimli"
-version = "0.34.0"
+version = "0.34.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1033caf0b349c518623b5396bfb2cf0bddf44f0306d543a250e5743297aafd10"
+checksum = "2b83c778dfa203a4d6e56e6669997027f9ff599f84068cb77b1384f4f2a6628b"
 dependencies = [
  "fnv",
  "hashbrown 0.17.1",
