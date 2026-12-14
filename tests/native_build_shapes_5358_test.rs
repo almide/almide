@@ -130,3 +130,40 @@ effect fn main() -> Unit = println("${f(["a", "b"])}")
         "4\n",
     );
 }
+
+#[test]
+fn match_on_a_field_of_a_record_literal() {
+    prints_everywhere(
+        r#"type P1820T0 = { a: Int, b: Bool }
+fn p1820main() -> String = (match (P1820T0 { a: 7, b: true }).a { _ => "" })
+effect fn main() -> Unit = println("[${p1820main()}]")
+"#,
+        "[]\n",
+    );
+}
+
+#[test]
+fn record_literal_heads_if_while_for_and_match() {
+    prints_everywhere(
+        r#"type P = { a: Int, b: Bool, xs: List[Int] }
+fn f() -> String = if (P { a: 7, b: true, xs: [] }).b then "yes" else "no"
+fn g() -> Int = {
+  var n = 0
+  while (P { a: 3, b: true, xs: [] }).a > n {
+    n = n + 1
+  }
+  n
+}
+fn h() -> Int = {
+  var s = 0
+  for x in (P { a: 3, b: true, xs: [1, 2, 4] }).xs {
+    s = s + x
+  }
+  s
+}
+fn k() -> String = match (P { a: 7, b: true, xs: [] }).a + 1 { 8 => "eight", _ => "other" }
+effect fn main() -> Unit = println("${f()} ${g()} ${h()} ${k()}")
+"#,
+        "yes 3 7 eight\n",
+    );
+}
