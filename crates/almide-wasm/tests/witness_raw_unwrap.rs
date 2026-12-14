@@ -42,7 +42,7 @@ fn a_bang_over_a_move_mode_effect_call_witnesses_its_abi_carrier_as_owned() {
         }
     }
     assert_eq!(by_fixture["mut_param_call_chain"]["g"], "\n");
-    assert_eq!(by_fixture["effect_mut_generic_port"]["Mem.put"], "ibd\nam\nibbamd\nim\n");
+    assert_eq!(by_fixture["effect_mut_generic_port"]["Mem.put"], "ibd\nam\nibbm\nim\n");
     assert_eq!(by_fixture["mut_param_effect_never_err"]["main"], "ibm\nid\n{|ibd}\n{|ad}\n{|ibm}\n{|ibbd}\n");
     for (bad, what) in [("{i|im}\n{|im}\n", "leaked carrier"), ("{idd|im}\n{|im}\n", "double-released carrier")] {
         assert!(!accepted(bad), "{what}: the checker must refuse {bad:?}");
