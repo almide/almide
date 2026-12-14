@@ -9,7 +9,7 @@ const FIELD_SYM: &str = "almide_rt_value_field";
 const FIELD_AT_SYM: &str = "almide_rt_value_field_at";
 
 #[derive(Debug)]
-pub struct DecodeSlotHintPass;
+pub(crate) struct DecodeSlotHintPass;
 
 impl NanoPass for DecodeSlotHintPass {
     fn name(&self) -> &str { "DecodeSlotHint" }

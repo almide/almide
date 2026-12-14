@@ -109,7 +109,7 @@ pub mod template;
 pub mod target;
 pub mod walker;
 pub mod reachability;
-pub mod emit_wgsl;
+pub(crate) mod emit_wgsl;
 
 use almide_ir::*;
 use pass::Target;
