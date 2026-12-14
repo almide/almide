@@ -259,6 +259,35 @@ pub fn judge_sdk(path: &str, text: &str) -> (Vec<crate::diagnostic::Diagnostic>,
     (out.diagnostics(&label, path), covered, signed)
 }
 
+/// The fns the standard SDK's record at `path` covers, as a running
+/// compiler takes them. The record and the SDK it binds are both embedded in
+/// the compiler, so they cannot drift apart after it is built: whether they
+/// match is decided when the compiler is built and tested
+/// (`the_sdk_records_match_the_sdk_this_compiler_ships`), by [`judge_sdk`],
+/// the rule a package's record is held to on every build. Here the record's
+/// signatures are still verified, since trust is the user's policy.
+pub fn shipped_sdk(path: &str, text: &str) -> (Vec<crate::diagnostic::Diagnostic>, Vec<Covered>, Vec<Signed>) {
+    let label = "the standard SDK".to_string();
+    let record = match record_of(text, path) {
+        Ok(r) => r,
+        Err(why) => return (Findings { record: vec![said(why)], sites: Vec::new() }.diagnostics(&label, path), Vec::new(), Vec::new()),
+    };
+    let mut out = Findings::default();
+    let signed = check_signatures(&record, &mut out.record);
+    let mut covered = Vec::new();
+    for m in &record.modules {
+        let rel = format!("stdlib/{m}.almd");
+        match sdk_module_source(m).and_then(almide_lang::parse_cached) {
+            Some(program) => covered.extend(native_fns_of(&rel, Path::new(&rel), m, program, false).0.into_iter().map(Covered::of)),
+            None => out.record.push(said(format!("`{m}` is not a module of the standard SDK whose source parses"))),
+        }
+    }
+    if !out.is_empty() {
+        covered.clear();
+    }
+    (out.diagnostics(&label, path), covered, signed)
+}
+
 pub struct Covered {
     pub module: String,
     pub file: PathBuf,
@@ -511,6 +540,10 @@ fn native_fns(rel: &str, path: &Path, module: &str, text: &str) -> Result<(Vec<F
     let program = crate::parser::Parser::new(tokens)
         .parse()
         .map_err(|e| format!("{rel} does not parse, so its native fns cannot be read: {e}"))?;
+    Ok(native_fns_of(rel, path, module, &program, true))
+}
+
+fn native_fns_of(rel: &str, path: &Path, module: &str, program: &Program, hashed: bool) -> (Vec<FnFact>, Vec<String>) {
     let (mut fns, mut inline) = (Vec::new(), Vec::new());
     for decl in &program.decls {
         let Decl::Fn { name, attrs, extern_attrs, params, .. } = decl else { continue };
@@ -528,7 +561,7 @@ fn native_fns(rel: &str, path: &Path, module: &str, text: &str) -> Result<(Vec<F
             file: rel.to_string(),
             path: path.to_path_buf(),
             name: name.as_str().to_string(),
-            decl: format!("sha256:{}", hex(&sha256(declaration_text(&program, decl).as_bytes()))),
+            decl: if hashed { format!("sha256:{}", hex(&sha256(declaration_text(program, decl).as_bytes()))) } else { String::new() },
             key: crate::ir::native_review::declaration_key(name.as_str(), params.iter().map(|p| p.name.as_str()), extern_attrs, attrs),
             effects: crate::ir::native_review::declared_effects(attrs),
             declares: attrs.iter().any(|a| crate::ir::native_review::NATIVE_DECLARATION_ATTRS.contains(&a.name.as_str())),
@@ -536,7 +569,7 @@ fn native_fns(rel: &str, path: &Path, module: &str, text: &str) -> Result<(Vec<F
             params: params.iter().map(|p| p.name.as_str().to_string()).collect(),
         });
     }
-    Ok((fns, inline))
+    (fns, inline)
 }
 
 fn declaration_text(program: &Program, decl: &Decl) -> String {

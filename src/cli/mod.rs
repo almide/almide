@@ -327,7 +327,7 @@ pub(crate) fn review_records_or_exit(entry: &str) {
         }
     };
     for (record, text) in crate::review::SDK_RECORDS {
-        let (diagnostics, covered, signed) = crate::review::judge_sdk(record, text);
+        let (diagnostics, covered, signed) = crate::review::shipped_sdk(record, text);
         take(diagnostics);
         let distrust = policy.vouch_for(&signed, record).err();
         reviewed.extend(covered.into_iter().map(|c| crate::ir::native_review::Reviewed {
