@@ -47,6 +47,18 @@ def decide(conclusion, run_number, jobs, last, hours_since):
     return "ignore"
 
 
+def undelivered(conclusion, jobs, delivered):
+    def own(j):
+        failed = [s["name"] for s in j.get("steps") or [] if s["conclusion"] in RED]
+        return any(re.search(d, j["name"]) for d in delivered) or bool(failed) and all(
+            any(re.search(d, n) for d in delivered) for n in failed)
+
+    states = {j["name"]: "success" if j["conclusion"] in RED and own(j) else j["conclusion"] for j in jobs}
+    if conclusion in RED and any(j["conclusion"] in RED for j in jobs) and not RED & set(states.values()):
+        conclusion = "success"
+    return conclusion, states
+
+
 def has_landed(status_of, wait=time.sleep, tries=12):
     for _ in range(tries):
         status = status_of()
@@ -95,9 +107,10 @@ def main(run_id, dry):
     run = api(f"repos/{REPO}/actions/runs/{run_id}")
     workflow = os.path.basename(run["path"].split("@")[0])
     rows = tomllib.load(open(f"{ROOT}/.github/red-routes.toml", "rb"))["route"]
-    means = next((r["means"] for r in rows if r["workflow"] == workflow and "means" in r), None)
-    if means is None:
+    row = next((r for r in rows if r["workflow"] == workflow and "means" in r), None)
+    if row is None:
         raise SystemExit(f"::error::route-red-run: {workflow} has no `means` row in .github/red-routes.toml")
+    means = row["means"]
 
     landed = False
     if run["event"] == "merge_group":
@@ -120,10 +133,10 @@ def main(run_id, dry):
         hours = (now - dt.datetime.fromisoformat(spoke.replace("Z", "+00:00"))).total_seconds() / 3600
         age_days = (now - dt.datetime.fromisoformat(issue["created_at"].replace("Z", "+00:00"))).days
 
-    action = decide(run["conclusion"], run["run_number"],
-                    {j["name"]: j["conclusion"] for j in jobs}, last, hours)
+    conclusion, states = undelivered(run["conclusion"], jobs, row.get("delivered", []))
+    action = decide(conclusion, run["run_number"], states, last, hours)
     where = f"#{issue['number']}" if issue else "no open issue"
-    print(f"route-red-run: {workflow} #{run['run_number']} {run['conclusion']} -> {action} ({where})")
+    print(f"route-red-run: {workflow} #{run['run_number']} {run['conclusion']} (undelivered: {conclusion}) -> {action} ({where})")
 
     def gh(*args):
         if dry:
@@ -131,7 +144,7 @@ def main(run_id, dry):
             return
         subprocess.run(["gh", *args, "--repo", REPO], check=True)
 
-    stale_red = issue and run["conclusion"] in RED and age_days >= ESCALATE_DAYS
+    stale_red = issue and conclusion in RED and age_days >= ESCALATE_DAYS
     if stale_red and "P-high" not in [x["name"] for x in issue["labels"]]:
         gh("issue", "edit", str(issue["number"]), "--add-label", "P-high")
     if action in {"ignore", "quiet"}:
@@ -142,7 +155,7 @@ def main(run_id, dry):
            f"Green again at `{sha}`: {run['html_url']}. Every job that was red passed.")
         return
 
-    red = [j for j in jobs if j["conclusion"] in RED]
+    red = [j for j in jobs if states[j["name"]] in RED]
     body = [f"`{workflow}` was **{run['conclusion']}** at `{sha}` ({run['event']}): {run['html_url']}", ""]
     for j in red:
         steps = [s["name"] for s in j.get("steps", []) if s["conclusion"] in RED]
