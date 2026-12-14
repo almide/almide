@@ -438,6 +438,12 @@ none → "empty"、両ターゲット同一)。
 破棄; err は伝搬しない — C-217)。負例は `tests/expr_stmt_diag_test.rs` が
 pin。
 
+**捨てた値の裁定**(ADR-0049): `Unit`・`Never` 以外の値を文位置で捨てるのも
+**検査時 E042**。例外は、呼び出し先の宣言が `effect fn` か `mut` 引数を持つ
+呼び出し(`list.pop(xs)`、`process.exec(c)!`)だけで、判定は宣言だけを読む。
+`Result` は例外なしに E042 のまま。逃げ道は `let _ = e`。負例は
+`tests/discarded_value_test.rs` と `tests/diagnostics/e042-discarded-*` が pin。
+
 **受理形(コメント)**: 行コメント `// …`(行頭・行末尾)、ブロックコメント
 `/* … */`(複数行可、宣言前・文間)。
 
