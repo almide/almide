@@ -1,7 +1,10 @@
 use wasmparser::{Parser, Payload};
 
+static COLLECTING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn rc_frames(source: &str) -> String {
     let ir = almide_spine::s5::lower_to_ir("witness_arm_anchors.almd", source).expect("the program lowers");
+    let _held = COLLECTING.lock().unwrap_or_else(|e| e.into_inner());
     almide_wasm::witness::start_collecting();
     let wasm = almide_wasm::emit_program(&ir).expect("the program emits");
     let bodies = Parser::new(0).parse_all(&wasm).filter(|p| matches!(p, Ok(Payload::CodeSectionEntry(_)))).count();
