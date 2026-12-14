@@ -30,6 +30,7 @@ enum CtorSet {
     Single(CtorId),
     Infinite,
     List,
+    Unknown,
     Opaque,
 }
 
@@ -149,8 +150,9 @@ fn ctor_set(ty: &Ty, env: &TypeEnv) -> CtorSet {
         | Ty::UInt8 | Ty::UInt16 | Ty::UInt32 | Ty::UInt64
         | Ty::Float32 | Ty::Float64
         | Ty::Bytes | Ty::Matrix | Ty::RawPtr
-        | Ty::Fn { .. } | Ty::TypeVar(_)
+        | Ty::Fn { .. }
         | Ty::Applied(TypeConstructorId::Map | TypeConstructorId::Set, _) => CtorSet::Infinite,
+        Ty::TypeVar(_) => CtorSet::Unknown,
         _ => CtorSet::Opaque,
     }
 }
@@ -294,6 +296,7 @@ fn is_complete(head: &[CtorId], ty: &Ty, env: &TypeEnv) -> bool {
         CtorSet::Finite(all) => all.iter().all(|c| head.contains(c)),
         CtorSet::Single(c) => head.contains(&c),
         CtorSet::Infinite => false,
+        CtorSet::Unknown => !head.is_empty(),
         CtorSet::List => true,
         CtorSet::Opaque => true,
     }
@@ -303,7 +306,7 @@ fn missing_ctors(head: &[CtorId], ty: &Ty, env: &TypeEnv) -> Vec<CtorId> {
     match ctor_set(ty, env) {
         CtorSet::Finite(all) => all.into_iter().filter(|c| !head.contains(c)).collect(),
         CtorSet::Single(c) => if head.contains(&c) { vec![] } else { vec![c] },
-        CtorSet::Infinite | CtorSet::List | CtorSet::Opaque => vec![],
+        CtorSet::Infinite | CtorSet::Unknown | CtorSet::List | CtorSet::Opaque => vec![],
     }
 }
 
