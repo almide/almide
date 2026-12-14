@@ -16059,6 +16059,8 @@ pub const SRC_KV: &str = r#"
 
 
 
+import secret
+
 /// The bounds of a store: how many keys, how long a key and a value (UTF-8 bytes), the bytes of all keys and values together, how long an entry lives after it is written (0 = until removed), and how long one update may hold its key.
 type KvLimits = { max_keys: Int, max_key_bytes: Int, max_value_bytes: Int, max_bytes: Int, ttl_ms: Int, max_update_ms: Int }
 
