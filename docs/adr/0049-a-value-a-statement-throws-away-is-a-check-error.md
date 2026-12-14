@@ -30,7 +30,7 @@ A measurement build (branch `probe/discarded-values`, never merged) recorded eve
 |---|---|---|
 | plain `fn`, copy functions of the stdlib (`map.set`, `set.insert`, `bytes.drop_end`) | 13 outside `tests/diagnostics` | **every one is a no-op.** 10 `map.set` in 5 `spec/wasm_cross` fixtures, 2 `set.insert` in `research/benchmark/stdlib/bench_map.almd`, 1 `bytes.drop_end` |
 | the same, in `tests/diagnostics/e016-*` | 7 | fixtures for a different error; the value is incidental |
-| plain `fn` returning `List[Unit]` (`list.map` with a printing lambda) | 8 | downstream, all in almide-dojo: a `map` used for its lambda's output |
+| plain `fn` returning `List[Unit]` (`list.map` with a printing lambda) | 8 (6 once a statement ending in `!` stands, Decision 3) | downstream, all in almide-dojo: a `map` used for its lambda's output |
 | a user plain `fn`, a bare variable | 2 | `shed()` and `xs` in two witness fixtures |
 | a `mut` parameter (`list.pop`, a user `push9`) | 4 | the call is for its write; the popped value is not wanted |
 | an `effect fn` after `!` (`process.exec(...)!`) | 3 | the call is for its effect; the output is not wanted |
@@ -75,7 +75,7 @@ The cost: a plain `fn` that prints and returns a value, written as a statement, 
 
 - The 13 no-op sites become E042. Each fixture is corrected to do what its contract states (`m = map.set(m, k, v)`), and C-293 gets working evidence; the benchmark measures an insert again.
 - The 7 `tests/diagnostics/e016-*` fixtures write `let _ =` or bind the value.
-- almide-dojo's 8 `list.map` statements become `for` loops (a downstream fix, made before the release).
+- almide-dojo's 6 `list.map` statements become `for` loops (almide/almide-dojo#73, which checks under v0.71.2 too). The downstream canary on this change against its develop base (runs 49291655819 and 49291676152) moves one verdict: almide-dojo's `check`, on these statements. The other 43 projects keep their verdicts.
 - A dialect epoch `breaks` entry with these counts.
 - The checker change sits in `validate_implicit_propagation` (the existing E042 walk); `FnSig` already carries `is_effect` and `mut_params`.
 
