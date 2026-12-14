@@ -1,0 +1,5 @@
+fn main() -> Unit = {
+  let xs: List[Int] = [1]
+  xs |> list.push(2)
+  println("${xs}")
+}

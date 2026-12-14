@@ -172,6 +172,7 @@ impl LowerCtx {
         for v in crate::lower::loop_reassigned_vars(body) {
             self.loop_reassigned_vars.insert(v);
         }
+        self.reassigned_vars.extend(crate::lower::reassigned_vars(body));
         self.borrow_release_roots.extend(crate::lower::borrow_release_roots(body));
         self.precopy_branch_mutated_params(body);
         for (v, r) in crate::lower::range_counting_vars(body) {
