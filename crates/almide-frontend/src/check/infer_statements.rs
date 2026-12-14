@@ -16,6 +16,7 @@ impl Checker {
             ast::Stmt::Expr { expr, .. } => {
                 let t = self.infer_expr(expr);
                 self.queue_implicit_prop_leaves(expr, "of this statement's result", true);
+                self.queue_discarded_values(expr);
                 self.deferred_unresolved_binding_checks.push(super::UnresolvedBindingSite {
                     ty: resolve_ty(&t, &self.uf), name: None, span: expr.span,
                 });

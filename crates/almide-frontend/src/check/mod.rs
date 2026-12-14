@@ -343,6 +343,7 @@ pub struct Checker {
     /// defaulted. Without it the value passed `check` and then tripped the
     /// ConcretizeTypes COMPILER-BUG gate on BOTH targets (#662).
     pub(crate) deferred_unresolved_binding_checks: Vec<UnresolvedBindingSite>,
+    pub(crate) deferred_discarded_values: Vec<(Ty, ast::Span)>,
     /// #3505: the inference vars a constraint the last solve could NOT
     /// satisfy left open — the slot of an expression that already errored
     /// (a `fan.map` callback that returns a bare value leaves its `ok` slot
@@ -650,6 +651,7 @@ impl Checker {
             deferred_float_overflow_checks: Vec::new(),
             deferred_numeric_narrowing_checks: Vec::new(),
             deferred_unresolved_binding_checks: Vec::new(),
+            deferred_discarded_values: Vec::new(),
             errored_slots: Vec::new(),
             deferred_type_param_checks: Vec::new(),
             deferred_input_sink_checks: Vec::new(),
