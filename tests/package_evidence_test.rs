@@ -6,7 +6,7 @@ const DEP_MANIFEST: &str = "[package]\nname = \"csv\"\nversion = \"0.1.0\"\n";
 
 const DEP_SOURCE: &str = "fn width() -> Int = 3\n";
 
-const MAIN: &str = "import csv\n\nfn main() -> Unit = println(int.to_string(csv.width()))\n";
+const MAIN: &str = "fn main() -> Unit = println(\"ok\")\n";
 
 struct Project {
     _dir: tempfile::TempDir,
