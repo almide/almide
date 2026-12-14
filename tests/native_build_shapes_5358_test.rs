@@ -263,3 +263,14 @@ effect fn main() -> Unit = println("${a()} ${d()} ${g()}")
         "0 3 107\n",
     );
 }
+
+#[test]
+fn computed_callee_binds_a_local_under_a_match_or_unwrap_or() {
+    prints_everywhere(
+        r#"fn m() -> Int = (match 1 { _ => { let t = 3; (x: Int) => x + t } })(1)
+fn n() -> Int = ({ let t: Option[(Int) -> Int] = some((x: Int) => x * 2); t } ?? ((x: Int) => 0))(5)
+effect fn main() -> Unit = println("${m()} ${n()}")
+"#,
+        "4 10\n",
+    );
+}
