@@ -3,10 +3,10 @@
 diff --git a/src/project_fetch.rs b/src/project_fetch.rs
 --- a/src/project_fetch.rs
 +++ b/src/project_fetch.rs
-@@ -882,7 +882,7 @@ fn resolve_fetched_dep_manifest(path: &Path, fallback_name: &str, chain: &[Strin
-     }
-     match parse_toml(&dep_toml) {
-         Ok(dep_project) => Ok((dep_project.package.name, src_dir, dep_project.dependencies)),
+@@ -921,7 +921,7 @@
+             }
+             Ok((dep_project.package.name, src_dir, dep_project.dependencies))
+         }
 -        Err(e) => Err(format!("error: the manifest of dependency `{fallback_name}`{} is refused:\n{e}", chain_text(chain))),
 +        Err(_) => Ok((fallback_name.to_string(), src_dir, vec![])),
      }

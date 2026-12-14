@@ -59,8 +59,47 @@ pub(super) fn room_guard(cond: &IrExpr, decls: &[IrFunction]) -> IrExpr {
     cond
 }
 
+fn bytes_op(func: &str, args: Vec<IrExpr>, ty: Ty, span: Option<almide_ir::Span>) -> IrExpr {
+    let target = CallTarget::Module { module: almide_base::intern::sym("bytes"), func: almide_base::intern::sym(func), def_id: None };
+    IrExpr { kind: IrExprKind::Call { target, args, type_args: Vec::new() }, ty, span, def_id: None }
+}
+
+fn byte_get_body(f: &IrFunction, payload: &Ty) -> Option<IrExpr> {
+    let [b, pos] = f.params.as_slice() else { return None };
+    if *payload != Ty::Int || b.is_mut || pos.is_mut || !is_byte_view(&b.ty) || pos.ty != Ty::Int {
+        return None;
+    }
+    let body = match &f.body.kind {
+        IrExprKind::Block { stmts, expr: Some(tail) } if stmts.is_empty() => tail,
+        _ => &f.body,
+    };
+    let (IrExprKind::Call { target: CallTarget::Module { module, func, .. }, args, .. }
+    | IrExprKind::TailCall { target: CallTarget::Module { module, func, .. }, args }) = &body.kind
+    else {
+        return None;
+    };
+    let [a0, a1] = args.as_slice() else { return None };
+    let is = |e: &IrExpr, v: almide_ir::VarId| matches!(e.kind, IrExprKind::Var { id } if id == v);
+    if module.as_str() != "bytes" || func.as_str() != "get" || !is(a0, b.var) || !is(a1, pos.var) {
+        return None;
+    }
+    let one = IrExpr { kind: IrExprKind::LitInt { value: 1 }, ty: Ty::Int, span: body.span, def_id: None };
+    let room = bytes_op(crate::emit::front_desugar::BYTES_ROOM, vec![a0.clone(), a1.clone(), one], Ty::Bool, body.span);
+    let read = bytes_op("__read_u8", args.clone(), Ty::Int, body.span);
+    let none = IrExpr { kind: IrExprKind::OptionNone, ty: f.ret_ty.clone(), span: body.span, def_id: None };
+    Some(IrExpr {
+        kind: IrExprKind::If { cond: Box::new(room), then: Box::new(read), else_: Box::new(none) },
+        ty: Ty::Int,
+        span: body.span,
+        def_id: None,
+    })
+}
+
 pub(super) fn reader_body(f: &IrFunction, fns: &HashSet<String>, module: &str, decls: &[IrFunction]) -> Option<IrExpr> {
     let payload_ty = option_payload(&f.ret_ty)?;
+    if let Some(body) = byte_get_body(f, payload_ty) {
+        return Some(body);
+    }
     if !f.params.iter().any(|p| is_byte_view(&p.ty)) || !f.params.iter().all(|p| !p.is_mut && (is_scalar(&p.ty) || is_byte_view(&p.ty))) {
         return None;
     }

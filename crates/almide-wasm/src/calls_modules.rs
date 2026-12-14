@@ -67,6 +67,11 @@ impl Emitter<'_> {
         tail: bool,
         ret_hint: Option<SliceTy>,
     ) -> ArmResult {
+        if let CallTarget::Module { module, func, .. } = target
+            && module.as_str() == crate::scalar_answer::REGISTER_OPS
+        {
+            return self.lower_register_op(func.as_str(), args, ret_hint);
+        }
         if let Some(out) = self.lower_novel_callback_arm(target, args, ret_hint)? {
             return Ok(out);
         }
@@ -172,6 +177,24 @@ impl Emitter<'_> {
             }
             _ => self.lower_module_call_b(target, args, tail, ret_hint),
         }
+    }
+
+    fn lower_register_op(&mut self, func: &str, args: &[IrExpr], ret_hint: Option<SliceTy>) -> ArmResult {
+        let [a] = args else { return unsup("register-op-arity") };
+        if func == crate::scalar_answer::HAND {
+            let got = self.lower_arg(a, None, ArgMode::Retain)?;
+            if !self.rc_droppable(got) {
+                return unsup("register-op:hand-non-block");
+            }
+            self.f.instructions().i64_extend_i32_u();
+            return Ok(Some(Lowered::scalar(INT)));
+        }
+        let Some(ty) = ret_hint.filter(|&t| func == crate::scalar_answer::TAKE && self.rc_droppable(t)) else {
+            return unsup("register-op:take-non-block");
+        };
+        self.lower_arg(a, Some(INT), ArgMode::Borrow)?;
+        self.f.instructions().i32_wrap_i64();
+        Ok(Some(Lowered::owned(ty)))
     }
 
     pub(crate) fn lower_module_call_b(

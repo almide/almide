@@ -116,7 +116,7 @@ impl Checker {
         } else if let Some(deferred) = self.deferred_record_literal(&val_ty) {
             deferred
         } else {
-            let t = resolve_ty(&val_ty, &self.uf);
+            let t = self.unannotated_binding_ty(&val_ty);
             let unwrapped = self.effect_unwrap_rhs_warned(t, value, "of this binding's value", matches!(value.kind, ast::ExprKind::Call { .. }), name == "_"
                 || self.env.skip_auto_unwrap_for.contains(&sym(name))
                 || Self::rhs_keeps_result_shape(value));
@@ -193,7 +193,7 @@ impl Checker {
             self.constrain_with_hint(declared.clone(), val_ty, format!("let {}", name), call_hint);
             declared
         } else {
-            let t = resolve_ty(&val_ty, &self.uf);
+            let t = self.unannotated_binding_ty(&val_ty);
             let unwrapped = self.effect_unwrap_rhs_warned(t, value, "of this binding's value", matches!(value.kind, ast::ExprKind::Call { .. }), name == "_"
                 || self.env.skip_auto_unwrap_for.contains(&sym(name))
                 || Self::rhs_keeps_result_shape(value));

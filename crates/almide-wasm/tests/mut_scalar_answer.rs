@@ -181,8 +181,8 @@ fn two_answers_in_one_expression_do_not_overwrite_each_other() {
 }
 
 #[test]
-fn a_forwarding_tail_call_keeps_the_tuple_form_whole() {
-    check(
+fn a_forwarding_tail_call_answers_through_the_callees_register() {
+    check_form(
         "answer_forward",
         &with_put(
             r#"fn stamp(mut out: Bytes, at: Int) -> Int = put(out, at, 513)
@@ -197,6 +197,8 @@ fn main() -> Unit = {
 "#,
         ),
         "6 [1, 2, 2, 0, 1, 2]\n",
+        0,
+        1,
     );
 }
 
@@ -494,7 +496,7 @@ fn sites_inside_a_closure_and_after_it() {
 }
 
 #[test]
-fn a_call_in_a_branch_arm_keeps_the_tuple_form_whole() {
+fn each_arm_of_a_branch_answers_through_the_register() {
     check_form(
         "answer_branch_arm",
         &with_put(
@@ -510,6 +512,6 @@ fn main() -> Unit = {
         ),
         "-5 4 [5, 0, 6, 0]\n",
         0,
-        0,
+        1,
     );
 }

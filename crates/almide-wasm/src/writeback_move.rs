@@ -289,7 +289,8 @@ impl Emitter<'_> {
         if !listed || self.other_arg_holds(args, k, root) {
             return Ok(None);
         }
-        if self.cells.contains(&root) && self.call_runs_closures(i) {
+        let frame_tail = self.moves.move_in.as_ref().is_some_and(|m| m.is_frame_tail(args, place));
+        if self.cells.contains(&root) && (frame_tail || self.call_runs_closures(i)) {
             return Ok(None);
         }
         let Some(emptied) = self.emptied_place(place, idx, root_ty, want)? else { return Ok(None) };

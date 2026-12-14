@@ -221,6 +221,8 @@ in-place stdlib op works (`list.push`, `list.pop`, `list.clear`, `map.clear`,
 parameter, so a local buffer is a `var` and a helper that writes its caller's
 buffer declares `mut b: Bytes`. Value semantics otherwise: `let c = a` copies,
 and a callee cannot reach its caller's binding through a plain parameter.
+`f(x, x)` with two `mut` parameters, or `f(r, r.xs)`, is E125: each is copied
+in and written back, so one write would be lost. Pass a separate `var`.
 A fn with a `mut` parameter is called, never used as a value: `let f = incr`
 or `list.map(xs, incr)` is E096, since a function type cannot carry the
 write-back. Call it on the `var` (`incr(n)`, or `() => incr(n)` as a value);

@@ -1,0 +1,11 @@
+fn move_all(mut from: List[Int], mut to: List[Int]) -> Unit = {
+  for x in from { list.push(to, x) }
+  list.clear(from)
+}
+
+fn main() -> Unit = {
+  var xs: List[Int] = [1, 2]
+  var ys: List[Int] = []
+  move_all(xs, ys)
+  println("${xs} ${ys}")
+}
