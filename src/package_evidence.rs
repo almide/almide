@@ -256,7 +256,7 @@ pub fn read(source: &str) -> Result<Record, String> {
 pub fn signed(record: &Record) -> Result<Vec<Signed>, String> {
     let mut out = Vec::new();
     for (key_text, sig_text, floors) in &record.signatures {
-        if floors.as_slice() != [MEASURED] {
+        if floors.len() != 1 || floors[0] != MEASURED {
             return Err(format!(
                 "the [[signature]] by {key_text} names floors {floors:?}; an evidence record is signed for [\"{MEASURED}\"]"
             ));
