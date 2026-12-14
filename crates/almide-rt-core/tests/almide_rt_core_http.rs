@@ -328,10 +328,56 @@ const INTERRUPTED_PIECES: [&[u8]; 3] = [b"HTTP/1.1 404 Not Found\r\nContent-Le",
 #[test]
 fn an_interrupted_read_is_retried_by_the_buffered_client() {
     let url = "http://127.0.0.1:1/status/404";
-    let got = client::read_response_tolerant(&mut Interrupting::new(&INTERRUPTED_PIECES), url, None).expect("answered");
+    let got = client::read_response_tolerant(&mut Interrupting::new(&INTERRUPTED_PIECES), url, None, false).expect("answered");
     assert_eq!(got, INTERRUPTED_PIECES.concat());
-    let raw = client::http_exchange_raw(&mut Interrupting::new(&INTERRUPTED_PIECES), url, b"GET / HTTP/1.1\r\nHost: a\r\n\r\n").expect("answered");
+    let raw = client::http_exchange_raw(&mut Interrupting::new(&INTERRUPTED_PIECES), url, b"GET / HTTP/1.1\r\nHost: a\r\n\r\n", false).expect("answered");
     assert_eq!(raw, INTERRUPTED_PIECES.concat());
+}
+
+struct EndsWithoutCloseNotify {
+    head: Option<Vec<u8>>,
+}
+
+impl Read for EndsWithoutCloseNotify {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match self.head.take() {
+            Some(h) => {
+                buf[..h.len()].copy_from_slice(&h);
+                Ok(h.len())
+            }
+            None => Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof)),
+        }
+    }
+}
+
+const SIZED_HEAD: &[u8] = b"HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: 81\r\n\r\n";
+
+#[test]
+fn a_head_answer_is_whole_at_its_head_when_the_peer_ends_without_close_notify() {
+    let url = "https://127.0.0.1:1/v2/r/blobs/sha256:0";
+    let got = client::read_response_tolerant(&mut EndsWithoutCloseNotify { head: Some(SIZED_HEAD.to_vec()) }, url, None, true).expect("answered");
+    assert_eq!(got, SIZED_HEAD);
+    let (status, _, body) = client::http_parse_response(&got, true).expect("parsed");
+    assert_eq!((status, body), (404, vec![]));
+    let get = client::read_response_tolerant(&mut EndsWithoutCloseNotify { head: Some(SIZED_HEAD.to_vec()) }, url, None, false);
+    assert_eq!(get, Err(format!("malformed or incomplete response from \"{url}\"")));
+    let no_content = b"HTTP/1.1 204 No Content\r\nContent-Length: 5\r\n\r\n".to_vec();
+    assert!(client::read_response_tolerant(&mut EndsWithoutCloseNotify { head: Some(no_content) }, url, None, false).is_ok());
+}
+
+#[test]
+fn the_call_client_ends_a_head_answer_at_its_head() {
+    let (tx, rx) = mpsc::channel::<()>();
+    let (url, h) = peer(move |mut s| {
+        let _ = s.write_all(SIZED_HEAD);
+        let _ = s.flush();
+        let _ = rx.recv_timeout(Duration::from_secs(10));
+    });
+    let sh = client::http_call_spawn("HEAD", &url, "", vec![], 5000, 0).expect("call starts");
+    let (status, _, body) = client::http_call_wait(&sh).expect("answered");
+    assert_eq!((status, body), (404, vec![]));
+    let _ = tx.send(());
+    join(h);
 }
 
 #[cfg(target_os = "linux")]
