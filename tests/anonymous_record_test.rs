@@ -187,3 +187,19 @@ fn the_refusal_names_both_ways_out() {
     let text = format!("{out}{err}");
     assert!(text.contains("write `User` in the type, or `{ id: Int, .. }`"), "{text}");
 }
+
+#[test]
+fn a_record_literal_taken_out_by_a_bang_or_a_fan_takes_either_type() {
+    let source = |body: &str| format!(
+        "type Item = {{ id: Int }}\ntype User = {{ id: Int }}\nfn user(r: User) -> Int = r.id\neffect fn main() -> Unit = {{\n{body}}}\n"
+    );
+    let bang = source("  let kept = some({ id: 4 })\n  println(\"${user(kept!)}\")\n");
+    let fan = source(
+        "  let xs = [{ id: 5 }]\n  let (p, q) = fan { xs[0], xs[0] }\n  println(\"${user(p) + user(q)}\")\n  \
+         let late = fan.timeout(duration.s(5)) { xs[0] }!\n  println(\"${user(late)}\")\n",
+    );
+    for (source, target, want) in [(&bang, "rust", "4\n"), (&bang, "wasm", "4\n"), (&fan, "wasm", "10\n5\n")] {
+        let (ok, out, err) = almide(&["run", "--target", target], source);
+        assert!(ok && out == want, "{target}: {out}{err}");
+    }
+}
