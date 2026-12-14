@@ -360,6 +360,7 @@ name = "almide-wasm"
 version = "0.12.2"
 dependencies = [
  "almide",
+ "almide-anchor-check",
  "almide-base",
  "almide-corpus",
  "almide-ir",

@@ -214,3 +214,48 @@ fn a_scalar_write_is_refused_rather_than_dropped() {
         "6 1 7 7\n",
     );
 }
+
+#[test]
+fn an_inner_binding_leaves_the_outer_mutability_as_it_was() {
+    refuses(
+        r#"fn from_let(n: Int) -> Int = {
+  let x = n
+  let r = { var x = 5; x = x + 1; x }
+  x = x + r
+  x
+}
+fn from_param(x: Int) -> Int = {
+  let r = { var x = 5; x = x + 1; x }
+  x = x + r
+  x
+}
+fn from_pattern(p: (Int, Int)) -> Int = {
+  let (x, y) = p
+  let r = { var x = 5; x = x + 1; x }
+  x = x + r
+  x + y
+}
+fn inner_let(n: Int) -> Int = {
+  var x = n
+  let r = { let x = 5; x = x + 1; x }
+  x = x + r
+  x
+}
+effect fn main() -> Unit = println("${from_let(3)} ${from_param(3)} ${from_pattern((3, 4))} ${inner_let(3)}")
+"#,
+        "",
+        &[("E009", "'x'", 4), ("E009", "'x'", 9), ("E009", "'x'", 15), ("E009", "'x'", 20)],
+    );
+    prints(
+        r#"fn outer_var(n: Int) -> Int = {
+  var x = n
+  let r = { let x = 5; x + 1 }
+  x = x + r
+  x
+}
+effect fn main() -> Unit = println("${outer_var(3)}")
+"#,
+        "",
+        "9\n",
+    );
+}

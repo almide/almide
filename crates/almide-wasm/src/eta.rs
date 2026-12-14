@@ -1,6 +1,6 @@
 use almide_base::intern::sym;
 use almide_ir::visit_mut::{walk_expr_mut, IrMutVisitor};
-use almide_ir::{CallTarget, IrExpr, IrExprKind, IrProgram, Mutability, VarTable};
+use almide_ir::{CallTarget, IrExpr, IrExprKind, IrProgram, IrStmt, IrStmtKind, Mutability, VarTable};
 use almide_types::types::Ty;
 
 use almide_ir::meter_plan::INLINED_CALLBACK_MODULES as HOF_MODULES;
@@ -79,14 +79,53 @@ impl IrMutVisitor for Eta<'_> {
             almide_ir::mono_base_or_self(func.as_str()),
         )
         .filter(|ps| ps.len() == args.len());
+        let callback_at = |k: usize, a: &IrExpr| {
+            declared.as_ref().is_none_or(|ps| ps[k]) && matches!(a.ty, Ty::Fn { is_effect: false, .. })
+        };
+        let computed = |a: &IrExpr| {
+            !matches!(
+                a.kind,
+                IrExprKind::Var { .. } | IrExprKind::FnRef { .. } | IrExprKind::Lambda { .. } | IrExprKind::ClosureCreate { .. }
+            )
+        };
+        let last_computed = args.iter().enumerate().rposition(|(k, a)| callback_at(k, a) && computed(a));
+        let mut binds = Vec::new();
+        if let Some(last) = last_computed {
+            for a in args.iter_mut().take(last + 1) {
+                if matches!(a.kind, IrExprKind::Var { .. } | IrExprKind::FnRef { .. } | IrExprKind::Lambda { .. })
+                    || is_literal(a)
+                {
+                    continue;
+                }
+                let (ty, span) = (a.ty.clone(), a.span);
+                let id = self.vars.alloc(sym("__cb_tmp"), ty.clone(), Mutability::Let, span);
+                let value = std::mem::replace(a, IrExpr { kind: IrExprKind::Var { id }, ty: ty.clone(), span, def_id: None });
+                binds.push(IrStmt { kind: IrStmtKind::Bind { var: id, mutability: Mutability::Let, ty, value }, span });
+            }
+        }
         for (k, a) in args.iter_mut().enumerate() {
-            let callback_pos = declared.as_ref().is_none_or(|ps| ps[k]);
             let value_shape = matches!(a.kind, IrExprKind::Var { .. } | IrExprKind::FnRef { .. });
-            if callback_pos && value_shape && matches!(a.ty, Ty::Fn { is_effect: false, .. }) {
+            if value_shape && callback_at(k, a) {
                 let v = std::mem::take(a);
                 *a = self.expand(v);
                 *self.changed = true;
             }
         }
+        if !binds.is_empty() {
+            let (ty, span) = (e.ty.clone(), e.span);
+            let call = std::mem::take(e);
+            *e = IrExpr { kind: IrExprKind::Block { stmts: binds, expr: Some(Box::new(call)) }, ty, span, def_id: None };
+        }
     }
+}
+
+fn is_literal(e: &IrExpr) -> bool {
+    matches!(
+        e.kind,
+        IrExprKind::LitInt { .. }
+            | IrExprKind::LitFloat { .. }
+            | IrExprKind::LitBool { .. }
+            | IrExprKind::LitStr { .. }
+            | IrExprKind::Unit
+    )
 }

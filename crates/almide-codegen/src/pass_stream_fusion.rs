@@ -340,14 +340,6 @@ fn map_lambda(callback: IrExpr, f: &dyn Fn(IrExpr) -> IrExpr) -> IrExpr {
     }
 }
 
-fn lambda_kind(callback: &IrExpr) -> Option<&IrExprKind> {
-    match &callback.kind {
-        k @ IrExprKind::Lambda { .. } => Some(k),
-        IrExprKind::Block { expr: Some(tail), .. } => lambda_kind(tail),
-        _ => None,
-    }
-}
-
 fn lambda_body_mut(callback: &mut IrExpr) -> Option<&mut IrExpr> {
     match &mut callback.kind {
         IrExprKind::Lambda { body, .. } => Some(body),
@@ -415,7 +407,7 @@ impl<'a> Fuser<'a> {
     fn single_stage(&mut self, expr: &IrExpr, op: &str) -> Option<IrExpr> {
         let (IrExprKind::RuntimeCall { args, .. } | IrExprKind::Call { args, .. }) = &expr.kind else { return None };
         let callback = take_lambda(args.last()?.clone())?;
-        if let Some(IrExprKind::Lambda { params, .. }) = lambda_kind(&callback)
+        if let IrExprKind::Lambda { params, .. } = &callback.kind
             && let Some((first, _)) = params.first()
         {
             self.chain_params.insert(*first);
