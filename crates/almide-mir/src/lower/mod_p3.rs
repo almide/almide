@@ -277,6 +277,9 @@ impl LowerCtx {
                         .into(),
                 ));
             }
+            if let Some(wall) = self.elided_outer_while_accumulation(var) {
+                return Err(wall);
+            }
             self.record_elided_calls(value);
             Ok(())
         } else {
