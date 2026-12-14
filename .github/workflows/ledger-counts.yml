@@ -100,6 +100,7 @@ jobs:
           fi
 
       - name: Refresh the stamp and open or update the PR
+        id: refresh
         if: steps.measure.outputs.drift == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -217,7 +218,11 @@ jobs:
             echo "::notice::opened $issue_url for the drift and the refresh branch"
           fi
           echo "::error::ledger counts drifted; the refresh is pushed to $REFRESH_BRANCH but the PR could not be opened — open it at $compare (see the job summary and the A-ci issue)"
-          exit 1
+          echo "on_issue=true" >> "$GITHUB_OUTPUT"
+
+      - name: Fail the run while the refresh waits for a PR
+        if: steps.refresh.outputs.on_issue == 'true'
+        run: exit 1
 
       - name: Nothing drifted
         if: steps.measure.outputs.drift == 'false'
