@@ -53,8 +53,9 @@ Go's list is the closest to this decision: the builtins that only compute a valu
 
 1. An expression statement, and each value leaf of a statement's `if` / `match` / block tail (the leaves ADR-0008 D2 already walks), is E042 when its type is not `Unit` or `Never`.
 2. Not when the leaf is a call (directly, behind `!`, or at the end of a `|>`) whose callee's **declaration** is `effect fn`, or declares a `mut` parameter. Those calls are made for what they do, and the declaration says so.
-3. A `Result` is E042 whatever the callee, as today. `process.exec(c)` alone is still E042; `process.exec(c)!` passes under 2.
-4. The way out is `let _ = e`. The hint names it, and for a `List[Unit]` it names `for x in xs { … }`.
+3. A statement that ends in `!` passes: `!` reads the value's failure side, propagating an `err` or aborting on a `none`, so the statement does something. This keeps E042's own fix for a discarded `Result` (`f()!`, ADR-0008) from being refused in turn. A `Result` written without `!` is E042 whatever the callee, as today.
+4. A call through a function value (a local holding a lambda or a function, a record field of function type) passes. The value's type is the only declaration in reach, and a function type carries neither `effect` nor `mut`: `() => list.pop(xs)` and `(n) => n + 1` have the same kind of type. Refusing them would refuse every closure written to change a captured `var`.
+5. The way out is `let _ = e`. The hint names it, and for a `List[Unit]` it names `for x in xs { … }`.
 
 ### Why the declaration, not the body
 
