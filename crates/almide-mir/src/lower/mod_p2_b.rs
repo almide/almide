@@ -70,6 +70,7 @@ pub(crate) struct LowerCtx {
     synth_var_count: u32,
     binding_var: Option<VarId>,
     loop_reassigned_vars: std::collections::HashSet<VarId>,
+    while_body_locals: Option<(u32, HashSet<VarId>)>,
     reassigned_vars: std::collections::HashSet<VarId>,
     record_layouts: RecordLayouts,
     variant_layouts: VariantLayouts,

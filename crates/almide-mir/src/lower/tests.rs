@@ -8,4 +8,5 @@
     include!("tests_part1_b.rs");
     include!("tests_part2.rs");
     include!("tests_part2_b.rs");
+    include!("tests_while_body_local.rs");
     include!("tests_result_family.rs");
