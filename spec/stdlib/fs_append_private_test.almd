@@ -1,25 +1,41 @@
 // fs.append_text_private (#5200): declared `@targets(native)` (WASI gives a file
 // no mode), so this file runs on the native leg only. The mode and the refused
 // link are held by crates/almide-rt-core/tests/fs_append_private.rs.
+import env
 import fs
 
+fn unix() -> Bool = env.os() != "windows"
+
+test "append_text_private is an err on Windows" {
+  if unix() then ()
+  else {
+    let dir = fs.create_temp_dir("almide-private")!
+    assert(result.is_err(fs.append_text_private(dir + "/audit.log", "x")))
+    fs.remove_all(dir)!
+  }
+}
+
 test "append_text_private makes the file and appends to it" {
-  let dir = fs.create_temp_dir("almide-private")!
-  let log = dir + "/audit.log"
-  fs.append_text_private(log, "one\n")!
-  fs.append_text_private(log, "")!
-  fs.append_text_private(log, "two é\n")!
-  assert_eq(fs.read_text(log)!, "one\ntwo é\n")
-  fs.remove_all(dir)!
+  if unix() then {
+    let dir = fs.create_temp_dir("almide-private")!
+    let log = dir + "/audit.log"
+    fs.append_text_private(log, "one\n")!
+    fs.append_text_private(log, "")!
+    fs.append_text_private(log, "two é\n")!
+    assert_eq(fs.read_text(log)!, "one\ntwo é\n")
+    fs.remove_all(dir)!
+  } else ()
 }
 
 test "append_text_private keeps what the file held" {
-  let dir = fs.create_temp_dir("almide-private")!
-  let log = dir + "/audit.log"
-  fs.write_text(log, "before\n")!
-  fs.append_text_private(log, "after\n")!
-  assert_eq(fs.read_text(log)!, "before\nafter\n")
-  fs.remove_all(dir)!
+  if unix() then {
+    let dir = fs.create_temp_dir("almide-private")!
+    let log = dir + "/audit.log"
+    fs.write_text(log, "before\n")!
+    fs.append_text_private(log, "after\n")!
+    assert_eq(fs.read_text(log)!, "before\nafter\n")
+    fs.remove_all(dir)!
+  } else ()
 }
 
 test "append_text_private names itself when it cannot open the file" {
