@@ -96,6 +96,8 @@
 # both legs past 8 GiB, so its four rows are gone; four list.range_step cells at
 # the ends of Int are new and share the cause of its four old ones (#5381).
 #     list: DIVERGE -4, +4;  count 23 -> 23.
+# #5381 sized list.range_step from list.range, so its eight rows are gone too.
+#     list: DIVERGE -8;  count 23 -> 15.
 #
 # tools/domain_edge_ledger.py REFUSES a measurement that is not pinned to this
 # budget (absent, different, or a cell marked unpinned) before diffing it, so an
@@ -104,7 +106,7 @@
 
 wasm_budget_bytes = 1073741824
 native_budget_bytes = 8589934592
-count = 23
+count = 15
 skip_count = 126
 
 [[divergence]]
@@ -142,38 +144,6 @@ reason = "contracted divergence (C-197, ratified A 2026-08-17): each leg allocat
 [[divergence]]
 cell   = "bytes.zeros:n:u32_max"
 reason = "contracted divergence (C-197, ratified A 2026-08-17): each leg allocates to its own structural bound and aborts with the same defined line beyond it; this cell sits between the two bounds, so the narrower leg aborts while the wider one answers"
-
-[[divergence]]
-cell   = "list.range_step:end:i32_max"
-reason = "open bug #5381: the native leg pushes one element at a time and never aborts by itself, so it takes whatever memory there is (here native_budget_bytes) and does not end in the C-197 abort the wasm leg takes"
-
-[[divergence]]
-cell   = "list.range_step:end:i64_max"
-reason = "open bug #5381: the native leg pushes one element at a time and never aborts by itself, so it takes whatever memory there is (here native_budget_bytes) and does not end in the C-197 abort the wasm leg takes"
-
-[[divergence]]
-cell   = "list.range_step:end:i64_max_m1"
-reason = "open bug #5381: the native leg pushes one element at a time and never aborts by itself, so it takes whatever memory there is (here native_budget_bytes) and does not end in the C-197 abort the wasm leg takes"
-
-[[divergence]]
-cell   = "list.range_step:end:two_pow_32"
-reason = "open bug #5381: the native leg pushes one element at a time and never aborts by itself, so it takes whatever memory there is (here native_budget_bytes) and does not end in the C-197 abort the wasm leg takes"
-
-[[divergence]]
-cell   = "list.range_step:end:u32_max"
-reason = "open bug #5381: the native leg pushes one element at a time and never aborts by itself, so it takes whatever memory there is (here native_budget_bytes) and does not end in the C-197 abort the wasm leg takes"
-
-[[divergence]]
-cell   = "list.range_step:start:i32_min"
-reason = "open bug #5381: the native leg pushes one element at a time and never aborts by itself, so it takes whatever memory there is (here native_budget_bytes) and does not end in the C-197 abort the wasm leg takes"
-
-[[divergence]]
-cell   = "list.range_step:start:i64_min"
-reason = "open bug #5381: the native leg pushes one element at a time and never aborts by itself, so it takes whatever memory there is (here native_budget_bytes) and does not end in the C-197 abort the wasm leg takes"
-
-[[divergence]]
-cell   = "list.range_step:start:i64_min_p1"
-reason = "open bug #5381: the native leg pushes one element at a time and never aborts by itself, so it takes whatever memory there is (here native_budget_bytes) and does not end in the C-197 abort the wasm leg takes"
 
 [[divergence]]
 cell   = "string.pad_end:n:i32_max"
