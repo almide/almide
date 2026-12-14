@@ -45,24 +45,25 @@ impl Emitter<'_> {
         i.i32_const(1).call(F_EXIT_IMPORT).unreachable();
         i.end();
         let _ = i;
-        let fresh = self.hold_i32()?;
+        let room = self.hold_i64()?;
         let mut i = self.f.instructions();
-        i.global_get(G_HEAP).global_get(G_HEAP_HIGH).global_get(G_HEAP).global_get(G_HEAP_HIGH).i32_gt_u().select().local_set(fresh);
+        i.memory_size(0).i64_extend_i32_u().i64_const(16).i64_shl().local_set(room);
         i.local_get(h).i32_wrap_i64().call(F_ALLOC);
         let _ = i;
         let hb = self.hold_i32()?;
         let mut i = self.f.instructions();
         i.local_set(hb);
-        i.local_get(hb).local_get(fresh).i32_lt_u().if_(BlockType::Empty);
+        i.local_get(room).local_get(hb).i64_extend_i32_u().i64_const(i64::from(almide_layout::PAYLOAD)).i64_add().i64_sub().local_set(room);
+        i.local_get(room).i64_const(0).i64_gt_s().if_(BlockType::Empty);
         i.local_get(hb).i32_const(almide_layout::PAYLOAD as i32).i32_add();
         i.i32_const(0);
-        i.local_get(h).i32_wrap_i64();
+        i.local_get(room).local_get(h).local_get(room).local_get(h).i64_lt_s().select().i32_wrap_i64();
         i.memory_fill(0);
         i.end();
         i.local_get(hb);
         let _ = i;
         self.release_i32();
-        self.release_i32();
+        self.release_i64();
         self.release_i64();
         Ok(Some(Lowered::owned(BYTES)))
     }

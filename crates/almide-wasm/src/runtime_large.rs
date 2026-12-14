@@ -84,9 +84,6 @@ pub(crate) fn emit_ltake(
     i.end();
     i.local_get(p).local_get(p).i32_load(word(4)).i32_add().global_get(G_HEAP).i32_eq().if_(BlockType::Empty);
     i.local_get(pp).i32_const(0).i32_store(word(12));
-    i.global_get(G_HEAP).global_get(G_HEAP_HIGH).i32_gt_u().if_(BlockType::Empty);
-    i.global_get(G_HEAP).global_set(G_HEAP_HIGH);
-    i.end();
     i.local_get(p).global_set(G_HEAP);
     i.end();
 }
