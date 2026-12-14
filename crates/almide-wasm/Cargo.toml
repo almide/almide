@@ -28,6 +28,7 @@ almide-spine = { path = "../almide-spine" }
 # fixture certified only when it ACCEPTS every frame (#2754). Its agreement
 # with the extracted kernel-proven checker is gated in proofs/gate.sh.
 almide-verify = { path = "../almide-verify" }
+almide-anchor-check = { path = "../almide-anchor-check" }
 almide-wasm-run = { path = "../almide-wasm-run" }
 almide-wasm-vm = { path = "../almide-wasm-vm" }
 almide = { path = "../.." }

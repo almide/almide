@@ -26,7 +26,6 @@ impl Emitter<'_> {
         }
         let cow = self.cow_fn_of(carrier);
         self.f.instructions().call(cow);
-        crate::witness::bounds::judge(self.f);
     }
 
     pub(crate) fn is_str_list(&self, t: SliceTy) -> bool {
