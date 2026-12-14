@@ -223,6 +223,7 @@ pub struct TypeEnv {
     /// local `var` (with the lambda depth it was declared at), a module-level
     /// `var`, or a `mut` parameter.
     pub(crate) mutable_decl: std::collections::HashMap<Sym, MutableDecl>,
+    shadowed_mutability: Vec<std::collections::HashMap<Sym, (bool, Option<MutableDecl>)>>,
     /// Variables that are function parameters (for better error messages).
     pub param_vars: std::collections::HashSet<Sym>,
     /// Declaration locations: variable name -> (line, col)
@@ -406,6 +407,7 @@ impl TypeEnv {
             mutable_top_lets: std::collections::HashSet::new(),
             lambda_depth: 0,
             mutable_decl: std::collections::HashMap::new(),
+            shadowed_mutability: vec![std::collections::HashMap::new()],
             param_vars: std::collections::HashSet::new(),
             var_decl_locs: std::collections::HashMap::new(),
             top_lets: std::collections::HashMap::new(),
@@ -766,19 +768,41 @@ impl TypeEnv {
     pub fn push_scope(&mut self) {
         self.scopes.push(std::collections::HashMap::new());
         self.let_origins.push(std::collections::HashMap::new());
+        self.shadowed_mutability.push(std::collections::HashMap::new());
         self.effect_aliases.push(std::collections::HashMap::new());
     }
 
     pub fn pop_scope(&mut self) {
         self.scopes.pop();
         self.let_origins.pop();
+        for (name, (mutable, decl)) in self.shadowed_mutability.pop().unwrap_or_default() {
+            self.set_mutability(name, mutable, decl);
+        }
         self.effect_aliases.pop();
+    }
+
+    fn set_mutability(&mut self, name: Sym, mutable: bool, decl: Option<MutableDecl>) {
+        if mutable {
+            self.mutable_vars.insert(name);
+        } else {
+            self.mutable_vars.remove(&name);
+        }
+        match decl {
+            Some(d) => self.mutable_decl.insert(name, d),
+            None => self.mutable_decl.remove(&name),
+        };
     }
 
     pub fn define_var(&mut self, name: &str, ty: Ty) {
         if let Some(scope) = self.scopes.last_mut() {
             scope.insert(sym(name), ty);
         }
+        let key = sym(name);
+        let hidden = (self.mutable_vars.contains(&key), self.mutable_decl.get(&key).copied());
+        if let Some(shadowed) = self.shadowed_mutability.last_mut() {
+            shadowed.entry(key).or_insert(hidden);
+        }
+        self.set_mutability(key, false, None);
         if let Some(origins) = self.let_origins.last_mut() {
             origins.remove(&sym(name));
         }
@@ -891,6 +915,16 @@ impl TypeEnv {
         let module = *self.import_table.direct.get(name)?;
         let key = sym(&format!("{}.{}", module.as_str(), name.as_str()));
         self.top_lets.contains_key(&key).then_some((module, key))
+    }
+
+    pub(crate) fn admit_selected_vars(&mut self) {
+        let selected: Vec<Sym> = self.import_table.direct.keys().copied().collect();
+        for name in selected {
+            let is_var = self.selective_top_let(&name).is_some_and(|(_, key)| self.mutable_top_lets.contains(&key));
+            if is_var && !self.top_lets.contains_key(&name) {
+                self.set_mutability(name, true, Some(MutableDecl::TopLevel));
+            }
+        }
     }
 
     /// The module a selectively imported bare CALL `name(..)` is a fn of

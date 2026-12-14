@@ -69,11 +69,7 @@ effect fn main() -> Unit = {
 #[test]
 fn a_closure_writes_it_too() {
     prints_everywhere(
-        r#"var parts: List[Bytes] = []
-
-var buf: Bytes = bytes.new()
-
-fn ap(mut l: List[Int], f: () -> Int) -> Int = {
+        r#"fn ap(mut l: List[Int], f: () -> Int) -> Int = {
   list.push(l, 5)
   f() * 100 + list.len(l)
 }
@@ -104,7 +100,6 @@ effect fn part2() -> Unit = {
 }
 
 effect fn main() -> Unit = {
-  parts = [buf, buf]
   part0()!
   part1()!
   part2()!
@@ -121,11 +116,7 @@ effect fn main() -> Unit = {
 #[test]
 fn a_place_below_the_local() {
     prints_everywhere(
-        r#"var parts: List[Bytes] = []
-
-var buf: Bytes = bytes.new()
-
-fn ap(mut l: List[Int], f: () -> Int) -> Int = {
+        r#"fn ap(mut l: List[Int], f: () -> Int) -> Int = {
   list.push(l, 5)
   f() * 100 + list.len(l)
 }
@@ -172,7 +163,6 @@ effect fn part3() -> Unit = {
 }
 
 effect fn main() -> Unit = {
-  parts = [buf, buf]
   part0()!
   part1()!
   part2()!
@@ -191,11 +181,7 @@ effect fn main() -> Unit = {
 #[test]
 fn other_heap_values() {
     prints_everywhere(
-        r#"var parts: List[Bytes] = []
-
-var buf: Bytes = bytes.new()
-
-fn aps(mut s: String, mut m: Map[String, Int], f: () -> Int) -> Int = {
+        r#"fn aps(mut s: String, mut m: Map[String, Int], f: () -> Int) -> Int = {
   s = s + "a"
   m["k"] = f()
   f() * 100 + string.len(s)
@@ -220,7 +206,6 @@ effect fn part1() -> Unit = {
 }
 
 effect fn main() -> Unit = {
-  parts = [buf, buf]
   part0()!
   part1()!
 }
@@ -235,11 +220,7 @@ effect fn main() -> Unit = {
 #[test]
 fn the_closure_arrives_inside_a_value() {
     prints_everywhere(
-        r#"var parts: List[Bytes] = []
-
-var buf: Bytes = bytes.new()
-
-type Hold = { cb: () -> Int, k: Int }
+        r#"type Hold = { cb: () -> Int, k: Int }
 
 type Deep = | None1 | Has(Hold)
 
@@ -262,8 +243,7 @@ fn ar1(mut l: List[Int], d: Deep) -> Int = {
 fn ar2(mut l: List[Int], fs: List[() -> Int]) -> Int = {
   list.push(l, 1)
   var t = 0
-  let held = fs // iterating `fs` itself trips the ownership certifier (#5317)
-  for f in held {
+  for f in fs {
     t = t + f()
   }
   t
@@ -343,7 +323,6 @@ effect fn part6() -> Unit = {
 }
 
 effect fn main() -> Unit = {
-  parts = [buf, buf]
   part0()!
   part1()!
   part2()!
@@ -369,11 +348,7 @@ effect fn main() -> Unit = {
 #[test]
 fn the_closure_waits_in_the_written_list_itself() {
     prints_everywhere(
-        r#"var parts: List[Bytes] = []
-
-var buf: Bytes = bytes.new()
-
-fn ar0(mut fs: List[() -> Int]) -> Int = {
+        r#"fn ar0(mut fs: List[() -> Int]) -> Int = {
   let f = fs[0]
   list.push(fs, () => 1)
   f()
@@ -388,7 +363,6 @@ effect fn part0() -> Unit = {
 }
 
 effect fn main() -> Unit = {
-  parts = [buf, buf]
   part0()!
 }
 "#,
@@ -401,11 +375,7 @@ effect fn main() -> Unit = {
 #[test]
 fn the_closure_waits_in_a_module_variable() {
     prints_everywhere(
-        r#"var parts: List[Bytes] = []
-
-var buf: Bytes = bytes.new()
-
-var hooks: List[() -> Int] = []
+        r#"var hooks: List[() -> Int] = []
 
 fn ar0(mut l: List[Int]) -> Int = {
   list.push(l, 1)
@@ -423,7 +393,6 @@ effect fn part0() -> Unit = {
 }
 
 effect fn main() -> Unit = {
-  parts = [buf, buf]
   part0()!
 }
 "#,
@@ -436,11 +405,7 @@ effect fn main() -> Unit = {
 #[test]
 fn an_err_and_a_none_keep_the_write() {
     prints_everywhere(
-        r#"var parts: List[Bytes] = []
-
-var buf: Bytes = bytes.new()
-
-fn apr(mut l: List[Int], f: () -> Int) -> Int! = {
+        r#"fn apr(mut l: List[Int], f: () -> Int) -> Int! = {
   list.push(l, 5)
   guard f() > 0 else err("no")
   ok(f())
@@ -492,7 +457,6 @@ effect fn part3() -> Unit = {
 }
 
 effect fn main() -> Unit = {
-  parts = [buf, buf]
   part0()!
   part1()!
   part2()!
@@ -512,11 +476,7 @@ effect fn main() -> Unit = {
 #[test]
 fn a_caller_that_is_a_closure_or_a_generic_fn() {
     prints_everywhere(
-        r#"var parts: List[Bytes] = []
-
-var buf: Bytes = bytes.new()
-
-fn ap(mut l: List[Int], f: () -> Int) -> Int = {
+        r#"fn ap(mut l: List[Int], f: () -> Int) -> Int = {
   list.push(l, 5)
   f() * 100 + list.len(l)
 }
@@ -540,7 +500,6 @@ effect fn part1() -> Unit = {
 }
 
 effect fn main() -> Unit = {
-  parts = [buf, buf]
   part0()!
   part1()!
 }
@@ -555,11 +514,7 @@ effect fn main() -> Unit = {
 #[test]
 fn a_callee_that_runs_no_closure() {
     prints_everywhere(
-        r#"var parts: List[Bytes] = []
-
-var buf: Bytes = bytes.new()
-
-fn app(mut l: List[Int], n: Int) -> Unit = list.push(l, n)
+        r#"fn app(mut l: List[Int], n: Int) -> Unit = list.push(l, n)
 
 effect fn part0() -> Unit = {
   var x: List[Int] = []
@@ -571,7 +526,6 @@ effect fn part0() -> Unit = {
 }
 
 effect fn main() -> Unit = {
-  parts = [buf, buf]
   part0()!
 }
 "#,

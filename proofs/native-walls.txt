@@ -12,10 +12,94 @@
 # class<TAB>program
 #
 #
-# The CLI test files' programs (`--cli-log`, the Test Rust shards): the number
-# of distinct walled programs (by source hash) a test run's
-# ALMIDE_NATIVE_WALL_LOG holds may not exceed this ceiling. SHRINK-ONLY, as
-# the rows: lower it in the change that removes a wall, never raise it.
-# 2026-11-26 (native-walls-zero, ds-2, the 617 CLI-driving tests/*.rs):
-# 72 walled programs (162 builds) at fail-open-verify b980d03063, 56 after.
-cli-walls	56
+# The CLI test files' programs (`--cli-log`, the Test Rust shards): for each
+# test target, the number of distinct walled programs (by source hash) its
+# builds may log in ALMIDE_NATIVE_WALL_LOG; a target without a row may log
+# none. `almide` and `bash` are programs a child process of a test built.
+# SHRINK-ONLY, as the rows: lower a row in the change that removes a wall,
+# never raise one.
+# 2026-12-14 (#5364): one row per target in place of one ceiling of 56 for
+# every shard, which the packing of targets into shards could break by itself.
+# Measured on Linux by CI run 49149610720; print rows with `--cli-rows <log>`.
+# 2026-12-14 (#5364): that run judged a slice (ALMIDE_CI_SLICE=8), so a target
+# that samples its programs could show a wall the rows did not have. The
+# sampling targets whose programs are not under spec/ (the sweep above reads
+# those) were measured again in full. One wall was missing, in
+# crossmod_matrix_test: `inline_rust_with_fallback_body_cross_module`, which
+# v0.71.2 walls for the same reason.
+# cli-walls<TAB>programs<TAB>test target
+cli-walls	2	almide
+cli-walls	1	bash
+cli-walls	2	borrowed_closure_passed_on_test
+cli-walls	1	build_outside_guarantee_test
+cli-walls	2	cell_string_ordering_test
+cli-walls	1	charge_probe_test
+cli-walls	1	closure_in_container_sees_write_test
+cli-walls	4	closure_over_function_variable_test
+cli-walls	5	closure_sees_a_write_in_an_if_test
+cli-walls	1	crossmod_matrix_test
+cli-walls	5	distinct_records_test
+cli-walls	1	effect_fn_list_set_result_elem_test
+cli-walls	3	effect_fn_type_carrier_test
+cli-walls	3	extern_rust_abi_test
+cli-walls	1	fan_acceptance_test
+cli-walls	8	fan_arm_bang_test
+cli-walls	9	fan_arm_channel_test
+cli-walls	1	fan_arm_separator_test
+cli-walls	1	fan_block_projection_release_test
+cli-walls	12	fan_block_propagate_test
+cli-walls	2	fan_meter_splice_test
+cli-walls	2	fan_region_floor_test
+cli-walls	1	fan_sibling_capture_test
+cli-walls	1	fix_test
+cli-walls	2	float32_pattern_test
+cli-walls	1	float_pattern_test
+cli-walls	1	function_variable_rebuilt_test
+cli-walls	1	guard_else_value_test
+cli-walls	1	guard_let_else_leaves_fn_test
+cli-walls	1	heap_cap_test
+cli-walls	2	http_router_linear_test
+cli-walls	1	inline_rust_authority_test
+cli-walls	1	intrinsic_sibling_call_test
+cli-walls	1	lambda_bang_stays_in_lambda_test
+cli-walls	4	leak_free_exits_test
+cli-walls	3	list_of_closures_param_is_borrowed_test
+cli-walls	2	list_pattern_tuple_test
+cli-walls	1	literal_pattern_type_test
+cli-walls	16	main_typed_err_abort_test
+cli-walls	1	map_delete_amortized_test
+cli-walls	1	matched_value_outlives_a_write_test
+cli-walls	1	mut_param_call_under_capture_test
+cli-walls	1	mut_param_matched_test
+cli-walls	6	mut_param_option_bang_test
+cli-walls	2	mut_param_scalar_cell_test
+cli-walls	3	mut_param_shared_heap_cell_test
+cli-walls	2	mut_param_unwrap_operators_test
+cli-walls	1	native_borrow_oracle_test
+cli-walls	2	native_callback_signatures_test
+cli-walls	1	native_projection_ownership_test
+cli-walls	1	native_test_lane_fallback_test
+cli-walls	2	nested_distinct_cmp_test
+cli-walls	1	nested_distinct_eq_test
+cli-walls	2	process_error_matrix_test
+cli-walls	3	qualified_ctor_payload_context_test
+cli-walls	1	record_pattern_shorthand_test
+cli-walls	2	recursive_type_depth_test
+cli-walls	1	root_module_identity_test
+cli-walls	2	runtime_spelling_hygiene_test
+cli-walls	1	secret_render_canary_test
+cli-walls	1	set_edit_reuse_test
+cli-walls	2	shape_matrix_test
+cli-walls	8	sized_display_matrix_test
+cli-walls	3	spawn_detached_log_test
+cli-walls	1	stdlib_nominal_order_matrix_test
+cli-walls	1	stdout_buffering_test
+cli-walls	1	structural_order_cross_target_test
+cli-walls	2	typed_hole_diag_test
+cli-walls	2	v1_unrewritten_unwrap_test
+cli-walls	2	wasm_break_continue_heap_test
+cli-walls	1	wasm_fan_par_test
+cli-walls	1	wasm_guard_in_callback_test
+cli-walls	1	wasm_order_bytes_result_unit_test
+cli-walls	1	wasm_runtime_inline
+cli-walls	1	zlib_decode_error_parity_test
