@@ -185,4 +185,35 @@ impl Emitter<'_> {
             w.frame_replaced();
         }
     }
+
+    pub(crate) fn witness_take_open(&mut self, carrier: u32, probe: u64) -> Option<u32> {
+        let w = self.witness.as_mut()?;
+        if !w.dead() {
+            crate::witness::rc::event_at('u', Some(carrier), probe);
+        }
+        Some(w.taken_obj())
+    }
+
+    pub(crate) fn witness_take_arm(&mut self, taken: Option<u32>, payload: u32, window: u64) {
+        let (Some(w), Some(o)) = (self.witness.as_mut(), taken) else { return };
+        if !w.dead() {
+            crate::witness::rc::event_at('k', Some(payload), window);
+        }
+        w.temp_ops(o, "k");
+    }
+
+    pub(crate) fn witness_share_arm(&mut self, taken: Option<u32>) {
+        if let (Some(w), Some(o)) = (self.witness.as_mut(), taken) {
+            w.temp_ops(o, "a");
+        }
+    }
+
+    pub(crate) fn witness_take_close(&mut self, c: WCarrier, taken: Option<u32>) {
+        let (Some(w), Some(o)) = (self.witness.as_mut(), taken) else { return };
+        match c {
+            WCarrier::Temp(t) => w.temp_ops(t, "d"),
+            _ => w.temp_discarded(),
+        }
+        w.adopt_next(o);
+    }
 }

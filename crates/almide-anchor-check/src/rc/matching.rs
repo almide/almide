@@ -275,6 +275,7 @@ impl Frame<'_, '_> {
             }
             match (kind, local) {
                 ('o', _) => rep.rebind_unmatched += 1,
+                ('k' | 'u', _) => {}
                 (c, _) if is_move(c) => {}
                 ('w', None) if self.reclaim_holds(e) => {}
                 (k @ ('a' | 'd'), Some(l)) if (0..self.takers.len()).any(|t| self.holds(l, t)) => {

@@ -54,6 +54,8 @@ pub struct WitnessRecorder {
     /// Per open fused chain, the owner locals its stages bound (witness_rest.rs).
     iter_owned: Vec<Vec<u32>>,
     judged: Option<u32>,
+    adopt: Option<u32>,
+    adopted: Option<u32>,
 }
 
 impl Default for WitnessRecorder {
@@ -77,6 +79,8 @@ impl WitnessRecorder {
             conv: String::new(),
             iter_owned: Vec::new(),
             judged: None,
+            adopt: None,
+            adopted: None,
         }
     }
 
@@ -109,6 +113,10 @@ impl WitnessRecorder {
     }
 
     fn new_obj(&mut self) -> u32 {
+        if let Some(o) = self.adopt.take() {
+            self.adopted = Some(o);
+            return o;
+        }
         let o = self.next_obj;
         self.next_obj += 1;
         if !self.branches.dead() {
@@ -138,6 +146,19 @@ impl WitnessRecorder {
     }
 
     fn ops(&mut self, o: u32, ops: &str) {
+        let ops = match self.adopted {
+            Some(a) if a == o => {
+                self.adopted = None;
+                match ops.strip_prefix('i') {
+                    Some(rest) => rest,
+                    None => {
+                        self.poisoned = true;
+                        ops
+                    }
+                }
+            }
+            _ => ops,
+        };
         for c in ops.chars() {
             self.log(Ev::Op(o, c));
         }
@@ -478,6 +499,16 @@ impl WitnessRecorder {
     /// the share (`a`), and the credit moves into the callee (`m`).
     pub fn arg_share_move(&mut self, local: u32) -> bool {
         self.held_ops(local, "am")
+    }
+
+    pub(crate) fn taken_obj(&mut self) -> u32 {
+        self.new_obj()
+    }
+
+    pub(crate) fn adopt_next(&mut self, o: u32) {
+        if !self.branches.dead() {
+            self.adopt = Some(o);
+        }
     }
 
     /// A fresh temporary handed to a callee: born here, consumed there.

@@ -2,7 +2,7 @@ use almide_ir::IrExpr;
 use wasm_encoder::BlockType;
 
 use crate::emitter::Emitter;
-use crate::witness_unwrap::Leaves;
+use crate::witness_unwrap::{Leaves, WCarrier};
 use crate::*;
 
 impl Emitter<'_> {
@@ -26,6 +26,55 @@ impl Emitter<'_> {
         }
         let cow = self.cow_fn_of(carrier);
         self.f.instructions().call(cow);
+    }
+
+    fn takes_payload(&self, expr: &IrExpr, payload: SliceTy, owned: bool) -> bool {
+        owned
+            && self.elem_is_handle(payload)
+            && !crate::rc_ownership::rc_certainly_fresh(&crate::rc_ownership::rc_tail(expr).kind)
+    }
+
+    fn take_payload(&mut self, e: &IrExpr, wc: WCarrier, load: impl FnOnce(&mut Self)) -> Result<(), EmitError> {
+        let x = self.scr_i32_local;
+        load(self);
+        let p = self.hold_i32()?;
+        let flag = self.hold_i32()?;
+        self.f.instructions().local_set(p);
+        let rc = wasm_encoder::MemArg { offset: u64::from(almide_layout::RC.offset), align: 2, target: wasm_encoder::MemArgTarget::Memory(0), ordering: None };
+        let probe = crate::witness::rc::site_id();
+        let from = self.f.byte_len();
+        {
+            let mut i = self.f.instructions();
+            i.local_get(x).global_get(G_LINE_END).i32_ge_u();
+            i.local_get(x).i32_load(rc).i32_const(1).i32_eq();
+            i.i32_and().local_set(flag);
+        }
+        crate::witness::rc::site_window(probe, from, self.f.byte_len());
+        let taken = self.witness_take_open(x, probe);
+        let take = crate::witness::rc::site_id();
+        let from = self.f.byte_len();
+        self.f.instructions().local_get(flag).if_(BlockType::Empty);
+        crate::witness::rc::site_window(take, from, self.f.byte_len());
+        let then_at = self.arm_anchor_here();
+        self.witness_branch_open();
+        self.witness_branch_arm();
+        self.witness_branch_anchor(then_at);
+        self.witness_take_arm(taken, p, take);
+        self.f.instructions().else_();
+        let else_at = self.arm_anchor_here();
+        self.witness_branch_arm();
+        self.witness_branch_anchor(else_at);
+        self.f.instructions().local_get(p).call(F_INC);
+        self.witness_share_arm(taken);
+        self.witness_branch_close();
+        self.f.instructions().end();
+        self.f.instructions().local_get(x).call(F_DEC_FLAT);
+        self.witness_take_close(wc, taken);
+        self.f.instructions().local_get(p);
+        self.release_i32();
+        self.release_i32();
+        self.owned_call_marks.mark(e);
+        Ok(())
     }
 
     pub(crate) fn is_str_list(&self, t: SliceTy) -> bool {
@@ -63,7 +112,7 @@ impl Emitter<'_> {
                         SliceTy::Option(h) => {
                             let et = self.types.el(h);
                             let owned_carrier = self.rc_owned_result(expr);
-                            self.own_carrier_alone(expr, SliceTy::Option(h), et, owned_carrier);
+                            let take = self.takes_payload(expr, et, owned_carrier);
                             self.f
                                 .instructions()
                                 .local_tee(self.scr_i32_local)
@@ -81,6 +130,10 @@ impl Emitter<'_> {
                                 .local_get(self.scr_i32_local);
                             self.witness_unwrap_exit(wc, Leaves::Nothing);
                             self.witness_unwrap_close();
+                            if take {
+                                self.take_payload(e, wc, |s| s.load_opt_slot(et))?;
+                                return Ok(et);
+                            }
                             self.load_opt_slot(et);
                             self.release_ok_carrier(e, owned_carrier);
                             self.witness_unwrap_ok(wc, owned_carrier);
@@ -98,7 +151,7 @@ impl Emitter<'_> {
                     SliceTy::Option(h) => {
                         let et = self.types.el(h);
                         let owned_carrier = self.rc_owned_result(expr);
-                        self.own_carrier_alone(expr, SliceTy::Option(h), et, owned_carrier);
+                        let take = self.takes_payload(expr, et, owned_carrier);
                         self.f
                             .instructions()
                             .local_tee(self.scr_i32_local)
@@ -132,16 +185,20 @@ impl Emitter<'_> {
                         }
                         self.f.instructions().end().local_get(self.scr_i32_local);
                         self.witness_unwrap_close();
-                        self.load_opt_slot(et);
-                        self.release_ok_carrier(e, owned_carrier);
-                        self.witness_unwrap_ok(wc, owned_carrier);
+                        if take {
+                            self.take_payload(e, wc, |s| s.load_opt_slot(et))?;
+                        } else {
+                            self.load_opt_slot(et);
+                            self.release_ok_carrier(e, owned_carrier);
+                            self.witness_unwrap_ok(wc, owned_carrier);
+                        }
                         et
                     }
                     SliceTy::Result(o, er) => {
                         let et = self.types.el(o);
                         let ert = self.types.el(er);
                         let owned_carrier = self.rc_owned_result(expr);
-                        self.own_carrier_alone(expr, SliceTy::Result(o, er), et, owned_carrier);
+                        let take = self.takes_payload(expr, et, owned_carrier);
                         self.f
                             .instructions()
                             .local_tee(self.scr_i32_local)
@@ -180,9 +237,13 @@ impl Emitter<'_> {
                         }
                         self.f.instructions().end().local_get(self.scr_i32_local);
                         self.witness_unwrap_close();
-                        self.load_res_slot(et);
-                        self.release_ok_carrier(e, owned_carrier);
-                        self.witness_unwrap_ok(wc, owned_carrier);
+                        if take {
+                            self.take_payload(e, wc, |s| s.load_res_slot(et))?;
+                        } else {
+                            self.load_res_slot(et);
+                            self.release_ok_carrier(e, owned_carrier);
+                            self.witness_unwrap_ok(wc, owned_carrier);
+                        }
                         et
                     }
                     other => return unsup(&format!("unwrap-of:{other:?}")),
