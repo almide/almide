@@ -114,10 +114,6 @@ impl PublishedLocks {
         names
     }
 
-    pub(crate) fn recorded_repository(&self, git: &GitSource) -> Option<(u64, String)> {
-        self.publishers.iter().find_map(|p| p.entries.iter().find(|e| e.git == *git).and_then(|e| e.repo).map(|n| (n, format!("the almide.lock `{}` publishes", p.name))))
-    }
-
     pub(crate) fn refuse_two_contents(&self, used: &LockedDep, pinned_by_root: bool) -> Result<(), String> {
         refuse_other_than_the_ledger(used, pinned_by_root)?;
         let key = FetchKey::of_entry(used);

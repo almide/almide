@@ -480,29 +480,15 @@ trusts:
   (a `file://` or plain-path `git` source is refused outright, §6.5);
 - a dependency's own `[trust]` is never read: a package cannot grant trust on
   the root's behalf;
-- the owner is the one that serves the content. GitHub keeps answering the git
-  requests of a repository moved to another owner under its old URL, with no
-  redirect, so before the first request to a `github.com` https source the
-  repository's page is asked once; a redirect to another repository refuses
-  the source, naming the new URL (#5319, `tests/moved_repository_test.rs`).
-  An ssh source to github.com is not asked.
-- the repository is the one the lock recorded (ADR-0048). A lock entry for an
-  `https://github.com/<owner>/<repo>` source records `repo`, the number
-  GitHub's API gives the repository, which a rename or a transfer keeps and a
-  repository created again under the name does not. When an entry is written
-  or changed, or has no number yet, `api.github.com` is asked once; a number
-  other than the one this lock or a requiring package's lock records refuses
-  the dependency, and so do a moved repository, a missing one and a question
-  GitHub does not answer (a rate limit, a network failure). `GITHUB_TOKEN`,
-  when set, is sent with that question only. A build that writes nothing new
-  does not ask, and `--locked` does not count a missing number as a change
-  (`tests/repository_number_test.rs`).
-- the package lives where it was fetched from. A dependency whose `[package]
-  repository` names another repository than its source is refused, naming
-  both (host and, on github.com, owner and name compared without case); one
-  that is not a git source is refused naming it. A package that does not name
-  its repository passes, and `almide deps` says so. A fork names its own
-  repository.
+- the package lives where it was fetched from (ADR-0048). A dependency whose
+  `[package] repository` names another repository than its source is refused,
+  naming both (host, port and path compared without case, on every host
+  alike); one that is not a git source is refused naming it. A repository
+  moved to another owner whose old URL keeps answering is refused this way,
+  since the package names its new home. A package that does not name its
+  repository passes, and `almide deps` says so. A fork names its own
+  repository (`tests/package_repository_test.rs`). No check is particular to
+  one host.
 
 ```toml
 [dependencies]
@@ -809,8 +795,7 @@ ceangal = { git = "https://github.com/almide-graphics/ceangal2", ref = "v0.1.0",
 
 Every field is typed on read (§6.5): `git` through the source grammar
 (written back in canonical form), `commit` as 40 or 64 lowercase hex, `sum`
-as an `h1:` tree sum, `repo` (a `github.com` source, §6.3) as a positive
-integer. Any other value refuses the lock and names the entry.
+as an `h1:` tree sum. Any other value refuses the lock and names the entry.
 
 An entry for a `subdir` dependency (§6.1) records the normalized `subdir`, so
 the lock names the package exactly; entries without one are written exactly as

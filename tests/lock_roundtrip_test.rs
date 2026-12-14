@@ -32,7 +32,6 @@ fn hostile_ref_round_trips() {
             sum: tsum(),
             subdir: None,
             unchecked: false,
-            repo: None,
         },
         LockedDep {
             name: "hostile".into(),
@@ -42,7 +41,6 @@ fn hostile_ref_round_trips() {
             sum: tsum(),
             subdir: None,
             unchecked: false,
-            repo: None,
         },
         LockedDep {
             name: "ceangal".into(),
@@ -52,7 +50,6 @@ fn hostile_ref_round_trips() {
             sum: Some(almide::package_tree::TreeSum::of(std::iter::once(("a", [7u8; 32])))),
             subdir: Some("pkgs/ceangal".into()),
             unchecked: false,
-            repo: Some(1208461173),
         },
     ];
     write_lock_file(&path, &deps).expect("write");
@@ -68,7 +65,6 @@ fn hostile_ref_round_trips() {
         assert_eq!(got.commit, want.commit);
         assert_eq!(got.sum, want.sum);
         assert_eq!(got.subdir, want.subdir);
-        assert_eq!(got.repo, want.repo);
     }
     let text = std::fs::read_to_string(&path).expect("read");
     assert!(
@@ -101,7 +97,6 @@ fn one_dep(commit: &str) -> Vec<LockedDep> {
         sum: tsum(),
         subdir: None,
         unchecked: false,
-        repo: None,
     }]
 }
 

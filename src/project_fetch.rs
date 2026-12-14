@@ -707,17 +707,6 @@ fn resolve_all_deps(project: &Project) -> Result<(Vec<FetchedDep>, Vec<Resolutio
         }
         r.unrecorded_by = published.unrecorded_by(&r.lock);
         r.lock.unchecked = !r.unrecorded_by.is_empty();
-        let pinned = pin_of(&locked, &r.lock.git, &r.lock.ref_name, &r.lock.subdir);
-        r.lock.repo = pinned.filter(|p| p.commit == r.lock.commit).and_then(|p| p.repo);
-        if r.lock.repo.is_some() || locked_mode || offline() {
-            continue;
-        }
-        let recorded = locked
-            .iter()
-            .find(|l| l.git == r.lock.git && l.repo.is_some())
-            .and_then(|l| l.repo.map(|n| (n, "this project's almide.lock".to_string())))
-            .or_else(|| published.recorded_repository(&r.lock.git));
-        r.lock.repo = confirm_repository(&r.lock.name, &r.lock.git, recorded)?;
     }
 
     if !project.dependencies.is_empty() {
@@ -764,27 +753,6 @@ fn walk_graph<'a>(project: &'a Project, locked: &'a [LockedDep]) -> Result<Walk<
             return Ok(walk);
         }
         disputed.extend(found);
-    }
-}
-
-fn confirm_repository(name: &str, src: &GitSource, recorded: Option<(u64, String)>) -> Result<Option<u64>, String> {
-    let answer = fetch::github_repository(src).map_err(|e| format!("error: dependency `{name}`: {e}"))?;
-    match answer {
-        None => Ok(None),
-        Some(fetch::GithubRepository::Here { id }) => match recorded {
-            Some((was, by)) if was != id => Err(format!(
-                "error: dependency `{name}`: a different repository answers at {src}: {by} records GitHub repository {was}, and GitHub now answers with repository {id}\n  \
-                 note: a repository keeps its number when it is renamed or moved, so the one recorded was deleted and another was created under this name, or its owner's name was taken by someone else; nothing was written\n  \
-                 hint: if the new repository is the one you mean, delete the `{name}` entry from almide.lock and run the command again, which records the new number"
-            )),
-            _ => Ok(Some(id)),
-        },
-        Some(fetch::GithubRepository::Moved { to }) => Err(format!(
-            "error: dependency `{name}`: {src} has moved to `{to}`, and GitHub answers the old URL with that repository\n  \
-             note: trust is decided on the owner the URL in almide.toml names, and that is not the owner who serves this content\n  \
-             hint: write the new URL in almide.toml; if its owner is not github.com/almide, grant it in [trust] owners"
-        )),
-        Some(fetch::GithubRepository::Missing) => Err(format!("error: dependency `{name}`: GitHub has no public repository at {src}")),
     }
 }
 
@@ -927,8 +895,7 @@ fn resolve_fetched_dep_manifest(path: &Path, fallback_name: &str, chain: &[Strin
 
 fn repository_key(src: &GitSource) -> (String, Option<u16>, String) {
     let host = src.host.as_str().to_ascii_lowercase();
-    let path = src.remote_path(false).trim_matches('/').to_string();
-    let path = if host == "github.com" { path.to_ascii_lowercase() } else { path };
+    let path = src.remote_path(false).trim_matches('/').to_ascii_lowercase();
     (host, src.port, path)
 }
 
@@ -1103,7 +1070,6 @@ fn fetch_one_dep_recursive(dep: &Dependency, walk: &mut Walk, chain: &[String], 
                 sum: Some(sum),
                 subdir: dep.subdir.clone(),
                 unchecked: false,
-                repo: None,
             },
             unrecorded_by: Vec::new(),
             pkg_id: actual_pkg_id.clone(),
@@ -1322,8 +1288,6 @@ pub fn update_locked_deps(project: &Project, only: Option<&str>) -> Result<Vec<(
             err(&format!("{} already at {} ({})", dep.name, head.short(), ref_name));
             continue;
         }
-        let recorded = locked.iter().find(|l| l.git == *src && l.repo.is_some()).and_then(|l| l.repo).map(|n| (n, "this project's almide.lock".to_string()));
-        let repo = confirm_repository(&dep.name, src, recorded)?;
         let tree = use_tree(&dep.name, src, &head, None)?;
         write_index(&index_ref_file(src, ref_name), &format!("{head}\n"));
         match locked.iter_mut().find(|l| l.name == dep.name) {
@@ -1333,7 +1297,6 @@ pub fn update_locked_deps(project: &Project, only: Option<&str>) -> Result<Vec<(
                 entry.commit = head.clone();
                 entry.sum = Some(tree.sum);
                 entry.subdir = dep.subdir.clone();
-                entry.repo = repo;
             }
             None => locked.push(LockedDep {
                 name: dep.name.clone(),
@@ -1343,7 +1306,6 @@ pub fn update_locked_deps(project: &Project, only: Option<&str>) -> Result<Vec<(
                 sum: Some(tree.sum),
                 subdir: dep.subdir.clone(),
                 unchecked: false,
-                repo,
             }),
         }
         changed.push((dep.name.clone(), before.map(|c| c.to_string()).unwrap_or_default(), head.to_string()));
@@ -1396,13 +1358,11 @@ fn advance_indirect_pins(
             err(&format!("{} already at {} ({})", entry.name, head.short(), entry.ref_name));
             continue;
         }
-        let repo = confirm_repository(&entry.name, &entry.git, entry.repo.map(|n| (n, "this project's almide.lock".to_string())))?;
         let tree = use_tree(&entry.name, &entry.git, &head, None)?;
         write_index(&index_ref_file(&entry.git, &entry.ref_name), &format!("{head}\n"));
         moved.push((entry.name.clone(), entry.commit.to_string(), head.to_string()));
         entry.commit = head;
         entry.sum = Some(tree.sum);
-        entry.repo = repo;
     }
     Ok(moved)
 }
