@@ -1162,6 +1162,10 @@ mod tests {
         assert!(diagnostics.is_empty());
         let read = covered.iter().find(|c| c.module == "fs" && c.name == "read_text").expect("fs.read_text is covered");
         assert_eq!(read.effects, vec![crate::ir::effect::Effect::FsRead]);
+        let (diagnostics, shipped, _) = shipped_sdk(SDK_RECORDS[0].0, SDK_RECORDS[0].1);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let keys = |found: &[Covered]| found.iter().map(|c| (c.module.clone(), c.name.clone(), c.key.clone(), c.effects.clone())).collect::<Vec<_>>();
+        assert_eq!(keys(&shipped), keys(&covered), "a running compiler covers exactly the fns the matched record covers");
     }
 
     #[test]
