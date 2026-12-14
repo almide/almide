@@ -78,6 +78,7 @@ impl IrMutVisitor for Rewriter<'_> {
         self.matrix_op(e);
         self.bytes_get_or(e);
         self.hidden_cell(e);
+        self.empty_list_eq(e);
         self.fan_arm_markers(e);
         *self.changed |= split_match::rewrite(self.vars, e);
     }
@@ -173,6 +174,24 @@ impl Rewriter<'_> {
                 *self.changed = true;
             }
         }
+    }
+
+    fn empty_list_eq(&mut self, e: &mut IrExpr) {
+        let IrExprKind::BinOp { op: op @ (almide_ir::BinOp::Eq | almide_ir::BinOp::Neq), left, right } = &mut e.kind else { return };
+        let empty = |x: &IrExpr| matches!(&x.kind, IrExprKind::List { elements } if elements.is_empty());
+        let xs = if empty(right) && !empty(left) {
+            std::mem::take(&mut **left)
+        } else if empty(left) && !empty(right) {
+            std::mem::take(&mut **right)
+        } else {
+            return;
+        };
+        let op = *op;
+        let span = e.span;
+        let at = |kind, ty| IrExpr { kind, ty, span, def_id: None };
+        let len = at(module_call("list", "len", vec![xs]), Ty::Int);
+        e.kind = IrExprKind::BinOp { op, left: Box::new(len), right: Box::new(at(IrExprKind::LitInt { value: 0 }, Ty::Int)) };
+        *self.changed = true;
     }
 
     fn matrix_op(&mut self, e: &mut IrExpr) {
