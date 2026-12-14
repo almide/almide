@@ -143,8 +143,14 @@ fn ctor_set(ty: &Ty, env: &TypeEnv) -> CtorSet {
         Ty::Bool => CtorSet::Finite(vec![CtorId::True, CtorId::False]),
         Ty::Tuple(_) => CtorSet::Single(CtorId::Tuple),
         Ty::Record { .. } => CtorSet::Single(CtorId::Record),
-        Ty::Int | Ty::Float | Ty::String => CtorSet::Infinite,
         Ty::Applied(TypeConstructorId::List, _) => CtorSet::List,
+        Ty::Int | Ty::Float | Ty::String
+        | Ty::Int8 | Ty::Int16 | Ty::Int32 | Ty::Int64
+        | Ty::UInt8 | Ty::UInt16 | Ty::UInt32 | Ty::UInt64
+        | Ty::Float32 | Ty::Float64
+        | Ty::Bytes | Ty::Matrix | Ty::RawPtr
+        | Ty::Fn { .. } | Ty::TypeVar(_)
+        | Ty::Applied(TypeConstructorId::Map | TypeConstructorId::Set, _) => CtorSet::Infinite,
         _ => CtorSet::Opaque,
     }
 }
