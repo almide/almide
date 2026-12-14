@@ -1,12 +1,3 @@
-/// BETA-REDUCE a DIRECT lambda application (`(λ(p) => body)(arg)` — the pipe-into-
-/// lambda projection `fold(...) |> ((pair) => pair.0)`, argmax): rewrite to
-/// `{ let p = arg; body }` so the ordinary bind + scalar-field machinery lowers it
-/// (the Computed-callee call is otherwise unanalyzable → deferred/walled). Each arg
-/// is bound ONCE (no duplication; call-count only DECREASES, so the caps gate's
-/// `mir ≤ ir` is preserved). Bottom-up over the whole body; `None` = no change.
-/// DECLINES a lambda whose own body propagates with `!` (`lambda_call_inlines`,
-/// #3465): inlined, that `!` would exit the ENCLOSING fn instead of the lambda, so
-/// the application stays a Computed call and walls honestly.
 pub(crate) fn desugar_beta_reduce(body: &IrExpr) -> Option<IrExpr> {
     fn rewrite(e: IrExpr, changed: &mut bool) -> IrExpr {
         let e = e.map_children(&mut |c| rewrite(c, changed));
@@ -43,12 +34,6 @@ pub(crate) fn desugar_beta_reduce(body: &IrExpr) -> Option<IrExpr> {
     changed.then_some(out)
 }
 
-/// Desugar `opt ?? fallback` over an `Option[<all-scalar tuple>]` (`list.get(xs, k) ??
-/// (0.0, 0.0)` — the fft element pick) into `match opt { some($p) => $p, none => fallback }`,
-/// which the proven variant-value-match machinery lowers (Option-tuple payload borrow @12,
-/// subject dropped after the arms). Without this the UnwrapOr path treats the tuple payload
-/// as a SCALAR (an i32 handle in an i64 slot — invalid wasm the engine rejects). Bottom-up;
-/// `None` = no change.
 pub(crate) fn desugar_tuple_unwrap_or(body: &IrExpr) -> Option<IrExpr> {
     use almide_lang::types::constructor::TypeConstructorId;
     fn is_scalar_tuple(ty: &Ty) -> bool {
