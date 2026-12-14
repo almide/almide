@@ -75,7 +75,7 @@
 13	7	76	9	spec/wasm_cross/bytes_repeat_product_wrap_oom.almd
 16	9	70	11	spec/wasm_cross/bytes_repeat_size_ceiling.almd
 6389	6366	551204	6389	spec/wasm_cross/bytes_room_boundary_matrix.almd
-1327	1310	82266	1327	spec/wasm_cross/bytes_room_limit_in_loops.almd
+1243	1226	81006	1243	spec/wasm_cross/bytes_room_limit_in_loops.almd
 674	643	8655	674	spec/wasm_cross/bytes_search_edit_family.almd
 116	75	1153	116	spec/wasm_cross/bytes_set_on_record_field.almd
 44	28	361	44	spec/wasm_cross/bytes_set_value_semantics.almd
@@ -170,7 +170,7 @@
 25	7	245	25	spec/wasm_cross/edge_closure_matrix.almd
 27	9	19503	27	spec/wasm_cross/edge_float_formatting.almd
 83	54	858	83	spec/wasm_cross/edge_int_boundaries.almd
-51	42	466	51	spec/wasm_cross/edge_map_order.almd
+62	16	920	62	spec/wasm_cross/edge_map_order.almd
 30	13	453	30	spec/wasm_cross/edge_string_unicode.almd
 23	10	247	23	spec/wasm_cross/effect_assign_unwrap.almd
 36	26	481	36	spec/wasm_cross/effect_branch_keeps_result.almd
@@ -503,7 +503,7 @@
 53	44	285	53	spec/wasm_cross/list_iter_tco.almd
 9	3	60	9	spec/wasm_cross/list_minmax_str.almd
 27	20	300	27	spec/wasm_cross/list_modify_heap.almd
-8	3	64	8	spec/wasm_cross/list_of_maps_loop_build.almd
+11	3	232	11	spec/wasm_cross/list_of_maps_loop_build.almd
 4	0	32	4	spec/wasm_cross/list_of_tuples_equality.almd
 23	18	212	23	spec/wasm_cross/list_pattern_in_option_payload.almd
 17	13	180	17	spec/wasm_cross/list_pattern_variant_element.almd
@@ -547,7 +547,7 @@
 11	4	177	11	spec/wasm_cross/map_fold.almd
 35	21	596	35	spec/wasm_cross/map_fold_heap_acc.almd
 34	20	276	34	spec/wasm_cross/map_fold_heap_acc_skv.almd
-5	0	24	5	spec/wasm_cross/map_fold_heap_accumulator.almd
+6	1	54	6	spec/wasm_cross/map_fold_heap_accumulator.almd
 40	24	327	40	spec/wasm_cross/map_get_fallback_key_and_lazy.almd
 943	877	35331	943	spec/wasm_cross/map_index_order.almd
 16603	16407	2906274	16603	spec/wasm_cross/map_index_released_with_block.almd
@@ -557,7 +557,7 @@
 15	7	160	15	spec/wasm_cross/map_literal_borrowed_if_arg.almd
 64	19	592	64	spec/wasm_cross/map_literal_ctor_values.almd
 508	419	14883	508	spec/wasm_cross/map_merge_in_place.almd
-5	1	24	5	spec/wasm_cross/map_of_maps_value.almd
+6	1	108	6	spec/wasm_cross/map_of_maps_value.almd
 3	0	76	3	spec/wasm_cross/map_rich_variant_key.almd
 27	9	424	27	spec/wasm_cross/map_set_eq.almd
 895	776	209522	895	spec/wasm_cross/map_set_in_place.almd
@@ -680,7 +680,7 @@
 90	58	687	90	spec/wasm_cross/nested_list_list_int.almd
 64	35	370	64	spec/wasm_cross/nested_list_list_string.almd
 23	4	238	23	spec/wasm_cross/nested_list_option_result.almd
-14	9	104	14	spec/wasm_cross/nested_map_list_values.almd
+13	3	144	13	spec/wasm_cross/nested_map_list_values.almd
 36	25	306	36	spec/wasm_cross/nested_match_heap_arm.almd
 9	3	83	9	spec/wasm_cross/nested_match_two_scrutinees.almd
 2	0	24	2	spec/wasm_cross/nested_payload_guard.almd
