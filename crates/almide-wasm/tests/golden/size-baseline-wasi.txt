@@ -512,7 +512,7 @@
 5468	spec/wasm_cross/list_push_field_in_place.almd
 6413	spec/wasm_cross/list_push_field_reads_root.almd
 7367	spec/wasm_cross/list_push_on_record_field.almd
-3805	spec/wasm_cross/list_range_step_extremes.almd
+4508	spec/wasm_cross/list_range_step_extremes.almd
 13002	spec/wasm_cross/list_reduce_fused_fold_release.almd
 2421	spec/wasm_cross/list_remove_at_oob.almd
 2343	spec/wasm_cross/list_repeat_size_ceiling.almd
