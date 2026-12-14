@@ -20,6 +20,15 @@ impl Emitter<'_> {
         self.owned_call_marks.mark(e);
     }
 
+    pub(crate) fn own_carrier_alone(&mut self, expr: &IrExpr, carrier: SliceTy, payload: SliceTy, owned: bool) {
+        if !owned || !self.elem_is_handle(payload) || crate::rc_ownership::rc_certainly_fresh(&crate::rc_ownership::rc_tail(expr).kind) {
+            return;
+        }
+        let cow = self.cow_fn_of(carrier);
+        self.f.instructions().call(cow);
+        crate::witness::bounds::judge(self.f);
+    }
+
     pub(crate) fn is_str_list(&self, t: SliceTy) -> bool {
         matches!(t, SliceTy::List(h) if self.types.el(h) == STR)
     }
@@ -55,6 +64,7 @@ impl Emitter<'_> {
                         SliceTy::Option(h) => {
                             let et = self.types.el(h);
                             let owned_carrier = self.rc_owned_result(expr);
+                            self.own_carrier_alone(expr, SliceTy::Option(h), et, owned_carrier);
                             self.f
                                 .instructions()
                                 .local_tee(self.scr_i32_local)
@@ -89,6 +99,7 @@ impl Emitter<'_> {
                     SliceTy::Option(h) => {
                         let et = self.types.el(h);
                         let owned_carrier = self.rc_owned_result(expr);
+                        self.own_carrier_alone(expr, SliceTy::Option(h), et, owned_carrier);
                         self.f
                             .instructions()
                             .local_tee(self.scr_i32_local)
@@ -131,6 +142,7 @@ impl Emitter<'_> {
                         let et = self.types.el(o);
                         let ert = self.types.el(er);
                         let owned_carrier = self.rc_owned_result(expr);
+                        self.own_carrier_alone(expr, SliceTy::Result(o, er), et, owned_carrier);
                         self.f
                             .instructions()
                             .local_tee(self.scr_i32_local)
