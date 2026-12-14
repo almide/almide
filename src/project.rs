@@ -587,7 +587,7 @@ impl Manifest<'_> {
                 .and_then(|t| spanned_entry(t, &key))
                 .map_or(0, |v| v.span().start);
             located(path, content, at, &format!(
-                "{why}\n  hint: [trust] says whose review records `--profile critical` trusts: [[trust.signer]] with `key` and `floors`, `sdk_debt` and `default_signers` (ADR-0046 D3)"
+                "{why}\n  hint: [trust] says whose review records `--profile critical` trusts: [[trust.signer]] with `key` and `floors`, `sdk_debt`, `default_signers`, and `evidence`, whether every fetched package needs an evidence record (ADR-0046 D3, D4, D5)"
             ))
         })
     }
@@ -1130,7 +1130,7 @@ pub const TEST_GRANT_KEYS: &[&str] = &["allow", "fs", "net", "env", "kv", "proc"
 pub const FS_PLACE_KEYS: &[&str] = &["read", "write"];
 pub const EXCEPT_KEYS: &[&str] = &["fs", "net", "env"];
 /// The keys `[trust]` has (#4093).
-pub const TRUST_KEYS: &[&str] = &["owners", "media", "signer", "sdk_debt", "default_signers"];
+pub const TRUST_KEYS: &[&str] = &["owners", "media", "signer", "sdk_debt", "default_signers", "evidence"];
 /// The keys `[build]` has (#5130).
 pub const BUILD_KEYS: &[&str] = &["allocator"];
 /// The tables a `[target.<platform>]` table may hold.

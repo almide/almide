@@ -2513,6 +2513,9 @@ jobs:
       - name: Intrinsic boundary (#1468 — every @intrinsic target has a provider)
         run: bash scripts/check-intrinsic-boundary.sh
 
+      - name: Package evidence script self-test (ADR-0046 D4, D5 — its subject is almide's content hash)
+        run: python3 -I scripts/package-evidence.py --self-test
+
       - name: Stdlib branch census (ADR-0046 D1 — every branch on stdlib origin is in the census; the counted rows only fall)
         run: |
           set -euo pipefail
