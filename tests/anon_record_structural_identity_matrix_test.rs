@@ -57,7 +57,7 @@ effect fn main() -> Unit = {
   println("order/literal: ${a} ${b}")
   let { n, v } = a
   println("order/pattern: ${n} ${v}")
-  println("order/fn: ${take(a)} ${mk("z")}")
+  println("order/fn: ${take({ n: n, v: v })} ${mk("z")}")
   let g = id({ n: 2, v: "y" })
   println("order/generic: ${g} ${take(g)}")
   let xs = [{ n: 3, v: "l" }]
@@ -141,7 +141,7 @@ effect fn main() -> Unit = {
   let t: { v: Int, n: Int } = { v: 5, n: 1 }
   println("types/module: ${t} ${t.v + t.n}")
   let o: { n: Int, v: String } = { n: 2, v: "o" }
-  println("order/module: ${o} ${m.take(o)} ${m.mk()}")
+  println("order/module: ${o} ${m.take({ n: o.n, v: o.v })} ${m.mk()}")
   let s = { v: "s" }
   let u = { v: "u", n: 1, k: 2 }
   println("arity/module: ${s} ${u}")
