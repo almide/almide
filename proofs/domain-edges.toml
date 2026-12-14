@@ -97,7 +97,9 @@
 # the ends of Int are new and share the cause of its four old ones (#5381).
 #     list: DIVERGE -4, +4;  count 23 -> 23.
 # #5381 sized list.range_step from list.range, so its eight rows are gone too.
-#     list: DIVERGE -8;  count 23 -> 15.
+#     The i32_max and i32_min spans at step 3 need about 5.7 GB, between the
+#     wasm budget and the native one, so they are the C-197 divergence.
+#     list: DIVERGE -8, +2;  count 23 -> 17.
 #
 # tools/domain_edge_ledger.py REFUSES a measurement that is not pinned to this
 # budget (absent, different, or a cell marked unpinned) before diffing it, so an
@@ -106,7 +108,7 @@
 
 wasm_budget_bytes = 1073741824
 native_budget_bytes = 8589934592
-count = 15
+count = 17
 skip_count = 126
 
 [[divergence]]
@@ -143,6 +145,14 @@ reason = "contracted divergence (C-197, ratified A 2026-08-17): each leg allocat
 
 [[divergence]]
 cell   = "bytes.zeros:n:u32_max"
+reason = "contracted divergence (C-197, ratified A 2026-08-17): each leg allocates to its own structural bound and aborts with the same defined line beyond it; this cell sits between the two bounds, so the narrower leg aborts while the wider one answers"
+
+[[divergence]]
+cell   = "list.range_step:end:i32_max"
+reason = "contracted divergence (C-197, ratified A 2026-08-17): each leg allocates to its own structural bound and aborts with the same defined line beyond it; this cell sits between the two bounds, so the narrower leg aborts while the wider one answers"
+
+[[divergence]]
+cell   = "list.range_step:start:i32_min"
 reason = "contracted divergence (C-197, ratified A 2026-08-17): each leg allocates to its own structural bound and aborts with the same defined line beyond it; this cell sits between the two bounds, so the narrower leg aborts while the wider one answers"
 
 [[divergence]]
