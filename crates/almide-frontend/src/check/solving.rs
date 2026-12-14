@@ -160,6 +160,15 @@ impl Checker {
         if matches!(written, Ty::Fn { .. }) { written } else { super::types::resolve_ty_keeping_records(value, &self.uf) }
     }
 
+    pub(crate) fn opened(&self, ty: &Ty) -> Ty {
+        let kept = super::types::resolve_ty_keeping_records(ty, &self.uf);
+        let Some(id) = is_inference_var(&kept) else { return kept };
+        match self.uf.resolve(id.0) {
+            Some(bound) if self.is_open_record_literal(id.0) => super::types::resolve_ty_keeping_records(bound, &self.uf),
+            _ => kept,
+        }
+    }
+
     pub(crate) fn literal_beside_open(&self, a: &Ty, b: &Ty) -> Option<Ty> {
         let open = |t: &Ty| matches!(resolve_ty(t, &self.uf), Ty::TypeVar(_));
         match (self.is_number_literal(a), self.is_number_literal(b)) {

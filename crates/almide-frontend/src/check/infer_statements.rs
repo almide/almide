@@ -5,7 +5,7 @@ impl Checker {
             ast::Stmt::Var { .. } => self.check_stmt_var(stmt),
             ast::Stmt::LetDestructure { pattern, value, .. } => {
                 let val_ty = self.infer_expr(value);
-                let val_resolved = resolve_ty(&val_ty, &self.uf);
+                let val_resolved = super::types::resolve_ty_keeping_records(&val_ty, &self.uf);
                 self.bind_pattern(pattern, &val_resolved);
             }
             ast::Stmt::Assign { .. } => self.check_stmt_assign(stmt),
@@ -303,14 +303,14 @@ impl Checker {
     fn unify_index_assign(&mut self, target: &Sym, path: &[Sym], key: (&ast::Expr, Ty), val: (&ast::Expr, &Ty)) {
         let ((index, idx_ty), (value, val_ty)) = (key, val);
         let Some(container) = self.place_ty(target, path) else { return };
-        let resolved = self.env.resolve_named(&resolve_ty(&container, &self.uf));
+        let resolved = self.env.resolve_named(&self.opened(&container));
         let label = format!("{}[...]", Self::place_label(target, path));
         match &resolved {
             Ty::Applied(TypeConstructorId::List, args) if args.len() == 1 => {
                 self.unify_assigned_value(&label, args[0].clone(), val_ty, value);
             }
             Ty::Applied(TypeConstructorId::Map, args) if args.len() == 2 => {
-                self.record_int_literal_context(index, &args[0]);
+                self.record_int_literal_context(index, &resolve_ty(&args[0], &self.uf));
                 self.constrain(args[0].clone(), idx_ty, format!("key of {}", label));
                 self.unify_assigned_value(&label, args[1].clone(), val_ty, value);
             }
@@ -320,9 +320,9 @@ impl Checker {
 
     fn unify_assigned_value(&mut self, name: &str, var_ty: Ty, val_ty: &Ty, value: &ast::Expr) {
         let var_ty = &var_ty;
-        self.record_int_literal_context(value, var_ty);
+        self.record_int_literal_context(value, &resolve_ty(var_ty, &self.uf));
         let val_resolved = resolve_ty(val_ty, &self.uf);
-        let var_resolved = self.env.resolve_named(var_ty);
+        let var_resolved = self.env.resolve_named(&resolve_ty(var_ty, &self.uf));
         if matches!(val_resolved, Ty::Unit) && !matches!(var_resolved, Ty::Unit | Ty::Unknown) {
             let rebuild = match &var_resolved {
                 Ty::Applied(TypeConstructorId::List, _) => Some(format!("{0} = {0} + [<item>]", name)),
@@ -475,7 +475,7 @@ impl Checker {
         let ast::Stmt::GuardLet { name, scrutinee, else_, mutable, shorthand, fail, span } = stmt else { unreachable!() };
         let kw = if *mutable { "guard var" } else { "guard let" };
         let scrut_ty = self.infer_expr(scrutinee);
-        let resolved = resolve_ty(&scrut_ty, &self.uf);
+        let resolved = self.opened(&scrut_ty);
         let bound_ty = match &resolved {
             Ty::Applied(TypeConstructorId::Option, args) if args.len() == 1 => {
                 args[0].clone()
@@ -486,7 +486,7 @@ impl Checker {
             Ty::Unknown => Ty::Unknown,
             other if *shorthand => {
                 self.emit(super::err(
-                    format!("`{kw} {name} else …` needs `{name}` to be an Option or Result, found `{}`", other.display()),
+                    format!("`{kw} {name} else …` needs `{name}` to be an Option or Result, found `{}`", resolve_ty(other, &self.uf).display()),
                     format!("the shorthand rebinds `{name}` to the payload of an Option/Result binding; `{name}` already holds a plain value, so use it directly (drop the `{kw}`)"),
                     "guard let scrutinee".to_string(),
                 ).with_code("E001"));
@@ -494,7 +494,7 @@ impl Checker {
             }
             other => {
                 self.emit(super::err(
-                    format!("`guard let` requires an Option or Result, found `{}`", other.display()),
+                    format!("`guard let` requires an Option or Result, found `{}`", resolve_ty(other, &self.uf).display()),
                     "bind the inner value of an Option/Result: `guard let v = some_option else { return }`".to_string(),
                     "guard let scrutinee".to_string(),
                 ).with_code("E001"));

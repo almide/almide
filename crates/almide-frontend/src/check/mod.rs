@@ -862,7 +862,7 @@ impl Checker {
             let mut still_pending = Vec::new();
             let mut progressed = false;
             for (obj_ty, index, result_ty) in pending {
-                let resolved = resolve_ty(&obj_ty, &self.uf);
+                let resolved = self.opened(&obj_ty);
                 match &resolved {
                     Ty::Tuple(elems) if index < elems.len() => {
                         self.unify_infer(&result_ty, &elems[index]);
@@ -883,8 +883,7 @@ impl Checker {
             let mut still_pending = Vec::new();
             let mut progressed = false;
             for (obj_ty, field, result_ty, span) in pending {
-                let resolved = resolve_ty(&obj_ty, &self.uf);
-                let field_ty = self.resolve_field_type(&resolved, field.as_str());
+                let field_ty = self.resolve_field_type(&obj_ty, field.as_str());
                 if !matches!(field_ty, Ty::Unknown) {
                     self.unify_infer(&result_ty, &field_ty);
                     progressed = true;

@@ -37,6 +37,13 @@ const REFUSED: &[&str] = &[
     "{ let f: ({ id: Int }) -> Int = (r: User) => r.id; f(a) }",
     "{ let x = { id: 4 }; user(x) + anon(x) }",
     "{ let x = { id: 4 }; anon(x) + user(x) }",
+    "{ let w = { r: { id: 4 } }; user(w.r) + anon(w.r) }",
+    "{ let w = Plain { r: { id: 4 } }; user(w.r) }",
+    "{ let w = { r: a }; user(w.r) }",
+    "{ let xs = [a]; user(xs[0]) }",
+    "{ let xs = [{ id: 4 }]; user(xs[0]) + anon(xs[0]) }",
+    "match some(a) { some(r) => user(r), none => 0 }",
+    "{ var w = { r: a }; w.r = u; w.r.id }",
 ];
 
 const ACCEPTED: &[(&str, &str)] = &[
@@ -67,8 +74,8 @@ const ACCEPTED: &[(&str, &str)] = &[
     ("{ var x: User = { id: 1 }; x = { id: 4 }; x.id }", "4"),
     ("Named { r: { id: 4 } }.r.id", "4"),
     ("Plain { r: { id: 4 } }.r.id", "4"),
-    ("(if u.id > 3 then { id: 4 } else u).id", "4"),
-    ("(if u.id > 3 then u else { id: 4 }).id", "7"),
+    ("{ let x = if u.id > 3 then { id: 4 } else u; x.id }", "4"),
+    ("{ let x = if u.id > 3 then u else { id: 4 }; x.id }", "7"),
     ("u == { id: 7 }", "true"),
     ("{ id: 9 } == a", "true"),
     ("[u] == [{ id: 7 }]", "true"),
@@ -79,6 +86,22 @@ const ACCEPTED: &[(&str, &str)] = &[
     ("make_user(4).id + make_anon(5).id", "9"),
     ("anon({ id: u.id })", "7"),
     ("user({ id: a.id })", "9"),
+    ("{ let w = { r: { id: 4 } }; user(w.r) }", "4"),
+    ("{ let w = { r: { id: 4 } }; anon(w.r) }", "4"),
+    ("{ let w = { q: { r: { id: 4 } } }; user(w.q.r) }", "4"),
+    ("{ let w = ({ id: 4 }, 1); user(w.0) }", "4"),
+    ("{ let (r, _) = ({ id: 4 }, 1); user(r) }", "4"),
+    ("{ let xs = [{ id: 4 }]; user(xs[0]) }", "4"),
+    ("{ let xs = [{ id: 4 }]; match list.get(xs, 0) { some(r) => user(r), none => 0 } }", "4"),
+    ("match some({ id: 4 }) { some(r) => user(r), none => 0 }", "4"),
+    ("match { id: 4 } { r => user(r) }", "4"),
+    ("{ let x = some({ id: 4 }); if let r = x { user(r) } else { 0 } }", "4"),
+    ("{ let xs = [{ id: 4 }]; var t = 0; for r in xs { t = t + user(r) }; t }", "4"),
+    ("{ let w = { r: { id: 4 } }; let b = { ...w, r: u }; b.r.id }", "7"),
+    ("{ var w = { r: { id: 4 } }; w.r = u; w.r.id }", "7"),
+    ("{ var xs = [{ id: 4 }]; xs[0] = u; xs[0].id }", "7"),
+    ("(some({ id: 4 }) ?? u).id", "4"),
+    ("{ let xs = [{ id: 4 }] + [u]; users(xs) }", "2"),
 ];
 
 #[test]
@@ -98,7 +121,7 @@ fn a_top_level_let_has_the_type_it_is_written_with() {
 fn program(rows: &[&str]) -> String {
     let mut out = TYPES.to_string();
     for (i, row) in rows.iter().enumerate() {
-        out.push_str(&format!("fn row{i}(u: User, a: {{ id: Int }}) -> String = \"${{{row}}}\"\n"));
+        out.push_str(&format!("fn row{i}(u: User, a: {{ id: Int }}) -> String = {{\n  let out = {row}\n  \"${{out}}\"\n}}\n"));
     }
     out.push_str("fn main() -> Unit = {\n");
     for i in 0..rows.len() {

@@ -13,7 +13,7 @@ impl Checker {
             ast::Pattern::List { elements, rest } => {
                 self.bind_pattern_list(elements, ty);
                 if let Some(Some(name)) = rest {
-                    self.env.define_var(name, resolve_ty(ty, &self.uf));
+                    self.env.define_var(name, super::types::resolve_ty_keeping_records(ty, &self.uf));
                 }
             }
             ast::Pattern::Some { inner } => self.bind_pattern_some(inner, ty),
@@ -49,7 +49,7 @@ impl Checker {
     }
 
     fn bind_pattern_constructor(&mut self, name: &Sym, args: &[ast::Pattern], ty: &Ty) {
-        let resolved = self.env.resolve_named(ty);
+        let resolved = self.env.resolve_named(&self.opened(ty));
         let bare_name = name.as_str().rsplit_once('.').map(|(_, b)| sym(b)).unwrap_or(*name);
         let payload_tys: Vec<Ty> = match &resolved {
             Ty::Variant { cases, .. } => cases.iter()
@@ -118,7 +118,7 @@ impl Checker {
             let head = self.record_type_canon(name);
             self.reject_foreign_opaque_record(&Ty::Named(head, Default::default()), "destructure");
         }
-        let resolved = self.env.resolve_named(ty);
+        let resolved = self.env.resolve_named(&self.opened(ty));
         let bare_name = name.as_str().rsplit_once('.').map(|(_, b)| sym(b)).unwrap_or(*name);
         let field_tys: Vec<(Sym, Ty)> = match &resolved {
             Ty::Record { fields } | Ty::OpenRecord { fields } => fields.clone(),
@@ -144,7 +144,7 @@ impl Checker {
     }
 
     fn bind_pattern_tuple(&mut self, elements: &[ast::Pattern], ty: &Ty) {
-        let resolved = resolve_ty(ty, &self.uf);
+        let resolved = self.opened(ty);
         if let Ty::Tuple(tys) = &resolved {
             if tys.len() != elements.len() {
                 self.emit(crate::check::err(
@@ -161,7 +161,7 @@ impl Checker {
         } else {
             if !matches!(resolved, Ty::Unknown) {
                 self.emit(crate::check::err(
-                    format!("tuple pattern requires a tuple value, got {}", resolved.display()),
+                    format!("tuple pattern requires a tuple value, got {}", resolve_ty(&resolved, &self.uf).display()),
                     "Destructure only tuples: `let (a, b) = pair`",
                     "tuple destructure",
                 ).with_code("E001"));
@@ -171,7 +171,7 @@ impl Checker {
     }
 
     fn bind_pattern_list(&mut self, elements: &[ast::Pattern], ty: &Ty) {
-        let resolved = resolve_ty(ty, &self.uf);
+        let resolved = self.opened(ty);
         let elem_ty = match &resolved {
             Ty::Applied(TypeConstructorId::List, args) if !args.is_empty() => args[0].clone(),
             Ty::TypeVar(_) => {
@@ -185,7 +185,7 @@ impl Checker {
     }
 
     fn bind_pattern_some(&mut self, inner: &ast::Pattern, ty: &Ty) {
-        let resolved = resolve_ty(ty, &self.uf);
+        let resolved = self.opened(ty);
         let it = match &resolved {
             Ty::Applied(TypeConstructorId::Option, args) if args.len() == 1 => args[0].clone(),
             Ty::TypeVar(_) => {
@@ -202,6 +202,7 @@ impl Checker {
     }
 
     fn reject_ctor_pattern_mismatch(&mut self, ctor: CtorPat, resolved: &Ty) {
+        let resolved = &resolve_ty(resolved, &self.uf);
         if let Some(fix) = ctor.cross_family_fix(resolved) {
             self.emit(cross_family_pattern_diag(ctor, fix, resolved));
             return;
@@ -279,7 +280,7 @@ impl Checker {
     }
 
     fn bind_pattern_ok(&mut self, inner: &ast::Pattern, ty: &Ty) {
-        let resolved = resolve_ty(ty, &self.uf);
+        let resolved = self.opened(ty);
         let it = match &resolved {
             Ty::Applied(TypeConstructorId::Result, args) if args.len() == 2 => args[0].clone(),
             Ty::TypeVar(_) => {
@@ -297,7 +298,7 @@ impl Checker {
     }
 
     fn bind_pattern_err(&mut self, inner: &ast::Pattern, ty: &Ty) {
-        let resolved = resolve_ty(ty, &self.uf);
+        let resolved = self.opened(ty);
         let it = match &resolved {
             Ty::Applied(TypeConstructorId::Result, args) if args.len() == 2 => args[1].clone(),
             Ty::TypeVar(_) => {

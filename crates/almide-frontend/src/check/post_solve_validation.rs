@@ -149,6 +149,7 @@ impl Checker {
     }
 
     pub(crate) fn resolve_field_type(&mut self, ty: &Ty, field: &str) -> Ty {
+        let ty = &self.opened(ty);
         let resolved = self.env.resolve_named(ty);
         match &resolved {
             Ty::Record { fields } | Ty::OpenRecord { fields } => fields.iter().find(|(n, _)| n == field).map(|(_, t)| t.clone()).unwrap_or(Ty::Unknown),
