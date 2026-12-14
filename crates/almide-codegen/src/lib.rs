@@ -61,7 +61,7 @@ pub mod owned_source;
 pub mod pass_owned_source_hoist;
 pub mod pass_fan_lowering;
 pub mod pass_list_pattern;
-pub mod pass_as_binder_split;
+pub(crate) mod pass_as_binder_split;
 mod pass_list_pattern_nested;
 mod pass_own_place_operands;
 mod pass_cell_place_operands;

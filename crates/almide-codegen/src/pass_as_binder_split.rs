@@ -6,7 +6,7 @@ use almide_lang::types::Ty;
 use super::pass::{NanoPass, PassResult, Target};
 
 #[derive(Debug)]
-pub struct AsBinderSplitPass;
+pub(crate) struct AsBinderSplitPass;
 
 impl NanoPass for AsBinderSplitPass {
     fn name(&self) -> &str { "AsBinderSplit" }

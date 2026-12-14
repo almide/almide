@@ -113,7 +113,7 @@ pub fn indent_lines(s: &str, spaces: usize) -> String {
         .join("\n")
 }
 
-pub fn paren_head(s: String) -> String {
+pub(crate) fn paren_head(s: String) -> String {
     if head_has_struct_literal(&s) { format!("({s})") } else { s }
 }
 

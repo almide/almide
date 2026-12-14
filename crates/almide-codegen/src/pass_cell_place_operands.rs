@@ -5,7 +5,7 @@ use almide_ir::visit_mut::{IrMutVisitor, walk_expr_mut};
 use super::pass::{NanoPass, PassResult, Target};
 
 #[derive(Debug)]
-pub struct CellPlaceOperandsPass;
+pub(crate) struct CellPlaceOperandsPass;
 
 impl NanoPass for CellPlaceOperandsPass {
     fn name(&self) -> &str { "CellPlaceOperands" }
