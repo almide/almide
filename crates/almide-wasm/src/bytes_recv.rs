@@ -93,22 +93,51 @@ impl Emitter<'_> {
         Ok(true)
     }
 
+    fn field_bytes_path(&self, b: &IrExpr) -> Option<(VarId, u32, SliceTy, bool, Vec<(SliceTy, u32)>, u32)> {
+        let (id, path) = crate::list_mut::record_field_receiver(b)?;
+        let (idx, rty, global) = self.mut_var(&id)?;
+        let (leaf, inner) = path.split_last()?;
+        let mut cur = rty;
+        let mut steps = Vec::with_capacity(inner.len());
+        for field in inner {
+            let (fty, off) = self.record_field_slot(cur, field).ok()?;
+            steps.push((fty, off));
+            cur = fty;
+        }
+        let (fty, off) = self.record_field_slot(cur, leaf).ok()?;
+        (fty == BYTES).then_some((id, idx, rty, global, steps, off))
+    }
+
     pub(crate) fn emit_push_field_bytes(&mut self, b: &IrExpr, v: &IrExpr) -> Result<bool, EmitError> {
-        let Some((id, idx, rty, global, off)) = self.field_bytes_slot(b) else {
+        let Some((id, idx, rty, global, steps, off)) = self.field_bytes_path(b) else {
             return Ok(false);
         };
         self.lower_arg(v, Some(INT), ArgMode::Borrow)?;
         let hv = self.hold_i64()?;
         self.f.instructions().local_set(hv);
-        let (rcow, bcow) = (self.cow_fn_of(rty), self.cow_fn_of(BYTES));
+        let rcow = self.cow_fn_of(rty);
+        let cows: Vec<(u32, u32)> = steps.iter().map(|&(fty, o)| (self.cow_fn_of(fty), o)).collect();
+        let bcow = self.cow_fn_of(BYTES);
         let hr = self.own_field_record(id, idx, rty, global, rcow)?;
+        let mut parent = hr;
+        for &(cow, o) in &cows {
+            let h = self.hold_i32()?;
+            let mut i = self.f.instructions();
+            i.local_get(parent);
+            i.local_get(parent).i32_load(slot_memarg(o)).call(cow).local_tee(h);
+            i.i32_store(slot_memarg(o));
+            parent = h;
+        }
         {
             let mut i = self.f.instructions();
-            i.local_get(hr);
-            i.local_get(hr).i32_load(slot_memarg(off)).call(bcow);
+            i.local_get(parent);
+            i.local_get(parent).i32_load(slot_memarg(off)).call(bcow);
             i.local_get(hv).call(F_BYTES_PUSH);
         }
         self.store_ty_slot(BYTES, off);
+        for _ in &cows {
+            self.release_i32();
+        }
         self.release_i32();
         self.release_i64();
         Ok(true)
