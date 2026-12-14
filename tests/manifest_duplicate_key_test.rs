@@ -195,7 +195,6 @@ fn the_lock_writer_never_emits_a_name_twice() {
         sum: Some(almide::package_tree::TreeSum::of(std::iter::once(("a", [1u8; 32])))),
         subdir: None,
         unchecked: false,
-        repo: None,
     };
     almide::project::write_lock_file(
         &lock,

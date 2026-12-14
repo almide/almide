@@ -16,10 +16,6 @@ struct Shared {
     other_handshakes: AtomicUsize,
     v0_only: std::sync::atomic::AtomicBool,
     missing_status: AtomicUsize,
-    moved: Mutex<HashMap<String, String>>,
-    ids: Mutex<HashMap<PathBuf, u64>>,
-    api_status: AtomicUsize,
-    api_requests: AtomicUsize,
     ca_params: rcgen::CertificateParams,
     ca_key: rcgen::KeyPair,
     leaves: Mutex<HashMap<String, Arc<rustls::ServerConfig>>>,
@@ -82,10 +78,6 @@ impl GitHost {
             other_handshakes: AtomicUsize::new(0),
             v0_only: std::sync::atomic::AtomicBool::new(false),
             missing_status: AtomicUsize::new(404),
-            moved: Mutex::new(HashMap::new()),
-            ids: Mutex::new(HashMap::new()),
-            api_status: AtomicUsize::new(0),
-            api_requests: AtomicUsize::new(0),
             ca_params,
             ca_key,
             leaves: Mutex::new(HashMap::new()),
@@ -120,32 +112,6 @@ impl GitHost {
         let url = format!("https://github.com/almide/{}-{:08x}", name.trim_start_matches(['-', '_']), h.finish() as u32);
         self.serve(&url, dir);
         url
-    }
-
-    /// Answer `url`'s page with a redirect to `to`, as GitHub does for a
-    /// repository moved to another owner, while its git requests keep
-    /// being served.
-    pub fn moved(&self, url: &str, to: &str) {
-        self.shared.moved.lock().unwrap().insert(key_of(url), to.to_string());
-    }
-
-    /// Answer every question to GitHub's API with `status` from now on (0:
-    /// answer as GitHub does).
-    pub fn answer_api_with(&self, status: u16) {
-        self.shared.api_status.store(status as usize, Ordering::SeqCst);
-    }
-
-    /// Questions to GitHub's API answered so far.
-    pub fn api_requests(&self) -> usize {
-        self.shared.api_requests.load(Ordering::SeqCst)
-    }
-
-    /// The repository number GitHub's API gives `url`: one per repository
-    /// directory, so serving another directory at a URL is a repository
-    /// created again there.
-    pub fn repository_number(&self, url: &str) -> Option<u64> {
-        let dir = self.shared.repos.lock().unwrap().get(&key_of(url)).cloned()?;
-        Some(number_of(&self.shared, &dir))
     }
 
     /// Stop serving `url`: it answers 404 from now on.
@@ -239,51 +205,6 @@ fn leaf_for(s: &Shared, host: &str) -> Option<Arc<rustls::ServerConfig>> {
     Some(cfg)
 }
 
-fn number_of(s: &Shared, dir: &Path) -> u64 {
-    let mut ids = s.ids.lock().unwrap();
-    let next = 1_000_000 + ids.len() as u64;
-    *ids.entry(dir.to_path_buf()).or_insert(next)
-}
-
-fn answer_api(s: &Shared, tls: &mut rustls::Stream<'_, rustls::ServerConnection, TcpStream>, path: &str) {
-    s.api_requests.fetch_add(1, Ordering::SeqCst);
-    let forced = s.api_status.load(Ordering::SeqCst) as u16;
-    if forced != 0 {
-        respond(tls, forced, "application/json", b"{\"message\":\"forced\"}");
-        return;
-    }
-    let json = |id: u64, name: &str| format!("{{\"id\":{id},\"full_name\":\"{name}\",\"private\":false}}").into_bytes();
-    if let Some(n) = path.strip_prefix("/repositories/").and_then(|n| n.parse::<u64>().ok()) {
-        let repos = s.repos.lock().unwrap().clone();
-        let moved = s.moved.lock().unwrap().clone();
-        let found = repos.iter().filter(|(k, d)| !moved.contains_key(*k) && number_of(s, d) == n).map(|(k, _)| k.clone()).next();
-        match found.and_then(|k| k.strip_prefix("github.com/").map(str::to_string)) {
-            Some(name) => respond(tls, 200, "application/json", &json(n, &name)),
-            None => respond(tls, 404, "application/json", b"{}"),
-        }
-        return;
-    }
-    let Some(name) = path.strip_prefix("/repos/") else {
-        respond(tls, 404, "application/json", b"{}");
-        return;
-    };
-    let key = key_of(&format!("github.com/{name}"));
-    let dir = s.repos.lock().unwrap().get(&key).cloned().filter(|d| d.exists());
-    let moved = s.moved.lock().unwrap().get(&key).cloned();
-    match (moved, dir) {
-        (Some(to), _) => {
-            let target = s.repos.lock().unwrap().get(&key_of(&to)).cloned();
-            let n = target.map(|d| number_of(s, &d)).unwrap_or(0);
-            let head = format!("HTTP/1.1 301 Moved Permanently\r\nLocation: https://api.github.com/repositories/{n}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
-            let _ = tls.write_all(head.as_bytes());
-            tls.conn.send_close_notify();
-            let _ = tls.flush();
-        }
-        (None, Some(d)) => respond(tls, 200, "application/json", &json(number_of(s, &d), name)),
-        (None, None) => respond(tls, 404, "application/json", b"{\"message\":\"Not Found\"}"),
-    }
-}
-
 fn read_head(r: &mut impl Read) -> Option<String> {
     let mut head = Vec::new();
     let mut b = [0u8; 1];
@@ -331,24 +252,6 @@ fn serve(s: Arc<Shared>, mut tcp: TcpStream) {
         }
         None => Vec::new(),
     };
-    if host == "api.github.com" {
-        answer_api(&s, &mut tls, path);
-        return;
-    }
-    if method == "HEAD" {
-        let key = key_of(&format!("{host}{path}"));
-        if let Some(to) = s.moved.lock().unwrap().get(&key).cloned() {
-            let head = format!("HTTP/1.1 301 Moved Permanently\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
-            let _ = tls.write_all(head.as_bytes());
-            tls.conn.send_close_notify();
-            let _ = tls.flush();
-            return;
-        }
-        let served = s.repos.lock().unwrap().get(&key).is_some_and(|d| d.exists());
-        let status = if served { 200 } else { s.missing_status.load(Ordering::SeqCst) as u16 };
-        respond(&mut tls, status, "text/html", b"");
-        return;
-    }
     let v2 = header("git-protocol").is_some_and(|p| p.contains("version=2")) && !s.v0_only.load(Ordering::SeqCst);
     let (repo_path, advert) = if let Some(p) = path.strip_suffix("/info/refs?service=git-upload-pack") {
         (p, true)
