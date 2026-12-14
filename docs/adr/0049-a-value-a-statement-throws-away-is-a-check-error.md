@@ -1,6 +1,6 @@
 # ADR-0049: A value a statement throws away is a check error, unless the call's declaration says the call is for its effect
 
-- **Status**: Proposed
+- **Status**: Accepted (owner ruling 2026-12-14)
 - **Date**: 2026-12-14
 - **Context**: R-L0-05 (`docs/roadmap/stdlib-redesign/L0-conventions.md`, adopted 2026-10) decided that discarding a non-Unit value as a statement is an error, and #3906 was closed as tracked by the redesign surface. It was never implemented: on v0.71.2 only a discarded `Result` is refused (E042, ADR-0008 D2). R-L0-05 also says nothing about the calls whose value is not the point of the call. This record completes it.
 - **Decision**: An expression statement whose value is not `Unit` or `Never` is E042, unless the expression is a call whose callee is declared `effect`, or declares a `mut` parameter. A discarded `Result` stays E042 in every case. The way out is `let _ = e`, as today.
