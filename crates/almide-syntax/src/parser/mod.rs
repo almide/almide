@@ -17,6 +17,7 @@ mod helpers;
 mod patterns;
 mod primary;
 mod recovery;
+mod foreign_shapes;
 mod retired_range;
 mod statements;
 mod test_attributes;

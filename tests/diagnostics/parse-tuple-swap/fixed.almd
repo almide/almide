@@ -1,0 +1,8 @@
+fn main() -> Unit = {
+  var a = 1
+  var b = 2
+  let (x, y) = (b, a)
+  a = x
+  b = y
+  println("${a} ${b}")
+}

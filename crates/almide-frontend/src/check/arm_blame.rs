@@ -120,6 +120,7 @@ impl Checker {
             context: context.into(),
             span: peer.1.or(self.current_span),
             fix_hint: hint,
+            letters: self.letters.clone(),
         });
     }
 

@@ -21,20 +21,7 @@ fn under_granted_dir(path: &std::path::Path) -> bool {
 use crate::ast::{Attribute, Decl, ExternAttr, Span};
 use almide_base::intern::Sym;
 
-pub const NATIVE_DECLARATION_ATTRS: &[&str] = &[
-    "category",
-    "fs_path",
-    "fs_glob",
-    "fs_temp",
-    "fs_root",
-    "fs_reads",
-    "env_name",
-    "net_host",
-    "net_url",
-    "spawns_process",
-    "signals_process",
-    "place_judge",
-];
+pub use almide_ir::native_review::NATIVE_DECLARATION_ATTRS;
 
 const NATIVE_PLACE_MARKS: &[&str] =
     &["fs_path", "fs_glob", "fs_temp", "fs_root", "fs_reads", "env_name", "net_host", "net_url", "spawns_process"];
@@ -300,7 +287,7 @@ impl Checker {
             return;
         }
         if native {
-            self.judge_native_declaration(fn_name, attrs, params, decl_span);
+            self.judge_native_declaration(fn_name, attrs, extern_attrs, params, decl_span);
         }
         let Some(reach) = reach else {
             return;
@@ -320,7 +307,7 @@ impl Checker {
         self.emit(diagnostic);
     }
 
-    fn judge_native_declaration(&mut self, fn_name: &str, attrs: &[Attribute], params: &[crate::ast::Param], decl_span: Option<Span>) {
+    fn judge_native_declaration(&mut self, fn_name: &str, attrs: &[Attribute], extern_attrs: &[ExternAttr], params: &[crate::ast::Param], decl_span: Option<Span>) {
         let declared: Vec<&Attribute> = attrs.iter().filter(|a| NATIVE_DECLARATION_ATTRS.contains(&a.name.as_str())).collect();
         if declared.is_empty() {
             return;
@@ -350,11 +337,15 @@ impl Checker {
         if refused {
             return;
         }
+        let key = almide_ir::native_review::declaration_key(fn_name, params.iter().map(|p| p.name.as_str()), extern_attrs, attrs);
+        if self.source_file.as_deref().is_some_and(|file| almide_ir::native_review::covers_source(file, fn_name, &key)) {
+            return;
+        }
         let diagnostic = almide_base::diagnostic::Diagnostic::warning(
             format!("declaration on '{fn_name}' is not in effect yet"),
-            "the fn is still charged as the native code of its package, which `[permissions] native` grants; \
-             every build holds a review record (review/native.toml) to the package's native code, and what a fn declares \
-             takes effect once its record matches and a later release applies it (ADR-0046 D3)",
+            "no review record covers the fn, so it is still charged as the native code of its package, which \
+             `[permissions] native` grants. What a native fn declares takes effect once a review record \
+             (review/native.toml) bound to its package's native code matches it (ADR-0046 D3)",
             format!("fn {fn_name}"),
         )
         .with_code("E130");

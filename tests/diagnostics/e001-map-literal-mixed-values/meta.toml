@@ -1,0 +1,3 @@
+expects_code = "E001"
+expects_error = "type mismatch in map value: expected Int but got Bool"
+hint_substring = "Fix the expression type"

@@ -1,0 +1,5 @@
+expects_code = "E100"
+expects_error = "`random.int` runs standard SDK native code that is trusted on debt"
+hint_substring = "--profile critical"
+check_profile = "critical"
+check_allow = "Rand"

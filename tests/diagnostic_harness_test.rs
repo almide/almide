@@ -14,6 +14,7 @@ struct Meta {
     expects_line_col: Option<String>,
     check_target: Option<String>,
     check_profile: Option<String>,
+    check_allow: Option<String>,
 }
 
 fn parse_meta(path: &Path) -> Meta {
@@ -33,6 +34,7 @@ fn parse_meta(path: &Path) -> Meta {
                 "expects_line_col" => "expects_line_col",
                 "check_target" => "check_target",
                 "check_profile" => "check_profile",
+                "check_allow" => "check_allow",
                 _ => continue,
             },
             value,
@@ -45,6 +47,7 @@ fn parse_meta(path: &Path) -> Meta {
         expects_line_col: fields.remove("expects_line_col"),
         check_target: fields.remove("check_target"),
         check_profile: fields.remove("check_profile"),
+        check_allow: fields.remove("check_allow"),
     }
 }
 
@@ -80,7 +83,11 @@ fn run_check(file: &Path) -> (bool, String, String) {
 
 fn profile_args(file: &Path) -> Vec<String> {
     let meta = file.parent().map(|d| parse_meta(&d.join("meta.toml"))).unwrap_or_default();
-    meta.check_profile.map(|p| vec!["--profile".to_string(), p]).unwrap_or_default()
+    let mut args = meta.check_profile.map(|p| vec!["--profile".to_string(), p]).unwrap_or_default();
+    for cap in meta.check_allow.iter().flat_map(|a| a.split_whitespace()) {
+        args.extend(["--allow".to_string(), cap.to_string()]);
+    }
+    args
 }
 
 fn run_check_target(file: &Path, target: Option<&str>) -> (bool, String, String) {
@@ -99,6 +106,19 @@ fn run_check_target(file: &Path, target: Option<&str>) -> (bool, String, String)
     (out.status.success(), stdout, stderr)
 }
 
+fn copy_tree(from: &Path, to: &Path) {
+    let Ok(entries) = std::fs::read_dir(from) else { return };
+    for e in entries.flatten() {
+        let target = to.join(e.file_name());
+        if e.path().is_dir() {
+            std::fs::create_dir_all(&target).expect("stage a directory");
+            copy_tree(&e.path(), &target);
+        } else {
+            std::fs::copy(e.path(), &target).expect("stage a file");
+        }
+    }
+}
+
 fn check_case(case: &Path, half: &str) -> (bool, String, String) {
     let file = case.join(format!("{half}.almd"));
     let manifest = case.join(format!("{half}.toml"));
@@ -112,8 +132,12 @@ fn check_case(case: &Path, half: &str) -> (bool, String, String) {
     std::fs::create_dir_all(&dir).expect("mkdir staged case");
     std::fs::copy(&manifest, dir.join("almide.toml")).expect("stage manifest");
     std::fs::copy(&file, dir.join(format!("{half}.almd"))).expect("stage program");
+    copy_tree(&case.join(format!("{half}.tree")), &dir);
+    let staged = format!("{half}.almd");
+    let mut args = vec!["check".to_string(), staged];
+    args.extend(profile_args(&file));
     let out = Command::new(almide())
-        .args(["check", &format!("{half}.almd")])
+        .args(&args)
         .current_dir(&dir)
         .output()
         .expect("almide check");

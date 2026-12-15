@@ -1,0 +1,2 @@
+expects_error = "a `for` takes a name or a tuple"
+hint_substring = "let { a, b } = item"

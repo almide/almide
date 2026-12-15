@@ -1,0 +1,2 @@
+expects_error = "a record field is written `name: value`"
+hint_substring = "Write `a: a`"

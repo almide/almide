@@ -46,7 +46,7 @@
 # Shrink-only ceilings (the judge refuses a count above its ceiling; lower the
 # ceiling in the PR that lowers the count; a rise is a reviewed header line
 # naming the PR and why):
-# unstamped_ceiling     = "81"
+# unstamped_ceiling     = "83"
 # unclassified_ceiling  = "0"
 # skipped_route_ceiling = "64"
 # failopen_ceiling      = "1"
@@ -288,6 +288,11 @@
 #               unstamped ceiling rises 80 -> 81 for that row only; it falls when the
 #               row is stamped. prim.e085-intrinsic-attr's control patch is re-cut to
 #               the moved stdlib-authority check (same neuter). 83 stamped, 81 not.
+#   2026-12-13  ADR-0046 D3, PR3 (review records): two new rows,
+#               native.e127-review-record-binding and native.e128-unsafe-sites,
+#               UNSTAMPED on entry (no novel test generator, no probe, no control
+#               run on a build VM yet), so the unstamped ceiling rises 81 -> 83 for
+#               those two rows only; it falls as each is stamped. 83 stamped, 83 not.
 
 [detector]
 # S2: constructing one of these is a refusal that never becomes a diagnostic
@@ -834,7 +839,7 @@ items = [
 keys = [
   "crates/almide-frontend/src/check/bounded.rs::Checker::check_bounded_profile::S1::E073",
 ]
-decides = "under critical, an @extern fn declaration in the entry is E100"
+decides = "under critical, an @extern fn declaration in the entry is E100, unless it is a native fn whose declaration a matched review record covers and that record is signed by keys the root manifest's [trust] policy (over src/default_trust.toml) trusts for both floors, no_malice and contained (ADR-0046 D3, D4); an unsigned or untrusted record is E100 naming the floor no trusted key vouches for. A trusted fn's calls are judged by its @category kinds (BoundedCx::declared_effects_granted, bounded.member-module-gate)"
 from = "declaration"
 unknown = "refuse"
 unknown_note = "keyed on extern_attrs non-empty; an entry @inline_rust fn is NOT refused (probe c1: No errors found) but it is inert on the entry (template spliced only for module calls) and module calls are E074"
@@ -842,6 +847,9 @@ routes = { check = "runs", check_json = "runs", check_effects = "n.a.: check --e
 tests = [
   "tests/diagnostics/e100-critical-extern-fn",
   "tests/critical_profile_test.rs::memory_unsafe_surface_is_refused_under_critical",
+  "tests/native_trust_test.rs",
+  "tests/diagnostics/e100-critical-unsigned-review-record",
+  "tests/diagnostics/e100-critical-signer-trusted-for-one-floor",
 ]
 control_note = "tests/diagnostics/e100-critical-extern-fn"
 issues = []
@@ -868,7 +876,7 @@ keys = [
   "crates/almide-frontend/src/check/bounded.rs::BoundedCx::member_module_decided::S1::E076",
   "crates/almide-frontend/src/check/bounded.rs::memory_unsafe_err::S1::E100",
 ]
-decides = "under critical a call to a @memory_unsafe stdlib fn is E100, no grant reaches it"
+decides = "under critical a call to a @memory_unsafe stdlib fn is E100, no grant reaches it; and, when the root manifest's [trust] says sdk_debt = \"refuse\", a call into a module with rows in proofs/sdk-trust-debt.tsv is E100 too (ADR-0046 D2, D4; the list is read from the debt ledger, installed by the review gate)"
 from = "declaration"
 unknown = "refuse"
 unknown_note = "is_memory_unsafe_stdlib_fn reads the @memory_unsafe attribute; a new such fn is covered; ffi is also in BOUNDED_DENIED_MODULES. Bare selective-import spelling goes through check_call_ident (E074 unless print*/assert, #4823)"
@@ -877,6 +885,8 @@ tests = [
   "tests/diagnostics/e100-critical-ffi-read",
   "tests/diagnostics/e100-critical-ffi-write",
   "tests/critical_profile_test.rs::memory_safety_refusal_is_critical_only",
+  "tests/native_trust_test.rs::a_policy_that_refuses_sdk_debt_refuses_a_debt_module_under_critical_only",
+  "tests/diagnostics/e100-critical-sdk-debt-refused",
 ]
 control_note = "tests/diagnostics/e100-critical-ffi-read"
 issues = []
@@ -920,16 +930,18 @@ id = "bounded.member-module-gate"
 at = "crates/almide-frontend/src/check/bounded.rs::BoundedCx::check_call_member"
 items = [
   "crates/almide-frontend/src/check/bounded.rs::BoundedCx::check_call_member",
+  "crates/almide-frontend/src/check/bounded.rs::BoundedCx::declared_effects_granted",
 ]
 keys = [
   "crates/almide-frontend/src/check/bounded.rs::BoundedCx::check_call_member::S1::E074",
+  "crates/almide-frontend/src/check/bounded.rs::BoundedCx::declared_effects_granted::S1::E076",
 ]
-decides = "a `m.f(...)` callee: m resolved through the import table (else taken as written); io -> only print*/eprint* without grant; BOUNDED_DENIED_MODULES -> E076 unless --allow; not in BOUNDED_PURE_MODULES -> E074; pure -> shape rules"
+decides = "a `m.f(...)` callee: m resolved through the import table (else taken as written); io -> only print*/eprint* without grant; BOUNDED_DENIED_MODULES -> E076 unless --allow; not in BOUNDED_PURE_MODULES -> E074; pure -> shape rules. Under critical a call to a native fn whose trusted review record puts its declaration in effect is judged by its @category kinds: each needs an --allow naming it or its parent (Effect::granted_by, the names expand_capability_grants adds), else E076 (BoundedCx::declared_effects_granted, ADR-0046 D3 PR5)"
 from = "mixed:type+name"
 unknown = "refuse"
 unknown_note = "a receiver the checker typed as a value is an indirect callee (type_map, #4840); an io member is admitted only when its declared categories are all standard output / error, so a member declaring none is E076 (#4823); a denied module is E076 unless granted; a module outside the pure list is E074. A pure-listed module is one the effect classification calls `Pure` (every_bounded_pure_module_is_classified_pure, control red), and no fn of a `Pure` module reaches a floor host op (almide-ir effect.rs a_pure_module_reaches_no_declared_host_op, whose own control injects a file-writing fn): so a pure-listed member reaching a prim host op cannot be admitted. Bodyless members of a `Pure` module are the trusted runtime floor, as everywhere"
 routes = { check = "runs", check_json = "runs", check_effects = "runs (observed 2026-11-20, inside and outside the project)", run = "runs for @bounded", build = "runs for @bounded", test = "runs for @bounded", bench = "runs for @bounded", native = "runs", wasm = "runs", wasi = "runs", component = "runs", lsp = "runs for @bounded", mcp = "runs", emit = "runs" }
-tests = ["tests/diagnostics/e076-bounded-fs-effect", "tests/diagnostics/e076-bounded-aliased-env", "tests/diagnostics/e074-bounded-indirect-member-receiver", "tests/diagnostics/e074-bounded-ufcs-receiver", "crates/almide-frontend/src/check/bounded.rs::every_registry_module_is_classified", "crates/almide-frontend/src/check/bounded.rs::bounded_tables_name_real_modules", "crates/almide-frontend/src/check/bounded.rs::every_bounded_pure_module_is_classified_pure", "crates/almide-ir/src/effect.rs::classification_gate::a_pure_module_reaches_no_declared_host_op", "tests/critical_profile_test.rs::capability_deny_all_with_explicit_grant", "tests/decision_batch1a_test.rs::novel_a_value_named_like_any_module_is_an_indirect_callee", "tests/critical_profile_test.rs::a_value_named_like_a_module_is_an_indirect_callee"]
+tests = ["tests/diagnostics/e076-bounded-fs-effect", "tests/native_trust_test.rs::a_record_signed_by_a_trusted_key_puts_the_declaration_in_effect_under_critical", "tests/diagnostics/e076-bounded-aliased-env", "tests/diagnostics/e074-bounded-indirect-member-receiver", "tests/diagnostics/e074-bounded-ufcs-receiver", "crates/almide-frontend/src/check/bounded.rs::every_registry_module_is_classified", "crates/almide-frontend/src/check/bounded.rs::bounded_tables_name_real_modules", "crates/almide-frontend/src/check/bounded.rs::every_bounded_pure_module_is_classified_pure", "crates/almide-ir/src/effect.rs::classification_gate::a_pure_module_reaches_no_declared_host_op", "tests/critical_profile_test.rs::capability_deny_all_with_explicit_grant", "tests/decision_batch1a_test.rs::novel_a_value_named_like_any_module_is_an_indirect_callee", "tests/critical_profile_test.rs::a_value_named_like_a_module_is_an_indirect_callee"]
 control_note = "tests/diagnostics/e076-bounded-fs-effect (broken expects E076)"
 issues = [4827, 4840]
 status = "UNSTAMPED"
@@ -1076,6 +1088,58 @@ note = "intrinsic_authority.rs:157-180. The attribute list is the closed set of 
 draft = "STAMPABLE"
 control_seen = "3ac0714c94 2026-11-19 ds-1: base green, patched red"
 stamp = "3ac0714c94 2026-11-19"
+
+[[site]]
+id = "native.e127-review-record-binding"
+at = "src/review.rs::record_diagnostic"
+items = [
+  "src/review.rs::record_diagnostic",
+]
+keys = [
+  "src/review.rs::record_diagnostic::S1::E127",
+]
+decides = "a package that has review/native.toml (and each dependency that has one) is held to it before anything is compiled: unit, the h1: tree hash of native/, the sha256 of the crates almide-native.lock locks, each native fn's declaration digest (the fn alone as almide fmt writes it, @extern and the declaration words), place_contained for an @place_judge fn, the direct [native-deps] crates, the [[import]] crates, the floors and the trace hash; any difference, an unreadable record, a [[signature]] that is malformed, names an unknown floor or does not verify (raw ed25519 over almide-review-record-v1 and the canonical JSON of the record without its signatures, src/review_signature.rs), or an @inline_rust fn in the package is E127 and refuses the command (ADR-0046 D3, ruling 1, 3 and 5)"
+from = "declaration"
+unknown = "refuse"
+unknown_note = "the record is read with deny_unknown_fields, so an unknown key or table is refused; a native fn with no [[fn]] row, a direct crate with no [[crate]] row and a row naming nothing are each a difference; a value is admitted only when it equals what the package hashes to now"
+routes = { check = "runs", check_json = "runs", check_effects = "runs", run = "runs", build = "runs", test = "runs", bench = "runs", native = "runs", wasm = "runs", wasi = "runs", component = "runs", lsp = "n.a.: the editor route does not pass the dispatch gate that reads the record", mcp = "n.a.: the MCP tools do not pass the dispatch gate in this step", emit = "runs" }
+tests = [
+  "tests/native_review_test.rs",
+  "tests/diagnostics/e127-decl-category-changed",
+  "tests/diagnostics/e127-inline-rust-in-reviewed-package",
+  "tests/diagnostics/e127-place-judge-without-place-contained",
+  "tests/diagnostics/e127-signature-does-not-verify",
+  "tests/native_trust_test.rs::a_record_changed_after_signing_is_refused_on_every_build",
+]
+issues = []
+status = "UNSTAMPED"
+reasons = ["c2:no-novel-test (the drills use fixed names; no tests/support/novel.rs generator yet)", "c3: cells read from the code (dispatch.rs runs cli::review_records_or_exit before every build-family command and check), not driven by a probe", "c4:no-control (not run on a build VM)"]
+note = "src/review.rs (verify, compare_record, compare_fns, compare_crates), called from src/cli/mod.rs::review_records_or_exit. PR3 of ADR-0046 D3: the record is checked, not yet applied to the charge."
+
+[[site]]
+id = "native.e128-unsafe-sites"
+at = "src/review.rs::sites_diagnostic"
+items = [
+  "src/review.rs::sites_diagnostic",
+]
+keys = [
+  "src/review.rs::sites_diagnostic::S1::E128",
+]
+decides = "the unsafe sites of native/**/*.rs (unsafe tokens, extern blocks, asm!/global_asm!/naked_asm!, #[no_mangle], #[export_name], #[link_section], read past comments and literals, cfg not evaluated) equal the record's [[unsafe]] rows by file, line and kind, and each row has a non-empty why; an added, moved or missing site, an unknown kind, an empty why, a #[path] or an include*! of anything outside native/ is E128 and refuses the command (ADR-0046 D3, D4)"
+from = "declaration"
+unknown = "refuse"
+unknown_note = "a site the record does not list is refused, whatever its kind; a file the lexer cannot read (an unclosed literal or comment) is refused, not skipped; a row kind outside review_unsafe::KINDS is refused"
+routes = { check = "runs", check_json = "runs", check_effects = "runs", run = "runs", build = "runs", test = "runs", bench = "runs", native = "runs", wasm = "runs", wasi = "runs", component = "runs", lsp = "n.a.: the editor route does not pass the dispatch gate that reads the record", mcp = "n.a.: the MCP tools do not pass the dispatch gate in this step", emit = "runs" }
+tests = [
+  "tests/native_review_test.rs",
+  "tests/diagnostics/e128-forged-unsafe",
+  "tests/diagnostics/e128-moved-site",
+  "tests/diagnostics/e128-empty-why",
+]
+issues = []
+status = "UNSTAMPED"
+reasons = ["c2:no-novel-test (the drills use fixed names; no tests/support/novel.rs generator yet)", "c3: cells read from the code (the same dispatch gate as E127), not driven by a probe", "c4:no-control (not run on a build VM)"]
+note = "src/review_unsafe.rs (the lexer and the site scan) and src/review.rs::compare_sites."
 
 [[site]]
 id = "native.e129-declaration-vocabulary"

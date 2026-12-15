@@ -58,6 +58,10 @@ pub mod media_grant;
 pub mod trust;
 pub mod git_source;
 pub mod package_tree;
+pub mod review;
+pub mod review_signature;
+pub mod review_trust;
+pub mod review_unsafe;
 #[cfg(any(unix, windows))]
 pub mod sumlog;
 pub mod fetch;

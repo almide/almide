@@ -15,19 +15,30 @@ pub(crate) fn runtime_name_to_effect(name: &str) -> Vec<Effect> {
     almide_ir::effect::runtime_symbol_effect(name)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ForeignCode {
     None,
     Unbounded,
     OfPackage,
+    Declared(Vec<Effect>),
 }
 
-pub(crate) fn foreign_code(func: &IrFunction, in_stdlib: bool) -> ForeignCode {
-    let foreign = !func.extern_attrs.is_empty() || (!in_stdlib && has_inline_rust(func));
-    match (foreign, in_stdlib) {
-        (false, _) => ForeignCode::None,
-        (true, true) => ForeignCode::Unbounded,
-        (true, false) => ForeignCode::OfPackage,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Answered {
+    ByTheCallTable,
+    ByItsRecord,
+    ByItsPackage,
+}
+
+pub(crate) fn foreign_code(func: &IrFunction, answered: Answered) -> ForeignCode {
+    let spliced = answered != Answered::ByTheCallTable && has_inline_rust(func);
+    if func.extern_attrs.is_empty() && !spliced {
+        return ForeignCode::None;
+    }
+    match answered {
+        Answered::ByTheCallTable => ForeignCode::Unbounded,
+        Answered::ByItsRecord => ForeignCode::Declared(almide_ir::native_review::declared_effects(&func.attrs)),
+        Answered::ByItsPackage => ForeignCode::OfPackage,
     }
 }
 
@@ -143,8 +154,8 @@ mod tests {
     fn an_extern_fn_is_its_packages_native_code() {
         for is_effect in [false, true] {
             let f = extern_fn("push_u32", is_effect);
-            assert_eq!(foreign_code(&f, false), ForeignCode::OfPackage, "is_effect={is_effect}");
-            assert_eq!(foreign_code(&f, true), ForeignCode::Unbounded, "is_effect={is_effect}");
+            assert_eq!(foreign_code(&f, Answered::ByItsPackage), ForeignCode::OfPackage, "is_effect={is_effect}");
+            assert_eq!(foreign_code(&f, Answered::ByTheCallTable), ForeignCode::Unbounded, "is_effect={is_effect}");
         }
     }
 
@@ -152,14 +163,31 @@ mod tests {
     fn an_inline_rust_fn_outside_the_stdlib_is_its_packages_native_code() {
         let mut f = extern_fn("splice", false);
         f.extern_attrs.clear();
-        assert_eq!(foreign_code(&f, false), ForeignCode::None, "a plain fn declares nothing");
+        assert_eq!(foreign_code(&f, Answered::ByItsPackage), ForeignCode::None, "a plain fn declares nothing");
         f.attrs.push(almide_lang::ast::Attribute {
             name: almide_base::intern::sym("inline_rust"),
             args: vec![],
             span: None,
         });
-        assert_eq!(foreign_code(&f, false), ForeignCode::OfPackage);
-        assert_eq!(foreign_code(&f, true), ForeignCode::None, "the stdlib's own templates are categorised by the call table");
+        assert_eq!(foreign_code(&f, Answered::ByItsPackage), ForeignCode::OfPackage);
+        assert_eq!(foreign_code(&f, Answered::ByTheCallTable), ForeignCode::None, "the stdlib's own templates are categorised by the call table");
+    }
+
+    #[test]
+    fn a_reviewed_extern_fn_is_charged_what_it_declares() {
+        let mut f = extern_fn("read_len", false);
+        let category = |names: &[&str]| almide_lang::ast::Attribute {
+            name: almide_base::intern::sym("category"),
+            args: names
+                .iter()
+                .map(|n| almide_lang::ast::AttrArg { name: None, value: almide_lang::ast::AttrValue::String { value: n.to_string() } })
+                .collect(),
+            span: None,
+        };
+        assert_eq!(foreign_code(&f, Answered::ByItsRecord), ForeignCode::Declared(vec![]));
+        f.attrs.push(category(&["FS.write", "FS.read"]));
+        assert_eq!(foreign_code(&f, Answered::ByItsRecord), ForeignCode::Declared(vec![Effect::FsRead, Effect::FsWrite]));
+        assert_eq!(foreign_code(&f, Answered::ByItsPackage), ForeignCode::OfPackage, "a declaration with no record is inert");
     }
 
     #[test]

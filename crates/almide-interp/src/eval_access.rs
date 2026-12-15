@@ -91,23 +91,9 @@ impl<'a> Interpreter<'a> {
         } else {
             match ty {
                 Ty::Named(n, _) => resolved_name = Some(*n),
-                Ty::Record { fields: ty_fields } | Ty::OpenRecord { fields: ty_fields } => {
-                    let declared = self.named_records.lookup(ty_fields)
-                        .map(|(shape, _)| (shape.name, shape.fields.iter().map(|(f, _)| *f).collect::<Vec<Sym>>()));
-                    if let Some((ty_name, decl_order)) = declared {
-                        let mut reordered = Vec::with_capacity(out.len());
-                        for field in &decl_order {
-                            if let Some(pos) = out.iter().position(|(k, _)| k == field) {
-                                reordered.push(out.swap_remove(pos));
-                            }
-                        }
-                        reordered.extend(out.drain(..));
-                        out = reordered;
-                        resolved_name = Some(ty_name);
-                    } else {
-                        out.sort_by(|a, b| a.0.cmp(&b.0));
-                        resolved_name = None;
-                    }
+                Ty::Record { .. } | Ty::OpenRecord { .. } => {
+                    out.sort_by(|a, b| a.0.cmp(&b.0));
+                    resolved_name = None;
                 }
                 _ => resolved_name = None,
             }

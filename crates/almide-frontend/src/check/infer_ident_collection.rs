@@ -29,8 +29,13 @@ fn collect_in_stmt(stmt: &ast::Stmt, out: &mut std::collections::HashSet<Sym>) {
         ast::Stmt::Let { value, .. } | ast::Stmt::Var { value, .. }
         | ast::Stmt::LetDestructure { value, .. }
         | ast::Stmt::Assign { value, .. }
-        | ast::Stmt::FieldAssign { value, .. } => collect_in_expr(value, out),
-        ast::Stmt::IndexAssign { index, value, .. } => {
+        => collect_in_expr(value, out),
+        ast::Stmt::FieldAssign { path, value, .. } => {
+            path.iter().filter_map(ast::PlaceStep::index).for_each(|e| collect_in_expr(e, out));
+            collect_in_expr(value, out);
+        }
+        ast::Stmt::IndexAssign { path, index, value, .. } => {
+            path.iter().filter_map(ast::PlaceStep::index).for_each(|e| collect_in_expr(e, out));
             collect_in_expr(index, out);
             collect_in_expr(value, out);
         }

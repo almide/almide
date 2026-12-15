@@ -1,0 +1,3 @@
+expects_code = "E127"
+expects_error = "fn `inc` (broken.almd) is @inline_rust, which a package with a review record may not hold"
+hint_substring = "bound to the native code"

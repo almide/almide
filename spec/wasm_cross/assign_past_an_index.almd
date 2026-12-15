@@ -1,0 +1,92 @@
+// @contract: C-253
+type P = { n: Int, tags: List[String] }
+
+type Board = { rows: List[List[Int]], ps: List[P], m: Map[String, Int] }
+
+fn bump(mut g: List[List[Int]], i: Int) -> Unit = {
+  g[i][0] = g[i][0] + 10
+}
+
+fn fill[A](mut g: List[List[A]], v: A) -> Unit = {
+  g[0][1] = v
+}
+
+fn noisy(mut log: List[String], name: String, n: Int) -> Int = {
+  list.push(log, name)
+  n
+}
+
+effect fn captured() -> Int = {
+  var g = [
+    [1, 2],
+    [3, 4]
+  ]
+  let put = (n: Int) => {
+    g[0][0] = n
+  }
+  put(42)
+  g[0][0]
+}
+
+effect fn main() -> Unit = {
+  var g = [
+    [1, 2],
+    [3, 4]
+  ]
+  let before = g
+  g[1][0] = 5
+  println("${g} ${before}")
+  var ps = [
+    P { n: 1, tags: ["a"] },
+    P { n: 2, tags: [] }
+  ]
+  let first = ps[0]
+  ps[0].n = 9
+  ps[0].tags[0] = "z"
+  println("${ps[0]} ${first.n} ${first.tags}")
+  var b = Board { rows: g, ps: ps, m: ["k": 1] }
+  b.rows[0][1] = 7
+  b.ps[1].tags = ["q"]
+  println("${b.rows} ${g} ${b.ps[1].tags} ${ps[1].tags}")
+  var deep = [
+    [
+      [0, 0]
+    ],
+    [
+      [0, 0]
+    ]
+  ]
+  deep[1][0][1] = 3
+  println("${deep}")
+  var bs = [b]
+  bs[0].m["new"] = 4
+  println("${bs[0].m} ${b.m}")
+  bump(g, 1)
+  fill(g, 6)
+  println("${g}")
+  var i = 0
+  g[i][{
+    i = i + 1
+    i
+  }] = i
+  println("${g} ${i}")
+  var log: List[String] = []
+  g[noisy(log, "row", 1)][noisy(log, "col", 0)] = noisy(log, "value", 8)
+  println("${g} ${log}")
+  g[0][0] = g[0][1] + g[1][0]
+  g[1] = g[0]
+  g[1][1] = 0
+  println("${g}")
+  println("${captured()!}")
+  var board = list.map(0..<3, (_) => list.map(0..<3, (_) => 0))
+  for r in 0..<3 {
+    for c in 0..<3 {
+      if r == c then {
+        board[r][c] = 1
+      } else {
+        board[r][c] = r * c
+      }
+    }
+  }
+  println("${board}")
+}

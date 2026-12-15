@@ -92,13 +92,10 @@
 #   2026-12-14  4 -> 3 (#5391): spec/lang/effect_fn_value_test.almd certifies.
 #               Its `tail:Unwrap` was a `!` on a carrier no local roots,
 #               which is now bound to a name first (#5348).
+#   2026-12-15  3 -> 2 (#5439): spec/lang/index_access_test.almd certifies.
+#               A bracket slice is now the call to list.slice or bytes.slice.
 #
-# ceiling = "3"
-
-[[program]]
-entry = "test spec/lang/index_access_test.almd"
-uncertified = 4
-reasons = ["rhs:RuntimeCall:almide_rt_bytes_slice", "rhs:RuntimeCall:almide_rt_list_slice"]
+# ceiling = "2"
 
 [[program]]
 entry = "test spec/lang/result_option_matrix_test.almd"

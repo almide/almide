@@ -1,0 +1,4 @@
+fn main() -> Unit = {
+  var q = [1, 2]
+  while let some(x) = list.pop(q) { println("${x}") }
+}

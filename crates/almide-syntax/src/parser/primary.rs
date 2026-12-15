@@ -210,6 +210,14 @@ impl Parser {
             return Err(error);
         }
         if tok.token_type == TokenType::Let {
+            if self.pos > 0 && self.tokens[self.pos - 1].token_type == TokenType::While {
+                let msg = "Almide has no `while let`";
+                let hint = "Unwrap inside the loop and leave it when there is nothing more: \
+                            `while true { match next { some(x) => ..., none => break } }`.";
+                let diag = self.diag_error(msg, hint, "while let");
+                self.errors.push(diag);
+                return Err(format!("{} at line {}:{}", msg, tok.line, tok.col));
+            }
             let msg = "'let' is not an expression in Almide";
             let hint = "A `let` is a statement, and Almide has no `let ... in`. To bind a temporary \
                         where a value is expected, use a block — its last expression is its value: \
@@ -229,7 +237,16 @@ impl Parser {
             return Err(format!("{} at line {}:{}", msg, tok.line, tok.col));
         }
 
+        if let Some(found) = self.foreign_value() {
+            return Err(format!("{} at line {}:{}\n  Hint: {}", found.message, tok.line, tok.col, found.hint));
+        }
+
         if tok.token_type == TokenType::Eq {
+            if let Some(found) = self.foreign_assignment() {
+                let diag = self.diag_error(found.message, &found.hint, "assignment");
+                self.errors.push(diag);
+                return Err(format!("{} at line {}:{}", found.message, tok.line, tok.col));
+            }
             let msg = "Assignments return Unit and can't appear here";
             let hint = "Almide assignment `x = 5` is a statement, not an expression. \
                         Use separate statements: `x = 5; let r = x` — or pick the value \
@@ -608,9 +625,16 @@ impl Parser {
                 StringPart::Expr { expr: Box::new(parsed) }
             }
             Err(e) => {
+                let (reason, hint) = match e.split_once("\n  Hint: ") {
+                    Some((reason, hint)) => (reason.to_string(), hint.to_string()),
+                    None => {
+                        let hint = sub_parser.errors.last().map(|d| d.hint.clone()).filter(|h| !h.is_empty());
+                        (e, hint.unwrap_or_else(|| "Check the expression syntax inside ${...}".to_string()))
+                    }
+                };
                 let mut diag = crate::diagnostic::Diagnostic::error(
-                    format!("invalid expression in interpolation: {}", e),
-                    "Check the expression syntax inside ${...}",
+                    format!("invalid expression in interpolation: {}", reason),
+                    hint,
                     format!("${{{}}}", expr_str),
                 );
                 diag.file = self.file.clone();

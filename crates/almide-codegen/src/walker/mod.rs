@@ -31,7 +31,7 @@ use types::render_type as render_type_fn;
 use expressions::render_expr as render_expr_fn;
 use statements::render_stmt as render_stmt_fn;
 use helpers::{terminate_stmt, indent_lines};
-use declarations::{render_type_decl, collect_named_records, collect_anon_records, collect_record_field_counts};
+use declarations::{render_type_decl, collect_anon_records, collect_record_field_counts};
 
 pub(crate) fn is_rust_keyword(name: &str) -> bool {
     matches!(name,
@@ -379,7 +379,7 @@ fn render_fn_generics_str(ctx: &RenderContext, fn_ctx: &RenderContext, func: &Ir
     }
     let bound_template = if fn_ctx.minimal_generic_bounds { "generic_bound_minimal" } else { "generic_bound_full" };
     let params = generics.iter().map(|g| {
-        ctx.templates.render_with(bound_template, None, &[], &[("name", g.name.as_str())])
+        declarations::render_generic_bound(ctx, bound_template, g.name.as_str())
             .unwrap_or_else(|| g.name.to_string())
     }).collect::<Vec<_>>().join(", ");
     format!("<{}>", params)

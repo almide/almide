@@ -25,6 +25,26 @@ fn render_lambda(ctx: &RenderContext, params: &[(VarId, Ty)], body: &IrExpr, ann
     render_lambda_with(ctx, params, body, annotate, borrowed)
 }
 
+fn leaves_type_open(e: &IrExpr) -> bool {
+    match &e.kind {
+        IrExprKind::ResultOk { .. } | IrExprKind::ResultErr { .. } | IrExprKind::OptionNone => true,
+        IrExprKind::Call { target: CallTarget::Named { .. }, args, .. } => {
+            args.is_empty() && matches!(&e.ty, Ty::Named(_, params) if !params.is_empty())
+        }
+        IrExprKind::Block { expr: Some(tail), .. } => leaves_type_open(tail),
+        IrExprKind::If { then, else_, .. } => leaves_type_open(then) && leaves_type_open(else_),
+        IrExprKind::Match { arms, .. } => arms.iter().all(|arm| leaves_type_open(&arm.body)),
+        _ => false,
+    }
+}
+
+pub(super) fn typed_open_body(ctx: &RenderContext, body: &IrExpr, rendered: String) -> String {
+    if !leaves_type_open(body) || body.ty.has_unresolved_deep() {
+        return rendered;
+    }
+    format!("{{ let __almide_ret: {} = {rendered}; __almide_ret }}", render_type(ctx, &body.ty))
+}
+
 pub(super) fn render_lambda_with(ctx: &RenderContext, params: &[(VarId, Ty)], body: &IrExpr, annotate: bool, borrowed: bool) -> String {
     let params_str = params.iter()
         .map(|(id, ty)| {
@@ -55,6 +75,9 @@ pub(super) fn render_lambda_with(ctx: &RenderContext, params: &[(VarId, Ty)], bo
             .unwrap_or_else(|| format!("std::rc::Rc::new({})", body_str));
         let cast = super::helpers::render_type_rc_fn(ctx, &body.ty);
         body_str = format!("{} as {}", wrapped, cast);
+    }
+    if annotate {
+        body_str = typed_open_body(ctx, body, body_str);
     }
     let template = if borrowed { "lambda_borrowed" } else { "lambda_single" };
     ctx.templates.render_with(template, None, &[], &[("params", params_str.as_str()), ("body", body_str.as_str())])

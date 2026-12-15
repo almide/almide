@@ -4,7 +4,7 @@
 5523	spec/wasm_cross/alias_combinator_rc.almd
 10888	spec/wasm_cross/alias_cow.almd
 2368	spec/wasm_cross/allocation_within_limits.almd
-4265	spec/wasm_cross/anon_record_structural_identity.almd
+4217	spec/wasm_cross/anon_record_structural_identity.almd
 2862	spec/wasm_cross/anon_record_variant_payloads.almd
 2116	spec/wasm_cross/anon_records_and_fusion.almd
 2213	spec/wasm_cross/append_accumulator.almd
@@ -25,6 +25,7 @@
 5257	spec/wasm_cross/assign_nested_call_release.almd
 3165	spec/wasm_cross/assign_nested_mut_writeback_release.almd
 44152	spec/wasm_cross/assign_operand_writes_own_target.almd
+18620	spec/wasm_cross/assign_past_an_index.almd
 8936	spec/wasm_cross/assign_self_call_release.almd
 2879	spec/wasm_cross/autotry_construction.almd
 2345	spec/wasm_cross/autotry_result_first_arg.almd
@@ -75,7 +76,7 @@
 3206	spec/wasm_cross/bytes_repeat_product_wrap_oom.almd
 3409	spec/wasm_cross/bytes_repeat_size_ceiling.almd
 8860	spec/wasm_cross/bytes_room_boundary_matrix.almd
-9634	spec/wasm_cross/bytes_room_limit_in_loops.almd
+9642	spec/wasm_cross/bytes_room_limit_in_loops.almd
 19741	spec/wasm_cross/bytes_search_edit_family.almd
 8761	spec/wasm_cross/bytes_set_on_record_field.almd
 4784	spec/wasm_cross/bytes_set_value_semantics.almd
@@ -135,7 +136,7 @@
 13932	spec/wasm_cross/collection_key_total_equality.almd
 8341	spec/wasm_cross/collection_literals.almd
 3467	spec/wasm_cross/composition_fuzz_batch.almd
-18355	spec/wasm_cross/compound_eq.almd
+18510	spec/wasm_cross/compound_eq.almd
 21873	spec/wasm_cross/compound_repr_interp.almd
 19975	spec/wasm_cross/compound_repr_records_interp.almd
 15979	spec/wasm_cross/compound_repr_recursive_interp.almd
@@ -170,7 +171,7 @@
 4161	spec/wasm_cross/edge_closure_matrix.almd
 11700	spec/wasm_cross/edge_float_formatting.almd
 8146	spec/wasm_cross/edge_int_boundaries.almd
-8631	spec/wasm_cross/edge_map_order.almd
+8881	spec/wasm_cross/edge_map_order.almd
 29658	spec/wasm_cross/edge_string_unicode.almd
 3090	spec/wasm_cross/effect_assign_unwrap.almd
 3435	spec/wasm_cross/effect_branch_keeps_result.almd
@@ -503,7 +504,7 @@
 3537	spec/wasm_cross/list_iter_tco.almd
 2873	spec/wasm_cross/list_minmax_str.almd
 7622	spec/wasm_cross/list_modify_heap.almd
-5967	spec/wasm_cross/list_of_maps_loop_build.almd
+6770	spec/wasm_cross/list_of_maps_loop_build.almd
 2110	spec/wasm_cross/list_of_tuples_equality.almd
 2746	spec/wasm_cross/list_pattern_in_option_payload.almd
 2511	spec/wasm_cross/list_pattern_variant_element.almd
@@ -547,7 +548,7 @@
 10993	spec/wasm_cross/map_fold.almd
 11856	spec/wasm_cross/map_fold_heap_acc.almd
 8751	spec/wasm_cross/map_fold_heap_acc_skv.almd
-6440	spec/wasm_cross/map_fold_heap_accumulator.almd
+7247	spec/wasm_cross/map_fold_heap_accumulator.almd
 11522	spec/wasm_cross/map_get_fallback_key_and_lazy.almd
 10946	spec/wasm_cross/map_index_order.almd
 10426	spec/wasm_cross/map_index_released_with_block.almd
@@ -557,7 +558,7 @@
 8912	spec/wasm_cross/map_literal_borrowed_if_arg.almd
 16434	spec/wasm_cross/map_literal_ctor_values.almd
 18765	spec/wasm_cross/map_merge_in_place.almd
-5834	spec/wasm_cross/map_of_maps_value.almd
+6903	spec/wasm_cross/map_of_maps_value.almd
 6647	spec/wasm_cross/map_rich_variant_key.almd
 15080	spec/wasm_cross/map_set_eq.almd
 18924	spec/wasm_cross/map_set_in_place.almd
@@ -680,7 +681,7 @@
 4985	spec/wasm_cross/nested_list_list_int.almd
 5059	spec/wasm_cross/nested_list_list_string.almd
 4592	spec/wasm_cross/nested_list_option_result.almd
-6913	spec/wasm_cross/nested_map_list_values.almd
+8107	spec/wasm_cross/nested_map_list_values.almd
 7122	spec/wasm_cross/nested_match_heap_arm.almd
 3291	spec/wasm_cross/nested_match_two_scrutinees.almd
 2516	spec/wasm_cross/nested_payload_guard.almd
@@ -748,7 +749,7 @@
 8111	spec/wasm_cross/r5_lowmisc_param_try_err.almd
 3040	spec/wasm_cross/r5_mod_global_init_order.almd
 2255	spec/wasm_cross/r5_mod_producer_variant.almd
-3410	spec/wasm_cross/r5_wasm_inferred_record_repr.almd
+3862	spec/wasm_cross/r5_wasm_inferred_record_repr.almd
 12626	spec/wasm_cross/r5_wasm_interp_alias_rc.almd
 4187	spec/wasm_cross/r5_wasm_split_replace_iterative.almd
 2949	spec/wasm_cross/r5_wasm_tuple_variant_pattern.almd
@@ -1073,7 +1074,7 @@
 792	spec/wasm_cross/while_loops.almd
 3131	spec/wasm_cross/whilep_str.almd
 5734	spec/wasm_cross/wide_function_body.almd
-20540	spec/wasm_cross/witness_straightline.almd
+20550	spec/wasm_cross/witness_straightline.almd
 7236	spec/wasm_cross/zip_view_shape.almd
 24510	spec/wasm_cross/zlib_call_vs_user_namesake.almd
 20043	spec/wasm_cross/zlib_output_bound.almd

@@ -1,0 +1,8 @@
+// E127 (ADR-0046 D6): on a native fn, "touches nothing outside the given
+// place" is part of the review; the row lists the parameters it holds for.
+@extern(rs, "crate::host", "read_len")
+@fs_path(path)
+@place_judge(fs_path)
+fn read_len(path: String) -> Int
+
+effect fn main() -> Unit = println(int.to_string(read_len("data.txt")))

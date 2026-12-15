@@ -213,9 +213,10 @@ fn expand_capability_grants(allow: &[String]) -> Vec<String> {
             crate::err(&format!("error: {}", project::unknown_capability_message(cap, "--allow", &names)));
             std::process::exit(1);
         };
-        for m in &granted {
-            if !modules.iter().any(|x| x == m) {
-                modules.push(m.to_string());
+        let effects = almide::ir::effect::Effect::granted_by(cap).unwrap_or_default();
+        for name in granted.iter().copied().chain(effects.iter().map(|e| e.name())) {
+            if !modules.iter().any(|x| x == name) {
+                modules.push(name.to_string());
             }
         }
     }
@@ -911,6 +912,16 @@ pub(crate) fn dispatch(cli: crate::cli_args::Cli) {
     if matches!(command, Commands::Check { .. }) {
         for entry in entries_or_cwd(&command) {
             cli::check_media_grants_or_exit(&entry);
+        }
+    }
+    if matches!(
+        command,
+        Commands::Run { .. } | Commands::Test { .. } | Commands::Bench { .. } | Commands::Check { .. }
+            | Commands::Build { print_release_rustflags: false, .. }
+            | Commands::Emit { emit_ast: false, emit_ir: false, emit_dialect: false, .. }
+    ) {
+        for entry in entries_or_cwd(&command) {
+            cli::review_records_or_exit(&entry);
         }
     }
     match command {

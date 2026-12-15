@@ -841,7 +841,7 @@ fn owned_loop_containers_and_lazy_constructor_payloads_preserve_all_routes() {
     let dir = std::env::temp_dir().join(format!("almide-native-loop-containers-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     check_routes(&dir, "result_list_value_int_tuple", include_str!("../spec/wasm_cross/result_list_value_int_tuple.almd"), "3 @ 3\n", "", 0);
-    check_routes(&dir, "list_of_maps_loop_build", include_str!("../spec/wasm_cross/list_of_maps_loop_build.almd"), "0\n", "", 0);
+    check_routes(&dir, "list_of_maps_loop_build", include_str!("../spec/wasm_cross/list_of_maps_loop_build.almd"), "3\n", "", 0);
     check_routes(&dir, "constructor_fallbacks", r#"fn fallback(label: String) -> String = { println(label); label }
 fn wrap(x: String?) -> (String?, Result[String, String], Result[Int, String]) = {
  let a = some(x ?? fallback("some"))

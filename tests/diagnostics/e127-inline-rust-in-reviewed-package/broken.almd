@@ -1,0 +1,10 @@
+// E127 (ADR-0046 D3, ruling 3): a package that has a review record may
+// hold no @inline_rust, whose Rust is outside native/ and the review.
+@extern(rs, "crate::host", "now_ms")
+@category("Time")
+fn now_ms() -> Int
+
+fn main() -> Unit = println(int.to_string(now_ms()))
+
+@inline_rust("{a} + 1")
+fn inc(a: Int) -> Int = a + 1

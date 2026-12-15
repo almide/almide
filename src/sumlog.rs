@@ -7,6 +7,9 @@ pub const TILE_HEIGHT: u32 = 8;
 const TILE_WIDTH: u64 = 1 << TILE_HEIGHT;
 const MAX_SIGNATURES: usize = 100;
 const ALG_ED25519: u8 = 1;
+const ALG_ML_DSA_44: u8 = 6;
+const ML_DSA_44_KEY: usize = 1312;
+const ML_DSA_44_SIGNATURE: usize = 2420;
 
 pub fn record_hash(data: &[u8]) -> Hash {
     let mut h = Sha256::new();
@@ -48,14 +51,25 @@ fn parse_decimal(s: &str) -> Option<u64> {
 }
 
 fn parse_hash(s: &str) -> Option<Hash> {
-    crate::package_tree::base64_decode(s)?.try_into().ok()
+    decode(s)?.try_into().ok()
+}
+
+fn decode(s: &str) -> Option<Vec<u8>> {
+    let bytes = crate::package_tree::base64_decode(s)?;
+    (crate::package_tree::base64_encode(&bytes) == s).then_some(bytes)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Key {
+    Ed25519([u8; 32]),
+    MlDsa44(Box<[u8; ML_DSA_44_KEY]>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Verifier {
     name: String,
     key_hash: u32,
-    key: [u8; 32],
+    key: Key,
 }
 
 impl Verifier {
@@ -69,29 +83,78 @@ impl Verifier {
             return Err(bad());
         }
         let key_hash = u32::from_str_radix(hash, 16).map_err(|_| bad())?;
-        let key = crate::package_tree::base64_decode(key).ok_or_else(bad)?;
+        let key = decode(key).ok_or_else(bad)?;
         if key_hash != name_key_hash(name, &key) {
             return Err(format!("the hash in `{vkey}` does not match its name and key"));
         }
-        match key.split_first() {
-            Some((&ALG_ED25519, rest)) => {
-                let key = rest.try_into().map_err(|_| bad())?;
-                Ok(Verifier { name: name.to_string(), key_hash, key })
+        let key = match key.split_first() {
+            Some((&ALG_ED25519, rest)) => Key::Ed25519(rest.try_into().map_err(|_| bad())?),
+            Some((&ALG_ML_DSA_44, rest)) => Key::MlDsa44(Box::new(rest.try_into().map_err(|_| bad())?)),
+            Some((alg, _)) => {
+                return Err(format!("`{vkey}` uses key algorithm {alg}; Ed25519 (1) and ML-DSA-44 (6) are verified"))
             }
-            Some((alg, _)) => Err(format!("`{vkey}` uses key algorithm {alg}; only Ed25519 (1) is verified")),
-            None => Err(bad()),
-        }
+            None => return Err(bad()),
+        };
+        Ok(Verifier { name: name.to_string(), key_hash, key })
     }
 
     pub fn name(&self) -> &str {
         &self.name
     }
 
-    fn verifies(&self, text: &[u8], signature: &[u8]) -> bool {
-        ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, &self.key)
-            .verify(text, signature)
-            .is_ok()
+    fn verifies(&self, text: &str, signature: &[u8]) -> bool {
+        match &self.key {
+            Key::Ed25519(key) => ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key)
+                .verify(text.as_bytes(), signature)
+                .is_ok(),
+            Key::MlDsa44(key) => {
+                let Some((time, signature)) = signature.split_first_chunk::<8>() else {
+                    return false;
+                };
+                let Ok(signature) = <[u8; ML_DSA_44_SIGNATURE]>::try_from(signature) else {
+                    return false;
+                };
+                let Some(message) = subtree_message(&self.name, u64::from_be_bytes(*time), text) else {
+                    return false;
+                };
+                libcrux_ml_dsa::ml_dsa_44::verify(
+                    &libcrux_ml_dsa::ml_dsa_44::MLDSA44VerificationKey::new(**key),
+                    &message,
+                    b"",
+                    &libcrux_ml_dsa::ml_dsa_44::MLDSA44Signature::new(signature),
+                )
+                .is_ok()
+            }
+        }
     }
+}
+
+fn subtree_message(name: &str, time: u64, text: &str) -> Option<Vec<u8>> {
+    let mut lines = text.split('\n');
+    let (Some(origin), Some(size), Some(hash), Some(""), None) =
+        (lines.next(), lines.next(), lines.next(), lines.next(), lines.next())
+    else {
+        return None;
+    };
+    let size = parse_decimal(size)?;
+    let hash = parse_hash(hash)?;
+    let empty: Hash = Sha256::digest(b"").into();
+    if time > i64::MAX as u64 || size > i64::MAX as u64 || (size == 0 && hash != empty) {
+        return None;
+    }
+    if !(1..=255).contains(&name.len()) || !(1..=255).contains(&origin.len()) {
+        return None;
+    }
+    let mut m = b"subtree/v1\n\0".to_vec();
+    m.push(name.len() as u8);
+    m.extend_from_slice(name.as_bytes());
+    m.extend_from_slice(&time.to_be_bytes());
+    m.push(origin.len() as u8);
+    m.extend_from_slice(origin.as_bytes());
+    m.extend_from_slice(&0u64.to_be_bytes());
+    m.extend_from_slice(&size.to_be_bytes());
+    m.extend_from_slice(&hash);
+    Some(m)
 }
 
 fn valid_name(name: &str) -> bool {
@@ -107,7 +170,10 @@ fn name_key_hash(name: &str, key: &[u8]) -> u32 {
     u32::from_be_bytes([d[0], d[1], d[2], d[3]])
 }
 
-pub fn open_note<'a>(msg: &'a str, verifier: &Verifier) -> Result<&'a str, String> {
+pub fn open_note<'a>(msg: &'a str, verifiers: &[Verifier]) -> Result<&'a str, String> {
+    if verifiers.is_empty() {
+        return Err("no verifier key was given".into());
+    }
     if msg.chars().any(|c| c < ' ' && c != '\n') {
         return Err("the note holds a control character".into());
     }
@@ -116,25 +182,27 @@ pub fn open_note<'a>(msg: &'a str, verifier: &Verifier) -> Result<&'a str, Strin
     if sigs.is_empty() || !sigs.ends_with('\n') {
         return Err("the note's signature block does not end in a newline".into());
     }
-    let mut verified = false;
+    let mut verified = vec![false; verifiers.len()];
     for (count, line) in sigs[..sigs.len() - 1].split('\n').enumerate() {
         if count >= MAX_SIGNATURES {
             return Err("the note carries more than 100 signatures".into());
         }
         let line = line.strip_prefix("\u{2014} ").ok_or("a signature line does not start with an em dash")?;
         let (name, b64) = line.split_once(' ').ok_or("a signature line has no signature")?;
-        let sig = crate::package_tree::base64_decode(b64).filter(|s| s.len() >= 5 && valid_name(name));
+        let sig = decode(b64).filter(|s| s.len() >= 5 && valid_name(name));
         let sig = sig.ok_or("a signature line is malformed")?;
         let key_hash = u32::from_be_bytes([sig[0], sig[1], sig[2], sig[3]]);
-        if name != verifier.name || key_hash != verifier.key_hash {
-            continue;
+        for (verifier, seen) in verifiers.iter().zip(verified.iter_mut()) {
+            if name != verifier.name || key_hash != verifier.key_hash {
+                continue;
+            }
+            if !verifier.verifies(text, &sig[4..]) {
+                return Err(format!("the signature by {}+{:08x} does not verify", verifier.name, verifier.key_hash));
+            }
+            *seen = true;
         }
-        if !verifier.verifies(text.as_bytes(), &sig[4..]) {
-            return Err(format!("the signature by {} does not verify", verifier.name));
-        }
-        verified = true;
     }
-    if !verified {
+    if let Some((verifier, _)) = verifiers.iter().zip(&verified).find(|(_, seen)| !**seen) {
         return Err(format!("the note carries no signature by {}+{:08x}", verifier.name, verifier.key_hash));
     }
     Ok(text)
@@ -346,7 +414,7 @@ pub struct Lookup {
     pub tree: Tree,
 }
 
-pub fn verify_lookup<S: TileSource>(body: &str, verifier: &Verifier, origin: &str, source: &mut S) -> Result<Lookup, String> {
+pub fn verify_lookup<S: TileSource>(body: &str, verifiers: &[Verifier], origin: &str, source: &mut S) -> Result<Lookup, String> {
     let (id, rest) = body.split_once('\n').ok_or("the lookup answer has no record id")?;
     let id = parse_decimal(id).ok_or_else(|| format!("the record id `{id}` is not a canonical decimal number"))?;
     let end = rest.find("\n\n").ok_or("the lookup answer's record does not end in a blank line")?;
@@ -354,7 +422,7 @@ pub fn verify_lookup<S: TileSource>(body: &str, verifier: &Verifier, origin: &st
     if text.chars().any(|c| c < ' ' && c != '\n') {
         return Err("the record holds a control character".into());
     }
-    let tree = parse_tree(open_note(note, verifier)?, origin)?;
+    let tree = parse_tree(open_note(note, verifiers)?, origin)?;
     let proof = prove_record(tree.size, id, source)?;
     check_record(&proof, tree.size, &tree.hash, id, &record_hash(text.as_bytes()))?;
     Ok(Lookup { id, text: text.to_string(), tree })

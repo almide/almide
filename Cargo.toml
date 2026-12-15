@@ -111,6 +111,7 @@ fs2 = "0.4"
 # Native artifact SHA-256: ring also accelerates CPUs without SHA extensions.
 # Already present through the native HTTPS client; keep browser libraries free of it.
 ring = "0.17"
+libcrux-ml-dsa = { version = "=0.0.13", default-features = false, features = ["mldsa44"] }
 # The in-tree HTTPS client `almide upgrade` downloads with (#4181): the stdlib
 # `http` module's rustls client, so no `curl` from PATH is run. Native only:
 # `almide upgrade` lives in the binary, and rustls' `getrandom` does not

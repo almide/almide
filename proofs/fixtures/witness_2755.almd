@@ -42,7 +42,7 @@ fn pick_text(c: Bool, a: String, b: String) -> List[String] = [
 
 // A Var read as a statement is dropped.
 fn stmt_var(xs: List[Int]) -> Int = {
-  xs
+  let _ = xs
   1
 }
 

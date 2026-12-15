@@ -30,6 +30,11 @@ value	Rec2	Int	refuse
 value	Col	Int	refuse
 value	Box[Int]	Int	refuse
 value	Box[Int8]	Int	refuse
+value	{ n: Int }	Int	refuse
+value	{ n: Int8 }	Int	refuse
+value	{ v: Int }	Int	refuse
+value	List[Rec]	Int	refuse
+value	List[{ n: Int }]	Int	refuse
 value	Int	Int8	refuse
 value	Int8	Int8	accept
 value	Int16	Int8	refuse
@@ -62,6 +67,11 @@ value	Rec2	Int8	refuse
 value	Col	Int8	refuse
 value	Box[Int]	Int8	refuse
 value	Box[Int8]	Int8	refuse
+value	{ n: Int }	Int8	refuse
+value	{ n: Int8 }	Int8	refuse
+value	{ v: Int }	Int8	refuse
+value	List[Rec]	Int8	refuse
+value	List[{ n: Int }]	Int8	refuse
 value	Int	Int16	refuse
 value	Int8	Int16	refuse
 value	Int16	Int16	accept
@@ -94,6 +104,11 @@ value	Rec2	Int16	refuse
 value	Col	Int16	refuse
 value	Box[Int]	Int16	refuse
 value	Box[Int8]	Int16	refuse
+value	{ n: Int }	Int16	refuse
+value	{ n: Int8 }	Int16	refuse
+value	{ v: Int }	Int16	refuse
+value	List[Rec]	Int16	refuse
+value	List[{ n: Int }]	Int16	refuse
 value	Int	Int32	refuse
 value	Int8	Int32	refuse
 value	Int16	Int32	refuse
@@ -126,6 +141,11 @@ value	Rec2	Int32	refuse
 value	Col	Int32	refuse
 value	Box[Int]	Int32	refuse
 value	Box[Int8]	Int32	refuse
+value	{ n: Int }	Int32	refuse
+value	{ n: Int8 }	Int32	refuse
+value	{ v: Int }	Int32	refuse
+value	List[Rec]	Int32	refuse
+value	List[{ n: Int }]	Int32	refuse
 value	Int	Int64	accept
 value	Int8	Int64	refuse
 value	Int16	Int64	refuse
@@ -158,6 +178,11 @@ value	Rec2	Int64	refuse
 value	Col	Int64	refuse
 value	Box[Int]	Int64	refuse
 value	Box[Int8]	Int64	refuse
+value	{ n: Int }	Int64	refuse
+value	{ n: Int8 }	Int64	refuse
+value	{ v: Int }	Int64	refuse
+value	List[Rec]	Int64	refuse
+value	List[{ n: Int }]	Int64	refuse
 value	Int	UInt8	refuse
 value	Int8	UInt8	refuse
 value	Int16	UInt8	refuse
@@ -190,6 +215,11 @@ value	Rec2	UInt8	refuse
 value	Col	UInt8	refuse
 value	Box[Int]	UInt8	refuse
 value	Box[Int8]	UInt8	refuse
+value	{ n: Int }	UInt8	refuse
+value	{ n: Int8 }	UInt8	refuse
+value	{ v: Int }	UInt8	refuse
+value	List[Rec]	UInt8	refuse
+value	List[{ n: Int }]	UInt8	refuse
 value	Int	UInt16	refuse
 value	Int8	UInt16	refuse
 value	Int16	UInt16	refuse
@@ -222,6 +252,11 @@ value	Rec2	UInt16	refuse
 value	Col	UInt16	refuse
 value	Box[Int]	UInt16	refuse
 value	Box[Int8]	UInt16	refuse
+value	{ n: Int }	UInt16	refuse
+value	{ n: Int8 }	UInt16	refuse
+value	{ v: Int }	UInt16	refuse
+value	List[Rec]	UInt16	refuse
+value	List[{ n: Int }]	UInt16	refuse
 value	Int	UInt32	refuse
 value	Int8	UInt32	refuse
 value	Int16	UInt32	refuse
@@ -254,6 +289,11 @@ value	Rec2	UInt32	refuse
 value	Col	UInt32	refuse
 value	Box[Int]	UInt32	refuse
 value	Box[Int8]	UInt32	refuse
+value	{ n: Int }	UInt32	refuse
+value	{ n: Int8 }	UInt32	refuse
+value	{ v: Int }	UInt32	refuse
+value	List[Rec]	UInt32	refuse
+value	List[{ n: Int }]	UInt32	refuse
 value	Int	UInt64	refuse
 value	Int8	UInt64	refuse
 value	Int16	UInt64	refuse
@@ -286,6 +326,11 @@ value	Rec2	UInt64	refuse
 value	Col	UInt64	refuse
 value	Box[Int]	UInt64	refuse
 value	Box[Int8]	UInt64	refuse
+value	{ n: Int }	UInt64	refuse
+value	{ n: Int8 }	UInt64	refuse
+value	{ v: Int }	UInt64	refuse
+value	List[Rec]	UInt64	refuse
+value	List[{ n: Int }]	UInt64	refuse
 value	Int	Age	accept
 value	Int8	Age	refuse
 value	Int16	Age	refuse
@@ -318,6 +363,11 @@ value	Rec2	Age	refuse
 value	Col	Age	refuse
 value	Box[Int]	Age	refuse
 value	Box[Int8]	Age	refuse
+value	{ n: Int }	Age	refuse
+value	{ n: Int8 }	Age	refuse
+value	{ v: Int }	Age	refuse
+value	List[Rec]	Age	refuse
+value	List[{ n: Int }]	Age	refuse
 value	Int	Float	refuse
 value	Int8	Float	refuse
 value	Int16	Float	refuse
@@ -350,6 +400,11 @@ value	Rec2	Float	refuse
 value	Col	Float	refuse
 value	Box[Int]	Float	refuse
 value	Box[Int8]	Float	refuse
+value	{ n: Int }	Float	refuse
+value	{ n: Int8 }	Float	refuse
+value	{ v: Int }	Float	refuse
+value	List[Rec]	Float	refuse
+value	List[{ n: Int }]	Float	refuse
 value	Int	Float32	refuse
 value	Int8	Float32	refuse
 value	Int16	Float32	refuse
@@ -382,6 +437,11 @@ value	Rec2	Float32	refuse
 value	Col	Float32	refuse
 value	Box[Int]	Float32	refuse
 value	Box[Int8]	Float32	refuse
+value	{ n: Int }	Float32	refuse
+value	{ n: Int8 }	Float32	refuse
+value	{ v: Int }	Float32	refuse
+value	List[Rec]	Float32	refuse
+value	List[{ n: Int }]	Float32	refuse
 value	Int	Float64	refuse
 value	Int8	Float64	refuse
 value	Int16	Float64	refuse
@@ -414,6 +474,11 @@ value	Rec2	Float64	refuse
 value	Col	Float64	refuse
 value	Box[Int]	Float64	refuse
 value	Box[Int8]	Float64	refuse
+value	{ n: Int }	Float64	refuse
+value	{ n: Int8 }	Float64	refuse
+value	{ v: Int }	Float64	refuse
+value	List[Rec]	Float64	refuse
+value	List[{ n: Int }]	Float64	refuse
 value	Int	Bool	refuse
 value	Int8	Bool	refuse
 value	Int16	Bool	refuse
@@ -446,6 +511,11 @@ value	Rec2	Bool	refuse
 value	Col	Bool	refuse
 value	Box[Int]	Bool	refuse
 value	Box[Int8]	Bool	refuse
+value	{ n: Int }	Bool	refuse
+value	{ n: Int8 }	Bool	refuse
+value	{ v: Int }	Bool	refuse
+value	List[Rec]	Bool	refuse
+value	List[{ n: Int }]	Bool	refuse
 value	Int	String	refuse
 value	Int8	String	refuse
 value	Int16	String	refuse
@@ -478,6 +548,11 @@ value	Rec2	String	refuse
 value	Col	String	refuse
 value	Box[Int]	String	refuse
 value	Box[Int8]	String	refuse
+value	{ n: Int }	String	refuse
+value	{ n: Int8 }	String	refuse
+value	{ v: Int }	String	refuse
+value	List[Rec]	String	refuse
+value	List[{ n: Int }]	String	refuse
 value	Int	Bytes	refuse
 value	Int8	Bytes	refuse
 value	Int16	Bytes	refuse
@@ -510,6 +585,11 @@ value	Rec2	Bytes	refuse
 value	Col	Bytes	refuse
 value	Box[Int]	Bytes	refuse
 value	Box[Int8]	Bytes	refuse
+value	{ n: Int }	Bytes	refuse
+value	{ n: Int8 }	Bytes	refuse
+value	{ v: Int }	Bytes	refuse
+value	List[Rec]	Bytes	refuse
+value	List[{ n: Int }]	Bytes	refuse
 value	Int	List[Int]	refuse
 value	Int8	List[Int]	refuse
 value	Int16	List[Int]	refuse
@@ -542,6 +622,11 @@ value	Rec2	List[Int]	refuse
 value	Col	List[Int]	refuse
 value	Box[Int]	List[Int]	refuse
 value	Box[Int8]	List[Int]	refuse
+value	{ n: Int }	List[Int]	refuse
+value	{ n: Int8 }	List[Int]	refuse
+value	{ v: Int }	List[Int]	refuse
+value	List[Rec]	List[Int]	refuse
+value	List[{ n: Int }]	List[Int]	refuse
 value	Int	List[Int8]	refuse
 value	Int8	List[Int8]	refuse
 value	Int16	List[Int8]	refuse
@@ -574,6 +659,11 @@ value	Rec2	List[Int8]	refuse
 value	Col	List[Int8]	refuse
 value	Box[Int]	List[Int8]	refuse
 value	Box[Int8]	List[Int8]	refuse
+value	{ n: Int }	List[Int8]	refuse
+value	{ n: Int8 }	List[Int8]	refuse
+value	{ v: Int }	List[Int8]	refuse
+value	List[Rec]	List[Int8]	refuse
+value	List[{ n: Int }]	List[Int8]	refuse
 value	Int	List[String]	refuse
 value	Int8	List[String]	refuse
 value	Int16	List[String]	refuse
@@ -606,6 +696,11 @@ value	Rec2	List[String]	refuse
 value	Col	List[String]	refuse
 value	Box[Int]	List[String]	refuse
 value	Box[Int8]	List[String]	refuse
+value	{ n: Int }	List[String]	refuse
+value	{ n: Int8 }	List[String]	refuse
+value	{ v: Int }	List[String]	refuse
+value	List[Rec]	List[String]	refuse
+value	List[{ n: Int }]	List[String]	refuse
 value	Int	Option[Int]	refuse
 value	Int8	Option[Int]	refuse
 value	Int16	Option[Int]	refuse
@@ -638,6 +733,11 @@ value	Rec2	Option[Int]	refuse
 value	Col	Option[Int]	refuse
 value	Box[Int]	Option[Int]	refuse
 value	Box[Int8]	Option[Int]	refuse
+value	{ n: Int }	Option[Int]	refuse
+value	{ n: Int8 }	Option[Int]	refuse
+value	{ v: Int }	Option[Int]	refuse
+value	List[Rec]	Option[Int]	refuse
+value	List[{ n: Int }]	Option[Int]	refuse
 value	Int	Option[Int8]	refuse
 value	Int8	Option[Int8]	refuse
 value	Int16	Option[Int8]	refuse
@@ -670,6 +770,11 @@ value	Rec2	Option[Int8]	refuse
 value	Col	Option[Int8]	refuse
 value	Box[Int]	Option[Int8]	refuse
 value	Box[Int8]	Option[Int8]	refuse
+value	{ n: Int }	Option[Int8]	refuse
+value	{ n: Int8 }	Option[Int8]	refuse
+value	{ v: Int }	Option[Int8]	refuse
+value	List[Rec]	Option[Int8]	refuse
+value	List[{ n: Int }]	Option[Int8]	refuse
 value	Int	Result[Int, String]	refuse
 value	Int8	Result[Int, String]	refuse
 value	Int16	Result[Int, String]	refuse
@@ -702,6 +807,11 @@ value	Rec2	Result[Int, String]	refuse
 value	Col	Result[Int, String]	refuse
 value	Box[Int]	Result[Int, String]	refuse
 value	Box[Int8]	Result[Int, String]	refuse
+value	{ n: Int }	Result[Int, String]	refuse
+value	{ n: Int8 }	Result[Int, String]	refuse
+value	{ v: Int }	Result[Int, String]	refuse
+value	List[Rec]	Result[Int, String]	refuse
+value	List[{ n: Int }]	Result[Int, String]	refuse
 value	Int	Result[Int8, String]	refuse
 value	Int8	Result[Int8, String]	refuse
 value	Int16	Result[Int8, String]	refuse
@@ -734,6 +844,11 @@ value	Rec2	Result[Int8, String]	refuse
 value	Col	Result[Int8, String]	refuse
 value	Box[Int]	Result[Int8, String]	refuse
 value	Box[Int8]	Result[Int8, String]	refuse
+value	{ n: Int }	Result[Int8, String]	refuse
+value	{ n: Int8 }	Result[Int8, String]	refuse
+value	{ v: Int }	Result[Int8, String]	refuse
+value	List[Rec]	Result[Int8, String]	refuse
+value	List[{ n: Int }]	Result[Int8, String]	refuse
 value	Int	(Int, Int)	refuse
 value	Int8	(Int, Int)	refuse
 value	Int16	(Int, Int)	refuse
@@ -766,6 +881,11 @@ value	Rec2	(Int, Int)	refuse
 value	Col	(Int, Int)	refuse
 value	Box[Int]	(Int, Int)	refuse
 value	Box[Int8]	(Int, Int)	refuse
+value	{ n: Int }	(Int, Int)	refuse
+value	{ n: Int8 }	(Int, Int)	refuse
+value	{ v: Int }	(Int, Int)	refuse
+value	List[Rec]	(Int, Int)	refuse
+value	List[{ n: Int }]	(Int, Int)	refuse
 value	Int	(Int, Int8)	refuse
 value	Int8	(Int, Int8)	refuse
 value	Int16	(Int, Int8)	refuse
@@ -798,6 +918,11 @@ value	Rec2	(Int, Int8)	refuse
 value	Col	(Int, Int8)	refuse
 value	Box[Int]	(Int, Int8)	refuse
 value	Box[Int8]	(Int, Int8)	refuse
+value	{ n: Int }	(Int, Int8)	refuse
+value	{ n: Int8 }	(Int, Int8)	refuse
+value	{ v: Int }	(Int, Int8)	refuse
+value	List[Rec]	(Int, Int8)	refuse
+value	List[{ n: Int }]	(Int, Int8)	refuse
 value	Int	Map[String, Int]	refuse
 value	Int8	Map[String, Int]	refuse
 value	Int16	Map[String, Int]	refuse
@@ -830,6 +955,11 @@ value	Rec2	Map[String, Int]	refuse
 value	Col	Map[String, Int]	refuse
 value	Box[Int]	Map[String, Int]	refuse
 value	Box[Int8]	Map[String, Int]	refuse
+value	{ n: Int }	Map[String, Int]	refuse
+value	{ n: Int8 }	Map[String, Int]	refuse
+value	{ v: Int }	Map[String, Int]	refuse
+value	List[Rec]	Map[String, Int]	refuse
+value	List[{ n: Int }]	Map[String, Int]	refuse
 value	Int	Map[String, Float]	refuse
 value	Int8	Map[String, Float]	refuse
 value	Int16	Map[String, Float]	refuse
@@ -862,6 +992,11 @@ value	Rec2	Map[String, Float]	refuse
 value	Col	Map[String, Float]	refuse
 value	Box[Int]	Map[String, Float]	refuse
 value	Box[Int8]	Map[String, Float]	refuse
+value	{ n: Int }	Map[String, Float]	refuse
+value	{ n: Int8 }	Map[String, Float]	refuse
+value	{ v: Int }	Map[String, Float]	refuse
+value	List[Rec]	Map[String, Float]	refuse
+value	List[{ n: Int }]	Map[String, Float]	refuse
 value	Int	Rec	refuse
 value	Int8	Rec	refuse
 value	Int16	Rec	refuse
@@ -894,6 +1029,11 @@ value	Rec2	Rec	refuse
 value	Col	Rec	refuse
 value	Box[Int]	Rec	refuse
 value	Box[Int8]	Rec	refuse
+value	{ n: Int }	Rec	refuse
+value	{ n: Int8 }	Rec	refuse
+value	{ v: Int }	Rec	refuse
+value	List[Rec]	Rec	refuse
+value	List[{ n: Int }]	Rec	refuse
 value	Int	Rec2	refuse
 value	Int8	Rec2	refuse
 value	Int16	Rec2	refuse
@@ -926,6 +1066,11 @@ value	Rec2	Rec2	accept
 value	Col	Rec2	refuse
 value	Box[Int]	Rec2	refuse
 value	Box[Int8]	Rec2	refuse
+value	{ n: Int }	Rec2	refuse
+value	{ n: Int8 }	Rec2	refuse
+value	{ v: Int }	Rec2	refuse
+value	List[Rec]	Rec2	refuse
+value	List[{ n: Int }]	Rec2	refuse
 value	Int	Col	refuse
 value	Int8	Col	refuse
 value	Int16	Col	refuse
@@ -958,6 +1103,11 @@ value	Rec2	Col	refuse
 value	Col	Col	accept
 value	Box[Int]	Col	refuse
 value	Box[Int8]	Col	refuse
+value	{ n: Int }	Col	refuse
+value	{ n: Int8 }	Col	refuse
+value	{ v: Int }	Col	refuse
+value	List[Rec]	Col	refuse
+value	List[{ n: Int }]	Col	refuse
 value	Int	Box[Int]	refuse
 value	Int8	Box[Int]	refuse
 value	Int16	Box[Int]	refuse
@@ -990,6 +1140,11 @@ value	Rec2	Box[Int]	refuse
 value	Col	Box[Int]	refuse
 value	Box[Int]	Box[Int]	accept
 value	Box[Int8]	Box[Int]	refuse
+value	{ n: Int }	Box[Int]	refuse
+value	{ n: Int8 }	Box[Int]	refuse
+value	{ v: Int }	Box[Int]	refuse
+value	List[Rec]	Box[Int]	refuse
+value	List[{ n: Int }]	Box[Int]	refuse
 value	Int	Box[Int8]	refuse
 value	Int8	Box[Int8]	refuse
 value	Int16	Box[Int8]	refuse
@@ -1022,6 +1177,196 @@ value	Rec2	Box[Int8]	refuse
 value	Col	Box[Int8]	refuse
 value	Box[Int]	Box[Int8]	refuse
 value	Box[Int8]	Box[Int8]	accept
+value	{ n: Int }	Box[Int8]	refuse
+value	{ n: Int8 }	Box[Int8]	refuse
+value	{ v: Int }	Box[Int8]	refuse
+value	List[Rec]	Box[Int8]	refuse
+value	List[{ n: Int }]	Box[Int8]	refuse
+value	Int	{ n: Int }	refuse
+value	Int8	{ n: Int }	refuse
+value	Int16	{ n: Int }	refuse
+value	Int32	{ n: Int }	refuse
+value	Int64	{ n: Int }	refuse
+value	UInt8	{ n: Int }	refuse
+value	UInt16	{ n: Int }	refuse
+value	UInt32	{ n: Int }	refuse
+value	UInt64	{ n: Int }	refuse
+value	Age	{ n: Int }	refuse
+value	Float	{ n: Int }	refuse
+value	Float32	{ n: Int }	refuse
+value	Float64	{ n: Int }	refuse
+value	Bool	{ n: Int }	refuse
+value	String	{ n: Int }	refuse
+value	Bytes	{ n: Int }	refuse
+value	List[Int]	{ n: Int }	refuse
+value	List[Int8]	{ n: Int }	refuse
+value	List[String]	{ n: Int }	refuse
+value	Option[Int]	{ n: Int }	refuse
+value	Option[Int8]	{ n: Int }	refuse
+value	Result[Int, String]	{ n: Int }	refuse
+value	Result[Int8, String]	{ n: Int }	refuse
+value	(Int, Int)	{ n: Int }	refuse
+value	(Int, Int8)	{ n: Int }	refuse
+value	Map[String, Int]	{ n: Int }	refuse
+value	Map[String, Float]	{ n: Int }	refuse
+value	Rec	{ n: Int }	refuse
+value	Rec2	{ n: Int }	refuse
+value	Col	{ n: Int }	refuse
+value	Box[Int]	{ n: Int }	refuse
+value	Box[Int8]	{ n: Int }	refuse
+value	{ n: Int }	{ n: Int }	accept
+value	{ n: Int8 }	{ n: Int }	refuse
+value	{ v: Int }	{ n: Int }	refuse
+value	List[Rec]	{ n: Int }	refuse
+value	List[{ n: Int }]	{ n: Int }	refuse
+value	Int	{ n: Int8 }	refuse
+value	Int8	{ n: Int8 }	refuse
+value	Int16	{ n: Int8 }	refuse
+value	Int32	{ n: Int8 }	refuse
+value	Int64	{ n: Int8 }	refuse
+value	UInt8	{ n: Int8 }	refuse
+value	UInt16	{ n: Int8 }	refuse
+value	UInt32	{ n: Int8 }	refuse
+value	UInt64	{ n: Int8 }	refuse
+value	Age	{ n: Int8 }	refuse
+value	Float	{ n: Int8 }	refuse
+value	Float32	{ n: Int8 }	refuse
+value	Float64	{ n: Int8 }	refuse
+value	Bool	{ n: Int8 }	refuse
+value	String	{ n: Int8 }	refuse
+value	Bytes	{ n: Int8 }	refuse
+value	List[Int]	{ n: Int8 }	refuse
+value	List[Int8]	{ n: Int8 }	refuse
+value	List[String]	{ n: Int8 }	refuse
+value	Option[Int]	{ n: Int8 }	refuse
+value	Option[Int8]	{ n: Int8 }	refuse
+value	Result[Int, String]	{ n: Int8 }	refuse
+value	Result[Int8, String]	{ n: Int8 }	refuse
+value	(Int, Int)	{ n: Int8 }	refuse
+value	(Int, Int8)	{ n: Int8 }	refuse
+value	Map[String, Int]	{ n: Int8 }	refuse
+value	Map[String, Float]	{ n: Int8 }	refuse
+value	Rec	{ n: Int8 }	refuse
+value	Rec2	{ n: Int8 }	refuse
+value	Col	{ n: Int8 }	refuse
+value	Box[Int]	{ n: Int8 }	refuse
+value	Box[Int8]	{ n: Int8 }	refuse
+value	{ n: Int }	{ n: Int8 }	refuse
+value	{ n: Int8 }	{ n: Int8 }	accept
+value	{ v: Int }	{ n: Int8 }	refuse
+value	List[Rec]	{ n: Int8 }	refuse
+value	List[{ n: Int }]	{ n: Int8 }	refuse
+value	Int	{ v: Int }	refuse
+value	Int8	{ v: Int }	refuse
+value	Int16	{ v: Int }	refuse
+value	Int32	{ v: Int }	refuse
+value	Int64	{ v: Int }	refuse
+value	UInt8	{ v: Int }	refuse
+value	UInt16	{ v: Int }	refuse
+value	UInt32	{ v: Int }	refuse
+value	UInt64	{ v: Int }	refuse
+value	Age	{ v: Int }	refuse
+value	Float	{ v: Int }	refuse
+value	Float32	{ v: Int }	refuse
+value	Float64	{ v: Int }	refuse
+value	Bool	{ v: Int }	refuse
+value	String	{ v: Int }	refuse
+value	Bytes	{ v: Int }	refuse
+value	List[Int]	{ v: Int }	refuse
+value	List[Int8]	{ v: Int }	refuse
+value	List[String]	{ v: Int }	refuse
+value	Option[Int]	{ v: Int }	refuse
+value	Option[Int8]	{ v: Int }	refuse
+value	Result[Int, String]	{ v: Int }	refuse
+value	Result[Int8, String]	{ v: Int }	refuse
+value	(Int, Int)	{ v: Int }	refuse
+value	(Int, Int8)	{ v: Int }	refuse
+value	Map[String, Int]	{ v: Int }	refuse
+value	Map[String, Float]	{ v: Int }	refuse
+value	Rec	{ v: Int }	refuse
+value	Rec2	{ v: Int }	refuse
+value	Col	{ v: Int }	refuse
+value	Box[Int]	{ v: Int }	refuse
+value	Box[Int8]	{ v: Int }	refuse
+value	{ n: Int }	{ v: Int }	refuse
+value	{ n: Int8 }	{ v: Int }	refuse
+value	{ v: Int }	{ v: Int }	accept
+value	List[Rec]	{ v: Int }	refuse
+value	List[{ n: Int }]	{ v: Int }	refuse
+value	Int	List[Rec]	refuse
+value	Int8	List[Rec]	refuse
+value	Int16	List[Rec]	refuse
+value	Int32	List[Rec]	refuse
+value	Int64	List[Rec]	refuse
+value	UInt8	List[Rec]	refuse
+value	UInt16	List[Rec]	refuse
+value	UInt32	List[Rec]	refuse
+value	UInt64	List[Rec]	refuse
+value	Age	List[Rec]	refuse
+value	Float	List[Rec]	refuse
+value	Float32	List[Rec]	refuse
+value	Float64	List[Rec]	refuse
+value	Bool	List[Rec]	refuse
+value	String	List[Rec]	refuse
+value	Bytes	List[Rec]	refuse
+value	List[Int]	List[Rec]	refuse
+value	List[Int8]	List[Rec]	refuse
+value	List[String]	List[Rec]	refuse
+value	Option[Int]	List[Rec]	refuse
+value	Option[Int8]	List[Rec]	refuse
+value	Result[Int, String]	List[Rec]	refuse
+value	Result[Int8, String]	List[Rec]	refuse
+value	(Int, Int)	List[Rec]	refuse
+value	(Int, Int8)	List[Rec]	refuse
+value	Map[String, Int]	List[Rec]	refuse
+value	Map[String, Float]	List[Rec]	refuse
+value	Rec	List[Rec]	refuse
+value	Rec2	List[Rec]	refuse
+value	Col	List[Rec]	refuse
+value	Box[Int]	List[Rec]	refuse
+value	Box[Int8]	List[Rec]	refuse
+value	{ n: Int }	List[Rec]	refuse
+value	{ n: Int8 }	List[Rec]	refuse
+value	{ v: Int }	List[Rec]	refuse
+value	List[Rec]	List[Rec]	accept
+value	List[{ n: Int }]	List[Rec]	refuse
+value	Int	List[{ n: Int }]	refuse
+value	Int8	List[{ n: Int }]	refuse
+value	Int16	List[{ n: Int }]	refuse
+value	Int32	List[{ n: Int }]	refuse
+value	Int64	List[{ n: Int }]	refuse
+value	UInt8	List[{ n: Int }]	refuse
+value	UInt16	List[{ n: Int }]	refuse
+value	UInt32	List[{ n: Int }]	refuse
+value	UInt64	List[{ n: Int }]	refuse
+value	Age	List[{ n: Int }]	refuse
+value	Float	List[{ n: Int }]	refuse
+value	Float32	List[{ n: Int }]	refuse
+value	Float64	List[{ n: Int }]	refuse
+value	Bool	List[{ n: Int }]	refuse
+value	String	List[{ n: Int }]	refuse
+value	Bytes	List[{ n: Int }]	refuse
+value	List[Int]	List[{ n: Int }]	refuse
+value	List[Int8]	List[{ n: Int }]	refuse
+value	List[String]	List[{ n: Int }]	refuse
+value	Option[Int]	List[{ n: Int }]	refuse
+value	Option[Int8]	List[{ n: Int }]	refuse
+value	Result[Int, String]	List[{ n: Int }]	refuse
+value	Result[Int8, String]	List[{ n: Int }]	refuse
+value	(Int, Int)	List[{ n: Int }]	refuse
+value	(Int, Int8)	List[{ n: Int }]	refuse
+value	Map[String, Int]	List[{ n: Int }]	refuse
+value	Map[String, Float]	List[{ n: Int }]	refuse
+value	Rec	List[{ n: Int }]	refuse
+value	Rec2	List[{ n: Int }]	refuse
+value	Col	List[{ n: Int }]	refuse
+value	Box[Int]	List[{ n: Int }]	refuse
+value	Box[Int8]	List[{ n: Int }]	refuse
+value	{ n: Int }	List[{ n: Int }]	refuse
+value	{ n: Int8 }	List[{ n: Int }]	refuse
+value	{ v: Int }	List[{ n: Int }]	refuse
+value	List[Rec]	List[{ n: Int }]	refuse
+value	List[{ n: Int }]	List[{ n: Int }]	accept
 literal	0	Int	accept
 literal	1	Int	accept
 literal	300	Int	accept
@@ -1918,3 +2263,291 @@ literal	4294967295	Box[Int8]	refuse
 literal	4294967296	Box[Int8]	refuse
 literal	18446744073709551615	Box[Int8]	refuse
 literal	18446744073709551616	Box[Int8]	refuse
+literal	0	{ n: Int }	refuse
+literal	1	{ n: Int }	refuse
+literal	300	{ n: Int }	refuse
+literal	-129	{ n: Int }	refuse
+literal	-128	{ n: Int }	refuse
+literal	127	{ n: Int }	refuse
+literal	128	{ n: Int }	refuse
+literal	-32769	{ n: Int }	refuse
+literal	-32768	{ n: Int }	refuse
+literal	32767	{ n: Int }	refuse
+literal	32768	{ n: Int }	refuse
+literal	-2147483649	{ n: Int }	refuse
+literal	-2147483648	{ n: Int }	refuse
+literal	2147483647	{ n: Int }	refuse
+literal	2147483648	{ n: Int }	refuse
+literal	-9223372036854775809	{ n: Int }	refuse
+literal	-9223372036854775808	{ n: Int }	refuse
+literal	9223372036854775807	{ n: Int }	refuse
+literal	9223372036854775808	{ n: Int }	refuse
+literal	-1	{ n: Int }	refuse
+literal	255	{ n: Int }	refuse
+literal	256	{ n: Int }	refuse
+literal	65535	{ n: Int }	refuse
+literal	65536	{ n: Int }	refuse
+literal	4294967295	{ n: Int }	refuse
+literal	4294967296	{ n: Int }	refuse
+literal	18446744073709551615	{ n: Int }	refuse
+literal	18446744073709551616	{ n: Int }	refuse
+literal	0	{ n: Int8 }	refuse
+literal	1	{ n: Int8 }	refuse
+literal	300	{ n: Int8 }	refuse
+literal	-129	{ n: Int8 }	refuse
+literal	-128	{ n: Int8 }	refuse
+literal	127	{ n: Int8 }	refuse
+literal	128	{ n: Int8 }	refuse
+literal	-32769	{ n: Int8 }	refuse
+literal	-32768	{ n: Int8 }	refuse
+literal	32767	{ n: Int8 }	refuse
+literal	32768	{ n: Int8 }	refuse
+literal	-2147483649	{ n: Int8 }	refuse
+literal	-2147483648	{ n: Int8 }	refuse
+literal	2147483647	{ n: Int8 }	refuse
+literal	2147483648	{ n: Int8 }	refuse
+literal	-9223372036854775809	{ n: Int8 }	refuse
+literal	-9223372036854775808	{ n: Int8 }	refuse
+literal	9223372036854775807	{ n: Int8 }	refuse
+literal	9223372036854775808	{ n: Int8 }	refuse
+literal	-1	{ n: Int8 }	refuse
+literal	255	{ n: Int8 }	refuse
+literal	256	{ n: Int8 }	refuse
+literal	65535	{ n: Int8 }	refuse
+literal	65536	{ n: Int8 }	refuse
+literal	4294967295	{ n: Int8 }	refuse
+literal	4294967296	{ n: Int8 }	refuse
+literal	18446744073709551615	{ n: Int8 }	refuse
+literal	18446744073709551616	{ n: Int8 }	refuse
+literal	0	{ v: Int }	refuse
+literal	1	{ v: Int }	refuse
+literal	300	{ v: Int }	refuse
+literal	-129	{ v: Int }	refuse
+literal	-128	{ v: Int }	refuse
+literal	127	{ v: Int }	refuse
+literal	128	{ v: Int }	refuse
+literal	-32769	{ v: Int }	refuse
+literal	-32768	{ v: Int }	refuse
+literal	32767	{ v: Int }	refuse
+literal	32768	{ v: Int }	refuse
+literal	-2147483649	{ v: Int }	refuse
+literal	-2147483648	{ v: Int }	refuse
+literal	2147483647	{ v: Int }	refuse
+literal	2147483648	{ v: Int }	refuse
+literal	-9223372036854775809	{ v: Int }	refuse
+literal	-9223372036854775808	{ v: Int }	refuse
+literal	9223372036854775807	{ v: Int }	refuse
+literal	9223372036854775808	{ v: Int }	refuse
+literal	-1	{ v: Int }	refuse
+literal	255	{ v: Int }	refuse
+literal	256	{ v: Int }	refuse
+literal	65535	{ v: Int }	refuse
+literal	65536	{ v: Int }	refuse
+literal	4294967295	{ v: Int }	refuse
+literal	4294967296	{ v: Int }	refuse
+literal	18446744073709551615	{ v: Int }	refuse
+literal	18446744073709551616	{ v: Int }	refuse
+literal	0	List[Rec]	refuse
+literal	1	List[Rec]	refuse
+literal	300	List[Rec]	refuse
+literal	-129	List[Rec]	refuse
+literal	-128	List[Rec]	refuse
+literal	127	List[Rec]	refuse
+literal	128	List[Rec]	refuse
+literal	-32769	List[Rec]	refuse
+literal	-32768	List[Rec]	refuse
+literal	32767	List[Rec]	refuse
+literal	32768	List[Rec]	refuse
+literal	-2147483649	List[Rec]	refuse
+literal	-2147483648	List[Rec]	refuse
+literal	2147483647	List[Rec]	refuse
+literal	2147483648	List[Rec]	refuse
+literal	-9223372036854775809	List[Rec]	refuse
+literal	-9223372036854775808	List[Rec]	refuse
+literal	9223372036854775807	List[Rec]	refuse
+literal	9223372036854775808	List[Rec]	refuse
+literal	-1	List[Rec]	refuse
+literal	255	List[Rec]	refuse
+literal	256	List[Rec]	refuse
+literal	65535	List[Rec]	refuse
+literal	65536	List[Rec]	refuse
+literal	4294967295	List[Rec]	refuse
+literal	4294967296	List[Rec]	refuse
+literal	18446744073709551615	List[Rec]	refuse
+literal	18446744073709551616	List[Rec]	refuse
+literal	0	List[{ n: Int }]	refuse
+literal	1	List[{ n: Int }]	refuse
+literal	300	List[{ n: Int }]	refuse
+literal	-129	List[{ n: Int }]	refuse
+literal	-128	List[{ n: Int }]	refuse
+literal	127	List[{ n: Int }]	refuse
+literal	128	List[{ n: Int }]	refuse
+literal	-32769	List[{ n: Int }]	refuse
+literal	-32768	List[{ n: Int }]	refuse
+literal	32767	List[{ n: Int }]	refuse
+literal	32768	List[{ n: Int }]	refuse
+literal	-2147483649	List[{ n: Int }]	refuse
+literal	-2147483648	List[{ n: Int }]	refuse
+literal	2147483647	List[{ n: Int }]	refuse
+literal	2147483648	List[{ n: Int }]	refuse
+literal	-9223372036854775809	List[{ n: Int }]	refuse
+literal	-9223372036854775808	List[{ n: Int }]	refuse
+literal	9223372036854775807	List[{ n: Int }]	refuse
+literal	9223372036854775808	List[{ n: Int }]	refuse
+literal	-1	List[{ n: Int }]	refuse
+literal	255	List[{ n: Int }]	refuse
+literal	256	List[{ n: Int }]	refuse
+literal	65535	List[{ n: Int }]	refuse
+literal	65536	List[{ n: Int }]	refuse
+literal	4294967295	List[{ n: Int }]	refuse
+literal	4294967296	List[{ n: Int }]	refuse
+literal	18446744073709551615	List[{ n: Int }]	refuse
+literal	18446744073709551616	List[{ n: Int }]	refuse
+literal	{ n: 1 }	Int	refuse
+literal	{ v: 1 }	Int	refuse
+literal	{ n: 300 }	Int	refuse
+literal	{ v: 300 }	Int	refuse
+literal	{ n: 1 }	Int8	refuse
+literal	{ v: 1 }	Int8	refuse
+literal	{ n: 300 }	Int8	refuse
+literal	{ v: 300 }	Int8	refuse
+literal	{ n: 1 }	Int16	refuse
+literal	{ v: 1 }	Int16	refuse
+literal	{ n: 300 }	Int16	refuse
+literal	{ v: 300 }	Int16	refuse
+literal	{ n: 1 }	Int32	refuse
+literal	{ v: 1 }	Int32	refuse
+literal	{ n: 300 }	Int32	refuse
+literal	{ v: 300 }	Int32	refuse
+literal	{ n: 1 }	Int64	refuse
+literal	{ v: 1 }	Int64	refuse
+literal	{ n: 300 }	Int64	refuse
+literal	{ v: 300 }	Int64	refuse
+literal	{ n: 1 }	UInt8	refuse
+literal	{ v: 1 }	UInt8	refuse
+literal	{ n: 300 }	UInt8	refuse
+literal	{ v: 300 }	UInt8	refuse
+literal	{ n: 1 }	UInt16	refuse
+literal	{ v: 1 }	UInt16	refuse
+literal	{ n: 300 }	UInt16	refuse
+literal	{ v: 300 }	UInt16	refuse
+literal	{ n: 1 }	UInt32	refuse
+literal	{ v: 1 }	UInt32	refuse
+literal	{ n: 300 }	UInt32	refuse
+literal	{ v: 300 }	UInt32	refuse
+literal	{ n: 1 }	UInt64	refuse
+literal	{ v: 1 }	UInt64	refuse
+literal	{ n: 300 }	UInt64	refuse
+literal	{ v: 300 }	UInt64	refuse
+literal	{ n: 1 }	Age	refuse
+literal	{ v: 1 }	Age	refuse
+literal	{ n: 300 }	Age	refuse
+literal	{ v: 300 }	Age	refuse
+literal	{ n: 1 }	Float	refuse
+literal	{ v: 1 }	Float	refuse
+literal	{ n: 300 }	Float	refuse
+literal	{ v: 300 }	Float	refuse
+literal	{ n: 1 }	Float32	refuse
+literal	{ v: 1 }	Float32	refuse
+literal	{ n: 300 }	Float32	refuse
+literal	{ v: 300 }	Float32	refuse
+literal	{ n: 1 }	Float64	refuse
+literal	{ v: 1 }	Float64	refuse
+literal	{ n: 300 }	Float64	refuse
+literal	{ v: 300 }	Float64	refuse
+literal	{ n: 1 }	Bool	refuse
+literal	{ v: 1 }	Bool	refuse
+literal	{ n: 300 }	Bool	refuse
+literal	{ v: 300 }	Bool	refuse
+literal	{ n: 1 }	String	refuse
+literal	{ v: 1 }	String	refuse
+literal	{ n: 300 }	String	refuse
+literal	{ v: 300 }	String	refuse
+literal	{ n: 1 }	Bytes	refuse
+literal	{ v: 1 }	Bytes	refuse
+literal	{ n: 300 }	Bytes	refuse
+literal	{ v: 300 }	Bytes	refuse
+literal	{ n: 1 }	List[Int]	refuse
+literal	{ v: 1 }	List[Int]	refuse
+literal	{ n: 300 }	List[Int]	refuse
+literal	{ v: 300 }	List[Int]	refuse
+literal	{ n: 1 }	List[Int8]	refuse
+literal	{ v: 1 }	List[Int8]	refuse
+literal	{ n: 300 }	List[Int8]	refuse
+literal	{ v: 300 }	List[Int8]	refuse
+literal	{ n: 1 }	List[String]	refuse
+literal	{ v: 1 }	List[String]	refuse
+literal	{ n: 300 }	List[String]	refuse
+literal	{ v: 300 }	List[String]	refuse
+literal	{ n: 1 }	Option[Int]	refuse
+literal	{ v: 1 }	Option[Int]	refuse
+literal	{ n: 300 }	Option[Int]	refuse
+literal	{ v: 300 }	Option[Int]	refuse
+literal	{ n: 1 }	Option[Int8]	refuse
+literal	{ v: 1 }	Option[Int8]	refuse
+literal	{ n: 300 }	Option[Int8]	refuse
+literal	{ v: 300 }	Option[Int8]	refuse
+literal	{ n: 1 }	Result[Int, String]	refuse
+literal	{ v: 1 }	Result[Int, String]	refuse
+literal	{ n: 300 }	Result[Int, String]	refuse
+literal	{ v: 300 }	Result[Int, String]	refuse
+literal	{ n: 1 }	Result[Int8, String]	refuse
+literal	{ v: 1 }	Result[Int8, String]	refuse
+literal	{ n: 300 }	Result[Int8, String]	refuse
+literal	{ v: 300 }	Result[Int8, String]	refuse
+literal	{ n: 1 }	(Int, Int)	refuse
+literal	{ v: 1 }	(Int, Int)	refuse
+literal	{ n: 300 }	(Int, Int)	refuse
+literal	{ v: 300 }	(Int, Int)	refuse
+literal	{ n: 1 }	(Int, Int8)	refuse
+literal	{ v: 1 }	(Int, Int8)	refuse
+literal	{ n: 300 }	(Int, Int8)	refuse
+literal	{ v: 300 }	(Int, Int8)	refuse
+literal	{ n: 1 }	Map[String, Int]	refuse
+literal	{ v: 1 }	Map[String, Int]	refuse
+literal	{ n: 300 }	Map[String, Int]	refuse
+literal	{ v: 300 }	Map[String, Int]	refuse
+literal	{ n: 1 }	Map[String, Float]	refuse
+literal	{ v: 1 }	Map[String, Float]	refuse
+literal	{ n: 300 }	Map[String, Float]	refuse
+literal	{ v: 300 }	Map[String, Float]	refuse
+literal	{ n: 1 }	Rec	accept
+literal	{ v: 1 }	Rec	refuse
+literal	{ n: 300 }	Rec	accept
+literal	{ v: 300 }	Rec	refuse
+literal	{ n: 1 }	Rec2	accept
+literal	{ v: 1 }	Rec2	refuse
+literal	{ n: 300 }	Rec2	accept
+literal	{ v: 300 }	Rec2	refuse
+literal	{ n: 1 }	Col	refuse
+literal	{ v: 1 }	Col	refuse
+literal	{ n: 300 }	Col	refuse
+literal	{ v: 300 }	Col	refuse
+literal	{ n: 1 }	Box[Int]	refuse
+literal	{ v: 1 }	Box[Int]	accept
+literal	{ n: 300 }	Box[Int]	refuse
+literal	{ v: 300 }	Box[Int]	accept
+literal	{ n: 1 }	Box[Int8]	refuse
+literal	{ v: 1 }	Box[Int8]	accept
+literal	{ n: 300 }	Box[Int8]	refuse
+literal	{ v: 300 }	Box[Int8]	refuse
+literal	{ n: 1 }	{ n: Int }	accept
+literal	{ v: 1 }	{ n: Int }	refuse
+literal	{ n: 300 }	{ n: Int }	accept
+literal	{ v: 300 }	{ n: Int }	refuse
+literal	{ n: 1 }	{ n: Int8 }	accept
+literal	{ v: 1 }	{ n: Int8 }	refuse
+literal	{ n: 300 }	{ n: Int8 }	refuse
+literal	{ v: 300 }	{ n: Int8 }	refuse
+literal	{ n: 1 }	{ v: Int }	refuse
+literal	{ v: 1 }	{ v: Int }	accept
+literal	{ n: 300 }	{ v: Int }	refuse
+literal	{ v: 300 }	{ v: Int }	accept
+literal	{ n: 1 }	List[Rec]	refuse
+literal	{ v: 1 }	List[Rec]	refuse
+literal	{ n: 300 }	List[Rec]	refuse
+literal	{ v: 300 }	List[Rec]	refuse
+literal	{ n: 1 }	List[{ n: Int }]	refuse
+literal	{ v: 1 }	List[{ n: Int }]	refuse
+literal	{ n: 300 }	List[{ n: Int }]	refuse
+literal	{ v: 300 }	List[{ n: Int }]	refuse

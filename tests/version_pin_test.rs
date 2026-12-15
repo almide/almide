@@ -27,6 +27,7 @@ fn mk_project(almide_min: Option<&str>) -> Project {
         test_allow: None,
         trust_owners: vec![],
         media_grants: vec![],
+        trust_policy: Default::default(),
         native_deps: vec![],
         allocator: None,
         root: std::path::PathBuf::from("."),
