@@ -849,21 +849,17 @@ pub fn infer_module_capturing(
     out: &mut Vec<(String, String, Vec<crate::diagnostic::Diagnostic>)>,
 ) {
     let Some((path, text)) = sources.get(name) else {
-        bundled_self_import(name, mod_prog);
-        let saved_bundled = checker.in_bundled_module;
-        checker.in_bundled_module = true;
         let before = checker.diagnostics.len();
-        checker.infer_module(mod_prog, name);
-        checker.in_bundled_module = saved_bundled;
+        check_bundled_module(checker, name, mod_prog);
         let file = format!("<bundled stdlib>/{name}.almd");
-        let e006: Vec<crate::diagnostic::Diagnostic> = checker.diagnostics[before..]
+        let faults: Vec<crate::diagnostic::Diagnostic> = checker.diagnostics[before..]
             .iter()
-            .filter(|d| d.level == crate::diagnostic::Level::Error && d.code == Some("E006"))
+            .filter(|d| bundled_fault(d))
             .map(|d| crate::diagnostic::Diagnostic { file: Some(file.clone()), ..d.clone() })
             .collect();
-        if !e006.is_empty() {
+        if !faults.is_empty() {
             let text = crate::stdlib_info::bundled_source(name).unwrap_or("");
-            out.push((file, text.to_string(), e006));
+            out.push((file, text.to_string(), faults));
         }
         return;
     };
@@ -878,6 +874,18 @@ pub fn infer_module_capturing(
     if !produced.is_empty() {
         out.push((path.clone(), text.clone(), produced));
     }
+}
+
+pub fn check_bundled_module(checker: &mut crate::check::Checker, name: &str, mod_prog: &mut crate::ast::Program) {
+    bundled_self_import(name, mod_prog);
+    let saved_bundled = checker.in_bundled_module;
+    checker.in_bundled_module = true;
+    checker.infer_module(mod_prog, name);
+    checker.in_bundled_module = saved_bundled;
+}
+
+pub fn bundled_fault(d: &crate::diagnostic::Diagnostic) -> bool {
+    d.level == crate::diagnostic::Level::Error && matches!(d.code, Some("E002" | "E003" | "E006" | "E029"))
 }
 
 fn bundled_self_import(name: &str, prog: &mut crate::ast::Program) {

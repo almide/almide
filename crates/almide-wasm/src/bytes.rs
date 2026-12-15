@@ -645,6 +645,22 @@ impl Emitter<'_> {
     }
 
     fn lower_bytes_push(&mut self, b: &IrExpr, v: &IrExpr) -> ArmResult {
+        if self.emit_push_field_bytes(b, v)? {
+            return Ok(None);
+        }
+        if let Some((id, path)) = crate::list_mut::record_field_receiver(b) {
+            self.field_assign_with(&id, &path, false, |s, fty| {
+                if fty != BYTES {
+                    return unsup(&format!("bytes-push-of:{fty:?}"));
+                }
+                s.lower_arg(b, Some(BYTES), ArgMode::Borrow)?;
+                s.f.instructions().call(F_BLOCK_COPY);
+                s.lower_arg(v, Some(INT), ArgMode::Borrow)?;
+                s.f.instructions().call(F_BYTES_PUSH);
+                Ok(())
+            })?;
+            return Ok(None);
+        }
         let recv = self.bytes_recv("push", b)?;
         self.emit_read_bytes_recv(&recv, b)?;
         self.lower_arg(v, Some(INT), ArgMode::Borrow)?;

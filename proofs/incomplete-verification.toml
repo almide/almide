@@ -89,13 +89,11 @@
 #               `!poison` because the propagating route found no carrier to
 #               share. A module-level `var` under `!` still declines, and now
 #               says so instead of poisoning.
+#   2026-12-14  4 -> 3 (#5391): spec/lang/effect_fn_value_test.almd certifies.
+#               Its `tail:Unwrap` was a `!` on a carrier no local roots,
+#               which is now bound to a name first (#5348).
 #
-# ceiling = "4"
-
-[[program]]
-entry = "test spec/lang/effect_fn_value_test.almd"
-uncertified = 1
-reasons = ["tail:Unwrap"]
+# ceiling = "3"
 
 [[program]]
 entry = "test spec/lang/index_access_test.almd"
