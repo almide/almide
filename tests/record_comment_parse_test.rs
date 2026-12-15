@@ -1,4 +1,3 @@
-//! #2107: trivia must not change record lookahead or require a trailing comma.
 use almide::{lexer::Lexer, parser::Parser};
 
 #[test]

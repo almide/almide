@@ -101,6 +101,14 @@ test "range_step counts up, counts down, and is half-open like range" {
   assert_eq(list.range_step(0, 5, -1), [])
 }
 
+test "range_step past what memory holds aborts instead of growing" {
+  testing.assert_aborts("out of memory", () => list.len(list.range_step(0, int.max_value(), 1)))
+  testing.assert_aborts(
+    "out of memory",
+    () => list.len(list.range_step(int.max_value(), int.min_value(), -1)),
+  )
+}
+
 test "range_step lists the whole span at the ends of Int (#4197)" {
   let mn = int.min_value()
   let mx = int.max_value()

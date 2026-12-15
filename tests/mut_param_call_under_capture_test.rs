@@ -1,11 +1,3 @@
-//! #3754: a `mut`-parameter call on a `var` that a closure in the same
-//! statement also captures. The capture makes the var a shared cell on the
-//! native leg, the mutating argument borrows that cell mutably, and the
-//! borrow used to outlive the call — so the closure's read of the var, run
-//! later in the same statement, panicked ("RefCell already mutably
-//! borrowed") where wasm ran. The promise every leg keeps: arguments are
-//! evaluated before the call, the mutation is complete when the call
-//! returns, and a closure reads the var's value at the time it runs.
 use std::process::Command;
 
 const SRC: &str = r#"type Bag = { xs: List[Int], n: Int }

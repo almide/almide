@@ -1,9 +1,3 @@
-/// LICM must treat a variable that a call in the loop writes through a `mut`
-/// parameter as loop-variant, whatever the call's shape — and must keep
-/// hoisting what no such call touches. #3452: a bare call to a same-module fn
-/// (`bump(s)`) was not looked up, so `s.count` was hoisted above the loop and
-/// every iteration read the value from before it.
-
 use almide::lexer::Lexer;
 use almide::parser::Parser;
 use almide::canonicalize;
@@ -30,12 +24,10 @@ fn compile_to_rust(src: &str) -> String {
     }
 }
 
-/// The user-code half of the emission (after the runtime preamble).
 fn user_code(full: &str) -> String {
     full.rsplit("//__ALMIDE_RT_BOUNDARY__").next().unwrap().to_string()
 }
 
-/// The body of the emitted fn `name`, split at its loop: (before, inside).
 fn split_at_loop<'a>(code: &'a str, name: &str) -> (&'a str, &'a str) {
     let start = code.find(&format!("fn {name}(")).unwrap_or_else(|| panic!("no fn {name} in:\n{code}"));
     let rest = &code[start..];

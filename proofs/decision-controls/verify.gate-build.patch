@@ -3,7 +3,7 @@
 diff --git a/src/certificate_gate.rs b/src/certificate_gate.rs
 --- a/src/certificate_gate.rs
 +++ b/src/certificate_gate.rs
-@@ -43,6 +43,9 @@
+@@ -24,6 +24,9 @@ pub fn uncertified_lines(uncertified: &[(String, String)]) -> Vec<String> {
  /// and `allow_incomplete` is set; `Err` with the verdict lines otherwise.
  pub fn judge(bundle_text: &[u8], shipped: &[u8], allow_incomplete: bool) -> Result<Pass, String> {
      let who = format!("almide-verify {} (linked)", almide_verify::VERSION);

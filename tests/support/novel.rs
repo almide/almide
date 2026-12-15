@@ -1,24 +1,9 @@
-//! Novel-item generators for the decision-site ledger's c2 condition
-//! (proofs/decision-sites.toml): "an unknown item is refused, and a test adds
-//! a NOVEL item and sees it refused".
-//!
-//! A test that hard-codes a known item proves the site knows THAT item. These
-//! generators hand a test something no list in the compiler can have named:
-//! a fresh identifier, a fresh module, a fresh switch name, a fresh runtime
-//! symbol, a fresh fs op number — or, where the decision reads a registry of
-//! declarations, EVERY declared item enumerated at run time (so an item added
-//! after the test was written is covered without editing the test).
-//!
-//! The Almide judge (`tools/almide-gates decision-sites`) counts a `novel`
-//! test only when its file calls into this module (`novel::`).
 #![allow(dead_code)]
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
-/// A value no two calls in any run share: the process id, the clock and a
-/// counter, mixed.
 fn salt() -> u64 {
     let n = COUNTER.fetch_add(1, Ordering::Relaxed);
     let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0);
@@ -74,7 +59,6 @@ pub fn stdlib_fns_declared(attr: &str) -> Vec<(String, String, Vec<String>)> {
             continue;
         }
         let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string();
-        // `string_case.almd` is a part of module `string`.
         let module = stem.split('_').next().unwrap_or(&stem).to_string();
         let text = std::fs::read_to_string(&p).unwrap_or_default();
         let mut armed = false;

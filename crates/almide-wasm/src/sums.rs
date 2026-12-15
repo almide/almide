@@ -1,14 +1,3 @@
-//! The option/result combinator family — the INTRINSIC cells (`= _` in
-//! stdlib/option.almd / stdlib/result.almd), extended BY MATRIX in one
-//! landing per the API-family doctrine. Source-level cells (flatten,
-//! to_list, zip, or_else on the result side, …) already compile from
-//! their stdlib match bodies through the linked-module path and are NOT
-//! duplicated here.
-//!
-//! Callbacks are the literal-lambda idiom via `hof_lambda` (Fn-typed
-//! values refuse honestly). Pass-through sides REUSE the subject block —
-//! sums are never mutated in place, so sharing is unobservable.
-
 use almide_ir::IrExpr;
 use wasm_encoder::BlockType;
 
@@ -16,8 +5,6 @@ use crate::emitter::Emitter;
 use crate::*;
 
 impl Emitter<'_> {
-    /// `option.*` / `result.*` intrinsic combinators. Ok(None) = not a
-    /// cell of this matrix — the caller falls through to the linked path.
     pub(crate) fn lower_sum_combinator(
         &mut self,
         module: &str,
@@ -50,8 +37,6 @@ impl Emitter<'_> {
                 Some(Lowered::scalar(BOOL))
             }
             ("result", "map" | "map_err", [r, f]) => self.lower_result_map(func, r, f)?,
-            // partition: one pass, oks/errs each an upper-bound alloc with
-            // a final len patch (the filter doctrine).
             ("result", "partition", [xs]) => Some(Lowered::owned(self.lower_result_partition(xs)?)),
             ("result", "flat_map", [r, f]) => {
                 let SliceTy::Result(o, er) = self.lower_arg(r, None, ArgMode::Retain)? else {
@@ -80,12 +65,8 @@ impl Emitter<'_> {
                 self.load_ty_slot(a, almide_layout::SUM_FIELD);
                 self.f.instructions().local_set(params[0]);
                 self.lower(body, Some(rb))?;
-                // A callback result RETURNED as the arm's value: a view (a captured var,
-                // the input) takes its share so the value is owned on every path.
                 self.rc_share_guard(body, rb);
                 self.witness_store(body, rb);
-                // #2969: the retained input is done with on this side (the
-                // err side hands it back), released with its payload.
                 let dec_in = self.dec_fn_of(SliceTy::Result(o, er));
                 self.f.instructions().local_get(hs).call(dec_in);
                 self.arm_retained_released(r);
@@ -116,16 +97,11 @@ impl Emitter<'_> {
                 self.load_ty_slot(e, almide_layout::SUM_FIELD);
                 self.f.instructions().local_set(params[0]);
                 self.lower(body, Some(a))?;
-                // A callback result RETURNED as the arm's value: a view (a captured var,
-                // the input) takes its share so the value is owned on every path.
                 self.rc_share_guard(body, a);
                 self.witness_store(body, a);
                 self.witness_once_arm();
                 self.f.instructions().else_().local_get(hs);
                 self.load_ty_slot(a, almide_layout::SUM_FIELD);
-                // The payload handed out is a SHARE of the Option's (the
-                // borrowed source may be a temporary released next): +1,
-                // so both branches hand back an owned value.
                 self.share_handle_top(a);
                 self.witness_payload_share(a);
                 self.f.instructions().end();
@@ -159,8 +135,6 @@ impl Emitter<'_> {
                 }
                 self.f.instructions().local_get(hs);
                 self.load_ty_slot(side, almide_layout::SUM_FIELD);
-                // The payload copied out is a SHARE (+1): the new block's
-                // typed drop releases it, the source keeps its own.
                 self.arm_share_handle_top(side);
                 self.store_ty_slot(side, almide_layout::OPTION_FIELD);
                 self.f.instructions().local_get(hb).end();
@@ -173,8 +147,6 @@ impl Emitter<'_> {
         Ok(Some(out))
     }
 
-    /// partition: one pass, oks/errs each an upper-bound alloc with
-    /// a final len patch (the filter doctrine).
     fn lower_result_partition(&mut self, xs: &IrExpr) -> Result<SliceTy, EmitError> {
         let el = match self.lower_arg(xs, None, ArgMode::Borrow)? {
             SliceTy::List(h) => self.types.el(h),
@@ -224,8 +196,6 @@ impl Emitter<'_> {
             i.local_get(hok).local_get(hwo).i32_add();
             i.local_get(hr);
         }
-        // Each payload copied out is a SHARE (+1), as in `option.zip`: the
-        // output lists' drops release them, the input results keep their own.
         self.load_ty_slot(t, almide_layout::SUM_FIELD);
         self.arm_share_handle_top(t);
         self.store_ty_slot(t, 0);
@@ -294,7 +264,6 @@ impl Emitter<'_> {
                         i.i32_eqz();
                     }
                     i.if_(BlockType::Result(ValType::I32));
-                    // pass-through side: the block is reused as-is
                     i.local_get(hs);
                     i.else_();
                 }
@@ -311,17 +280,11 @@ impl Emitter<'_> {
                     .i32_store(slot_memarg(almide_layout::SUM_TAG));
                 self.f.instructions().local_get(hb);
                 self.lower(body, Some(b))?;
-                // A pass-through body hands back a VIEW (a captured var, the
-                // input itself): the block storing it is a holder and takes the share.
                 self.rc_share_guard(body, b);
                 self.witness_store(body, b);
                 self.witness_once_arm();
                 self.witness_once_close();
                 self.store_ty_slot(b, almide_layout::SUM_FIELD);
-                // #2969: the mapped side is done with the retained input —
-                // the new block took its own credit on whatever the body
-                // handed back (the share guard above), so the input is
-                // released here with its payload.
                 let dec_in = self.dec_fn_of(SliceTy::Result(o, er));
                 self.f.instructions().local_get(hs).call(dec_in);
                 self.arm_retained_released(r);
@@ -329,17 +292,12 @@ impl Emitter<'_> {
                 self.release_i32();
                 self.release_i32();
                 let bi = self.types.intern(b);
-                // The pass-through side hands the INPUT block back, so the
-                // input is RETAINED (a temporary's credit moves into the
-                // result; a Var takes the share) and the result is owned.
                 Some(Lowered::owned(if on_ok { SliceTy::Result(bi, er) } else { SliceTy::Result(o, bi) }))
         })
     }
 }
 
 impl Emitter<'_> {
-    /// The option half of the sum combinators — split from
-    /// `lower_sum_combinator` for the complexity budget.
     fn lower_sum_combinator_b(
         &mut self,
         module: &str,
@@ -376,8 +334,6 @@ impl Emitter<'_> {
                 self.f.instructions().local_set(params[0]);
                 let out_ty = if flat {
                     self.lower(body, Some(b))?;
-                    // A callback result RETURNED as the arm's value: a view (a captured var,
-                    // the input) takes its share so the value is owned on every path.
                     self.rc_share_guard(body, b);
                     b
                 } else {
@@ -387,8 +343,6 @@ impl Emitter<'_> {
                         .call(F_ALLOC)
                         .local_tee(hb);
                     self.lower(body, Some(b))?;
-                    // A pass-through body hands back a VIEW (a captured var, the
-                    // input itself): the block storing it is a holder and takes the share.
                     self.rc_share_guard(body, b);
                     self.store_ty_slot(b, almide_layout::OPTION_FIELD);
                     self.f.instructions().local_get(hb);
@@ -423,8 +377,6 @@ impl Emitter<'_> {
                 self.load_ty_slot(inner, almide_layout::OPTION_FIELD);
                 self.f.instructions().end();
                 self.release_i32();
-                // The inner option is o's PAYLOAD, not a fresh block: a view
-                // (the bind takes its +1; a temporary source promotes it).
                 Some(Lowered::view(inner))
             }
             ("option", "unwrap_or_else", [o_arg, f]) => {
@@ -442,16 +394,11 @@ impl Emitter<'_> {
                 }
                 self.witness_once_open(f);
                 self.lower(body, Some(a))?;
-                // A callback result RETURNED as the arm's value: a view (a captured var,
-                // the input) takes its share so the value is owned on every path.
                 self.rc_share_guard(body, a);
                 self.witness_store(body, a);
                 self.witness_once_arm();
                 self.f.instructions().else_().local_get(hs);
                 self.load_ty_slot(a, almide_layout::OPTION_FIELD);
-                // The payload handed out is a SHARE of the Option's (the
-                // borrowed source may be a temporary released next): +1,
-                // so both branches hand back an owned value.
                 self.share_handle_top(a);
                 self.witness_payload_share(a);
                 self.f.instructions().end();
@@ -473,15 +420,12 @@ impl Emitter<'_> {
                 }
                 self.witness_once_open(f);
                 self.lower(body, Some(got))?;
-                // A callback result RETURNED as the arm's value: a view (a captured var,
-                // the input) takes its share so the value is owned on every path.
                 self.rc_share_guard(body, got);
                 self.witness_store(body, got);
                 self.witness_once_arm();
                 self.witness_once_close();
                 self.f.instructions().else_().local_get(hs).end();
                 self.release_i32();
-                // `some` hands the INPUT back: retained in, owned out (see result.map).
                 Some(Lowered::owned(got))
             }
             ("option", "filter", [o_arg, f]) => {
@@ -506,8 +450,6 @@ impl Emitter<'_> {
                 self.lower(body, Some(BOOL))?;
                 self.witness_once_arm();
                 self.witness_once_close();
-                // #2969: a rejected `some` is not handed back — its retained
-                // credit (and the payload's) ends here.
                 let dec_in = self.dec_fn_of(got);
                 {
                     let mut i = self.f.instructions();
@@ -521,7 +463,6 @@ impl Emitter<'_> {
                 }
                 self.arm_retained_released(o_arg);
                 self.release_i32();
-                // kept = the INPUT block: retained in, owned out (see result.map).
                 Some(Lowered::owned(got))
             }
             ("option", "zip", [a_arg, b_arg]) => {
@@ -553,10 +494,6 @@ impl Emitter<'_> {
                     i.i32_const(size as i32).call(F_ALLOC).local_tee(hp);
                     let _ = i;
                 }
-                // Each payload copied into the tuple is a SHARE (+1), as in
-                // `to_list`: the tuple's drop releases it and the inputs keep
-                // their own. Without it a temporary input freed its string
-                // under the tuple, and a let-bound one was released twice.
                 self.f.instructions().local_get(hla);
                 self.load_ty_slot(a, almide_layout::OPTION_FIELD);
                 self.arm_share_handle_top(a);
@@ -565,8 +502,6 @@ impl Emitter<'_> {
                 self.load_ty_slot(b, almide_layout::OPTION_FIELD);
                 self.arm_share_handle_top(b);
                 self.store_ty_slot(b, boff);
-                // the tuple base doubles as the some-payload: a tuple-typed
-                // some stores the BLOCK ADDRESS at OPTION_FIELD
                 let hs = self.hold_i32()?;
                 self.f
                     .instructions()
@@ -601,8 +536,6 @@ impl Emitter<'_> {
                 }
                 self.f.instructions().local_get(hs);
                 self.load_ty_slot(a, almide_layout::OPTION_FIELD);
-                // The payload copied out is a SHARE (+1): the new block's
-                // typed drop releases it, the source keeps its own.
                 self.arm_share_handle_top(a);
                 self.store_ty_slot(a, 0);
                 self.f.instructions().local_get(hb).end();

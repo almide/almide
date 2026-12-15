@@ -42,21 +42,11 @@ pub const TIER1_ALWAYS_ACCESSIBLE: &[&str] = &[
 /// (`almide_frontend::bundled_reach`, #4071), never into every program.
 pub const AUTO_IMPORT_BUNDLED: &[&str] = &[
     "list", "int", "float", "bool", "bytes",
-    // Stdlib modules migrated from TOML to bundled `.almd` need
-    // auto-import so their signatures and dispatch reach every file
-    // without requiring a redundant `import <name>`. The set mirrors
-    // the auto-import behavior the generated `stdlib_sigs` previously
-    // provided.
     "math", "datetime", "value", "option", "result",
     "map", "set", "string", "deque", "heap",
     "int8", "int16", "int32", "int64",
     "uint8", "uint16", "uint32", "uint64",
     "float32", "float64",
-    // env / io / random / regex / testing are NOT auto-imported —
-    // users still need `import env` / `import io` etc. These bundled
-    // modules exist so `@inline_rust` templates are discoverable when
-    // the call site explicitly imports them; auto-import would bring
-    // effect-surface helpers into every file unsolicited.
 ];
 
 /// Nominal types backed by runtime Rust structs, owned by a stdlib module:
@@ -71,8 +61,6 @@ pub const AUTO_IMPORT_BUNDLED: &[&str] = &[
 pub const RUNTIME_BACKED_TYPES: &[(&str, &str)] = &[
     ("http", "HttpRequest"),
     ("http", "HttpResponse"),
-    // The in-flight call of `http.start` (#2631): a shared handle whose last
-    // copy going away cancels the call.
     ("http", "HttpCall"),
 ];
 
@@ -112,7 +100,6 @@ pub fn runtime_backed_eq_surface(name: &str) -> Option<String> {
     runtime_backed_surface(name, "eq")
 }
 
-/// `<module>.__<type_in_snake_case>_<op>` for a runtime-backed `name`.
 fn runtime_backed_surface(name: &str, op: &str) -> Option<String> {
     let owner = runtime_backed_type_owner(name)?;
     let bare = name.rsplit_once('.').map(|(_, b)| b).unwrap_or(name);
@@ -331,11 +318,8 @@ pub fn resolve_ufcs_candidates(method: &str) -> Vec<&'static str> {
     resolve_ufcs_sized_numeric(method)
 }
 
-/// Methods owned by exactly one stdlib module (or a small closed set of
-/// module-native container methods: list/map/set, list/map).
 fn resolve_ufcs_exclusive(method: &str) -> Vec<&'static str> {
     match method {
-        // ── string-only ──
         "trim" | "split" | "pad_start"
         | "starts_with" | "ends_with"
         | "to_upper" | "to_lower" | "capitalize"
@@ -348,7 +332,6 @@ fn resolve_ufcs_exclusive(method: &str) -> Vec<&'static str> {
         | "strip_prefix" | "strip_suffix"
         | "replace_first" | "last_index_of" => vec!["string"],
 
-        // ── list-only ──
         "enumerate"
         | "sort_by" | "unique" | "unique_by"
         | "chunk" | "sum" | "product"
@@ -360,35 +343,25 @@ fn resolve_ufcs_exclusive(method: &str) -> Vec<&'static str> {
         | "push" | "pop"
         | "window" => vec!["list"],
 
-        // ── list + map + set ──
         "fold" | "any" | "all" => vec!["list", "map", "set"],
 
-        // ── list + map ──
         "find" | "partition" | "update" => vec!["list", "map"],
 
-        // ── map-only ──
         "keys" | "values" | "merge" => vec!["map"],
 
-        // ── set-only ──
         "union" | "intersection" | "difference" | "symmetric_difference"
         | "is_subset" | "is_disjoint" => vec!["set"],
 
-        // ── int-only ──
-        // (`to_string` is NOT here: every sized-numeric module declares one,
-        // so it belongs to the sized-numeric table below — see #893.)
         "to_hex"
         | "band" | "bor" | "bxor" | "bnot" | "bshl" | "bshr"
         | "wrap_add" | "wrap_mul" | "rotate_right" | "rotate_left" => vec!["int"],
 
-        // ── float-only ──
         "to_fixed" | "round" | "floor" | "ceil"
         | "is_nan" | "is_infinite" => vec!["float"],
 
-        // ── option-only ──
         "is_some" | "is_none" | "to_result" | "or_else" => vec!["option"],
         "to_list" => vec!["string", "map", "set", "option"],
 
-        // ── result-only ──
         "map_err"
         | "is_ok" | "is_err"
         | "to_err_option" | "to_option" => vec!["result"],
@@ -397,8 +370,6 @@ fn resolve_ufcs_exclusive(method: &str) -> Vec<&'static str> {
     }
 }
 
-/// Methods shared by more than one stdlib module where the caller's type
-/// disambiguates (string/list overlap, numeric overlap, etc).
 fn resolve_ufcs_ambiguous(method: &str) -> Vec<&'static str> {
     let r = resolve_ufcs_ambiguous_string_list(method);
     if !r.is_empty() {
@@ -407,11 +378,8 @@ fn resolve_ufcs_ambiguous(method: &str) -> Vec<&'static str> {
     resolve_ufcs_ambiguous_container(method)
 }
 
-/// Ambiguous methods where the overlap is anchored on `string` and/or `list`
-/// (plus their map/set siblings for the container-shaped ones).
 fn resolve_ufcs_ambiguous_string_list(method: &str) -> Vec<&'static str> {
     match method {
-        // ── ambiguous: string + list ──
         "first" | "last" => vec!["string", "list"],
         "take" | "drop" | "take_end" | "drop_end" => vec!["string", "list"],
         "reverse" => vec!["string", "list"],
@@ -419,64 +387,42 @@ fn resolve_ufcs_ambiguous_string_list(method: &str) -> Vec<&'static str> {
         "join" => vec!["list"],
         "slice" => vec!["string", "list"],
 
-        // ── ambiguous: string + list + map + set ──
         "len" => vec!["string", "list", "map", "set"],
         "length" => vec!["string", "list"],
         "contains" => vec!["string", "list", "map", "set"],
         "is_empty" => vec!["string", "list", "map", "set"],
 
-        // ── ambiguous: string + list + map ──
         "count" => vec!["string", "list", "map"],
 
         _ => vec![],
     }
 }
 
-/// Ambiguous methods anchored on container/numeric overlaps (list+result+
-/// option, list+map+set, int+float, ...) rather than on `string`.
 fn resolve_ufcs_ambiguous_container(method: &str) -> Vec<&'static str> {
     match method {
-        // ── ambiguous: list + result + option ──
         "flat_map" => vec!["list", "result", "option"],
         "unwrap_or" | "unwrap_or_else" => vec!["result", "option"],
         "flatten" | "zip" => vec!["list", "option"],
 
-        // ── ambiguous: list + map + result + option ──
         "map" | "filter" => vec!["list", "map", "set", "result", "option"],
 
-        // ── ambiguous: list + map + set ──
         "insert" => vec!["list", "set"],
         "clear" => vec!["list", "map", "set"],
         "remove" => vec!["map", "set"],
 
-        // ── ambiguous: string + list + map ──
         "get" => vec!["string", "list", "map"],
         "set" => vec!["list", "map"],
 
-        // ── ambiguous: list ──
         "swap" | "sort" | "min" | "max" => vec!["list"],
 
-        // ── ambiguous: int + float ──
         "abs" | "clamp" | "sign" => vec!["int", "float"],
 
         _ => vec![],
     }
 }
 
-/// Methods every sized int / float module provides. The concrete module
-/// (int32, uint8, float32, ...) is picked by the receiver's type at codegen
-/// (`resolve_module_from_ty`).
 fn resolve_ufcs_sized_numeric(method: &str) -> Vec<&'static str> {
     match method {
-        // `to_string` (#893): every sized-numeric module declares one, and
-        // the UFCS resolver reaches this table when `env.functions` has no
-        // entry — which is the case for an embedder that hands the renderer a
-        // bare source (no resolved bundled modules), so `big.to_string()`
-        // reported "undefined method" through the API while the CLI, whose
-        // resolver HAD registered the bundled signatures, accepted it. The
-        // candidate list is only consulted after `builtin_module_for_type`
-        // has already picked the ONE module for the receiver's type, so
-        // listing them together cannot make a call ambiguous.
         "to_string" => vec![
             "int", "float",
             "int8", "int16", "int32", "int64",
@@ -506,13 +452,7 @@ pub fn ordered_stdlib_fns() -> &'static [(&'static str, String, Option<String>)]
     TABLE.get_or_init(|| marked_stdlib_fns("@ordered"))
 }
 
-/// Every bundled stdlib fn declared `@memory_unsafe` (#4008, R-L0-45): it
-/// reads or writes memory at a raw address, or hands out the address that
-/// does, outside Almide's memory-safety guarantee — `ffi.*` and the deprecated
-/// `bytes` raw-pointer spellings. `--profile critical` refuses a call to one
-/// (E100), and an `effect fn` carrying it in a `Pure` effect module is
-/// explained by it (its effect is memory, not a host capability).
-pub fn memory_unsafe_stdlib_fns() -> &'static [(&'static str, String, Option<String>)] {
+pub(crate) fn memory_unsafe_stdlib_fns() -> &'static [(&'static str, String, Option<String>)] {
     use std::sync::OnceLock;
     static TABLE: OnceLock<Vec<(&'static str, String, Option<String>)>> = OnceLock::new();
     TABLE.get_or_init(|| marked_stdlib_fns("@memory_unsafe"))
@@ -539,10 +479,7 @@ pub const FFI_REGION_TYPE: &str = "Region";
 /// on an `@extern` declaration (ADR-0031 D2, D6).
 pub const REGION_ATTR: &str = "region";
 
-/// Every bundled stdlib fn declared `@signals_process` (#4125): it starts no
-/// child but signals or probes a pid, so `[permissions] proc` bounds it as the
-/// `kill` command it used to run. Derived from the one declaration site.
-pub fn signals_process_stdlib_fns() -> &'static [(&'static str, String, Option<String>)] {
+pub(crate) fn signals_process_stdlib_fns() -> &'static [(&'static str, String, Option<String>)] {
     use std::sync::OnceLock;
     static TABLE: OnceLock<Vec<(&'static str, String, Option<String>)>> = OnceLock::new();
     TABLE.get_or_init(|| marked_stdlib_fns("@signals_process"))
@@ -553,9 +490,6 @@ pub fn is_signals_process_stdlib_fn(module: &str, func: &str) -> bool {
     signals_process_stdlib_fns().iter().any(|(m, f, _)| *m == module && f == func)
 }
 
-/// The bundled stdlib fns an attribute `mark` (`"@ordered"`) annotates, by a
-/// text scan of the bundled sources (an attribute block, then the fn it
-/// annotates), with each fn's `@intrinsic` runtime symbol when it has one.
 fn marked_stdlib_fns(mark: &str) -> Vec<(&'static str, String, Option<String>)> {
     let mut out = Vec::new();
     for &module in BUNDLED_MODULES {
@@ -567,8 +501,6 @@ fn marked_stdlib_fns(mark: &str) -> Vec<(&'static str, String, Option<String>)> 
         let mut intrinsic: Option<String> = None;
         for line in src.lines() {
             let line = line.trim_start();
-            // `@ordered`, `@ordered(..)` — not a longer attribute name that
-            // merely starts with the mark
             let marked = line
                 .strip_prefix(mark)
                 .is_some_and(|rest| !rest.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_'));
@@ -577,10 +509,8 @@ fn marked_stdlib_fns(mark: &str) -> Vec<(&'static str, String, Option<String>)> 
             } else if let Some(rest) = line.strip_prefix("@intrinsic(\"") {
                 intrinsic = rest.split('"').next().map(str::to_string);
             } else if line.starts_with('@') || line.starts_with("///") {
-                // another attribute or a doc line between the mark and its fn
             } else if pending {
                 pending = false;
-                // A module-private fn (`local fn`, `mod fn`) carries its mark too.
                 let decl = line.strip_prefix("local ").or_else(|| line.strip_prefix("mod ")).unwrap_or(line);
                 let decl = decl.strip_prefix("effect ").unwrap_or(decl);
                 if let Some(rest) = decl.strip_prefix("fn ") {
@@ -655,11 +585,8 @@ mod ordered_tests {
         assert!(super::is_ordered_runtime_symbol("almide_rt_env___set"));
         assert!(!super::is_ordered_runtime_symbol("almide_rt_env_set"), "a bodied fn's minted symbol is not a declared intrinsic");
         assert!(super::is_ordered_runtime_symbol("almide_rt_process___os_start"));
-        // A shared-memory file is state a sibling arm reads (#4618).
         assert!(super::is_ordered_stdlib_fn("unix", "shm_write"));
         assert!(super::is_ordered_stdlib_fn("unix", "shm_resize"));
-        // reads, output and the clock are not ordered (D3), nor are sockets
-        // between arms (#4618: ω, no ordering promise)
         assert!(!super::is_ordered_stdlib_fn("env", "get"));
         assert!(!super::is_ordered_stdlib_fn("env", "vars"));
         assert!(!super::is_ordered_stdlib_fn("fs", "read_text"));
@@ -667,9 +594,6 @@ mod ordered_tests {
         assert!(!super::is_ordered_stdlib_fn("unix", "shm_read"));
         assert!(!super::is_ordered_stdlib_fn("unix", "connect"));
         assert!(!super::is_ordered_runtime_symbol("almide_rt_env_get"));
-        // Every `kv` function that reads or writes a store is ordered, a read
-        // included: it can observe a sibling arm's write (ADR-0020 §4).
-        // Naming a store reaches nothing.
         for f in ["get", "set", "delete", "take", "update", "incr", "get_secret", "set_secret", "delete_secret", "take_secret", "update_secret"] {
             assert!(super::is_ordered_stdlib_fn("kv", f), "kv.{f}");
         }
@@ -677,9 +601,6 @@ mod ordered_tests {
         assert!(!super::is_ordered_stdlib_fn("kv", "store"));
         assert!(!super::is_ordered_stdlib_fn("kv", "limits"));
         assert!(super::is_ordered_stdlib_fn("process", "run_code"));
-        // A child started with bytes on its stdin, a detached child that
-        // appends to its log (#5129, #5128), and an append that waits for the
-        // disk (#5132) write state a sibling arm can observe.
         assert!(super::is_ordered_stdlib_fn("process", "output_bytes"));
         assert!(super::is_ordered_stdlib_fn("process", "spawn_detached"));
         assert!(super::is_ordered_runtime_symbol("almide_rt_process___os_output_bytes"));
@@ -704,8 +625,6 @@ mod ordered_tests {
         assert!(!super::is_memory_unsafe_stdlib_fn("bytes", "get"));
     }
 
-    /// A per-type requirement names its type in snake case; any other
-    /// requirement is the module function of its own name.
     #[test]
     fn a_per_type_requirement_names_its_type() {
         assert_eq!(super::requirement_fn_name("TcpStream", "__self_read"), "__tcp_stream_read");
@@ -716,8 +635,6 @@ mod ordered_tests {
         assert_eq!(super::requirement_fn_name("Int8", "__trunc"), "__trunc");
     }
 
-    /// #4043: the opt-in is an import a file must WRITE — a module every file
-    /// sees without one would make the gate vacuous.
     #[test]
     fn the_memory_unsafe_opt_in_is_never_auto_imported() {
         let m = super::MEMORY_UNSAFE_OPT_IN;

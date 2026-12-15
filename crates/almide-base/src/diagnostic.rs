@@ -1,12 +1,4 @@
-/// Almide diagnostic: every error includes an actionable fix hint.
-
-// ── "Did you mean?" suggestions ────────────────────────────────
-
-/// Levenshtein edit distance between two strings (case-insensitive).
-/// Public for cross-crate uses that need the raw distance rather than
-/// the threshold-bounded `suggest(...)` helper (e.g. the
-/// `reimpl-lint` pass scans stdlib fn names with a strict `≤ 2` cap).
-pub fn levenshtein(a: &str, b: &str) -> usize {
+pub(crate) fn levenshtein(a: &str, b: &str) -> usize {
     let a: Vec<char> = a.chars().collect();
     let b: Vec<char> = b.chars().collect();
     let (m, n) = (a.len(), b.len());
@@ -40,18 +32,6 @@ pub fn suggest<'a>(name: &str, candidates: impl Iterator<Item = &'a str>) -> Opt
     best.map(|(s, _)| s.to_string())
 }
 
-/// A written name that is a substring of a real one (or the reverse) is a
-/// *remembered-concept* miss rather than a typo, and edit distance charges it
-/// the whole length gap: `get_str` → `get_string` is 3 and `array` →
-/// `get_array` is 4, both at or past a threshold of 3, so neither got a
-/// candidate while the one-character `get_strin` did (#2089). Those are the
-/// misses that actually happen — the writer knew what the function does and
-/// not how it is spelled.
-///
-/// Containment admits them without widening the threshold for unrelated
-/// names. The length gap is capped by the SHORTER of the two so a fragment
-/// cannot glom onto anything that merely contains it: `get` does not suggest
-/// `get_string`, and a long name does not suggest a short substring of itself.
 fn contained(name: &str, candidate: &str) -> bool {
     if name.len() < 3 || candidate.len() < 3 {
         return false;
@@ -138,7 +118,6 @@ impl RepairEdit {
     pub fn apply_to(&self, source: &str) -> Option<String> {
         let (line, col, end_col) = (self.line, self.col, self.end_col);
         if line == 0 || col == 0 || end_col < col { return None; }
-        // Locate the byte range of `line` (1-indexed) within `source`.
         let mut line_start = 0usize;
         let mut cur_line = 1usize;
         for (i, b) in source.bytes().enumerate() {
@@ -152,9 +131,6 @@ impl RepairEdit {
         let line_tail = &source[line_start..];
         let line_end = line_tail.find('\n').map(|i| line_start + i).unwrap_or(source.len());
         let line_slice = &source[line_start..line_end];
-        // Byte offset of the `target`-th char within `line_slice`
-        // (1-indexed). Accepts `target = char_count + 1` as the
-        // exclusive end-of-line marker.
         let col_to_byte = |target: usize| -> Option<usize> {
             match line_slice.char_indices().nth(target - 1) {
                 Some((b, _)) => Some(b),
@@ -208,8 +184,6 @@ pub struct SecondarySpan {
     pub label: String,
 }
 
-// NOTE: This struct is part of the public API consumed by almide/playground.
-// Do not rename fields or remove public methods without updating playground/crate/src/lib.rs.
 #[derive(Debug, Clone)]
 pub struct Diagnostic {
     pub level: Level,
@@ -382,15 +356,6 @@ impl Diagnostic {
         self.with_fix_at(line, col, end_col, snippet, Applicability::MaybeIncorrect)
     }
 
-    /// Shared tail of the two tagged builders. Sets `try_snippet` (display)
-    /// and `try_replace_span` (machine apply) together.
-    ///
-    /// **Span discipline**: a range that cannot name real source — line or
-    /// column 0 (both are 1-indexed), or `end_col < col` — is a guessed
-    /// span, and a guessed span silently rewrites the wrong text. Such a
-    /// range is refused: the snippet degrades to display-only
-    /// (`Unspecified`), so the worst case is a missing fix-it rather than a
-    /// corrupted file.
     fn with_fix_at(
         mut self,
         line: usize,
@@ -480,7 +445,6 @@ impl Diagnostic {
         self
     }
 
-    /// `error[E001]: message` — the first line of every rendering.
     fn headline(&self) -> String {
         let prefix = match self.level {
             Level::Error => "error",
@@ -490,8 +454,6 @@ impl Diagnostic {
         format!("{}{}: {}", prefix, code_str, self.message)
     }
 
-    /// The `  --> file:line:col` / `  at line N` row, or None when the
-    /// diagnostic carries neither a file nor a line.
     fn location_row(&self) -> Option<String> {
         match (&self.file, self.line) {
             (Some(f), Some(l)) => {
@@ -507,8 +469,6 @@ impl Diagnostic {
         }
     }
 
-    /// The `in` / `here:` / `hint:` / `try:` rows, in render order.
-    /// Each is omitted when its field is absent or empty.
     fn push_annotation_rows(&self, out: &mut String) {
         for note in &self.notes {
             out.push_str(&format!("\n  = {}", note));
@@ -537,8 +497,6 @@ impl Diagnostic {
     /// of every other diagnostic is byte-identical to before #1312.
     pub fn try_label_suffix(&self) -> &'static str {
         match self.machine_fix() {
-            // An empty replacement is a deletion — there is no body to
-            // print, so the label has to carry the whole instruction.
             Some((_, _, _, "")) => " delete the highlighted text (machine-applicable — `almide fix` applies it)",
             Some(_) => " (machine-applicable — `almide fix` applies it)",
             None => "",
@@ -553,8 +511,6 @@ impl Diagnostic {
             out.push_str(&row);
         }
         self.push_annotation_rows(&mut out);
-        // #4819: a hidden character quoted into a message or hint is shown as
-        // its escape, like the echoed source line.
         crate::err_text::escape_hidden(&out).into_owned()
     }
 }
@@ -577,18 +533,12 @@ mod apply_try_tests {
 
     #[test]
     fn replaces_bang_with_not() {
-        // source: "if !user_admin then x"
-        //         123456789012345...
-        //            ^            col 4 is `!`, col 5..15 is `user_admin`.
-        // Replace just `!` (col 4..5) with `not `.
         let d = Diagnostic::error("e", "h", "c").with_machine_fix(1, 4, 5, "not ");
         assert_eq!(d.apply_try_to("if !user_admin then x").as_deref(), Some("if not user_admin then x"));
     }
 
     #[test]
     fn replace_whole_token_round_trip() {
-        // Rename `parseInt` → `int.parse`. `parseInt` starts at col 7 and
-        // ends at col 15 (exclusive) in "let x=parseInt(s)".
         let d = Diagnostic::error("e", "h", "c").with_machine_fix(1, 7, 15, "int.parse");
         assert_eq!(d.apply_try_to("let x=parseInt(s)").as_deref(), Some("let x=int.parse(s)"));
     }
@@ -596,15 +546,12 @@ mod apply_try_tests {
     #[test]
     fn replace_on_second_line() {
         let src = "fn main() -> Int =\n    parseInt(s)\n";
-        // Line 2: `    parseInt(s)`. `parseInt` at cols 5..13 exclusive.
         let d = Diagnostic::error("e", "h", "c").with_machine_fix(2, 5, 13, "int.parse");
         assert_eq!(d.apply_try_to(src).as_deref(), Some("fn main() -> Int =\n    int.parse(s)\n"));
     }
 
     #[test]
     fn replace_zero_width_inserts() {
-        // `end_col == col` — insert `snippet` at that column without
-        // deleting anything. Useful for "missing import" style fixes.
         let d = Diagnostic::error("e", "h", "c").with_machine_fix(1, 1, 1, "import json\n");
         assert_eq!(d.apply_try_to("effect fn main() = ...").as_deref(), Some("import json\neffect fn main() = ..."));
     }
@@ -621,21 +568,17 @@ mod apply_try_tests {
         assert!(d.apply_try_to("short").is_none());
     }
 
-    // ── #1312: applicability tagging ──────────────────────────────
-
     #[test]
     fn machine_fix_is_the_only_unattended_read_path() {
         let machine = Diagnostic::error("e", "h", "c").with_machine_fix(1, 4, 5, "not ");
         assert_eq!(machine.try_applicability, Applicability::MachineApplicable);
         assert_eq!(machine.machine_fix(), Some((1, 4, 5, "not ")));
 
-        // A suggestion carries the same exact span but is never applied.
         let suggested = Diagnostic::error("e", "h", "c").with_suggested_fix(1, 4, 5, "not ");
         assert_eq!(suggested.try_applicability, Applicability::MaybeIncorrect);
         assert_eq!(suggested.try_replace_span, Some((1, 4, 5)));
         assert!(suggested.machine_fix().is_none());
 
-        // Display-only stays untagged, so nothing can apply it.
         let display_only = Diagnostic::error("e", "h", "c").with_try("// x -> y\ny");
         assert_eq!(display_only.try_applicability, Applicability::Unspecified);
         assert!(display_only.machine_fix().is_none());
@@ -643,9 +586,6 @@ mod apply_try_tests {
 
     #[test]
     fn a_guessed_span_is_refused_not_applied() {
-        // 1-indexed: line 0 / col 0 cannot name real source, and an
-        // inverted range is nonsense. Each degrades to display-only
-        // instead of rewriting whatever happens to sit at that offset.
         for (line, col, end_col) in [(0usize, 3usize, 5usize), (2, 0, 5), (2, 9, 4)] {
             let d = Diagnostic::error("e", "h", "c").with_machine_fix(line, col, end_col, "boom");
             assert!(d.try_replace_span.is_none(), "guessed span {:?} kept", (line, col, end_col));
@@ -655,8 +595,6 @@ mod apply_try_tests {
         }
     }
 
-    // ── #2149: the structured repair ──────────────────────────────
-
     #[test]
     fn a_span_fix_is_the_repair_primary_and_mirrors_the_flat_fields() {
         let d = Diagnostic::error("e", "h", "c").with_machine_fix(1, 4, 5, "not ");
@@ -664,7 +602,6 @@ mod apply_try_tests {
         assert_eq!((p.line, p.col, p.end_col, p.replacement.as_str()), (1, 4, 5, "not "));
         assert_eq!(p.applicability, Applicability::MachineApplicable);
         assert_eq!(d.repair.as_ref().unwrap().example, None);
-        // The legacy flat view says the same thing.
         assert_eq!(d.try_replace_span, Some((1, 4, 5)));
         assert_eq!(d.try_snippet.as_deref(), Some("not "));
         assert_eq!(d.try_applicability, Applicability::MachineApplicable);
@@ -713,26 +650,14 @@ mod apply_try_tests {
 mod suggest_tests {
     use super::suggest;
 
-    /// #2089. The suggester used to be pure edit distance under a threshold
-    /// of `max(3, len/2)`, which fires on a typo and goes silent on the miss
-    /// that actually happens: a name recalled by meaning rather than by
-    /// spelling. `get_str` sits 3 edits from `get_string` and `array` sits 4
-    /// from `get_array` — both at or past the threshold — while the
-    /// one-character `get_strin` was inside it. Containment closes that.
     #[test]
     fn a_name_contained_in_a_real_one_is_suggested() {
         let json = || ["parse", "stringify", "get_string", "get_int", "get_array", "to_map"].into_iter();
         assert_eq!(suggest("get_str", json()).as_deref(), Some("get_string"));
         assert_eq!(suggest("array", json()).as_deref(), Some("get_array"));
-        // The typo the old threshold already caught stays caught.
         assert_eq!(suggest("get_strin", json()).as_deref(), Some("get_string"));
     }
 
-    /// The guard rails on containment: a fragment must not glom onto every
-    /// name that happens to contain it. The length gap is capped by the
-    /// SHORTER of the two names, so `get` — ambiguous between five
-    /// candidates — stays silent rather than picking one, and a name with no
-    /// relative at all still returns nothing.
     #[test]
     fn containment_stays_silent_on_a_fragment_and_on_a_stranger() {
         let json = || ["parse", "stringify", "get_string", "get_int", "get_array", "to_map"].into_iter();

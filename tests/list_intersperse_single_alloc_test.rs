@@ -1,14 +1,3 @@
-//! wasm `list.intersperse` builds its result with ONE allocation: the length
-//! is known up front (2·len − 1 slots, or none for an empty list), so each
-//! element and separator is stored into place. It used to push slot by slot,
-//! regrowing the result by doubling: 1000 Ints in took 11 allocations and
-//! 40,480 bytes, and how much of the regrowth the allocator could extend in
-//! place depended on the heap, so the stdlib inspection's bytes-moved meter
-//! fit no class (GCE c4-standard-4, develop 595a37476).
-//!
-//! The outputs pin both legs to the same answer, including handle elements
-//! (every slot — each copied element and each separator — holds its own
-//! credit, so the source list and the separator stay whole).
 use std::process::Command;
 
 const SOURCE: &str = r#"fn main() -> Unit = {
@@ -34,8 +23,6 @@ const EXPECTED: &str = r#"[1, 0, 2, 0, 3]
 [true, true, false]
 "#;
 
-/// 1000 Ints in, 1999 out: the range's block (8000 bytes) and the result's
-/// (15,992), nothing else.
 const SIZED: &str = r#"fn main() -> Unit = {
   let xs = list.range(0, 1000)
   let p = list.intersperse(xs, -1)

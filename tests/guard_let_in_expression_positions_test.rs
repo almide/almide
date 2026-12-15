@@ -1,18 +1,3 @@
-//! A failing `guard let` returns from the enclosing FUNCTION in every
-//! expression position (#4678, ALS-ST6 / C-266). A lambda body is the one
-//! boundary: there the else returns from the lambda.
-//!
-//! Before #4678 a block whose value an enclosing expression used — an arm of
-//! a bound `if` / `match`, a condition, a call argument, an operand, an
-//! element, an interpolation part, a range end — made the else its value, and
-//! the fn carried on. The front end now sends that else through the guard's
-//! return channel, and the certified native render hoists the value out of
-//! its expression so the exit stands on the fn's tail chain.
-//!
-//! The program is the cross-target fixture, one fn per position, run for a
-//! succeeding (5) and a failing (-5) input. Each position is held on wasm, on
-//! the certified native render under the ownership certificate with no
-//! fallback to the standard codegen, and in the interpreter.
 #![allow(dead_code)]
 use std::process::Command;
 
@@ -20,8 +5,6 @@ include!("wasm_runtime_test_parts/interp_leg.rs");
 
 const PROGRAM: &str = include_str!("../spec/wasm_cross/guard_let_in_expression_positions.almd");
 
-/// `(position, what n = 5 prints after "after <position>", what n = -5 prints)`.
-/// A position that returns prints no "after" line on the failing input.
 const POSITIONS: &[(&str, &str, &str)] = &[
     ("if_then_arm", "60", "-1"),
     ("if_else_arm", "60", "-1"),
@@ -49,13 +32,11 @@ fn expected() -> String {
         ok.push_str(&format!("after {name}\n{value}\n"));
         fail.push_str(&format!("{left}\n"));
     }
-    // The lambda's else is the lambda's result; its fn carries on.
     ok.push_str("after lambda_body\n60\n");
     fail.push_str("after lambda_body\n-10\n");
     ok + &fail
 }
 
-/// Name the first position whose lines differ, so a regression reads as one.
 fn check(leg: &str, got: &str) {
     let want = expected();
     if got == want {

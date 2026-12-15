@@ -1,9 +1,3 @@
-// Handle liveness for the symbolic native address algebra.
-/// The `Handle`s of reassigned locals that could go stale: some address
-/// derived from the handle (by an offset or `ElemAddr`) is read at or after a
-/// `SetLocal` of the local, or a loop edge can carry such a reassignment to a read
-/// of it. Every other handle of a reassigned local reads the one value the
-/// local holds over the handle's whole live range, as its rendered variable does.
 fn stale_handles(func: &MirFunction) -> BTreeSet<ValueId> {
     let paths = address_branch_paths(&func.ops);
     let compatible = |a: usize, b: usize| paths[a].iter().all(|(id, side)|
@@ -17,8 +11,6 @@ fn stale_handles(func: &MirFunction) -> BTreeSet<ValueId> {
             _ => None,
         })
         .collect();
-    // Only loops that can reassign this base matter. A completed accumulator
-    // loop before Handle cannot invalidate a handle used by a later read loop.
     let mut stack = Vec::new();
     let mut loops = Vec::new();
     for (i, op) in func.ops.iter().enumerate() {
@@ -41,7 +33,6 @@ fn stale_handles(func: &MirFunction) -> BTreeSet<ValueId> {
         if !set_at.iter().any(|(_, l)| *l == x) {
             continue;
         }
-        // The handle and every address derived from it, and where each is last read.
         let mut derived: BTreeSet<ValueId> = BTreeSet::from([*d]);
         let mut last = i;
         let mut reads_at = Vec::new();
@@ -81,10 +72,6 @@ fn stale_handles(func: &MirFunction) -> BTreeSet<ValueId> {
     stale
 }
 
-/// Else's value is read in the then arm; EndIf's value in the else arm.
-/// Keep their operand paths before switching/closing the branch. A write in
-/// one arm cannot invalidate a handle used only by its sibling in the same
-/// iteration. Loop-edge checks stay conservative across iterations.
 fn address_branch_paths(ops: &[Op]) -> Vec<Vec<(usize, bool)>> {
     let mut active = Vec::new();
     let mut paths = Vec::with_capacity(ops.len());
@@ -136,8 +123,6 @@ mod live_tests {
         assert!(!stale(vec![handle(), branch(), assign(), Op::Else { val: None }, read(), Op::EndIf { val: None }]));
         assert!(stale(vec![handle(), branch(), assign(), Op::Else { val: None }, read(), Op::EndIf { val: None }, read()]));
         assert!(stale(vec![handle(), branch(), assign(), read(), Op::Else { val: None }, Op::EndIf { val: None }]));
-        // Re-entering the loop may select a different arm. A handle taken
-        // before the loop must retain the conservative back-edge rejection.
         assert!(stale(vec![handle(), Op::LoopStart, branch(), assign(), Op::Else { val: None }, read(), Op::EndIf { val: None }, Op::LoopEnd]));
         assert!(!stale(vec![Op::LoopStart, handle(), branch(), assign(), Op::Else { val: None }, read(), Op::EndIf { val: None }, Op::LoopEnd]));
     }

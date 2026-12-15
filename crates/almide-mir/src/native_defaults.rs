@@ -1,8 +1,3 @@
-//! Materialize literal defaults from admitted runtime declarations before
-//! native MIR lowering. Omitted arguments are values of the declaration,
-//! not a different self-host implementation (e.g. the short slice form).
-//! Only side-effect-free literals with the exact declared floor type are
-//! admitted here; other defaults keep their existing lowering or refusal.
 use almide_ir::{CallTarget, IrExpr, IrExprKind, IrMutVisitor, IrProgram};
 use almide_lang::{ast::{Decl, ExprKind}, types::Ty};
 use crate::native_floor::{FloorParam, declared};
@@ -28,16 +23,12 @@ fn literal_defaults(module: &str, func: &str, supplied: usize, span: Option<almi
         Decl::Fn { name, params, .. } if name.as_str() == func => Some(params),
         _ => None,
     })?;
-    // Most calls are already complete. Do not resolve runtime bodies merely
-    // to discover that they have no missing default arguments.
     if supplied >= params.len() || params[supplied..].iter().any(|p| p.default.is_none()) { return None; }
     let floor = declared(&format!("{module}.{func}"))?;
     if params.len() != floor.params.len() { return None; }
     params[supplied..].iter().zip(&floor.params[supplied..]).map(|(p, kind)| {
         let default = p.default.as_ref()?;
         let (kind, ty) = match (&default.kind, kind) {
-            // The AST's legacy JSON number rounds through f64. Use the same
-            // raw-token decoder as the frontend, including radix/separators.
             (ExprKind::Int { raw, .. }, FloorParam::Int) => (IrExprKind::LitInt { value: almide_frontend::decode_int_literal(raw) }, Ty::Int),
             (ExprKind::Unary { op, operand }, FloorParam::Int) if op.as_str() == "-" => {
                 let ExprKind::Int { raw, .. } = &operand.kind else { return None };

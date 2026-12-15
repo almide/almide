@@ -1,19 +1,3 @@
-//! Lock for float `%` on the wasm leg (stdlib/float_fmod.almd, #3080), which has
-//! no float remainder instruction: its exact shift-and-subtract remainder must
-//! give native Rust's `%` bit for bit — for Float, and for Float32, whose `%`
-//! is the same exact remainder of the widened operands (C-371).
-//!
-//! The program replays a deterministic xorshift64 stream INSIDE itself and
-//! prints `float.to_bits(x % y)` for every pair, over:
-//!   * every biased exponent pairing class — each x exponent against y at the
-//!     same, one below and far below exponent (the long shift loop), subnormals
-//!     on both sides, and the specials (±0, ±inf, NaN, equal magnitudes);
-//!   * ALMIDE_FMOD_SWEEP_N (default 20,000) pseudo-random bit-pattern pairs;
-//!   * the same pairs rounded to Float32 and taken `%` as Float32.
-//!
-//! The oracle is computed here in Rust. Skips cleanly when the `almide`
-//! binary or a WASM runtime is unavailable.
-
 use std::path::Path;
 use std::process::Command;
 
@@ -58,7 +42,6 @@ fn sweep_n() -> u64 {
     std::env::var("ALMIDE_FMOD_SWEEP_N").ok().and_then(|s| s.parse().ok()).unwrap_or(20_000)
 }
 
-/// The fixed pairs, as f64 bit patterns.
 fn fixed_pairs() -> Vec<(u64, u64)> {
     let specials = [0u64, 1 << 63, 0x7FF0_0000_0000_0000, 0xFFF0_0000_0000_0000, 0x7FF8_0000_0000_0000, 1, 0x000F_FFFF_FFFF_FFFF];
     let mut v = Vec::new();
@@ -76,9 +59,8 @@ fn fixed_pairs() -> Vec<(u64, u64)> {
                 v.push((x, ((e - d) << 52) | 0x0003_1415_9265_3589));
             }
         }
-        v.push((x, 0x0000_0000_0001_2345)); // a subnormal divisor
+        v.push((x, 0x0000_0000_0001_2345));
     }
-    // equal magnitudes: a zero carrying x's sign
     v.push((7.0f64.to_bits(), (-7.0f64).to_bits()));
     v.push(((-7.0f64).to_bits(), 7.0f64.to_bits()));
     v
@@ -93,7 +75,6 @@ fn build_program(n: u64) -> String {
     }
     s.push_str(&format!("  var x = 0 - {}\n", (SEED as i64).unsigned_abs()));
     s.push_str(&format!("  for _ in 0..<{n} {{\n"));
-    // two xorshift64 steps per pair: (first, second)
     let step = "    let a1 = int.bxor(x, int.bshl(x, 13))\n    let b1 = int.bxor(a1, int.band(int.bshr(a1, 7), 144115188075855871))\n    x = int.bxor(b1, int.bshl(b1, 17))\n";
     s.push_str(step);
     s.push_str("    let first = x\n");

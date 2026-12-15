@@ -1,36 +1,3 @@
-//! What KIND of callee a call the program does not define is (decision row
-//! effect.flow-categories). A call the scan cannot resolve to a scanned
-//! function used to charge nothing; each kind now has a rule that derives its
-//! categories from what it really runs, and anything no rule answers for is
-//! UNKNOWN and charged every category (⊤), as an `@extern` is:
-//!
-//! - an output or abort builtin (`println`, `panic`): its D2 leaves;
-//! - a runtime symbol whose head names a classified module: its declaring
-//!   function's categories (`almide_ir::effect::runtime_symbol_effect`);
-//! - a FUNCTION OF THE PROGRAM spelled another way than the scan's resolver
-//!   keys it (a convention method of another module's type, `Order.total`;
-//!   a derived helper named for a module's type) — matched the way the later
-//!   passes link it ([`Callees::program_fns`]): a call of each;
-//! - a CONSTRUCTOR — a variant case of the type the call builds, or the
-//!   type's own name (an opaque or newtype wrapper): it runs nothing, it
-//!   builds a value from arguments the scan already walked;
-//! - a PROTOCOL DISPATCH — a requirement called through a type variable of
-//!   the enclosing generic (`T.__join(xs, sep)`, `h.__self_read(n)` on
-//!   `h: H`): it runs the conformer the instantiation picks, so it is charged
-//!   with the conformer of EVERY concrete type the program holds a value of
-//!   ([`Callees::conformers`]), resolved the way monomorphisation resolves it
-//!   (a built-in or stdlib-owned type: its module's requirement function; a
-//!   user type: its convention method);
-//! - a DERIVED HELPER — a compiler-generated call the self-host registry
-//!   serves under a bare name (the derived Codec's `__err_at`,
-//!   `__decode_option_string`): its bodies' categories
-//!   (`almide_ir::effect::derived_helper_effect`);
-//! - a stdlib function the scan does not hold: its declaration
-//!   (`almide_ir::effect::stdlib_call_effect`, itself ⊤ for a fn no stdlib
-//!   source declares).
-//!
-//! Every rule reads declarations, types or bodies — never a callee's name.
-
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use almide_ir::visit::{walk_expr, walk_stmt, IrVisitor};
@@ -41,35 +8,18 @@ use super::index::Index;
 
 pub(super) type TypedConformer = (Option<String>, Conformer);
 
-/// One conformer a dispatch may run.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Conformer {
-    /// A function the scan holds (a user convention method, or a bundled
-    /// stdlib function); `stdlib` when it is a stdlib module's, whose
-    /// declaration's categories are charged too.
     Scanned { f: FnIx, stdlib: Option<(String, String)> },
-    /// A stdlib function the scan does not hold, judged by its declaration.
     Declared { module: String, func: String },
 }
 
-/// The program-wide facts the callee rules read, built once per solve.
 pub(super) struct Callees {
-    /// Every concrete type the program holds a value of — each subterm of
-    /// every expression, parameter, result and `let` type, aliases expanded
-    /// — as what dispatch reads of it: its owning stdlib module and its name.
     types: BTreeSet<(Option<&'static str>, Option<String>)>,
-    /// Convention methods by their method name: `(type, fn)` for every
-    /// scanned fn declared `Type.method`.
     methods: HashMap<String, Vec<(String, FnIx)>>,
-    /// Variant cases by name: the declared types (bare names) that have it.
     cases: HashMap<String, BTreeSet<String>>,
-    /// The protocols each declared type says it conforms to (`type T: P`),
-    /// by bare names.
     declared: HashMap<String, BTreeSet<String>>,
-    /// Conformer sets already computed, by requirement name.
     memo: RefCell<HashMap<String, Vec<TypedConformer>>>,
-    /// Every scanned fn by its qualified key (`m.f`, or `f` at the root),
-    /// with its module's name and its own declared name.
     keys: Vec<(String, Option<String>, String, FnIx)>,
 }
 
@@ -77,9 +27,6 @@ pub(super) fn last(s: &str) -> &str {
     s.rsplit_once('.').map_or(s, |(_, b)| b)
 }
 
-/// Every type subterm an IR walk sees, each node visited once (a type
-/// shared by reference — the doubling chains the compile budgets bound — is
-/// not unfolded) and each alias expanded once.
 struct Types<'t> {
     out: &'t mut BTreeSet<(Option<&'static str>, Option<String>)>,
     nodes: HashSet<*const Ty>,
@@ -87,8 +34,6 @@ struct Types<'t> {
 }
 
 impl Types<'_> {
-    /// A type the IR holds: each node once (by address — the IR keeps it
-    /// alive for the whole build).
     fn add(&mut self, ty: &Ty) {
         if !self.nodes.insert(ty as *const Ty) {
             return;
@@ -99,9 +44,6 @@ impl Types<'_> {
         }
     }
 
-    /// An alias's expansion: a fresh value no node address can name, walked
-    /// whole — it is the alias's declared target, and each alias inside it
-    /// is expanded once.
     fn add_expanded(&mut self, ty: &Ty) {
         self.record(ty);
         for c in ty.children() {
@@ -192,14 +134,6 @@ impl Callees {
         Callees { types, methods, cases, declared, memo: RefCell::new(HashMap::new()), keys }
     }
 
-    /// The program's own functions a name the scan's resolver did not find
-    /// may call, matched the way the later passes link it: a module-qualified
-    /// spelling either way (`Order.total` is `domain.Order.total`;
-    /// `varlib.Pigment.__strict` is varlib's `Pigment.__strict`), or a fn of
-    /// module `m` whose name is the call's with the qualifier `m.` taken out
-    /// (a derived helper named for a module's type: `__encode_list_varlib.Pigment`
-    /// is varlib's `__encode_list_Pigment`). Loose on purpose: a fn it keeps
-    /// that is never called only widens the charge.
     pub(super) fn program_fns(&self, name: &str) -> Vec<FnIx> {
         let dotted = |long: &str, short: &str| {
             long.len() > short.len() && long.ends_with(short) && long.as_bytes()[long.len() - short.len() - 1] == b'.'
@@ -216,9 +150,6 @@ impl Callees {
             .collect()
     }
 
-    /// Is a call of `name` whose result has type `ret` a constructor — a
-    /// declared variant case of the type it builds, or the type's own name
-    /// (an opaque or newtype wrapper)?
     pub(super) fn is_constructor(&self, name: &str, ret: &Ty) -> bool {
         let built = match ret {
             Ty::Named(n, _) => last(n.as_str()).to_string(),
@@ -232,12 +163,6 @@ impl Callees {
         self.cases.get(case).is_some_and(|tys| tys.contains(&built))
     }
 
-    /// The conformers a requirement `method` called through a type variable
-    /// bounded by `bounds` may run: for every concrete type the program holds
-    /// a value of that may conform — a declared type that says it conforms
-    /// to a bound, or that declares no protocol at all, and every built-in
-    /// type — the function monomorphisation would rewrite the call to, when
-    /// one exists.
     pub(super) fn conformers(&self, ix: &Index<'_>, table: usize, method: &str, bounds: &[String]) -> Vec<TypedConformer> {
         let memo_key = format!("{method}:{}", bounds.join(","));
         if let Some(c) = self.memo.borrow().get(&memo_key) {
@@ -285,8 +210,6 @@ impl Callees {
     }
 }
 
-/// The name a concrete type is dispatched by (monomorphisation's
-/// `ty_to_name`).
 pub(super) fn ty_name(ty: &Ty) -> Option<String> {
     Some(match ty {
         Ty::Named(name, _) => name.to_string(),
@@ -311,9 +234,6 @@ pub(super) fn ty_name(ty: &Ty) -> Option<String> {
     })
 }
 
-/// The type variable a dispatch is called through: `T` of `T.__join` when
-/// `T` is a generic of the enclosing function.
-/// The protocol bounds (bare names) of the type variable `tv` of `func`.
 pub(super) fn bounds_of(tv: &str, func: Option<&IrFunction>) -> Vec<String> {
     func.and_then(|f| f.generics.as_ref())
         .into_iter()

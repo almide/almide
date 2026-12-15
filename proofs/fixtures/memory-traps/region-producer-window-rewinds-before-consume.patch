@@ -1,8 +1,8 @@
 diff --git a/crates/almide-codegen/src/pass_region_window.rs b/crates/almide-codegen/src/pass_region_window.rs
-index 8d11023bd..0b775fb87 100644
+index e45dc05..4a87464 100644
 --- a/crates/almide-codegen/src/pass_region_window.rs
 +++ b/crates/almide-codegen/src/pass_region_window.rs
-@@ -617,6 +617,9 @@ fn twin_produce_arg(mut a: IrExpr, produce: Sym) -> IrExpr {
+@@ -503,6 +503,9 @@ fn twin_produce_arg(mut a: IrExpr, produce: Sym) -> IrExpr {
          *name = twin_name(produce);
          a.ty = Ty::Named(twin_name(enum_name(&a.ty).expect("site enum")), Default::default());
          a.def_id = None;
@@ -13,10 +13,10 @@ index 8d11023bd..0b775fb87 100644
      a
  }
 diff --git a/crates/almide-codegen/src/pass_region_window_native.rs b/crates/almide-codegen/src/pass_region_window_native.rs
-index 64606a3ae..c4caef7d6 100644
+index 7196649..2464a47 100644
 --- a/crates/almide-codegen/src/pass_region_window_native.rs
 +++ b/crates/almide-codegen/src/pass_region_window_native.rs
-@@ -123,12 +123,37 @@ impl WindowRewriter<'_> {
+@@ -121,12 +121,37 @@ impl WindowRewriter<'_> {
              }
              let fa: Vec<IrExpr> = fargs.iter().map(|x| param(x, self.vt)).collect();
              let twin_ty = Ty::Named(twin_name(enum_name(&a.ty)?), Default::default());

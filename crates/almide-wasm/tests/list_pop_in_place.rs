@@ -1,17 +1,3 @@
-//! #3760 — `list.pop` shrinks the list in place on the wasm leg.
-//!
-//! Every pop built a shrunken copy of the whole list (`len - 1` slots,
-//! memory-copied, every handle element re-credited) and wrote it back into
-//! the `mut` receiver, so one pop cost O(n) where native's `Vec::pop` costs
-//! O(1): the stdlib inspection measured the marginal cost doubling with n on
-//! wasm for Int and String elements alike. After the copy-on-write judge has
-//! made the receiver the var's alone, the pop now moves the last slot (and
-//! its credit) into the `some` block and decrements the length.
-//!
-//! The bytes the last 200 of 400 pops request must not grow with the list,
-//! a list another binding holds keeps its elements, and every module
-//! balances.
-
 mod harness;
 use harness::run_wasm;
 
@@ -26,8 +12,6 @@ fn counts(src: &str) -> (String, u64, u64, u64) {
     (r.stdout, c.bytes, c.allocs, c.frees)
 }
 
-/// The inspection's probe shape: `k` steps of `set(0)` then `pop` over a
-/// list of `n` elements built by `build`, each written element `elem`.
 fn program(ty: &str, build: &str, elem: &str, n: u32, k: u32) -> String {
     format!(
         "effect fn main() -> Unit = {{
@@ -58,10 +42,6 @@ fn assert_flat(ty: &str, build: &str, elem: &str) {
     for n in [2000u32, 8000] {
         let (got, out) = step_bytes(ty, build, elem, n);
         assert_eq!(out, format!("400 {}\n", n - 400), "{ty} n={n}");
-        // A per-pop copy requests the whole list on each of the 200 steps
-        // (at least 200 * 4 * 1600 bytes); an in-place pop requests only the
-        // `some` block and whatever the written element itself needs. The
-        // bound is 256 bytes a step, independent of n.
         let bound = 200 * 256;
         assert!(
             got < bound,

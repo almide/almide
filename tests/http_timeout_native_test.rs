@@ -1,16 +1,3 @@
-//! #1561: the native HTTP client's read timeout is CONFIGURABLE via
-//! ALMIDE_HTTP_TIMEOUT_SECS (0 = no timeout — block until the server
-//! answers). The old hardcoded 30 s killed any call to a slow endpoint
-//! (a local-LLM server routinely needs 30-120 s before the first byte)
-//! with the unactionable `read failed: Resource temporarily unavailable
-//! (os error 35)`; the timeout case now names the env var (and, since
-//! ADR-0023 step 2, reads as the timeout class naming the URL).
-//!
-//! Pins BOTH directions fast (no 30 s wait in CI): a 3 s in-test server
-//! against a 1 s timeout must fail with the actionable message, and the
-//! same server under `0` (blocking) must succeed. One compiled binary,
-//! two runs. NATIVE-only by nature (std::net client).
-
 use std::io::{Read, Write as _};
 use std::path::Path;
 use std::process::Command;
@@ -26,8 +13,6 @@ fn almide_bin() -> String {
     "almide".to_string()
 }
 
-/// A one-shot slow HTTP server: accept, drain the request head, sleep,
-/// answer 200. Returns the bound port; serves `n` connections then exits.
 fn spawn_slow_server(sleep_ms: u64, n: usize) -> u16 {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -83,7 +68,6 @@ fn http_read_timeout_is_env_configurable() {
         String::from_utf8_lossy(&out.stderr)
     );
 
-    // 1 s timeout vs a 3 s server: must fail FAST with the actionable message.
     let out = Command::new(&app)
         .env("ALMIDE_HTTP_TIMEOUT_SECS", "1")
         .output()
@@ -95,7 +79,6 @@ fn http_read_timeout_is_env_configurable() {
         "timeout leg must surface the actionable message, got:\n{stdout}"
     );
 
-    // 0 = blocking: the same slow server must succeed.
     let out = Command::new(&app)
         .env("ALMIDE_HTTP_TIMEOUT_SECS", "0")
         .output()

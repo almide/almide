@@ -1,27 +1,9 @@
-//! Run-parity gate (unit 3): the ported interpreter must reproduce the
-//! ORACLE's execution of every wasm_cross / wasm_fail fixture — stdout
-//! (sha256, bash-normalized: NUL bytes stripped, exactly one trailing
-//! newline when nonempty) and exit code. The oracle is the CLI built from
-//! THIS tree — `almide run --target wasm` at HEAD — legitimate as reference
-//! because wasm_cross fixtures are cross-target byte-identical by the
-//! incumbent's own CI definition. This is the new engine joining the
-//! incumbent's 3-way-oracle bench as a measured, not trusted, participant.
-//!
-//! The goldens are not pinned to an old binary: `scripts/check-parity-goldens.sh`
-//! (CI, almide-gates job) regenerates them from the release binary of the
-//! same commit and fails on any diff, so a manifest row can only change by
-//! the CLI's own output changing — never by hand, never from a stale build.
-
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-/// The measured, shrink-only ceilings this gate enforces (see the comment at
-/// their use).
 const BASELINE: &str = "proofs/run-parity-unsupported-baseline.txt";
 
-/// The fixture stem of a manifest row's corpus-relative path — the key of
-/// `proofs/corpus-weights.txt`.
 fn stem_of(rel: &str) -> String {
     std::path::Path::new(rel).file_stem().and_then(|s| s.to_str()).unwrap_or(rel).to_string()
 }
@@ -30,9 +12,6 @@ fn workspace_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().expect("test harness invariant")
 }
 
-/// Mirror the generator's bash normalization: drop NUL bytes (command
-/// substitution ignores them), strip trailing newlines, re-add exactly one
-/// when nonempty.
 fn normalized_hash(stdout: &str) -> String {
     let no_nul: String = stdout.chars().filter(|c| *c != '\0').collect();
     let trimmed = no_nul.trim_end_matches('\n');
@@ -46,8 +25,6 @@ fn wasm_cross_fixtures_run_identically_on_the_interpreter() {
     let golden = root.join("crates/almide-spine/tests/golden");
     let mut manifest: BTreeMap<String, (String, i32)> = BTreeMap::new();
     let text = std::fs::read_to_string(golden.join("spec-run-manifest.txt")).expect("run scripts/gen-run-manifest.sh");
-    // #2405: the `# oracle:` header is read, not skipped — the rows must have
-    // been recorded by the CLI built from this tree (version + `dev`).
     almide_corpus::verify_oracle_header(&root, &text)
         .unwrap_or_else(|e| panic!("spec-run-manifest.txt: {e}"));
     for l in almide_corpus::manifest_rows(&text) {
@@ -59,40 +36,10 @@ fn wasm_cross_fixtures_run_identically_on_the_interpreter() {
     }
     assert!(manifest.len() > 550, "suspiciously small manifest");
 
-    // The interpreter is the incumbent's PRE-codegen oracle: a fixture using
-    // an intrinsic outside its bridge coverage returns Unsupported (exit -2),
-    // and the incumbent's own 3-way gate SKIPS those rather than voting.
-    // Same doctrine here — skipped WITH the reason printed, and the count is
-    // a shrink-only ceiling so coverage can only grow. The ceilings live in
-    // proofs/run-parity-unsupported-baseline.txt (measured, lowered in their
-    // own commit — a ratchet artifact, not a constant next to the code it
-    // judges); a fixture that newly lands in the manifest and is unsupported
-    // must be carried by a bridge extension, not by raising the number.
     let max_unsupported = almide_corpus::ratchet_ceiling(&root, BASELINE, "unsupported");
-    // FuelExhausted (-3) is the interpreter's second distinguished outcome
-    // ("NOT a hang or panic"): the one huge-range fixture hits it, and
-    // effect_tco_err_rewrap pins a TCO the interpreter does not perform on
-    // the err-rewrap path, so it recurses past the interpreter's call-stack
-    // threshold there. That depth bound is now its own outcome,
-    // `StackExhausted` (C-196's defined abort at the interpreter's declared
-    // threshold, exit 1): it is `identical` when its stdout and exit match the
-    // oracle row (a fixture whose every leg overflows), and otherwise the
-    // one-sided C-196 resource class — counted HERE, under the same ceiling,
-    // as tools/xtarget-fuzz's ladder `resource_class` treats it.
     let max_fuel = almide_corpus::ratchet_ceiling(&root, BASELINE, "fuel_exhausted");
 
-    // ALMIDE_CORPUS_SHARD (#2381). The per-fixture verdicts (a mismatch, a
-    // front-end failure) are judged in each slice; the two ceilings are
-    // counts over the WHOLE manifest, and a slice's count judged against the
-    // whole ceiling would pass N times over N fractions — so a slice only
-    // records its counts, and `merge/N` sums the N partials and judges the
-    // sums against the ceilings here, in the same assertions.
     const GATE: &str = "run_parity";
-    // ALMIDE_CI_SLICE (crates/almide-corpus/src/ci_slice.rs): the rows this
-    // run judges, taken before the shard — every row on a full run, the CI
-    // slice otherwise. The two ceilings are whole-manifest counts, so a sliced
-    // run (sharded, merged or not) judges only the per-fixture half; the full
-    // run judges the ceilings.
     let selected: Vec<String> = almide_corpus::select(manifest.keys().cloned().collect(), GATE, |k| k.clone());
     let full = almide_corpus::full_run();
     let shard = almide_corpus::corpus_shard();
@@ -138,15 +85,10 @@ fn wasm_cross_fixtures_run_identically_on_the_interpreter() {
     let mut n_unsupported = 0usize;
     let mut n_fuel = 0usize;
     let mut n_ok = 0usize;
-    // Per-fixture wall, recorded under ALMIDE_CORPUS_WEIGHTS_DIR (#2457) —
-    // the `run_parity` column of proofs/corpus-weights.txt the slices
-    // balance on.
     let mut walls: Vec<(String, std::time::Duration)> = Vec::with_capacity(rows.len());
     for (rel, (want_hash, want_exit)) in rows {
         let text = std::fs::read_to_string(almide_corpus::resolve(&root, rel)).expect("test harness invariant");
         let t0 = std::time::Instant::now();
-        // #3768: each fixture under its own limit, so a hang fails naming
-        // the fixture instead of running into the job's timeout.
         let path = rel.clone();
         let outcome = almide_corpus::run_limited(rel, almide_corpus::FIXTURE_LIMIT, move |stop| {
             almide_spine::s5::run_file_until(&path, &text, Some(stop.flag()))
@@ -162,10 +104,6 @@ fn wasm_cross_fixtures_run_identically_on_the_interpreter() {
                 n_fuel += 1;
             }
             Ok(out) if out.stack_exhausted => {
-                // C-196: the interpreter's stack ran out at ITS threshold. A
-                // vote only where it reproduces the oracle row; a one-sided
-                // exhaustion (the backends recursed deeper, or TCO'd) is the
-                // resource class, never a mismatch and never a pass.
                 if normalized_hash(&out.stdout) == *want_hash && out.exit == *want_exit {
                     n_ok += 1;
                 } else {
@@ -193,8 +131,6 @@ fn wasm_cross_fixtures_run_identically_on_the_interpreter() {
         front_end_failures.len(), front_end_failures[0]
     );
     if let Some(s) = shard {
-        // A slice: record the counts for the merge, judge the per-fixture
-        // half, and leave the ceilings to `merge/N`.
         let counts = [
             format!("identical\t{n_ok}"),
             format!("unsupported\t{n_unsupported}"),
@@ -226,16 +162,6 @@ fn wasm_cross_fixtures_run_identically_on_the_interpreter() {
     );
 }
 
-/// #3809: the sweep's wiring stops a cut fixture. Each step of this loop
-/// copies the list, so its fuel lasts hours (#2611's shape) and only the cut's
-/// stop, reaching the interpreter through `run_file_until`, can end it.
-///
-/// The verdict is WHY the run ended, never how fast. The work reports its own
-/// outcome and the test waits for it. A cold process spends seconds lowering
-/// and building the stdlib pool before the first step; a fixed grace against
-/// that setup is what made the earlier form of this test flaky. `HANG_BACKSTOP`
-/// is not a speed limit: a run that ignored its stop would end only by fuel,
-/// hours later, and the backstop turns that hang into a failure.
 #[test]
 fn a_cut_fixture_stops_its_interpreter_run() {
     const HANG_BACKSTOP: std::time::Duration = std::time::Duration::from_secs(300);
@@ -257,9 +183,6 @@ fn a_cut_fixture_stops_its_interpreter_run() {
     assert_eq!(ended, Ok((-2, almide::interp::STOPPED.to_string())), "the cut run ended, but not by its stop");
 }
 
-/// #3809: a stop already set when the run starts ends it before any program
-/// step, whether the stdlib pool is still cold (the pool wait sees it) or warm
-/// (the interpreter's first step sees it). No clock is involved.
 #[test]
 fn a_run_whose_stop_is_already_set_ends_as_stopped() {
     let src = "fn main() -> Unit = {\n  var s = 0\n  while true {\n    s = s + 1\n  }\n  println(\"${s}\")\n}\n";
@@ -268,11 +191,6 @@ fn a_run_whose_stop_is_already_set_ends_as_stopped() {
     assert_eq!((r.exit, r.stderr.as_str(), r.stdout.as_str()), (-2, almide::interp::STOPPED, ""));
 }
 
-/// #3825: on this leg's recipe (the self-host sources linked into the
-/// program), a user fn spelled like a self-hosted stdlib impl fn runs the
-/// user's body, and the stdlib surface it shadows by spelling still runs the
-/// stdlib's. The expected lines are native's and wasm's (`almide run`, with
-/// and without `--target wasm`).
 #[test]
 fn a_user_fn_spelled_like_a_stdlib_impl_runs_the_users_body() {
     let src = r#"effect fn list_len(xs: List[String], i: Int) -> Int = list.len(xs) + i

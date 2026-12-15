@@ -1,14 +1,3 @@
-//! almide.toml / almide.lock are untrusted input from a cloned repository.
-//!
-//! #4194: they are read only when they are regular files of at most 1 MiB
-//! (`project::PROJECT_FILE_MAX_BYTES`), so a file linked to `/dev/zero` is an
-//! error instead of an allocation that takes the machine's memory, and the
-//! unknown-table warnings cost one scan of the file, not one per warning.
-//!
-//! #4126: a key or string from the manifest is never printed raw. A key with
-//! a terminal escape is refused, and the refusal quotes it escaped; a package
-//! or dependency string holding one is refused before any command prints it.
-
 use std::path::Path;
 use std::process::{Command, Output};
 
@@ -50,9 +39,6 @@ fn a_lock_or_manifest_linked_to_dev_zero_is_refused_not_read() {
     assert!(stderr(&o).contains("almide.toml is not a regular file"), "{}", stderr(&o));
 }
 
-/// The size cap, on a file the old reader accepted: a lock of valid TOML
-/// (comments) just over 1 MiB is refused; a symlink to a regular manifest is
-/// still followed.
 #[test]
 fn a_lock_over_the_cap_is_refused_and_a_symlinked_manifest_is_read() {
     let dir = project(PACKAGE);
@@ -74,10 +60,6 @@ fn a_lock_over_the_cap_is_refused_and_a_symlinked_manifest_is_read() {
     }
 }
 
-/// N unknown tables cost O(N): quadrupling N must not cost anything like the
-/// twelve times a per-warning rescan did (#4194 measured 0.49 s at 20 000
-/// and 5.8 s at 80 000). An unknown table is refused (dialect epoch 17), and
-/// every one is named, so the refusal is the work being timed.
 #[test]
 fn unknown_table_refusals_scale_linearly() {
     let run = |n: usize| {
@@ -90,12 +72,9 @@ fn unknown_table_refusals_scale_linearly() {
         assert!(stderr(&o).contains(&last), "the last unknown table is not named: {}", stderr(&o).lines().last().unwrap_or(""));
         start.elapsed().as_secs_f64()
     };
-    // Warm the binary and the page cache, so the first timed run is not the
-    // one paying for them.
     let _ = run(1_000);
     let small = run(20_000);
     let large = run(80_000);
-    // Linear is ~4x; the per-warning rescan measured ~12x (0.49 s → 5.8 s).
     assert!(large < small * 6.0 + 0.3, "4x the tables took {large:.2}s against {small:.2}s");
 }
 
@@ -121,7 +100,6 @@ fn a_package_or_dependency_string_with_a_control_character_is_refused() {
         assert!(stderr(&o).contains("holds a control or bidi character"), "{}", stderr(&o));
         assert!(!o.stderr.contains(&0x1b) && !o.stderr.contains(&0x07), "{:?}", stderr(&o));
     }
-    // A description may hold a line break.
     let dir = project(&format!("{PACKAGE}description = \"two\\nlines\"\n"));
     let o = check(dir.path());
     assert!(o.status.success(), "{}", stderr(&o));

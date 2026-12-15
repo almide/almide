@@ -1,5 +1,3 @@
-//! Typed closure slots in the existing symbolic address algebra. The MIR's
-//! ownership events and physical slot indices stay unchanged on both targets.
 use super::*;
 use crate::render_native_rec as rec;
 
@@ -24,8 +22,6 @@ fn render_inner(op: &Op, st: &mut AddrState, tys: &mut BTreeMap<ValueId, NTy>, o
         if let Some(i) = st.alloc_rec.get(&dst).copied().filter(|i| rec::closure_sig(*i).is_some()) {
             return Some((|| {
                 tys.insert(dst, NTy::Rec(i));
-                // A closure holding a borrowed capture lives no longer than
-                // its frame (native_capture_borrow).
                 let lends = crate::native_hof::current_fn().is_some_and(|f| crate::native_capture_borrow::lends_block(&f, dst));
                 let spelled = if lends { "__AlmdClosure<'_>".to_string() } else { rec::struct_name(i) };
                 if let Some(elems) = elems {
@@ -49,7 +45,6 @@ fn render_inner(op: &Op, st: &mut AddrState, tys: &mut BTreeMap<ValueId, NTy>, o
             tys.insert(*dst, NTy::I64);
             writeln!(out, "if {} as usize >= {}.len() {{ almide_abort(\"index out of bounds\"); }}", var(*idx), var(*list)).expect("writing to a String cannot fail");
             match crate::render_native_keyed::read_key(*dst) {
-                // A dispatch index the caller may know (render_native_keyed).
                 Some(k) => writeln!(out, "let mut {}: i64 = if K{k} >= 0 {{ K{k} }} else {{ {}.words()[{} as usize] }};", var(*dst), var(*list), var(*idx)).expect("writing to a String cannot fail"),
                 None => writeln!(out, "let mut {}: i64 = {}.words()[{} as usize];", var(*dst), var(*list), var(*idx)).expect("writing to a String cannot fail"),
             }
@@ -58,8 +53,6 @@ fn render_inner(op: &Op, st: &mut AddrState, tys: &mut BTreeMap<ValueId, NTy>, o
     }
     let Op::Prim { kind, dst, args } = op else { return None };
     let ad = *st.addrs.get(args.first()?)?;
-    // The payload read of a borrowed rich capture: the borrow stands for its
-    // wrapper (native_capture_borrow), so the payload is the borrow itself.
     if let (PrimKind::LoadHandle, Some(d)) = (kind, dst) {
         if crate::native_capture_borrow::collapsed(ad.base) && ad.idx.is_none() && ad.off == 20 {
             let t = *tys.get(&ad.base)?;
@@ -116,9 +109,6 @@ fn render_inner(op: &Op, st: &mut AddrState, tys: &mut BTreeMap<ValueId, NTy>, o
                     };
                     writeln!(out, "{}.put({k}, __AlmdCapture::{variant}({value}));", var(ad.base)).expect("writing to a String cannot fail");
                 } else if k >= 2 && ty(tys, rhs) == Some(NTy::Opt) {
-                    // Scalar-Option rewriting replaces Store(Handle(option))
-                    // with Store(option): the native carrier owns no block.
-                    // It still occupies a typed capture, never an i64 word.
                     let variant = rec::capture_variant(NTy::Opt);
                     writeln!(out, "{}.put({k}, __AlmdCapture::{variant}({}));", var(ad.base), var(*rhs)).expect("writing to a String cannot fail");
                 } else {
@@ -131,8 +121,6 @@ fn render_inner(op: &Op, st: &mut AddrState, tys: &mut BTreeMap<ValueId, NTy>, o
     })())
 }
 
-/// A closure slot that holds a borrowed capture (native_capture_borrow):
-/// its read in the lambda, or its store where the closure is built.
 fn lent_slot(st: &AddrState, ad: &Addr, op: &Op, tys: &mut BTreeMap<ValueId, NTy>, out: &mut String) -> Option<Result<(), LowerError>> {
     let Op::Prim { kind, dst, args } = op else { return None };
     let current = crate::native_hof::current_fn()?;

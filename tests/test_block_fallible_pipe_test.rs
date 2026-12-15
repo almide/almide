@@ -1,9 +1,3 @@
-//! #4215: in a `test` block the fallible spelling `xs |> list.map((x) =>
-//! f(x)!)!` stays the plain map (the callback's `!` unwraps), so its outer
-//! `!` is a no-op. The pipe lowering built a `Result` around the collected
-//! `Vec` instead, and the native build failed with
-//! `no method named unwrap found for struct Vec` (rustc E0599).
-
 use std::process::Command;
 
 const SRC: &str = r#"import args

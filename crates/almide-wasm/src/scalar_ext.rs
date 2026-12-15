@@ -1,6 +1,3 @@
-//! Scalar surface extensions (clamp family, float.sign, env.args) —
-//! native intrinsic cells, semantics verbatim from runtime/rs.
-
 use almide_ir::{CallTarget, IrExpr};
 use wasm_encoder::{BlockType, ValType};
 
@@ -20,8 +17,6 @@ impl Emitter<'_> {
             ("int" | "float", "clamp", [n, lo, hi]) => {
                 Some(Lowered::owned(self.lower_scalar_clamp(module.as_str() == "int", n, lo, hi)?))
             }
-            // f64::signum: ±1 by SIGN BIT (so sign(-0) = -1, sign(+0) = 1),
-            // NaN stays NaN.
             ("float", "sign", [n]) => {
                 self.lower_arg(n, Some(FLOAT), ArgMode::Borrow)?;
                 let h = self.hold_f64()?;
@@ -37,8 +32,6 @@ impl Emitter<'_> {
                 self.release_f64();
                 Some(Lowered::scalar(FLOAT))
             }
-            // C-210: NaN OBSERVATION IS CANONICAL — to_bits collapses every
-            // NaN to 0x7FF8000000000000; non-NaN bits stay raw.
             ("float", "to_bits", [x]) => {
                 self.lower_arg(x, Some(FLOAT), ArgMode::Borrow)?;
                 let h = self.hold_f64()?;
@@ -54,21 +47,11 @@ impl Emitter<'_> {
                 self.release_f64();
                 Some(Lowered::scalar(INT))
             }
-            // The smuggling door C-210 tolerates: bits go in RAW (payload
-            // NaNs live internally; only observation canonicalizes).
             ("int", "__bits_to_float", [x]) => {
                 self.lower_arg(x, Some(INT), ArgMode::Borrow)?;
                 self.f.instructions().f64_reinterpret_i64();
                 Some(Lowered::scalar(FLOAT))
             }
-            // IEEE-754 requires sqrt correctly rounded: wasm f64.sqrt and
-            // Rust's `f64::sqrt` are the SAME function, bit for bit — except
-            // the NaN a negative x MANUFACTURES, whose sign is the host's
-            // (x86 -NaN, aarch64 +NaN). That one is the fixed +qNaN
-            // 0x7FF8000000000000 (C-055), as runtime/rs: `select(abs r, r,
-            // -x > x)` — f64.sqrt's NaN carries the canonical payload, `abs`
-            // clears the sign, and `-x > x` (x < 0 without an 8-byte f64
-            // constant) is false for -0.0 and for a NaN x, which pass through.
             ("math", "sqrt", [x]) => {
                 self.lower_arg(x, Some(FLOAT), ArgMode::Borrow)?;
                 let h = self.hold_f64()?;
@@ -85,11 +68,7 @@ impl Emitter<'_> {
             ("float", "max" | "min", [a, b]) => {
                 Some(Lowered::scalar(self.lower_float_min_max(func.as_str() == "max", a, b)?))
             }
-            // Same square-and-multiply (wrapping) + negative-exponent
-            // abort as the `**` operator — one definition, two spellings.
             ("math", "__pow", [b, e]) => Some(Lowered::scalar(self.lower_pow_int(b, e)?)),
-            // `n as f64` IS f64.convert_i64_s (IEEE round-to-nearest-even)
-            // — int.__raw_to_float with the module spelled the other way.
             ("float", "__from_int", [n]) | ("int", "__to_float64", [n]) => {
                 self.lower_arg(n, Some(INT), ArgMode::Borrow)?;
                 self.f.instructions().f64_convert_i64_s();
@@ -115,11 +94,6 @@ impl Emitter<'_> {
                 self.f.instructions().i64_ctz();
                 Some(Lowered::scalar(INT))
             }
-            // The constants, as the constants (#2980): a call to a
-            // zero-argument self-hosted fn per use put a call site in every
-            // loop that names them (listbuild's per-iteration `math.pi()`).
-            // The bits are the ones stdlib/math_float.almd's literals parse
-            // to, which are std's.
             ("math", "pi", []) => {
                 self.f.instructions().f64_const(std::f64::consts::PI.into());
                 Some(Lowered::scalar(FLOAT))
@@ -132,7 +106,6 @@ impl Emitter<'_> {
                 self.lower_float_round(x)?;
                 Some(Lowered::scalar(FLOAT))
             }
-            // f64.ceil is IEEE-exact on both targets.
             ("float", "ceil", [x]) => {
                 self.lower_arg(x, Some(FLOAT), ArgMode::Borrow)?;
                 self.f.instructions().f64_ceil();
@@ -145,8 +118,6 @@ impl Emitter<'_> {
                 let _ = i;
                 Some(Lowered::scalar(BOOL))
             }
-            // Branchless (x ^ (x>>63)) - (x>>63): i64::MIN stays i64::MIN,
-            // the release-build native wrap.
             ("int", "abs", [n]) => {
                 self.lower_arg(n, Some(INT), ArgMode::Borrow)?;
                 let h = self.hold_i64()?;
@@ -164,26 +135,15 @@ impl Emitter<'_> {
         Ok(Some(out))
     }
 
-    /// `float.round` inline (#2980) — stdlib/float_round.almd's exact
-    /// algorithm, op for op, without its two calls: `t = x >= 0 ? floor(x)
-    /// : ceil(x)` (a select; NaN compares false and takes ceil, as the
-    /// self-hosted `if` does), the fraction `|x - t|` is exact, a half or
-    /// more steps `t` one unit away from zero, and the result carries
-    /// `x`'s sign (round(-0.4) = -0.0, as `f64::round`). ±inf and NaN fall
-    /// through unchanged: `inf - inf` is NaN and a NaN compare is false.
     fn lower_float_round(&mut self, x: &IrExpr) -> Result<(), EmitError> {
         self.lower_arg(x, Some(FLOAT), ArgMode::Borrow)?;
         let hx = self.hold_f64()?;
         let ht = self.hold_f64()?;
         let mut i = self.f.instructions();
-        // t = x >= 0 ? floor(x) : ceil(x), as a select — f64.trunc would be
-        // one op, but it is outside the closed set the wasm VM accepts
-        // (#865), and floor/ceil are what the self-hosted body runs.
         i.local_tee(hx).f64_floor();
         i.local_get(hx).f64_ceil();
         i.local_get(hx).f64_const(0.0.into()).f64_ge();
         i.select().local_set(ht);
-        // select(t + copysign(1, x), t, |x - t| >= 0.5)
         i.local_get(ht).f64_const(1.0.into()).local_get(hx).f64_copysign().f64_add();
         i.local_get(ht);
         i.local_get(hx).local_get(ht).f64_sub().f64_abs().f64_const(0.5.into()).f64_ge();
@@ -195,10 +155,6 @@ impl Emitter<'_> {
         Ok(())
     }
 
-    /// T6: an inverted range (float: NaN bounds too, via !(lo<=hi))
-    /// dies with the one-line clamp message; the clamp itself is
-    /// Rust's COMPARISON chain, not wasm min/max — f64::clamp
-    /// keeps -0.0 when lo is +0.0 (compares, never sign-joins).
     fn lower_scalar_clamp(
         &mut self,
         is_int: bool,
@@ -228,7 +184,6 @@ impl Emitter<'_> {
             i.i32_eqz().if_(BlockType::Empty);
             i.i32_const(msg as i32).call(F_EPRINTLN_BLOCK).unreachable();
             i.end();
-            // if n < lo { lo } else if n > hi { hi } else { n }
             let vt = if is_int { ValType::I64 } else { ValType::F64 };
             i.local_get(hn).local_get(hlo);
             if is_int {
@@ -262,10 +217,6 @@ impl Emitter<'_> {
         Ok(want)
     }
 
-    /// NaN-IGNORING min/max (native chain verbatim; C-306 side): one NaN
-    /// yields the OTHER operand, equal operands yield `a` — so
-    /// f64.min/max (NaN-propagating, -0-sign-joining) is wrong on both
-    /// counts and a comparison+select is used instead.
     fn lower_float_min_max(
         &mut self,
         is_max: bool,
@@ -287,11 +238,6 @@ impl Emitter<'_> {
         i.if_(BlockType::Result(ValType::F64));
         i.local_get(ha);
         i.else_();
-        // Strict winner, else the TIE branch. IEEE-754-2019 zero ordering
-        // (C-049, ALS-T23): a ±0 tie resolves by SIGN — min = -0.0, max =
-        // +0.0, commutative — computed as the bitwise OR (min: either
-        // sign bit wins) / AND (max: both must be negative) of the two
-        // payloads, which is the identity on non-zero equal ties.
         i.local_get(ha).local_get(hb);
         if is_max {
             i.f64_gt();
@@ -328,8 +274,6 @@ impl Emitter<'_> {
         Ok(FLOAT)
     }
 
-    /// The int bit family + the 64-bit wrap pair — split from
-    /// lower_scalar_ext for the complexity budget.
     fn lower_int_bitops(
         &mut self,
         func: &str,
@@ -349,14 +293,11 @@ impl Emitter<'_> {
                 };
                 Ok(Some(Lowered::scalar(INT)))
             }
-            // #1423 stage 4: the pure bit family's unary — semantics
-            // verbatim from stdlib/int_wrap.almd (`bnot(n) = bxor(n, -1)`).
             ("bnot", [a]) => {
                 self.lower_arg(a, Some(INT), ArgMode::Borrow)?;
                 self.f.instructions().i64_const(-1).i64_xor();
                 Ok(Some(Lowered::scalar(INT)))
             }
-            // The 64-bit register (R-int-12): i64.add / i64.mul already wrap.
             ("wrap_add" | "wrap_mul", [a, b]) => {
                 self.lower_arg(a, Some(INT), ArgMode::Borrow)?;
                 self.lower_arg(b, Some(INT), ArgMode::Borrow)?;

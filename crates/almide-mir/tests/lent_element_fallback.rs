@@ -1,14 +1,3 @@
-//! `list.get(ts, p) ?? "lit"` over a borrowed `List[String]` parameter: the
-//! element Option is held as the lent element, and the join with a literal
-//! fallback is a borrow when it is only compared or measured — the present
-//! arm is the element itself and the absent arm the literal's own text. A
-//! token test in a parser (`(list.get(ts, p) ?? "") == s`) allocated and
-//! freed a copy of the element on every call before.
-//!
-//! The control: an element that leaves the function (returned, stored in a
-//! list) is still an owned value, made by sharing the element's handle — not
-//! by copying its bytes into a new block.
-
 fn render(src: &str) -> String {
     let src = src.to_string();
     std::thread::Builder::new()
@@ -73,8 +62,6 @@ fn a_defaulted_element_that_escapes_is_an_owned_value_sharing_the_handle() {
     let code = render(SOURCE);
     for name in ["returned", "stored"] {
         let b = body(&code, name);
-        // The join is owned: its fallback is the owned literal, and the
-        // element side is one share of the element's handle.
         assert!(b.contains("AlmideString::from_static("), "{name} must own its fallback:\n{b}");
         assert!(b.contains("Some(v) => v.clone()"), "{name} must share the element's handle:\n{b}");
         assert!(!b.contains("AlmideString::from(v"), "{name} copies the element's bytes:\n{b}");

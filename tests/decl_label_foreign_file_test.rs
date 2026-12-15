@@ -1,13 +1,3 @@
-//! A "defined here" secondary label is drawn only over the file that holds
-//! the declaration (#4271).
-//!
-//! A fn's declaration span is a position in its DECLARING file. E005 on a
-//! stdlib call (`string.replace`) attached that span as a secondary label of
-//! the caller's diagnostic, and the renderer drew it over the caller's file:
-//! an unrelated user line came out as "fn string.replace() defined here".
-//! The same held for a fn of another user module. A fn declared in the file
-//! being checked keeps its label.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -27,7 +17,6 @@ fn scratch(tag: &str) -> PathBuf {
     root
 }
 
-/// `almide check <file>` in `dir`: (succeeded, stdout + stderr).
 fn check(dir: &Path, file: &str) -> (bool, String) {
     let out = Command::new(almide())
         .args(["check", file])
@@ -39,8 +28,6 @@ fn check(dir: &Path, file: &str) -> (bool, String) {
     (out.status.success(), text)
 }
 
-/// Enough filler that the stdlib declaration's line number lands on a line
-/// of this file — the shape of the original report.
 fn filler() -> String {
     (0..400).map(|i| format!("// filler line {i}\n")).collect()
 }

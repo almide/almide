@@ -1,17 +1,3 @@
-//! The matrix floor, stage 1: constructors + shape reads on THIS
-//! backend's layout. A Matrix block is FLAT — payload
-//! `[rows:i32 @0][cols:i32 @4][f64 elements @8, row-major]` — no
-//! row-pointer array (the native Vec-of-rows shape is an implementation
-//! detail; the 2026-08-10 fuzz night showed row headers alone can OOM a
-//! leg, which is exactly why `almide_rt_matrix_dims` bounds the ROW
-//! count alone and not just the product).
-//!
-//! Dims rule (runtime/rs matrix.rs::almide_rt_matrix_dims, verbatim):
-//! negative dimensions clamp to 0 (C-034 signed-clamp / C-161), then
-//! `r > 2^28 || saturating(r*c) > 2^28` aborts in the T6 form —
-//! `Error: matrix dimensions too large` + exit 1 — before any allocator
-//! is asked for anything.
-
 use almide_ir::IrExpr;
 use wasm_encoder::{BlockType, ValType};
 
@@ -21,7 +7,6 @@ use crate::*;
 const MAX_ELEMS: i64 = 1 << 28;
 
 impl Emitter<'_> {
-    /// `matrix.*` module calls (stage 1 set). Ok(None) = not handled here.
     fn lower_matrix_fill_ctor(&mut self, func: &str, r: &IrExpr, c: &IrExpr) -> ArmResult {
         Ok({
             let ones = func == "ones";
@@ -35,10 +20,7 @@ impl Emitter<'_> {
             {
                 let mut i = self.f.instructions();
                 i.local_set(hc);
-                // clamp negatives to 0
                 for h in [hr, hc] {
-                    // select(v1, v2, cond) = cond ? v1 : v2 —
-                    // negative clamps to 0 (C-034/C-161).
                     i.i64_const(0)
                         .local_get(h)
                         .local_get(h)
@@ -47,9 +29,6 @@ impl Emitter<'_> {
                         .select()
                         .local_set(h);
                 }
-                // r > MAX  ||  r*c > MAX (r,c are in [0, 2^63); the
-                // r-bound check makes the product overflow-free:
-                // past it we abort before multiplying)
                 i.local_get(hr).i64_const(MAX_ELEMS).i64_gt_s();
                 i.if_(BlockType::Empty);
                 i.i32_const(msg as i32);
@@ -58,9 +37,6 @@ impl Emitter<'_> {
             {
                 let mut i = self.f.instructions();
                 i.end();
-                // c > MAX / r (r > 0): the DIVISION form the self-host body
-                // spells (stdlib/matrix_core.almd) — the product `r*c > MAX`
-                // wrapped for `ones(2, i64::MAX)` and passed (#1907).
                 i.local_get(hr).i64_const(0).i64_gt_s();
                 i.local_get(hc);
                 i.i64_const(MAX_ELEMS).local_get(hr).i64_const(1).local_get(hr).i64_const(0).i64_gt_s().select().i64_div_s();
@@ -72,16 +48,12 @@ impl Emitter<'_> {
             {
                 let mut i = self.f.instructions();
                 i.end();
-                // rows == 0 forces cols to 0: native's `from_iter`
-                // derives cols from the FIRST ROW, so a rowless
-                // matrix has no cols — `cols(zeros(0, 9))` is 0.
                 i.i64_const(0)
                     .local_get(hc)
                     .local_get(hr)
                     .i64_eqz()
                     .select()
                     .local_set(hc);
-                // alloc 8 + r*c*8
                 i.local_get(hr)
                     .local_get(hc)
                     .i64_mul()
@@ -96,13 +68,6 @@ impl Emitter<'_> {
                 i.local_get(hb).local_get(hc).i32_wrap_i64().i32_store(slot_memarg(4));
             }
             if !ones {
-                // zeros FILLS: `$alloc` hands back freed blocks unzeroed
-                // (#2004 / #2010 made the frees real), so "fresh bump pages
-                // are zero" held only while nothing was freed — a zeros
-                // after a released matrix printed the dead block's cells
-                // (#1423 stage 4, found the day the structural leg took the
-                // matrix ops that free their temporaries). The mat_alloc_out64
-                // / bytes.zeros lesson, met a third time.
                 let mut i = self.f.instructions();
                 i.local_get(hb).i32_const(almide_layout::PAYLOAD as i32 + 8).i32_add();
                 i.i32_const(0);
@@ -110,7 +75,6 @@ impl Emitter<'_> {
                 i.memory_fill(0);
             }
             if ones {
-                // fill r*c f64 ones (ones walks the payload).
                 let cur = self.hold_i32()?;
                 let end = self.hold_i32()?;
                 let mut i = self.f.instructions();
@@ -197,11 +161,6 @@ impl Emitter<'_> {
             self.lower_arg(c, Some(INT), ArgMode::Borrow)?;
             let hc = self.hold_i64()?;
             self.f.instructions().local_set(hc);
-            // The index-domain rule (C-282): `some(value)` in range, `none`
-            // (NULL_ADDR) out of range, NEGATIVE included. Compared as i64
-            // BEFORE any cast, so a negative can never wrap past the test.
-            // The flat layout's rows are uniform, so the header's cols IS
-            // the selected row's width.
             let hres = self.hold_i32()?;
             {
                 let mut i = self.f.instructions();
@@ -252,8 +211,6 @@ impl Emitter<'_> {
             let ragged = self.pool.intern("matrix rows must have equal length");
             let mut i = self.f.instructions();
             i.local_tee(hl);
-            // r = list count; c = the FIRST row's width if any (native
-            // from_iter), else 0.
             i.i32_load(len_memarg()).i32_const(2).i32_shr_u().local_set(hr);
             i.i32_const(0).local_set(hc);
             i.local_get(hr).if_(BlockType::Empty);
@@ -264,11 +221,6 @@ impl Emitter<'_> {
                 .i32_shr_u()
                 .local_set(hc);
             i.end();
-            // #2482: every row must have row 0's width — a ragged list of
-            // lists is not a matrix, and this arm's zero-fill/truncate
-            // reading answered a shape where native asserted (raw panic)
-            // and the incumbent kept the ragged value. Checked BEFORE the
-            // allocation, so no element copy below can outrun its row.
             i.i32_const(0).local_set(hi);
             i.block(BlockType::Empty).loop_(BlockType::Empty);
             i.local_get(hi).local_get(hr).i32_ge_u().br_if(1);
@@ -293,8 +245,6 @@ impl Emitter<'_> {
             i.br(0);
             i.end();
             i.end();
-            // alloc 8 + r*c*8 (i64 math: the ragged-degenerate product
-            // can exceed i32 even though well-formed inputs cannot)
             i.local_get(hr)
                 .i64_extend_i32_u()
                 .local_get(hc)
@@ -309,9 +259,6 @@ impl Emitter<'_> {
                 .local_set(hb);
             i.local_get(hb).local_get(hr).i32_store(slot_memarg(0));
             i.local_get(hb).local_get(hc).i32_store(slot_memarg(4));
-            // Per row, copy its c elements (every row is c wide past the
-            // guard above; the `min` is kept so the copy can never outrun
-            // a row even if the guard is ever moved).
             i.local_get(hb)
                 .i32_const(almide_layout::PAYLOAD as i32 + 8)
                 .i32_add()
@@ -382,8 +329,6 @@ impl Emitter<'_> {
             i.i32_const(0).local_set(hi);
             i.block(BlockType::Empty).loop_(BlockType::Empty);
             i.local_get(hi).local_get(hr).i32_ge_u().br_if(1);
-            // every row is a FRESH List[Float] block (native to_vec
-            // copies; sharing would let a later matrix op alias in)
             i.local_get(hc8).call(F_ALLOC).local_set(hrow);
             i.i32_const(0).local_set(hj);
             i.block(BlockType::Empty).loop_(BlockType::Empty);
@@ -433,14 +378,11 @@ impl Emitter<'_> {
             i.local_tee(hm);
             i.i32_load(slot_memarg(0)).local_set(hr);
             i.local_get(hm).i32_load(slot_memarg(4)).local_set(hc);
-            // either dim 0 → the (0, 0) matrix (native mk(0, 0));
-            // zeroing BOTH makes the header write and the loops uniform
             i.local_get(hr).i32_eqz().local_get(hc).i32_eqz().i32_or();
             i.if_(BlockType::Empty);
             i.i32_const(0).local_set(hr);
             i.i32_const(0).local_set(hc);
             i.end();
-            // r*c is constructor-ceiling-bounded, so i32 math holds
             i.local_get(hr)
                 .local_get(hc)
                 .i32_mul()
@@ -452,9 +394,6 @@ impl Emitter<'_> {
                 .local_set(hb);
             i.local_get(hb).local_get(hc).i32_store(slot_memarg(0));
             i.local_get(hb).local_get(hr).i32_store(slot_memarg(4));
-            // src walks the input row-major once; out[j*r + i] =
-            // in[i*c + j]. A pure permutation — bit-exact against the
-            // kernel by construction, no arithmetic to reassociate.
             i.local_get(hm)
                 .i32_const(almide_layout::PAYLOAD as i32 + 8)
                 .i32_add()
@@ -512,9 +451,6 @@ impl Emitter<'_> {
             let hk = self.hold_i32()?;
             let mut i = self.f.instructions();
             i.local_set(hv);
-            // A REDUCTION over a row: its empty-sum identity is 0.0,
-            // so an out-of-range (or negative) row ANSWERS it — never
-            // aborts (C-282, the accessor/reduction split).
             i.f64_const(0.0.into()).local_set(hs);
             i.local_get(hr).i64_const(0).i64_ge_s();
             i.local_get(hr);
@@ -522,7 +458,6 @@ impl Emitter<'_> {
             i.i64_lt_s();
             i.i32_and();
             i.if_(BlockType::Empty);
-            // n = min(cols, vec count)
             i.local_get(hm).i32_load(slot_memarg(4)).local_set(hn);
             i.local_get(hv).i32_load(len_memarg()).i32_const(3).i32_shr_u().local_set(hk);
             i.local_get(hn)
@@ -540,8 +475,6 @@ impl Emitter<'_> {
             i.i32_const(0).local_set(hk);
             i.block(BlockType::Empty).loop_(BlockType::Empty);
             i.local_get(hk).local_get(hn).i32_ge_u().br_if(1);
-            // s += row[k] * vec[k]: mul-then-add, k ascending —
-            // exactly the native scalar loop (no fma, no reassociation)
             i.local_get(hs);
             i.local_get(hsrc).local_get(hk).i32_const(3).i32_shl().i32_add();
             i.f64_load(raw8());
@@ -581,7 +514,6 @@ impl Emitter<'_> {
             ("to_lists", [m]) => self.lower_matrix_to_lists(m)?,
             ("transpose", [m]) => self.lower_matrix_transpose(m)?,
             ("row_dot" | "dot_row", [m, r, v]) => self.lower_matrix_row_dot(m, r, v)?,
-            // Kernel families, shape-grouped (name split in the subs).
             (
                 "from_bytes_f32_le" | "from_bytes_f16_le" | "from_bytes_f64_le",
                 [a, b, c, d],
@@ -592,7 +524,6 @@ impl Emitter<'_> {
     }
 }
 
-/// Raw absolute-address f64 access (block bases are 4-aligned, hint 2).
 fn raw8() -> wasm_encoder::MemArg {
     wasm_encoder::MemArg { offset: 0, align: 2, target: wasm_encoder::MemArgTarget::Memory(0), ordering: None }
 }

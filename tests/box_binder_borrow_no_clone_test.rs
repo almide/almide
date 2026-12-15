@@ -1,15 +1,3 @@
-//! #2582: a pattern binder off a `Box`'d variant field, passed to a callee
-//! that BORROWS its parameter at a non-last use, is borrowed — never cloned
-//! first. The clone deep-copied the whole subtree per call (`depth(&*(l.clone()))`),
-//! 466,254 native allocations against 1,844 on wasm for the issue's program.
-//!
-//! The defect was not specific to an `if` condition: any non-last use of the
-//! binder took the clone, and the borrow could not strip it because it sat
-//! under the box deref (`Borrow(Deref(Clone(l)))`). So the cells are the
-//! positions a non-last use can take — an `if` condition, a `let` initializer,
-//! an `and` operand, a binop operand, a `match` subject, a `while` condition —
-//! plus a control where the binder IS moved by a sibling argument after the
-//! borrow, which must keep its (move-side) clone and still build.
 use std::process::Command;
 
 const PROGRAM: &str = r#"
@@ -55,9 +43,6 @@ effect fn main() -> Unit = {
 
 const BORROWING: &[&str] = &["depth", "in_let", "in_and", "in_binop", "in_subject", "in_while"];
 
-/// The compiler, with the ownership certifier (#2231) armed: CI runs this
-/// test with the RELEASE compiler, where the certifier is off by default, and
-/// `moved_after`'s C4 (#4292) only ever failed a debug build.
 fn almide() -> Command {
     let mut c = Command::new(std::env::var("ALMIDE_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_almide").to_string()));
     c.env("ALMIDE_CERTIFY_OWNERSHIP", "fail");
@@ -93,10 +78,6 @@ fn a_box_binder_at_a_borrowing_call_is_not_cloned() {
             "`{name}` clones a box-bound binder to pass it to a borrowing callee (#2582):\n{body}"
         );
     }
-    // #4292: `moved_after` clones `l` for its owned slot either way (the
-    // borrowing sibling reads it afterwards), so `t` is borrowed — owned, the
-    // ownership certifier refused it (C4) — and the copy is the boxed value,
-    // read through the reference the borrowed match binds.
     let moved = body_of(&rust, "moved_after");
     assert!(moved.contains("fn moved_after(t: &Tree)"), "`moved_after` owns a param its body only reads (#4292):\n{moved}");
     assert!(moved.contains("(*(*l)).clone()"), "`moved_after` copies the box, not its value (#4292):\n{moved}");
@@ -123,7 +104,5 @@ fn the_box_binder_program_runs_in_a_handful_of_allocations() {
         .find_map(|f| f.strip_prefix("allocs="))
         .and_then(|n| n.parse().ok())
         .unwrap_or_else(|| panic!("unparsable allocation report: {line}"));
-    // The output equals the wasm leg's (1,634 allocations there). Native is
-    // ~3.5k with the fix; with the per-call subtree clone it was ~2.5 million.
     assert!(allocs < 20_000, "native made {allocs} allocations (~2.5M with the #2582 clone): {line}");
 }

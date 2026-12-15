@@ -1,12 +1,3 @@
-//! #1622: `effect fn` protocol methods with `mut self` reached through a
-//! generic bound lower on the structural wasm leg in BOTH halves — the
-//! never-err half (#1622) and the can-err half (#1576's ruling:
-//! `(T, Buf)` rides the ok payload only, the err propagates before any
-//! write-back). The cross-target value parity is pinned by
-//! spec/wasm_cross/effect_mut_generic_port.almd (never-err) and
-//! spec/wasm_cross/mut_param_effect_can_err.almd (can-err); this gate pins
-//! that the wasm leg lowers both halves itself.
-
 use std::path::Path;
 use std::process::Command;
 
@@ -43,8 +34,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// The same shape with a direct err arm in the GENERIC fn — the can-err
-/// half, admitted by #1576's ruling (the tuple rides the ok payload only).
 const CAN_ERR: &str = r#"protocol Store { effect fn put(mut self: Self, k: String) -> Unit }
 
 type Mem: Store = { ks: List[String] }
@@ -90,8 +79,6 @@ fn never_err_effect_mut_method_via_bound_lowers_structurally() {
     let expected = String::from_utf8_lossy(&native.stdout).to_string();
     assert_eq!(expected, "1 [\"a\"]\n");
 
-    // Forced-structural: a wall is a hard error, so success proves the
-    // structural leg itself lowered the shape (#1622's decline is gone).
     let forced = Command::new(almide_bin())
         .args(["run", path.to_str().unwrap(), "--target", "wasm"])
         .env("ALMIDE_WASM_SKIP_STOCK_AUDIT", "1")
@@ -128,8 +115,6 @@ fn can_err_half_lowers_structurally_under_the_1576_ruling() {
     let expected = String::from_utf8_lossy(&native.stdout).to_string();
     assert_eq!(expected, "1 [\"a\"]\n");
 
-    // Forced-structural: a wall is a hard error, so success proves the
-    // structural leg lowered the can-err shape itself.
     let forced = Command::new(almide_bin())
         .args(["run", path.to_str().unwrap(), "--target", "wasm"])
         .env("ALMIDE_WASM_SKIP_STOCK_AUDIT", "1")

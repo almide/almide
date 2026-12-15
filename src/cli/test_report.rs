@@ -1,43 +1,9 @@
-//! Structured `almide test` failure reporting — the agent feedback surface.
-//!
-//! Measured reality (FeedbackEval, arXiv 2504.06939): TEST-failure feedback
-//! repairs better than compiler errors (repair@1 57.9% vs 49.2%), and the
-//! winning format is *structured data + a one-line hint*, not prose. This
-//! module turns whatever a failing test binary printed into that shape:
-//!
-//! ```text
-//! FAILED spec/lang/x_test.almd
-//!   test: string mismatch
-//!   at:   spec/lang/x_test.almd:4
-//!   hint: line 2 differs
-//!   diff: -expected +found
-//!       line one
-//!     - line TWO
-//!     + line two
-//!       line three
-//! ```
-//!
-//! Two failure spellings reach it, and both are parsed here rather than
-//! anywhere else:
-//!
-//! 1. the T18 abort block (`Error: assertion failed` + `at:`/`expected:`/
-//!    `found:` lines) — an assert in a plain `fn` called from a test body,
-//!    byte-identical on both targets (C-153);
-//! 2. libtest's panic payload for an assert INSIDE a `test` block, whose
-//!    macro carries the `.almd` source line (`at line N`) so the report can
-//!    name the source instead of the generated `main.rs`.
-//!
-//! Everything downstream (the human-readable render, the diff, `--json`) is
-//! computed from one [`TestFailure`] record, so the two channels cannot drift.
-
 use crate::{err, err_no_nl};
 
 /// A finished test file: its path, its exit code, and its captured stdout and
 /// stderr, kept apart (empty when the file never got as far as running).
 pub type TestRun = (String, i32, String, String);
 
-/// The flags `almide test` passes a native (libtest) test binary itself —
-/// everything else in its argv is the `--run` pattern.
 const HARNESS_FLAGS: [&str; 2] = ["--nocapture", "--test-threads=1"];
 
 /// The argv for a native (libtest) test binary.
@@ -128,7 +94,6 @@ pub fn libtest_counts(output: &str) -> Option<TestCounts> {
             })
             .unwrap_or(0)
     };
-    // `N passed` sits after the `ok.` / `FAILED.` verdict in the first field.
     let passed = line
         .split(';')
         .next()
@@ -148,15 +113,10 @@ pub fn harness_filter(program_args: &[String]) -> Option<&str> {
     program_args.iter().find(|a| !HARNESS_FLAGS.contains(&a.as_str())).map(String::as_str)
 }
 
-/// The libtest path of a test fn the native emitter wrote (`mod tests`, the
-/// walker's `rust_safe_fn_name` of the IR name — `test_name_map`'s left side).
 fn libtest_path(mangled: &str) -> String {
     format!("tests::{mangled}")
 }
 
-/// A test fn name no emitted test can have (no Almide test fn is spelled in
-/// the `__almide_` space): its path is what `--exact` gets when `--run` selected nothing,
-/// so the binary runs zero tests and still reports what it filtered out.
 const NO_TEST_SELECTED: &str = "__almide_run_selected_no_test";
 
 /// Run one native (libtest) test binary for `file` the way `almide test`
@@ -183,12 +143,6 @@ pub fn run_native_test_binary(file: &str, bin: &std::path::Path, program_args: &
     run_native_test_binary_in(file, bin, program_args, None)
 }
 
-/// [`run_native_test_binary`] for a file whose tests sit in the run's one
-/// binary (#4441) under `module`'s prefix. The run selects that file's tests
-/// only, so the file runs in a process of its own as before; the prefix is
-/// taken back out of what the binary printed, and the other files' tests out
-/// of its filtered-out count, so the report reads as the file's own binary's
-/// did.
 pub(crate) fn run_native_test_binary_in(
     file: &str,
     bin: &std::path::Path,
@@ -206,8 +160,6 @@ pub(crate) fn run_native_test_binary_in(
     let fn_prefix = module.map(|m| m.fn_prefix().to_string()).unwrap_or_default();
     let mut args: Vec<String> = HARNESS_FLAGS.iter().map(|f| f.to_string()).collect();
     match filter {
-        // The source could not be enumerated (it does not parse — the build
-        // has already failed then): libtest's own matching is all there is.
         Some(p) if names.is_empty() && module.is_none() => args.push(p.to_string()),
         Some(_) if !names.is_empty() => {
             args.push("--exact".to_string());
@@ -216,7 +168,6 @@ pub(crate) fn run_native_test_binary_in(
             }
             args.extend(selected.iter().map(|(m, _)| libtest_path(&format!("{prefix}{m}"))));
         }
-        // The run's binary holds every file's tests: select this file's.
         _ if module.is_some() => args.push(format!("tests::{prefix}__")),
         _ => {}
     }
@@ -225,8 +176,6 @@ pub(crate) fn run_native_test_binary_in(
     let module_env = std::ffi::OsString::from(&prefix);
     let mut env: Vec<(&str, &std::ffi::OsStr)> = vec![("ALMIDE_TEST_LEDGER", ledger.as_os_str())];
     if module.is_some() {
-        // A `testing.assert_aborts` child re-executes the binary by its
-        // entry's test path, which carries the file's prefix.
         env.push(("ALMIDE_TEST_MODULE", module_env.as_os_str()));
     }
     let (mut code, mut stdout, mut stderr) = super::run::run_binary_captured_io_env(bin, &args, &env);
@@ -255,10 +204,6 @@ pub(crate) fn run_native_test_binary_in(
     (code, stdout, stderr)
 }
 
-/// What a file's own binary would have printed, from its run of the run's
-/// one binary: test paths without the file's prefixes (its tests' path, then
-/// their bare fn names), and libtest's `N filtered out` without the other
-/// files' tests.
 fn unmerge_output(text: &str, prefixes: &[&str], others: usize) -> String {
     let text = prefixes.iter().fold(text.to_string(), |t, p| t.replace(p, ""));
     if !text.contains("filtered out") {
@@ -285,7 +230,6 @@ fn unmerge_output(text: &str, prefixes: &[&str], others: usize) -> String {
     out
 }
 
-/// A fresh scratch path for one binary's completion ledger.
 fn native_test_log_path() -> std::path::PathBuf {
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -327,7 +271,6 @@ pub fn report_test_failure_io(file: &str, stdout: &str, stderr: &str, show_all: 
     let source = almide::source_overlay::read_to_string(file).unwrap_or_default();
     let failures = parse(file, &source, &output);
     if failures.is_empty() {
-        // The raw transcript already holds everything the program printed.
         report_test_failure(file, &output);
         return;
     }
@@ -434,13 +377,9 @@ impl TestFailure {
     }
 }
 
-/// Indent every line after the first, so a multi-line value cannot be mistaken
-/// for a new `key:` field by whatever reads the report next.
 fn indent_continuation(v: &str) -> String {
     v.replace('\n', "\n    ")
 }
-
-// ── Parsing ─────────────────────────────────────────────────────────────────
 
 /// Every failure in one test binary's combined output, in SOURCE ORDER.
 ///
@@ -459,16 +398,6 @@ pub fn parse(file: &str, source: &str, output: &str) -> Vec<TestFailure> {
     out
 }
 
-/// libtest's failure payloads, in EITHER framing:
-///
-/// - captured (`---- <path> stdout ----` … payload), and
-/// - `--nocapture` (`thread '<path>' panicked at <loc>:` … payload), which is
-///   how `almide test` runs the harness — libtest DISCARDS the captured buffer
-///   when a test exits the process, so the T18 abort of an `assert` in a plain
-///   `fn` called from a test body printed nothing at all under capture.
-///
-/// Only one framing is present in a given run; trying the captured one first
-/// keeps the reporter working if the flag is ever dropped.
 fn parse_libtest(file: &str, names: &[(String, String)], output: &str) -> Vec<TestFailure> {
     let lines: Vec<&str> = output.lines().collect();
     let captured = collect_blocks(&lines, block_header);
@@ -484,7 +413,6 @@ fn parse_libtest(file: &str, names: &[(String, String)], output: &str) -> Vec<Te
         .collect()
 }
 
-/// Every `(test path, payload)` whose block opens on a line `header` accepts.
 fn collect_blocks<'a>(
     lines: &[&'a str],
     header: fn(&'a str) -> Option<&'a str>,
@@ -497,9 +425,6 @@ fn collect_blocks<'a>(
             continue;
         };
         i += 1;
-        // The captured framing puts a blank line and libtest's panic banner
-        // between the header and the payload; the `--nocapture` framing has the
-        // banner AS the header. Skipping both leaves exactly the payload.
         while i < lines.len() && (lines[i].trim().is_empty() || panic_header(lines[i]).is_some()) {
             i += 1;
         }
@@ -512,21 +437,16 @@ fn collect_blocks<'a>(
     out
 }
 
-/// `---- tests::__test_almd_x stdout ----` → `tests::__test_almd_x`.
 fn block_header(line: &str) -> Option<&str> {
     line.strip_prefix("---- ")?.strip_suffix(" stdout ----")
 }
 
-/// `thread 'tests::__test_almd_x' panicked at <generated>.rs:L:C:` →
-/// `tests::__test_almd_x`. The location in that banner is the EMITTED Rust, not
-/// the `.almd` an agent can edit, so it is dropped with the banner.
 pub(super) fn panic_header(line: &str) -> Option<&str> {
     let rest = line.strip_prefix("thread '")?;
     let end = rest.find('\'')?;
     line.contains(" panicked at ").then(|| &rest[..end])
 }
 
-/// Any line that can only belong to the harness, never to a payload.
 pub(super) fn is_block_end(line: &str) -> bool {
     line.starts_with("---- ")
         || line == "failures:"
@@ -537,9 +457,6 @@ pub(super) fn is_block_end(line: &str) -> bool {
         || line.trim().is_empty()
 }
 
-/// Turn one panic payload into a [`TestFailure`]. Rust's own assertion macros
-/// print `assertion \`left == right\` failed[: <msg>]` + `  left:` / ` right:`,
-/// and the `<msg>` is the `at line N` the builtin-lowering pass injected.
 fn classify(file: &str, payload: &[String]) -> TestFailure {
     if let Some(f) = repr_assert(file, payload) {
         return f;
@@ -553,16 +470,12 @@ fn classify(file: &str, payload: &[String]) -> TestFailure {
         op: op.into(),
         expected: None,
         found: None,
-        // A payload this reporter does not understand keeps ALL of its lines.
         message: if op == "panic" { payload.join("\n") } else { message },
     };
     if !matches!(op, "assert_eq" | "assert_ne") {
         return base;
     }
     let Some((left, right)) = operand_pair(&payload[1..]) else { return base };
-    // `assert_ne` fails on EQUAL operands: the expectation is the negation, and
-    // spelling it `!= <r>` is what makes the pair read as a claim rather than
-    // as two identical values.
     let expected = if op == "assert_ne" { format!("!= {right}") } else { right };
     TestFailure { expected: Some(expected), found: Some(left), ..base }
 }
@@ -571,13 +484,6 @@ fn classify(file: &str, payload: &[String]) -> TestFailure {
 /// (#4107): its expected/found are that repr's text, shown as they are.
 pub const DECLARED_REPR: &str = "(declared repr)";
 
-/// An in-test `assert_eq` / `assert_ne` over a type with a declared repr
-/// somewhere inside (#4107). The frontend lowers it to the harness
-/// `assert(cond, msg)` with `msg` = `assert_eq[ (declared repr)]` +
-/// `\n  expected: <r>\n  found: <l>`, both rendered through the declared
-/// repr; the payload ends with the injected ` (at line N)`. When the type
-/// itself declares its repr the pair is never field-diffed: a field diff is
-/// the structural renderer, which that type opted out of.
 fn repr_assert(file: &str, payload: &[String]) -> Option<TestFailure> {
     let (op, own) = harness_head(payload.first()?.as_str())?;
     let rest: Vec<&str> = payload[1..].iter().map(|l| l.as_str()).collect();
@@ -603,8 +509,6 @@ fn repr_assert(file: &str, payload: &[String]) -> Option<TestFailure> {
     })
 }
 
-/// The header of the harness form's message: `(op, the type itself declares
-/// its repr)`, or None for any other line.
 fn harness_head(head: &str) -> Option<(&'static str, bool)> {
     match head {
         "assert_eq" => Some(("assert_eq", false)),
@@ -615,10 +519,6 @@ fn harness_head(head: &str) -> Option<(&'static str, bool)> {
     }
 }
 
-/// `(op, message)` for a panic payload's first line. The site marker the
-/// builtin-lowering pass injected is STRIPPED from the message — it is already
-/// reported on the `at:` line, and repeating it is the prose FeedbackEval
-/// measures as noise.
 fn head_op(head: &str) -> (&'static str, String) {
     match head.split(" failed").next() {
         Some("assertion `left == right`") => return ("assert_eq", head.to_string()),
@@ -634,13 +534,10 @@ fn head_op(head: &str) -> (&'static str, String) {
     }
 }
 
-/// A payload that is NOTHING but the injected site (a bare `assert(cond)`).
 fn site_only(head: &str) -> bool {
     head.strip_prefix("at line ").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// `  left: <v>` / ` right: <v>` — `left` runs until the ` right: ` marker,
-/// `right` to the end, so a multi-line `Debug` value survives intact.
 fn operand_pair(rest: &[String]) -> Option<(String, String)> {
     let split = rest.iter().position(|l| l.starts_with(" right: "))?;
     let left = rest.first()?.strip_prefix("  left: ")?;
@@ -651,7 +548,6 @@ fn operand_pair(rest: &[String]) -> Option<(String, String)> {
     Some((l.join("\n"), r.join("\n")))
 }
 
-/// `… at line 42` → `42`.
 fn site_line(head: &str) -> Option<usize> {
     let at = head.rfind("at line ")?;
     head[at + "at line ".len()..]
@@ -660,20 +556,11 @@ fn site_line(head: &str) -> Option<usize> {
         .ok()
 }
 
-/// The T18 abort block (C-153), byte-identical on native and wasm:
-/// ```text
-/// Error: assertion failed
-///   at: line 7
-///   expected: 3
-///   found: 4
-/// ```
 fn parse_t18(file: &str, output: &str) -> Vec<TestFailure> {
     let mut out = Vec::new();
     let lines: Vec<&str> = output.lines().collect();
     for (i, l) in lines.iter().enumerate() {
         let l = strip_libtest_progress(l);
-        // The snapshot block (#1314) is the same record under its own header,
-        // so the report can carry the accept hint for it alone.
         let op = if let Some(head) = l.strip_prefix("Error: assertion failed") {
             if head.starts_with(": ") { "assert" } else { "assert_eq" }
         } else if l.starts_with("Error: snapshot mismatch") {
@@ -690,10 +577,6 @@ fn parse_t18(file: &str, output: &str) -> Vec<TestFailure> {
             found: None,
             message: l.trim_start_matches("Error: ").to_string(),
         };
-        // The harness form of an in-test `assert_eq` / `assert_ne` (#4262) on
-        // a wasm test lane: `Error: assertion failed: assert_eq[ (declared
-        // repr)]`, its `at:` line after `found:`. It reads back as the record
-        // the native lane's payload gives (`repr_assert`).
         if let Some((hop, own)) = l.strip_prefix("Error: assertion failed: ").and_then(harness_head) {
             f.op = hop.into();
             f.message = if own { DECLARED_REPR.to_string() } else { String::new() };
@@ -704,32 +587,16 @@ fn parse_t18(file: &str, output: &str) -> Vec<TestFailure> {
     out
 }
 
-/// libtest prints `test <name> ... ` WITHOUT a newline before it runs the
-/// test, and the abort's `process.exit(1)` leaves that fragment on stdout.
-/// The captured text is stdout followed by stderr, so whether the T18 header
-/// starts its own line depends on whether libtest's partial line was flushed
-/// before the abort — usually it was not, and the header parsed; when it
-/// was, the line read `test tests::x ... Error: snapshot mismatch`, the
-/// block went unrecognised, and the report fell back to the raw output
-/// without the accept hint (one queue run in three, PR #1892). The fragment
-/// is libtest's, not the program's: strip it and read the header behind it.
 fn strip_libtest_progress(l: &str) -> &str {
     if !l.starts_with("test ") {
         return l;
     }
-    // Three interleavings reach here: `... Error:` (the fragment flushed
-    // before the abort), `... okError:` (the PREVIOUS test's verdict flushed
-    // without its newline — one queue run, PR #2038), and the plain line.
     let Some(pos) = l.find(" ... ") else { return l };
     let tail = &l[pos + " ... ".len()..];
     let tail = tail.strip_prefix("ok").filter(|t| t.starts_with("Error: ")).unwrap_or(tail);
     if tail.starts_with("Error: ") { tail } else { l }
 }
 
-/// The `  key: value` tail of a T18 block. `expected` ends where `  found: `
-/// begins; `found` runs to the END OF THE OUTPUT — the desugar orders the
-/// fields that way precisely so the one field with no terminator is last, and
-/// the abort's `process.exit(1)` guarantees nothing is printed after it.
 fn fill_t18_fields(f: &mut TestFailure, rest: &[&str]) {
     let end = rest.iter().position(|l| is_block_end(l)).unwrap_or(rest.len());
     let body = &rest[..end];
@@ -741,10 +608,6 @@ fn fill_t18_fields(f: &mut TestFailure, rest: &[&str]) {
     if v < e {
         return;
     }
-    // `found` ends at a trailing `  at: line N` (the harness form puts the
-    // site last). Only the block's LAST line is that site: an
-    // `assert_aborts` found carries the nested abort's own message, whose
-    // `at: line N` is part of the value (#4798: the report cut it there).
     let found_end = match body.last() {
         Some(l) if body.len() > v + 1 && l.starts_with("  at: line ") => body.len() - 1,
         _ => body.len(),
@@ -762,18 +625,6 @@ fn join_field(lines: &[&str], key: &str) -> String {
     v.join("\n")
 }
 
-// ── Test-name recovery ──────────────────────────────────────────────────────
-
-/// `(mangled, original)` for every test fn the source lowers to: the emitted
-/// Rust name and the `test "…"` label (`"<test> / <case>"` per `where` case).
-///
-/// Read from the PARSED program through the enumeration lowering names its test
-/// fns from (`lower::test_fn_names`), never from source lines: each name
-/// carries its test's ordinal (#3488), so a line scan that mistook a heredoc
-/// line for a test, or missed a `where` case, would shift every later
-/// ordinal. The mangle is applied to the whole IR name, prefix and ordinal
-/// included, exactly as the walker does — the #1721 hash suffix is computed
-/// over it.
 pub(super) fn test_name_map(source: &str) -> Vec<(String, String)> {
     let tokens = almide::lexer::Lexer::tokenize(source);
     let Ok(program) = almide::parser::Parser::new(tokens).parse() else { return Vec::new() };
@@ -783,16 +634,10 @@ pub(super) fn test_name_map(source: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-/// The Rust walker's fn-name sanitizer, forward-applied — THE walker's own
-/// implementation, not a copy (#1721: the private copy here had already
-/// drifted from walker/mod.rs, and the injective non-ASCII hash suffix must
-/// agree byte-for-byte or every non-ASCII test name stops resolving).
 fn mangle(name: &str) -> String {
     almide_codegen::walker::rust_safe_fn_name(name)
 }
 
-/// `tests::__test_almd_string_mismatch` → `string mismatch` when the source
-/// offers a match, else the mangled tail (still better than the full path).
 pub(super) fn display_name(names: &[(String, String)], raw: &str) -> String {
     let tail = raw.rsplit("::").next().unwrap_or(raw);
     let name = names
@@ -800,12 +645,8 @@ pub(super) fn display_name(names: &[(String, String)], raw: &str) -> String {
         .find(|(m, _)| m == tail)
         .map(|(_, orig)| orig.clone())
         .unwrap_or_else(|| almide::ir::test_label(tail).to_string());
-    // #4819: a name written with a `\u{202E}` escape holds the raw character;
-    // the report (human and --json) shows it escaped.
     almide_base::err_text::escape_hidden(&name).into_owned()
 }
-
-// ── Diffing ─────────────────────────────────────────────────────────────────
 
 /// A unit-wise diff of two rendered values. The unit is chosen by SHAPE —
 /// string lines, list items, record fields — so one differ serves all three
@@ -815,10 +656,7 @@ pub struct Diff {
     ops: Vec<(char, String)>,
 }
 
-/// Above this many units the quadratic LCS is not worth it (and the rendered
-/// diff would be unreadable anyway) — fall back to the plain value pair.
 const MAX_UNITS: usize = 600;
-/// Rendered diff rows before elision.
 const MAX_ROWS: usize = 30;
 
 impl Diff {
@@ -867,7 +705,6 @@ impl Diff {
     }
 }
 
-/// Split a rendered value into diffable units, or `None` for a scalar.
 fn units(v: &str) -> Option<(&'static str, Vec<String>)> {
     let t = v.trim();
     if let Some(s) = unquote_debug(t) {
@@ -879,8 +716,6 @@ fn units(v: &str) -> Option<(&'static str, Vec<String>)> {
     if let Some(inner) = record_body(t) {
         return Some(("field", split_top_level(inner)));
     }
-    // An assert operand is C-418-escaped (#4262): a multi-line string reads
-    // `one\ntwo` on one line, and still diffs line by line.
     if !v.contains('\n') && v.contains("\\n") {
         return Some(("line", v.split("\\n").map(|l| l.to_string()).collect()));
     }
@@ -891,14 +726,12 @@ fn lines_of(s: &str) -> Vec<String> {
     s.split('\n').map(|l| l.to_string()).collect()
 }
 
-/// `Point { x: 1, y: 2 }` → `x: 1, y: 2`.
 fn record_body(t: &str) -> Option<&str> {
     let open = t.find(" { ")?;
     let inner = t[open + 3..].strip_suffix(" }")?;
     (!t[..open].contains(' ')).then_some(inner)
 }
 
-/// Rust `Debug` string → its contents. `None` when `t` is not one.
 fn unquote_debug(t: &str) -> Option<String> {
     let inner = t.strip_prefix('"')?.strip_suffix('"')?;
     let mut out = String::new();
@@ -920,7 +753,6 @@ fn unquote_debug(t: &str) -> Option<String> {
     Some(out)
 }
 
-/// Split on top-level `, ` — nesting brackets and quoted strings are opaque.
 fn split_top_level(inner: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut depth = 0i32;
@@ -953,8 +785,6 @@ fn split_top_level(inner: &str) -> Vec<String> {
     out
 }
 
-/// Longest-common-subsequence diff — deterministic for a fixed input pair,
-/// which is what makes two runs of a suite diffable against each other.
 fn lcs_diff(a: &[String], b: &[String]) -> Vec<(char, String)> {
     let (n, m) = (a.len(), b.len());
     let mut dp = vec![vec![0usize; m + 1]; n + 1];
@@ -993,7 +823,6 @@ mod counts_tests {
         assert_eq!(libtest_counts(out), Some(TestCounts { ran: 2, filtered_out: 0 }));
     }
 
-    /// The distinction the whole issue turns on: zero ran, but a pattern is why.
     #[test]
     fn a_filtered_run_reports_what_it_excluded() {
         let out = "running 0 tests\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s\n";
@@ -1008,8 +837,6 @@ mod counts_tests {
         assert_eq!(libtest_counts(out), Some(TestCounts { ran: 2, filtered_out: 0 }));
     }
 
-    /// A binary that dies before libtest prints its tally leaves no count to
-    /// read; inventing one would be worse than reporting zero.
     #[test]
     fn a_run_without_a_summary_line_has_no_counts() {
         assert_eq!(libtest_counts("running 1 test\nthread panicked\n"), None);
@@ -1073,8 +900,6 @@ mod tests {
         assert_eq!(fs[0].found.as_deref(), Some("one\ntwo"));
     }
 
-    /// #4798: an assert_aborts found holds the nested abort's message, its
-    /// own `at: line` included; only a trailing site line ends the value.
     #[test]
     fn t18_found_keeps_a_nested_aborts_site_line() {
         let out = "Error: assertion failed\n  at: line 7\n  expected: abort containing \"x\"\n  found: abort \"Error: assertion failed\n  at: line 9\n  expected: hello!\n  found: hello\n\"\n";
@@ -1100,8 +925,6 @@ mod tests {
 
     #[test]
     fn t18_header_glued_to_libtest_progress_still_parses() {
-        // stdout ended mid-line (`test x ... ` flushed, no newline) and stderr's
-        // block followed it in the captured text.
         let out = "running 3 tests\ntest tests::__test_a ... Error: snapshot mismatch\n  at: line 10\n  expected: item 1\nitem 2\n  found: item 1\nitem 2\nitem 3\n";
         let fs = parse("plain_test.almd", "", out);
         assert_eq!(fs.len(), 1, "{fs:?}");
@@ -1111,16 +934,12 @@ mod tests {
         assert_eq!(fs[0].found.as_deref(), Some("item 1\nitem 2\nitem 3"));
         let r = fs[0].render();
         assert!(r.contains("accept: snapshot drift — run `almide test --update-snapshots plain_test.almd`"), "{r}");
-        // A program line that merely mentions the words is not a header.
         assert!(parse("f.almd", "", "note: Error: snapshot mismatch is what it prints\n").is_empty());
-        // The previous test's `ok` verdict flushed without its newline and the
-        // header followed it directly (one queue run, PR #2038).
         let glued = "running 3 tests\ntest tests::__test_a ... okError: snapshot mismatch\n  at: line 10\n  expected: item 1\nitem 2\n  found: item 1\nitem 2\nitem 3\n";
         let fs = parse("plain_test.almd", "", glued);
         assert_eq!(fs.len(), 1, "{fs:?}");
         assert_eq!(fs[0].line, Some(10));
         assert!(fs[0].render().contains("accept: snapshot drift"), "{}", fs[0].render());
-        // `test x ... ok` alone is a verdict line, not a header.
         assert!(parse("f.almd", "", "test tests::__test_a ... ok\n").is_empty());
     }
 
@@ -1130,9 +949,6 @@ mod tests {
         assert_eq!(parse("m.almd", "", out)[0].op, "assert_ne");
     }
 
-    /// #4262: an in-test `assert_eq` reaches the report as the harness form on
-    /// both test lanes, a libtest payload on native and a T18-shaped block on
-    /// wasm; both read back as one record, operands as printed (escaped).
     #[test]
     fn the_harness_form_reads_back_alike_on_both_test_lanes() {
         let native = "---- tests::__test_almd_0000_t stdout ----\n\
@@ -1202,8 +1018,6 @@ assert_eq\n  expected: x\n  found: A\\u{1b}[31mB\\u{202e}C\\nD (at line 3)\n";
         assert_eq!(f.expected.as_deref(), Some("User { name: b }"));
         assert_eq!(f.found.as_deref(), Some("User { name: a }"));
         assert_eq!(f.render(), "  at:   m.almd:7\n  expected: User { name: b }\n  found:    User { name: a }\n");
-        // A type with a declared repr only INSIDE it keeps the field diff,
-        // over text the declaration already rendered.
         let nested: Vec<String> = ["assert_eq", "  expected: L { u: \"b\", pw: Secret(***) }", "  found: L { u: \"a\", pw: Secret(***) } (at line 3)"]
             .iter().map(|s| s.to_string()).collect();
         assert!(classify("m.almd", &nested).render().contains("diff: -expected +found"));
@@ -1280,8 +1094,6 @@ assert_eq\n  expected: x\n  found: A\\u{1b}[31mB\\u{202e}C\\nD (at line 3)\n";
         let names = test_name_map(src);
         assert_eq!(names[0].0, "__test_almd_0000_a__plus__b_fast");
         assert_eq!(display_name(&names, "tests::__test_almd_0000_a__plus__b_fast"), "a + b (fast)");
-        // #1721: a non-ASCII name round-trips through the injective mangle
-        // (hash computed over the PREFIXED spelling, matching the walker).
         let jp = "test \"b: 失敗表示は日本語名で出る\" {\n}\n";
         let names_jp = test_name_map(jp);
         let mangled = names_jp[0].0.clone();

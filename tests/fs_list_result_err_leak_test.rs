@@ -1,8 +1,3 @@
-//! `fs.read_lines`, `fs.list_dir` and `fs.walk` on a path that does not
-//! exist leave no heap block live on wasm. Their shared result assembly
-//! (`fs_result_string_list`) allocated the Ok list before knowing the
-//! status, and the Err path returned without releasing it: one block per
-//! failed call. Found by the fuzzer's sandboxed effect campaign (tier E1).
 use std::process::Command;
 
 #[test]

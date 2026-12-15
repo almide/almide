@@ -1,11 +1,3 @@
-//! xtarget-fuzz seed=4023 index=34: `list.join[T: Text]` called with
-//! `T = Option[Int]` and `list.product[A: Numeric]` with `A = List[Float]`
-//! passed `almide check`, then the native build panicked in ResolveCalls on
-//! the unresolvable `option.__join` / `list.__product` dispatch. The bound
-//! check skipped every type without a conformance-table name, so a
-//! container, tuple or function type satisfied any bound. Such a type never
-//! conforms to a non-derivable built-in protocol; the checker now says so,
-//! on both legs, while the primitive instantiations keep running.
 use std::process::Command;
 
 fn almide(args: &[&str], file: &std::path::Path) -> std::process::Output {

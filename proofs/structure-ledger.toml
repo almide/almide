@@ -6,7 +6,7 @@
 #   orphan-fn    a function nothing names (value = lines)
 # Gated by tools/almide-gates structure: a count may not grow and a named row
 # may not be added. A shrink passes; take it up with --update.
-# pub-unused 740, split-file 95, orphan-file 3 (1318 lines), orphan-fn 12 (242 lines)
+# pub-unused 727, split-file 95, orphan-file 3 (1231 lines), orphan-fn 12 (226 lines)
 [[row]]
 kind  = "orphan-file"
 key   = "crates/almide-codegen/src/generated/matrix_desugar_gen.rs"
@@ -18,11 +18,11 @@ value = 797
 [[row]]
 kind  = "orphan-file"
 key   = "crates/almide-codegen/src/pass_lambda_type_lookup.rs"
-value = 493
+value = 406
 [[row]]
 kind  = "orphan-fn"
 key   = "crates/almide-codegen/src/template.rs::rust_templates_inline"
-value = 113
+value = 98
 [[row]]
 kind  = "orphan-fn"
 key   = "crates/almide-frontend/src/stdlib.rs::builtin_effect_fns"
@@ -62,7 +62,7 @@ value = 15
 [[row]]
 kind  = "orphan-fn"
 key   = "crates/almide-types/src/types/mod.rs::all_children_recursive"
-value = 7
+value = 6
 [[row]]
 kind  = "orphan-fn"
 key   = "crates/almide-wasm/tests/fuzz_differential.rs::gen_program_for_probe"
@@ -70,15 +70,15 @@ value = 3
 [[row]]
 kind  = "pub-unused"
 key   = "almide-anchor-check"
-value = 14
+value = 13
 [[row]]
 kind  = "pub-unused"
 key   = "almide-base"
-value = 22
+value = 21
 [[row]]
 kind  = "pub-unused"
 key   = "almide-codegen"
-value = 129
+value = 127
 [[row]]
 kind  = "pub-unused"
 key   = "almide-corpus"
@@ -98,19 +98,19 @@ value = 1
 [[row]]
 kind  = "pub-unused"
 key   = "almide-frontend"
-value = 154
+value = 153
 [[row]]
 kind  = "pub-unused"
 key   = "almide-gpu-run"
-value = 5
+value = 4
 [[row]]
 kind  = "pub-unused"
 key   = "almide-interp"
-value = 9
+value = 8
 [[row]]
 kind  = "pub-unused"
 key   = "almide-ir"
-value = 36
+value = 35
 [[row]]
 kind  = "pub-unused"
 key   = "almide-layout"
@@ -122,7 +122,7 @@ value = 4
 [[row]]
 kind  = "pub-unused"
 key   = "almide-mir"
-value = 147
+value = 143
 [[row]]
 kind  = "pub-unused"
 key   = "almide-optimize"

@@ -1,4 +1,3 @@
-//! #2109: invalid range positions explain the grammar without unsafe fix-its.
 use almide::{lexer::Lexer, parser::Parser};
 
 #[test]

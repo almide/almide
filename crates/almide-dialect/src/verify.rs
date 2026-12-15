@@ -1,10 +1,3 @@
-//! Dialect verifier — checks well-formedness of the lowered Module.
-//!
-//! Catches issues that would be bugs in the IR→dialect converter:
-//! - Undefined ValueId references
-//! - DialectType::Unknown surviving past lowering
-//! - Empty blocks without terminators
-
 use std::collections::HashSet;
 use crate::{Module, Block, ValueId};
 use crate::ops::*;
@@ -59,8 +52,6 @@ fn verify_block(
     }
 }
 
-/// Verify a single operation: record its result (if any), flag Unknown
-/// result types, and recurse into any nested regions it carries.
 fn verify_op(
     op: &Operation,
     ctx: &str,
@@ -77,7 +68,6 @@ fn verify_op(
         });
     }
 
-    // Recursively verify nested regions
     match &op.kind {
         OpKind::ComputedCallOp { .. } | OpKind::AllocVar { .. }
         | OpKind::LoadVar { .. } | OpKind::StoreVar { .. } => {}

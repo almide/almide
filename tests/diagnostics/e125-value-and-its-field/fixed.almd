@@ -1,0 +1,12 @@
+type Log = { lines: List[String], n: Int }
+
+fn note(mut log: Log) -> Unit = {
+  log.n = log.n + 1
+  list.push(log.lines, "x")
+}
+
+fn main() -> Unit = {
+  var log: Log = Log { lines: [], n: 0 }
+  note(log)
+  println("${log.n} ${log.lines}")
+}

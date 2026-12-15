@@ -33,10 +33,6 @@ pub const fn almide_rem_magic(d: i64) -> (i64, u32) {
 
 pub struct AlmideRemConst<const D: i64>;
 
-// `{ D }`, not `D`: a generic argument is read as a TYPE first, so a user
-// record named `D` in the same crate made this `E0747` on every build that
-// inlines the runtime (the cargo path: cross builds, matrix programs, native
-// deps). Found by the Miri harness, which builds that way (#4009).
 impl<const D: i64> AlmideRemConst<{ D }> {
     pub const MAGIC: (i64, u32) = almide_rem_magic(D);
 }
@@ -47,8 +43,6 @@ impl<const D: i64> AlmideRemConst<{ D }> {
 /// fix-ups, a longer chain than the signed multiply it stands for.
 #[inline(always)]
 pub fn almide_mulhs(a: i64, b: i64) -> i64 {
-    // Miri cannot run inline assembly, so under Miri the portable form runs
-    // on x86_64 too (#4009): the nightly Miri job is on x86_64 Linux.
     #[cfg(all(target_arch = "x86_64", not(miri)))]
     {
         let hi: i64;

@@ -1,18 +1,6 @@
-//! `[permissions]` is a property of the program, not of the target (#3275).
-//!
-//! The capability gate ran in the native build pipeline and in `check`, but
-//! `build --target wasm` and `run --target wasm` never called it, so a project
-//! that allows only `Env` built a wasm module that read a file. Both build
-//! routes now pass through `compile_driver::optimize_gate_and_link`, which
-//! runs the gate on the same post-optimize, pre-mono IR. These tests pin that
-//! the same project gets the same verdict, with the same text, on both
-//! targets.
-
 use std::path::Path;
 use std::process::{Command, Output};
 
-/// The #3275 repro: the read happens in a lambda built by an effect fn and
-/// called from a pure one, so only the effect inference (not E006) sees it.
 const READS_A_FILE: &str = "import fs\n\n\
     effect fn make() -> (String) -> String = (p) => fs.read_text(p) ?? \"\"\n\n\
     fn use_it(f: (String) -> String) -> String = f(\"notes.txt\")\n\n\
@@ -36,7 +24,6 @@ fn stderr(o: &Output) -> String {
     String::from_utf8_lossy(&o.stderr).to_string()
 }
 
-/// The violation report, without whatever a route prints around it.
 fn violations(o: &Output) -> Vec<String> {
     stderr(o)
         .lines()
@@ -62,7 +49,6 @@ fn a_disallowed_effect_is_refused_by_the_native_and_the_wasm_build_alike() {
     assert!(!td.path().join("app.wasm").exists(), "the refused wasm build still wrote its module");
     assert_eq!(violations(&native), violations(&wasm), "the two targets must report the same violations");
 
-    // `run --target wasm` builds through the same route, and must not run the read.
     let run = almide(td.path(), &["run", "main.almd", "--target", "wasm"]);
     assert!(!run.status.success(), "`run --target wasm` ran the read:\n{}", stderr(&run));
     assert!(!String::from_utf8_lossy(&run.stdout).contains("noted"), "`run --target wasm` printed the file");

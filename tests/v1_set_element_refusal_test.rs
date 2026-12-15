@@ -1,9 +1,3 @@
-//! A Set whose element is a List of Floats holds real floats on the verified
-//! native route and compares them with the collection key equality (ALS-C11,
-//! C-466); a Float two runtime containers deep has no native form and the
-//! native build route refuses it with E081. An Option of an exact element is
-//! exact (`Set[Option[Int]]`).
-
 use std::process::Command;
 
 fn walled_reason(tag: &str, src: &str) -> String {
@@ -25,7 +19,6 @@ fn walled_reason(tag: &str, src: &str) -> String {
     stderr
 }
 
-/// A `Set[List[Float]]` renders on the verified route (ALS-C11).
 #[test]
 fn a_set_of_float_lists_renders_on_the_verified_route() {
     let err = walled_reason(
@@ -37,9 +30,6 @@ fn a_set_of_float_lists_renders_on_the_verified_route() {
     assert!(!err.contains("walled"), "{err}");
 }
 
-/// A Float two runtime containers deep in the element rides a lane no key
-/// equality reads: the native build route refuses the set with E081 before
-/// anything is rendered.
 #[test]
 fn a_set_of_nested_float_lists_is_refused_by_the_native_route() {
     let dir = std::env::temp_dir().join(format!("almide_set_refusal_floats_{}", std::process::id()));
@@ -62,8 +52,6 @@ fn a_set_of_nested_float_lists_is_refused_by_the_native_route() {
     assert!(stderr.contains("error[E081]: fn `has` holds a `Set[List[List[Float]]]`, which has no implementation on the native target"), "{stderr}");
 }
 
-/// An Option's `==` is its payload's, so a `Set[Option[Int]]` has an exact
-/// element equality and renders on the verified route (#4006).
 #[test]
 fn a_set_of_options_renders_on_the_verified_route() {
     let err = walled_reason(

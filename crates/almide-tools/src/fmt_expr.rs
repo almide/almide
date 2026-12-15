@@ -1,19 +1,8 @@
 thread_local! {
-    /// #1404: the expression-comment bindings for the program being formatted.
-    ///
-    /// A thread_local rather than a parameter because `fmt_expr` has ~70 call
-    /// sites across this file and `fmt.rs`, and threading a map through all of
-    /// them is exactly the kind of mechanical edit where ONE missed site drops
-    /// a comment silently — the failure this feature exists to prevent. Scoped
-    /// by `with_expr_comments` so it can never outlive one format run, and the
-    /// crate already uses this idiom (`bundled_borrow_at`'s per-fn cache).
     static EXPR_COMMENTS: std::cell::RefCell<std::collections::HashMap<ExprId, ExprComments>> =
         std::cell::RefCell::new(std::collections::HashMap::new());
 }
 
-/// Run `f` with `map` installed as the active expression-comment table, then
-/// restore. Nested calls are not expected, but restoring rather than clearing
-/// keeps one format run from blanking another's table if they ever are.
 pub(crate) fn with_expr_comments<R>(map: &std::collections::HashMap<ExprId, ExprComments>, f: impl FnOnce() -> R) -> R {
     let prev = EXPR_COMMENTS.with(|c| c.replace(map.clone()));
     let r = f();
@@ -21,25 +10,14 @@ pub(crate) fn with_expr_comments<R>(map: &std::collections::HashMap<ExprId, Expr
     r
 }
 
-/// The comments bound to `id`, if any.
 fn comments_for(id: ExprId) -> Option<ExprComments> {
     EXPR_COMMENTS.with(|c| c.borrow().get(&id).cloned())
 }
 
-/// #1326: does the source break its line right after `id`, with a comment
-/// that made the break load-bearing — an end-of-line `//` on the operand's
-/// line, or own-line comments between it and its continuation?
 fn has_continuation_comments(id: ExprId) -> bool {
     comments_for(id).is_some_and(|a| !a.line_trailing.is_empty() || !a.line_between.is_empty())
 }
 
-/// Print the continuation break after a node carrying #1326 comments: the
-/// end-of-line ones on the node's line, a newline, each own-line one on its
-/// own line, then the continuation indent (one level in from `depth`) —
-/// the parent prints the operator or `.` link right after. The break is what
-/// keeps a `//` from commenting out the rest of the expression; re-reading
-/// the output finds the same comments in the same gap, so the attachment is
-/// stable across passes.
 fn fmt_continuation_break(out: &mut String, id: ExprId, depth: usize) {
     let Some(a) = comments_for(id) else { return };
     for c in &a.line_trailing {
@@ -57,11 +35,6 @@ fn fmt_continuation_break(out: &mut String, id: ExprId, depth: usize) {
 }
 
 fn fmt_expr(out: &mut String, expr: &Expr, depth: usize) {
-    // #1404: a bound comment brackets its node's rendering, on the side it was
-    // written. Both go inline — a leading one before the node, a trailing one
-    // after — because that is where the author put them and fmt is
-    // idempotent-by-contract: re-reading this output must re-attach them to the
-    // same node.
     let attached = comments_for(expr.id);
     if let Some(a) = &attached {
         for c in &a.leading {
@@ -78,18 +51,6 @@ fn fmt_expr(out: &mut String, expr: &Expr, depth: usize) {
     }
 }
 
-/// Render an expression.
-///
-/// Split into five EXHAUSTIVE groups by shape — leaf, wrapper (a fixed prefix or
-/// suffix around one child), infix, the value-shaped compounds, and the
-/// block-shaped forms that already have their own helpers. Each group returns
-/// `bool` (handled / not mine) instead of `Option`, so the compiler still
-/// cannot warn about a dropped arm; instead the `debug_assert` below fails
-/// loudly the first time a NEW `ExprKind` is added without a rendering, which
-/// is the property the original single match had by exhaustiveness. Splitting
-/// it any other way (a wildcard `_` in each group) would have silently shrunk
-/// the formatter's coverage — the one thing this function must not do, since a
-/// missing arm means source that fmt drops.
 fn fmt_expr_inner(out: &mut String, expr: &Expr, depth: usize) {
     let handled = fmt_expr_leaf(out, expr)
         || fmt_expr_wrapper(out, expr, depth)
@@ -98,23 +59,13 @@ fn fmt_expr_inner(out: &mut String, expr: &Expr, depth: usize) {
         || fmt_expr_blocklike(out, expr, depth);
     debug_assert!(handled, "fmt_expr: no rendering for {:?}", std::mem::discriminant(&expr.kind));
     if !handled {
-        // Release builds must still emit SOMETHING parseable rather than silently
-        // dropping the expression from the formatted output.
         out.push_str("/* unformatted */");
     }
 }
 
-/// Leaves: no child expressions.
 fn fmt_expr_leaf(out: &mut String, expr: &Expr) -> bool {
     match &expr.kind {
         ExprKind::Int { raw, .. } => out.push_str(raw),
-        // A literal that CAME FROM SOURCE reprints its own spelling (#1261,
-        // #1263). Reprinting from the value normalized `1e10` to
-        // `10000000000.0`, dropped the `_` from `1_000.25`, turned
-        // `"\u{3042}"` into a bare `あ`, collapsed heredocs to one quoted
-        // line — and rendered `1e999` as `inf.0`, which does not parse, so
-        // fmt turned a valid file into an invalid one. The value is
-        // untouched: this is a printing change only.
         ExprKind::Float { value, raw } => match raw {
             Some(r) => out.push_str(r),
             None => fmt_expr_float(out, *value),
@@ -138,8 +89,6 @@ fn fmt_expr_leaf(out: &mut String, expr: &Expr) -> bool {
     true
 }
 
-/// A float literal always prints with a decimal point (`1.0`, not `1`) so it
-/// re-parses as a Float.
 fn fmt_expr_float(out: &mut String, value: f64) {
     let s = format!("{value}");
     out.push_str(&s);
@@ -154,7 +103,6 @@ fn fmt_expr_todo(out: &mut String, message: &str) {
     }
 }
 
-/// One child wrapped in a fixed prefix and/or suffix.
 fn fmt_expr_wrapper(out: &mut String, expr: &Expr, depth: usize) -> bool {
     let mut around = |pre: &str, e: &Expr, post: &str| {
         out.push_str(pre);
@@ -175,13 +123,10 @@ fn fmt_expr_wrapper(out: &mut String, expr: &Expr, depth: usize) -> bool {
             fmt_expr(out, operand, depth);
         }
         ExprKind::Member { object, field, .. } => {
-            // `fan.map(…)`: the parser reads this keyword as the identifier
-            // itself when a `.` follows, so it stays bare there (#4948).
             match &object.kind {
                 ExprKind::Ident { name, .. } if almide_lang::parser::keyword_reads_as_member_head(name) => out.push_str(name),
                 _ => fmt_expr(out, object, depth),
             }
-            // `obj // note` then `.method()` on the next line (#1326).
             if has_continuation_comments(object.id) {
                 fmt_continuation_break(out, object.id, depth);
             }
@@ -207,14 +152,6 @@ fn fmt_expr_wrapper(out: &mut String, expr: &Expr, depth: usize) -> bool {
     true
 }
 
-/// Two children joined by an operator or separator.
-///
-/// One line, unless the left child carries #1326 continuation comments: then
-/// the line breaks after it and the operator LEADS the continuation line —
-/// the `|>` / leading-`.` idiom, and the one spelling every infix operator
-/// re-parses as a continuation. The inclusive range is the exception: a line
-/// cannot open with `...` (that is a spread — see `INFIX_TOKENS`), so its
-/// operator stays at the end of the line and the break follows it.
 fn fmt_expr_infix(out: &mut String, expr: &Expr, depth: usize) -> bool {
     let mut joined = |l: &Expr, sep: &str, r: &Expr, op_leads: bool| {
         fmt_expr(out, l, depth);
@@ -242,17 +179,8 @@ fn fmt_expr_infix(out: &mut String, expr: &Expr, depth: usize) -> bool {
     true
 }
 
-/// Collections, interpolation, calls and lambdas — the value-shaped compound
-/// forms. (The statement-shaped forms are `fmt_expr_blocklike`'s group; the
-/// two together are the original compound group, split along the same
-/// shape-axis as leaf/wrapper/infix.)
 fn fmt_expr_compound(out: &mut String, expr: &Expr, depth: usize) -> bool {
     match &expr.kind {
-        // Same source-spelling rule as the plain String leaf. An interpolated
-        // heredoc reprints as a heredoc, and `"\u{3042}${x}"` keeps its
-        // escape. Any tool that REWRITES an expression inside a `${…}` hole
-        // must call `ast::strip_literal_raw` first — otherwise the verbatim
-        // reprint would drop the rewrite.
         ExprKind::InterpolatedString { parts, raw } => match raw {
             Some(r) => fmt_istring_raw(out, r, parts, depth),
             None => fmt_istring_parts(out, parts, depth),
@@ -262,8 +190,6 @@ fn fmt_expr_compound(out: &mut String, expr: &Expr, depth: usize) -> bool {
             let members: Vec<_> = elements.iter().map(|e| (None, e)).collect();
             if fmt_commented_members(out, &members, ')', depth) { return true; }
             comma_sep(out, elements, |out, e| fmt_expr(out, e, depth));
-            // A 1-tuple's trailing comma is load-bearing: `(e,)` is a tuple,
-            // `(e)` is grouping — dropping it changes the program (#1265).
             if elements.len() == 1 {
                 out.push(',');
             }
@@ -281,15 +207,12 @@ fn fmt_expr_compound(out: &mut String, expr: &Expr, depth: usize) -> bool {
     true
 }
 
-/// The block-shaped / control-flow forms — each helper owns its line breaking.
 fn fmt_expr_blocklike(out: &mut String, expr: &Expr, depth: usize) -> bool {
     match &expr.kind {
         ExprKind::If { .. } => fmt_expr_if(out, expr, depth),
         ExprKind::IfLet { .. } => fmt_expr_iflet(out, expr, depth),
         ExprKind::Match { .. } => fmt_expr_match(out, expr, depth),
         ExprKind::Block { .. } => fmt_expr_block(out, expr, depth),
-        // `scoped { … }` (#1997): the body is always a Block, which supplies
-        // its own braces and line breaking.
         ExprKind::Scoped { body, .. } => {
             out.push_str("scoped ");
             fmt_expr(out, body, depth);
@@ -321,11 +244,6 @@ fn fmt_expr_string(out: &mut String, value: &str) {
     out.push(quote);
 }
 
-/// Append the escaped form of `chars[i]` and return how many chars it consumed.
-/// Only `${` in a DOUBLE-quoted string consumes two (a single-quoted string has no
-/// interpolation, so `$` is literal there). Extracted so the escape table is a flat
-/// chain instead of a `while`-nested one — the nesting, not the arm count, was what
-/// tripped the depth limit.
 fn push_escaped_char(out: &mut String, chars: &[char], i: usize, quote: char, use_single: bool) -> usize {
     let ch = chars[i];
     let interp_open = !use_single && ch == '$' && chars.get(i + 1) == Some(&'{');
@@ -401,15 +319,6 @@ fn current_col(out: &str) -> usize {
     out.rsplit('\n').next().map_or(0, |l| l.chars().count())
 }
 
-/// Did the author split the container? Its first member starts on a line
-/// below the opener — `f(\n  a,\n  b)`, the shape `fmt_members_expanded`
-/// prints. The earlier test compared the members' own start lines, and a
-/// multi-line member followed on its closing line by the next one
-/// (`f([\n  x,\n  y\n], 5)`) — a layout fmt itself prints — read as a
-/// split, so the second pass expanded what the first had hugged: the
-/// formatter was not idempotent on its own output (fuzz-nightly
-/// FmtInstability, seed 561137265089 index 136). Spans carry no end line,
-/// so the opener line is the one fact both passes agree on.
 fn members_span_lines(opener: Option<Span>, members: &[(Option<&str>, &Expr)]) -> bool {
     match (opener, members.first().and_then(|(_, e)| e.span)) {
         (Some(open), Some(first)) => first.line > open.line,
@@ -417,8 +326,6 @@ fn members_span_lines(opener: Option<Span>, members: &[(Option<&str>, &Expr)]) -
     }
 }
 
-/// One member per line, trailing comma on each, the closer back at `depth`
-/// — the shape `fmt_commented_members` already produces, minus its gate.
 fn fmt_members_expanded(out: &mut String, members: &[(Option<&str>, &Expr)], close: char, depth: usize) {
     out.push('\n');
     for (name, expr) in members {
@@ -437,10 +344,6 @@ fn fmt_members_expanded(out: &mut String, members: &[(Option<&str>, &Expr)], clo
     out.push(close);
 }
 
-/// Decide the layout for `members`, given the one-line rendering `one` (the
-/// text after the opener, closer included). Comments are only handled by the
-/// stacked path when present, so a commented container is left to its
-/// existing branch and never reaches here.
 fn stack_members(out: &str, opener: Option<Span>, members: &[(Option<&str>, &Expr)], one: &str) -> bool {
     members.len() >= 2 && (members_span_lines(opener, members) || current_col(out) + one.chars().count() > MAX_WIDTH)
 }
@@ -474,9 +377,6 @@ fn fmt_expr_call(out: &mut String, expr: &Expr, depth: usize) {
     }
 }
 
-/// Wave 1 block forms: the parser synthesizes `fan.__any_block([() => …])`
-/// internally — RE-SUGAR to the surface spelling, or fmt would rewrite the
-/// user's block into an internal name that does not parse. True = handled.
 fn try_fmt_fan_block_resugar(out: &mut String, callee: &Expr, args: &[Expr], depth: usize) -> bool {
     let ExprKind::Member { object, field } = &callee.kind else { return false };
     let ExprKind::Ident { name, .. } = &object.kind else { return false };
@@ -515,18 +415,6 @@ fn fmt_expr_if(out: &mut String, expr: &Expr, depth: usize) {
     out.push_str("else "); fmt_expr(out, else_, depth);
 }
 
-/// #3393: the author put `else` on its own line — keep the break (the output
-/// re-parses that way, so the choice is stable), as `members_span_lines`
-/// keeps a split argument list.
-///
-/// "Its own line" means below the line the `then` branch ENDS on, not the one
-/// it starts on. A span records only its first line, so the end is taken from
-/// the printed branch: `then_lines` is how many line breaks it was printed
-/// with. Comparing against the start line made `f(\n  long,\n) else x` — the
-/// shape this function's own output takes when a short call wraps for width —
-/// read as a split on the next run and move `else` down, so fmt was not
-/// idempotent (#3448). Once the source is formatted, the printed branch IS
-/// the source text, so this end line is exact and the choice is a fixed point.
 fn else_on_own_line(then: &Expr, then_lines: usize, else_: &Expr) -> bool {
     matches!((then.span, else_.span), (Some(t), Some(e)) if e.line > t.line + then_lines)
 }
@@ -565,7 +453,6 @@ fn fmt_expr_fan(out: &mut String, expr: &Expr, depth: usize) {
     out.push_str("fan {\n");
     for (i, e) in exprs.iter().enumerate() {
         out.push_str(&ind(depth + 1));
-        // The record form (#1388): one `name: expr` field per line.
         if let Some(name) = names.get(i) {
             w!(out, "{}: ", crate::fmt::field_name(name.as_str()));
         }
@@ -579,9 +466,6 @@ fn fmt_expr_fan_bounded(out: &mut String, expr: &Expr, depth: usize) {
     out.push_str("fan.bounded(");
     fmt_expr(out, budget, depth);
     out.push_str(") ");
-    // The body parses as a Block (T2-1): a one-expr block prints inline
-    // (`{ work(x) }`), a statement block prints as itself — either way the
-    // Block arm supplies its own braces.
     match &body.kind {
         ExprKind::Block { .. } => fmt_expr(out, body, depth),
         _ => {
@@ -663,13 +547,6 @@ fn fmt_expr_while(out: &mut String, expr: &Expr, depth: usize) {
 
 fn fmt_expr_lambda(out: &mut String, expr: &Expr, depth: usize) {
     let ExprKind::Lambda { params, body, .. } = &expr.kind else { unreachable!() };
-    // #1111's parser synthesis, inverted: a bare builtin ctor parses as
-    // `(__ctor_arg) => some(__ctor_arg)` — printing that form would leak
-    // the internal name into user source (it did: the C-322 fixtures on
-    // 2026-08-28), so the exact synthesized shape prints back as the
-    // bare ctor. A user-written lambda never carries the reserved
-    // `__ctor_arg` spelling, and even if one did, the two forms are
-    // semantically identical.
     if let Some(ctor) = expr.bare_ctor_word() {
         out.push_str(ctor);
         return;
@@ -683,11 +560,6 @@ fn fmt_expr_lambda(out: &mut String, expr: &Expr, depth: usize) {
 }
 
 fn fmt_expr_type_ascription(out: &mut String, expr: &Expr, depth: usize) {
-    // Parenthesize so the ascription re-parses in EVERY position, not just
-    // as a bare call argument: `([]: List[String])` is valid as a record-
-    // field value / `let` initializer, while the bare `[]: List[String]`
-    // there is a parse error (the `:` is unexpected). `(expr: Type)` parses
-    // anywhere an expression does, so this is safe + idempotent (#437).
     let ExprKind::TypeAscription { expr, ty } = &expr.kind else { unreachable!() };
     out.push('(');
     fmt_expr(out, expr, depth);
@@ -703,26 +575,14 @@ fn fmt_block(out: &mut String, stmts: &[Stmt], expr: &Option<Box<Expr>>, depth: 
     w!(out, "{}}}", ind(depth));
 }
 
-/// Can this comment share a line with the node it leads? A `//` consumes the
-/// rest of its physical line and a block comment carrying a newline already
-/// spans several, so both need a line of their own; an inline `/* */` does
-/// not, and #1404 keeps it where its author wrote it.
 fn needs_own_line(comment: &str) -> bool {
     comment.starts_with("//") || comment.contains('\n')
 }
 
-/// Does `id` lead with a comment that CANNOT stay inline? That — not the mere
-/// presence of a leading comment (#1714's own-line element-introducer shape,
-/// the `fmt_record_type` precedent) — is what forces a container onto physical
-/// lines: `f(/* why */ 3, 4)` stays one line, `f(\n  // why\n  3,\n)` cannot.
 fn has_own_line_leading_comments(id: ExprId) -> bool {
     comments_for(id).is_some_and(|a| a.leading.iter().any(|c| needs_own_line(c)))
 }
 
-/// Emit `id`'s leading comments on their own lines at `depth` — the element
-/// position their author wrote them in. The caller then renders the node via
-/// [`fmt_expr_sans_leading`] so the generic inline-leading printer in
-/// [`fmt_expr`] does not print them a second time.
 fn emit_leading_comment_lines(out: &mut String, id: ExprId, depth: usize) {
     if let Some(a) = comments_for(id) {
         for c in a.leading.iter().filter(|c| needs_own_line(c)) {
@@ -733,8 +593,6 @@ fn emit_leading_comment_lines(out: &mut String, id: ExprId, depth: usize) {
     }
 }
 
-/// Render `expr` with its LEADING comments already emitted own-line by the
-/// caller; trailing stays inline exactly as [`fmt_expr`] prints it.
 fn fmt_expr_sans_leading(out: &mut String, expr: &Expr, depth: usize) {
     if let Some(a) = comments_for(expr.id) {
         for c in a.leading.iter().filter(|c| !needs_own_line(c)) {
@@ -786,10 +644,6 @@ fn fmt_map(out: &mut String, entries: &[(Expr, Expr)], depth: usize) {
     out.push_str(close);
 }
 
-/// Escape an interpolated string's LITERAL run. Note the escape set differs from
-/// [`push_escaped_char`]'s deliberately: a `${` inside an interpolated literal is
-/// already a real interpolation boundary the parser consumed, so `$` stays literal
-/// here. Extracted to flatten the for-inside-match-inside-for nesting.
 fn push_escaped_lit(out: &mut String, value: &str, quote: char) {
     let mut it = value.chars().peekable();
     while let Some(ch) = it.next() {
@@ -798,10 +652,6 @@ fn push_escaped_lit(out: &mut String, value: &str, quote: char) {
             '\t' => out.push_str("\\t"),
             '\r' => out.push_str("\\r"),
             '\\' => out.push_str("\\\\"),
-            // A literal `${` in a double-quoted string must not round-trip
-            // into a live interpolation hole (#1076). Single quotes never
-            // interpolate, and their lexer keeps `\$` as two characters, so
-            // the escape is double-quote-only.
             '$' if quote == '"' && it.peek() == Some(&'{') => out.push_str("\\$"),
             c if c == quote => { out.push('\\'); out.push(c); }
             c if crate::fmt::push_hidden_escape(out, c) => {}
@@ -810,30 +660,6 @@ fn push_escaped_lit(out: &mut String, value: &str, quote: char) {
     }
 }
 
-/// Reprint an interpolated literal from its verbatim source spelling, but
-/// RE-FORMAT the code inside each `${…}` hole.
-///
-/// The literal runs must survive byte-for-byte — that is the whole point of
-/// `raw` (quote style, heredoc form, `\u{3042}` escapes: #1261/#1263). A hole
-/// is not a literal run though, it is CODE, and a formatter that stops
-/// normalizing code the moment it sits inside a string has a blind spot
-/// exactly where interpolation-heavy Almide lives (`"${ a  +  b }"` would
-/// stay crooked forever). So the raw is copied verbatim everywhere except at
-/// the holes, which are re-rendered through `fmt_expr`.
-///
-/// **Heredoc and raw-string forms are copied whole.** A heredoc's value is
-/// computed by stripping the COMMON leading indent of its lines, so a hole
-/// that re-renders across lines can change the strip amount — i.e. change the
-/// string's value. Not re-formatting is a cosmetic loss; changing a value is a
-/// miscompile, so the conservative direction wins for those two forms.
-///
-/// The hole scan mirrors `parse_interpolation_parts` exactly: `\\` and `\$`
-/// arrive as undecoded pairs and never open a hole, and a nested string
-/// literal inside a hole is consumed atomically by the lexer's own scanner
-/// (shared, so the two walks can never disagree on where a literal ends). If
-/// the counts still disagree — the parse-error recovery path turns a bad hole
-/// into a `Lit` — the whole raw is copied verbatim: losing a re-format is
-/// safe, splicing an expression into the wrong hole is not.
 fn fmt_istring_raw(out: &mut String, raw: &str, parts: &[StringPart], depth: usize) {
     if raw.starts_with("\"\"\"") || raw.starts_with('r') {
         out.push_str(raw);
@@ -870,16 +696,6 @@ fn fmt_istring_raw(out: &mut String, raw: &str, parts: &[StringPart], depth: usi
     if next == exprs.len() { out.push_str(&buf); } else { out.push_str(raw); }
 }
 
-/// Advance past one `${…}` hole, `start` sitting on the `$`. Brace-depth scan
-/// with nested string literals consumed atomically — the same walk the parser
-/// runs in `parse_interpolation_expr_part`.
-///
-/// One difference the parser does not have to care about: it walks the DECODED
-/// template, this walks the RAW, so a nested literal may arrive either bare
-/// (`"${f("ab")}"`) or backslash-escaped (`"${v ?? \"?\"}"`). An escape pair is
-/// therefore skipped WHOLE before the quote test — otherwise the `"` of a `\"`
-/// opens a nested-literal scan that runs off the end of the hole and swallows
-/// the literal's own closing delimiter.
 fn skip_interpolation_hole(chars: &[char], start: usize) -> usize {
     let mut i = start + 2;
     let mut depth = 1usize;
@@ -905,7 +721,6 @@ fn skip_interpolation_hole(chars: &[char], start: usize) -> usize {
 
 fn fmt_istring_parts(out: &mut String, parts: &[StringPart], depth: usize) {
     let has_interp = parts.iter().any(|p| matches!(p, StringPart::Expr { .. }));
-    // Single quotes don't support interpolation, so only use them for pure-literal strings
     let has_dquote = parts.iter().any(|p| matches!(p, StringPart::Lit { value } if value.contains('"')));
     let has_squote = parts.iter().any(|p| matches!(p, StringPart::Lit { value } if value.contains('\'')));
     let use_single = !has_interp && has_dquote && !has_squote;
@@ -944,8 +759,6 @@ fn fmt_stmt(out: &mut String, stmt: &Stmt, depth: usize) {
         Stmt::FieldAssign { target, path, field, value, .. } => { w!(out, "{i}{}{}.{} = ", crate::fmt::name(target), fmt_place_path(path), crate::fmt::field_name(field)); fmt_expr(out, value, depth); }
         Stmt::Guard { cond, else_, .. } => { out.push_str(&i); out.push_str("guard "); fmt_expr(out, cond, depth); out.push_str(" else "); fmt_expr(out, else_, depth); }
         Stmt::GuardLet { name, scrutinee, else_, mutable, shorthand, fail, .. } => {
-            // #4543: `guard var`, the `guard let x else` shorthand, and the
-            // failure arm. `else none => e` is the plain `else e`.
             out.push_str(&i); out.push_str(if *mutable { "guard var " } else { "guard let " }); out.push_str(name.as_str());
             if !*shorthand { out.push_str(" = "); fmt_expr(out, scrutinee, depth); }
             out.push_str(" else ");
@@ -956,25 +769,14 @@ fn fmt_stmt(out: &mut String, stmt: &Stmt, depth: usize) {
         Stmt::Comment { text } => { wln!(out, "{i}{text}"); return; }
         Stmt::Error { .. } => return,
     }
-    // A NEWLINE alone separates statements — the `;` the parser also accepts is optional
-    // (`parse_block` consumes one if present, then keeps going on the newline either way).
-    // Emitting it wrote a form that appears in no hand-written Almide, no stdlib module and
-    // no doc example, so `almide fmt` rewrote idiomatic source into a style the project does
-    // not use — which is why a tree-wide `fmt --check` gate could never be green (#919:
-    // 313 of 317 spec/wasm_cross files differed, every diff only this).
     out.push('\n');
 }
 
-/// One test `where` clause, matching the parsed grammar:
-/// `where name = expr` / `where path.to = expr` /
-/// `where target(pats) => expr` / `"case" [name = expr, ...]` (inside `where [ ]`).
 fn fmt_test_where(out: &mut String, wc: &TestWhere, depth: usize) {
     if !matches!(wc, TestWhere::Case { .. }) { out.push_str("where "); }
     fmt_test_where_bare(out, wc, depth);
 }
 
-/// The clause WITHOUT the `where` keyword — the form used inside a case's
-/// `[...]` binding list (`"times 10" [double(x) => x * 10, input = 5]`).
 fn fmt_test_where_bare(out: &mut String, wc: &TestWhere, depth: usize) {
     match wc {
         TestWhere::Bind { name, value } => {
@@ -1056,8 +858,6 @@ fn fmt_dpat(out: &mut String, pat: &Pattern) {
     }
 }
 
-/// The field chain between an assignment's root and its last step (#3064):
-/// `.inner` for `o.inner.xs = v`, empty for a one-level target.
 fn fmt_place_path(path: &[almide_base::intern::Sym]) -> String {
     path.iter().map(|p| format!(".{}", crate::fmt::field_name(p))).collect()
 }

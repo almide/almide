@@ -1,32 +1,5 @@
-//! #1075 → #1078: the dynamic-surface namespace gate, END STATE.
-//!
-//! What is enforced: **no fn reachable under two module names.**
-//! `value.*` is the data model (constructors/accessors), `json.*` is the
-//! format over it (parse / stringify / pretty, plus the json-branded path
-//! API and typed-key conveniences, which have no second name).
-//!
-//! The one-release E040 deprecation window (#1075) closed in #1078: the
-//! aliases, the `RETIRED_DYNAMIC_ALIASES` table, the E040 checker, and the
-//! `almide fix` rewrite were dropped together. This gate pins the end state:
-//!
-//! 1. json's surface is EXACTLY the format identity — nothing else resolves,
-//!    and none of the dropped alias names may ever reappear;
-//! 2. no intrinsic is reachable under two public names (the rule the window
-//!    existed to reach);
-//! 3. `value.get` is the `get → Option` convention of map and list
-//!    (R-value-07): it answers `Value?`, never a Result — the Result reads
-//!    are `as_<kind>`.
-//!
-//! The executable twin of rule 1 is `tests/diagnostics/retired-json-alias/`
-//! (a retired spelling must FAIL with E002) and
-//! `tests/fix_test.rs::retired_aliases_no_longer_resolve`.
-
 use std::collections::{HashMap, HashSet};
 
-/// Parse `stdlib/<file>.almd` for `(fn_name, intrinsic)` pairs — the public
-/// surface declarations (`@intrinsic("…")` directly above `fn name(…)`).
-/// Helper fns (self-host impls) live in other files; the two surface files
-/// scanned here are the module definitions themselves.
 fn surface_decls(file: &str) -> Vec<(String, Option<String>)> {
     let path = format!("{}/stdlib/{}", env!("CARGO_MANIFEST_DIR"), file);
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {path}: {e}"));
@@ -62,9 +35,6 @@ fn surface_decls(file: &str) -> Vec<(String, Option<String>)> {
     out
 }
 
-/// The names dropped in #1078. None of them may ever be declared again —
-/// resurrecting one silently re-opens the two-names problem the whole
-/// retirement existed to close.
 const DROPPED: &[&str] = &[
     "json.null",
     "json.object",
@@ -82,13 +52,8 @@ const DROPPED: &[&str] = &[
     "json.get",
 ];
 
-/// Rule 1: json's surface is EXACTLY the format identity, and the dropped
-/// aliases do not resolve — in either module.
 #[test]
 fn json_surface_is_exactly_the_format_identity() {
-    // The one-sentence identity: json is the FORMAT (parse/print). The path
-    // API and the typed-key readers live on value.* (R-json-01). Anything
-    // else is a regression toward the two-names problem.
     let allowed: HashSet<&str> = [
         "parse", "stringify", "stringify_pretty",
     ]
@@ -113,7 +78,6 @@ fn json_surface_is_exactly_the_format_identity() {
              one fn, one name"
         );
     }
-    // The survivors must all exist, or a dropped alias lost its operation.
     for survivor in [
         "value.null", "value.object", "value.array", "value.string",
         "value.int", "value.bool", "value.float", "value.as_string", "value.as_int",
@@ -123,8 +87,6 @@ fn json_surface_is_exactly_the_format_identity() {
     }
 }
 
-/// Rule 2: no intrinsic is reachable under two public names — the end state
-/// the deprecation window existed to reach, now with no exceptions.
 #[test]
 fn no_intrinsic_is_reachable_under_two_names() {
     let mut by_intrinsic: HashMap<String, Vec<String>> = HashMap::new();
@@ -143,8 +105,6 @@ fn no_intrinsic_is_reachable_under_two_names() {
     }
 }
 
-/// Rule 3: `value.get` keeps the map/list `get → Option` shape (R-value-07):
-/// it may never regrow the Result accessor the window dropped.
 #[test]
 fn value_get_is_the_option_read() {
     let path = format!("{}/stdlib/value.almd", env!("CARGO_MANIFEST_DIR"));

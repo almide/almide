@@ -1,17 +1,3 @@
-//! #4758: an ordering behind a generic stdlib wrapper is refused at check
-//! time, as the ordering it wraps is.
-//!
-//! `list.max` refuses an element with no order (E030): its runtime fn's
-//! `T: Ord` bound is read into the checker's capability table. A wrapper
-//! written in Almide — `deque.max[A](d) = list.max(to_list(d))`, the heap's
-//! natural order, `set.sort`, every `*_by` key — carried no such bound, so
-//! `almide check` passed it at `Set[Int]` and native then failed rustc
-//! (`AlmideSet<i64>: Ord`) while wasm walled. Each now declares `[A: Ord]` on
-//! the variable it orders, and the built-in `Ord` bound is judged by the same
-//! predicate and diagnostic as `list.max` (it used to be read off the
-//! conformance table, which lists no primitive: `[A: Ord]` refused Int and
-//! took a Set).
-
 use std::process::Command;
 
 fn check(program: &str) -> (bool, String) {
@@ -111,7 +97,6 @@ fn ordered_elements_still_pass_through_the_same_wrappers() {
     );
 }
 
-/// A user's own `[A: Ord]` takes what `list.sort` orders, and only that.
 #[test]
 fn a_declared_ord_bound_is_the_order_list_sort_uses() {
     let (ok, report) = check(
@@ -127,8 +112,6 @@ fn a_declared_ord_bound_is_the_order_list_sort_uses() {
     );
 }
 
-/// The ordered cells still build and answer alike on both targets: the bound
-/// changes what check accepts, never what an accepted program does.
 #[test]
 fn an_ordered_wrapper_call_still_runs_on_native() {
     let dir = tempfile::tempdir().expect("tempdir");

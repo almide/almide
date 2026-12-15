@@ -1,16 +1,3 @@
-//! #2616: `x = f(x, …)` must release the old value of `x` when `f` did not
-//! spend it. This is the budget form of spec/wasm_cross/assign_self_call_release.almd.
-//! The alloc ledger pins that fixture's watermark, but a ledger can be
-//! re-recorded. This budget cannot: the program's live set is a few
-//! hundred KB, and the leak put it at 57 MB (every old generation of the
-//! borrowed, owned, map and string accumulators kept its credit). Under
-//! 16 MiB the leak takes the defined C-197 out-of-memory exit, and
-//! reclamation fits.
-//!
-//! The 256 MiB twin is the anti-vacuous half. The same program completes
-//! there on either build, so a 16 MiB failure is the leak's doing, not the
-//! program's.
-
 mod harness;
 use almide_wasm_run::run_wasm_capped;
 

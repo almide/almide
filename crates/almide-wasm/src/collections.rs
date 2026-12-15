@@ -1,37 +1,21 @@
-//! Map/Set lowering — insertion-ordered entry blocks (the oracle's
-//! semantics), entry layout from `almide_layout::pack_fields`, key lookup
-//! through the shared `$scan_*` helpers. Keys and set elements are
-//! scalars (equality must be defined); map values are any slice type.
-//!
-//! Mutation doctrine matches List: binds deep-copy, so the in-place
-//! `m[k] = v` form is a var write-back of a functionally-built block. (The
-//! functional build copies per insert — quadratic for adversarial loops;
-//! upgrade to cap-aware in-place growth if a fixture ever trips it.)
-
 use almide_ir::{IrExpr, IrExprKind};
 use wasm_encoder::BlockType;
 
 use crate::emitter::Emitter;
 use crate::*;
 
-/// Entry layout of a Map[K, V]: (key offset, value offset, stride).
 pub(crate) fn entry_layout(k: SliceTy, v: SliceTy) -> (u32, u32, u32) {
     let (offs, size) = almide_layout::pack_fields(&[k.slot_size(), v.slot_size()]);
     (offs[0], offs[1], size)
 }
 
 impl Emitter<'_> {
-    /// Which `$scan_*` helper compares this key class.
     pub(crate) fn scan_helper(&mut self, k: SliceTy) -> Result<u32, EmitError> {
         match k {
             INT => Ok(F_SCAN_W64),
             BOOL => Ok(F_SCAN_W32),
             STR => Ok(F_SCAN_STR),
-            // ALS-C11: membership is the collection key equality.
             FLOAT => Ok(self.work.helper(Helper::ScanF64Key)),
-            // Every other shape `==` compares is an i32 word (a handle, or
-            // Unit's zero) the deep scan loads and compares with the
-            // type-directed equality (#4578).
             _ if crate::equality::has_structural_eq(k) => {
                 let key = self.types.intern(k);
                 Ok(self.work.helper(Helper::ScanDeep { key }))
@@ -56,17 +40,7 @@ impl Emitter<'_> {
         }
     }
 
-    /// Evaluate map + key, run the scan; leaves NOTHING on the stack.
-    /// Returns ALL holds explicitly — (map, key, entry) — plus key/val
-    /// types and the entry layout. Release order at every call site:
-    /// entry (i32), key (its own pool), map (i32).
     #[allow(clippy::type_complexity)]
-    /// The shared probe: `key_mode` is what the CALLER does with the key
-    /// afterwards — `set` stores it on append (Retain); `get`, `contains`,
-    /// `get_or` and `remove` only compare (Borrow).
-    /// `raw`: a pure probe (`get` / `get_or` / `contains`) reads a
-    /// tombstone var without settling it (#3691) — the index lane steps
-    /// over holes; a copying caller (`set`, `remove`) settles.
     fn map_scan(
         &mut self,
         m: &IrExpr,
@@ -83,7 +57,6 @@ impl Emitter<'_> {
         let kh = self.hold_for(k)?;
         self.lower_arg(key, Some(k), key_mode)?;
         self.f.instructions().local_set(kh);
-        // the receiver outlives this probe: the index lane (#1219 stage 2)
         let scan = self.keyed_find(k)?;
         let eh = self.hold_i32()?;
         self.f
@@ -96,9 +69,6 @@ impl Emitter<'_> {
         Ok((mh, kh, eh, k, v, lay))
     }
 
-    /// `r = copy of `base` with `extra` bytes of fresh space at the end`;
-    /// leaves the result in a fresh hold. `len_hold` receives base's OLD
-    /// live length.
     pub(crate) fn emit_copy_grow(&mut self, base_hold: u32, extra: u32) -> Result<(u32, u32), EmitError> {
         let payload = almide_layout::PAYLOAD as i32;
         let len_hold = self.hold_i32()?;
@@ -133,7 +103,6 @@ impl Emitter<'_> {
                 self.f.instructions().i32_const(0).call(F_ALLOC);
                 Ok(Some(Lowered::owned(ty)))
             }
-            // A tombstone var (#3691) is read raw: its holes are subtracted.
             ("len", [m]) => {
                 let holed = self.tomb_receiver(m);
                 let (k, v) = match self.lower_map_receiver(m, holed)? {
@@ -144,10 +113,6 @@ impl Emitter<'_> {
                 self.f.instructions().i64_extend_i32_u();
                 Ok(Some(Lowered::scalar(INT)))
             }
-            // #1423 stage 4: is_empty = the len slot at zero — stride-free
-            // (0 entries is 0 bytes whatever the entry layout), semantics
-            // verbatim from stdlib/map_core.almd's load32(handle+4) == 0.
-            // A tombstone var's holes count as empty.
             ("is_empty", [m]) => {
                 let holed = self.tomb_receiver(m);
                 let SliceTy::Map(kh, vh) = self.lower_map_receiver(m, holed)? else {
@@ -165,14 +130,13 @@ impl Emitter<'_> {
             ("contains", [m, key]) => {
                 let (_mh, _kh, eh, k, ..) = self.map_scan(m, key, (ArgMode::Borrow, true))?;
                 self.f.instructions().local_get(eh).i32_const(0).i32_ne();
-                self.release_i32(); // eh
+                self.release_i32();
                 self.release_for(k);
-                self.release_i32(); // mh
+                self.release_i32();
                 Ok(Some(Lowered::scalar(BOOL)))
             }
             ("get", [m, key]) => {
                 let (_mh, _kh, eh, k, v, lay) = self.map_scan(m, key, (ArgMode::Borrow, true))?;
-                // none, or a fresh some-block holding the value slot.
                 self.f
                     .instructions()
                     .local_get(eh)
@@ -187,30 +151,22 @@ impl Emitter<'_> {
                     .call(F_ALLOC)
                     .local_tee(vh);
                 self.f.instructions().local_get(eh).i32_const(lay.1 as i32).i32_add();
-                self.load_ty_slot_at(v); // eh is ABSOLUTE (inside payload)
-                // the some-block co-owns the value it copied out (its
-                // typed drop releases it; the map keeps its own credit)
+                self.load_ty_slot_at(v);
                 self.arm_share_handle_top(v);
                 self.store_ty_slot(v, almide_layout::OPTION_FIELD);
                 self.f.instructions().local_get(vh);
-                self.release_i32(); // vh
+                self.release_i32();
                 self.f.instructions().end();
-                self.release_i32(); // eh
+                self.release_i32();
                 self.release_for(k);
-                self.release_i32(); // mh
+                self.release_i32();
                 Ok(Some(Lowered::owned(SliceTy::Option(self.types.intern(v)))))
             }
-            // The functional set: a copy with the entry overwritten or
-            // appended (map_inplace.rs holds the core; the in-place
-            // window shares it as its shared-block fallback).
             ("set", [m, key, value]) => {
-                // #3406: a receiver whose credit the op holds is judged.
                 if let Some(owned) = self.try_map_set_owned(m, key, value)? {
                     return Ok(Some(owned));
                 }
                 let (mh, kh_local, eh, k, v, lay) = self.map_scan(m, key, (ArgMode::Retain, false))?;
-                // #4278 B1: a fresh key's credit moves in through its hold; an
-                // overwrite gives it back there (the judged set's rule).
                 if self.witness_src_local(key).is_none() && self.rc_droppable(k) {
                     self.witness_rc_hold_move(kh_local);
                 }
@@ -220,18 +176,12 @@ impl Emitter<'_> {
                 let holds = crate::map_inplace::MapSetHolds { mh, kh: kh_local, eh, vh };
                 self.emit_map_set_copy(holds, k, v, lay)?;
                 self.release_for(v);
-                self.release_i32(); // eh
+                self.release_i32();
                 self.release_for(k);
-                self.release_i32(); // mh
+                self.release_i32();
                 Ok(Some(Lowered::owned(SliceTy::Map(self.types.intern(k), self.types.intern(v)))))
             }
             ("insert", [m, key, value]) => {
-                // mut form: the in-place window when the var owns its
-                // block (#1219), else a var write-back of the functional
-                // build.
-                // A record var's FIELD (#2908): `h.f = map.set(h.f, k, v)`
-                // through the copy-on-write field write, as `list.push` on
-                // a field takes (#2411).
                 if let Some((id, path)) = crate::list_mut::record_field_receiver(m) {
                     return self.lower_map_field_write(&id, &path, m, "set", args);
                 }
@@ -249,8 +199,6 @@ impl Emitter<'_> {
                 let _ = ret;
                 Ok(None)
             }
-            // mut clear (native m.clear()): rebind the var to the empty
-            // map — the `list.clear` shape (list_mut.rs).
             ("clear", [m]) => {
                 if self.lower_field_clear(m)? {
                     return Ok(None);
@@ -268,36 +216,27 @@ impl Emitter<'_> {
                 self.emit_rebind_mut_var_fresh(*id, var_idx, var_ty, vglob)?;
                 Ok(None)
             }
-            // fold over entries in insertion order: (acc, k, v) => acc'.
-            // Insertion-ordered (K, V) pairs — memory order IS the
-            // map's insertion order, so a straight walk is exact.
             ("find", [m, cb]) => self.lower_map_find(m, cb),
             ("update", [m, key, cb]) => self.lower_map_update(m, key, cb),
             ("upsert", [m, key, init, cb]) => self.lower_map_upsert(m, key, init, cb),
             ("filter", [m, cb]) => self.lower_map_filter(m, cb),
             ("all" | "any" | "count", [m, cb]) => self.lower_map_pred(func, m, cb),
             ("map", [m, cb]) => self.lower_map_map(m, cb),
-            // #3643: a left operand whose credit the op holds is extended
-            // in place (map_merge.rs); a borrowed one is copied.
             ("merge", [a, b]) => match self.try_map_merge_owned(a, b)? {
                 Some(owned) => Ok(Some(owned)),
                 None => self.lower_map_merge(a, b),
             },
-            // Functional remove: the map minus the entry (a plain copy
-            // when the key is absent), insertion order preserved. #3640: a
-            // receiver whose credit the op holds is judged (map_remove.rs).
             ("remove", [m, key]) => {
                 if let Some(owned) = self.try_map_remove_owned(m, key)? {
                     return Ok(Some(owned));
                 }
                 let (mh, _kh, eh, k, v, _) = self.map_scan(m, key, (ArgMode::Borrow, false))?;
                 self.emit_map_remove_copy(crate::map_remove::RemoveHolds { mh, eh }, k, v)?;
-                self.release_i32(); // eh
+                self.release_i32();
                 self.release_for(k);
-                self.release_i32(); // mh
+                self.release_i32();
                 Ok(Some(Lowered::owned(SliceTy::Map(self.types.intern(k), self.types.intern(v)))))
             }
-            // keys/values: ONE side of every entry, insertion order.
             ("keys" | "values", [m]) => {
                 let keys = func == "keys";
                 let (k, v) = match self.lower_arg(m, None, ArgMode::Borrow)? {
@@ -337,9 +276,6 @@ impl Emitter<'_> {
                 i.local_get(hcur).i32_const(esz as i32).i32_add().local_set(hcur);
                 i.br(0).end().end();
                 let _ = i;
-                // The keys / values are COPIES of the entries' handles: the
-                // list takes its own credits (#2010 stage 2b — `map.keys`
-                // handed to `list.join` freed the map's key strings).
                 self.emit_inc_elems(ho, side);
                 self.f.instructions().local_get(ho);
                 for _ in 0..5 {
@@ -391,8 +327,6 @@ impl Emitter<'_> {
                         .i32_mul()
                         .i32_add();
                     self.load_ty_slot(t, src_off);
-                    // A handle copied into the pair block takes +1: the
-                    // pair's typed drop releases it, the map keeps its own.
                     self.arm_share_handle_top(t);
                     self.store_ty_slot(t, dst_off);
                 }
@@ -419,8 +353,6 @@ impl Emitter<'_> {
                 let Some(b) = slice_ty_of(&init.ty, self.types) else {
                     return unsup(&format!("map-fold-acc:{}", ty_name(&init.ty)));
                 };
-                // The source before the init, as native evaluates them
-                // (#2045); an init that runs code keeps the source alive.
                 let (got, keep) = self.lower_fold_source(m, init)?;
                 let (k, v) = match got {
                     SliceTy::Map(kh, vh) => (self.types.el(kh), self.types.el(vh)),
@@ -449,19 +381,8 @@ impl Emitter<'_> {
                 self.f.instructions().local_get(cur).i32_const(voff as i32).i32_add();
                 self.load_ty_slot_at(v);
                 self.f.instructions().local_set(v_p);
-                // #2755: the list.fold activation (`witness_fold_step`).
                 self.witness_callback_open(cb, Some(acc_p));
                 self.lower_fold_body(cb, body, b)?;
-                // The accumulator OWNS one credit on every step, as in the staged
-                // `list.fold` (`list.rs:647`): a borrowed body result takes its
-                // share, and the PREVIOUS accumulator is released before the
-                // rebind. `init` arrived `ArgMode::Retain` above, so without the
-                // dec that first credit and every intermediate one were abandoned
-                // — and declaring `View` for a block this arm ends up owning is
-                // precisely the "growing row" `arm.rs` warns about. The guard and
-                // the `owned` return are ONE change: the guard alone leaks (View
-                // for an allocated block), the return alone hands the caller a
-                // release for a block it does not own (#2408).
                 self.rc_share_guard(body, b);
                 if let Some(dec) = self.elem_is_handle(b).then(|| self.dec_fn_of(b)) {
                     self.f.instructions().local_get(acc_p).call(dec);
@@ -484,13 +405,6 @@ impl Emitter<'_> {
                 Ok(Some(Lowered::owned(b)))
             }
             ("from_list", [pairs]) => {
-                // Insertion-ordered upsert over (K, V) pairs through the
-                // judged in-place set (map_inplace.rs): the result is
-                // freshly built and uniquely owned, so an overwrite stores in
-                // place and an append grows through `$map_reserve` (amortized)
-                // with the key index kept by its append hook. The old body
-                // scanned the result linearly and copy-grew it on every
-                // append — O(n²) on wasm where native is linear (#3544).
                 let (k, v, pair_ti) = match self.lower_arg(pairs, None, ArgMode::Borrow)? {
                     SliceTy::List(h) => match self.types.el(h) {
                         SliceTy::Tuple(ti) => {
@@ -514,7 +428,7 @@ impl Emitter<'_> {
                 let ch = self.hold_i32()?;
                 let ih = self.hold_i32()?;
                 let rh = self.hold_i32()?;
-                let ph = self.hold_i32()?; // current pair base
+                let ph = self.hold_i32()?;
                 let kh = self.hold_for(k)?;
                 let vh = self.hold_for(v)?;
                 self.f.instructions().local_tee(bh);
@@ -529,12 +443,9 @@ impl Emitter<'_> {
                     .i32_const(0)
                     .call(F_ALLOC)
                     .local_set(rh);
-                // #4278 B1: the result's credit stays in `rh` through the
-                // upserts: a shared-path judge releases it there.
                 self.witness_rc_hold_move(rh);
                 self.f.instructions().block(BlockType::Empty).loop_(BlockType::Empty);
                 self.f.instructions().local_get(ih).local_get(ch).i32_ge_u().br_if(1);
-                // pair base (i32 element of the list)
                 self.f
                     .instructions()
                     .local_get(bh)
@@ -544,10 +455,6 @@ impl Emitter<'_> {
                     .i32_add()
                     .i32_load(slot_memarg(0))
                     .local_set(ph);
-                // Key and value: each copied out of its pair is a SHARE
-                // (+1) the map holds — the pairs list keeps its own, and an
-                // overwrite gives back the unstored key's and the replaced
-                // value's (#2010 Map stage b).
                 self.f
                     .instructions()
                     .local_get(ph)
@@ -556,8 +463,6 @@ impl Emitter<'_> {
                 self.load_ty_slot_at(k);
                 self.arm_share_handle_top(k);
                 self.f.instructions().local_set(kh);
-                // #4278 B1: the key's share moves in through `kh`; a present
-                // key gives it back there.
                 if self.elem_is_handle(k) {
                     self.witness_rc_hold_move(kh);
                 }
@@ -580,20 +485,19 @@ impl Emitter<'_> {
                     .end()
                     .end();
                 self.f.instructions().local_get(rh);
-                self.release_for(v); // vh
-                self.release_for(k); // kh
-                self.release_i32(); // ph
-                self.release_i32(); // rh
-                self.release_i32(); // ih
-                self.release_i32(); // ch
-                self.release_i32(); // bh
+                self.release_for(v);
+                self.release_for(k);
+                self.release_i32();
+                self.release_i32();
+                self.release_i32();
+                self.release_i32();
+                self.release_i32();
                 Ok(Some(Lowered::owned(SliceTy::Map(self.types.intern(k), self.types.intern(v)))))
             }
             _ => self.lower_linked_call("map", func, args, false),
         }
     }
 
-    /// Load a slot whose ABSOLUTE address is already on the stack.
     pub(crate) fn load_ty_slot_at(&mut self, t: SliceTy) {
         let m = wasm_encoder::MemArg { offset: 0, align: 2, target: wasm_encoder::MemArgTarget::Memory(0), ordering: None };
         match t.val_type() {
@@ -603,7 +507,6 @@ impl Emitter<'_> {
         };
     }
 
-    /// `[addr, value]` -> store at addr (absolute, offset 0).
     pub(crate) fn store_ty_slot_at(&mut self, t: SliceTy) {
         let m = wasm_encoder::MemArg { offset: 0, align: 2, target: wasm_encoder::MemArgTarget::Memory(0), ordering: None };
         match t.val_type() {
@@ -614,7 +517,6 @@ impl Emitter<'_> {
     }
 
     pub(crate) fn store_ty_slot_raw(&mut self, t: SliceTy) {
-        // addr and value already on the stack, offset 0 (absolute addr).
         let m = wasm_encoder::MemArg { offset: 0, align: 2, target: wasm_encoder::MemArgTarget::Memory(0), ordering: None };
         match t.val_type() {
             wasm_encoder::ValType::I64 => self.f.instructions().i64_store(m),
@@ -623,10 +525,6 @@ impl Emitter<'_> {
         };
     }
 
-    /// The in-place insert (`m[k] = v`) on a record var's field (#2908): the
-    /// functional op over the same receiver, written back as `h.f = op(..)`
-    /// through the copy-on-write field write — the one path every field
-    /// write's credits already ride.
     fn lower_map_field_write(
         &mut self,
         id: &almide_ir::VarId,
@@ -635,7 +533,6 @@ impl Emitter<'_> {
         op: &str,
         args: &[IrExpr],
     ) -> ArmResult {
-        // Pinned: the call's ownership mark is keyed by its address (#3143).
         let call = self.owned_call_marks.pin(IrExpr {
             kind: IrExprKind::Call {
                 target: almide_ir::CallTarget::Module {
@@ -651,8 +548,6 @@ impl Emitter<'_> {
             def_id: None,
         });
         self.lower_field_assign(id, path, &call)?;
-        // #2755: the arguments were lowered as the synthesized call's — the
-        // clones its own module-call audit judged.
         args.iter().for_each(|a| self.witness_inline_arg(a));
         Ok(None)
     }

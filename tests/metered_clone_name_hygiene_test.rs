@@ -1,26 +1,9 @@
-//! A user fn spelled `<f>__fuel` is not a metered clone of `<f>` (#3491).
-//!
-//! The v1 native render recognised a T1-2 metered clone by the `__fuel`
-//! SUFFIX and copied the base fn's signature onto it. A user fn
-//! `heavy__fuel` next to a user fn `heavy` got `heavy`'s signature, so the
-//! trust-spine render walled (`shim __str_concat arg type mismatch`) and the
-//! program fell back to the standard codegen; with a budget region — which
-//! needs the trust spine — the native build failed outright, and the clone of
-//! a region-reachable `heavy` was itself named `heavy__fuel`, a second
-//! definition of the user fn. Clones are now named in the compiler's `__`
-//! space and the clone→base map comes from the pass that made them.
-//!
-//! Each program pins the ROUTE (`ALMIDE_VERIFIED_DEBUG=1` names the v1
-//! trust-spine render, not the walled fallback) and the output on both legs,
-//! against a twin whose fn is spelled `heavyfuel`.
-
 use std::process::Command;
 
 fn almide_bin() -> String {
     std::env::var("ALMIDE_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_almide").to_string())
 }
 
-/// The issue's repro: no budget region, so no clones are made.
 const NO_REGION: &str = r#"fn heavy(x: Int) -> Int = x * 2
 
 fn heavy__fuel(x: String, y: Int) -> String = "${x}-${y}"
@@ -31,7 +14,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// `heavy` is reachable from a budget region, so it IS cloned.
 const IN_REGION: &str = r#"fn heavy(n: Int) -> Int = {
   var i = 0
   var acc = 0
@@ -55,7 +37,6 @@ fn log(out: &std::process::Output) -> String {
     format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
 }
 
-/// Run `program` on `target` with the route note on; `(stdout, stderr)`.
 fn run(program: &str, target: &str) -> (String, String) {
     let dir = tempfile::tempdir().expect("tempdir");
     let source = dir.path().join("main.almd");

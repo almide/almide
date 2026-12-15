@@ -1,25 +1,3 @@
-//! #4661: copies and moves the certified native render made that the
-//! program never asked for, pinned by what stdout cannot see.
-//!
-//! - A fold's accumulator moves through its callback where the step hands it
-//!   to a combinator only its runtime body serves (`native_move_params`): a
-//!   `step(acc: Map, line)` under `list.fold` / `fs.fold_lines` copied the
-//!   whole map per element.
-//! - The halves of `string.split_once` / `strip_prefix` / `strip_suffix` over
-//!   a borrowed string parameter are slices of it
-//!   (`render_native_slices`): each call built its halves as owned blocks.
-//! - A chain of propagations returns from each arm
-//!   (`render_native_tail_return`).
-//! - A buffer cleared in its slot is refilled, not built afresh
-//!   (`render_native_inplace`): a line buffer cleared per line was freed and
-//!   regrown per line.
-//!
-//! Each program prints a fixed text on the native render (with the ownership
-//! certificate required, and rendered by the certified render itself) and on
-//! wasm — callbacks that print or fail keep wasm's order — and the
-//! allocation lane (`ALMIDE_ALLOC_COUNT`) bounds the blocks the program's own
-//! work allocates. No wall-clock assertion.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -33,7 +11,6 @@ fn scratch(tag: &str) -> PathBuf {
     dir
 }
 
-/// (stdout, stderr) of `almide run <src>` on `target`, the certificate required.
 fn run(src: &Path, target: Option<&str>, alloc: bool) -> (String, String) {
     let mut cmd = Command::new(almide());
     cmd.arg("run").arg(src).env("ALMIDE_CERTIFY_OWNERSHIP", "fail");
@@ -47,15 +24,12 @@ fn run(src: &Path, target: Option<&str>, alloc: bool) -> (String, String) {
     (String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
 }
 
-/// The counting allocator's `allocs` for `src`.
 fn allocs(src: &Path) -> u64 {
     let (_, stderr) = run(src, None, true);
     let line = stderr.lines().find(|l| l.starts_with("__ALMD_ALLOC ")).unwrap_or_else(|| panic!("no allocation report:\n{stderr}"));
     line.split_whitespace().find_map(|kv| kv.strip_prefix("allocs=")).and_then(|v| v.parse().ok()).unwrap_or_else(|| panic!("malformed report `{line}`"))
 }
 
-/// The blocks `source`'s own work allocates: its count less that of a program
-/// that only prints (the process's fixed cost, which differs by platform).
 fn net_allocs(tag: &str, source: &str) -> u64 {
     let dir = scratch(tag);
     let (src, base) = (dir.join("prog.almd"), dir.join("baseline.almd"));
@@ -66,8 +40,6 @@ fn net_allocs(tag: &str, source: &str) -> u64 {
     net
 }
 
-/// `source` prints `expected` on the native render and on wasm, and the
-/// native build is the certified render's own.
 fn prints(tag: &str, source: &str, expected: &str) {
     if let Err(e) = almide_mir::pipeline::try_render_rust_source(source) {
         panic!("{tag} left the certified render: {e:?}");
@@ -399,9 +371,6 @@ effect fn main() -> Unit = {
 
 #[test]
 fn an_accumulator_moves_through_its_callback_and_prints_the_same_on_both_targets() {
-    // Returned unchanged, rebuilt, from one arm only, read after the call
-    // that takes it, captured; a callback that prints keeps its order; and
-    // the map a fold started from is still its caller's afterwards.
     prints("accumulators", ACCUMULATORS, "a:1/3/2 bb:1/2/2\na:1/3/2 bb:1/2/2\n0\n:1/0/0\na;1:0/0/0 a;333:0/0/2 bb;22:0/0/1\n:0/0/0 a;1:0/0/0 a;333:0/0/0 bb;22:0/0/0 bb;4:0/0/0 none:0/0/0\nstep x 0\nstep y 1\nstep x 2\n  again x\nx:0/0/2 y:0/0/1\nk:1/1/1 | a:1/3/2 bb:1/2/2 k:1/1/1\n");
 }
 
@@ -412,7 +381,6 @@ fn a_line_fold_hands_its_accumulator_to_the_step() {
 
 #[test]
 fn slices_of_a_borrowed_string_print_the_same_on_both_targets() {
-    // Only read, stored, returned, captured, and a subject the body rebinds.
     prints("slices", SLICES, "125 -34 70 10 -10 -11\n:-10 a:90 b:-20 née:33\neé|n|plain|\n1go+2go (stay) 1+2\n[x][y][](z)()\n44998500\n");
 }
 
@@ -423,8 +391,6 @@ fn a_propagation_chain_fails_at_the_same_step_on_both_targets() {
 
 #[test]
 fn a_split_that_is_only_read_allocates_nothing() {
-    // Owned halves were two blocks per split and one per stripped prefix:
-    // 13,000 over these 3,000 calls.
     prints("slice-loop", SLICE_LOOP, "128250\n");
     let n = net_allocs("slice-loop-alloc", SLICE_LOOP);
     assert!(n < 100, "the splits allocate {n} blocks: an owned half per call is back");
@@ -432,16 +398,11 @@ fn a_split_that_is_only_read_allocates_nothing() {
 
 #[test]
 fn a_fold_step_does_not_copy_its_accumulator() {
-    // 3,600 steps. A map copied per step is three blocks and more each
-    // (13,000 in all); moved, a step allocates its one new key at most.
     prints("fold-loop", FOLD_LOOP, "10 600\n");
     let n = net_allocs("fold-loop-alloc", FOLD_LOOP);
     assert!(n < 5000, "the fold allocates {n} blocks over 3600 steps: the accumulator is copied per step");
 }
 
-/// A step whose value is a branch of branches: the accumulator is updated in
-/// place on one inner path, grown on the other, and dies on the outer one.
-/// `spread` nests three deep and reads the accumulator before it gives it up.
 const NESTED_STEP: &str = r#"fn merge(turns: List[(String, List[Int])]) -> List[(String, List[Int])] =
   list.fold(turns, [], (acc, t) => match list.last(acc) {
     some(last) => if last.0 == t.0 then list.update(acc, list.len(acc) - 1, (_) => (last.0, last.1 + t.1)) else acc + [t],
@@ -472,29 +433,18 @@ effect fn main() -> Unit = {
 fn a_step_that_is_a_branch_of_branches_takes_its_accumulator_over() {
     let at = |steps: usize| NESTED_STEP.replace("STEPS", &steps.to_string());
     prints("nested-step", &at(600), "200 1200\nw0w1w2w3w0,w11,w22,w33\n2 4 a,b1\n");
-    // Copied per step, the accumulator's blocks are allocated again on every
-    // one: twice the steps were four times the blocks. Taken over, a step
-    // allocates what it adds, and twice the steps are twice the blocks.
     let (small, large) = (net_allocs("nested-step-300", &at(300)), net_allocs("nested-step-600", &at(600)));
     assert!(2 * large < 5 * small, "{small} blocks over 300 steps, {large} over 600: the accumulator is copied per step");
 }
 
 #[test]
 fn a_cleared_buffer_keeps_its_block_and_prints_the_same_on_both_targets() {
-    // A copy taken before the clear keeps what it held; a buffer handed on,
-    // stored, cleared through a `mut` parameter, and rebound to a longer
-    // zeroed buffer than its slot holds all print as wasm does.
     prints("buffers", BUFFERS, "555870 60\n3 294 1 122\n1 9 3121\n3 0\n");
-    // 3,000 lines: a fresh buffer per clear was a block per line, regrown
-    // three times before it held its sixty bytes.
     let n = net_allocs("buffers-alloc", BUFFERS);
     assert!(n < 100, "the line buffer allocates {n} blocks over 3000 lines: it is built afresh per clear");
 }
 
 #[test]
 fn a_flat_map_over_a_range_prints_the_same_on_both_targets() {
-    // Empty and reversed ranges, a callback that prints, one that moves the
-    // bound it was counted to, and one that aborts midway: the rounds, their
-    // order and what the abort leaves printed are wasm's.
     prints("flat-maps", FLAT_MAPS, "n0\nn1\nn2\n[0, 0, 1, 2, 2, 4, 3, 6] [] [] [0.5, 1, 1, 3, 1.5, 6] [false, false, true, true, true, true] 33 [4, 0, 5, 0, 6, 0, 7, 0] 6\nn3\nn4\n");
 }

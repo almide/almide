@@ -1,38 +1,3 @@
-//! The stdlib signature catalogue — the surface the type-directed
-//! generator draws calls from.
-//!
-//! # Provenance
-//!
-//! Signatures are extracted from a **machine source**: the bundled
-//! `stdlib/*.almd` declaration files (the same files the compiler's
-//! `bundled_sigs` resolver parses). Each file declares its functions as
-//! `fn name[generics](params) -> ret = _`, which the Almide parser
-//! turns into `Decl::Fn` nodes we read directly. This guarantees the
-//! catalogue tracks the real stdlib: a signature change in the compiler
-//! is picked up the next time the fuzzer runs, with no hand-maintained
-//! copy to drift.
-//!
-//! We embed the `.almd` sources with `include_str!` so the fuzzer is a
-//! self-contained binary (no runtime dependence on a checkout layout) —
-//! the paths are resolved at *build* time relative to this crate.
-//!
-//! # What we keep
-//!
-//! A signature is admitted only if every parameter and the return type
-//! maps onto a `SigType` the generator understands (concrete or a
-//! single-letter type variable). Effectful functions, mutating (`mut`)
-//! parameters, and shapes outside the generator's universe (records,
-//! variants, bytes/matrix, the integer-width family) are skipped — they
-//! belong to the mutation path, not type-directed synthesis.
-//!
-//! # Weighting
-//!
-//! On top of the parsed surface we overlay a curated *weight table*
-//! that biases selection toward the historic divergence clusters
-//! (string/Unicode, float formatting, closures/HOFs). Functions absent
-//! from the table get `DEFAULT_WEIGHT`. The weights are the only place
-//! detection priorities live — the signatures themselves are neutral.
-
 use std::collections::HashMap;
 
 use almide::ast::{Decl, ExprKind, Program};
@@ -104,11 +69,20 @@ pub const LITERAL_ATTRS: &[(&str, &[&str])] = &[(
 )];
 
 /// The types the grammar builds that conform to `protocol`, read off the
-/// declarations: the compiler's builtin-protocol table (its conformers and
-/// named conformers), then every stdlib type that names the protocol where it
-/// is declared (`mod type SafeHtml: Body = String`), in module order.
+/// compiler: the scalars a structural bound (`Eq`, `Ord`) admits by
+/// `TypeEnv::structural_bound_admits`, the builtin-protocol table (its
+/// conformers and named conformers), then every stdlib type that names the
+/// protocol where it is declared (`mod type SafeHtml: Body = String`), in
+/// module order.
 pub fn conformers(protocol: &str) -> Vec<GenType> {
-    let mut names: Vec<String> = Vec::new();
+    use almide::types::Ty;
+    let env = almide::types::TypeEnv::new();
+    let proto = almide::intern::sym(protocol);
+    let mut names: Vec<String> = [(Ty::Int, "Int"), (Ty::String, "String"), (Ty::Float, "Float"), (Ty::Bool, "Bool")]
+        .iter()
+        .filter(|(t, _)| env.structural_bound_admits(proto, t) == Some(true))
+        .map(|(_, n)| n.to_string())
+        .collect();
     if let Some(p) = almide::canonicalize::protocols::builtin_protocol(protocol) {
         names.extend(p.conformers.iter().map(|t| t.display()));
         names.extend(p.named_conformers.iter().map(|n| n.to_string()));
@@ -135,7 +109,6 @@ pub fn conformers(protocol: &str) -> Vec<GenType> {
     out
 }
 
-/// Every stdlib type declaration with the protocols it declares.
 fn declared_conformances() -> &'static [(String, Vec<String>)] {
     static TABLE: std::sync::OnceLock<Vec<(String, Vec<String>)>> = std::sync::OnceLock::new();
     TABLE.get_or_init(|| {
@@ -177,10 +150,6 @@ pub const SANDBOXED_EFFECT_MODULES: &[&str] =
 /// (D4, `term.rs`).
 pub const EMBEDDED_ROUTED_MODULES: &[&str] = &["process", "net", "http", "unix"];
 
-/// Conformers a bounded variable does not take in one function: a call on
-/// one of them waits on the host forever. `io.read_to_end` of a stream to the
-/// echo fixture (the only `TcpStream` the grammar builds) never sees its end,
-/// since the echo never closes; it reads stdin and a shared-memory file.
 const BOUND_EXCLUDES: &[(&str, &str)] = &[("io.read_to_end", "TcpStream")];
 
 /// The functions that never return (`-> Never`), each with the domain its
@@ -220,7 +189,6 @@ pub fn ends_without_unwinding(src: &str) -> bool {
 /// one (`every_hostless_effect_function_is_an_encoder_or_its_decoder`).
 pub const HOSTLESS_EFFECT_MODULES: &[(&str, bool)] = &[("zlib", true), ("ffi", false)];
 
-/// `module` is a [`HOSTLESS_EFFECT_MODULES`] row.
 fn hostless(module: &str) -> bool {
     HOSTLESS_EFFECT_MODULES.iter().any(|(m, _)| *m == module)
 }
@@ -295,23 +263,6 @@ impl Signature {
     }
 }
 
-/// Bundled stdlib modules the generator draws from, paired with their
-/// embedded source. Only the deterministic, side-effect-free, in-scope
-/// modules are listed — no `process`/`random`/`net`
-/// (effects or non-determinism). `http` is in for its pure surface only —
-/// the response and request builders and readers over
-/// `GenType::HttpResponse` / `HttpRequest`; its effect functions (the
-/// network) are dropped like every non-sandboxed module's. `datetime` is in: a calendar over Int
-/// timestamps, its two clocks (`now`, `monotonic_ns`) denied by name. The fixed-width numbers, `bytes`, `matrix`
-/// and `value` are in: the value grammar builds them (`GenType::Sized`,
-/// `Bytes`, `Matrix`, `Value`).
-///
-/// `base64` / `hex` / `hash` / `zlib` / `path` / `url` / `regex` are pure but
-/// not auto-imported: a program that calls one starts with `import <module>`
-/// ([`imports_for`]); so is `json`, whose functions over a `Value` or a
-/// `String` the grammar reaches. `value` is auto-imported.
-///
-/// `(module_name, source_text, needs_import)`.
 const BUNDLED_MODULES: &[(&str, &str, bool)] = &[
     (
         "string",
@@ -389,8 +340,6 @@ const BUNDLED_MODULES: &[(&str, &str, bool)] = &[
         include_str!("../../../../stdlib/bytes.almd"),
         false,
     ),
-    // Bounds-checked Regions (ADR-0031), built by the `Region` nominal
-    // (`nominal.rs`); hostless, so its effect fns are drawn too.
     ("ffi", include_str!("../../../../stdlib/ffi.almd"), true),
     (
         "matrix",
@@ -427,21 +376,16 @@ const BUNDLED_MODULES: &[(&str, &str, bool)] = &[
     ),
     ("http", include_str!("../../../../stdlib/http.almd"), true),
     ("html", include_str!("../../../../stdlib/html.almd"), true),
-    // An opaque holder whose renderers all print `Secret(***)` (#4107).
     (
         "secret",
         include_str!("../../../../stdlib/secret.almd"),
         true,
     ),
-    // The asserts abort the same way on every leg outside a test block
-    // (C-381, C-339), so a failing one is an observable, comparable outcome.
     (
         "testing",
         include_str!("../../../../stdlib/testing.almd"),
         true,
     ),
-    // Host-decided results only (`verdicts.rs`): every other function of
-    // these is an effect a sandbox does not reproduce.
     (
         "random",
         include_str!("../../../../stdlib/random.almd"),
@@ -452,25 +396,15 @@ const BUNDLED_MODULES: &[(&str, &str, bool)] = &[
         include_str!("../../../../stdlib/process.almd"),
         true,
     ),
-    // Over the loopback fixtures only (`oracle/fixture.rs`, `term.rs`).
     ("net", include_str!("../../../../stdlib/net.almd"), true),
-    // Unix-domain sockets and shared memory over the fixture's sink and
-    // descriptors of the program's own (`net_unix_args.rs`).
     ("unix", include_str!("../../../../stdlib/unix.almd"), true),
     ("bool", include_str!("../../../../stdlib/bool.almd"), false),
-    // The generic collections (`GenType::Coll`).
     ("deque", include_str!("../../../../stdlib/deque.almd"), false),
     ("heap", include_str!("../../../../stdlib/heap.almd"), false),
     ("bigint", include_str!("../../../../stdlib/bigint.almd"), true),
-    // `v4` / `v7` are host-decided (`verdicts.rs`).
     ("uuid", include_str!("../../../../stdlib/uuid.almd"), true),
 ];
 
-/// The ADR-0001 clock constructors (`duration.ms(n)`, `compute.s(n)`, …):
-/// resolved by the checker from `time_units`, with no `.almd` declaration
-/// to parse, so their signatures come from the same table — 2 clocks × 6
-/// units. Their values are observed through `Repr` (ADR-0001 S7 omits
-/// accessors; `nominal.rs`).
 fn clock_constructors() -> Vec<Signature> {
     let mut out = Vec::new();
     for (module, ty) in almide::time_units::TIME_MODULES {
@@ -498,24 +432,9 @@ fn clock_constructors() -> Vec<Signature> {
     out
 }
 
-/// Default selection weight for a function not named in
-/// [`WEIGHT_OVERRIDES`].
 const DEFAULT_WEIGHT: u32 = 4;
 
-/// Curated weight overrides — the detection-priority table.
-///
-/// `(module, function, weight)`. Weights are relative; the divergence
-/// clusters that have historically hidden native↔WASM bugs are boosted
-/// so the campaign spends its budget where the payoff is highest:
-///
-/// - **string/Unicode** case-fold & offset ops: the known ASCII-only
-///   WASM case bug lives here, and any new string op is high-risk.
-/// - **float formatting** (`to_string`, `to_fixed`, `parse`): Dragon4 /
-///   dec2flt clusters.
-/// - **closures/HOFs** (`map`, `filter`, `fold`, …): the `fan.map`-class
-///   boxing bugs surface through inline lambdas.
 const WEIGHT_OVERRIDES: &[(&str, &str, u32)] = &[
-    // ── string / Unicode (highest priority) ──
     ("string", "to_upper", 12),
     ("string", "to_lower", 12),
     ("string", "capitalize", 12),
@@ -532,18 +451,15 @@ const WEIGHT_OVERRIDES: &[(&str, &str, u32)] = &[
     ("string", "pad_start", 6),
     ("string", "pad_end", 6),
     ("string", "trim", 6),
-    // ── float formatting / rounding ──
     ("float", "to_string", 11),
     ("float", "to_fixed", 10),
     ("float", "parse", 9),
     ("float", "round", 7),
     ("float", "abs", 5),
-    // ── int width / conversion ──
     ("int", "to_string", 7),
     ("int", "parse", 7),
     ("int", "to_hex", 6),
     ("int", "abs", 5),
-    // ── higher-order functions (closure surface) ──
     ("list", "map", 9),
     ("list", "filter", 8),
     ("list", "fold", 8),
@@ -570,7 +486,7 @@ pub fn build() -> Vec<Signature> {
     for &(module, source, _) in BUNDLED_MODULES {
         let program = match parse(source) {
             Some(p) => p,
-            None => continue, // a malformed bundled file is a stdlib bug, not ours
+            None => continue,
         };
         for decl in &program.decls {
             if let Some(sig) = signature_from_decl(module, decl) {
@@ -587,11 +503,6 @@ pub fn build() -> Vec<Signature> {
     out
 }
 
-/// The `import` lines a generated program needs: one per catalogue module
-/// that is not auto-imported and that `src` calls (`<module>.` after a
-/// non-identifier character).
-/// `src` spells the type `name` as a whole word (`HttpRequest`, not
-/// `HttpRequestX`).
 fn names_type(src: &str, name: &str) -> bool {
     let word = |c: char| c.is_alphanumeric() || c == '_';
     src.match_indices(name).any(|(i, _)| {
@@ -619,8 +530,6 @@ pub fn imports_for(src: &str) -> String {
             out.push_str(&format!("import {module}\n"));
         }
     }
-    // The deprecated raw-pointer `bytes` spellings are outside the
-    // memory-safety guarantee: a file calling one must `import ffi` (E100).
     let raw_ptr = [
         "bytes.as_ptr(",
         "bytes.as_mut_ptr(",
@@ -634,12 +543,8 @@ pub fn imports_for(src: &str) -> String {
     out
 }
 
-/// The declared availability matrix (#1423), the same file the E081
-/// check-time diagnostic reads.
 const TARGET_AVAILABILITY: &str = include_str!("../../../../proofs/target-availability.toml");
 
-/// `module.fn` of every row whose `legs` include `stock-p1`: the default
-/// `build --target wasm` serves it on no path (E081).
 fn wasm_unavailable(toml: &str) -> std::collections::HashSet<String> {
     let mut out = std::collections::HashSet::new();
     let mut current: Option<String> = None;
@@ -657,8 +562,6 @@ fn wasm_unavailable(toml: &str) -> std::collections::HashSet<String> {
     out
 }
 
-/// `module.fn` of every row whose ONLY unavailable leg is stock-p1: the
-/// embedded host serves it.
 fn embedded_only() -> &'static std::collections::HashSet<String> {
     static SET: std::sync::OnceLock<std::collections::HashSet<String>> = std::sync::OnceLock::new();
     SET.get_or_init(|| {
@@ -699,13 +602,9 @@ mod availability_tests {
     #[test]
     fn native_only_functions_are_left_out_of_the_catalogue() {
         let unavailable = wasm_unavailable(TARGET_AVAILABILITY);
-        // Since ADR-0023 §4.3 the http client builds as the WASI 0.3
-        // component, so its rows lost the stock-p1 leg: its wasm leg runs on
-        // stock wasmtime with the grants the artifact imports (#4471).
         assert!(!unavailable.contains("http.start"));
         assert!(!needs_embedded("let x = http.start(r, l)"));
         let cat = build();
-        // A row the embedded host serves stays, its wasm leg run there.
         let unserved = |n: &String| unavailable.contains(n) && !embedded_only().contains(n);
         assert!(!cat
             .iter()
@@ -760,11 +659,7 @@ mod availability_tests {
     fn a_program_calling_an_import_only_module_gets_its_import() {
         let src = "fn main() -> Unit = {\n  let a = base64.encode(bytes.zeros(2))\n  let b = regex.is_match(\"a\", \"a\")\n}\n";
         assert_eq!(imports_for(src), "import base64\nimport regex\n");
-        // auto-imported modules and look-alike identifiers need none
         assert_eq!(imports_for("let x = list.len([1])\nlet y = mypath.x"), "");
-        // A match inside a string literal still imports: an unused import is
-        // only a warning, while a call inside an interpolation
-        // (`"${base64.encode(b)}"`) that the scan skipped would be an E003.
         assert_eq!(imports_for("let z = string.len(\"url.\")"), "import url\n");
         let cat = build();
         for m in ["base64", "hex", "hash", "zlib", "path", "url", "regex"] {
@@ -783,15 +678,12 @@ mod availability_tests {
             .filter(|s| s.effect && HOSTLESS_EFFECT_MODULES.contains(&(s.module, true)))
             .map(|s| format!("{}.{}", s.module, s.func))
             .collect();
-        // Five since wave 4A made zlib's decoders (decompress / inflate /
-        // gunzip) plain fns returning Result: only the encoders stay effects.
         assert!(effects.len() >= 5, "{effects:?}");
         for f in &effects {
             let known = LEG_DEPENDENT_ENCODERS.iter().any(|(e, d)| e == f || d == f);
             assert!(known, "{f}: a hostless effect function neither an encoder nor a decoder of one — classify it in LEG_DEPENDENT_ENCODERS");
         }
         for (e, d) in LEG_DEPENDENT_ENCODERS {
-            // The decoder is a plain fn since wave 4A: catalogued, not an effect.
             assert!(
                 effects.contains(&e.to_string())
                     && cat.iter().any(|s| format!("{}.{}", s.module, s.func) == *d),
@@ -805,11 +697,6 @@ mod availability_tests {
         }
     }
 
-    /// Every public fn of `ffi` is drawn once the grammar builds a `Region`
-    /// (#4298): a pure one, and an effect one through the hostless row.
-    /// A bounded type variable takes only its conformers, read off the
-    /// declarations: `[B: Body]` is String, Bytes, Value and the stdlib types
-    /// that declare `Body` (SafeHtml, TypedBody), never Int.
     #[test]
     fn a_bounded_type_variable_takes_only_its_conformers() {
         let cat = build();
@@ -848,8 +735,6 @@ mod availability_tests {
         );
     }
 
-    /// `@literal_media(media_type)` makes `http.typed`'s first parameter
-    /// literal-only, and every literal written there passes E117's rule.
     #[test]
     fn a_literal_only_parameter_is_read_off_its_attribute() {
         let cat = build();
@@ -947,6 +832,19 @@ mod availability_tests {
     }
 
     #[test]
+    fn a_structural_bound_takes_the_scalars_the_compiler_admits() {
+        let eq = conformers("Eq");
+        assert_eq!(&eq[..2], &[GenType::Int, GenType::String], "{eq:?}");
+        let cat = build();
+        for f in ["bytes.unique_by", "string.unique_by", "deque.unique_by"] {
+            assert!(
+                cat.iter().any(|s| format!("{}.{}", s.module, s.func) == f),
+                "{f} is not catalogued"
+            );
+        }
+    }
+
+    #[test]
     fn only_stock_p1_rows_count() {
         let t = "[[unavailable]]\nfn = \"a.x\"\nlegs = [\"structural\"]\n[[unavailable]]\nfn = \"a.y\"\nlegs = [\"structural\", \"stock-p1\"]\n";
         let u = wasm_unavailable(t);
@@ -954,16 +852,12 @@ mod availability_tests {
     }
 }
 
-/// Parse `.almd` source into a `Program`, tolerating the parser's
-/// `Result` contract. Returns `None` on hard parse failure.
 fn parse(source: &str) -> Option<Program> {
     let tokens = almide::lexer::Lexer::tokenize(source);
     let mut parser = almide::parser::Parser::new(tokens);
     parser.parse().ok()
 }
 
-/// Convert one declaration into a catalogue `Signature`, or `None` if
-/// it is not a usable, deterministic, in-universe function.
 fn signature_from_decl(module: &'static str, decl: &Decl) -> Option<Signature> {
     let Decl::Fn {
         name,
@@ -979,17 +873,12 @@ fn signature_from_decl(module: &'static str, decl: &Decl) -> Option<Signature> {
     else {
         return None;
     };
-    // A `local fn` / `mod fn` is not public surface either.
     if !matches!(visibility, almide::ast::Visibility::Public) {
         return None;
     }
 
-    // Effect functions only from the sandboxed modules: a clock, a socket or
-    // a process is not reproducible across legs.
     let effect = effect.unwrap_or(false);
     let func = sym_str(*name).to_string();
-    // A host-decided result is admitted past both filters below: its calls
-    // are checked and replaced by a fixed value (`verdicts.rs`).
     let verdict = super::verdicts::verdict_for(module, &func);
     if verdict.is_none()
         && effect
@@ -999,40 +888,23 @@ fn signature_from_decl(module: &'static str, decl: &Decl) -> Option<Signature> {
         return None;
     }
 
-    // A `__`-prefixed fn is a module's private helper (the stdlib inspection
-    // ledger's rule, tests/stdlib_inspection_test.rs): not public surface, so
-    // a program calling it is a finding about the generator.
     if func.starts_with("__") {
         return None;
     }
 
-    // An `@input_sink` (`http.decode_json[T: Decode]`) takes only a
-    // user-declared input type for its type parameter (row 22, E110); the
-    // generator's universe holds no user record type, so no call it could
-    // write would check. Read off the declaration, like `mut` below.
     if attrs.iter().any(|a| sym_str(a.name) == "input_sink") {
         return None;
     }
 
-    // Skip non-deterministic functions (the `effect` flag misses these).
-    // Sourced from the shared `NamedDenylist` so the synthesis and
-    // mutation paths deny the same surface.
     if verdict.is_none() && NamedDenylist::is_denied_function(module, &func) {
         return None;
     }
 
-    // A `mut` parameter needs a `var` at the call: the generator hoists one
-    // (term.rs). Two `mut` parameters are left to the mutation path. The
-    // positions are the compiler's own answer (`mut p` and `@mutating`), so a
-    // `@mutating` receiver gets its `var` too (E032).
     let muts: Vec<usize> = almide::ir::mut_args::declared_mut_positions(params, attrs);
     if muts.len() > 1 {
         return None;
     }
     let mut_param = muts.first().copied();
-    // Skip functions with default parameters in non-trailing form is
-    // unnecessary — Almide allows omitting trailing defaults — but we
-    // require *every* parameter to be a synthesizable type regardless.
     let mut param_types = Vec::with_capacity(params.len());
     let mut param_names = Vec::with_capacity(params.len());
     for p in params {
@@ -1041,9 +913,6 @@ fn signature_from_decl(module: &'static str, decl: &Decl) -> Option<Signature> {
         param_names.push(sym_str(p.name).to_string());
     }
     let ret = SigType::from_type_expr(return_type)?;
-    // A bounded type variable the signature uses takes only the types that
-    // conform to its bounds; one with no buildable conformer has no call the
-    // grammar could write.
     let mut used = Vec::new();
     for p in &param_types {
         p.collect_vars(&mut used);
@@ -1073,7 +942,6 @@ fn signature_from_decl(module: &'static str, decl: &Decl) -> Option<Signature> {
         }
         bounds.push((sym_str(g.name).to_string(), allowed));
     }
-    // #4758 (`denylist.rs`): the deque op's ordered variable takes an ordered type.
     for (_, v) in super::denylist::ISSUE_4758_ORDERED_VARS
         .iter()
         .filter(|(f, v)| *f == format!("{module}.{func}") && used.iter().any(|u| u == v))
@@ -1105,7 +973,6 @@ fn signature_from_decl(module: &'static str, decl: &Decl) -> Option<Signature> {
         })
         .collect();
 
-    // Weight 0: only a campaign focused on it draws a host-decided call.
     let weight = if verdict.is_some() {
         0
     } else {
@@ -1133,8 +1000,6 @@ fn signature_from_decl(module: &'static str, decl: &Decl) -> Option<Signature> {
     })
 }
 
-/// Look up the curated weight for a function, falling back to
-/// [`DEFAULT_WEIGHT`].
 fn weight_for(module: &str, func: &str) -> u32 {
     WEIGHT_OVERRIDES
         .iter()
@@ -1143,8 +1008,6 @@ fn weight_for(module: &str, func: &str) -> u32 {
         .unwrap_or(DEFAULT_WEIGHT)
 }
 
-/// Resolve an interned symbol to its string. Centralized so the call
-/// sites read cleanly.
 fn sym_str(s: Sym) -> &'static str {
     s.as_str()
 }

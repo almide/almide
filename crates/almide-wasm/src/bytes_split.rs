@@ -1,17 +1,3 @@
-//! `bytes.split` — the List[Bytes] splitter (#1423 stage 4). The self-host
-//! twin (`stdlib/bytes_core.almd`'s split) builds its
-//! result through `prim.alloc_list_str` + `prim.store_str(lh + 12 + idx *
-//! 8, ..)` — the incumbent's 8-byte slot stride written RAW, where this
-//! layout packs a List[Bytes] as 4-byte handles — so it cannot link
-//! (the coupled-type proxy is right about it). It is a native arm in
-//! the `chunks` shape instead: two passes over the payload (count, then
-//! fill), every piece a fresh block copied out of the source, handles
-//! stored into a list block sized from the count. Semantics are
-//! `runtime/rs/src/bytes.rs` verbatim: `split` on an EMPTY separator is
-//! the one-element list holding a copy of the input, otherwise a
-//! non-overlapping left-to-right scan (KMP searches, crate::kmp) whose
-//! tail piece (possibly empty) is always pushed.
-
 use almide_ir::IrExpr;
 use wasm_encoder::BlockType;
 
@@ -19,9 +5,6 @@ use crate::bytes::BYTES;
 use crate::emitter::Emitter;
 use crate::*;
 
-/// The piece sink: the source block `hb`, the list block `ho`, the
-/// write cursor `hw` (a byte offset into the list payload) and a scratch
-/// local `hp` for the freshly allocated piece.
 struct PieceSink {
     hb: u32,
     ho: u32,
@@ -30,9 +13,6 @@ struct PieceSink {
 }
 
 impl Emitter<'_> {
-    /// Copy the payload window `[start, end)` of the sink's source block
-    /// into a fresh block and store its handle at the sink's cursor, then
-    /// advance the cursor by one 4-byte slot.
     fn emit_bytes_piece(&mut self, sink: &PieceSink, start: u32, end: u32) {
         let PieceSink { hb, ho, hw, hp } = *sink;
         let mut i = self.f.instructions();
@@ -45,9 +25,6 @@ impl Emitter<'_> {
         i.local_get(hw).i32_const(4).i32_add().local_set(hw);
     }
 
-    /// split: `b.split(sep)` — an empty separator yields `[copy of b]`;
-    /// otherwise the non-overlapping left-to-right scan, the tail piece
-    /// always pushed (native `out.push(b[start..].to_vec())`).
     pub(crate) fn lower_bytes_split(&mut self, b: &IrExpr, sep: &IrExpr) -> ArmResult {
         self.lower_arg(b, Some(BYTES), ArgMode::Borrow)?;
         let hb = self.hold_i32()?;
@@ -72,16 +49,11 @@ impl Emitter<'_> {
         i.local_get(hb).i32_load(len_memarg()).local_set(hn);
         i.local_get(hsep).i32_load(len_memarg()).local_set(hm);
         i.local_get(hm).i32_eqz().if_(BlockType::Empty);
-        // [copy of b]
         i.i32_const(4).call(F_ALLOC).local_set(ho);
         i.local_get(ho).local_get(hb).call(F_BLOCK_COPY).i32_store(slot_memarg(0));
         i.else_();
-        // Both passes are forward walks of KMP searches, each resuming past
-        // the last separator with one table (crate::kmp, #4206). `hf` holds
-        // a match start, `hj` is the search cursor.
         let kmp = crate::kmp::Kmp { hay: hb, n: hn, pat: hsep, m: hm, tbl: ht, k: hk, c: hx, q: hj };
         kmp.emit_table(&mut i);
-        // pass 1: count the non-overlapping matches
         i.i32_const(0).local_set(hc);
         i.i32_const(0).local_set(hi);
         i.block(BlockType::Empty).loop_(BlockType::Empty);
@@ -91,11 +63,9 @@ impl Emitter<'_> {
         i.local_get(hc).i32_const(1).i32_add().local_set(hc);
         i.local_get(hf).local_get(hm).i32_add().local_set(hi);
         i.br(0).end().end();
-        // the list block: (matches + 1) × 4-byte handles
         i.local_get(hc).i32_const(1).i32_add().i32_const(4).i32_mul().call(F_ALLOC).local_set(ho);
         i.i32_const(0).local_set(hw);
         i.i32_const(0).local_set(hs);
-        // pass 2: a piece [start, match) per match, then the tail
         i.block(BlockType::Empty).loop_(BlockType::Empty);
         i.local_get(hs).local_set(hj);
         kmp.emit_find(&mut i, hf);

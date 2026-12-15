@@ -1,33 +1,6 @@
-//! The native render's BOUNDS witness (#4006, security row 4).
-//!
-//! Every element access the native render writes into the Rust source is
-//! recorded where its text is written, in the certificate language of
-//! `proofs/BoundsCert.v` (`check_bounds_cert`, `almide-verify bounds`), the
-//! language the structural wasm leg's bounds witness uses:
-//!
-//! - `c N` — the render wrote the check of slot N (`if … >= ….len() {
-//!   Error: index out of bounds; exit 1 }`, or a checking shim's call);
-//! - `a N` / `w N` — the render wrote a read / a store of slot N's element;
-//! - `s N` — slot N's list or index changed (a `SetLocal` of either);
-//! - `L{…}` / `B{…|…}` — the function's loops and branches.
-//!
-//! A slot is one (list, index) pair: the list value and the index value plus
-//! a constant slot offset. The structure and the `s` events come from the
-//! function's MIR ops; the `c` / `a` / `w` events from the render, tagged with
-//! the op being rendered, so a render path that writes an access with no
-//! check before it leaves a bare `a` / `w`, which the checker rejects
-//! (`scripts/witness-reinject.sh native-bounds` re-injects such bugs).
-//!
-//! The checker proves every run of an accepted witness SPATIAL
-//! (`proofs/SpatialCert.v`, `accepts_spatial`): each recorded access is
-//! dominated by a check of its own slot. Rust's own index check stays in
-//! the code, but nothing rests on it without a record.
-
 use crate::{MirFunction, Op, ValueId};
 use std::cell::RefCell;
 
-/// A slot: the list, the index value (none for a constant slot) and the
-/// constant slot offset.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) struct Slot {
     pub base: ValueId,
@@ -38,10 +11,8 @@ pub(crate) struct Slot {
 #[derive(Default)]
 struct Rec {
     op: usize,
-    /// The loop exit tests that cover a slot: (exit op, slot, last op covered).
     exits: Vec<(usize, Slot, usize)>,
     slots: Vec<Slot>,
-    /// (op index, event letter, slot number), in recording order.
     events: Vec<(usize, char, usize)>,
     done: Vec<(String, String)>,
 }
@@ -50,7 +21,6 @@ thread_local! {
     static REC: RefCell<Rec> = RefCell::new(Rec::default());
 }
 
-/// A new function: no slots, no events, its loop exit tests read off the MIR.
 pub(crate) fn begin(func: &MirFunction) {
     let exits = exit_tests(func);
     REC.with(|r| {
@@ -62,8 +32,6 @@ pub(crate) fn begin(func: &MirFunction) {
     });
 }
 
-/// Whether the access of `s` the render writes now is covered by its loop's
-/// exit test (`e`): no explicit check is needed there.
 pub(crate) fn exit_covered(s: Slot) -> bool {
     REC.with(|r| {
         let r = r.borrow();
@@ -71,15 +39,6 @@ pub(crate) fn exit_covered(s: Slot) -> bool {
     })
 }
 
-/// The loop exit tests `i < len(xs)` that cover the element `xs[i]` (`PExit`,
-/// #4280): a `LoopBreakUnless` directly in its loop's body over `i < n`,
-/// where `n` is the length word of a list `xs` no `SetLocal` rebinds, and `i`
-/// a counter that starts at 0 and only ever steps by 1 — never negative, so
-/// the signed test the render writes is the unsigned one `PExit` reads. It
-/// covers `xs[i]` from the test to the first op that rebinds `i` (or the
-/// loop's end), and `ys[i]` of every list `ys` allocated with that same
-/// length value `n` and never rebound. Returns (test op, slot, last op
-/// covered).
 fn exit_tests(func: &MirFunction) -> Vec<(usize, Slot, usize)> {
     let ops = &func.ops;
     let facts = ExitFacts::of(ops);
@@ -109,7 +68,6 @@ fn exit_tests(func: &MirFunction) -> Vec<(usize, Slot, usize)> {
     out
 }
 
-/// What [`exit_tests`] reads off the ops before it looks at the loops.
 #[derive(Default)]
 struct ExitFacts {
     consts: std::collections::BTreeMap<ValueId, i64>,
@@ -120,7 +78,6 @@ struct ExitFacts {
     add_one: std::collections::BTreeMap<ValueId, ValueId>,
     zero: std::collections::BTreeSet<ValueId>,
     rebound: std::collections::BTreeMap<ValueId, Vec<ValueId>>,
-    /// The lists allocated with a given length value (a `map` loop's result).
     sized: std::collections::BTreeMap<ValueId, Vec<ValueId>>,
     resized: std::collections::BTreeSet<ValueId>,
 }
@@ -201,8 +158,6 @@ impl ExitFacts {
         self.zero.contains(&i) && self.rebound.get(&i).is_some_and(|srcs| srcs.iter().all(|s| self.add_one.get(s) == Some(&i)))
     }
 
-    /// The `LoopBreakUnless { cond }` at op `t` of the loop opened at `start`:
-    /// the slots its exit test covers, pushed onto `out`.
     fn exit_test_at(&self, ops: &[Op], (start, t): (usize, usize), cond: &ValueId, out: &mut Vec<(usize, Slot, usize)>) {
         let direct = ops[start + 1..t].iter().fold(0i32, |d, o| match o {
             Op::IfThen { .. } | Op::LoopStart => d + 1,
@@ -216,8 +171,6 @@ impl ExitFacts {
         }
         let last = covered_until(ops, t, i);
         out.push((t, Slot { base, idx: Some(i), k: 0 }, last));
-        // A list allocated with that same length `n` has that count
-        // too: the test covers its element `i` as well.
         for d in self.sized.get(&n).into_iter().flatten() {
             if !self.rebound.contains_key(d) && !self.resized.contains(d) {
                 out.push((t, Slot { base: *d, idx: Some(i), k: 0 }, last));
@@ -226,8 +179,6 @@ impl ExitFacts {
     }
 }
 
-/// The loop's end after the exit test at op `t`, and the first rebinding of
-/// `i` before it: the last op the test covers.
 fn covered_until(ops: &[Op], t: usize, i: ValueId) -> usize {
     let mut d = 0i32;
     let mut last = ops.len() - 1;
@@ -250,12 +201,10 @@ fn covered_until(ops: &[Op], t: usize, i: ValueId) -> usize {
     last
 }
 
-/// The op the render is writing now.
 pub(crate) fn at(op: usize) {
     REC.with(|r| r.borrow_mut().op = op);
 }
 
-/// Slot `s`'s number, numbering it next when it is new.
 fn slot_number(slots: &mut Vec<Slot>, s: Slot) -> usize {
     match slots.iter().position(|x| *x == s) {
         Some(n) => n,
@@ -275,22 +224,18 @@ fn event(c: char, s: Slot) {
     });
 }
 
-/// The render wrote the check of `s`.
 pub(crate) fn check(s: Slot) {
     event('c', s);
 }
 
-/// The render wrote a read of `s`'s element.
 pub(crate) fn access(s: Slot) {
     event('a', s);
 }
 
-/// The render wrote a store into `s`'s element.
 pub(crate) fn store(s: Slot) {
     event('w', s);
 }
 
-/// A committed prefix changes every previously checked slot of this list.
 pub(crate) fn invalidate(base: ValueId) {
     REC.with(|r| {
         let mut r = r.borrow_mut();
@@ -301,8 +246,6 @@ pub(crate) fn invalidate(base: ValueId) {
     });
 }
 
-/// Close `func`: its witness, the MIR's structure with the recorded events
-/// in op order, kept for [`take`].
 pub(crate) fn finish(func: &MirFunction) {
     REC.with(|r| finish_rec(&mut r.borrow_mut(), func));
 }
@@ -317,7 +260,6 @@ fn finish_rec(r: &mut Rec, func: &MirFunction) {
         let n = slot_number(&mut r.slots, x);
         events.push((t, 'e', n));
     }
-    // Op order; within one op, the recording order (a check before its access).
     events.sort_by_key(|e| e.0);
     for (i, op) in func.ops.iter().enumerate() {
         open_structure(op, &mut text, &mut ifs);
@@ -328,7 +270,6 @@ fn finish_rec(r: &mut Rec, func: &MirFunction) {
         }
         close_structure(op, &mut text, &mut ifs, &r.slots);
     }
-    // Events past the last op (none on a well-formed render) still count.
     for &(_, c, n) in &events[next..] {
         text.push_str(&format!("{c}{n} "));
     }
@@ -336,7 +277,6 @@ fn finish_rec(r: &mut Rec, func: &MirFunction) {
     r.done.push((func.name.clone(), text));
 }
 
-/// The witness text an op opens before its own events.
 fn open_structure(op: &Op, text: &mut String, ifs: &mut Vec<bool>) {
     match op {
         Op::LoopStart => text.push_str("L{ "),
@@ -354,7 +294,6 @@ fn open_structure(op: &Op, text: &mut String, ifs: &mut Vec<bool>) {
     }
 }
 
-/// The witness text an op closes after its own events.
 fn close_structure(op: &Op, text: &mut String, ifs: &mut Vec<bool>, slots: &[Slot]) {
     match op {
         Op::LoopEnd => text.push_str("} "),
@@ -375,12 +314,10 @@ fn close_structure(op: &Op, text: &mut String, ifs: &mut Vec<bool>, slots: &[Slo
     }
 }
 
-/// The witnesses of every function closed since the last call.
 pub(crate) fn take() -> Vec<(String, String)> {
     REC.with(|r| std::mem::take(&mut r.borrow_mut().done))
 }
 
-/// Forget every closed witness (a render starts).
 pub(crate) fn reset() {
     REC.with(|r| *r.borrow_mut() = Rec::default());
 }

@@ -1,10 +1,3 @@
-//! Hold the exact copy of `bytes.copy_from` / `bytes.copy_within`
-//! (bytes_copy.rs, #5014 and #5022) to Rust's `copy_within` (memmove) for
-//! every length across its 16-byte inline tiers, the window move's three
-//! vector tiers and the `memory.copy` past them, every source and
-//! destination alignment, an overlapping move in EITHER direction — the gaps
-//! on both sides of "the windows touch" included — and windows that end at
-//! the last byte of linear memory.
 use wasm_encoder::{
     CodeSection, ExportKind, ExportSection, Function, FunctionSection, MemorySection, MemoryType, Module,
     TypeSection, ValType,
@@ -13,16 +6,10 @@ use wasm_encoder::{
 const PAGE: usize = 65536;
 const PAYLOAD: usize = almide_layout::PAYLOAD as usize;
 
-/// The window move's index in the test module: the function after `copy`.
 const MOVE: u32 = 1;
 
-/// Past the window move's longest vector copy (128), so every sweep below
-/// crosses the inline tiers, each vector tier and `memory.copy`.
 const LONGEST: usize = 140;
 
-/// `copy(dst, src, len)`, where `dst` and `src` are the block-relative window
-/// starts the emitter hands the shape (payload address minus the header),
-/// and after it the window move the shape calls past 16 bytes.
 fn module() -> Vec<u8> {
     let mut m = Module::new();
     let mut types = TypeSection::new();
@@ -89,11 +76,6 @@ impl Probe {
         Probe { store, memory, copy }
     }
 
-    /// Fill the window `[lo, lo + span)` with a pattern no two cases share, move `len`
-    /// bytes from address `src` to address `dst`, and compare the whole
-    /// window with the same move done by `copy_within` — a byte written
-    /// outside the destination fails the case as surely as a byte missing
-    /// from it.
     fn check(&mut self, (lo, span): (usize, usize), dst: usize, src: usize, len: usize, seed: usize) {
         let mut expected: Vec<u8> = (0..span).map(|i| ((i * 151 + seed * 37 + 11) % 251) as u8).collect();
         self.memory.write(&mut self.store, lo, &expected).expect("the window is inside the memory");
@@ -115,7 +97,6 @@ fn exact_copy_matches_memmove_for_disjoint_windows_at_every_alignment() {
         for s in 0..8 {
             for d in 0..8 {
                 seed += 1;
-                // destination below the source and above it
                 p.check((1024, 2048), 1024 + 8 + d, 2048 + s, len, seed);
                 p.check((1024, 2048), 2048 + d, 1024 + 8 + s, len, seed);
             }
@@ -128,15 +109,11 @@ fn exact_copy_is_a_memmove_for_overlapping_windows_in_both_directions() {
     let mut p = Probe::new();
     let mut seed = 0;
     for len in 0..=LONGEST {
-        // Every small gap; a vector apart, where one load of a tier reads
-        // what another stores; and the gaps on both sides of "the windows
-        // touch": one byte of overlap, none, one byte apart.
         let near = [15, 16, 17, 31, 32, 33, len / 2, len.saturating_sub(16), len.saturating_sub(1), len, len + 1];
         for gap in (0..=9).chain(near) {
             for a in [0, 3, 7] {
                 seed += 1;
                 let at = 4096 + a;
-                // toward lower addresses, then toward higher ones
                 p.check((4096, 1024), at, at + gap, len, seed);
                 p.check((4096, 1024), at + gap, at, len, seed);
             }
@@ -149,14 +126,11 @@ fn exact_copy_reads_and_writes_no_byte_past_the_end_of_memory() {
     let mut p = Probe::new();
     for len in 0..=LONGEST {
         let lo = PAGE - 1024;
-        // source ends at the last byte of memory
         p.check((lo, 1024), lo + 8, PAGE - len, len, len);
-        // destination ends at the last byte of memory
         p.check((lo, 1024), PAGE - len, lo + 8, len, len + 1000);
     }
 }
 
-/// Each function's declared local types and its operators, in module order.
 fn bodies(bytes: &[u8]) -> Vec<(Vec<wasmparser::ValType>, Vec<wasmparser::Operator<'_>>)> {
     let mut out = Vec::new();
     for payload in wasmparser::Parser::new(0).parse_all(bytes) {
@@ -174,14 +148,6 @@ fn bodies(bytes: &[u8]) -> Vec<(Vec<wasmparser::ValType>, Vec<wasmparser::Operat
     out
 }
 
-/// The equalities above hold through `memory.copy` too, so they would not
-/// notice the inline tiers or the vector tiers going away. This reads the
-/// emitted bodies. The site opens with `len <= 16` and holds no vector; on
-/// the `else` of that outermost `if` — the arm no length up to the cutoff
-/// enters — it tests `len <= 128`, calls the window move on that test's own
-/// arm and runs its one `memory.copy` on the other. The window move has no
-/// vector local and no bulk copy; its three tiers load 2, 4 and 8 vectors,
-/// each tier loading all of its vectors before it stores one.
 #[test]
 fn the_tiers_are_where_the_shape_says() {
     use wasmparser::Operator as Op;
@@ -203,8 +169,6 @@ fn the_tiers_are_where_the_shape_says() {
         )),
         "the site tests `len <= 128` before it calls the window move"
     );
-    // On the long arm, at the depth of its `len <= 128` test: the call before
-    // that test's `else`, the bulk copy after it.
     let (mut depth, mut long_arm, mut past_vectors) = (0usize, false, false);
     let (mut calls, mut copies) = (Vec::new(), Vec::new());
     for op in site {
@@ -223,7 +187,6 @@ fn the_tiers_are_where_the_shape_says() {
     assert_eq!(copies, [true], "one memory.copy, past 128 bytes");
 
     assert!(locals.iter().all(|t| *t == wasmparser::ValType::I32), "no vector local: {locals:?}");
-    // (loads, stores) of each arm, split at every `else`
     let mut arms = vec![(0usize, 0usize)];
     for op in routine {
         match op {

@@ -1,6 +1,3 @@
-//! A URL cannot carry the separator the runtime appends `[permissions.except]`
-//! net with: one in the URL made the first exception unreadable, and a name
-//! resolving to the excepted address was dialled.
 use std::io::{Read, Write};
 use std::process::Command;
 
@@ -54,7 +51,6 @@ effect fn main() -> Unit = {{
         (String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
     };
     for target in ["rust", "wasm"] {
-        // The control: without the exception the plain URL is reached.
         let (open, err) = run("", target);
         assert!(open.starts_with("REACHED\nREACHED\n"), "{target}: {open}{err}");
         let (shut, err) = run("\n[permissions.except]\nnet = [\"127.0.0.1\"]\n", target);

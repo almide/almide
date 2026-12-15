@@ -1,6 +1,3 @@
-//! `list.zip` / `list.zip_with` — split from list_comb.rs for the file
-//! budget (the arm is unchanged).
-
 use almide_ir::IrExpr;
 use wasm_encoder::{BlockType, ValType};
 
@@ -8,8 +5,6 @@ use crate::emitter::Emitter;
 use crate::*;
 
 impl Emitter<'_> {
-    /// Pairs to the SHORTER length (native zip); zip_with maps the pair
-    /// through the callback instead of building tuples.
     pub(crate) fn lower_list_zip(
         &mut self,
         a: &IrExpr,
@@ -45,7 +40,6 @@ impl Emitter<'_> {
         {
             let mut i = self.f.instructions();
             i.local_set(hb);
-            // n = min(count_a, count_b)  (select: v1 first)
             i.local_get(ha).i32_load(len_memarg()).i32_const(sa).i32_div_u();
             i.local_get(hb).i32_load(len_memarg()).i32_const(sb).i32_div_u();
             i.local_get(ha).i32_load(len_memarg()).i32_const(sa).i32_div_u();
@@ -57,7 +51,6 @@ impl Emitter<'_> {
             i.local_get(hi).local_get(hn).i32_ge_u().br_if(1);
         }
         let val_ty = if let Some(body) = body {
-            // load both elems into the callback params, run the body
             self.f.instructions().local_get(ha).local_get(hi).i32_const(sa).i32_mul().i32_add();
             self.load_ty_slot(ea, 0);
             self.f.instructions().local_set(params[0]);
@@ -68,19 +61,11 @@ impl Emitter<'_> {
                 self.witness_callback_open(cb, None);
             }
             self.lower(body, Some(out_ty))?;
-            // A pass-through body (`(a, b) => a`, a captured String) hands
-            // back a VIEW; the result spine is a holder and takes the share
-            // here, exactly as `list.map` does. Without it the pushed handle
-            // rode on the source's count, and dropping the zip_with result
-            // freed the captured string under its owner (fuzz-nightly
-            // OutputDivergence, seed 561137265092 index 934).
             self.rc_share_guard(body, out_ty);
-            // #2755: the guarded value moves into the result spine.
             self.witness_store(body, out_ty);
             self.witness_loop_close();
             out_ty
         } else {
-            // build the (A, B) pair block
             let SliceTy::Tuple(ti) = out_ty else { unreachable!() };
             let def = self.types.tuple_def(ti);
             let hp = self.hold_i32()?;
@@ -88,8 +73,6 @@ impl Emitter<'_> {
             self.f.instructions().local_get(hp);
             self.f.instructions().local_get(ha).local_get(hi).i32_const(sa).i32_mul().i32_add();
             self.load_ty_slot(ea, 0);
-            // Handles copied into the pair block take +1 (the pair's typed
-            // drop releases them, #2010 stage 2c).
             self.arm_share_handle_top(ea);
             self.store_ty_slot(ea, def.fields[0].1);
             self.f.instructions().local_get(hp);

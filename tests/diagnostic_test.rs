@@ -1,8 +1,6 @@
 use almide::diagnostic::{Diagnostic, Level};
 use almide::diagnostic_render;
 
-// ---- Error creation ----
-
 #[test]
 fn diagnostic_error_fields() {
     let d = Diagnostic::error("type mismatch", "expected Int, got String", "fn add");
@@ -21,8 +19,6 @@ fn diagnostic_warning_fields() {
     assert_eq!(d.level, Level::Warning);
     assert_eq!(d.message, "unused variable");
 }
-
-// ---- Display (no color mode) ----
 
 #[test]
 fn diagnostic_display_error() {
@@ -88,8 +84,6 @@ fn diagnostic_display_with_col() {
     assert!(out.contains("app.almd:3:7"), "got: {}", out);
 }
 
-// ---- Display with source ----
-
 #[test]
 fn diagnostic_display_with_source_shows_line() {
     let mut d = Diagnostic::error("type mismatch", "expected Int", "");
@@ -106,7 +100,6 @@ fn diagnostic_display_with_source_shows_line() {
 fn diagnostic_display_with_source_no_line() {
     let d = Diagnostic::error("err", "hint", "ctx");
     let out = diagnostic_render::display_with_source(&d, "fn f() -> Int = 1");
-    // Should still show basic display without source snippet
     assert!(out.contains("error: err"));
 }
 
@@ -115,11 +108,8 @@ fn diagnostic_display_with_source_line_out_of_range() {
     let mut d = Diagnostic::error("err", "", "");
     d.line = Some(999);
     let out = diagnostic_render::display_with_source(&d, "fn f() -> Int = 1");
-    // Should not crash, just show basic display
     assert!(out.contains("error: err"));
 }
-
-// ---- Secondary spans ----
 
 #[test]
 fn diagnostic_with_secondary() {
@@ -142,8 +132,6 @@ fn diagnostic_secondary_in_source() {
     assert!(out.contains("declared here"), "got: {}", out);
 }
 
-// ---- at_span ----
-
 #[test]
 fn diagnostic_at_span() {
     let span = almide::ast::Span { line: 10, col: 3, end_col: 8 };
@@ -153,8 +141,6 @@ fn diagnostic_at_span() {
     assert_eq!(d.line, Some(10));
     assert_eq!(d.col, Some(3));
 }
-
-// ---- Multiple secondary spans ----
 
 #[test]
 fn diagnostic_multiple_secondaries() {
@@ -178,8 +164,6 @@ fn diagnostic_multiple_secondaries_in_source() {
     assert!(out.contains("used as String here"));
 }
 
-// ---- End col (caret range) ----
-
 #[test]
 fn diagnostic_end_col_caret_range() {
     let mut d = Diagnostic::error("err", "", "");
@@ -187,11 +171,8 @@ fn diagnostic_end_col_caret_range() {
     d.col = Some(5);
     d.end_col = Some(10);
     let out = diagnostic_render::display_with_source(&d, "let x = \"hello\"");
-    // Should show multiple carets
     assert!(out.contains("^^^^^"), "expected 5 carets for col 5..10, got: {}", out);
 }
-
-// ---- Clone ----
 
 #[test]
 fn diagnostic_clone() {
@@ -203,18 +184,13 @@ fn diagnostic_clone() {
     assert_eq!(d.secondary.len(), d2.secondary.len());
 }
 
-// ---- Empty source line ----
-
 #[test]
 fn diagnostic_empty_source_line() {
     let mut d = Diagnostic::error("err", "", "");
     d.line = Some(2);
     let out = diagnostic_render::display_with_source(&d, "line1\n\nline3");
-    // Empty source line should not crash
     assert!(out.contains("error: err"));
 }
-
-// ---- Secondary without col ----
 
 #[test]
 fn diagnostic_secondary_no_col() {
@@ -223,8 +199,6 @@ fn diagnostic_secondary_no_col() {
     assert_eq!(d.secondary[0].col, None);
 }
 
-// ---- Level equality ----
-
 #[test]
 fn level_eq() {
     assert_eq!(Level::Error, Level::Error);
@@ -232,24 +206,17 @@ fn level_eq() {
     assert_ne!(Level::Error, Level::Warning);
 }
 
-// ---- Phase 3: try_replace round-trip ----
-
 #[test]
 fn with_machine_fix_populates_both_fields() {
     let d = Diagnostic::error("e", "h", "c").with_machine_fix(2, 5, 13, "int.parse");
     assert_eq!(d.try_snippet.as_deref(), Some("int.parse"));
     assert_eq!(d.try_replace_span, Some((2, 5, 13)));
-    // #1312: a span never travels without an applicability tag.
     assert_eq!(d.machine_fix(), Some((2, 5, 13, "int.parse")));
 }
 
 #[test]
 fn apply_try_to_round_trips_through_full_source() {
-    // Simulates the Phase 3 harness workflow: a diagnostic names the
-    // offending token span + the replacement; `apply_try_to` rewrites
-    // the source to the expected fixed form.
     let broken = "fn parse(s: String) -> Result[Int, String] =\n    string.length(s) |> int.parse\n";
-    //                                                                   ^^^^^^^^^^^^^ line 2, cols 5..18 (exclusive)
     let d = Diagnostic::error("e", "h", "c").with_machine_fix(2, 5, 18, "string.len");
     let rewritten = d.apply_try_to(broken).unwrap();
     assert_eq!(

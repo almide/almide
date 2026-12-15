@@ -1,12 +1,3 @@
-//! #4172: `almide.toml`'s `almide = "X.Y.Z"` minimum holds on every command
-//! that checks or compiles the package. It used to be read only by the native
-//! build's compile driver, so `check`, `emit`, `build --target wasm` and
-//! `run --target wasm` compiled a package with an older compiler without a
-//! word.
-//!
-//! Control: the same commands on the same project with a pin this compiler
-//! satisfies, so a refusal is the pin's and not the command's.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -41,7 +32,6 @@ fn text(o: &Output) -> String {
     format!("exit {:?}\nstdout:\n{}\nstderr:\n{}", o.status.code(), String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
 }
 
-/// The commands that compile or check without a cargo build.
 const COMMANDS: &[&[&str]] = &[
     &["check", "src/main.almd"],
     &["emit", "src/main.almd", "--target", "rust"],
@@ -89,7 +79,6 @@ fn a_pin_with_another_operator_is_invalid() {
 
 #[test]
 fn package_management_still_runs_under_an_unsatisfied_pin() {
-    // So the pin can be read and changed with the old compiler.
     let d = project("deps", "999.0.0");
     let o = run(&d, &["deps"]);
     assert!(o.status.success(), "{}", text(&o));

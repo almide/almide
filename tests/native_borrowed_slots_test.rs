@@ -1,10 +1,3 @@
-//! A loop-converted self tail call whose heap slot only ever re-points at its
-//! own payloads keeps borrowing its parameter on the native render: the
-//! caller hands `&p` over (no copy of the whole tree per call, as the
-//! standard codegen's `p: &Term`) and each round re-points the reference.
-//! A slot whose value leaves the frame, or that takes a value from elsewhere,
-//! keeps its owned copy.
-
 fn render(src: &str) -> Result<String, String> {
     let src = src.to_string();
     std::thread::Builder::new()
@@ -15,7 +8,6 @@ fn render(src: &str) -> Result<String, String> {
         .unwrap()
 }
 
-/// The rendered header line of the fn whose name contains `fn_name`.
 fn header_of(out: &str, fn_name: &str) -> String {
     out.lines()
         .find(|l| l.trim_start().starts_with("fn ") && l.contains(fn_name))
@@ -23,7 +15,6 @@ fn header_of(out: &str, fn_name: &str) -> String {
         .to_string()
 }
 
-/// The type the header gives parameter `k`.
 fn param_ty(header: &str, k: usize) -> String {
     let inner = &header[header.find('(').unwrap() + 1..header.rfind(')').unwrap()];
     inner.split(", ").nth(k).unwrap().split(": ").nth(1).unwrap().to_string()
@@ -113,7 +104,6 @@ effect fn main() -> Unit = {
     let out = render(src).unwrap_or_else(|e| panic!("rightmost walls: {e}"));
     let header = header_of(&out, "rightmost");
     assert!(!param_ty(&header, 0).starts_with('&'), "a returned slot owns its value: {header}");
-    // `spine` wraps last with `Leaf(1)`: the outermost node.
     assert_eq!(run_native(src), "7\n1\n");
 }
 

@@ -1,6 +1,3 @@
-//! `fs.__fallible_for_each_line` (#1806), split from fs_meta.rs for the
-//! file budget: the walk twin of the fallible fold.
-
 use almide_ir::IrExpr;
 use wasm_encoder::{BlockType, ValType};
 
@@ -9,10 +6,6 @@ use super::body_propagates;
 use crate::*;
 
 impl Emitter<'_> {
-    /// `fs.__fallible_for_each_line(p, cb)`: the callback yields
-    /// Result[Unit, String] per line; the first err is the whole result and
-    /// later lines never see the callback. A canonical body inlines; a
-    /// compound body (its own `!`s) is called as the closure it is (#1806).
     pub(crate) fn lower_fs_fallible_for_each(&mut self, p: &IrExpr, cb: &IrExpr) -> Result<SliceTy, EmitError> {
         let compound = body_propagates(cb);
         let (params, body, hcl, ti) = if compound {
@@ -38,9 +31,6 @@ impl Emitter<'_> {
         let (hraw, hlen, herr, hmsg) = self.fs_stream_frames_or_err()?;
         let hr = self.hold_i32()?;
         self.f.instructions().i32_const(0).local_set(hr);
-        // #3137: a called closure and an owned inline body hand the walk the
-        // Result carrier's one credit — an ok is released, an err IS the
-        // result; a borrowed inline body's err takes its own share.
         let owned = body.is_none_or(|b| self.rc_owned_result(b));
         let hline = self.hold_i32()?;
         let hres = self.hold_i32()?;

@@ -1,17 +1,7 @@
-//! The language dialect epoch.
-//!
-//! A file may carry `@dialect(N)` recording the dialect it was last verified
-//! against. `N` counts BREAKING language-surface changes, not releases: see
-//! `proofs/dialect-epochs.toml`, which is the normative record of what each
-//! epoch changed and is cross-checked against the constant below by
-//! `scripts/check-dialect-epochs.sh` (the same shape as rustc's
-//! `CURRENT_RUSTC_VERSION` placeholder check — a version that is maintained
-//! in two places by hand is a version that will disagree with itself).
-
 /// The dialect this compiler speaks. Bump ONLY together with a new
 /// `[[epoch]]` entry in `proofs/dialect-epochs.toml`; the gate fails if the
 /// two disagree.
-pub const CURRENT_DIALECT: u32 = 18;
+pub const CURRENT_DIALECT: u32 = 19;
 
 /// What a stamp means relative to this compiler.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,9 +49,6 @@ mod tests {
         );
     }
 
-    /// A stale stamp must never be an error — the whole point is that a file
-    /// written for an older dialect keeps compiling until it actually uses
-    /// something that moved.
     #[test]
     fn every_older_epoch_is_stale_not_ahead() {
         for n in 1..CURRENT_DIALECT {

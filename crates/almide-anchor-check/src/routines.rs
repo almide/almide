@@ -1,42 +1,13 @@
-//! The routines a located site names, held to their shipped bodies.
-//!
-//! bounds.rs and rc.rs read a `judges` site as a call whose result has its
-//! argument's count, and a `holds` site as a call that takes +1 on a block.
-//! Which call that is was the anchor file's word. Here the function each
-//! site calls is held to the one body that routine has, instruction for
-//! instruction, and the calls inside it to the routines they must be:
-//!
-//! - a judge is `$cow` or `$cow_elems`;
-//! - `$cow` hands back a static or uniquely held block as it is, and for any
-//!   other calls `$block_copy` on it, releases it and hands back the copy;
-//! - `$cow_elems` calls `$cow`, then `$inc_elems` on the result when the
-//!   result is not its argument;
-//! - `$block_copy` allocates at its argument's count through `$alloc` and
-//!   copies the payload;
-//! - `$inc_elems` calls `$inc` on each 4-byte slot of the payload;
-//! - a hold is `$inc`: +1 on the reference count word of a heap block.
-//!
-//! A site that names any other function is refused.
-//!
-//! That `alloc <index>` names `$alloc` is held by proved.rs.
-//!
-//! TRUSTED: the two callees no body is
-//! given for (`$cow`'s release and `$block_copy`'s copy routine), which are
-//! taken not to write a count word; the block layout (the reference count
-//! at 0, `LEN` at 4, the payload at 12).
-
 use wasmparser::{BlockType, Operator as Op};
 
 use crate::decode::Body;
 use crate::At;
 
-/// One instruction of a routine's body.
 #[derive(Clone, Copy)]
 enum P {
     Get(u32),
     Set(u32),
     Tee(u32),
-    /// A read of a global (the heap floor).
     Global,
     LtU,
     LeU,
@@ -50,12 +21,9 @@ enum P {
     End,
     Br(u32),
     BrIf(u32),
-    /// An `i32.load` at this offset.
     Load(u64),
-    /// An `i32.store` at this offset.
     Store(u64),
     Const(i32),
-    /// A call; `shape` answers its target.
     Call,
 }
 
@@ -78,8 +46,6 @@ const INC_ELEMS: &[P] = &[
 ];
 const INC: &[P] = &[Get(0), Global, LtU, If, Return, End, Get(0), Get(0), Load(0), Const(1), Add, Store(0), End];
 
-/// The targets of `b`'s calls, in order, when `b` is `pat` instruction for
-/// instruction.
 fn shape(b: &Body<'_>, pat: &[P]) -> Option<Vec<u32>> {
     if b.ops.len() != pat.len() {
         return None;
@@ -115,7 +81,6 @@ fn shape(b: &Body<'_>, pat: &[P]) -> Option<Vec<u32>> {
     Some(calls)
 }
 
-/// The module's functions, as a `call` names them.
 struct Routines<'b, 'a> {
     bodies: &'b [Body<'a>],
     imports: u32,
@@ -123,7 +88,6 @@ struct Routines<'b, 'a> {
 }
 
 impl Routines<'_, '_> {
-    /// The function the call at `at` names.
     fn callee(&self, at: At) -> Option<u32> {
         match self.bodies.get(at.func)?.ops.get(at.op)? {
             Op::Call { function_index } => Some(*function_index),
@@ -131,7 +95,6 @@ impl Routines<'_, '_> {
         }
     }
 
-    /// The targets of function `f`'s calls when its body is `pat`.
     fn calls(&self, f: u32, pat: &[P]) -> Option<Vec<u32>> {
         let at = usize::try_from(f.checked_sub(self.imports)?).ok()?;
         shape(self.bodies.get(at)?, pat)

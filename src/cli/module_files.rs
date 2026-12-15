@@ -1,22 +1,7 @@
-//! A test build's per-module Rust modules, each in a file of its own (#4441).
-//!
-//! The renderer groups a test program's fns, and a test run's tests, into one
-//! Rust module per Almide module, and marks each group with a line before and
-//! after it. Written into one `main.rs`, any edit that adds or drops a line
-//! moved every later item: their panic locations changed, and a rebuild
-//! re-optimised every module after the edit. Here each marked module's body
-//! goes to `<name>.rs` beside the crate root, `include!`d in place, so a line
-//! added in one module moves that module's lines only. The marked form is
-//! valid Rust as it stands; a group whose markers do not frame exactly
-//! `mod <name> {` … `}` stays inline.
-
 use std::path::Path;
 
 use almide_base::names::{MODULE_FILE_BEGIN as BEGIN, MODULE_FILE_END as END};
 
-/// `rs` with every marked module's body moved to `<dir>/<name>.rs` (written
-/// only when its bytes change, so an unchanged module's file keeps its
-/// mtime) and `include!`d where it was.
 pub(super) fn split_module_files(rs: &str, dir: &Path) -> Result<String, String> {
     let lines: Vec<&str> = rs.split('\n').collect();
     let mut out = String::with_capacity(rs.len() / 4);
@@ -44,8 +29,6 @@ pub(super) fn split_module_files(rs: &str, dir: &Path) -> Result<String, String>
     Ok(out)
 }
 
-/// The group whose begin marker is line `at`: its name and its end marker's
-/// line, when the markers frame exactly `mod <name> {` … `}`.
 fn marked_group<'a>(lines: &[&'a str], at: usize) -> Option<(&'a str, usize)> {
     let name = lines[at].trim_start().strip_prefix(BEGIN)?;
     if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {

@@ -1,0 +1,38 @@
+fn bump(mut n: Int) -> Bool = {
+  n = n + 1
+  true
+}
+
+fn miss(mut n: Int) -> Bool = {
+  n = n + 10
+  false
+}
+
+test "a mut Int call on the right of and writes back only when it runs" {
+  var k = 0
+  let a = true and bump(k)
+  let c = false and bump(k)
+  assert_eq(a, true)
+  assert_eq(c, false)
+  assert_eq(k, 1)
+}
+
+test "a mut Int call on the right of or writes back only when it runs" {
+  var k = 0
+  let b = false or bump(k)
+  let d = true or bump(k)
+  assert_eq(b, true)
+  assert_eq(d, true)
+  assert_eq(k, 1)
+}
+
+test "chained and / or operands write back in evaluation order" {
+  var k = 0
+  let f = true and miss(k) or bump(k)
+  var j = 5
+  let g = (k > 0 and bump(j)) and (j > 5 or miss(j))
+  assert_eq(f, true)
+  assert_eq(g, true)
+  assert_eq(k, 11)
+  assert_eq(j, 6)
+}

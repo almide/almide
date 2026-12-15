@@ -1,8 +1,3 @@
-//! #2810 (ruled 2026-10-15: accept): an interpolation hole may span lines in
-//! a plain string as it does in a heredoc — including a hole whose
-//! expression starts on the line after `${`, which both used to reject with
-//! "Expected expression (got Newline)". Python 3.12+ (PEP 701), Ruby and JS
-//! template literals accept the shape; Swift's single-line strings do not.
 use std::process::Command;
 
 const SRC: &str = r#"effect fn main() -> Unit = {

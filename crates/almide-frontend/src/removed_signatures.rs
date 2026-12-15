@@ -1,28 +1,3 @@
-//! Whether a ledger rename keeps the fn's type (#4525).
-//!
-//! `removed_spellings::same_shape_rename` finds the renames: a removal whose
-//! ledger rewrite keeps the call's argument list. Renaming the callee is the
-//! whole edit only when the new fn also has the old fn's TYPE — the same
-//! parameter types, return type and effect — so `almide fix` may apply the
-//! rename unattended exactly then. `string.to_bytes(s)` → `bytes.from_string(s)`
-//! keeps the argument text and changes the result from `List[Int]` to
-//! `Bytes`; applied unattended, it moves the failure away from the line it
-//! edited, or keeps compiling with another value flowing on.
-//!
-//! The types come from one place, the machine-owned stdlib signature index
-//! (`docs/stdlib/*.md`, written by `tools/gen-stdlib-doc-index.py` from the
-//! checker's interface JSON, so transparent aliases are already expanded).
-//! An old fn is no longer in the index, so `tools/gen-removed-signatures.py`
-//! records its last index line from the history beside the new fn's current
-//! line, in `generated/removed-signatures.tsv`.
-//! `tests/removed_signatures_test.rs` keeps that file whole and current.
-//!
-//! The comparison reads the new fn's generics and their protocol bounds from
-//! its declaration in the bundled source: a generic parameter of the new fn
-//! may stand for the old concrete type (`int.to_int8(x: Int)` →
-//! `int8.from_wrapping[S: Integer](x: S)`) when the old type is a built-in
-//! conformer of every bound, and the return type must then come out the same.
-
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
@@ -61,10 +36,8 @@ pub fn recorded_names() -> impl Iterator<Item = &'static str> {
     table().keys().copied()
 }
 
-/// A type as the signature index spells it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum T {
-    /// `Int`, `List[A]`, `Matrix[Float32]`.
     App(String, Vec<T>),
     Tuple(Vec<T>),
     Fn(Vec<T>, Box<T>),
@@ -87,7 +60,6 @@ impl std::fmt::Display for T {
     }
 }
 
-/// A parsed index line: `[effect ]module.fn(name: T, mut name: T) -> R`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Sig {
     effect: bool,
@@ -176,9 +148,6 @@ fn parse_sig(line: &str) -> Option<Sig> {
     (p.i == p.s.len()).then_some(Sig { effect, params, ret })
 }
 
-/// One-way match of the new fn's type `new` against the old `old`: a generic
-/// of the new fn binds (consistently) when `bind` allows, everything else is
-/// structural equality.
 fn unify(new: &T, old: &T, generics: &[String], bind: bool, b: &mut HashMap<String, T>) -> bool {
     match (new, old) {
         (T::App(n, a), _) if a.is_empty() && generics.contains(n) => match b.get(n) {
@@ -211,10 +180,6 @@ fn subst(t: &T, b: &HashMap<String, T>) -> T {
     }
 }
 
-/// The generics of `name` and the protocol bounds on each, read from its
-/// declaration in the bundled source (the signature table keeps the names
-/// of the generics, not their bounds). A structural bound cannot be judged
-/// from the index, so it is reported as a bound nothing satisfies.
 fn declared_generics(name: &str) -> (Vec<String>, HashMap<String, Vec<String>>) {
     let Some((m, f)) = name.split_once('.') else { return Default::default() };
     let Some(program) = crate::stdlib::get_bundled_source(m).and_then(almide_lang::parse_cached) else {
@@ -238,9 +203,6 @@ fn declared_generics(name: &str) -> (Vec<String>, HashMap<String, Vec<String>>) 
     (names, bounds)
 }
 
-/// Does the type the index spells `ty` conform to protocol `proto`? A
-/// primitive by the built-in table, a stdlib type by its own declaration
-/// (`mod type SafeHtml: Body = String`). Anything else is not known to.
 fn conforms(ty: &str, proto: &str) -> bool {
     if crate::canonicalize::protocols::is_builtin_conformer(ty, proto) {
         return true;
@@ -281,7 +243,6 @@ pub fn type_change(from: &str, to: &str) -> Option<String> {
     if !params_match {
         parts.push(format!("takes ({}), not ({})", show(&new.params, &HashMap::new()), show(&old.params, &HashMap::new())));
     } else {
-        // Every generic the parameters bound must admit the old type.
         let mut unmet: Vec<String> = Vec::new();
         let mut bound: Vec<(&String, &T)> = b.iter().collect();
         bound.sort_by(|x, y| x.0.cmp(y.0));
@@ -296,8 +257,6 @@ pub fn type_change(from: &str, to: &str) -> Option<String> {
             parts.push(format!("needs {}", unmet.join(" and ")));
         }
     }
-    // The return type may only use generics the parameters bound: one that
-    // only the return names is inferred from the caller's context instead.
     if !(params_match && unify(&new.ret, &old.ret, &generics, false, &mut b)) {
         parts.push(format!("returns {}, not {}", if params_match { subst(&new.ret, &b) } else { new.ret.clone() }, old.ret));
     }
@@ -322,11 +281,8 @@ mod tests {
 
     #[test]
     fn the_same_type_through_a_bounded_generic_is_kept() {
-        // `int8.from_wrapping[S: Integer](x: S) -> Int8` stands for the old
-        // `int.to_int8(x: Int) -> Int8`.
         assert_eq!(type_change("int.to_int8", "int8.from_wrapping"), None);
         assert_eq!(type_change("bytes.cmp", "bytes.compare"), None);
-        // A stdlib type that declares the bound (`SafeHtml: Body`).
         assert_eq!(type_change("http.html", "http.response"), None);
     }
 

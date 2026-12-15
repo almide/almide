@@ -1,10 +1,3 @@
-//! #572: `--trace-map` ships the source-to-generated correspondence with
-//! `--target rust` output — `// almd: fn <name> @ line <N>` anchors on
-//! every rendered function, and a sidecar `<file>.trace.json` derived by
-//! scanning the SHIPPED text (so the map can never disagree with it).
-//! The default emission stays byte-identical: zero anchors without the
-//! flag (the 974-file emit baselines are untouched).
-
 use std::path::Path;
 use std::process::Command;
 
@@ -31,8 +24,6 @@ fn trace_map_anchors_and_sidecar_agree() {
     let src = dir.join("tm.almd");
     std::fs::write(&src, PROGRAM).expect("write");
 
-    // Default emission carries NO anchors — byte-stability with the
-    // baselines is the point of the flag.
     let plain = Command::new(almide_bin())
         .args([src.to_str().unwrap(), "--target", "rust"])
         .output()
@@ -52,8 +43,6 @@ fn trace_map_anchors_and_sidecar_agree() {
     assert!(code.contains("// almd: fn double @ line 1"), "missing the fn anchor");
     assert!(code.contains("// almd: fn main @ line 3"), "missing the main anchor");
 
-    // The sidecar exists, parses, and each row's rust_line points AT (or
-    // one past) its own anchor in the shipped text — the agreement claim.
     let map_path = dir.join("tm.trace.json");
     let map: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&map_path).expect("sidecar"))

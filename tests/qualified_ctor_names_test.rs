@@ -1,20 +1,3 @@
-//! #3176: a module-qualified constructor or record name resolves inside the
-//! named module alone. `draw.Pane { id: 2, w: 3 }` was rejected with E021
-//! because the constructor table, keyed by the bare name, answered with
-//! `shapes.Tree`'s `| Pane`. `spec/integration/qualified_ctor_names` holds the
-//! family: a qualified record beside another module's case and the reverse,
-//! two modules' same-named cases, qualified patterns nested in `Option` and
-//! tuples, ctor values, per-module field defaults and boxed fields, a
-//! module's own names, and the entry program's types shadowing an import's
-//! constructors. Several cells failed only on the native leg (generated Rust
-//! that named the wrong enum), and `almide test` runs the wasm leg first, so
-//! this net runs the project's `src/main.almd` on both legs and demands one
-//! output.
-//!
-//! `tests/fixtures/issue3176_ambiguous` is the unqualified cell: a bare
-//! record-case literal two imported modules declare is E019, not a silent
-//! pick of whichever module registered first.
-
 use std::path::PathBuf;
 use std::process::Command;
 

@@ -1,21 +1,3 @@
-//! The network a run sees (ADR-0027 D5): TCP echo, sink and source servers and a small
-//! HTTP/1.1 server on 127.0.0.1, started once per harness process and handed
-//! to every run as `XF_TCP_PORT` / `XF_SINK_PORT` / `XF_SOURCE_PORT` / `XF_HTTP`
-//! (the same on every leg), and a Unix-domain sink (`XF_UNIX_SINK`, #3620): a
-//! listener at a short absolute path (`sun_path` holds at most 104 bytes on
-//! macOS) that accepts every connection and drains it, so a `unix.write_fds`
-//! of any size never backs up. No run reaches any other host.
-//!
-//! HTTP routes (every answer has a Content-Length unless chunked):
-//! - `/echo` — 200, body `<METHOD> <path> <request body>`
-//! - `/status/<code>` — that status, body `s<code>`
-//! - `/bytes/<n>` — 200, n bytes `i % 251`
-//! - `/chunked/<n>` — 200, chunked, n chunks `c<i>\n`, i zero-padded to 7 digits so
-//!   the body grows exactly with n (an unpadded index adds log n bytes per chunk)
-//! - `/sse/<n>` — 200, `text/event-stream`, n OpenAI-shaped delta events then
-//!   `data: [DONE]`
-//! - anything else — 404, body `missing`
-
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::OnceLock;
@@ -50,9 +32,6 @@ fn spawn_server(handle: fn(TcpStream)) -> u16 {
     port
 }
 
-/// The Unix-domain sink's path, listening once this returns. One per
-/// harness process (the pid names it); a leftover from an earlier process
-/// with the same pid is removed first.
 #[cfg(unix)]
 fn spawn_unix_sink() -> String {
     let path = format!("/tmp/xf-{}-sink.sock", std::process::id());
@@ -75,9 +54,6 @@ fn spawn_unix_sink() -> String {
     String::new()
 }
 
-/// The Unix-domain sized source's path (`XF_UNIX_SOURCE`): a connection
-/// that writes a decimal line `N\n` is answered with N bytes `a`, then
-/// closed, so a reader's probe on an `Fd` reads exactly N bytes to its end.
 #[cfg(unix)]
 fn spawn_unix_source() -> String {
     let path = format!("/tmp/xf-{}-source.sock", std::process::id());
@@ -121,13 +97,11 @@ fn echo(mut s: TcpStream) {
     }
 }
 
-/// Reads and drops everything: a writer's probe never backs up.
 fn sink(mut s: TcpStream) {
     let mut buf = [0u8; 65536];
     while matches!(s.read(&mut buf), Ok(n) if n > 0) {}
 }
 
-/// Writes `a` until the peer closes: a reader's probe never waits.
 fn source(mut s: TcpStream) {
     let buf = [b'a'; 65536];
     while s.write_all(&buf).is_ok() {}
@@ -139,7 +113,6 @@ fn serve_http(s: TcpStream) {
         Err(_) => return,
     });
     let mut w = s;
-    // Keep-alive: answer requests until the client closes.
     while let Some((method, path, body, close)) = read_request(&mut r) {
         if respond(&mut w, &method, &path, &body).is_err() || close {
             return;
@@ -147,7 +120,6 @@ fn serve_http(s: TcpStream) {
     }
 }
 
-/// One request: method, path, body, and whether the client asked to close.
 fn read_request(r: &mut impl BufRead) -> Option<(String, String, Vec<u8>, bool)> {
     let mut line = String::new();
     if r.read_line(&mut line).ok()? == 0 {
@@ -197,7 +169,6 @@ fn respond(w: &mut impl Write, method: &str, path: &str, body: &[u8]) -> std::io
     if let Some(n) = num("/chunked/") {
         return chunked(w, "text/plain", (0..n).map(|i| format!("c{i:07}\n")));
     }
-    // OpenAI-compatible base URL `/sse/<n>`: `<base>/chat/completions`.
     let path = path.strip_suffix("/chat/completions").unwrap_or(path);
     let num = |p: &str| path.strip_prefix(p).and_then(|n| n.parse::<usize>().ok());
     if let Some(n) = num("/sse/") {
@@ -232,10 +203,6 @@ fn whole(w: &mut impl Write, code: u16, ty: &str, body: &[u8]) -> std::io::Resul
     w.flush()
 }
 
-/// The whole chunked response in ONE write: `w` is the bare socket, and a
-/// write per chunk made the arrival pattern (how many reads, how many
-/// deliveries) the scheduler's — the inspection then measured the server's
-/// pacing, not the client's work.
 fn chunked(
     w: &mut impl Write,
     ty: &str,

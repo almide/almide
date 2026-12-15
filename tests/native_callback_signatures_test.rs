@@ -1,17 +1,3 @@
-//! A package's `native/*.rs` calling back into module fns whose signatures
-//! are not all-scalar (#4640).
-//!
-//! Native code is written against the Rust signature the standard codegen
-//! emits for a module fn: `&str` or `AlmideString`, `&[i64]` or `Vec<i64>`,
-//! and `Result<T, AlmideString>` for an effect fn. `almide test` builds on the
-//! native render alone, which adapted only all-scalar callbacks, so such a
-//! package's tests stopped building where the previous release ran them.
-//!
-//! The matrix below is one row per kind. `SIGNATURES` and `OUTPUT` are what
-//! the previous release emitted and printed for this package; the native
-//! render must present the same signatures (also held against this
-//! compiler's own standard-codegen emission) and print the same line.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -63,8 +49,6 @@ pub effect fn log(s: String) -> Unit = println("log ${s}")
 pub effect fn fail_unit(n: Int) -> Unit = if n < 0 then err("neg")! else println("ok ${n}")
 "#;
 
-/// Each fn's parameter list and return type as the previous release emitted
-/// them (`almide_rt_cb_<name>` there, `almide_rt_cb_0v0_<name>` linked).
 const SIGNATURES: &[(&str, &str)] = &[
     ("greet", "(name: &str) -> AlmideString"),
     ("keep", "(name: AlmideString) -> AlmideString"),
@@ -93,8 +77,6 @@ const SIGNATURES: &[(&str, &str)] = &[
 
 const SCALAR_ROW: (&str, &str) = ("flags", "(a0: bool, a1: f64) -> bool");
 
-/// Written against `SIGNATURES`: every row is called, and every result is
-/// read back into one line.
 const HOST_RS: &str = r#"use crate::*;
 fn s(x: &str) -> AlmideString { AlmideString::from(x) }
 fn shown<T: std::fmt::Debug>(r: Result<T, AlmideString>) -> String { format!("{:?}", r.map_err(|e| e.to_string())) }
@@ -130,13 +112,9 @@ pub fn run_all() -> String {
 }
 "#;
 
-/// What the previous release printed for this package's `main`.
 const OUTPUT: &str = "shout hey\nlog line\nok 2\n\
 hello bob|kept|6|a+b|[8, 10]|a,b|[0.5, 1.5]|6|true|2p!|Some(\"one\")|Some(3)None|4-1|Ok(41)true|Ok(\"q?\")Err(\"empty\")|1|Some(1)|2|3|Ok(2)Err(\"negative -1\")|Ok(\"HEY\")|Ok(())|Ok(())Err(\"neg\")\nhello main\n";
 
-/// The entry and the test file import the package's root module, as a
-/// package's own files do: the standard codegen's signatures are those of the
-/// program the module is built in.
 const EXTERN: &str = "import self as cb\n@extern(rust, \"host\", \"run_all\")\nfn run_all() -> String\n";
 
 fn package(tag: &str, module: &str, host_rs: &str) -> PathBuf {
@@ -151,8 +129,6 @@ fn package(tag: &str, module: &str, host_rs: &str) -> PathBuf {
     root
 }
 
-/// `almide <args>` in `root`, building in the package's own scratch dir:
-/// (success, stdout, stderr).
 fn almide(root: &Path, args: &[&str]) -> (bool, String, String) {
     let out = Command::new(almide_bin())
         .current_dir(root)
@@ -182,8 +158,6 @@ fn the_native_render_presents_the_standard_codegens_signature_for_every_kind() {
     for (name, sig) in SIGNATURES {
         assert!(emitted.contains(&format!("pub fn almide_rt_cb_{name}{sig} {{")),
             "`{name}`: the standard codegen no longer emits `{sig}`");
-        // An all-scalar row has one host spelling and is adapted without the
-        // standard codegen's text: same types, positional parameter names.
         let sig = if *name == SCALAR_ROW.0 { SCALAR_ROW.1 } else { sig };
         assert!(rendered.contains(&format!("pub fn almide_rt_cb_0v0_{name}{sig} {{")),
             "`{name}`: the native render's adapter is not `{sig}`");
@@ -207,23 +181,12 @@ const REFUSED_MODULE: &str = r#"pub fn greet(name: String) -> String = "hello ${
 pub fn apply(f: (Int) -> Int, n: Int) -> Int = f(n) + 1
 "#;
 
-/// Written against the previous release's signature:
-/// `apply(f: &dyn Fn(i64) -> i64, n: i64) -> i64`.
 const REFUSED_HOST_RS: &str = r#"use crate::*;
 pub fn run_all() -> String {
     format!("{}", almide_rt_cb_0v0_apply(&|x| x * 2, 5))
 }
 "#;
 
-/// The kind that still has no adapter: a function value in a callback's
-/// signature. (A record or a variant is adapted:
-/// `tests/native_callback_types_test.rs`; a `mut` parameter, a generic type
-/// and a structural record: `tests/native_callback_shapes_test.rs`.) The
-/// previous release built and ran this package, tests included, and printed
-/// the line below. The native render refuses the callback by name: `run`
-/// keeps the standard codegen's build and that output, and since #4956 so do
-/// the package's tests, the wall named under `-v`. This row moves when that
-/// kind is adapted.
 #[test]
 fn a_function_parameter_callback_is_refused_by_name_and_still_runs_on_the_standard_codegen() {
     if !available() {

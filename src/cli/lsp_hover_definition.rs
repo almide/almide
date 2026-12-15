@@ -1,8 +1,3 @@
-
-// ══════════════════════════════════════════════════════════════
-// Hover — dispatches on Located
-// ══════════════════════════════════════════════════════════════
-
 fn compute_hover(doc: &AnalyzedDoc, pos: Position) -> Option<Hover> {
     let located = find_node(doc, pos.line, pos.character)?;
     let md = match located {
@@ -28,7 +23,6 @@ fn compute_hover(doc: &AnalyzedDoc, pos: Position) -> Option<Hover> {
             format!("```almide\n{}: {} (parameter)\n```", name, ty),
     };
     Some(Hover {
-        // #4879: hover text is rendered, so a hidden character is escaped.
         contents: HoverContents::Markup(MarkupContent {
             kind: MarkupKind::Markdown,
             value: almide_base::err_text::escape_hidden(&md).into_owned(),
@@ -37,17 +31,6 @@ fn compute_hover(doc: &AnalyzedDoc, pos: Position) -> Option<Hover> {
     })
 }
 
-// ══════════════════════════════════════════════════════════════
-// Go to Definition — dispatches on Located word, walks AST for declaration
-// ══════════════════════════════════════════════════════════════
-
-/// LSP positions arrive in UTF-16 code units — the encoding this server
-/// declares in its capabilities. Convert one to a byte offset into `line`,
-/// clamping past-EOL positions to the line end. Slicing with the raw
-/// `character` value treated bytes as columns: any non-ASCII text before the
-/// cursor produced wrong offsets, and a cursor past a char boundary or past
-/// EOL panicked the server (#927). The returned offset is always a char
-/// boundary.
 fn utf16_col_to_byte(line: &str, col: u32) -> usize {
     let mut units = 0u32;
     for (byte, ch) in line.char_indices() {
@@ -59,21 +42,14 @@ fn utf16_col_to_byte(line: &str, col: u32) -> usize {
     line.len()
 }
 
-/// 1-indexed char column — the lexer's span/diagnostic convention — to
-/// 0-based UTF-16 code units, for every position this server emits.
 fn char_col_to_utf16(line: &str, char_col: usize) -> u32 {
     line.chars().take(char_col.saturating_sub(1)).map(|c| c.len_utf16() as u32).sum()
 }
 
-/// Byte offset into `line` to 0-based UTF-16 code units, for emitted
-/// positions derived from byte scans (`str::find` results).
 fn byte_col_to_utf16(line: &str, byte: usize) -> u32 {
     line[..byte.min(line.len())].chars().map(|c| c.len_utf16() as u32).sum()
 }
 
-/// Extract the identifier word (`[A-Za-z0-9_]+`) touching byte column `col`
-/// in `line`, plus its `[start, end)` byte range. `col` must be a char
-/// boundary (convert LSP positions through `utf16_col_to_byte` first).
 fn word_at(line: &str, col: usize) -> Option<(&str, usize, usize)> {
     if col >= line.len() { return None; }
     let start = line[..col].rfind(|c: char| !c.is_alphanumeric() && c != '_').map(|i| i + 1).unwrap_or(0);
@@ -83,9 +59,6 @@ fn word_at(line: &str, col: usize) -> Option<(&str, usize, usize)> {
     Some((word, start, end))
 }
 
-/// `compute_definition`'s first phase: search the current file's own
-/// declarations (fn/type/top-let name, or a variant constructor name) for
-/// a match. Extracted verbatim.
 fn find_decl_definition(program: &crate::ast::Program, word: &str, uri: &Uri, lines: &[&str]) -> Option<Location> {
     for decl in &program.decls {
         let (name, span) = match decl {
@@ -97,7 +70,6 @@ fn find_decl_definition(program: &crate::ast::Program, word: &str, uri: &Uri, li
         if name == word {
             return span_to_location(span, uri, lines);
         }
-        // Variant constructors
         if let crate::ast::Decl::Type { ty: crate::ast::TypeExpr::Variant { cases, .. }, span, .. } = decl {
             for case in cases {
                 let case_name = match case {
@@ -114,21 +86,14 @@ fn find_decl_definition(program: &crate::ast::Program, word: &str, uri: &Uri, li
     None
 }
 
-/// `compute_definition`'s second phase: when the word isn't a local
-/// declaration, treat it as a stdlib type name, or the module/func half of
-/// a `module.func` stdlib call, and jump into the bundled stdlib source.
-/// Extracted verbatim.
 fn find_stdlib_definition(line: &str, word: &str, start: usize, end: usize) -> Option<Location> {
-    // Stdlib module jump: type name → stdlib source, module.func → specific fn line
     let (module_name, func_name) = if let Some(m) = type_to_module(word) {
         (Some(m), None)
     } else if end < line.len() && line.as_bytes()[end] == b'.' {
-        // cursor on module name in module.func
         let func_start = end + 1;
         let func_end = func_start + line[func_start..].find(|c: char| !c.is_alphanumeric() && c != '_' && c != '?').unwrap_or(line.len() - func_start);
         (Some(word.to_string()), Some(line[func_start..func_end].to_string()))
     } else if start > 0 && line.as_bytes()[start - 1] == b'.' {
-        // cursor on func name in module.func
         let mod_end = start - 1;
         let mod_start = line[..mod_end].rfind(|c: char| !c.is_alphanumeric() && c != '_').map(|i| i + 1).unwrap_or(0);
         (Some(line[mod_start..mod_end].to_string()), Some(word.to_string()))
@@ -176,10 +141,6 @@ fn span_to_location(span: &Option<crate::ast::Span>, uri: &Uri, lines: &[&str]) 
     })
 }
 
-// ══════════════════════════════════════════════════════════════
-// Completion — text-based (fast, doesn't need analysis)
-// ══════════════════════════════════════════════════════════════
-
 fn compute_completions(source: &str, pos: Position) -> Vec<CompletionItem> {
     let lines: Vec<&str> = source.lines().collect();
     let line = match lines.get(pos.line as usize) { Some(l) => *l, None => return vec![] };
@@ -216,10 +177,6 @@ fn compute_completions(source: &str, pos: Position) -> Vec<CompletionItem> {
         .collect()
 }
 
-// ══════════════════════════════════════════════════════════════
-// Document Symbols
-// ══════════════════════════════════════════════════════════════
-
 fn compute_document_symbols(doc: &AnalyzedDoc, uri: &Uri) -> Vec<SymbolInformation> {
     let lines: Vec<&str> = doc.source.lines().collect();
     let mut symbols = Vec::new();
@@ -244,17 +201,9 @@ fn compute_document_symbols(doc: &AnalyzedDoc, uri: &Uri) -> Vec<SymbolInformati
     symbols
 }
 
-// ══════════════════════════════════════════════════════════════
-// Formatting
-// ══════════════════════════════════════════════════════════════
-
 fn compute_formatting(doc: &AnalyzedDoc) -> Vec<TextEdit> {
     let formatted = crate::fmt::format_program(&doc.program);
     if formatted == doc.source { return vec![]; }
-    // #1309: the editor path must obey the same safety verifier as the CLI —
-    // a corrupting format becomes "no edits", never a silent rewrite. The
-    // reason lands in the LSP server log as E054 (#1464) instead of being
-    // discarded, so "format did nothing" is at least explainable.
     if let Err(why) = crate::fmt::verify_format(&doc.source, &doc.program, &formatted) {
         crate::err(&crate::fmt::verify_format_diagnostic("<buffer>", &why).display());
         return vec![];
@@ -266,13 +215,6 @@ fn compute_formatting(doc: &AnalyzedDoc) -> Vec<TextEdit> {
     }]
 }
 
-// ══════════════════════════════════════════════════════════════
-// Signature Help
-// ══════════════════════════════════════════════════════════════
-
-/// Scan `prefix` (the text before the cursor) backward for the nearest
-/// unmatched `(`, counting `,` at depth 0 to determine the active
-/// parameter index. Extracted verbatim from `compute_signature_help`.
 fn find_active_call(prefix: &str) -> Option<(usize, u32)> {
     let mut depth = 0i32;
     let mut active_param = 0u32;
@@ -298,7 +240,6 @@ fn compute_signature_help(source: &str, pos: Position, doc: Option<&AnalyzedDoc>
     let func_name = &before[name_start..];
     if func_name.is_empty() { return None; }
 
-    // stdlib module.func
     if let Some(dot) = func_name.rfind('.') {
         let module = &func_name[..dot];
         let func = &func_name[dot + 1..];
@@ -309,7 +250,6 @@ fn compute_signature_help(source: &str, pos: Position, doc: Option<&AnalyzedDoc>
         }
     }
 
-    // user-defined fn from cached analysis
     if let Some(doc) = doc {
         let sym = crate::intern::sym(func_name);
         if let Some(sig) = doc.checker.env.functions.get(&sym) {
@@ -337,9 +277,3 @@ fn make_sig_help(prefix: &str, params: &[(crate::intern::Sym, crate::types::Ty)]
         active_parameter: Some(active),
     }
 }
-
-// Rename was removed from the advertised capabilities: the previous
-// implementation was an unscoped textual find/replace over the raw buffer —
-// no scope resolution, no shadowing, matches inside string literals and
-// comments, single-file only — which silently corrupts user code (#927).
-// It returns when it can be binding-aware via the Checker.

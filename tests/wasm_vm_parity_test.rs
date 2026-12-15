@@ -1,34 +1,4 @@
-//! REQ-VM-9 (#865): the qualification-scoped wasm VM runs the SHIPPED
-//! artifact exactly as the stock runtime runs it. Every `spec/wasm_cross`
-//! fixture is built the way users build it (`almide build --target wasm`,
-//! the `to_wasi` artifact), then:
-//!
-//!   - an artifact whose imports are all among the five WASI preview-1 calls
-//!     the VM knows MUST load, and its run MUST equal the stock runtime's —
-//!     stdout, stderr and exit code, byte for byte — or stop on the VM's
-//!     named trap for a call it does not serve (the clock or entropy: the
-//!     Time/Rand capabilities a Critical program is never granted), after
-//!     output that is a prefix of the stock runtime's. A trap is compared by
-//!     its reason and the program's stderr: the VM exits 1 with one trap line
-//!     where the stock CLI exits with its own trap status and error block;
-//!   - any other artifact (fs, env, args) MUST be refused at load.
-//!
-//! So the VM never gives a silent wrong answer on anything the product ships:
-//! it matches, it names the call it declines, or it refuses before running.
-//!
-//! The scope the VM exists for is tighter still: a fixture that passes
-//! `almide check --profile critical` — the profile's default, every
-//! capability denied, console output allowed — MUST run equal, with no
-//! decline and no refusal, and its VM run is compared with the NATIVE binary
-//! too (the #865 exit criterion: byte-identical to both the stock-runtime and
-//! the native execution of the same program). An `--allow IO` grant also
-//! reaches `fs`, whose artifact imports calls beyond the five: that program is
-//! outside the VM's scope and falls under the refusal law above. A native difference on a fixture
 //! with a `// @xt-allow:` line is the tracked native/wasm divergence the
-//! cross-target gate already carries; it is reported, not failed.
-//!
-//! Release-only (a full corpus build); CI runs it in the commissioned wasm
-//! gates job, which installs the stock runtime.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -41,7 +11,6 @@ fn almide_bin() -> String {
     std::env::var("ALMIDE_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_almide").to_string())
 }
 
-/// Whether every import is one of the five WASI calls the VM knows.
 fn imports_in_scope(bytes: &[u8]) -> bool {
     for payload in wasmparser::Parser::new(0).parse_all(bytes) {
         if let Ok(wasmparser::Payload::ImportSection(reader)) = payload {
@@ -60,9 +29,6 @@ enum Verdict {
     Equal,
     Declined,
     Refused,
-    /// A known difference with its own issue: a Critical-clean fixture whose
-    /// VM run equals the stock runtime's and differs from native under an
-    /// `@xt-allow`.
     Tracked(String),
     Wrong(String),
 }
@@ -74,10 +40,8 @@ struct Fixture<'a> {
     allow: Option<String>,
 }
 
-/// The run's three observables.
 type Observed = (i32, String, String);
 
-/// The stock-runtime law for one artifact; on an equal run, its observables.
 fn judge(name: &str, wasm: &Path) -> (Verdict, Option<Observed>) {
     let bytes = std::fs::read(wasm).expect("artifact written");
     let in_scope = imports_in_scope(&bytes);
@@ -93,8 +57,6 @@ fn judge(name: &str, wasm: &Path) -> (Verdict, Option<Observed>) {
     let (vout, verr) = (String::from_utf8_lossy(&out), String::from_utf8_lossy(&err));
     let (sout, serr) = (String::from_utf8_lossy(&stock.stdout), String::from_utf8_lossy(&stock.stderr));
     let (exit, code) = (report.exit, stock.status.code());
-    // the stock CLI reports a failed run as its own error block after the
-    // program's stderr
     let program = serr.split("Error: failed to run main module").next().unwrap_or("");
     let equal = match &report.trap {
         Some(Trap::HostCallNotServed(_)) => {
@@ -105,8 +67,6 @@ fn judge(name: &str, wasm: &Path) -> (Verdict, Option<Observed>) {
             };
         }
         Some(trap) => {
-            // the VM's one trap line (absent under the die convention) stands
-            // for the stock runtime's block, which must name the same reason
             let line = format!("Error: wasm trap: {trap}\n");
             let own = verr.strip_suffix(line.as_str()).unwrap_or(&verr);
             code != Some(0) && serr.contains(&trap.to_string()) && own == program
@@ -124,7 +84,6 @@ fn judge(name: &str, wasm: &Path) -> (Verdict, Option<Observed>) {
     }
 }
 
-/// Build and run the native binary; its three observables.
 fn native(bin: &str, src: &Path, dir: &Path, name: &str) -> Result<Observed, String> {
     let exe = dir.join(format!("{name}.native"));
     let o = Command::new(bin)
@@ -151,8 +110,6 @@ fn critical_clean(bin: &str, src: &Path) -> bool {
         .success()
 }
 
-/// The full verdict for one fixture: the stock-runtime law for every
-/// artifact, then the Critical scope's stronger law.
 fn verdict(bin: &str, f: &Fixture, dir: &Path) -> Verdict {
     let wasm = dir.join(format!("{}.wasm", f.name));
     if let Err(e) = build(bin, f.src, &wasm) {
@@ -202,10 +159,6 @@ fn the_vm_runs_every_shipped_artifact_as_the_stock_runtime_does() {
         .filter(|p| p.extension().is_some_and(|x| x == "almd"))
         .collect();
     fixtures.sort();
-    // Every fixture on a full run; the CI slice (ALMIDE_CI_SLICE) plus the
-    // change's own fixtures otherwise. The blind-gate floors below count the
-    // whole corpus and are judged on a full run only; a slice must still
-    // judge at least one fixture.
     let fixtures = almide_corpus::select(fixtures, "wasm_vm_parity", |p| {
         format!("spec/wasm_cross/{}", p.file_name().unwrap_or_default().to_string_lossy())
     });

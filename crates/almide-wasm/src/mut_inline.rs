@@ -1,94 +1,3 @@
-//! #5013: a `mut`-parameter fn called from inside a loop runs IN that loop.
-//!
-//! A buffer writer called per item — a sequence emitter in a compressor's
-//! match loop, a field writer in an encoder's — costs a call, the buffer's
-//! trip into the call and back (writeback_move.rs), the callee's own
-//! copy-on-write judge and its frame, per item. Written out in the loop by
-//! hand the same statements cost none of that: the loop reaches the buffer
-//! only through its stores, so its judge runs once before the loop
-//! (cow_hoist.rs) and the stores are the loop's own (measured on an LZ kernel:
-//! 315 against 391 MiB/s). This pass does that writing-out.
-//!
-//! THE SITE is the move-mode write-back (C-132, `almide_ir::mut_param`) in a
-//! statement list under a `while` / `for` of an entry-program fn:
-//!
-//!   let (res, buf) = f(a0, x, a2)   // or `let buf = f(..)` for a Unit fn
-//!   x = buf
-//!
-//! with the `mut` argument a bare local `x` and `buf` read by nothing else.
-//!
-//! AT A STATEMENT, and nowhere else. The list is one the fn runs as
-//! statements: a loop's body, a statement's own block and the arms of its
-//! `if` / `match`, or the block a `let` or an assignment takes its value
-//! from (`at = put(out, at, v)` is `at = { <site>; res }`). A site inside an
-//! operand or an argument keeps its call, and so does one inside the value
-//! an assignment gives the BUFFER ITSELF (`ys = keep(grow(ys))`): there the
-//! assignment's own accounting of `ys` counts on the call that takes it
-//! (stmts.rs, the move-in), and a body written out in its place read `ys`
-//! as a plain value — a frame the ownership witness then declines, and a
-//! block leaked per iteration (spec/wasm_cross/assign_nested_mut_writeback_release.almd).
-//! It becomes the fn's OWN body, as it was before the move-mode rewrite, with
-//! the `mut` param spelled `x`:
-//!
-//!   let res = {
-//!     let p0 = a0; let p2 = a2      // arguments, once, in order
-//!     { …the body, over x… }
-//!   }
-//!
-//! THE BODY comes out of the rewrite's two forms. A fn that answers a value
-//! is `{ let r = <body>; (r, p) }`: the body is the bind's value. A Unit fn
-//! answers its buffer, `{ …; p }`, and the rewrite folds a write-back that
-//! ends it into the leaf (`{ …; g(p, ..) }`, through `if` / `match` arms), so
-//! its body is read back out of the leaves ([`unyield`]): `p` itself is
-//! nothing to do, and any other leaf is the buffer the caller's variable
-//! takes — `{ let t = <leaf>; p = t }`, the write-back as the rewrite builds
-//! it at a statement.
-//!
-//! THE BUFFER IS SUBSTITUTED, never bound: `mut` means the fn writes the
-//! caller's variable, and the write-back `x = buf` is what handed that write
-//! over. Every other argument keeps call semantics, and NO HEAP VALUE IS
-//! BOUND to get them:
-//!   - a scalar argument is evaluated once, in order, into a `let`;
-//!   - a heap argument that is a bare LOCAL other than `x` is substituted.
-//!     The body cannot name the caller's locals, so nothing in it can change
-//!     what that local holds while it runs (a closure it runs could, so a
-//!     local one shares is never `x` nor substituted, #5309); what else could is a LATER ARGUMENT
-//!     that assigns it (`f(y, x, { y = 0; 1 })`), so a `var` local is
-//!     substituted only when every argument is a variable or a literal, and
-//!     a `let` local always;
-//!   - any other heap argument — a temporary, a literal, the buffer itself
-//!     passed beside it, a module-level variable — keeps the call. A `let` of it
-//!     would hold its block to the end of the caller's statement list where
-//!     the fn released its parameter on return, and a block held longer is
-//!     one the next allocation cannot reuse (the allocation ledger read that
-//!     as three reuses lost on a tokenizer).
-//!
-//! EVERY VARIABLE THE BODY BINDS gets a fresh one of the caller's table
-//! (`Rename`), so a fn written out at two sites, or into two callers, shares
-//! no local with itself.
-//!
-//! A SITE INSIDE A WRITTEN-OUT BODY is under the same loop and is written
-//! out too — a sequence writer built from field writers — except a fn
-//! already being written out there (mutual recursion keeps its call).
-//!
-//! WHAT IS ADMITTED (a decline keeps the call):
-//!   - the callee is an entry-program fn with one spelling, one `mut` param,
-//!     no effect, no generics, no attribute (a `scoped` fn's region window is
-//!     an obligation around its call), not a test, not `main`, and it does
-//!     not call itself;
-//!   - its body holds nothing that leaves a FRAME (`guard`, `!`, a tail
-//!     call), since in the caller that would leave the caller, and nothing
-//!     that reaches variables without naming them (a lambda, a closure, a
-//!     fan, an iterator chain, inline target code);
-//!   - the body is at most [`MAX_NODES`] nodes, and one caller takes in at
-//!     most [`CALLER_BUDGET`] nodes over all its sites: a copy per site is
-//!     module size, and the size ledgers are an axis too;
-//!   - the site is under a loop. A call that runs once is not what this is
-//!     for.
-//!
-//! A program that brackets a budget or timeout region is left alone: a call
-//! is a charge the deterministic meter counts.
-
 use std::collections::{HashMap, HashSet};
 
 use almide_ir::visit::{walk_expr, walk_pattern, walk_stmt, IrVisitor};
@@ -99,28 +8,18 @@ use almide_ir::{
 };
 use almide_types::types::{Ty, TypeConstructorId};
 
-/// The body-size cap, in IR nodes (expressions and statements).
 const MAX_NODES: usize = 200;
 
-/// The nodes one caller takes in, over all its sites.
 const CALLER_BUDGET: usize = 1000;
 
-/// An admitted callee.
 struct Callee {
-    /// Its params in order: the var, its type, whether it is the `mut` one.
     params: Vec<(VarId, Ty, bool)>,
-    /// The fn's own body: a value for a fn that answers one, a Unit
-    /// expression run for its writes otherwise.
     old: IrExpr,
-    /// Whether the fn answers a value (the tuple form) or Unit.
     value: bool,
-    /// Every var the body binds.
     binds: Vec<VarId>,
     nodes: usize,
 }
 
-/// Walks a candidate body: counts nodes, collects binders, and refuses what
-/// the header lists.
 struct Admit<'a> {
     me: &'a str,
     nodes: usize,
@@ -171,7 +70,6 @@ impl IrVisitor for Admit<'_> {
     fn visit_pattern(&mut self, p: &IrPattern) {
         match p {
             IrPattern::Bind { var, .. } | IrPattern::As { var, .. } => self.binds.push(*var),
-            // A field bound by its name alone has no var here to rename.
             IrPattern::RecordPattern { fields, .. } if fields.iter().any(|f| f.pattern.is_none()) => self.ok = false,
             _ => {}
         }
@@ -187,8 +85,6 @@ fn unit(kind: IrExprKind, like: &IrExpr) -> IrExpr {
     IrExpr { kind, ty: Ty::Unit, span: like.span, def_id: None }
 }
 
-/// A Unit fn's body, which answers the buffer `p` of type `ty`, as the Unit
-/// expression it was (module header). `None`: a leaf that is not a buffer.
 fn unyield(e: &IrExpr, p: VarId, ty: &Ty, vars: &mut VarTable) -> Option<IrExpr> {
     Some(match &e.kind {
         IrExprKind::Var { id } if *id == p => unit(IrExprKind::Unit, e),
@@ -196,8 +92,6 @@ fn unyield(e: &IrExpr, p: VarId, ty: &Ty, vars: &mut VarTable) -> Option<IrExpr>
             let mut stmts = stmts.clone();
             let tail = match unyield(tail, p, ty, vars)? {
                 IrExpr { kind: IrExprKind::Unit, .. } => None,
-                // A leaf's own statements join the block's (variables are
-                // ids: no name is shadowed by the merge).
                 IrExpr { kind: IrExprKind::Block { stmts: more, expr: None }, .. } => {
                     stmts.extend(more);
                     None
@@ -229,7 +123,6 @@ fn unyield(e: &IrExpr, p: VarId, ty: &Ty, vars: &mut VarTable) -> Option<IrExpr>
     })
 }
 
-/// The fn's own body out of the move-mode rewrite, when the fn qualifies.
 fn callee_of(f: &IrFunction, vars: &mut VarTable) -> Option<Callee> {
     let name = f.name.as_str();
     if f.is_effect
@@ -243,14 +136,10 @@ fn callee_of(f: &IrFunction, vars: &mut VarTable) -> Option<Callee> {
     }
     let mut muts = f.params.iter().filter(|p| p.is_mut);
     let (Some(p), None) = (muts.next(), muts.next()) else { return None };
-    // What a loop gains is its buffer's judge, run once (cow_hoist.rs): a
-    // list's or a byte buffer's. A record's field paths judge level by level
-    // at each store, in the fn as in the loop.
     if !matches!(p.ty, Ty::Bytes | Ty::Applied(TypeConstructorId::List, _)) {
         return None;
     }
     let tuple_form = match &f.body.kind {
-        // `{ let r = <body>; (r, p) }`
         IrExprKind::Block { stmts, expr: Some(tail) } => match (stmts.as_slice(), &tail.kind) {
             ([IrStmt { kind: IrStmtKind::Bind { var, value, .. }, .. }], IrExprKind::Tuple { elements }) => {
                 match elements.as_slice() {
@@ -278,8 +167,6 @@ fn callee_of(f: &IrFunction, vars: &mut VarTable) -> Option<Callee> {
     })
 }
 
-/// Respells variables everywhere one can stand: reads, statement targets,
-/// binders.
 struct Rename(HashMap<VarId, VarId>);
 
 impl Rename {
@@ -332,8 +219,6 @@ impl IrMutVisitor for Rename {
     }
 }
 
-/// Whether anything after the site — the rest of its list, the block's tail —
-/// reads `var`.
 fn read_after(rest: &[IrStmt], tail: Option<&IrExpr>, var: VarId) -> bool {
     struct Finder(VarId, bool);
     impl IrVisitor for Finder {
@@ -350,7 +235,6 @@ fn read_after(rest: &[IrStmt], tail: Option<&IrExpr>, var: VarId) -> bool {
     f.1
 }
 
-/// An argument whose evaluation assigns nothing: a variable or a literal.
 fn inert(e: &IrExpr) -> bool {
     matches!(
         e.kind,
@@ -362,8 +246,6 @@ fn inert(e: &IrExpr) -> bool {
     )
 }
 
-/// One site, taken apart: the callee's name, the arguments, the caller's
-/// buffer variable, the call's temp, and the answer's bind for a value fn.
 struct Site<'s> {
     name: &'s str,
     args: &'s [IrExpr],
@@ -390,29 +272,16 @@ fn site_of<'s>(call: &'s IrStmt, back: &'s IrStmt) -> Option<Site<'s>> {
 
 struct Inliner<'a> {
     callees: &'a HashMap<String, Callee>,
-    /// Module-level variables: a `mut` argument naming one is not a local,
-    /// and a by-value argument naming one is bound, not substituted (the
-    /// body can reach it under its own name).
     globals: &'a HashSet<VarId>,
-    /// The caller's locals a closure shares (cells.rs). The body can run such a
-    /// closure, handed to it or kept by a module `var`, which must not meet the
-    /// body's writes before the write-back (#5309): the site keeps its call.
     shared: HashSet<VarId>,
-    /// The caller being rewritten (a fn is not written out into itself).
     me: &'a str,
     vars: &'a mut VarTable,
-    /// The variables the statements around the node being visited assign.
     assigning: Vec<VarId>,
-    /// The fns being written out around the node being visited.
     stack: Vec<&'a str>,
-    /// The nodes this caller may still take in.
     budget: usize,
     changed: bool,
 }
 
-/// Finds the loops of an expression that is not at a statement (an operand,
-/// an argument, a condition): nothing in it is a site, but a loop inside it
-/// has a body, and that body is a statement list.
 struct Loops<'i, 'a>(&'i mut Inliner<'a>);
 
 impl IrMutVisitor for Loops<'_, '_> {
@@ -432,7 +301,6 @@ impl IrMutVisitor for Loops<'_, '_> {
 }
 
 impl<'a> Inliner<'a> {
-    /// A statement list the fn runs as statements; `looped`: under a loop.
     fn stmts(&mut self, list: &mut Vec<IrStmt>, tail: Option<&IrExpr>, looped: bool) {
         for s in list.iter_mut() {
             match &mut s.kind {
@@ -451,11 +319,6 @@ impl<'a> Inliner<'a> {
         }
     }
 
-    /// What a statement runs as statements: itself, the block a `let` or an
-    /// assignment takes its value from, and through either the arms of an
-    /// `if` / `match`, a block's own statements and its tail, a loop's body.
-    /// An operand, an argument or a condition is none of these (module
-    /// header): only its loops are entered.
     fn tree(&mut self, e: &mut IrExpr, looped: bool) {
         match &mut e.kind {
             IrExprKind::Block { stmts, expr } => {
@@ -482,7 +345,6 @@ impl<'a> Inliner<'a> {
         }
     }
 
-    /// Write out the sites among the statements of one list.
     fn pairs(&mut self, stmts: &mut Vec<IrStmt>, tail: Option<&IrExpr>) {
         let mut k = 0;
         while k + 1 < stmts.len() {
@@ -498,7 +360,6 @@ impl<'a> Inliner<'a> {
         }
     }
 
-    /// The statements that replace one site, or None to keep the call.
     fn expand(&mut self, call: &IrStmt, back: &IrStmt, rest: &[IrStmt], tail: Option<&IrExpr>) -> Option<Vec<IrStmt>> {
         let site = site_of(call, back)?;
         let (name, callee) = self.callees.get_key_value(site.name)?;
@@ -514,9 +375,6 @@ impl<'a> Inliner<'a> {
         {
             return None;
         }
-        // A `var` local stands for its param only when no argument can assign
-        // it between its own position and the body: `f(y, x, { y = 0; 1 })`
-        // hands the fn the `y` from before the assignment.
         let quiet = site.args.iter().all(inert);
         let mut names: HashMap<VarId, VarId> = HashMap::new();
         let mut out = Vec::new();
@@ -537,17 +395,12 @@ impl<'a> Inliner<'a> {
                 {
                     names.insert(*param, *id);
                 }
-                // A scalar: a `let` of it holds no block.
                 _ if matches!(ty, Ty::Int | Ty::Float | Ty::Bool) => {
                     let fresh = self.vars.alloc_like(*param, ty.clone(), Mutability::Let);
                     names.insert(*param, fresh);
                     let bind = IrStmtKind::Bind { var: fresh, mutability: Mutability::Let, ty: ty.clone(), value: arg.clone() };
                     out.push(IrStmt { kind: bind, span: call.span });
                 }
-                // Any other heap value would need a `let` here, and that
-                // `let` would hold its block to the end of the caller's
-                // statement list where the fn released its parameter on
-                // return: the site keeps its call (module header).
                 _ => return None,
             }
         }
@@ -557,10 +410,6 @@ impl<'a> Inliner<'a> {
         }
         let mut body = callee.old.clone();
         Rename(names).visit_expr_mut(&mut body);
-        // The frame the call was, as a block: an argument's `let` and the
-        // body's own locals end where the fn returned, not where the caller's
-        // statement list does (a temporary held to the end of the loop body
-        // is a block the next allocation cannot reuse).
         let frame = IrExprKind::Block { stmts: out, expr: Some(Box::new(body)) };
         let ty = site.answer.as_ref().map_or(Ty::Unit, |(_, ty)| ty.clone());
         let frame = IrExpr { kind: frame, ty, span: call.span, def_id: None };
@@ -571,7 +420,6 @@ impl<'a> Inliner<'a> {
             },
             span: call.span,
         }];
-        // The body's own sites are under this loop too.
         self.budget -= callee.nodes;
         self.stack.push(name.as_str());
         self.stmts(&mut written, None, true);
@@ -581,10 +429,7 @@ impl<'a> Inliner<'a> {
 }
 
 thread_local! {
-    /// The caller of each site written out, while a [`mut_loop_sites`] call
-    /// records (this thread only).
     static SITES: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
-    /// Set while [`emit_keeping_mut_calls`] runs: the pass stands aside.
     static KEEP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -612,8 +457,6 @@ pub fn emit_keeping_mut_calls(ir: &IrProgram) -> Result<Vec<u8>, crate::EmitErro
     out
 }
 
-/// Write out every admitted site of the entry program. `None` when there is
-/// none, so the common program is not cloned.
 pub(crate) fn inline_mut_loop_sites(ir: &IrProgram) -> Option<IrProgram> {
     let one_mut = |f: &IrFunction| f.params.iter().filter(|p| p.is_mut).count() == 1;
     if !ir.functions.iter().any(one_mut) || KEEP.with(|k| k.get()) || crate::fuel::program_has_regions(ir) {
@@ -623,8 +466,6 @@ pub(crate) fn inline_mut_loop_sites(ir: &IrProgram) -> Option<IrProgram> {
     for f in &ir.functions {
         *spellings.entry(f.name.as_str()).or_default() += 1;
     }
-    // A Unit fn's leaves take a temp each (`unyield`), from a table of its own
-    // until a site is known to exist.
     let mut vars = ir.var_table.clone();
     let callees: HashMap<String, Callee> = ir
         .functions

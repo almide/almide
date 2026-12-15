@@ -1,10 +1,3 @@
-//! #4932 (owner ruling 2026-11-24): the native test harness's render ships
-//! its certificates to the same linked verifier as build/run/bench. A test
-//! build's `panic` binds its marked message before the abort; the value
-//! branch holding it must split as the program render's bare `panic` does
-//! (#2769), or the abort arm sits inside an enclosing branch with a live
-//! payload, a shape the ownership certificate cannot nest, and the judge
-//! rejects the test render.
 use std::process::Command;
 
 #[test]

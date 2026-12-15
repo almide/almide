@@ -1,8 +1,3 @@
-//! The wgpu runner: one adapter, one queue, one kernel dispatch per call.
-//!
-//! An `Int` crosses the boundary as its little-endian 8 bytes, which is the
-//! `vec2<u32>` (low word first) layout the kernel reads — no conversion.
-
 use crate::kernel::{ENTRY_POINT, WORKGROUP_SIZE};
 use std::sync::mpsc;
 

@@ -1,25 +1,6 @@
-//! The in-place bytes mutators cost O(range), not O(len) (#3641). Native
-//! `copy_within` / `fill` / `clear` work through `&mut Vec<u8>`; the wasm
-//! leg lowered them functionally — a fresh block of the receiver's length
-//! and a full copy (or fill) per call, even for an empty range — so a loop
-//! of `copy_within` over an n-byte buffer moved n bytes per call where
-//! native moves none.
-//!
-//! The pin is RELATIVE: each shape is run once with the mutator and once
-//! with `bytes.put_u8(b, 0, 1)` — a writer already in place — in its
-//! position, and the two runs must allocate the same blocks and request
-//! the same bytes. A unique receiver (a var, a `mut` parameter threaded
-//! through a self tail call) is written in place; a SHARED one is still
-//! copied once, so an alias keeps its bytes (value semantics) — the stdout
-//! below is native's. What the position itself costs is not this pin's:
-//! the self tail call boxes 8 bytes per call and `var a = acc` in a fold
-//! callback copies the accumulator at its first write, for `set_u8` and
-//! `list.set` alike.
-
 mod harness;
 use harness::run_wasm;
 
-/// `(stdout, allocs, payload bytes requested)` of the armed run.
 fn counted(src: &str) -> (String, u64, u64) {
     let ir = almide_spine::s5::lower_to_ir("probe.almd", src).expect("front");
     let _guard = almide_wasm::alloc_count::CountGuard::set();
@@ -31,7 +12,6 @@ fn counted(src: &str) -> (String, u64, u64) {
     (r.stdout, c.allocs, c.bytes)
 }
 
-/// Each shape runs its mutator `{M}` 100 times over a 4096-byte buffer.
 const SHAPES: &[(&str, &str, &str)] = &[
     (
         "copy_within on a var",
@@ -131,8 +111,6 @@ fn a_unique_receiver_is_mutated_in_place() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// A shared receiver is copied (once — the copy is unique afterwards) and
-/// the alias keeps its bytes; the values are native's.
 const ALIASING: &str = r#"fn touch(mut b: Bytes) -> Unit = {
   bytes.copy_within(b, 1, 3, 0)
 }

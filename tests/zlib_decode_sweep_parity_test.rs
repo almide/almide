@@ -1,17 +1,3 @@
-//! C-331, widened: the zlib decoders agree on native and wasm for EVERY short
-//! input, not only for mutations of valid vectors. The named-case test
-//! (zlib_decode_error_parity_test.rs) pins the texts; this sweep pins the
-//! precedence between them. A dynamic-Huffman block header whose HLIT/HDIST is
-//! out of range is malformed as soon as the header is read — native reports
-//! `corrupt deflate stream` even when the input then ends, while the
-//! self-hosted decoder read the code-length codes past the end first and
-//! reported `incomplete deflate stream` (`[100, 255, 255]`, GCE inspection).
-//!
-//! The probe decodes every 1- and 2-byte input with all three decoders, every
-//! 3-byte raw input whose last byte is one of five values (the full 2^24 set was
-//! swept by hand), and a seeded random set of 4..64-byte inputs (behind a valid
-//! container header for gunzip/decompress), and both legs must print the same
-//! token for each.
 use std::path::{Path, PathBuf};
 use std::process::Command;
 

@@ -1,20 +1,3 @@
-//! NameResolutionTotal — completeness-by-construction §1(a).
-//!
-//! Detects the #433/#484 bug class at codegen entry: a BARE `Ty::Named(n)`
-//! reference whose only declaration is module-qualified (`m.n`). Such a name
-//! cannot resolve after link — the declaration mangles to `almide_rt_m_n`
-//! while the reference renders bare `n` — surfacing as rustc `E0425` on
-//! native or a `record_fields` lookup miss on wasm. Every producer is
-//! supposed to pin canonical qualified names during checking/lowering; this
-//! verifier makes "supposed to" machine-checked, the same verifier-first step
-//! that preceded the `Verified`/`Canonical` type-states.
-//!
-//! Runs BEFORE the nanopass pipeline (both targets), while declarations are
-//! still in their canonical state: root decls bare, module decls qualified.
-//!
-//! The detection is a pure function (unit-testable); the wrapper adds the
-//! formatted `[COMPILER BUG]` abort, mirroring `assert_types_concretized`.
-
 use std::collections::HashSet;
 use almide_ir::*;
 use almide_ir::visit::{IrVisitor, walk_expr, walk_stmt};
@@ -32,11 +15,7 @@ pub struct UnresolvableName {
 
 struct DeclIndex {
     bare: HashSet<Sym>,
-    /// base name → qualified decl keys ("m.Cfg") that own it
     qualified: std::collections::HashMap<String, Vec<String>>,
-    /// qualified decl key → structural fingerprint (see
-    /// `IrTypeDecl::structural_fingerprint`) — lets the repair treat a bare
-    /// reference whose owners are all STRUCTURAL TWINS as unambiguous.
     fingerprints: std::collections::HashMap<String, String>,
 }
 
@@ -68,21 +47,13 @@ struct TyChecker<'a> {
 }
 
 impl TyChecker<'_> {
-    /// `Ty::Named` case of `check_ty`, extracted verbatim (cog>30
-    /// decomposition, pattern 2: uniform match arms as inherent methods —
-    /// mirrors the `Concretizer`/`BranchBalance` extraction shape since
-    /// the arm body uses `self.*` fields).
     fn check_ty_named(&mut self, n: &Sym, args: &[Ty]) {
         let s = n.as_str();
-        // A bare stdlib-owned name (`Value`, `FileStat`) IS canonical — the
-        // stdlib's identity, with no declaration of its own — however many
-        // user scopes declare that name (#1828).
         if !s.contains('.')
             && !self.decls.bare.contains(n)
             && almide_lang::stdlib_info::stdlib_owned_type_owner(s).is_none()
         {
             if let Some(cands) = self.decls.qualified.get(s) {
-                // Cap per-site duplicates: one report per (name, where) is enough.
                 if !self.offenders.iter().any(|o| o.bare == s && o.where_ == self.where_) {
                     self.offenders.push(UnresolvableName {
                         bare: s.to_string(),
@@ -95,8 +66,6 @@ impl TyChecker<'_> {
         for a in args { self.check_ty(a); }
     }
 
-    /// `Ty::Variant` case of `check_ty`, extracted verbatim. Variant cases
-    /// inside a Ty value carry payload tys.
     fn check_ty_variant(&mut self, cases: &[almide_lang::types::VariantCase]) {
         for c in cases {
             match &c.payload {
@@ -125,7 +94,6 @@ impl TyChecker<'_> {
                 for (_, t) in fields { self.check_ty(t); }
             }
             Ty::Variant { cases, .. } => self.check_ty_variant(cases),
-            // Scalars / TypeVar / Unknown / Never etc. carry no Named children.
             _ => {}
         }
     }
@@ -137,7 +105,6 @@ impl IrVisitor for TyChecker<'_> {
         self.where_ = format!("{} / expr `{}` ty", saved, expr_kind_tag(&expr.kind));
         self.check_ty(&expr.ty);
         self.where_ = saved.clone();
-        // Ty positions outside expr.ty — the same set repair/mangle rewrite.
         match &expr.kind {
             IrExprKind::Lambda { params, .. } => {
                 for (_, ty) in params {
@@ -175,9 +142,6 @@ fn expr_kind_tag(k: &IrExprKind) -> &'static str {
     expr_kind_tag_group_a(k).unwrap_or_else(|| expr_kind_tag_group_b(k))
 }
 
-/// First half of `expr_kind_tag`'s arms, extracted (cog>30 decomposition,
-/// pattern 1 — independent name-router arms split into two groups; mirrors
-/// the `list_call_name` recipe).
 fn expr_kind_tag_group_a(k: &IrExprKind) -> Option<&'static str> {
     Some(match k {
         IrExprKind::Var { .. } => "Var",
@@ -193,7 +157,6 @@ fn expr_kind_tag_group_a(k: &IrExprKind) -> Option<&'static str> {
     })
 }
 
-/// Second half of `expr_kind_tag`'s arms, extracted (cog>30 decomposition).
 fn expr_kind_tag_group_b(k: &IrExprKind) -> &'static str {
     match k {
         IrExprKind::List { .. } => "List",
@@ -210,11 +173,6 @@ fn expr_kind_tag_group_b(k: &IrExprKind) -> &'static str {
     }
 }
 
-/// `IrVariantKind` case of `collect_unresolvable_names`'s `check_decl_tys`
-/// closure, extracted to a real top-level fn (cog>30 decomposition) — NOT
-/// an anonymous-closure measurement dodge, since `check_decl_tys` itself
-/// stays a named, identifier-bound closure that codopsy already measures
-/// as its own unit.
 fn check_variant_case_tys(chk: &mut TyChecker, kind: &IrVariantKind) {
     match kind {
         IrVariantKind::Tuple { fields } => for t in fields { chk.check_ty(t); },
@@ -223,11 +181,6 @@ fn check_variant_case_tys(chk: &mut TyChecker, kind: &IrVariantKind) {
     }
 }
 
-/// `IrTypeDeclKind` check of `collect_unresolvable_names`, extracted to a
-/// real top-level fn (cog>30 decomposition) — was a local closure that
-/// captured nothing (took `chk` as an explicit param already), so hoisting
-/// it changes nothing observable, just lets `collect_unresolvable_in_scope`
-/// below call it from outside the old closure's scope.
 fn check_decl_tys(chk: &mut TyChecker, td: &IrTypeDecl) {
     chk.where_ = format!("type decl `{}`", td.name);
     match &td.kind {
@@ -241,9 +194,6 @@ fn check_decl_tys(chk: &mut TyChecker, td: &IrTypeDecl) {
     }
 }
 
-/// `IrFunction` check of `collect_unresolvable_names`, extracted to a real
-/// top-level fn (cog>30 decomposition) — same non-capturing-closure hoist
-/// as `check_decl_tys` above.
 fn check_fn_tys(chk: &mut TyChecker, func: &IrFunction) {
     for p in &func.params {
         chk.where_ = format!("fn `{}` / param `{}`", func.name, p.name);
@@ -255,21 +205,12 @@ fn check_fn_tys(chk: &mut TyChecker, func: &IrFunction) {
     chk.visit_expr(&func.body);
 }
 
-/// One traversal scope (root program or a module) of
-/// `collect_unresolvable_names`, extracted (cog>30 decomposition,
-/// sequential-phase pattern — the same four loops were duplicated verbatim
-/// for `program` and for every entry of `program.modules`; factored into
-/// one fn reused by both call sites). `scope_label` distinguishes the
-/// `where_` diagnostic text ("top-level let" vs. "module `X` top-level
-/// let", etc.) between the two call sites.
 fn collect_unresolvable_in_scope(
     chk: &mut TyChecker,
     type_decls: &[IrTypeDecl],
     functions: &[IrFunction],
     top_lets: &[IrTopLet],
     var_table: &VarTable,
-    // Empty at the root scope (matching the original's bare "top-level let"
-    // / "var #{i}" text there); "module `{name}` " at a module scope.
     scope_prefix: &str,
 ) {
     for td in type_decls { check_decl_tys(chk, td); }
@@ -299,23 +240,9 @@ pub fn collect_unresolvable_names(program: &IrProgram) -> Vec<UnresolvableName> 
     chk.offenders
 }
 
-// ── Repair: complete unambiguous bare references ──
-//
-// Producers (checker/lowering) are supposed to pin canonical qualified
-// names, but several positions still leak bare ones — lambda param types,
-// alias-qualified annotations (`q.Cfg` with `import m as q`), and generic
-// instantiations. When a bare base name has EXACTLY ONE qualified
-// declaration and no bare twin, it can only mean that declaration, so we
-// rewrite it to the canonical qualified name before the gate runs. The
-// gate then only fires on genuinely ambiguous references. This is a
-// consumer-side completion, not a producer fix — the verifier still
-// machine-checks the end state either way.
-
 fn build_repair_map(decls: &DeclIndex) -> std::collections::HashMap<Sym, Sym> {
     let mut map = std::collections::HashMap::new();
     for (base, owners) in &decls.qualified {
-        // A bare stdlib-owned name is the stdlib's type, never a leaked
-        // reference to the user's `self.X` / `m.X` shadow of it (#1828).
         if decls.bare.contains(&almide_base::intern::sym(base))
             || almide_lang::stdlib_info::stdlib_owned_type_owner(base).is_some()
         {
@@ -328,14 +255,6 @@ fn build_repair_map(decls: &DeclIndex) -> std::collections::HashMap<Sym, Sym> {
             );
             continue;
         }
-        // Multiple owners that are ALL STRUCTURAL TWINS (same fingerprint) are
-        // one type to the checker — it unifies same-shape records freely, and
-        // the flatten pass merges them into one canonical struct. A bare
-        // reference to such a base is therefore unambiguous: pick the first
-        // (sorted) owner; the flatten twin-merge maps every owner to the same
-        // canonical name anyway. (almai: 8 provider modules + the package root
-        // each declare identical Tool/ToolCall/Usage/LLMResponse — bare refs in
-        // its spec files used to trip the gate.)
         let mut sorted: Vec<&String> = owners.iter().collect();
         sorted.sort();
         let first_fp = decls.fingerprints.get(sorted[0]);
@@ -366,18 +285,8 @@ fn repair_ty(ty: &Ty, map: &std::collections::HashMap<Sym, Sym>) -> Ty {
     }
 }
 
-/// Canonical-walker repair: the SAME traversal family as the verifier
-/// (`IrMutVisitor`), so every position the gate scans is a position the
-/// repair rewrites — by construction, not by keeping two hand-maintained
-/// enumerations in sync. (#783: the old `map_children`-based rewrite fixed
-/// `Bind` tys only when the Bind was a DIRECT child of a `Block` expr; a
-/// `let child: Node = …` inside a ForIn/While body — `Vec<IrStmt>`, not a
-/// Block — kept its bare ty and tripped the gate four functions deep in
-/// ceangal's layout module.)
 struct RepairVisitor<'a> {
     map: &'a std::collections::HashMap<Sym, Sym>,
-    /// Every VARIANT type's declared name: a record literal of one of these
-    /// is a CASE construction, whose name is the case's, never a type's.
     variants: &'a HashSet<Sym>,
 }
 
@@ -385,13 +294,6 @@ impl almide_ir::visit_mut::IrMutVisitor for RepairVisitor<'_> {
     fn visit_expr_mut(&mut self, e: &mut IrExpr) {
         e.ty = repair_ty(&e.ty, self.map);
         match &mut e.kind {
-            // Record literals carry their type name as the ctor; a bare ctor
-            // would render a bare (post-mangle nonexistent) struct name.
-            //
-            // A record CASE of a variant spells the case, not a type, even
-            // when the case shares the type's name (`type Opt = | Opt { n:
-            // Int }`, #2863): qualified as the type, the literal rendered as
-            // a struct literal of the enum (rustc E0574).
             IrExprKind::Record { name: Some(n), .. }
                 if !matches!(&e.ty, Ty::Named(t, _) if self.variants.contains(t)) =>
             {
@@ -399,8 +301,6 @@ impl almide_ir::visit_mut::IrMutVisitor for RepairVisitor<'_> {
                     *n = *q;
                 }
             }
-            // Lambda params / closure captures / call type-args / boxing casts
-            // carry Tys outside expr.ty.
             IrExprKind::Lambda { params, .. } => {
                 for (_, ty) in params.iter_mut() {
                     *ty = repair_ty(ty, self.map);
@@ -466,8 +366,6 @@ fn repair_decl_kind(kind: &mut IrTypeDeclKind, map: &std::collections::HashMap<S
     }
 }
 
-/// `IrVariantKind` case of `repair_decl_kind`'s `Variant` arm, extracted
-/// verbatim (cog>30 decomposition).
 fn repair_variant_case_kind(kind: &mut IrVariantKind, map: &std::collections::HashMap<Sym, Sym>) {
     match kind {
         IrVariantKind::Unit => {}
@@ -484,12 +382,6 @@ fn repair_variant_case_kind(kind: &mut IrVariantKind, map: &std::collections::Ha
     }
 }
 
-/// One traversal scope (root program or a module) of `repair_bare_type_names`,
-/// extracted (cog>30 decomposition, sequential-phase pattern — the same
-/// four loops were duplicated verbatim for `program` and for every entry of
-/// `program.modules`; factored into one fn reused by both call sites). The
-/// root-only `def_table` pass stays at the call site since modules have no
-/// `def_table`.
 fn repair_scope(
     type_decls: &mut [IrTypeDecl],
     functions: &mut [IrFunction],
@@ -513,17 +405,6 @@ fn repair_scope(
     }
 }
 
-/// Widen the global map with the candidates a specific MODULE scope can
-/// legitimately mean (#1501). A bare reference inside module `deplib.engine`
-/// can only have been produced from a declaration its own package could name
-/// bare — `deplib.syntax.Node`, never the dependent app's `parse.Node`, which
-/// is not even importable there — so narrowing an ambiguous base to the
-/// owners sharing the scope's package namespace (the module name's first
-/// segment) is the checker's own visibility rule replayed, not a guess. The
-/// bug this fixes: a package and its dependency each declaring a `type Node`
-/// in their own submodules tripped the #433 gate on the DEPENDENCY's own
-/// internal references the moment the two were linked, though each package
-/// compiled clean alone.
 fn augment_map_for_scope(
     global: &std::collections::HashMap<Sym, Sym>,
     decls: &DeclIndex,
@@ -570,8 +451,6 @@ pub fn repair_bare_type_names(program: &mut IrProgram) {
         d.ty = repair_ty(&d.ty, &map);
     }
     for m in &mut program.modules {
-        // Per-scope widening (#1501): the module's own package namespace can
-        // disambiguate a base the GLOBAL view cannot.
         let scoped = augment_map_for_scope(&map, &decls, m.name.as_str());
         if almide_base::env::flag("ALMIDE_NAMES_DEBUG") && scoped.len() > map.len() {
             eprintln!(
@@ -584,11 +463,7 @@ pub fn repair_bare_type_names(program: &mut IrProgram) {
     }
 }
 
-/// HARD codegen-entry gate (both targets, debug AND release). A bare type
-/// name whose only declaration is module-qualified can never resolve after
-/// link — refusing the build here turns the silent E0425 / wasm-trap class
-/// into a structured compiler-bug report. Controlled error, not an ICE.
-pub fn assert_names_resolvable(program: &IrProgram) {
+pub(crate) fn assert_names_resolvable(program: &IrProgram) {
     let offenders = collect_unresolvable_names(program);
     if almide_base::env::flag("ALMIDE_NAMES_DEBUG") {
         let decls = index_decls(program);
@@ -675,10 +550,6 @@ mod tests {
 
     #[test]
     fn repair_reaches_binds_in_loop_bodies() {
-        // #783: a `let v: Node = …` Bind inside a ForIn/While body (Vec<IrStmt>,
-        // not a Block expr) must be repaired like any Block-level Bind — the
-        // old map_children rewrite skipped it and the gate fired on ceangal's
-        // layout functions.
         let mut program = IrProgram::default();
         program.modules.push(module_with_decl("m.Cfg"));
         let unit = || IrExpr { kind: IrExprKind::Unit, ty: Ty::Unit, span: None, def_id: None };
@@ -750,10 +621,6 @@ mod tests {
 
     #[test]
     fn repair_leaves_ambiguous_bare_ref_for_the_gate() {
-        // The two owners must have DIFFERENT shapes: same-shape twins are merged by the
-        // structural twin-merge (the checker unifies them), so a bare ref to them IS
-        // unambiguous and repair legitimately completes it. Genuine ambiguity = two
-        // qualified owners whose fingerprints differ.
         let mut program = IrProgram::default();
         program.modules.push(module_with_decl("m.Cfg"));
         let mut n = module_with_decl("n.Cfg");

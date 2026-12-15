@@ -1,19 +1,3 @@
-//! #3441 — a spread rebuild whose base dies there moves a field read
-//! `b.f` of an overridden field out of its slot (#3406, dying_move.rs). A
-//! moved slot is an OWNED value, so it may only be taken where the consumer
-//! spends the credit: the field's own store, a call argument, a `let`
-//! value. A binary op, an interpolation, an index, a match subject or a
-//! further field read only READS its operand — a take there left the old
-//! slot's block live forever: `sc = { ...sc, funs: sc.funs + [e] }` leaked
-//! one list per rebuild (10 blocks at exit in
-//! spec/wasm_cross/tuple_bound_list_mapped_in_loop.almd), native none.
-//!
-//! Each row is a consumer of `sc.<f>` inside the rebuild; every one must
-//! exit with 0 live blocks (the live-at-exit instrument, alloc_ledger.rs).
-//! Before the fix every reading row leaked 1–2 blocks per rebuild (3–6 at
-//! exit), and so did the `if` row whose arm concatenates; the other rows are
-//! consumers that keep the move and must keep balancing. Stdout is native's.
-
 mod harness;
 use harness::run_wasm;
 
@@ -42,7 +26,6 @@ effect fn main() -> Unit = {{
 }
 
 const ROWS: &[(&str, &str)] = &[
-    // Reading consumers: the read must share, not move.
     ("funs: sc.funs + [1]", "5 a1 1\n"),
     ("funs: [1] + sc.funs", "5 a1 1\n"),
     ("s: \"${sc.s}!\"", "2 a1!!! 1\n"),
@@ -51,7 +34,6 @@ const ROWS: &[(&str, &str)] = &[
     ("funs: match sc.funs { [] => [0], _ => [1] }", "1 a1 1\n"),
     ("inner: In { xs: sc.inner.xs + [1] }", "2 a1 4\n"),
     ("inner: In { xs: sc.inner.xs }", "2 a1 1\n"),
-    // Consumers that spend the moved credit.
     ("funs: sc.funs", "2 a1 1\n"),
     ("funs: myf(sc.funs)", "2 a1 1\n"),
     ("funs: myf(sc.funs) + [1]", "5 a1 1\n"),

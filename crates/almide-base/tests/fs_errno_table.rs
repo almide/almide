@@ -1,15 +1,3 @@
-//! The fs errno table has two kinds of row (#2206, C-273).
-//!
-//! A DISPLAY row is the host's `std::io::Error` `Display`, verbatim: every leg
-//! that cannot call `Display` spells these bytes from the table, so the table
-//! must equal `Display` on the hosts the legs are compared on.
-//!
-//! A CLASSIFIED row (owner ruling 2026-10-17) is an errno whose number or text
-//! differs between those hosts — ENOTEMPTY, ENAMETOOLONG, EXDEV. Its text is
-//! fixed by the table and carries no number; what must hold on each host is
-//! that the host's errno decodes to the row's `ErrorKind`, that the native
-//! classifier answers the row's text for it, and that the text is the wording
-//! the host's own Display ends with. This runs on every CI host (linux, macos).
 use almide_base::fs_errno::{
     by_os, by_wasi, fs_io_error_text, text_by_wasi, wasi_texts, FsClassifiedErrno, FS_CLASSIFIED_ERRNOS, FS_ERRNOS,
 };
@@ -50,7 +38,6 @@ fn codes_and_names_are_unique_and_both_lookups_round_trip() {
     assert_eq!(by_wasi(55), None, "ENOTEMPTY differs between linux and macos and must not be a Display row");
 }
 
-/// The errno number of a classified row on the host the suite runs on.
 fn host_number(r: &FsClassifiedErrno) -> i32 {
     if cfg!(target_os = "macos") { r.macos } else { r.linux }
 }
@@ -99,8 +86,6 @@ fn the_classifier_keeps_every_other_error_as_the_hosts_display() {
         let e = std::io::Error::from_raw_os_error(r.os);
         assert_eq!(fs_io_error_text(&e), r.text, "{}", r.name);
     }
-    // Only an OS error is classified: a library error of the same kind keeps
-    // its own message.
     let lib = std::io::Error::new(std::io::ErrorKind::DirectoryNotEmpty, "a library's own words");
     assert_eq!(fs_io_error_text(&lib), "a library's own words");
 }

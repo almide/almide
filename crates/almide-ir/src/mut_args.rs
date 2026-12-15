@@ -1,18 +1,3 @@
-//! Which arguments a call WRITES: the `mut` parameter positions of its callee,
-//! read from the callee's DECLARATION.
-//!
-//! The question "does `f(x)` write `x`?" is asked by the shared optimizer
-//! (branch_lift), by the shared lowering (`var` demotion), and by the wasm
-//! emitter (copy-on-write at a call site, closure cells). For a stdlib callee
-//! the legs used to answer it from what each happened to have in hand: the
-//! native leg lowers the bundled modules into the IR and read their
-//! `IrFunction::mutated_params`; the wasm leg does not lower a bridge-surface
-//! module, links a registry implementation whose params carry no `mut`, and
-//! kept a hand list of mutators. Three answers to one question disagreed
-//! (#2931, #2948, #2949, #2951). This module is the single answer: the positions
-//! a declaration marks `mut` (or names in `@mutating(p)`), whichever leg asks
-//! and whatever is lowered.
-
 use almide_lang::ast::{AttrValue, Attribute, Decl, Param};
 use almide_base::intern::Sym;
 use std::collections::HashMap;
@@ -237,9 +222,6 @@ mod tests {
         assert_eq!(stdlib_mut_positions("list", "push"), Some(vec![0]));
         assert_eq!(stdlib_mut_positions("list", "len"), None);
         assert_eq!(stdlib_mut_positions("bytes", "put_u8"), Some(vec![0]));
-        // A bare `@mutating` writes its receiver (no bundled fn spells it
-        // since `bytes.as_mut_ptr` left at epoch 15; the declaration rule is
-        // `declared_mut_positions_reads_a_bare_mutating_as_the_receiver`).
         assert_eq!(stdlib_mut_positions("no_such_module", "push"), None);
     }
 

@@ -3,10 +3,10 @@
 diff --git a/crates/almide-mir/src/host_ops.rs b/crates/almide-mir/src/host_ops.rs
 --- a/crates/almide-mir/src/host_ops.rs
 +++ b/crates/almide-mir/src/host_ops.rs
-@@ -494,7 +494,7 @@ pub fn is_uncounted_host_call(name: &str) -> bool {
-         // directly or through what it calls) and has no host-op row is
-         // uncounted — read off the bodies, never the module's list. A user
-         // module's call has no stdlib body and is scanned on its own.
+@@ -462,7 +462,7 @@ pub fn is_uncounted_host_call(name: &str) -> bool {
+     }
+     let base = func.strip_suffix("_x").unwrap_or(func);
+     if !CAP_MODULES.contains(&module) {
 -        return almide_ir::host_reach::stdlib_fn_reaches_host(module, base);
 +        return false;
      }

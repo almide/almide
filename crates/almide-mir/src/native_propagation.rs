@@ -1,7 +1,3 @@
-//! Move a branch's immediate propagation to the branch result boundary.
-//! `match x { p => r!, q => v }` becomes
-//! `(match x { p => r, q => ok(v) })!`. Only the selected arm runs, and
-//! the existing Result bind/return rules account for the selected carrier.
 use almide_ir::{visit_mut::{walk_expr_mut, walk_stmt_mut, IrMutVisitor}, *};
 use almide_lang::types::Ty;
 
@@ -23,9 +19,6 @@ impl Propagation<'_> {
         });
         if !needs_bind { return; }
         let mut stmts = Vec::new();
-        // Bind every fragment in order. The ordinary operand desugar then
-        // handles each heap fallback inside its own binding, after all earlier
-        // fragments, and preserves lazy evaluation of the fallback itself.
         for p in parts {
             if let almide_ir::IrStringPart::Expr { expr } = p { *expr = self.bind(expr.clone(), &mut stmts); }
         }
@@ -49,8 +42,6 @@ impl Propagation<'_> {
             | IrExprKind::Member { .. } | IrExprKind::TupleIndex { .. });
         if last.is_none() && borrowed_base { return; }
         let mut stmts = Vec::new();
-        // Snapshot the base and all earlier fields before any later operand
-        // can fail or rebind a value they read. The container is built last.
         **base = self.bind((**base).clone(), &mut stmts);
         if let Some(last) = last {
             for (_, value) in &mut fields[..=last] { *value = self.bind(value.clone(), &mut stmts); }
@@ -63,8 +54,6 @@ impl Propagation<'_> {
         let IrExprKind::ResultOk { expr: payload } = &e.kind else { return; };
         let IrExprKind::Block { stmts, expr: Some(value) } = &payload.kind else { return; };
         if !propagates(payload) { return; }
-        // A fallible callback's success wrapper must be built after the
-        // payload's statements. Their `!` exits the callback on failure.
         let tail = IrExpr { kind: IrExprKind::ResultOk { expr: value.clone() },
             ty: e.ty.clone(), span: e.span, def_id: e.def_id };
         e.kind = IrExprKind::Block { stmts: stmts.clone(), expr: Some(Box::new(tail)) };
@@ -73,8 +62,6 @@ impl Propagation<'_> {
     fn tuple_literal_reader(&mut self, e: &mut IrExpr) {
         let IrExprKind::TupleIndex { object, .. } = &mut e.kind else { return; };
         if !matches!(object.kind, IrExprKind::Tuple { .. }) { return; }
-        // Materialize every element in order, including the unselected ones.
-        // The normal tuple bind/read/drop path then owns this temporary.
         let mut stmts = Vec::new();
         **object = self.bind((**object).clone(), &mut stmts);
         let tail = e.clone();
@@ -121,9 +108,6 @@ pub(crate) fn propagates(e: &IrExpr) -> bool {
     scan.0
 }
 
-/// Native heap Result rewraps use the balanced owned-carrier join. Keep
-/// scalar Result joins and arms that compute a new carrier on the older
-/// continuation path until their frame/drop accounting supports a join.
 pub(crate) fn joins_owned_carrier(e: &IrExpr) -> bool {
     e.ty.result_ok_ty().is_some_and(|t| crate::lower::is_heap_ty(&t))
         && matches!(&e.kind, IrExprKind::Match { subject, arms }
@@ -156,8 +140,6 @@ impl IrMutVisitor for Propagation<'_> {
         walk_stmt_mut(self, s);
         let IrStmtKind::FieldAssign { target, field, value } = &s.kind else { return; };
         if !propagates(value) { return; }
-        // Expose the RHS to the normal bind-position propagation pass before
-        // a store reads the current record. A failing RHS never stores.
         let var = self.vars.alloc_fresh("field_rhs", value.ty.clone(), Mutability::Let, None);
         let read = IrExpr { kind: IrExprKind::Var { id: var }, ty: value.ty.clone(), span: value.span, def_id: None };
         let stmts = vec![

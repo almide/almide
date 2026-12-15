@@ -1,19 +1,6 @@
-//! #3105: a Unit VALUE in statement position is dropped. `lower` puts a
-//! Unit value on the stack as an i32 placeholder (a `()` literal, a void call
-//! under a Unit want, the `r ?? ()` join over a `Result[Unit, _]`).
-//! `lower_stmt_expr`'s catch-all skipped the discard for Unit, which left the
-//! i32 on the stack, and the module failed validation. The downstream canary
-//! caught it: O6lvl4/ctxgate's `fs.remove(p) ?? ()` arm tails moved three test
-//! files from the structural leg to the native fallback.
-
 mod harness;
 use harness::run_wasm;
 
-/// A `?? ()` statement in each position the ctxgate files had: the fn-body
-/// tail, a match arm's tail, and an arm tail behind a `guard … else ()`. The
-/// guard form is the one 583d6dbb3 exposed, because the guard's else now exits
-/// through the Ok channel and the rest of the arm is lowered as a statement
-/// body.
 const SRC: &str = r#"effect fn f(n: Int) -> Unit = if n > 0 then ok(()) else err("no")
 
 effect fn tail(n: Int) -> Unit = {

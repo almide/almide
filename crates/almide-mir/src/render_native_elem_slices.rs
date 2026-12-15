@@ -1,53 +1,12 @@
-//! A loop that indexes a list takes the list's elements as a slice once,
-//! before the loop (ADR-0037 implementation notes: element access in loops).
-//!
-//! A native `List` is one shared block whose length and owner count live in
-//! the block header (ADR-0037 D1). An element store through the block's data
-//! pointer may alias that header as far as the backend knows, so a loop that
-//! writes `xs[i]` through the list handle reloads the length after every
-//! store, and each store goes through `make_mut` (D2) and its count check.
-//! The render of a scalar element access is
-//!
-//! ```text
-//! let mut vX: i64 = almide_idx_get(&vL, vI);
-//! almide_idx_set(&mut vL, vI, vX);
-//! ```
-//!
-//! When every mention of `vL` inside a loop is one of those two forms, the
-//! loop is spelled with a slice bound just before it:
-//!
-//! ```text
-//! let vL_w: &mut [i64] = vL.make_mut();    // a loop that writes vL
-//! let vL_r: &[i64] = &vL;                  // a loop that only reads vL
-//! loop {
-//!     let mut vX: i64 = almide_idx_get(vL_w, vI);
-//!     almide_idx_set(vL_w, vI, vX);
-//! }
-//! ```
-//!
-//! The slice's pointer and length are locals, so the backend keeps them in
-//! registers, and the list is made unique once (copy-on-write still holds: a
-//! shared block is copied by that one `make_mut`, before any write). Nothing
-//! else touches `vL` inside the loop — no push, clone, move, call or
-//! reassignment — so its length cannot change while the slice is lent, and
-//! the bounds check reads the same length the handle would. The one
-//! difference is when a shared block is copied: at the loop's entry instead
-//! of at its first write, so a loop over a shared list that writes it on no
-//! pass still copies it once. A loop that mentions `vL` any other way is left
-//! as rendered.
-
 use crate::render_native_loops::{indent_of, is_note, is_var, mentions};
 
-/// Bind a slice before every loop whose accesses to a list are all scalar element reads and writes.
 pub(crate) fn hoisted_slices(out: String) -> String {
     let mut lines: Vec<String> = out.lines().map(str::to_string).collect();
     let mut at = 0;
     while let Some(s) = (at..lines.len()).find(|&i| is_opener(&lines[i])) {
         at = s + 1;
-        // A loop the render left unclosed has no body to scan (`unwrap_or(s)`: none).
         let e = close_of(&lines, s).unwrap_or(s);
         let body: &[String] = lines.get(s + 1..e).unwrap_or(&[]);
-        // A closure that may outlive a pass or run on another thread keeps the handles (a `move` would take the slice).
         let moving = body.iter().any(|l| l.contains("move ") || l.contains("spawn"));
         let mut binds: Vec<String> = Vec::new();
         for v in candidates(body).into_iter().filter(|_| !moving) {
@@ -76,19 +35,16 @@ pub(crate) fn hoisted_slices(out: String) -> String {
     s
 }
 
-/// `loop {` or `for … {`, the two loop spellings of the render.
 fn is_opener(l: &str) -> bool {
     let t = l.trim();
     t == "loop {" || (t.starts_with("for ") && t.ends_with(" {"))
 }
 
-/// The line closing the loop opened at `s`: the next `}` at its indentation.
 fn close_of(lines: &[String], s: usize) -> Option<usize> {
     let ind = indent_of(&lines[s]);
     (s + 1..lines.len()).find(|&k| indent_of(&lines[k]) == ind && lines[k].trim() == "}")
 }
 
-/// The lists the body reads or writes an element of through its handle, in first-seen order.
 fn candidates(body: &[String]) -> Vec<String> {
     let mut seen: Vec<String> = Vec::new();
     for l in body {
@@ -106,12 +62,9 @@ fn candidates(body: &[String]) -> Vec<String> {
     seen
 }
 
-/// `Some(writes)` when every mention of `v` in `region` (the loop's lines, opener and
-/// close included) is a whole rendered element read or write statement naming `v` once.
 fn only_element_access(region: &[String], v: &str) -> Option<bool> {
     let get = format!("almide_idx_get(&{v}, ");
     let set = format!("almide_idx_set(&mut {v}, ");
-    // Whole-word mentions of `v` in `t`: the access's own one, and nothing else.
     let once = |t: &str| {
         let b = t.as_bytes();
         let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_';

@@ -1,10 +1,3 @@
-//! The expected-effect search (`holds_effect_fn`) runs on every call
-//! argument's slot type. It followed every named type it met to a depth of
-//! eight without remembering one it had already searched, so a variant whose
-//! cases name the same types several times multiplied per level: a parser's
-//! tree type with a dozen self-references took the check from milliseconds
-//! to hours. A named type is now searched once per query (unless reached
-//! again shallower), so the cost is the size of the type graph.
 use almide::canonicalize;
 use almide::check::Checker;
 use almide::diagnostic::Level;
@@ -13,7 +6,6 @@ use almide::parser::Parser;
 use std::sync::mpsc;
 use std::time::Duration;
 
-/// Check `src` on a worker thread; the errors, or `None` past `limit`.
 fn errors_within(src: &'static str, limit: Duration) -> Option<Vec<String>> {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
@@ -32,8 +24,6 @@ fn errors_within(src: &'static str, limit: Duration) -> Option<Vec<String>> {
     rx.recv_timeout(limit).ok()
 }
 
-// Twelve self-references across the cases: 12^8 expansions for the old
-// search on every call that passes a `Node`.
 const FANOUT: &str = r#"
 type Node =
   | A(Node, Node, Node, Node)
@@ -60,8 +50,6 @@ fn a_self_referencing_variant_checks_in_linear_time() {
     assert!(errs.is_empty(), "expected no errors, got: {errs:?}");
 }
 
-// The search still finds an effect fn behind repeated names: `Handlers`
-// is reached through two cases before the effect field is.
 const DEEP_EFFECT: &str = r#"
 type Handlers = { on: effect (String) -> Int }
 

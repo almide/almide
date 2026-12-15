@@ -1,21 +1,3 @@
-//! `bytes.put_*(h.f, ..)` on a record var's Bytes FIELD keeps value semantics
-//! on the structural wasm leg: the record and then the field's block are
-//! made unique before the in-place store (bytes_recv.rs's two-level COW).
-//! Before, `var p2 = p1; bytes.put_u8(p2.buf, 1, 42)` wrote through the block
-//! `p1.buf` shared and the alias read 42 where native reads 8 — a silent
-//! divergence in the released 0.62.0, caught by
-//! `spec/lang/rccow_value_semantics_test.almd` once the structural leg
-//! served it.
-//!
-//! The matrix lives in `spec/wasm_cross/bytes_set_on_record_field.almd`
-//! (C-033). This file carries what the fixture cannot: a nested path
-//! `o.inner.buf` (the shape that printed `42 42` before) — the removed
-//! `bytes.set_*` family walled it by name (`bytes-set-nonvar`); `bytes.put_u8`
-//! takes its receiver as a `mut` parameter, so the nested place is written
-//! back after the call and must leave the alias intact on both legs; and the shape
-//! the fixture does not spell because the incumbent brick refuses its
-//! enclosing loop — a `for` loop of sets through the field after a snapshot.
-
 use std::process::Command;
 
 const NESTED_PATH: &str = r#"
@@ -64,7 +46,6 @@ fn build(program: &str, target: &str, dir: &std::path::Path) -> std::process::Ou
         .expect("build")
 }
 
-/// Build on both legs, run under stock `wasmtime`, assert agreement.
 fn agree(program: &str, label: &str) -> String {
     let dir = tempfile::tempdir().expect("tempdir");
     let mut first: Option<String> = None;
@@ -95,7 +76,6 @@ fn sets_through_the_field_in_a_loop_leave_the_snapshot_intact_on_both_legs() {
     if !wasmtime_available() {
         return;
     }
-    // 3 * (0 + 1 + ... + 63) = 6048; the snapshot keeps its zeros.
     assert_eq!(agree(SETS_IN_LOOP_AFTER_SNAPSHOT, "sets in loop").trim(), "6048 189 0 acc");
 }
 
@@ -104,6 +84,5 @@ fn a_nested_path_receiver_writes_back_without_reaching_the_alias() {
     if !wasmtime_available() {
         return;
     }
-    // `o1` keeps its 8; only `o2`'s copy of the nested block reads 42.
     assert_eq!(agree(NESTED_PATH, "nested path").trim(), "8 42");
 }

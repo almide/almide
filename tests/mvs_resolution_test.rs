@@ -1,18 +1,3 @@
-//! Minimal Version Selection over a diamond (#1458).
-//!
-//! `docs/specs/package-system.md` documents MVS ("keep maximum requested
-//! version"); the resolver implemented first-wins — whichever requirement the
-//! depth-first walk met first was fetched, and the other was silently
-//! dropped, so the build changed with declaration order. Pinned here with a
-//! diamond over ONE repository at two tags: the app asks for alib v1.2.0
-//! directly and for blib, which asks for alib v1.5.0. Selection must be
-//! 1.5.0 in BOTH declaration orders.
-//!
-//! (Before #4834 this used two path directories as the two versions. Two
-//! directories are two packages that happen to declare one name, which is
-//! now refused — tests/dep_package_identity_test.rs — so MVS is pinned where
-//! it applies: versions of one source.)
-
 #[path = "support/git_host.rs"]
 mod git_host;
 
@@ -24,7 +9,6 @@ fn write(path: &Path, content: &str) {
     std::fs::write(path, content).expect("write");
 }
 
-/// The diamond under a fresh root; `alib_first` puts alib before blib.
 fn scratch(name: &str, alib_first: bool) -> PathBuf {
     let root = std::env::temp_dir().join(format!("almide-issue1458-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
@@ -71,8 +55,6 @@ fn the_maximum_requested_version_wins() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// The other declaration order — the case first-wins got wrong: the direct
-/// 1.2.0 requirement was met first and 1.5.0 was silently dropped.
 #[test]
 fn selection_is_declaration_order_independent() {
     let root = scratch("rev", false);

@@ -1,36 +1,3 @@
-//! `to_p2` (#1628 stage 1): rewrite an emitted almide module into a
-//! WASI 0.2 COMPONENT directly — the canonical-ABI core imports plus a
-//! wit-component encode of the vendored minimal WIT world, **no preview1
-//! adapter** (the stage-0 wrap carries ~25 KB of adapter; this path
-//! carries none, and the adapter structurally cannot host a guest
-//! scheduler, so stage 2's fan lowering builds on THIS shape).
-//!
-//! Same doctrine as `to_wasi` (#1588), same five-op host surface:
-//! console out, exit codes, stdin (cursor + read-to-end), entropy, the
-//! wall clock. fs/env/process ops keep the DEFINED refusal. The
-//! transform is a post-pass — the emitter's verified envelope is
-//! untouched; the p1 build remains the plain `--target wasm` artifact.
-//!
-//! Canonical-ABI shapes used (WASI 0.2.3, the vendored WIT under
-//! `crates/almide-wasm-run/wit/`):
-//!   - `get-stdin/get-stdout/get-stderr: func() -> own<stream>` → core
-//!     `() -> i32` (handles cached in globals, fetched once);
-//!   - `[method]output-stream.blocking-write-and-flush(list<u8>)` → core
-//!     `(self, ptr, len, retptr)` — the spec caps one write at 4096
-//!     bytes, so the print shims CHUNK;
-//!   - `[method]input-stream.blocking-read(u64)` → core
-//!     `(self, len, retptr)`; the returned list lands via our exported
-//!     `cabi_realloc`; EOF is `err(closed)`;
-//!   - `wall-clock.now() -> datetime` → core `(retptr)`,
-//!     record{u64 seconds, u32 nanos};
-//!   - `get-random-bytes(u64) -> list<u8>` → core `(len, retptr)`;
-//!   - `exit(result)` → core `(i32)`; the component run world only
-//!     carries ok/err, which spells exactly the corpus's 0/1 codes.
-//!
-//! `cabi_realloc` bumps the module's own `__heap` frontier (raw bytes,
-//! never a block: the bump region is never freed, so the allocator's
-//! free-list discipline is undisturbed), growing memory on demand.
-
 use wasm_encoder::{
     BlockType, CodeSection, ConstExpr, EntityType, ExportKind, Function,
     FunctionSection, GlobalSection, GlobalType, ImportSection, MemArg, MemorySection, MemoryType,
@@ -43,8 +10,6 @@ use crate::wasi::{
     PARK_SPAN, UNSUPPORTED_MSG,
 };
 
-// Import indices (9 imports replace the 5 almide.* ones; original
-// non-import indices shift by +4).
 const I_GET_STDIN: u32 = 0;
 const I_GET_STDOUT: u32 = 1;
 const I_GET_STDERR: u32 = 2;
@@ -57,10 +22,8 @@ const I_MONO_NOW: u32 = 8;
 const IMPORTS: u32 = 9;
 const SHIFT: u32 = IMPORTS - 5;
 
-// Park offsets past the shared ones: retptr scratch (8-aligned).
 const RET: u64 = 32;
 
-/// 8-byte MemArg.
 fn mem64(offset: u64) -> MemArg {
     MemArg { offset, align: 3, target: wasm_encoder::MemArgTarget::Memory(0), ordering: None }
 }
@@ -87,12 +50,8 @@ pub fn to_p2(bytes: &[u8]) -> anyhow::Result<Vec<u8>> {
     let heap_global = heap_global.ok_or_else(|| anyhow::anyhow!("no __heap export"))?;
     let n_funcs = func_types.len() as u32;
     let shim_base = IMPORTS + n_funcs;
-    // Shim order mirrors the almide.* import order (println, eprintln,
-    // exit, fs_call, host_read), then cabi_realloc and the run wrapper.
     let f_realloc = shim_base + 5;
     let f_run = shim_base + 6;
-    // #2119: the reservation helper is appended LAST so the export'd
-    // realloc and run keep their indices.
     let f_reserve = shim_base + 7;
     let f_eprintln = shim_base + 1;
 
@@ -100,7 +59,6 @@ pub fn to_p2(bytes: &[u8]) -> anyhow::Result<Vec<u8>> {
         .1
         .ok_or_else(|| anyhow::anyhow!("__heap init not i32"))? as u32 as u64;
     let park: u64 = heap_init;
-    // Globals: originals, then plen, ppos, stdin/stdout/stderr handles.
     let (g_plen, g_ppos) = (global_count, global_count + 1);
     let (g_stdin, g_stdout, g_stderr) = (global_count + 2, global_count + 3, global_count + 4);
     let mut globals = GlobalSection::new();
@@ -117,13 +75,12 @@ pub fn to_p2(bytes: &[u8]) -> anyhow::Result<Vec<u8>> {
         globals.global(*gt, &init);
     }
     let mutable_i32 = GlobalType { val_type: ValType::I32, mutable: true, shared: false };
-    globals.global(mutable_i32, &ConstExpr::i32_const(0)); // plen
-    globals.global(mutable_i32, &ConstExpr::i32_const(0)); // ppos
-    globals.global(mutable_i32, &ConstExpr::i32_const(-1)); // stdin
-    globals.global(mutable_i32, &ConstExpr::i32_const(-1)); // stdout
-    globals.global(mutable_i32, &ConstExpr::i32_const(-1)); // stderr
+    globals.global(mutable_i32, &ConstExpr::i32_const(0));
+    globals.global(mutable_i32, &ConstExpr::i32_const(0));
+    globals.global(mutable_i32, &ConstExpr::i32_const(-1));
+    globals.global(mutable_i32, &ConstExpr::i32_const(-1));
+    globals.global(mutable_i32, &ConstExpr::i32_const(-1));
 
-    // Canonical-ABI core types.
     let t_get = type_index(&mut types, &[], &[ValType::I32]);
     let t_exit = type_index(&mut types, &[ValType::I32], &[]);
     let t_read =
@@ -136,7 +93,6 @@ pub fn to_p2(bytes: &[u8]) -> anyhow::Result<Vec<u8>> {
     let t_now = type_index(&mut types, &[ValType::I32], &[]);
     let t_random = type_index(&mut types, &[ValType::I64, ValType::I32], &[]);
     let t_mono = type_index(&mut types, &[], &[ValType::I64]);
-    // Shim types (the almide.* signatures) + realloc + run.
     let t_print = type_index(&mut types, &[ValType::I32, ValType::I32], &[]);
     let t_fs = type_index(&mut types, &[ValType::I32; 5], &[ValType::I64]);
     let t_hread = type_index(&mut types, &[ValType::I32], &[]);
@@ -171,8 +127,6 @@ pub fn to_p2(bytes: &[u8]) -> anyhow::Result<Vec<u8>> {
     for ti in &func_types {
         functions.function(*ti);
     }
-    // `$reserve` shares `exit`'s `(i32) -> ()` shape, so it adds no
-    // type-section entry.
     for ti in [t_print, t_print, t_exit, t_fs, t_hread, t_realloc, t_run, t_exit] {
         functions.function(ti);
     }
@@ -180,18 +134,12 @@ pub fn to_p2(bytes: &[u8]) -> anyhow::Result<Vec<u8>> {
     let mut memories = MemorySection::new();
     memories.memory(MemoryType {
         minimum: old_mem_min + PARK_SPAN / 65536,
-        // #1729: carry the heap-cap maximum through, span-shifted.
         maximum: old_mem_max.map(|m| m.max(old_mem_min) + PARK_SPAN / 65536),
         memory64: false,
         shared: false,
         page_size_log2: None,
     });
 
-    // Exports: memory survives (the canonical ABI reads/writes it), the
-    // run world's entry is the lifted wrapper, and cabi_realloc is the
-    // host's landing zone for returned lists. main/__heap exports are
-    // DROPPED — a component models its exports, and the world has none
-    // for them.
     let exports = {
         let mut e = wasm_encoder::ExportSection::new();
         e.export("memory", ExportKind::Memory, 0);
@@ -220,10 +168,6 @@ pub fn to_p2(bytes: &[u8]) -> anyhow::Result<Vec<u8>> {
         OOM_MSG.len() - 1,
     ));
 
-    // Elements re-encode through the Remap (#1716): the import shift
-    // must move funcref table entries too, or every closure retargets
-    // SHIFT functions early — the #1688 silent class, live here until
-    // this line.
     let mut element_sec = wasm_encoder::ElementSection::new();
     for e in elements {
         use wasm_encoder::reencode::Reencode as _;
@@ -246,16 +190,9 @@ pub fn to_p2(bytes: &[u8]) -> anyhow::Result<Vec<u8>> {
         .section(&element_sec)
         .section(&code)
         .section(&data);
-    // The p1 build's last pass (#3136): drop the shims, helper slots,
-    // imports and globals nothing the exports reach names, before the
-    // component encode reads the core module's imports.
     let mut core = crate::wasi::prune(&m.finish())?;
     wasmparser::validate(&core)?;
 
-    // Embed the world's component-type metadata, then encode WITHOUT an
-    // adapter — the imports above ARE the canonical ABI. The WIT text is
-    // COMPILED IN (include_str!): an installed binary must not depend on
-    // the build tree existing at run time.
     let mut resolve = wit_parser::Resolve::default();
     for (name, text) in [
         ("io.wit", include_str!("../wit/deps/io/package.wit")),
@@ -289,7 +226,6 @@ pub fn to_p2(bytes: &[u8]) -> anyhow::Result<Vec<u8>> {
     Ok(component)
 }
 
-/// Fetch-and-cache a stream handle: `if g < 0 { g = get() } g`.
 fn load_handle(i: &mut wasm_encoder::InstructionSink<'_>, g: u32, get_import: u32) {
     i.global_get(g).i32_const(0).i32_lt_s();
     i.if_(BlockType::Empty);
@@ -298,8 +234,6 @@ fn load_handle(i: &mut wasm_encoder::InstructionSink<'_>, g: u32, get_import: u3
     i.global_get(g);
 }
 
-/// `(ptr, len) -> ()`: chunked blocking-write-and-flush (the spec caps a
-/// single write at 4096 bytes), then a newline write when `newline`.
 fn shim_print(g_handle: u32, get_import: u32, park: u64, newline: bool) -> Function {
     let (ptr, len) = (0u32, 1u32);
     let chunk = 2u32;
@@ -307,7 +241,6 @@ fn shim_print(g_handle: u32, get_import: u32, park: u64, newline: bool) -> Funct
     let mut i = f.instructions();
     i.block(BlockType::Empty).loop_(BlockType::Empty);
     i.local_get(len).i32_eqz().br_if(1);
-    // chunk = min(len, 4096)
     i.local_get(len).i32_const(4096).i32_lt_u();
     i.if_(BlockType::Result(ValType::I32));
     i.local_get(len);
@@ -333,8 +266,6 @@ fn shim_print(g_handle: u32, get_import: u32, park: u64, newline: bool) -> Funct
     f
 }
 
-/// `(code) -> ()`: exit(ok) for 0, exit(err) otherwise — the run world's
-/// two codes, which are the deterministic corpus's two codes.
 fn shim_exit() -> Function {
     let mut f = Function::new([]);
     let mut i = f.instructions();
@@ -345,9 +276,6 @@ fn shim_exit() -> Function {
     f
 }
 
-/// The host contract over p2 (op codes shared with the embedded host): 30
-/// raw stdout, 31 stdin read-to-end, 35 stdin take-n, 32 entropy, 34 wall
-/// clock, 60 monotonic clock; anything else = the defined refusal.
 fn shim_fs_call(
     park: u64,
     g_plen: u32,
@@ -359,15 +287,11 @@ fn shim_fs_call(
 ) -> Function {
     let (op, _a_ptr, a_len, b_ptr, b_len) = (0u32, 1u32, 2u32, 3u32, 4u32);
     let n = 6u32;
-    // locals: 5 (unused), 6 n; op 35's 7 start, 8 total
     let mut f = Function::new([(4, ValType::I32)]);
     let mut i = f.instructions();
 
-    // op 30: raw stdout append (no newline) — b carries the bytes; op 73:
-    // the same on stderr (`panic`'s line, #2769).
     for (code, g_stream, get_stream) in [(30, g_stdout, I_GET_STDOUT), (73, g_stderr, I_GET_STDERR)] {
         i.local_get(op).i32_const(code).i32_eq().if_(BlockType::Empty);
-        // Chunked write, inline (mirrors shim_print's loop without \n).
         i.block(BlockType::Empty).loop_(BlockType::Empty);
         i.local_get(b_len).i32_eqz().br_if(1);
         i.local_get(b_len).i32_const(4096).i32_lt_u();
@@ -390,8 +314,6 @@ fn shim_fs_call(
 
     stdin_take_arm(&mut i, park, (g_plen, g_ppos, g_stdin), f_reserve, (op, a_len));
 
-    // op 32: entropy — n rides b_len; the list lands via cabi_realloc,
-    // reserved first for exactly the length asked for (#2119).
     i.local_get(op).i32_const(32).i32_eq().if_(BlockType::Empty);
     i.local_get(b_len).call(f_reserve);
     i.local_get(b_len).i64_extend_i32_u();
@@ -402,7 +324,6 @@ fn shim_fs_call(
     i.global_get(g_plen).i64_extend_i32_u().return_();
     i.end();
 
-    // op 34: wall clock, raw nanos (seconds * 1e9 + nanos).
     i.local_get(op).i32_const(34).i32_eq().if_(BlockType::Empty);
     i.i32_const((park + RET) as i32);
     i.call(I_CLOCK_NOW);
@@ -412,25 +333,18 @@ fn shim_fs_call(
     i.i64_add().return_();
     i.end();
 
-    // op 60: the monotonic clock — `monotonic-clock.now() -> instant`
-    // (u64 nanos) lowers to a bare `() -> i64`, answered as is.
     i.local_get(op).i32_const(60).i32_eq().if_(BlockType::Empty);
     i.call(I_MONO_NOW).return_();
     i.end();
 
-    // op 74: the instance-parallel fan offer (#3003, ADR-0011 §D2a). This
-    // runtime has no second instance to run a chunk on: 0 = not served, and
-    // the guest runs the chunks sequentially, as on every host before it.
     i.local_get(op).i32_const(74).i32_eq().if_(BlockType::Empty);
     i.i64_const(0).return_();
     i.end();
 
-    // op 76: a deliberate exit's mark (#4203): answered 0.
     i.local_get(op).i32_const(76).i32_eq().if_(BlockType::Empty);
     i.i64_const(0).return_();
     i.end();
 
-    // Everything else: the defined refusal — the message on stderr, exit 1.
     load_handle(&mut i, g_stderr, I_GET_STDERR);
     i.i32_const((park + MSG) as i32);
     i.i32_const(UNSUPPORTED_MSG.len() as i32);
@@ -442,17 +356,6 @@ fn shim_fs_call(
     f
 }
 
-/// `(dst) -> ()`: copy the parked payload to guest memory.
-/// op 35: stdin take-n — blocking-read UNTIL a_len bytes are in or the
-/// stream ends (err = closed/failed, or an empty read). One blocking-read
-/// answers what the stream has ready (16 KiB on wasmtime), and every guest
-/// caller reads a short answer as EOF (C-161: min(n, what stdin has)). Each
-/// read lands via cabi_realloc at the bump frontier, past the bytes already
-/// in, and moves down onto them (memory.copy is a memmove), so the answer
-/// is one span at the first landing. Each read reserves the bytes still
-/// wanted first (#2119): the host answers at most that many, so the
-/// landing's grow is impossible and a shortage aborts here, where C-197's
-/// line can still be written.
 fn stdin_take_arm(
     i: &mut wasm_encoder::InstructionSink<'_>,
     park: u64,
@@ -472,7 +375,6 @@ fn stdin_take_arm(
     i.local_get(a_len).local_get(total).i32_sub().i64_extend_i32_u();
     i.i32_const(ret);
     i.call(I_BLOCKING_READ);
-    // result tag 0 = ok(list ptr, len); err (closed/failed) ends the stream
     i.i32_const(ret).i32_load(mem(0)).br_if(1);
     i.i32_const(ret).i32_load(mem(8)).local_tee(n).i32_eqz().br_if(1);
     i.local_get(total).i32_eqz().if_(BlockType::Empty);
@@ -501,8 +403,6 @@ fn shim_host_read(g_plen: u32, g_ppos: u32) -> Function {
     f
 }
 
-/// `() -> i32`: the lifted `wasi:cli/run.run` — call main, answer ok.
-/// (An abort inside main already left through the exit import.)
 fn shim_run(main_index: u32) -> Function {
     let mut f = Function::new([]);
     let mut i = f.instructions();

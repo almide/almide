@@ -1,29 +1,5 @@
-//! A user MODULE's fns and compiler-synthesized fns live in disjoint IR name
-//! spaces (#3504), as the entry program's have since #3483.
-//!
-//! #3483 escaped an entry fn spelled in the compiler's `__` space to
-//! `almide_fn_<name>`, but a sibling module's fns kept their spelling, so they
-//! still shared a name space with the helpers the compiler synthesizes into
-//! the same module:
-//!
-//! - a module fn `__encode_list_int` beside a `Codec` type was called by the
-//!   derived `P.encode` in place of the list encoder (rustc E0308 natively,
-//!   E082 `ty-mismatch:Scalar(Str)-vs-Value` on wasm);
-//! - a module fn `__fan_site_0` beside a `fan { list.map(..) }` block was
-//!   merged with the instance-parallel chunk the wasm leg outlines under that
-//!   name, and `util.__fan_site_0(1)` silently ran the chunk's body (printed
-//!   `3`, not `101`).
-//!
-//! Lowering now escapes a user module's fn the same way, at its definition,
-//! at every intra-module call, and at every cross-module call or fn-value
-//! reference. The program runs on both legs against a twin whose module fn
-//! names are neutral, so a collision shows as a divergence. `ALMIDE_BIN`
-//! points the test at another build (a pre-fix one fails it).
-
 use std::process::Command;
 
-/// The issue's repro: a module fn spelling the list encoder a derived Codec
-/// calls.
 const CODEC_UTIL: &str = r#"import json
 
 type P: Codec = { a: Int, b: List[Int] }
@@ -43,9 +19,6 @@ effect fn main() -> Unit = {
 
 const CODEC_EXPECTED: &str = "{\"a\":1,\"b\":[2,3]}\nUSER\n";
 
-/// A module fn spelling the wasm leg's first instance-parallel chunk, called
-/// directly and as a fn value, beside a module-private `__` fn called from
-/// inside the module.
 const FAN_UTIL: &str = r#"pub fn __fan_site_0(x: Int) -> Int = x + 100
 
 fn __twice(x: Int) -> Int = x * 2
@@ -75,7 +48,6 @@ effect fn main() -> Unit = {
 
 const FAN_EXPECTED: &str = "101\n12\n101,102\n3,6,9,2,3,4\n";
 
-/// The module fn spellings above and their neutral twins.
 const RENAMES: &[(&str, &str)] = &[
     ("__encode_list_int", "zz_encode_list_int"),
     ("__fan_site_0", "zz_fan_site_0"),
@@ -98,7 +70,6 @@ fn twin(src: &str) -> String {
     RENAMES.iter().fold(src.to_string(), |s, (from, to)| s.replace(from, to))
 }
 
-/// Build the two-module package on one leg and run it; the stdout.
 fn run(util: &str, main: &str, allow: &str, target: &str) -> String {
     let dir = tempfile::tempdir().expect("tempdir");
     std::fs::write(dir.path().join("almide.toml"), format!("[package]\nname = \"hyg\"\nversion = \"0.1.0\"\n\n[permissions]\nallow = [{allow}]\n")).expect("toml");
@@ -126,8 +97,6 @@ fn run(util: &str, main: &str, allow: &str, target: &str) -> String {
     String::from_utf8_lossy(&out.stdout).to_string()
 }
 
-/// The twin answers `expected` (the harness is sound), then the `__`-spelled
-/// package answers the same.
 const PRINTS: &str = "\"IO.stdout\"";
 const PRINTS_AND_FANS: &str = "\"IO.stdout\", \"Fan\"";
 

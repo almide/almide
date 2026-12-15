@@ -1,26 +1,3 @@
-//! The HTTP client audit (#2828): the shared client core against the
-//! behaviour of curl, Go, Python, Node and reqwest, one section per issue.
-//!
-//! - #2821 the URL: scheme, userinfo, IPv6, `?` without a path, ports,
-//!   fragments, unencoded paths, IDN, and a `Host` that carries the port.
-//! - #2822 (client half) CR/LF and other controls in header names / values
-//!   and the method are refused before anything is sent.
-//! - #2820 the trust store: `SSL_CERT_FILE` names a CA generated here, and a
-//!   certificate failure reads as the tls class (ADR-0023 §4.2), not as a
-//!   failed write.
-//! - #2819 proxies: `HTTP_PROXY` (absolute-form), `HTTPS_PROXY` (CONNECT),
-//!   `ALL_PROXY` (SOCKS5), `NO_PROXY`, and the `http.start` handle.
-//! - #2824 chunk extensions and `100 Continue`.
-//! - #2825 the connect timeout and the response size cap.
-//!
-//! Environment-dependent cases run in a CHILD process (this test binary
-//! re-executed on `child_request` with the request in `HTTP_AUDIT_CHILD_SPEC`):
-//! the proxy and trust variables are read from the process environment, and
-//! setting them in-process would race the other tests (and needs `unsafe`,
-//! which the workspace forbids). Every peer, proxy and TLS server is a thread
-//! on loopback; nothing leaves the host except the connect-timeout probe,
-//! which dials a non-routable address on purpose.
-
 use almide_rt_core::http_client_core as client;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -29,9 +6,6 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-// ── peers ──
-
-/// Read one request head (through the blank line) off `s`.
 fn read_head(s: &TcpStream) -> String {
     let mut r = BufReader::new(s.try_clone().expect("clone"));
     let mut head = String::new();
@@ -48,8 +22,6 @@ fn read_head(s: &TcpStream) -> String {
     head
 }
 
-/// A one-connection origin on `listener`: capture the request head, answer
-/// `reply`, and send the head back over the channel.
 fn origin_on(listener: TcpListener, reply: Vec<u8>) -> mpsc::Receiver<String> {
     let (tx, rx) = mpsc::channel();
     listener.set_nonblocking(true).expect("a nonblocking accept loop");
@@ -71,7 +43,6 @@ fn origin_on(listener: TcpListener, reply: Vec<u8>) -> mpsc::Receiver<String> {
     rx
 }
 
-/// An origin on 127.0.0.1: `(port, captured request head)`.
 fn origin(reply: &[u8]) -> (u16, mpsc::Receiver<String>) {
     let (l, port) = loopback();
     (port, origin_on(l, reply.to_vec()))
@@ -79,7 +50,6 @@ fn origin(reply: &[u8]) -> (u16, mpsc::Receiver<String>) {
 
 const OK: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
 
-/// A listener on an ephemeral 127.0.0.1 port, and that port.
 fn loopback() -> (TcpListener, u16) {
     let l = TcpListener::bind("127.0.0.1:0").expect("bind a loopback listener");
     let port = l.local_addr().expect("a bound listener has an address").port();
@@ -90,7 +60,6 @@ fn get(url: &str) -> Result<client::HttpTextResponse, String> {
     client::request_response("GET", url, "", &[])
 }
 
-/// `get` that must succeed; the failure names the URL and the error.
 fn get_ok(url: &str) -> client::HttpTextResponse {
     get(url).unwrap_or_else(|e| panic!("GET {url}: {e}"))
 }
@@ -99,7 +68,6 @@ fn response_with(url: &str, headers: &[(String, String)]) -> client::HttpTextRes
     client::request_response("GET", url, "", headers).unwrap_or_else(|e| panic!("GET {url}: {e}"))
 }
 
-/// The same GET through the call handle (`http.start` + wait).
 fn start_get(url: &str) -> Result<client::HttpCallResponse, String> {
     client::http_call_spawn("GET", url, "", vec![], 5000, 0).and_then(|sh| client::http_call_wait(&sh))
 }
@@ -108,7 +76,6 @@ fn parsed(url: &str) -> client::AlmideHttpUrl {
     client::http_parse_url(url).unwrap_or_else(|e| panic!("{url} parses: {e}"))
 }
 
-/// The next head a peer captured, within 5 s.
 fn recv(rx: &mpsc::Receiver<String>) -> String {
     rx.recv_timeout(Duration::from_secs(5)).expect("the peer captured a request")
 }
@@ -125,8 +92,6 @@ fn request_line(head: &str) -> &str {
     head.lines().next().unwrap_or("")
 }
 
-/// A listener nobody should reach: `true` if something connected within
-/// `wait`.
 fn untouched_listener() -> (u16, impl FnOnce(Duration) -> bool) {
     let (l, port) = loopback();
     l.set_nonblocking(true).expect("a nonblocking accept probe");
@@ -142,10 +107,6 @@ fn untouched_listener() -> (u16, impl FnOnce(Duration) -> bool) {
     })
 }
 
-// ── child processes (environment-dependent cases) ──
-
-/// Run `child_request` in a fresh process with `env` (and every proxy /
-/// trust variable of the parent removed). `spec` = `kind|method|url[|Header: value]`.
 fn in_child(spec: &str, env: &[(&str, &str)]) -> String {
     let mut cmd = Command::new(std::env::current_exe().expect("the test binary path"));
     cmd.args(["--exact", "child_request", "--nocapture", "--test-threads=1"]);
@@ -169,9 +130,6 @@ fn in_child(spec: &str, env: &[(&str, &str)]) -> String {
         .unwrap_or_else(|| panic!("child printed no RESULT line\nstdout:\n{stdout}\nstderr:\n{}", String::from_utf8_lossy(&out.stderr)))
 }
 
-/// The child side: perform the request `HTTP_AUDIT_CHILD_SPEC` describes and
-/// print `RESULT:ok <status> <body>` or `RESULT:err <message>`. A no-op in
-/// an ordinary test run.
 #[test]
 fn child_request() {
     let Ok(spec) = std::env::var("HTTP_AUDIT_CHILD_SPEC") else { return };
@@ -197,8 +155,6 @@ fn child_request() {
     }
 }
 
-// ── #2821: the URL ──
-
 #[test]
 fn the_host_header_carries_a_non_default_port() {
     let (port, rx) = origin(OK);
@@ -215,7 +171,6 @@ fn userinfo_becomes_basic_auth_and_never_the_host() {
     assert_eq!(r.0, 200);
     let head = head_of(&rx);
     assert_eq!(request_line(&head), "GET /echo HTTP/1.1");
-    // base64("user:p@ss")
     assert!(head.contains("\r\nAuthorization: Basic dXNlcjpwQHNz\r\n"), "{head}");
     assert!(!head.contains("user:"), "{head}");
 }
@@ -284,7 +239,6 @@ fn bad_urls_are_refused_before_any_connection() {
         let e = get(url).expect_err(url);
         assert!(e.starts_with("invalid URL "), "{url}: {e}");
         assert!(e.contains(want), "{url}: want {want:?} in {e:?}");
-        // The call handle refuses the same URL synchronously.
         let e2 = client::http_call_spawn("GET", url, "", vec![], 0, 0).err().expect("start refuses");
         assert_eq!(&e2, &e, "{url}");
     }
@@ -305,8 +259,6 @@ fn an_idn_host_goes_out_as_punycode() {
     let u = parsed("http://例え.テスト:8080/");
     assert_eq!(u.authority, "xn--r8jz45g.xn--zckzah:8080");
 }
-
-// ── #2822 (client half): header injection ──
 
 #[test]
 fn a_crlf_in_a_header_value_is_refused_before_sending() {
@@ -334,8 +286,6 @@ fn a_crlf_in_a_header_value_is_refused_before_sending() {
 
 #[test]
 fn a_header_the_client_manages_is_refused_by_name_in_any_case() {
-    // C-370: the nine names a stock p3 host forbids are refused on native
-    // and the embedded lane too, before anything is dialled.
     let (port, touched) = untouched_listener();
     let url = format!("http://127.0.0.1:{port}/echo");
     for k in ["Host", "connection", "Keep-Alive", "TRANSFER-ENCODING", "upgrade", "Proxy-Authorization", "http2-settings"] {
@@ -345,7 +295,6 @@ fn a_header_the_client_manages_is_refused_by_name_in_any_case() {
         let e2 = client::http_call_spawn("GET", &url, "", hs, 0, 0).err().expect("start refuses");
         assert_eq!(e2, e);
     }
-    // The name is checked before the value, the value before the managed set.
     let hs = vec![("Host".to_string(), "a\nb".to_string())];
     let e = client::request_response("GET", &url, "", &hs).unwrap_err();
     assert!(e.starts_with("invalid header value for \"Host\""), "{e}");
@@ -367,8 +316,6 @@ fn ordinary_headers_still_go_out() {
     response_with(&format!("http://127.0.0.1:{port}/"), &hs);
     assert!(head_of(&rx).contains("\r\nX-Test: a\tb: c; d=\"e\"\r\n"));
 }
-
-// ── #2824: chunk extensions and 1xx ──
 
 #[test]
 fn a_chunk_extension_does_not_empty_the_body() {
@@ -404,14 +351,8 @@ fn a_100_continue_is_skipped_for_the_final_response() {
     assert_eq!((r.0, std::str::from_utf8(&r.2).expect("utf-8 body")), (200, "ok"));
 }
 
-// ── #2825: limits ──
-
 #[test]
 fn the_connect_timeout_follows_almide_http_timeout_secs() {
-    // 10.255.255.1 is non-routable: the SYN goes unanswered, so only a
-    // connect timeout ends the dial (reqwest's connect_timeout test uses the
-    // same address). A network that answers "unreachable" at once proves
-    // nothing either way, so that outcome is reported and not judged.
     let t = Instant::now();
     let out = in_child("response|GET|http://10.255.255.1:81/", &[("ALMIDE_HTTP_TIMEOUT_SECS", "2")]);
     let secs = t.elapsed().as_secs_f64();
@@ -433,16 +374,11 @@ fn the_response_size_is_capped() {
         "err response from \"http://127.0.0.1:{port}/\" is larger than 1000 bytes (raise ALMIDE_HTTP_MAX_RESPONSE_BYTES; 0 = no limit)"
     );
     assert!(out.starts_with(&want), "{out}");
-    // Under the cap it is answered whole.
     let (port, _rx) = origin(big.as_bytes());
     let out = in_child(&format!("response|GET|http://127.0.0.1:{port}/"), &[("ALMIDE_HTTP_MAX_RESPONSE_BYTES", "10000")]);
     assert_eq!(out, format!("ok 200 {}", "x".repeat(5000)));
 }
 
-// ── #2820: the trust store ──
-
-/// A CA and a leaf for `names` signed by it: the CA's PEM and a server
-/// config that presents the leaf.
 fn tls_material(names: &[&str]) -> Result<(String, rustls::ServerConfig), Box<dyn std::error::Error>> {
     use rcgen::{BasicConstraints, CertificateParams, IsCa, KeyPair};
     let ca_key = KeyPair::generate()?;
@@ -460,7 +396,6 @@ fn tls_material(names: &[&str]) -> Result<(String, rustls::ServerConfig), Box<dy
     Ok((ca.pem(), cfg))
 }
 
-/// Answer one TLS request on `tcp` with `ok`.
 fn serve_tls_ok(cfg: std::sync::Arc<rustls::ServerConfig>, mut tcp: TcpStream) {
     tcp.set_read_timeout(Some(Duration::from_secs(10))).ok();
     let Ok(mut conn) = rustls::ServerConnection::new(cfg) else { return };
@@ -480,12 +415,8 @@ fn serve_tls_ok(cfg: std::sync::Arc<rustls::ServerConfig>, mut tcp: TcpStream) {
     }
 }
 
-/// A CA and a leaf for `names` signed by it; the TLS server answers one
-/// request with `ok` per connection. Returns (port, CA PEM path).
 fn tls_origin(names: &[&str], connections: usize) -> (u16, std::path::PathBuf) {
     let (ca_pem, cfg) = tls_material(names).expect("generate the test CA, leaf and server config");
-    // One directory per CA: SSL_CERT_DIR reads every file in it, and the
-    // tests run in parallel.
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!("almide-audit-{}-{n}", std::process::id()));
@@ -512,7 +443,6 @@ fn ssl_cert_file_is_trusted_and_a_certificate_failure_reads_as_tls() {
     assert_eq!(out, "ok 200 ok");
     let out = in_child(&format!("start|GET|{url}"), &[("SSL_CERT_FILE", utf8(&ca))]);
     assert_eq!(out, "ok 200 ok");
-    // Without it the test CA is unknown — and that is the tls class.
     let out = in_child(&format!("response|GET|{url}"), &[]);
     assert!(out.starts_with(&format!("err TLS handshake with \"{url}\" failed")), "{out}");
 }
@@ -532,10 +462,6 @@ fn an_unreadable_ssl_cert_file_is_named() {
     assert!(out.starts_with("err TLS error: ") && out.contains("SSL_CERT_FILE"), "{out}");
 }
 
-// ── #2819: proxies ──
-
-/// Relay a CONNECT tunnel between `s` and 127.0.0.1:`dest` until both
-/// directions close.
 fn tunnel(s: TcpStream, dest: u16) -> std::io::Result<()> {
     let up = TcpStream::connect(("127.0.0.1", dest))?;
     let (mut a, mut b) = (s.try_clone()?, up.try_clone()?);
@@ -550,9 +476,6 @@ fn tunnel(s: TcpStream, dest: u16) -> std::io::Result<()> {
     Ok(())
 }
 
-/// A forward proxy that answers every request itself with its own request
-/// line as the body, and a CONNECT proxy that tunnels to `tunnel_to`. Each
-/// accepted request head is sent over the channel. Handles `n` connections.
 fn proxy(n: usize, tunnel_to: Option<u16>) -> (u16, mpsc::Receiver<String>) {
     let (l, port) = loopback();
     let (tx, rx) = mpsc::channel();
@@ -593,7 +516,7 @@ fn http_proxy_gets_the_absolute_form_with_proxy_authorization() {
 #[test]
 fn lowercase_http_proxy_and_all_proxy_are_read_and_start_uses_them() {
     let (pp, _rx) = proxy(3, None);
-    let proxy_url = format!("127.0.0.1:{pp}"); // no scheme = http://, as curl and reqwest read it
+    let proxy_url = format!("127.0.0.1:{pp}");
     let out = in_child("response|GET|http://a.invalid/", &[("http_proxy", &proxy_url)]);
     assert_eq!(out, "ok 200 via proxy: GET http://a.invalid/ HTTP/1.1");
     let out = in_child("response|GET|http://b.invalid/", &[("ALL_PROXY", &proxy_url)]);
@@ -633,7 +556,6 @@ fn no_proxy_bypasses_by_suffix_ip_cidr_and_star() {
             &[("HTTP_PROXY", &format!("http://127.0.0.1:{pp}")), ("NO_PROXY", no_proxy)],
         );
         if no_proxy == ".0.0.1" {
-            // A suffix entry matches host NAMES, never the digits of an address.
             assert!(out.starts_with("ok 200 via proxy"), "NO_PROXY={no_proxy}: {out}");
             continue;
         }
@@ -650,15 +572,12 @@ fn no_proxy_matches_a_domain_and_its_subdomains_only() {
             &format!("response|GET|http://{host}:1/"),
             &[("HTTP_PROXY", &format!("http://127.0.0.1:{pp}")), ("no_proxy", "example.invalid")],
         );
-        // Bypassed = dialled directly, which fails (`.invalid` never resolves).
         assert_eq!(out.starts_with("err cannot resolve the host of"), bypass, "{host}: {out}");
     }
 }
 
 #[test]
 fn http_proxy_is_ignored_under_cgi_but_lowercase_is_not() {
-    // httpoxy (CVE-2016-5385): a CGI request's `Proxy:` header arrives as
-    // HTTP_PROXY. Go and reqwest skip the variable when REQUEST_METHOD is set.
     let (port, _orx) = origin(OK);
     let (pp, rx) = proxy(1, None);
     let out = in_child(
@@ -669,14 +588,12 @@ fn http_proxy_is_ignored_under_cgi_but_lowercase_is_not() {
     assert!(rx.recv_timeout(Duration::from_millis(200)).is_err());
 }
 
-/// `n` bytes off `s`.
 fn read_n(s: &mut TcpStream, n: usize) -> std::io::Result<Vec<u8>> {
     let mut b = vec![0u8; n];
     s.read_exact(&mut b)?;
     Ok(b)
 }
 
-/// The RFC 1929 sub-negotiation: `user:pass@`.
 fn socks5_credentials(s: &mut TcpStream) -> std::io::Result<String> {
     let v = read_n(s, 2)?;
     let u = read_n(s, v[1] as usize)?;
@@ -686,7 +603,6 @@ fn socks5_credentials(s: &mut TcpStream) -> std::io::Result<String> {
     Ok(format!("{}:{}@", String::from_utf8_lossy(&u), String::from_utf8_lossy(&p)))
 }
 
-/// The requested destination host (IPv4 or a name resolved at the proxy).
 fn socks5_target(s: &mut TcpStream, atyp: u8) -> std::io::Result<String> {
     match atyp {
         1 => {
@@ -702,7 +618,6 @@ fn socks5_target(s: &mut TcpStream, atyp: u8) -> std::io::Result<String> {
 }
 
 /// One SOCKS5 session on `s`: negotiate, report `user:pass@host:port` on
-/// `tx`, then relay to the origin on `dest`.
 fn socks5_session(mut s: TcpStream, dest: u16, tx: mpsc::Sender<String>) -> std::io::Result<()> {
     s.set_read_timeout(Some(Duration::from_secs(10))).ok();
     let b = read_n(&mut s, 2)?;
@@ -727,8 +642,6 @@ fn socks5_session(mut s: TcpStream, dest: u16, tx: mpsc::Sender<String>) -> std:
     Ok(())
 }
 
-/// A SOCKS5 proxy (RFC 1928, username/password per RFC 1929) that records
-/// the requested destination and relays to the origin on `dest`.
 fn socks5(dest: u16) -> (u16, mpsc::Receiver<String>) {
     let (l, port) = loopback();
     let (tx, rx) = mpsc::channel();
@@ -746,7 +659,6 @@ fn all_proxy_socks5h_resolves_at_the_proxy() {
     let out = in_child("response|GET|http://far.invalid:8080/p", &[("ALL_PROXY", &format!("socks5h://u:p@127.0.0.1:{sp}"))]);
     assert_eq!(out, "ok 200 ok");
     assert_eq!(recv(&rx), "u:p@far.invalid:8080");
-    // Through SOCKS the origin sees an ordinary origin-form request.
     let head = head_of(&orx);
     assert_eq!(request_line(&head), "GET /p HTTP/1.1");
     assert!(head.contains("\r\nHost: far.invalid:8080\r\n"));

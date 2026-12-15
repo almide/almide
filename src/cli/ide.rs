@@ -1,11 +1,3 @@
-//! `almide query` (was `ide`, #4590) — semantic queries that replace grep for LLM/agent API discovery.
-//!
-//! `outline`: list every public decl in a file or stdlib module as one line each.
-//! `doc`: show signature + doc for a single symbol (stdlib `module.fn` or user-defined).
-//!
-//! Accepts `@stdlib/<module>` as `<target>` to query built-in APIs without
-//! needing a source file. Supports `--json` for tool integration.
-
 use crate::{parse_file, canonicalize, check, diagnostic, resolve, project, project_fetch, out, err};
 use serde::Serialize;
 
@@ -53,10 +45,6 @@ struct OutlineParam {
     ty: String,
 }
 
-/// Default stdlib modules bundled into `stdlib-snapshot` when `--modules`
-/// is omitted. Covers the core ~95% of dojo task surface. Less-used modules
-/// (`bytes`, `float`, etc.) are intentionally excluded — callers that want
-/// them can pass `--modules` explicitly.
 const DEFAULT_SNAPSHOT_MODULES: &[&str] = &[
     "string", "list", "int", "option", "result", "map", "set",
 ];
@@ -116,9 +104,6 @@ pub fn cmd_ide_outline(target: &str, filter: Option<&str>, json: bool) {
     }
 }
 
-/// `cmd_ide_doc`'s `module.fn` stdlib-signature lookup. Extracted verbatim —
-/// prints and returns `true` on a hit; `false` falls through to the next
-/// check, matching the original nested-if's fallthrough exactly.
 fn try_print_stdlib_doc(resolved: &str) -> bool {
     let Some((module, fname)) = resolved.split_once('.') else { return false; };
     let Some(sig) = almide::stdlib::lookup_sig(module, fname) else { return false; };
@@ -130,7 +115,6 @@ fn try_print_stdlib_doc(resolved: &str) -> bool {
     true
 }
 
-/// `cmd_ide_doc`'s user-function lookup. Extracted verbatim.
 fn try_print_user_fn_doc(iface: &almide::interface::ModuleInterface, symbol: &str) -> bool {
     let Some(f) = iface.functions.iter().find(|f| f.name == symbol) else { return false; };
     let params = f.params.iter()
@@ -145,7 +129,6 @@ fn try_print_user_fn_doc(iface: &almide::interface::ModuleInterface, symbol: &st
     true
 }
 
-/// `cmd_ide_doc`'s user-type lookup. Extracted verbatim.
 fn try_print_user_type_doc(iface: &almide::interface::ModuleInterface, symbol: &str) -> bool {
     let Some(t) = iface.types.iter().find(|t| t.name == symbol) else { return false; };
     let generics = t.generics.as_ref()
@@ -184,9 +167,6 @@ fn try_print_user_type_doc(iface: &almide::interface::ModuleInterface, symbol: &
 ///                              with `almide query outline @stdlib/<module>`
 ///   `bare_name`              — user fn/type in the supplied `file`
 pub fn cmd_ide_doc(symbol: &str, file: &str) {
-    // Strip the `@stdlib/` prefix for ergonomic symmetry with `outline`.
-    // `almide query doc @stdlib/string.to_upper` and `almide query doc
-    // string.to_upper` now behave identically.
     let resolved = symbol.strip_prefix(STDLIB_PREFIX).unwrap_or(symbol);
     if try_print_stdlib_doc(resolved) { return; }
 
@@ -201,8 +181,6 @@ pub fn cmd_ide_doc(symbol: &str, file: &str) {
     err(&format!("  hint: try `almide query outline {}` to list available symbols", file));
     std::process::exit(1);
 }
-
-// ── collection ──
 
 fn collect_stdlib_outline(module: &str) -> Result<Outline, String> {
     if !almide::stdlib::is_any_stdlib(module) {
@@ -312,14 +290,10 @@ fn print_outline_text(outline: &Outline) {
     }
 }
 
-// ── user-file interface extraction ──
-
 fn build_interface(file: &str) -> Result<almide::interface::ModuleInterface, String> {
     let (mut program, source_text, _parse_errors) = parse_file(file);
     let dep_paths: Vec<(project::PkgId, std::path::PathBuf)> = if std::path::Path::new("almide.toml").exists() {
         if let Ok(proj) = project::parse_toml(std::path::Path::new("almide.toml")) {
-            // Cache-only: interface extraction never fetches or writes the
-            // lock (#4128). `almide build` is the command that fetches.
             project_fetch::resolve_cached_deps(&proj)
                 .unwrap_or_else(|_| vec![])
                 .into_iter()
@@ -353,12 +327,6 @@ fn build_interface(file: &str) -> Result<almide::interface::ModuleInterface, Str
     Ok(almide::interface::extract(&ir, &module_name, Some(&source_text)))
 }
 
-/// `format_tref`'s scalar-variant half (no recursion). Returns `None` for
-/// the compound variants `format_compound_tref` handles — the two halves
-/// together are exhaustive over `TypeRef` (same split technique as
-/// `format_type_ref` in `compile.rs`: cyclomatic complexity counts one
-/// branch per match arm, so splitting a flat 14-arm match into two smaller
-/// matches genuinely lowers it).
 fn format_scalar_tref(ty: &almide::interface::TypeRef) -> Option<String> {
     use almide::interface::TypeRef;
     Some(match ty {
@@ -375,8 +343,6 @@ fn format_scalar_tref(ty: &almide::interface::TypeRef) -> Option<String> {
     })
 }
 
-/// `format_tref`'s compound-variant half (recurses via `format_tref`). Only
-/// ever reached for variants `format_scalar_tref` doesn't handle.
 fn format_compound_tref(ty: &almide::interface::TypeRef) -> String {
     use almide::interface::TypeRef;
     match ty {
@@ -398,9 +364,6 @@ fn format_compound_tref(ty: &almide::interface::TypeRef) -> String {
             let ps: Vec<_> = params.iter().map(format_tref).collect();
             format!("fn({}) -> {}", ps.join(", "), format_tref(ret))
         }
-        // Every scalar variant returns early via `format_scalar_tref` in
-        // `format_tref` below, so this match is only ever reached with one
-        // of the compound variants above.
         _ => unreachable!("format_scalar_tref should have handled this TypeRef variant"),
     }
 }

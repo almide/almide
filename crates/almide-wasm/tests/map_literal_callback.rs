@@ -1,10 +1,3 @@
-//! #1423 stage 5 (the 2026-09-08 campaign's `bind:unmapped` walls): a
-//! callback lambda inside a MAP LITERAL's key or value — `["k": (if
-//! list.all(xs, (x) => …) then … else …)]` — is inlined by the HOF arm
-//! like any other, so its params must be collected as locals. The
-//! collection walk had no `MapLiteral` arm; every such program walled the
-//! structural leg and then hit the incumbent's unlinked typed twins.
-
 mod harness;
 use harness::run_wasm;
 

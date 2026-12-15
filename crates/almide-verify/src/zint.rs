@@ -1,12 +1,5 @@
-//! Unbounded signed integers — the Rust mirror of Coq's `Z`, exact for every
-//! input (the linear-facts checker, lin.rs, multiplies and adds witness
-//! constants, so a fixed-width integer could overflow where Coq does not and
-//! the two verdicts would disagree).
-
 use std::cmp::Ordering;
 
-/// Sign and magnitude, base 2^32, little-endian limbs, no trailing zero
-/// limb; zero is non-negative with no limbs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Z {
     neg: bool,
@@ -37,7 +30,6 @@ fn add_mag(a: &[u32], b: &[u32]) -> Vec<u32> {
     out
 }
 
-/// `a - b` for `|a| >= |b|`.
 fn sub_mag(a: &[u32], b: &[u32]) -> Vec<u32> {
     let mut out = Vec::with_capacity(a.len());
     let mut borrow = 0i64;
@@ -90,7 +82,6 @@ impl Z {
         Z { neg: v < 0 && m != 0, mag }
     }
 
-    /// The decimal digits `ds` (ASCII), non-negative.
     pub(crate) fn from_digits(ds: &[u8]) -> Z {
         let mut z = Z::zero();
         let ten = Z::from_i64(10);
@@ -100,7 +91,6 @@ impl Z {
         z
     }
 
-    /// 2^k.
     pub(crate) fn pow2(k: u32) -> Z {
         let mut mag = vec![0u32; (k / 32) as usize];
         mag.push(1 << (k % 32));

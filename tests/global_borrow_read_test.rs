@@ -1,14 +1,3 @@
-//! A module-level `var` handed to a read-only (borrowed) parameter on the
-//! native leg (#4562): `map.get(cache, k)`, `list.get(xs, i)`,
-//! `string.starts_with(g, p)`, or a user fn's borrowed param.
-//!
-//! A heap global lives in a `RefCell<Rc<T>>`, and its bare read is a deep copy
-//! of `T`. A borrowed argument took `&` of that copy, so every lookup in a
-//! module-level map copied the whole map. The argument now borrows a snapshot
-//! of the cell's `Rc`: a reference count, not a copy. The values must not
-//! change, and that includes a callee that writes the global while it holds
-//! the argument: the argument keeps the call site's value.
-
 use std::path::Path;
 use std::process::Command;
 
@@ -59,10 +48,6 @@ effect fn main() -> Unit = {
 
 const WANT: &str = "1 100 true false 3 3 true\n";
 
-/// The other read positions of a heap global (#4562, second half): a field
-/// read, a `for` head, a `match` subject, `==`, interpolation, a tuple and a
-/// record destructure, and a fn that returns the global. `walk` writes the
-/// global it is iterating: the loop still walks the value it started on.
 const PLACES_SRC: &str = r#"
 type St = { items: List[Int], count: Int, name: String }
 
@@ -159,19 +144,12 @@ fn borrowed_global_arg_keeps_its_values_on_wasm() {
     assert!(out.contains(WANT), "wasm:\n{out}");
 }
 
-/// The body of the emitted `fn name`, up to the next top-level `}`.
 fn fn_body<'a>(rust: &'a str, name: &str) -> &'a str {
     let at = rust.find(&format!("fn {name}(")).unwrap_or_else(|| panic!("no `fn {name}` in the emitted Rust:\n{rust}"));
     let rest = &rust[at..];
     &rest[..rest.find("\n}\n").unwrap_or(rest.len())]
 }
 
-/// Every read-only use of a global in the emitted Rust borrows a snapshot of
-/// the cell's `Rc` and never deep-copies the global out of its cell. This reads
-/// the standard codegen, which `--target rust` prints. The certified native
-/// render serves the same reads from an `Rc` snapshot of its heap-slot cell;
-/// that leg is held by native_v1_differential_test and the perf ratchet's
-/// GLOBAL READ relation.
 #[test]
 fn borrowed_global_arg_is_not_copied() {
     let file = source_file("emit");
@@ -197,9 +175,6 @@ fn global_read_places_keep_their_values_on_wasm() {
     assert!(out.contains(PLACES_WANT), "wasm:\n{out}");
 }
 
-/// No read-only position copies the whole global out of its cell: each reads
-/// a snapshot of the cell's `Rc`, and clones at most the part it keeps.
-/// `whole` returns the global, so it keeps exactly one copy (it had two).
 #[test]
 fn global_read_places_are_not_copied() {
     let file = source_file_of("places-emit", PLACES_SRC);

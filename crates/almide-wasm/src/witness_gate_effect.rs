@@ -1,7 +1,3 @@
-//! The witness gate's effect-body rule (split from witness_gate.rs for the
-//! file budget): an effect fn's body is judged as a straight-line one, after
-//! the transparent `ok(v)` carriers of its raw positions.
-
 use almide_ir::{IrExpr, IrExprKind};
 
 use super::{scalar_ty, straightline_subset};
@@ -27,9 +23,6 @@ use super::{scalar_ty, straightline_subset};
 ///   `witness_store`'s (a borrowed Var shares and moves in), judged by the
 ///   ordinary value rules.
 pub fn effect_subset(body: &IrExpr, raw_is_heap: bool) -> Option<String> {
-    // The `ok(v)` nodes in the body's RAW tail positions (through block tails
-    // and branch arms): the only ones `lower_err_raise` lowers transparently,
-    // and so the only ones this rule judges.
     fn raw_oks(e: &IrExpr, out: &mut Vec<*const IrExpr>) {
         match &e.kind {
             IrExprKind::Block { expr: Some(t), .. } => raw_oks(t, out),
@@ -45,12 +38,6 @@ pub fn effect_subset(body: &IrExpr, raw_is_heap: bool) -> Option<String> {
     struct Carrier(bool, Vec<*const IrExpr>);
     impl almide_ir::visit::IrVisitor for Carrier {
         fn visit_expr(&mut self, e: &IrExpr) {
-            // A call's droppable result is its callee's handed-over credit
-            // (#1986); one an arm declares a View declines at emission
-            // (data.rs `lower_err_raise`).
-            // A block's value is its tail's (`{ let t = f(x); "w" + t }`,
-            // arg_temps.rs): its binds are the body's own sites, judged
-            // with the body below.
             let raw = self.1.contains(&(e as *const IrExpr));
             if let IrExprKind::ResultOk { expr } = &e.kind
                 && raw

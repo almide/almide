@@ -122,9 +122,6 @@ fn kinds_of(mark: &str, module: &str, func: &str) -> Vec<PlaceKind> {
     }
 }
 
-/// The arguments the place guard moved into names of its own so that it could
-/// judge a place before the call (`place_guard.rs`): what the source wrote for
-/// each, read back here as if it still stood in the call.
 type Hoisted = std::collections::HashMap<VarId, IrExpr>;
 
 const HOISTED: &str = "__place_arg_";
@@ -153,10 +150,6 @@ fn literal_at<'a>(at: &CommandAt, args: &'a [IrExpr], hoisted: &'a Hoisted) -> O
     }
 }
 
-/// The command is `process.current_exe()!`, written where the command goes:
-/// this program itself (#5202). Through a variable, a fallback or a function
-/// it is a computed command like any other, since nothing then ties the value
-/// that is started to this call.
 fn is_this_program(at: &CommandAt, args: &[IrExpr], hoisted: &Hoisted) -> bool {
     let Some(IrExprKind::Unwrap { expr } | IrExprKind::Try { expr }) = value_at(at, args, hoisted) else { return false };
     matches!(&expr.kind, IrExprKind::Call { target: CallTarget::Module { module, func, .. }, .. }
@@ -261,10 +254,6 @@ pub(crate) fn kinds_granted(allowed: &std::collections::HashSet<Effect>) -> Vec<
     PlaceKind::ALL.into_iter().filter(|kind| allowed.iter().any(|e| PlaceKind::of(*e) == Some(*kind))).collect()
 }
 
-/// The places named in the reached functions and in the top-level `let`s.
-/// A top-level `let` is read by `map.top_levels` (`<top-level>`, or
-/// `m.<top-level>` in module `m`): `let counts = kv.store("counts")` is how
-/// the kv docs hold a handle, and its name is one the package names (#5152).
 pub(crate) fn uses(ir: &IrProgram, map: &EffectMap, kind: RunKind) -> BTreeMap<String, ScopedUses> {
     let mut out: BTreeMap<String, ScopedUses> = BTreeMap::new();
     let mut scan = |fe: Option<&almide::ir::effect::FunctionEffects>, vars: &VarTable, bodies: &mut dyn Iterator<Item = &IrExpr>| {
@@ -351,8 +340,6 @@ pub(crate) fn covers(kind: PlaceKind, root: &Path, entry: &str, place: &str) -> 
     }
 }
 
-/// A network place as a host reads it: `host` or `host:port`, lower case, a
-/// url read for its host and port; `"*"` as it is.
 pub(crate) fn net_place_written(place: &str) -> String {
     if place == EVERY_PLACE { place.to_string() } else { written(PlaceKind::Net, place) }
 }
@@ -465,7 +452,6 @@ fn with_fs_sides(mut wanted: Vec<WantedPlace>, places: &Places) -> Vec<WantedPla
 pub(crate) fn judge(root: &Path, bound: &Bound<'_>, program: Option<&Places>, except: &Exceptions, uses: &[PlaceUse]) -> PlaceVerdict {
     let mut verdict = PlaceVerdict::default();
     for kind in PlaceKind::ALL {
-        // `.` is the program, so it is never a dependency's to be granted.
         let anothers_program = |place: &str| kind == PlaceKind::Proc && program.is_some() && place == SELF_COMMAND;
         let mine: Vec<&PlaceUse> = uses.iter().filter(|u| u.kind == kind).collect();
         if kind == PlaceKind::Kv {

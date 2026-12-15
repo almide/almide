@@ -1,5 +1,3 @@
-//! String buffer optimizations must preserve aliases, Unicode casing and
-//! trim/join edge cases on both the native and structural wasm legs.
 use std::process::Command;
 
 const SOURCE: &str = r#"fn main() -> Unit = {

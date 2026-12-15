@@ -1,17 +1,3 @@
-//! `map.get(m, k) ?? d` keeps its fallback lazy (#3409). The former fusion
-//! into one eager `map_get_or(m, &k, d)` call (retired with `map.get_or`)
-//! went wrong in two ways when `d` was not inert:
-//!
-//! - **ownership**: `map.get(m, key) ?? key` became `map_get_or(m, &key, key)`,
-//!   the key borrowed and moved in one argument list — rustc E0505. Unfused,
-//!   the lookup's borrow ends before the fallback moves.
-//! - **laziness**: `??` evaluates its fallback only on `none`
-//!   (docs/specs/language.md), but the fused call evaluated
-//!   `map.get(m, "a") ?? noisy("a")` on a hit too.
-//!
-//! Skips cleanly when the `almide` binary is unavailable (CI builds it in the
-//! build step; locally run `cargo build --release` first).
-
 use std::path::Path;
 use std::process::Command;
 
@@ -77,7 +63,6 @@ fn emitted() -> String {
     })
 }
 
-/// The body of `pub fn <name>(` up to the first column-zero `}`.
 fn body<'a>(rust: &'a str, name: &str) -> &'a str {
     let needle = format!("pub fn {name}(");
     let start = rust.find(&needle).unwrap_or_else(|| panic!("emitted Rust has no `{needle}`"));
@@ -103,6 +88,5 @@ fn the_program_runs_with_a_lazy_fallback() {
         Command::new(almide_bin()).args(["run", src.to_str().unwrap()]).output().expect("spawn almide run")
     });
     assert!(output.status.success(), "run failed:\n{}", String::from_utf8_lossy(&output.stderr));
-    // `effectful` hits, so `noisy` never runs and prints nothing.
     assert_eq!(String::from_utf8_lossy(&output.stdout), "alpha b\n1\nalpha d\n12\nalpha\n");
 }

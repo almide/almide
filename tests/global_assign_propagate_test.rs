@@ -1,10 +1,3 @@
-//! Assigning a propagating value to a module-level `var` (`g = f()!`).
-//!
-//! A module global is a thread-local, and the assignment was emitted inside
-//! its `with` closure — `G.with(|c| c.set(f()?))` — so the `?` tried to
-//! return from the closure, whose type is `()`: rustc E0277, and the program
-//! did not build. The value is now evaluated first, outside the closure.
-
 use std::path::Path;
 use std::process::Command;
 

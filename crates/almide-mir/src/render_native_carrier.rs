@@ -1,27 +1,3 @@
-//! #4006: a heap-payload `Option` or a `Result` outside the scalar carriers
-//! renders as a typed Rust `Option<T>` / `Result<T, E>` (the generated
-//! carrier types of `render_native_rec`, `T`/`E` spelled by `owned_ty`).
-//!
-//! The MIR is NOT rewritten: the wasm leg's ops reach the verifier and the
-//! certificate unchanged (the carrier block's `Alloc`, its `Handle`s, the
-//! payload's `Consume`, the carrier's release), so the ownership accounting
-//! is the one the wasm leg proves (#4349). The render interprets the block's
-//! window through the slot-address algebra, the way it reads a record:
-//!
-//!   Option: `Alloc{OptNone}` = `None`; a one-slot block whose slot 0 is
-//!           stored = `Some(payload)`; the length word = `is_some`; slot 0
-//!           read = the payload.
-//!   Result: a one-slot block whose slot 0 is stored, then its tag word
-//!           (`RESULT_TAG_OFFSET`, 0 = ok) = `Ok(payload)` / `Err(payload)`;
-//!           the tag read = `is_err`; slot 0 read = the payload of the arm the
-//!           enclosing tag test selects.
-//!
-//! Which values are carriers comes from DECLARATIONS, never from the block's
-//! shape (a one-element `List[String]` has the same window as `Some(s)`): the
-//! function's own declared params and return, each callee's declared params
-//! and return, joined through if-values and copies ([`carrier_values`]).
-//! Anything else touching a carrier walls.
-
 use super::{field_accepts, owned_from, rec_slot, Addr, AddrState};
 use crate::lower::layout::{BLOCK_HEADER, BLOCK_LEN_OFFSET};
 use crate::lower::LowerError;
@@ -31,12 +7,8 @@ use crate::{CallArg, Init, MirFunction, Op, PrimKind, ValueId};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-/// The Result block's tag word: right after the payload handle in slot 0.
 pub(crate) const RESULT_TAG_OFFSET: i64 = BLOCK_HEADER as i64 + 4;
 
-/// A Result of two scalar payloads: the materializers build its Ok as
-/// `Init::ResOkScalar` (length word 0) and its Err as a one-slot block
-/// (length word 1), so the length word is its tag and slot 0 its payload.
 fn len_tagged(i: u16) -> bool {
     result_payloads(i).is_some_and(|(o, e)| o == NTy::I64 && e == NTy::I64)
 }
@@ -45,7 +17,6 @@ fn scalar_ok(i: u16) -> bool {
     result_payloads(i).is_some_and(|(o, _)| o == NTy::I64)
 }
 
-/// The i64 a scalar payload slot holds for value `v`.
 fn scalar_rhs(tys: &BTreeMap<ValueId, NTy>, v: ValueId) -> Result<String, LowerError> {
     match tys.get(&v) {
         Some(NTy::I64) => Ok(var(v)),
@@ -54,18 +25,12 @@ fn scalar_rhs(tys: &BTreeMap<ValueId, NTy>, v: ValueId) -> Result<String, LowerE
     }
 }
 
-/// A function's carrier signature: each param's and the return's generated
-/// carrier index, if the declared type is one.
 pub(crate) type CarrierSig = (Vec<Option<u16>>, Option<u16>);
 
-/// Generated type `i` is an Option or Result carrier.
 pub(crate) fn is_carrier(i: u16) -> bool {
     option_payload(i).is_some() || result_payloads(i).is_some()
 }
 
-/// The declared kind of a carrier's slot 0, when it is one kind: an Option's
-/// payload, or a Result whose two sides agree. Being the only generated
-/// record is insufficient: the other side may own a String or scalar list.
 pub(crate) fn slot_kind(i: u16, k: usize) -> Option<NTy> {
     if k != 0 {
         return None;
@@ -83,8 +48,6 @@ fn set_carrier(ty: &mut BTreeMap<ValueId, u16>, v: ValueId, i: Option<u16>) {
     }
 }
 
-/// The carrier values of `f`, from its own declared signature and its
-/// callees', closed over if-value joins and copies.
 pub(crate) fn carrier_values(
     f: &MirFunction,
     own: &CarrierSig,
@@ -108,8 +71,6 @@ pub(crate) fn carrier_values(
     ty
 }
 
-/// The carrier values the ops of `f` fix (returns, callee signatures), and
-/// the copy / if-value join edges a carrier flows along.
 fn carrier_edges(
     f: &MirFunction,
     own: &CarrierSig,
@@ -142,7 +103,6 @@ fn carrier_edges(
     edges
 }
 
-/// A call's result and handle args, typed by the callee's carrier signature.
 fn set_callee_carriers(
     ty: &mut BTreeMap<ValueId, u16>,
     dst: &Option<ValueId>,
@@ -159,7 +119,6 @@ fn set_callee_carriers(
     }
 }
 
-/// Spread carrier indices along `edges` (both ways) to a fixpoint.
 fn close_over_edges(ty: &mut BTreeMap<ValueId, u16>, edges: &[(ValueId, ValueId)]) {
     loop {
         let before = ty.len();
@@ -177,8 +136,6 @@ fn close_over_edges(ty: &mut BTreeMap<ValueId, u16>, edges: &[(ValueId, ValueId)
     }
 }
 
-/// Compare a proven binary tag (possibly inverted) against 0 or 1. The
-/// boolean records which original tag side a true predicate selects.
 fn tag_comparison(
     op: crate::IntOp, a: ValueId, b: ValueId,
     consts: &BTreeMap<ValueId, i64>, tags: &BTreeMap<ValueId, (ValueId, bool)>,
@@ -195,7 +152,7 @@ fn tag_comparison(
         if !matches!(n, 0 | 1) { return None; }
         let at = |v| if reversed { compare(n, v) } else { compare(v, n) };
         let positive = at(1)?;
-        if at(0)? == positive { return None; } // Does not select one tag side.
+        if at(0)? == positive { return None; }
         Some((root, if positive { side } else { !side }))
     })
 }
@@ -206,7 +163,6 @@ include!("render_native_carrier_guards.rs");
 #[path = "render_native_carrier_guard_test.rs"]
 mod guard_tests;
 
-/// The carrier index of a value's kind.
 fn carrier_of(t: Option<NTy>) -> Option<u16> {
     t?.rec().filter(|i| is_carrier(*i))
 }
@@ -218,13 +174,10 @@ fn emit(out: &mut String, indent: usize, s: &str) {
     writeln!(out, "{s}").expect("writing to a String cannot fail");
 }
 
-/// The owned copy of `v` as a slot of kind `k` (a carrier payload write).
 fn payload_rhs(st: &AddrState, tys: &BTreeMap<ValueId, NTy>, v: ValueId, k: NTy) -> Result<String, LowerError> {
     if st.known_none.contains(&v) && k.rec().is_some_and(|i| option_payload(i).is_some()) {
         return Ok("None".into());
     }
-    // A scalar Option is Copy and already materialized by the Option
-    // rewrite. It is a typed payload, not an address into an allocation.
     if crate::native_value_repr::same_owned(k, NTy::Opt) && tys.get(&v) == Some(&NTy::Opt) && !st.addrs.contains_key(&v) {
         return Ok(var(v));
     }
@@ -244,7 +197,6 @@ fn payload_rhs(st: &AddrState, tys: &BTreeMap<ValueId, NTy>, v: ValueId, k: NTy)
     }
 }
 
-/// Render `op` if it touches a carrier. `None` = not a carrier op.
 pub(super) fn render_carrier_op(
     op: &Op,
     used: &std::collections::BTreeSet<ValueId>,
@@ -274,10 +226,6 @@ pub(super) fn render_carrier_op(
         }
         Op::Prim { kind: PrimKind::LoadHandle, dst: Some(d), args } if args.len() == 1 => {
             let (ad, i) = cx.base_of(&args[0])?;
-            // Lowering reads both Result payload views before testing the
-            // tag. An unused view has no ownership event or observable
-            // read; it need not pick a Rust payload type at all. Keep the
-            // declared carrier and exact payload-slot checks here.
             if rec_slot(&ad) == Some(0) && !used.contains(d) {
                 return Some(Ok(true));
             }
@@ -299,7 +247,6 @@ pub(super) fn render_carrier_op(
     }
 }
 
-/// What [`render_carrier_op`] renders into.
 struct CarrierCx<'a> {
     st: &'a mut AddrState,
     tys: &'a mut BTreeMap<ValueId, NTy>,
@@ -315,8 +262,6 @@ impl CarrierCx<'_> {
             || self.st.consts.get(&args[1]) != Some(&i64::from(tag)) {
             return Err(wall("native: an Option constructor's tag changed"));
         }
-        // The fresh allocation is None; a committed payload store already
-        // assigned Some. No arbitrary length mutation is erased here.
         if !tag { self.emit(&format!("{} = None;", var(ad.base))); }
         Ok(true)
     }
@@ -325,19 +270,15 @@ impl CarrierCx<'_> {
         emit(self.out, self.indent, s);
     }
 
-    /// The address `a` names and the carrier its base is, if it is one.
     fn base_of(&self, a: &ValueId) -> Option<(Addr, u16)> {
         self.st.addrs.get(a).copied().and_then(|ad| carrier_of(self.tys.get(&ad.base).copied()).map(|i| (ad, i)))
     }
 
-    /// The side of `base`'s tag the read `d` is on: the innermost open tag test of
-    /// `base`, else a test above whose other arm left the function.
     fn arm_of(&self, d: ValueId, base: ValueId) -> Option<bool> {
         self.st.arms.iter().rev().find(|(r, _)| *r == Some(base)).map(|(_, then)| *then)
             .or_else(|| self.st.exit_proven.get(&d).copied())
     }
 
-    /// The `if` arms open around the current op, by the Result tag each tests.
     fn track_arms(&mut self, op: &Op) {
         match op {
             Op::IfThen { cond, .. } => {
@@ -351,7 +292,6 @@ impl CarrierCx<'_> {
                     a.1 = !a.1;
                 }
             }
-            // The arm that returns early leaves the rest to the other side.
             Op::Return { .. } => {
                 if let (Some(a), Some(l)) = (self.st.arms.last(), self.st.arms_left.last_mut()) {
                     *l = Some(a.1);
@@ -359,8 +299,6 @@ impl CarrierCx<'_> {
             }
             _ => {
                 let (arm, left) = (self.st.arms.pop(), self.st.arms_left.pop().flatten());
-                // A top-level tag test one side of which returned: the code
-                // after it runs on the other side only, as inside that arm.
                 if let (Some((Some(res), _)), Some(side), true) = (arm, left, self.st.arms.len() == self.st.arms_kept) {
                     self.st.arms.push((Some(res), !side));
                     self.st.arms_left.push(None);
@@ -399,7 +337,6 @@ impl CarrierCx<'_> {
                     return Some(Err(wall("native: a scalar Result block that is not one Err slot")));
                 }
                 self.tys.insert(dst, NTy::Rec(i));
-                // Its one slot is stored next: the length word 1 made it an Err.
                 self.emit(&format!("let mut {}: {};", var(dst), struct_name(i)));
                 Some(Ok(true))
             }
@@ -423,18 +360,14 @@ impl CarrierCx<'_> {
             }
             (false, Op::Alloc { init: Init::OptNone, .. }) => Err(wall("native: an OptNone block typed as a Result")),
             (false, _) => {
-                // Its slot 0 and tag word are stored next; the tag picks the side.
                 self.emit(&format!("let mut {}: {n};", var(dst)));
                 Ok(true)
             }
         }
     }
 
-    /// A tag word read: an Option's length word as `is_some`, or (`err`) a
-    /// Result's tag as `is_err`, recorded as that Result's tag.
     fn tag_read(&mut self, d: ValueId, b: &str, base: ValueId, err: bool) -> Result<bool, LowerError> {
         self.tys.insert(d, NTy::I64);
-        // Both carriers expose a true tag: Err for Result, Some for Option.
         if !self.st.set_locals.contains(&d) { self.st.res_tags.insert(d, (base, true)); }
         if err {
             self.emit(&format!("let mut {}: i64 = {b}.is_err() as i64;", var(d)));
@@ -485,9 +418,6 @@ impl CarrierCx<'_> {
             let absent = if guarded_some { "unreachable!()".to_string() }
                 else if has_default(p) { "Default::default()".to_string() }
                 else if self.st.hoisted.get(&d) == Some(&true) {
-                    // Every use is under this unchanged Option's Some tag.
-                    // A nested Result has no Default; its absent-side value
-                    // is an unobserved placeholder, never a fabricated hit.
                     let Some(value) = crate::native_value_repr::unused_payload(p) else {
                         return Some(Err(wall("native: no value for an unobserved Option payload")));
                     };
@@ -495,13 +425,7 @@ impl CarrierCx<'_> {
                 } else {
                     return Some(Err(wall("native: an Option payload without Default read outside its Some guard")));
                 };
-            // The last read of an owned carrier's payload moves it out
-            // (render_native_slots::movable_loads): nothing reads it again.
-            // A by-value match, not `.take()`: `take` writes `None` back
-            // through `mem::replace`, whose pointer checks the program's
-            // debug-assertion profile keeps (string_index_loop, 1.037x v0).
             if lent {
-                // The lent element, needed owned: the one copy the program asks for.
                 (p, format!("match {b} {{ Some(v) => v.clone(), None => {absent} }}"))
             } else if self.st.moves_last.contains(&d) && matches!(self.tys.get(&ad.base), Some(NTy::Rec(_))) {
                 (p, format!("match {b} {{ Some(v) => v, None => {absent} }}"))
@@ -511,11 +435,6 @@ impl CarrierCx<'_> {
                 && !crate::render_native_addr::payload_lent(ad.base)
                 && !crate::render_native_move::drill_no_moves()
             {
-                // The last read of the payload before the carrier is rebound
-                // or read at its tag again (a loop's `o = n.next` walk): the
-                // payload leaves and its `Default` stays, as a record's field
-                // does, so the carrier still reads `Some`. The copy was the
-                // whole rest of a chain on every step.
                 (p, format!("match &mut {b} {{ Some(v) => std::mem::take(v), None => {absent} }}"))
             } else if self.borrowed_option_read(d, &b, p, guarded_some) {
                 return Some(Ok(true));
@@ -536,10 +455,6 @@ impl CarrierCx<'_> {
         Some(Ok(true))
     }
 
-    /// The payload read of an element Option held through the borrowing twin
-    /// (`Option<&A>`, render_native_borrow_read::borrowed_options) whose
-    /// every use only borrows: the lent element itself, no copy. `false`
-    /// when the read needs an owned value, or an absent side it cannot name.
     fn lent_option_read(&mut self, d: ValueId, b: &str, p: NTy, guarded_some: bool) -> bool {
         if !self.st.borrow_reads.contains(&d) {
             return false;
@@ -564,13 +479,6 @@ impl CarrierCx<'_> {
         true
     }
 
-    /// The payload read of an Option inside its Some guard whose every use
-    /// only borrows (render_native_borrow_read::borrow_reads): a reference
-    /// into the carrier, as the Result's in-arm read
-    /// ([`Self::borrowed_result_read`]) renders, where the owned read copied
-    /// the whole payload (a `width(o: Bytes?)` match arm copied the buffer on
-    /// every call). `false` when the read needs an owned value or the payload
-    /// kind has no reference form.
     fn borrowed_option_read(&mut self, d: ValueId, b: &str, p: NTy, guarded_some: bool) -> bool {
         if !guarded_some || !self.st.borrow_reads.contains(&d) {
             return false;
@@ -587,33 +495,20 @@ impl CarrierCx<'_> {
         true
     }
 
-    /// A Result payload read (see [`PayloadRead`]).
     fn result_read(&mut self, d: ValueId, ad: Addr, i: u16, b: &str) -> Option<PayloadRead> {
         let (o, e) = result_payloads(i)?;
-        // The arm of the innermost tag test of this Result, if any.
         let arm = self.arm_of(d, ad.base);
-        // A floor result held through the runtime's borrowing twin: its Ok
-        // side is already a reference (`&AlmideValue`).
         let ok_ref = crate::render_native_borrow_read::borrowed_result(ad.base);
         let ok_v = if ok_ref { "*v" } else { "v" };
-        // A borrow-only read inside its tag test (render_native_borrow_read):
-        // a reference into the carrier, no copy of the payload.
         if let Some(then) = arm {
             if self.borrowed_result_read((d, ad.base), b, then, (o, e), ok_v) {
                 return Some(Err(Ok(true)));
             }
         }
-        // A borrow-only read above the tag test, used under one side of
-        // it: a reference into the carrier, the other side's (never
-        // used) a reference to a Default the render keeps beside it.
         if let (None, Some(err_side), true) = (arm, self.st.hoisted.get(&d).copied(), self.st.borrow_reads.contains(&d)) {
-            // `val`: the read side's payload reference (`*v` for an Ok side
-            // held through the borrowing twin).
             let (k, side, other, val) = if err_side { (e, "Err", "Ok", "v") } else { (o, "Ok", "Err", ok_v) };
             let dv = var(d);
             match k {
-                // A string payload: a slice of it, the other side's an empty
-                // one. A copy where the carrier dies moves it out.
                 NTy::Str => {
                     self.tys.insert(d, NTy::StrRef);
                     self.emit(&format!("let mut {dv}: &str = match &{b} {{ {side}(v) => &v[..], {other}(_) => \"\" }};"));
@@ -629,7 +524,6 @@ impl CarrierCx<'_> {
                     let t = struct_name(j);
                     self.emit(&format!("let {dv}_absent: {t} = Default::default();"));
                     self.emit(&format!("let mut {dv}: &{t} = match &{b} {{ {side}(v) => {val}, {other}(_) => &{dv}_absent }};"));
-                    // A borrowed Ok payload (`*v`) is not the carrier's to give away.
                     if val == "v" {
                         crate::render_native_addr::note_payload_take(
                             d,
@@ -646,8 +540,6 @@ impl CarrierCx<'_> {
             (Some(true), _) => (e, format!("match &{b} {{ Err(v) => v.clone(), Ok(_) => unreachable!() }}")),
             (Some(false), _) => (o, format!("match &{b} {{ Ok(v) => ({ok_v}).clone(), Err(_) => unreachable!() }}")),
             (None, _) if o == e && !ok_ref => (o, format!("match &{b} {{ Ok(v) | Err(v) => v.clone() }}")),
-            // Read above the tag test, used under its Ok side: the Err
-            // side's read is never used, so it is a Default.
             (None, Some(side)) => {
                 let (kind, selected, other) = if side { (e, "Err", "Ok") } else { (o, "Ok", "Err") };
                 let Some(unused) = crate::native_value_repr::unused_payload(kind) else {
@@ -660,16 +552,11 @@ impl CarrierCx<'_> {
         }))
     }
 
-    /// The borrow-only read inside the `then` (Err) or else (Ok) arm of its
-    /// tag test, rendered when the payload kind has a reference form.
     fn borrowed_result_read(&mut self, (d, base): (ValueId, ValueId), b: &str, then: bool, (o, e): (NTy, NTy), ok_v: &str) -> bool {
         let (k, side, other) = if then { (e, "Err", "Ok") } else { (o, "Ok", "Err") };
         let by_ref = match k {
             NTy::Rec(j) => Some((NTy::RecRef(j), format!("&{}", struct_name(j)), if then { "v" } else { ok_v })),
             NTy::Str => Some((NTy::StrRef, "&str".to_string(), "&v[..]")),
-            // A list payload read only through its slots: a view of it, where
-            // the owned read copied every element (a callback's list result
-            // that a flat_map walks, a fallible HOF's Ok list measured).
             NTy::Vec => Some((NTy::VecRef, "&[i64]".to_string(), "&v[..]")),
             NTy::VecStr => Some((NTy::VecStrRef, "&[AlmideString]".to_string(), "&v[..]")),
             _ => None,
@@ -677,7 +564,6 @@ impl CarrierCx<'_> {
         let (true, Some((t, ty, val))) = (self.st.borrow_reads.contains(&d), by_ref) else { return false };
         self.tys.insert(d, t);
         self.emit(&format!("let mut {}: {ty} = match &{b} {{ {side}(v) => {val}, {other}(_) => unreachable!() }};", var(d)));
-        // A borrowed Ok payload (`*v`) is not the carrier's to give away.
         if has_default(k) && (then || ok_v == "v") {
             crate::render_native_addr::note_payload_take(
                 d,
@@ -699,7 +585,6 @@ impl CarrierCx<'_> {
             });
         }
         if scalar_ok(i) {
-            // A one-slot block of this Result is its Err (length word 1).
             let (_, err) = result_payloads(i).expect("scalar_ok holds only for a Result with payloads");
             let rhs = if err == NTy::I64 { scalar_rhs(self.tys, v) }
                 else { payload_rhs(self.st, self.tys, v, err) };
@@ -708,13 +593,11 @@ impl CarrierCx<'_> {
                 true
             });
         }
-        // The tag word that follows picks the side.
         self.st.pending.insert(ad.base, v);
         self.emit(&format!("// {}: payload {}, side by the tag next", var(ad.base), var(v)));
         Ok(true)
     }
 
-    /// The Result tag word stored after its payload: picks the side.
     fn store_tag(&mut self, ad: Addr, args: &[ValueId], o: NTy, e: NTy) -> Result<bool, LowerError> {
         if ad.off != RESULT_TAG_OFFSET || ad.idx.is_some() {
             return Err(wall(format!("native: Store4 at {ad:?} of a Result carrier")));
@@ -728,6 +611,4 @@ impl CarrierCx<'_> {
     }
 }
 
-/// A Result payload read: `Ok` = its (kind, rhs) to bind as an owned copy;
-/// `Err` = the op's whole outcome (a borrowed read rendered, or a wall).
 type PayloadRead = Result<(NTy, String), Result<bool, LowerError>>;

@@ -1,8 +1,3 @@
-// the declared param and return kinds of native_floor.rs, include!-spliced back at module level (a code move under the
-// 800-line ceiling the codopsy gate holds this crate to).
-
-
-/// `A` when `t` is `Set[A]` over a type param.
 fn set_param_name(t: &TypeExpr, type_params: &BTreeSet<String>) -> Option<String> {
     match t {
         TypeExpr::Generic { name, args } if name.as_str() == "Set" && args.len() == 1 => {
@@ -33,12 +28,10 @@ fn set_ret(t: &TypeExpr, a: &str) -> Option<FloorRet> {
     }
 }
 
-/// `AlmideSet<A>` over a type param (squashed).
 fn is_generic_set(t: &str) -> bool {
     t.strip_prefix("AlmideSet<").and_then(|x| x.strip_suffix('>')).is_some_and(is_type_param)
 }
 
-/// `(K, V)` when `t` is `Map[K, V]` or `List[(K, V)]` over two type params.
 fn map_params(t: &TypeExpr, type_params: &BTreeSet<String>) -> Option<(String, String)> {
     let kv = |args: &[TypeExpr]| -> Option<(String, String)> {
         let (k, v) = (simple(args.first()?)?, simple(args.get(1)?)?);
@@ -90,9 +83,6 @@ fn map_ret(t: &TypeExpr, (k, v): &(String, String)) -> Option<FloorRet> {
     }
 }
 
-/// The Almide type a declaration spells, for the declared types the native
-/// render carries (scalars, String, lists, tuples, Option, Map); `None` for
-/// any other spelling.
 fn ty_of(t: &TypeExpr) -> Option<almide_lang::types::Ty> {
     use almide_lang::types::constructor::TypeConstructorId;
     use almide_lang::types::Ty;
@@ -118,7 +108,6 @@ fn ty_of(t: &TypeExpr) -> Option<almide_lang::types::Ty> {
     })
 }
 
-/// `AlmideMap<A, B>` over two type params (squashed).
 fn is_generic_map(t: &str) -> bool {
     t.strip_prefix("AlmideMap<")
         .and_then(|x| x.strip_suffix('>'))
@@ -162,12 +151,10 @@ fn floor_ret(t: &TypeExpr, type_params: &BTreeSet<String>) -> Option<FloorRet> {
     }
 }
 
-/// Is `e` one of the fn's type params, spelled as a simple type?
 fn is_param_expr(e: &TypeExpr, type_params: &BTreeSet<String>) -> bool {
     simple(e).is_some_and(|a| type_params.contains(a))
 }
 
-/// The return kind of an Option of `arg`.
 fn floor_ret_option(arg: &TypeExpr, type_params: &BTreeSet<String>) -> Option<FloorRet> {
     if let TypeExpr::Generic { name, args } = arg {
         if name.as_str() == "Result" && args.len() == 2 {
@@ -188,7 +175,6 @@ fn floor_ret_option(arg: &TypeExpr, type_params: &BTreeSet<String>) -> Option<Fl
     scalar_of(simple(arg)?).map(FloorRet::Opt)
 }
 
-/// The return kind of a simple (non-generic, non-type-param) type `name`.
 fn floor_ret_simple(name: &str) -> Option<FloorRet> {
     match name {
         "Unit" => Some(FloorRet::Unit),
@@ -205,10 +191,6 @@ fn floor_ret_simple(name: &str) -> Option<FloorRet> {
     }
 }
 
-/// The generated list kind a floor list param declares: a list of runtime
-/// `Value`s, of matrices, or of `(String, Value)` pairs (the slot struct a
-/// stored pair literal is typed as). `None` for the scalar and String lists,
-/// which are no generated type, and for any other param.
 pub(crate) fn generated_list_of(p: FloorParam) -> Option<u16> {
     use crate::render_native::NTy;
     use crate::render_native_rec as rec;
@@ -222,10 +204,6 @@ pub(crate) fn generated_list_of(p: FloorParam) -> Option<u16> {
     Some(rec::list_type_of(elem))
 }
 
-/// The runtime body `symbol` names, for a declaration whose function-typed
-/// param keeps it off this floor (`crate::native_hof`): its Rust param types,
-/// its return type, and the items it reaches. `None` when the runtime has no
-/// takeable item of that name or it reaches one the header cannot carry.
 pub(crate) fn runtime_body(symbol: &str) -> Option<(Vec<String>, String, Vec<&'static str>)> {
     runtime_body_explained(symbol).ok()
 }
@@ -237,21 +215,14 @@ pub(crate) fn runtime_body_explained(symbol: &str) -> Result<(Vec<String>, Strin
     Ok((params.iter().map(|p| squash(p)).collect(), squash(&ret), closure(symbol, rt)?))
 }
 
-/// The runtime item `symbol` names and every item it reaches, taken whole
-/// without reading its signature (a const-generic array twin's bounds hold
-/// parentheses the signature reader does not expect).
 pub(crate) fn runtime_items(symbol: &str) -> Option<Vec<&'static str>> {
     closure(symbol, runtime_index()).ok()
 }
 
-/// The stdlib fn the self-hosted body registered under `call` declares it
-/// specializes, if any (`@specializes`).
 pub(crate) fn specializes(call: &str) -> Option<String> {
     specialized_target(call)
 }
 
-/// The exact callback-bearing host definition. Its checked dependencies
-/// stay intact; only this definition gets a static twin.
 pub(crate) fn native_host_callback_body(symbol: &str) -> Option<&'static str> {
     is_native_host_body("fs", symbol)
         .then(|| signature_text(runtime_index(), symbol)).flatten()

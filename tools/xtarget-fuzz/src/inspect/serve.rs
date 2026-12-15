@@ -1,38 +1,3 @@
-//! `xtarget-fuzz inspect http.serve` (and `http.serve_keep_alive`): the
-//! criteria for a function that serves until it is stopped. `http.serve(port, f)` makes no value a
-//! program could print, and it returns only after a SIGTERM (ADR-0020
-//! §5.6), so every probe is a served program the harness drives as a
-//! client (`oracle/serve.rs`): start it at a port the harness chose, send
-//! a fixed request sequence, SIGTERM it, and compare the client-side
-//! transcript (each response's status, header set and de-framed body, the
-//! verdicts on the host-managed fields, and a socket host's exit).
-//!
-//!   parity      a campaign of generated handlers over the fixed request
-//!               set, on native, the embedded lane and `wasmtime serve`
-//!               (the stock export, C-375): 0 unique findings
-//!   complexity  n = the request body's bytes, k = requests per session:
-//!               the counted judge's marginal k..2k requests at n..16n,
-//!               on native and the embedded lane, a constant handler
-//!   alloc       the embedded lane's live blocks after serve returned:
-//!               the script and k sized requests served, then the SIGTERM
-//!   diamond     the same session through `http.serve` and through two
-//!               wrapper paths, on native and the embedded lane
-//!
-//! Every criterion has its own reading here; none is skipped.
-//!
-//! `http.serve_keep_alive` (C-475) is read the same way over ONE kept
-//! connection: the parity and diamond scripts run on it and end with a
-//! request that asks to close, a sized session sends its k bodies on it
-//! (so k..2k is k kept requests and no connect), and the alloc session
-//! leaves it open for the SIGTERM to close. `keep_alive_ms` is drawn per
-//! parity program, a quarter of them at or below 0, where every answer must
-//! close its connection. A session fails when the server closes a connection
-//! it was to keep: nothing is measured over a second connect. The function is
-//! declared `@targets(native, embedded)`, so those are its legs, the stock
-//! build must refuse the call (E081), and each verdict names the
-//! declaration. What these readings leave out is [`Served::uncovered`],
-//! printed with every report.
-
 use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -51,22 +16,14 @@ use crate::rng::SplitMix64;
 /// below, so a new entry is a new design, not a row to add.
 pub const SERVED: &[&str] = &["http.serve", "http.serve_keep_alive"];
 
-/// How the inspected function is called and driven.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Served {
-    /// `http.serve`: one request per connection.
     Serve,
-    /// `http.serve_keep_alive`: a session's requests on one connection.
     KeepAlive,
 }
 
-/// The `keep_alive_ms` of every probe that is not a parity program: longer
-/// than any pause of the driver between two requests, so no connection
-/// expires in a session.
 const KEEP_MS: i64 = 60_000;
 
-/// The `keep_alive_ms` a parity program draws from: values that keep the
-/// connection for longer than a session, and values that keep none.
 const KEEPING: &[i64] = &[30_000, KEEP_MS, 3_600_000, i64::MAX];
 const NOT_KEEPING: &[i64] = &[0, -1, -i64::MAX];
 
@@ -85,7 +42,6 @@ impl Served {
         }
     }
 
-    /// The parity campaign's call and session for program `i` of `seed`.
     fn parity(self, seed: u64, i: u64) -> (Plan, Call) {
         if self == Served::Serve {
             return (Plan::Script, Call::serve());
@@ -119,10 +75,6 @@ impl Served {
         }
     }
 
-    /// k's ceiling. For `http.serve` each request is a connection, and a
-    /// session's server holds every one it closed in TIME_WAIT on its own
-    /// port. A kept session holds one connection at any k; its ceiling only
-    /// bounds the transcript.
     fn max_k(self) -> u64 {
         match self {
             Served::Serve => 256,
@@ -137,7 +89,6 @@ impl Served {
         }
     }
 
-    /// What the criteria do not observe, and what does.
     fn uncovered(self) -> Option<&'static str> {
         match self {
             Served::Serve => None,
@@ -152,9 +103,6 @@ impl Served {
     }
 }
 
-/// A verdict as the ledger reads it: one measured on fewer than every target
-/// names the declaration (`declared_targets_problem` in
-/// tests/stdlib_inspection_test.rs).
 fn marked(ctx: &Ctx, v: String) -> String {
     if ctx.targets.is_all() {
         return v;
@@ -167,8 +115,6 @@ fn marked(ctx: &Ctx, v: String) -> String {
     }
 }
 
-/// The default body size: 16n stays under `http.serve`'s 1 MiB body limit
-/// (a larger body is a 413 before the handler, ADR-0020 §5.7), with room.
 fn default_n(counted: bool) -> u64 {
     if counted {
         16_384
@@ -180,7 +126,6 @@ fn default_n(counted: bool) -> u64 {
 pub(super) fn inspect(ctx: &mut Ctx, engine: &Engine, name: &str, args: &[String]) {
     let served = Served::of(name);
     ctx.max_k = served.max_k();
-    // The embedded lane compiles on every run (see `Ctx::calibrate_scale`).
     ctx.calibrate_scale = 10.0;
     let n: u64 = super::super::flag_value(args, "--n")
         .and_then(|s| s.parse().ok())
@@ -280,17 +225,6 @@ fn diamond_projects(served: Served) -> Vec<crate::generator::Project> {
     serve_gen::diamond_projects(&served.script().header(), PROBE_APP, &served.call())
 }
 
-// ── complexity ─────────────────────────────────────────────────────────
-
-/// Criterion 2. The size is the request body (n bytes); a "call" is one
-/// request served, so k..2k is the marginal cost of k more requests. The
-/// handler answers a constant, so the series is `http.serve`'s own work:
-/// reading and framing the request, building the record, writing the
-/// response. The counted judge (`judge_counted`) and its wall-time
-/// fallback run unchanged: each run is a session (`run_artifact`,
-/// `run_counted`), its output the transcript. On a kept connection every
-/// program connects once, for the readiness request, so the marginal holds
-/// no accept, no connection setup and no close.
 fn complexity(ctx: &Ctx, served: Served, n: u64, order: Option<&str>) -> String {
     let programs = |m: u64, k: u64| {
         (
@@ -304,13 +238,6 @@ fn complexity(ctx: &Ctx, served: Served, n: u64, order: Option<&str>) -> String 
     }
 }
 
-// ── alloc ──────────────────────────────────────────────────────────────
-
-/// Criterion "alloc". `http.serve` returns after the SIGTERM, so "the call
-/// leaves nothing live" has its ordinary reading: the embedded lane's
-/// live-block count at exit, after serve answered the script and k sized
-/// requests and returned. Two handlers: the probe app (every reader, an
-/// err) and the constant one.
 fn alloc(ctx: &Ctx, served: Served, n: u64) -> String {
     let mut parts = Vec::new();
     let mut ok = true;
@@ -350,13 +277,6 @@ fn alloc(ctx: &Ctx, served: Served, n: u64) -> String {
     format!("{}: {}", if ok { "PASS" } else { "FAIL" }, parts.join(", "))
 }
 
-// ── diamond ────────────────────────────────────────────────────────────
-
-/// Criterion 5. Three projects serve the same app: through `http.serve`
-/// itself and through `left.call` / `right.call`, each a wrapper over
-/// `base.call`. Each is driven by the same session on native (`almide
-/// run`, which execs the program, #2809) and on the embedded lane; the
-/// three transcripts must be equal on each leg, and the legs equal.
 fn diamond(ctx: &Ctx, served: Served) -> String {
     let mut legs: [Vec<String>; 2] = [Vec::new(), Vec::new()];
     for (p, project) in ["d", "l", "r"].into_iter().zip(diamond_projects(served)) {
@@ -405,29 +325,14 @@ fn diamond_verdict(native: &[String], wasm: &[String]) -> String {
     }
 }
 
-// ── parity ─────────────────────────────────────────────────────────────
-
-/// One generated program's outcome.
 #[derive(Debug, PartialEq, Eq)]
 enum Outcome {
-    /// The checker refused the generated handler: a generator miss, not a
-    /// finding (the campaign's `generator_rejects`).
     Rejected(String),
-    /// Every leg answered alike and every verdict held.
     Clean,
-    /// The handler trapped on a socket host, the same way on native and the
-    /// embedded lane. The stock export answers its own 500 and discards the
-    /// instance there (C-375), so that leg is not compared.
     TrappedAlike,
-    /// A divergence, keyed by its signature for de-duplication.
     Finding(String),
 }
 
-/// Criteria 1 and 4: `--count` generated handlers (default 200) from
-/// `--seed`, each served on native, the embedded lane and `wasmtime serve`
-/// and driven by the fixed script. Findings are written under the temp dir
-/// with the program and each leg's transcript. A function declared without
-/// the stock target has no stock leg; its stock build must refuse the call.
 fn parity(ctx: &Ctx, served: Served, engine: &Engine, args: &[String]) -> String {
     let count: u64 = super::super::flag_value(args, "--count")
         .and_then(|s| s.parse().ok())
@@ -458,7 +363,6 @@ fn parity(ctx: &Ctx, served: Served, engine: &Engine, args: &[String]) -> String
         }
     };
     let findings_dir = std::env::temp_dir().join(format!("xtarget-serve-findings-{seed}"));
-    // A rerun of the seed must not show the last run's findings as its own.
     let _ = std::fs::remove_dir_all(&findings_dir);
     let next = AtomicU64::new(0);
     let results: Mutex<Vec<(u64, Outcome)>> = Mutex::new(Vec::new());
@@ -551,12 +455,9 @@ fn parity(ctx: &Ctx, served: Served, engine: &Engine, args: &[String]) -> String
     format!("{}: {line}", if pass { "PASS" } else { "FAIL" })
 }
 
-/// The stock leg of a parity campaign.
 enum Stock {
     Runs,
-    /// This host cannot run it: the campaign cannot pass.
     Missing(String),
-    /// The function is declared without it.
     Undeclared,
 }
 
@@ -569,7 +470,6 @@ impl Stock {
     }
 }
 
-/// The stock build refuses `src` at check time with E081.
 fn stock_refuses(ctx: &Ctx, src: &str) -> Result<(), String> {
     let file = ctx.dir.join("stock-refused.almd");
     std::fs::write(&file, src).map_err(|e| format!("scratch write failed: {e}"))?;
@@ -588,8 +488,6 @@ fn stock_refuses(ctx: &Ctx, src: &str) -> Result<(), String> {
     ))
 }
 
-/// `wasmtime` runs p3 components by default from 46 on (the pin policy's
-/// floor, `proofs/wasi-pin-policy.toml`); below it the stock leg cannot run.
 fn stock_serves_p3(wasmtime: &Path) -> Result<(), String> {
     let v = Command::new(wasmtime)
         .arg("--version")
@@ -607,7 +505,6 @@ fn stock_serves_p3(wasmtime: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Build and serve one generated program on every leg, and judge it.
 fn one_program(
     ctx: &Ctx,
     plan: &Plan,
@@ -695,8 +592,6 @@ fn one_program(
             );
         }
     }
-    // Both socket hosts failed alike: a trap in the handler (the same
-    // request, the same exit). A session that hung is a finding either way.
     if native.is_err() {
         if nv.contains("exited before answering") {
             return Outcome::TrappedAlike;
@@ -724,12 +619,6 @@ fn one_program(
             nv.lines().last().unwrap_or(""),
         );
     }
-    // A handler that aborted is answered by the socket host's own 500 (the
-    // same on native and embedded, checked above); on the stock export the
-    // abort is a trap, which answers wasmtime's page and discards the
-    // instance (C-375). That is the trap case under another name: the stock
-    // leg is not compared (coordinator ruling 2026-11-16). A function with no
-    // stock leg was compared on all of its legs.
     if matches!(stock, Stock::Undeclared) {
         let _ = std::fs::remove_dir_all(&dir);
         return Outcome::Clean;
@@ -811,7 +700,6 @@ fn one_program(
     Outcome::Clean
 }
 
-/// Keep a finding's program and transcripts, and name it by its signature.
 fn record(
     findings: &Path,
     i: u64,
@@ -830,13 +718,10 @@ fn record(
     Outcome::Finding(sig)
 }
 
-/// The part of a [`drv::first_difference`] (its last word): what a finding
-/// is de-duplicated on, so one cause met at different requests counts once.
 fn part_of(what: &str) -> &str {
     what.rsplit(' ').next().unwrap_or(what)
 }
 
-/// The first failed verdict of a transcript: `<name> FAILED: <why>`.
 fn failed_verdict(t: &str) -> String {
     t.lines()
         .find_map(|l| {
@@ -856,10 +741,6 @@ fn failed_verdict(t: &str) -> String {
         .unwrap_or_default()
 }
 
-/// The socket host answered some request with its own handler-abort 500:
-/// `500 [content-type: text/plain; x-content-type-options: nosniff]` and the
-/// body `Internal Server Error (request <8 hex>)`. A handler cannot write the
-/// host's request id, so the exact shape names the host's answer.
 fn handler_aborted(view: &str) -> bool {
     const HEAD: &str =
         " -> HTTP/1.1 500 [content-type: text/plain; x-content-type-options: nosniff] body=Internal Server Error (request ";
@@ -873,10 +754,6 @@ fn handler_aborted(view: &str) -> bool {
     })
 }
 
-/// What native answered at the first differing request, in the terms a
-/// cause is told apart by: a status outside 100..=599, a response native's
-/// core refused (#2822: a 500 whose body names the refused field), or
-/// neither.
 fn native_cause(native: &str, what: &str) -> &'static str {
     let at = what.split(' ').next().unwrap_or("");
     let Some(line) = native.lines().find(|l| l.split(' ').next() == Some(at)) else {
@@ -919,7 +796,6 @@ mod tests {
     fn only_the_hosts_own_abort_500_reads_as_a_handler_abort() {
         let abort = "#0 GET / -> HTTP/1.1 500 [content-type: text/plain; x-content-type-options: nosniff] body=Internal Server Error (request 94979fac) (status ok, fields ok, date ok, framing ok, connection ok, reason ok)\nexit 0\n";
         assert!(handler_aborted(abort));
-        // A handler's own 500, even with the same words, carries no request id.
         assert!(!handler_aborted(&t("Internal Server Error")));
         let own = abort.replace("(request 94979fac)", "(request nothex!)");
         assert!(!handler_aborted(&own));
@@ -942,8 +818,6 @@ mod tests {
 
     #[test]
     fn every_served_function_is_declared_with_a_function_parameter_and_a_unit_return() {
-        // The served readings assume a server: a port, a handler, and no
-        // value of its own. A SERVED entry that stops being one is caught.
         const HTTP: &str = include_str!("../../../../stdlib/http.almd");
         for f in SERVED {
             let (module, func) = f.split_once('.').unwrap();
@@ -970,8 +844,6 @@ mod tests {
         }
     }
 
-    /// The stamp of a function declared on fewer targets names them, in the
-    /// form tests/stdlib_inspection_test.rs reads.
     #[test]
     fn a_verdict_on_declared_targets_names_them() {
         use almide::stdlib_info::targets::Targets;
@@ -996,8 +868,6 @@ mod tests {
         assert!(marked(&host, "FAIL: why".into()).starts_with("FAIL (targets: "));
     }
 
-    /// Both sides of `keep_alive_ms` are drawn, each with the session that
-    /// asks for its behaviour.
     #[test]
     fn a_kept_parity_draws_both_sides_of_keep_alive_ms() {
         let drawn: Vec<(Plan, Call)> = (0..200).map(|i| Served::KeepAlive.parity(7, i)).collect();
@@ -1017,9 +887,6 @@ mod tests {
         assert_eq!(drawn[3], Served::KeepAlive.parity(7, 3));
     }
 
-    /// A session against the real server: `app` built natively by the
-    /// workspace `almide`. None without a built `almide` (as
-    /// `every_in_domain_probe_takes_the_success_path`).
     fn native_session(tag: &str, app: &str, plan: &Plan, call: &Call) -> Option<Session> {
         let bin =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/release/almide");
@@ -1051,9 +918,6 @@ mod tests {
         Some(s)
     }
 
-    /// The driver against the real server: the probe app answers the script,
-    /// returns from `http.serve` on the SIGTERM (exit 0), and every verdict
-    /// holds.
     #[test]
     fn the_probe_app_answers_the_script_natively_and_returns_from_serve() {
         let Some(s) = native_session("serve", PROBE_APP, &Plan::Script, &Call::serve()) else {
@@ -1073,10 +937,6 @@ mod tests {
         assert!(lines[7].starts_with("#7 GET /missing -> HTTP/1.1 500 [content-type: text/plain; x-content-type-options: nosniff] body=Internal Server Error (request "), "{}", lines[7]);
     }
 
-    /// The kept sessions against the real server: the script on one
-    /// connection answers what it answers on eight, a connection still open
-    /// does not hold the stop, and a `keep_alive_ms` of 0 closes after every
-    /// answer.
     #[test]
     fn the_kept_sessions_answer_natively_as_the_closing_ones_do() {
         let keep = Served::KeepAlive;

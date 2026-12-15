@@ -1,21 +1,3 @@
-// AlmideStr: ADR-0013's shared immutable string buffer (stage 2, step 2).
-//
-// One heap block `[rc, spare, len | bytes]` with a 16-byte header (the wasm leg's string block is `[rc, len, cap]`):
-// - `Clone` adds one to `rc`.
-// - `Drop` takes one away and frees the block at zero.
-// - `rc == 0` marks an immortal static block (the empty string, literals). It is never written and never freed.
-// Mutation goes through `unique()`, which copies a shared or static block first (`Rc::make_mut` semantics), then keeps `len` and `cap` in locals until the view ends. Writes through the byte pointer cannot force those to reload (docs/roadmap/active/adr-0013-string-sharing.md, "the unique view").
-//
-// Thread-shared blocks (ADR-0013 design point 3, Koka's negative count): a
-// block reachable from a value that crosses into a scoped thread carries the
-// `ALMIDE_STR_SHARED` bit, and its count then changes only atomically. An
-// unmarked block belongs to one thread, and its count is a plain load and
-// store (`Relaxed` atomics compile to ordinary moves). The compiler marks at
-// every boundary it emits (`almide_str_mark_reachable`); that marking is what
-// the `Send` / `Sync` impls below rely on.
-//
-// Splice discipline (as almide-rt-core): this file must also compile as flat text inside the runtime module, so there are no `crate::` paths and `use` lines appear at the top level only.
-
 use std::alloc::{alloc, dealloc, handle_alloc_error, realloc, Layout};
 use std::borrow::Borrow;
 use std::cmp::Ordering;
@@ -41,19 +23,13 @@ pub struct AlmideStrHeader {
 
 const ALMIDE_STR_HDR: usize = std::mem::size_of::<AlmideStrHeader>();
 
-/// The thread-shared bit of `rc`: the block may be owned from several threads.
 const ALMIDE_STR_SHARED: u32 = 1 << (u32::BITS - 1);
 
-/// The largest capacity a block of length `len` may have: its spare room fits the header's 32 bits.
 #[inline]
 fn almide_str_max_cap(len: usize) -> usize {
     len.saturating_add(u32::MAX as usize)
 }
 
-/// Non-zero while a thread marks a value: every block cloned in that window
-/// is marked, so a clone of the value marks everything it reaches. A clone on
-/// another thread in the same window marks its own block too, which is only
-/// slower, never wrong.
 static ALMIDE_STR_MARKING: AtomicUsize = AtomicUsize::new(0);
 
 /// Marks every block reachable from `v` as thread-shared (Koka's
@@ -101,7 +77,6 @@ fn almide_str_layout(cap: usize) -> Layout {
     Layout::from_size_align(size, std::mem::align_of::<AlmideStrHeader>()).expect("AlmideStr capacity overflow")
 }
 
-/// A fresh heap block with `rc = 1`, the given length and capacity (clamped to `almide_str_max_cap(len)`); the bytes are uninitialised.
 #[inline]
 fn almide_str_alloc(cap: usize, len: usize) -> NonNull<AlmideStrHeader> {
     let cap = cap.min(almide_str_max_cap(len));
@@ -114,7 +89,6 @@ fn almide_str_alloc(cap: usize, len: usize) -> NonNull<AlmideStrHeader> {
     block
 }
 
-/// Resizes a unique heap block from capacity `cap` to `new_cap`. The header's `len` and `spare` are left to the unique view, which writes both when it ends.
 #[cold]
 #[inline(never)]
 fn almide_str_realloc(block: NonNull<AlmideStrHeader>, cap: usize, new_cap: usize) -> NonNull<AlmideStrHeader> {
@@ -124,7 +98,6 @@ fn almide_str_realloc(block: NonNull<AlmideStrHeader>, cap: usize, new_cap: usiz
     NonNull::new(raw).unwrap_or_else(|| handle_alloc_error(almide_str_layout(new_cap)))
 }
 
-/// Resizes a unique heap block so `extra` more bytes fit after `len`. The capacity at least doubles, within the spare room the header can record. Returns the block and its new capacity.
 #[cold]
 #[inline(never)]
 fn almide_str_grow(block: NonNull<AlmideStrHeader>, len: usize, cap: usize, extra: usize) -> (NonNull<AlmideStrHeader>, usize) {
@@ -144,7 +117,6 @@ impl AlmideStr {
     }
 
     pub fn from_static<const N: usize>(block: &'static AlmideStrStatic<N>) -> Self {
-        // The pointer is derived from the whole block, so it covers the bytes. A static block has `rc == 0` and is only ever read.
         AlmideStr { ptr: NonNull::from(block).cast() }
     }
 
@@ -220,7 +192,6 @@ impl AlmideStr {
     /// True when this handle is the block's only owner, so `unique()` will not copy.
     #[inline]
     pub fn is_unique(&self) -> bool {
-        // `Acquire` pairs with the `Release` of another thread's last drop, so its reads of the bytes come before our writes.
         self.rc_cell().load(AtomicOrdering::Acquire) & !ALMIDE_STR_SHARED == 1
     }
 
@@ -279,9 +250,6 @@ impl AlmideStr {
         }
         let mut u = self.unique();
         let len = range.end - range.start;
-        // A prefix is already in place: only the length moves, so a truncate
-        // (string.drop_end / string.pop on a sole owner) is O(1), not a
-        // memmove of every kept byte onto itself (#4761).
         if range.start != 0 {
             // SAFETY: slicing above checked bounds and both UTF-8 boundaries.
             // The unique view owns the initialized source and destination, which
@@ -300,7 +268,6 @@ impl AlmideStr {
                 std::ptr::copy_nonoverlapping(t.as_ptr(), self.data().add(len), n);
                 let h = self.ptr.as_ptr();
                 (*h).len = len + n;
-                // `n` is at most the spare room just checked, so this does not wrap.
                 (*h).spare -= n as u32;
             }
             return;
@@ -371,7 +338,6 @@ impl AlmideStr {
                     let mut out = AlmideStr::with_capacity((self.n + s.len()).max(2 * self.buf.len()));
                     {
                         let mut u = out.unique();
-                        // The first `n` bytes are whole `&str`s written above.
                         u.push_str(std::str::from_utf8(&self.buf[..self.n]).map_err(|_| fmt::Error)?);
                         u.push_str(s);
                     }
@@ -381,11 +347,9 @@ impl AlmideStr {
             }
         }
         let mut sink = Sink { buf: [0; 256], n: 0, spill: None };
-        // A `Display` impl that errors is a bug in it; `format!` panics there too.
         fmt::write(&mut sink, args).expect("a Display implementation returned an error unexpectedly");
         match sink.spill {
             Some(out) => out,
-            // The bytes are whole `&str`s, so this cannot fail.
             None => AlmideStr::from(std::str::from_utf8(&sink.buf[..sink.n]).unwrap_or_default()),
         }
     }
@@ -405,7 +369,6 @@ impl AlmideStr {
             let first = first.as_ref();
             std::ptr::copy_nonoverlapping(first.as_ptr(), at, first.len());
             at = at.add(first.len());
-            // A one-byte separator (the common `","`) is a store, not a `memcpy` call per part.
             if let [b] = sep.as_bytes() {
                 for p in rest {
                     let p = p.as_ref();
@@ -465,22 +428,15 @@ impl AlmideStr {
 impl Drop for AlmideStr {
     #[inline]
     fn drop(&mut self) {
-        // The common case first: the only owner of an unmarked block frees it.
         if self.rc() == 1 {
             self.free_block();
         } else {
-            // The block's address by value: the out-of-line call then takes
-            // no handle's address, so a value holding a string (a `Result`'s
-            // err arm) can stay in registers on the paths that never reach
-            // here, and this path builds no second handle to pass (at
-            // opt-level 1 that handle was a stack slot written per drop).
             Self::drop_slow(self.ptr);
         }
     }
 }
 
 impl AlmideStr {
-    /// Frees the heap block. The caller is its last owner.
     #[inline]
     fn free_block(&mut self) {
         let cap = self.capacity();
@@ -493,11 +449,8 @@ impl AlmideStr {
         };
     }
 
-    /// A static block, a shared count or a thread-shared block: one owner
-    /// of the block at `ptr` goes away.
     #[inline(never)]
     fn drop_slow(ptr: NonNull<AlmideStrHeader>) {
-        // A handle for the block's accessors, never dropped itself.
         let mut this = std::mem::ManuallyDrop::new(AlmideStr { ptr });
         let this: &mut AlmideStr = &mut this;
         let rc = this.rc();
@@ -508,11 +461,9 @@ impl AlmideStr {
             if this.rc_cell().fetch_sub(1, AtomicOrdering::Release) != ALMIDE_STR_SHARED | 1 {
                 return;
             }
-            // Every other owner's use of the block happens before the free.
             fence(AtomicOrdering::Acquire);
             this.free_block();
         } else {
-            // rc > 1: another owner keeps the block.
             this.rc_cell().store(rc - 1, AtomicOrdering::Relaxed);
         }
     }
@@ -526,7 +477,6 @@ impl Clone for AlmideStr {
             return AlmideStr { ptr: self.ptr };
         }
         if rc & ALMIDE_STR_SHARED == 0 && ALMIDE_STR_MARKING.load(AtomicOrdering::Relaxed) == 0 {
-            // An overflowing count would reach the shared bit; abort as `Rc` does.
             if rc + 1 >= ALMIDE_STR_SHARED {
                 std::process::abort();
             }
@@ -541,7 +491,6 @@ impl Clone for AlmideStr {
     }
 }
 
-/// A run of in-place edits on a uniquely owned block. `len`, `cap` and the byte pointer live in locals and are written back when the view drops.
 // SAFETY: an `AlmideStr` handed to another thread was marked first
 // (`almide_str_mark_reachable`, emitted at every thread boundary), so every
 // count change on its block is atomic, and its bytes are only written through
@@ -620,7 +569,6 @@ impl AlmideUniqueStr<'_> {
         unsafe { std::str::from_utf8_unchecked(&*std::ptr::slice_from_raw_parts(self.data, self.len)) }
     }
 
-    // The cold path takes and returns values, never `&mut self`: if the view's address escaped into a call, the view would live on the stack, and every push would store `len` and reload `cap` and `data`.
     #[inline]
     fn grow(&mut self, extra: usize) {
         let (block, cap) = almide_str_grow(self.s.ptr, self.len, self.cap, extra);
@@ -633,7 +581,6 @@ impl AlmideUniqueStr<'_> {
 impl Drop for AlmideUniqueStr<'_> {
     fn drop(&mut self) {
         if self.cap - self.len > u32::MAX as usize {
-            // A big block cleared or truncated in the view: give back the room the header cannot record.
             let cap = almide_str_max_cap(self.len);
             self.s.ptr = almide_str_realloc(self.s.ptr, self.cap, cap);
             self.cap = cap;
@@ -717,8 +664,6 @@ impl From<AlmideStr> for String {
     }
 }
 
-// The full path: `FromIterator` is only in the 2021 prelude, and the v1
-// render is also compiled as edition 2015.
 impl std::iter::FromIterator<char> for AlmideStr {
     fn from_iter<I: IntoIterator<Item = char>>(iter: I) -> Self {
         let mut out = AlmideStr::new();
@@ -797,15 +742,11 @@ impl Ord for AlmideStr {
 }
 
 impl Hash for AlmideStr {
-    // Hash as `str` so `Borrow<str>` lookups find the same bucket.
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.as_str().hash(state)
     }
 }
 
-/// `n`'s decimal digits, written right-aligned into `buf`; returns where they
-/// start. Two digits per division, as `core::fmt` renders integers. Inlined
-/// into each writer, as `from_i64` had it before the writers shared it.
 #[inline(always)]
 fn almide_i64_digits(n: i64, buf: &mut [u8; 20]) -> usize {
     const PAIRS: &[u8; 200] = b"0001020304050607080910111213141516171819\

@@ -1,13 +1,3 @@
-//! A byte window decoded with `bytes.to_string_lossy(bytes.slice(..))` is
-//! lossy on both legs. The wasm self-host copied the window's raw bytes, so invalid
-//! UTF-8 became a String that held invalid UTF-8. Printing hid it; every string
-//! operation after it read wrong: `string.to_upper` of three 0xFF bytes gave
-//! "\x01" plus three U+FFFD with length 1, where native's
-//! `String::from_utf8_lossy` gives three U+FFFD with length 3. The stdlib
-//! documents the decoder as "lossy UTF-8". Found by the inspection's parity
-//! campaign (the Float32-to-Int32 conversion, seed 1791721660).
-//!
-//! The expected output is native's, which is unchanged; wasm must now print it.
 use std::process::Command;
 
 const SOURCE: &str = r#"fn show(s: String) -> String = "${string.len(s)}:${string.to_upper(s)}:${bytes.to_list(bytes.from_string(s))}"

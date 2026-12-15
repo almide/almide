@@ -168,7 +168,7 @@ fn heads_fit(matrix: &[Vec<Pat>], ty: &Ty, env: &TypeEnv) -> bool {
             CtorSet::Single(one) => c == one,
             CtorSet::Infinite => matches!(c, CtorId::Lit(_)),
             CtorSet::List => matches!(c, CtorId::List { .. }),
-            CtorSet::Opaque => true,
+            CtorSet::Unknown | CtorSet::Opaque => true,
         },
         _ => true,
     })

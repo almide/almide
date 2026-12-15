@@ -1,15 +1,3 @@
-//! #1836: a module type's repr prints its DECLARED name on every leg. The
-//! issue's program — `type Cfg = { a: Int, b: Int }` in module `m`, the entry
-//! interpolating `m.mk()` — printed `almide_rt_m_Cfg { a: 1, b: 2 }` on native
-//! (the post-flatten Rust struct name) and `m.Cfg { a: 1, b: 2 }` on wasm and
-//! the interp (the pre-flatten qualified decl name): an I-divergence in which
-//! no leg printed the source spelling. `spec/integration/modules/
-//! cross_module_repr_test.almd` pins the native and wasm `almide test` lanes;
-//! this net runs the issue's program on all three legs — native, the wasm
-//! emitter and the interp — and demands the one spelling, `Cfg { a: 1, b: 2 }`.
-//! A second program adds a derived `Repr` and a list of module records:
-//! native, wasm and the interp must agree there too, including `m.Pt.repr(p) == "${p}"` (C-009: one format).
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -49,12 +37,6 @@ Dot
 Outer { name: \"x\", cfg: Cfg { a: 1, b: 2 } }
 [Cfg { a: 1, b: 2 }, Cfg { a: 1, b: 2 }]";
 
-/// The interp's cut of the shapes program: the record, the derived `Repr`
-/// (`m.Pt.repr(p) == "${p}"`), the nested record and the record list. The
-/// variant lines are left out because the interp's ctor registry scans the
-/// ROOT decls only — a module-internal `Circle(r)` is an honest
-/// `Unsupported` there (a scope limit, not a spelling), and a skip is not a
-/// vote.
 const INTERP_SHAPES_ENTRY: &str = "import m
 effect fn main() -> Unit = {
   println(\"${m.mk()}\")
@@ -74,8 +56,6 @@ fn almide_bin() -> String {
     env!("CARGO_BIN_EXE_almide").to_string()
 }
 
-/// A fresh project dir holding `m/mod.almd` + `main.almd`; the tag keeps the
-/// tests in one process from sharing a directory.
 fn project(tag: &str, module: &str, entry: &str) -> PathBuf {
     let root = std::env::temp_dir().join(format!("almide-module-type-repr-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);

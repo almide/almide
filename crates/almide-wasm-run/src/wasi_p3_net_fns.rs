@@ -1,5 +1,3 @@
-// `include!`d part of wasi_p3.rs (#4306, wasi_p3_net.rs): the net shim's text and address helpers.
-
 fn net_m8(off: u64) -> MemArg {
     MemArg { offset: off, align: 0, target: wasm_encoder::MemArgTarget::Memory(0), ordering: None }
 }
@@ -12,13 +10,11 @@ fn net_m32(off: u64) -> MemArg {
 
 type Sink<'a> = wasm_encoder::InstructionSink<'a>;
 
-/// `w = w + byte`.
 fn net_put_byte(i: &mut Sink<'_>, w: u32, byte: u8) {
     i.local_get(w).i32_const(byte as i32).i32_store8(net_m8(0));
     i.local_get(w).i32_const(1).i32_add().local_set(w);
 }
 
-/// `w = w + piece`.
 fn net_put(i: &mut Sink<'_>, w: u32, p: NetPiece) {
     if p.len == 0 {
         return;
@@ -27,11 +23,6 @@ fn net_put(i: &mut Sink<'_>, w: u32, p: NetPiece) {
     i.local_get(w).i32_const(p.len).i32_add().local_set(w);
 }
 
-/// `(dst, src, len) -> dst_end`: `src[..len]` escaped as
-/// `almide_rt_errtext_escape` escapes it (C-418): `\n` `\r` `\t` `\0`, every
-/// other character of the rule's table as `\u{<lowercase hex>}`, every other
-/// byte as is — the quote and the backslash included (http's `$http_quote`
-/// escapes those too; the net heads do not).
 fn net_fn_esc() -> Function {
     let (dst, src, len) = (0u32, 1u32, 2u32);
     let (k, b, cp, m, sh) = (3u32, 4u32, 5u32, 6u32, 7u32);
@@ -75,7 +66,6 @@ fn net_fn_esc() -> Function {
     f
 }
 
-/// Write the lowercase hex digit of `(v >> shift) & 15` at `w`, `w += 1`.
 fn net_hex_digit(i: &mut Sink<'_>, v: u32, shift: i32, w: u32) {
     i.local_get(w);
     i.local_get(v).i32_const(shift).i32_shr_u().i32_const(15).i32_and();
@@ -85,8 +75,6 @@ fn net_hex_digit(i: &mut Sink<'_>, v: u32, shift: i32, w: u32) {
     i.local_get(w).i32_const(1).i32_add().local_set(w);
 }
 
-/// `(dst, v) -> dst_end`: the signed decimal of `v`, as Rust's `{}` writes
-/// an i64 (`-` then the magnitude; i64::MIN's magnitude read unsigned).
 fn net_fn_dec() -> Function {
     let (dst, v) = (0u32, 1u32);
     let (n, j) = (2u32, 3u32);
@@ -120,8 +108,6 @@ fn net_fn_dec() -> Function {
     f
 }
 
-/// `(ptr, len) -> v`: the decimal net_wasm.almd writes (`int.to_string`:
-/// an optional `-`, then digits).
 fn net_fn_int() -> Function {
     let (ptr, len) = (0u32, 1u32);
     let (k, neg) = (2u32, 3u32);
@@ -149,33 +135,28 @@ fn net_fn_int() -> Function {
     f
 }
 
-/// `(ptr, len, out) -> ok`: Rust's `Ipv4Addr` grammar — exactly four parts
-/// separated by `.`, each one to three ASCII digits, at most 255, no leading
-/// zero unless the part is `0` — the four bytes at `out`.
 fn net_fn_v4() -> Function {
     let (ptr, len, out) = (0u32, 1u32, 2u32);
     let (k, part, digits, val, first, c) = (3u32, 4u32, 5u32, 6u32, 7u32, 8u32);
     let mut f = Function::new([(6, ValType::I32)]);
     let mut i = f.instructions();
-    i.block(BlockType::Empty).loop_(BlockType::Empty); // parts
+    i.block(BlockType::Empty).loop_(BlockType::Empty);
     i.i32_const(0).local_set(digits);
     i.i32_const(0).local_set(val);
     i.i32_const(0).local_set(first);
-    i.block(BlockType::Empty).loop_(BlockType::Empty); // digits
+    i.block(BlockType::Empty).loop_(BlockType::Empty);
     i.local_get(k).local_get(len).i32_ge_u().br_if(1);
     i.local_get(ptr).local_get(k).i32_add().i32_load8_u(net_m8(0)).i32_const('0' as i32).i32_sub().local_tee(c);
     i.i32_const(9).i32_gt_u().br_if(1);
     i.local_get(digits).i32_eqz().if_(BlockType::Empty);
-    i.local_get(c).i32_const(1).i32_add().local_set(first); // 1 = a leading `0`
+    i.local_get(c).i32_const(1).i32_add().local_set(first);
     i.end();
-    // A fourth digit already fails; stop the value from wrapping.
     i.local_get(digits).i32_const(3).i32_lt_u().if_(BlockType::Empty);
     i.local_get(val).i32_const(10).i32_mul().local_get(c).i32_add().local_set(val);
     i.end();
     i.local_get(digits).i32_const(1).i32_add().local_set(digits);
     i.local_get(k).i32_const(1).i32_add().local_set(k);
     i.br(0).end().end();
-    // digits in 1..=3, val <= 255, and a leading zero only alone.
     i.local_get(digits).i32_eqz();
     i.local_get(digits).i32_const(3).i32_gt_u().i32_or();
     i.local_get(val).i32_const(255).i32_gt_u().i32_or();
@@ -187,7 +168,7 @@ fn net_fn_v4() -> Function {
     i.local_get(k).local_get(len).i32_lt_u().if_(BlockType::Empty);
     i.local_get(ptr).local_get(k).i32_add().i32_load8_u(net_m8(0)).i32_const('.' as i32).i32_eq().if_(BlockType::Empty);
     i.local_get(k).i32_const(1).i32_add().local_set(k);
-    i.br(2); // the next part
+    i.br(2);
     i.end();
     i.end();
     i.i32_const(0).return_();
@@ -197,18 +178,13 @@ fn net_fn_v4() -> Function {
     f
 }
 
-/// `(ptr, len, tmp) -> count | v4 << 8, or -1`: one side of an IPv6 `::`
-/// (or the whole address without one) as its groups at `tmp` (u16 each; an
-/// IPv4 tail is two, and only the last part may be one — its bytes staged
-/// at `tmp + 16`). Empty text is no groups; more than eight is -1.
 fn net_fn_side(v4: u32) -> Function {
     let (ptr, len, tmp) = (0u32, 1u32, 2u32);
     let (k, cnt, end, dot, val, c, plen) = (3u32, 4u32, 5u32, 6u32, 7u32, 8u32, 9u32);
     let mut f = Function::new([(7, ValType::I32)]);
     let mut i = f.instructions();
     i.local_get(len).i32_eqz().if_(BlockType::Empty).i32_const(0).return_().end();
-    i.loop_(BlockType::Empty); // parts
-    // end = the next `:` (or len); dot = whether the part holds a `.`.
+    i.loop_(BlockType::Empty);
     i.local_get(k).local_set(end);
     i.i32_const(0).local_set(dot);
     i.block(BlockType::Empty).loop_(BlockType::Empty);
@@ -222,7 +198,6 @@ fn net_fn_side(v4: u32) -> Function {
     i.br(0).end().end();
     i.local_get(end).local_get(k).i32_sub().local_set(plen);
     i.local_get(dot).if_(BlockType::Empty);
-    // An IPv4 tail: the last part, two free groups, a valid address.
     i.local_get(end).local_get(len).i32_ne();
     i.local_get(cnt).i32_const(6).i32_gt_u().i32_or();
     i.if_(BlockType::Empty).i32_const(-1).return_().end();
@@ -236,7 +211,6 @@ fn net_fn_side(v4: u32) -> Function {
     }
     i.local_get(cnt).i32_const(2).i32_add().i32_const(256).i32_or().return_();
     i.end();
-    // A hex group: one to four digits, a ninth group is -1.
     i.local_get(plen).i32_eqz();
     i.local_get(plen).i32_const(4).i32_gt_u().i32_or();
     i.local_get(cnt).i32_const(8).i32_ge_u().i32_or();
@@ -245,7 +219,6 @@ fn net_fn_side(v4: u32) -> Function {
     i.block(BlockType::Empty).loop_(BlockType::Empty);
     i.local_get(k).local_get(end).i32_ge_u().br_if(1);
     i.local_get(ptr).local_get(k).i32_add().i32_load8_u(net_m8(0)).local_set(c);
-    // c -> its hex value, or 16 for a non-hex byte.
     i.local_get(c).i32_const('0' as i32).i32_sub().i32_const(10).i32_lt_u().if_(BlockType::Result(ValType::I32));
     i.local_get(c).i32_const('0' as i32).i32_sub();
     i.else_();
@@ -262,7 +235,6 @@ fn net_fn_side(v4: u32) -> Function {
     i.local_get(tmp).local_get(cnt).i32_const(1).i32_shl().i32_add().local_get(val).i32_store16(net_m16(0));
     i.local_get(cnt).i32_const(1).i32_add().local_set(cnt);
     i.local_get(end).local_get(len).i32_eq().if_(BlockType::Empty).local_get(cnt).return_().end();
-    // Past the `:`; an empty next part fails as a zero-length group.
     i.local_get(end).i32_const(1).i32_add().local_set(k);
     i.br(0);
     i.end();
@@ -271,18 +243,12 @@ fn net_fn_side(v4: u32) -> Function {
     f
 }
 
-/// `(ptr, len, el) -> 0 v4 / 1 v6 / -1`: Rust's `IpAddr` grammar (no `:`
-/// means IPv4); the address written at `el` as an `ip-address` element. An
-/// IPv6 `::` stands for at least one zero group, at most one `::` appears,
-/// and an IPv4 tail ends the address — never the head before a `::`
-/// (Rust's `read_ipv6_addr` refuses it there).
 fn net_fn_ip_parse(a: &NetAbi, t: &NetTexts, fns: NetFns) -> Function {
     let (ptr, len, el) = (0u32, 1u32, 2u32);
     let (k, d, rh, rt, h, tl, j) = (3u32, 4u32, 5u32, 6u32, 7u32, 8u32, 9u32);
     let (head, tail) = (t.scratch(NET_SCR_HEAD), t.scratch(NET_SCR_TAIL));
     let mut f = Function::new([(7, ValType::I32)]);
     let mut i = f.instructions();
-    // d = the first `::`, or -1; k scans for any `:`.
     i.i32_const(-1).local_set(d);
     i.i32_const(-1).local_set(k);
     i.block(BlockType::Empty).loop_(BlockType::Empty);
@@ -293,13 +259,12 @@ fn net_fn_ip_parse(a: &NetAbi, t: &NetTexts, fns: NetFns) -> Function {
     i.local_get(j).i32_const(1).i32_add().local_get(len).i32_lt_u().i32_and().if_(BlockType::Empty);
     i.local_get(ptr).local_get(j).i32_add().i32_load8_u(net_m8(1)).i32_const(':' as i32).i32_eq().if_(BlockType::Empty);
     i.local_get(j).local_set(d);
-    i.local_get(j).i32_const(1).i32_add().local_set(j); // `::` is one separator
+    i.local_get(j).i32_const(1).i32_add().local_set(j);
     i.end();
     i.end();
     i.end();
     i.local_get(j).i32_const(1).i32_add().local_set(j);
     i.br(0).end().end();
-    // IPv4.
     i.local_get(k).i32_const(0).i32_lt_s().if_(BlockType::Empty);
     i.local_get(ptr).local_get(len).local_get(el).i32_const(a.ia_payload as i32).i32_add().call(fns.v4);
     i.if_(BlockType::Empty);
@@ -308,7 +273,6 @@ fn net_fn_ip_parse(a: &NetAbi, t: &NetTexts, fns: NetFns) -> Function {
     i.end();
     i.i32_const(-1).return_();
     i.end();
-    // IPv6: a second `::` (past the first) fails.
     i.local_get(d).i32_const(0).i32_ge_s().if_(BlockType::Empty);
     i.local_get(d).i32_const(2).i32_add().local_set(j);
     i.block(BlockType::Empty).loop_(BlockType::Empty);
@@ -319,17 +283,14 @@ fn net_fn_ip_parse(a: &NetAbi, t: &NetTexts, fns: NetFns) -> Function {
     i.local_get(j).i32_const(1).i32_add().local_set(j);
     i.br(0).end().end();
     i.end();
-    // The eight groups start zeroed (the `::` run).
     i.local_get(el).i32_const(a.ia_payload as i32).i32_add().i32_const(0).i32_const(16).memory_fill(0);
     i.local_get(d).i32_const(0).i32_lt_s().if_(BlockType::Empty);
-    // No `::`: exactly eight groups.
     i.local_get(ptr).local_get(len).i32_const(head).call(fns.side).local_tee(rh);
     i.i32_const(0).i32_lt_s();
     i.local_get(rh).i32_const(255).i32_and().i32_const(8).i32_ne().i32_or();
     i.if_(BlockType::Empty).i32_const(-1).return_().end();
     i.local_get(el).i32_const(a.ia_payload as i32).i32_add().i32_const(head).i32_const(16).memory_copy(0, 0);
     i.else_();
-    // head :: tail — at most seven groups between them, no IPv4 head.
     i.local_get(ptr).local_get(d).i32_const(head).call(fns.side).local_tee(rh);
     i.i32_const(0).i32_lt_s();
     i.local_get(rh).i32_const(256).i32_and().i32_or();
@@ -351,10 +312,6 @@ fn net_fn_ip_parse(a: &NetAbi, t: &NetTexts, fns: NetFns) -> Function {
     f
 }
 
-/// `(dst, el) -> dst_end`: an `ip-address` element as Rust's `Display`
-/// writes it — dotted IPv4; IPv6 as `::ffff:a.b.c.d` when IPv4-mapped, else
-/// lowercase groups without leading zeros, the longest run of two or more
-/// zero groups (the first when tied) as `::`.
 fn net_fn_ip_fmt(a: &NetAbi, t: &NetTexts, fns: NetFns) -> Function {
     let (dst, el) = (0u32, 1u32);
     let (k, g, cs, cl, bs, bl, sh, end) = (2u32, 3u32, 4u32, 5u32, 6u32, 7u32, 8u32, 9u32);
@@ -370,7 +327,6 @@ fn net_fn_ip_fmt(a: &NetAbi, t: &NetTexts, fns: NetFns) -> Function {
     });
     i.local_get(dst).return_();
     i.end();
-    // IPv4-mapped: five zero groups, then 0xffff.
     i.i32_const(1);
     for gk in 0..5u64 {
         i.local_get(el).i32_load16_u(net_m16(po + 2 * gk)).i32_eqz().i32_and();
@@ -388,7 +344,6 @@ fn net_fn_ip_fmt(a: &NetAbi, t: &NetTexts, fns: NetFns) -> Function {
     });
     i.local_get(dst).return_();
     i.end();
-    // The longest zero run: (bs, bl); the current one (cs, cl).
     i.i32_const(-1).local_set(bs);
     i.block(BlockType::Empty).loop_(BlockType::Empty);
     i.local_get(k).i32_const(8).i32_ge_u().br_if(1);
@@ -408,7 +363,6 @@ fn net_fn_ip_fmt(a: &NetAbi, t: &NetTexts, fns: NetFns) -> Function {
     i.local_get(bl).i32_const(2).i32_lt_u().if_(BlockType::Empty);
     i.i32_const(-1).local_set(bs);
     i.end();
-    // Groups 0..8, `:` between, the run (when bs >= 0) written as `::`.
     i.i32_const(0).local_set(k);
     i.block(BlockType::Empty).loop_(BlockType::Empty);
     i.local_get(k).i32_const(8).i32_ge_u().br_if(1);
@@ -416,16 +370,14 @@ fn net_fn_ip_fmt(a: &NetAbi, t: &NetTexts, fns: NetFns) -> Function {
     net_put_byte(&mut i, dst, b':');
     net_put_byte(&mut i, dst, b':');
     i.local_get(k).local_get(bl).i32_add().local_set(k);
-    i.br(1); // the loop's next group
+    i.br(1);
     i.end();
-    // A `:` before every group but the first and the one right after a run.
     i.local_get(k).i32_const(0).i32_ne();
     i.local_get(bs).i32_const(0).i32_lt_s();
     i.local_get(k).local_get(bs).local_get(bl).i32_add().i32_ne().i32_or().i32_and();
     i.if_(BlockType::Empty);
     net_put_byte(&mut i, dst, b':');
     i.end();
-    // The group's hex without leading zeros: from the highest nonzero nibble.
     group(&mut i, k);
     i.local_set(g);
     i.i32_const(12).local_set(sh);
@@ -452,7 +404,6 @@ fn net_fn_ip_fmt(a: &NetAbi, t: &NetTexts, fns: NetFns) -> Function {
     f
 }
 
-/// Four bytes as `a.b.c.d`: `byte_at` pushes byte `b` (an i32).
 fn net_dotted(i: &mut Sink<'_>, dst: u32, dec: u32, byte_at: &dyn Fn(&mut Sink<'_>, u64)) {
     for b in 0..4u64 {
         if b > 0 {
@@ -464,8 +415,6 @@ fn net_dotted(i: &mut Sink<'_>, dst: u32, dec: u32, byte_at: &dyn Fn(&mut Sink<'
     }
 }
 
-/// `(el, port) -> ()`: the flat `ip-socket-address` operands of `el` at
-/// `port` (flow-info and scope-id 0), one i32 per slot at NET_SCR_SA.
 fn net_fn_sa(a: &NetAbi, t: &NetTexts) -> Function {
     let (el, port) = (0u32, 1u32);
     let at = t.scratch(NET_SCR_SA);
@@ -490,11 +439,6 @@ fn net_fn_sa(a: &NetAbi, t: &NetTexts) -> Function {
     f
 }
 
-/// `(host, len) -> count`: the addresses `host` names, as native's
-/// `almide_net_resolve` finds them — `[...]` stripped, an IP literal itself
-/// (parsed here, never sent to the resolver), else `resolve-addresses`; the
-/// `ip-address` list at `g.addrs`. 0 = nothing (the resolver's err included:
-/// native reads every resolver failure as unresolvable).
 fn net_fn_resolve(g: P3Globals, a: &NetAbi, t: &NetTexts, parts: NetParts) -> Function {
     let NetParts { fns, ng, imp } = parts;
     let (ptr, len) = (0u32, 1u32);

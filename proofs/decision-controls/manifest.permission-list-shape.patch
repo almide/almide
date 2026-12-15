@@ -3,7 +3,7 @@
 diff --git a/src/project.rs b/src/project.rs
 --- a/src/project.rs
 +++ b/src/project.rs
-@@ -519,7 +519,7 @@
+@@ -620,7 +620,7 @@ impl Manifest<'_> {
          let not_a_list = || {
              located(path, content, list.span().start, &format!("[{table_name}].{key} must be an array of strings, like `{key} = [\"…\"]`"))
          };

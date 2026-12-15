@@ -1,12 +1,3 @@
-//! #3449: `almide test --json` must exit on the same verdict as plain
-//! `almide test` — the `test` counterpart of #2350 (`check --json`).
-//!
-//! `--json` used to report `"status":"fail"` in its JSONL row and then exit 0,
-//! so a CI step that asked for machine-readable output counted a failing file
-//! as passed. As in `check_json_exit_code_test.rs`, what is asserted is
-//! AGREEMENT between the two modes over the same file, plus the expected
-//! verdict, so an opposite drift in the plain path cannot make it green.
-
 use std::path::Path;
 use std::process::Command;
 
@@ -28,7 +19,6 @@ fn run(args: &[&str], file: &Path) -> (bool, String) {
     (out.status.success(), text)
 }
 
-/// One test file, both modes. Returns (plain passed, json passed, json text).
 fn both_modes(program: &str) -> (bool, bool, String) {
     let directory = tempfile::tempdir().expect("tempdir");
     let source = directory.path().join("subject_test.almd");
@@ -39,7 +29,6 @@ fn both_modes(program: &str) -> (bool, bool, String) {
 }
 
 const PASSING: &str = "test \"passes\" {\n  assert_eq(1, 1)\n}\n";
-// The repro from the issue.
 const FAILING: &str = "test \"fails\" {\n  assert_eq(1, 2)\n}\n";
 
 #[test]
@@ -54,13 +43,10 @@ fn the_two_modes_agree_on_every_verdict() {
     }
 }
 
-/// The status and the payload must say the same thing: red exactly when some
-/// row reports `"status":"fail"`.
 #[test]
 fn a_red_json_run_is_exactly_one_with_a_failing_row() {
     for (label, program) in [("a passing file", PASSING), ("a failing file", FAILING)] {
         let (_, passed, text) = both_modes(program);
-        // #4590: one envelope line; the per-file rows are its `result.files`.
         let envelopes: Vec<serde_json::Value> = text
             .lines()
             .filter(|l| l.trim_start().starts_with('{'))

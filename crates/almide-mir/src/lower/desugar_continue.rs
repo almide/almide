@@ -1,32 +1,5 @@
-// ── a nested `continue` moved to the end of its iteration (#4386) ──
-//
-// The loop lowering runs a `continue` in two positions: a statement of the loop
-// body itself (`if c then continue else ()`, the guarded rest), and the LAST
-// thing an iteration does, where it is `()`. A `continue` inside an `if`/`match`
-// arm that has more loop-body statements after it is neither:
-//
-//   for x in xs { if x > 1 then { if x != 3 then { out = out + l } else continue } else (); out = out + "." }
-//
-// so it walled — and before #4386 it was rewritten to `()`, which ran the `.` on
-// the skipped element. This pass SINKS the statements after such a construct
-// into each of its arms (`… else { continue; out = out + "." }` is the same
-// iteration as before, in every path), after which every `continue` in it is
-// the last thing its path runs and becomes `()`. Only a construct that holds a
-// `continue` of THIS loop is touched (not one inside a nested loop, which is
-// that loop's own), so a loop body without one keeps its shape.
-//
-// The sunk statements are DUPLICATED, one copy per arm, like the tail
-// duplication of `let s = <branch>; rest` (desugar_branch.rs): every path still
-// runs each statement at most once, and the caps / interp counts read this
-// desugared tree. Each nested construct doubles what follows it, so the copies
-// are bounded; past the bound the body is left as it was and walls honestly.
-
-/// IR nodes the sinking may add to one loop body before it gives up.
 const MAX_SUNK_CONTINUE_NODES: i64 = 4096;
 
-/// The loop body with every this-loop `continue` moved to the end of its path, or
-/// the body unchanged when it holds none in a reachable shape (or the copies would
-/// pass the bound).
 fn tail_loop_continues(body: Vec<almide_ir::IrStmt>, changed: &mut bool) -> Vec<almide_ir::IrStmt> {
     if !body.iter().any(stmt_has_loop_continue) {
         return body;
@@ -42,11 +15,6 @@ fn tail_loop_continues(body: Vec<almide_ir::IrStmt>, changed: &mut bool) -> Vec<
     }
 }
 
-/// A LOOP-BODY statement list (or the rest after one of its statements): the
-/// shapes the lowering already runs there — a bare `continue`, and
-/// `if c then continue else ()` with its guarded rest — are kept, and the rest
-/// after them is handled the same way; the first other construct holding a
-/// `continue` takes [`continue_tail_stmts`].
 fn continue_tail_loop_stmts(
     mut stmts: Vec<almide_ir::IrStmt>,
     budget: &mut i64,
@@ -66,7 +34,6 @@ fn continue_tail_loop_stmts(
     Some(stmts)
 }
 
-/// `continue`, alone or as a one-statement block (the lowering's own test).
 fn is_bare_continue(e: &almide_ir::IrExpr) -> bool {
     use almide_ir::{IrExprKind, IrStmtKind};
     match &e.kind {
@@ -88,11 +55,6 @@ fn is_unit_arm(e: &almide_ir::IrExpr) -> bool {
     }
 }
 
-/// `stmts` (the rest of an iteration) with the first construct holding a
-/// `continue` absorbing the statements after it, the statements after a bare
-/// `continue` (never reached) dropped, and the last statement's `continue`s turned
-/// into `()`. `None` = the bound was passed, or a `continue` sits in a shape this
-/// pass does not move.
 fn continue_tail_stmts(
     mut stmts: Vec<almide_ir::IrStmt>,
     budget: &mut i64,
@@ -116,8 +78,6 @@ fn continue_tail_stmts(
     Some(stmts)
 }
 
-/// `e` (an iteration's last statement, followed by `rest`) with `rest` sunk into
-/// each arm and its tail `continue`s turned into `()`.
 fn continue_tail_expr(
     e: almide_ir::IrExpr,
     rest: Vec<almide_ir::IrStmt>,
@@ -131,7 +91,7 @@ fn continue_tail_expr(
             return Some(arm_block(Vec::new(), e.span, e.def_id));
         }
         IrExprKind::If { cond, then, else_ } => {
-            charge(budget, &rest)?; // the second copy (the caller paid for the first)
+            charge(budget, &rest)?;
             let then = continue_tail_arm(*then, rest.clone(), budget, moved)?;
             let else_ = continue_tail_arm(*else_, rest, budget, moved)?;
             IrExprKind::If { cond, then: Box::new(then), else_: Box::new(else_) }
@@ -152,7 +112,6 @@ fn continue_tail_expr(
     Some(IrExpr { kind, ty: Ty::Unit, span: e.span, def_id: e.def_id })
 }
 
-/// One arm run as statements, then `rest`, as a Unit block.
 fn continue_tail_arm(
     arm: almide_ir::IrExpr,
     rest: Vec<almide_ir::IrStmt>,
@@ -187,8 +146,6 @@ fn stmt_has_loop_continue(s: &almide_ir::IrStmt) -> bool {
     }
 }
 
-/// Does `e` hold a `continue` of the loop it sits in (not of a nested loop, and not
-/// inside a lambda)?
 fn expr_has_loop_continue(e: &almide_ir::IrExpr) -> bool {
     use almide_ir::visit::{walk_expr, IrVisitor};
     use almide_ir::IrExprKind;
@@ -207,7 +164,6 @@ fn expr_has_loop_continue(e: &almide_ir::IrExpr) -> bool {
     s.0
 }
 
-/// Pay for one more copy of `rest`; `None` once the bound is passed.
 fn charge(budget: &mut i64, rest: &[almide_ir::IrStmt]) -> Option<()> {
     *budget -= count_stmt_nodes(rest);
     (*budget >= 0).then_some(())

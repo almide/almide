@@ -1,11 +1,3 @@
-//! A variant constructor whose field is a list of tuples or of records
-//! (`Record(String, List[(String, T)])`, `Match(T, List[Arm])`) renders on the
-//! certified native render: the variant is a typed value there and releases
-//! the list with itself. The rule is the element's shape — a tuple or a
-//! record — so a field of another heap kind the variant's release does not
-//! cover (a map of heap values, a list of lists) is still refused whole, never
-//! built wrong. A map of scalar values is a constructor field there too.
-
 fn render(src: &str) -> Result<String, String> {
     let src = src.to_string();
     std::thread::Builder::new()

@@ -1,17 +1,3 @@
-// The HTTP call-handle core (#2631 native, #2633 wasm) — ONE definition of
-// the in-flight call (`http.start` / `poll` / `read_new` / `wait` / `cancel`
-// and the `_with_limits` streaming step), shared the way the client core is:
-// http_client_core.rs `include!`s this file, so the splice template inlines it
-// into runtime/rs/src/http.rs's flat module and the embedded wasm host
-// (almide-wasm-run) links the same text through the crate. The C-366
-// observables — the limit and cancel error texts, the close-on-end, the
-// UTF-8-safe `read_new` split — are equal on both lanes by shared code.
-//
-// Headers travel as `&[(String, String)]` and a finished response as
-// `HttpCallResponse` (its body the exact bytes); the AlmideMap / AlmideHttpResponse
-// wrappers stay in http.rs. No `use` lines: the includer's
-// `std::io::{Read, Write}` and `std::net::TcpStream` are in scope.
-
 /// The length of an incomplete UTF-8 sequence at the END of `b` (0..=3):
 /// the bytes from the last lead byte on, when that lead byte announces more
 /// bytes than follow it. Splitting just before a lead byte never changes
@@ -21,7 +7,7 @@ pub fn http_stream_incomplete_utf8_tail(b: &[u8]) -> usize {
     for back in 1..=b.len().min(4) {
         let byte = b[b.len() - back];
         if byte & 0xC0 == 0x80 {
-            continue; // continuation byte — keep looking for its lead
+            continue;
         }
         let want = match byte {
             0xC0..=0xDF => 2,
@@ -33,35 +19,6 @@ pub fn http_stream_incomplete_utf8_tail(b: &[u8]) -> usize {
     }
     0
 }
-
-// ── Call handle (#2631) ──
-//
-// `http.start` returns at once with an `HttpCall`: a worker thread dials,
-// writes the request and reads the response into the shared state below, and
-// the caller looks at it without blocking (`poll`, `read_new`), blocks for the
-// end (`wait`), or closes the connection (`cancel`). Two limits ride along,
-// both in milliseconds and both 0 = no limit:
-//   total_ms  a WALL CLOCK from `start`: dial, write, first byte and body all
-//             count. The worker's socket timeouts are clipped to it, and every
-//             `poll` / `read_new` / `wait` checks it too, so it fires even while
-//             the worker is stuck in a name lookup.
-//   idle_ms   the longest gap between two reads that bring bytes (the wait for
-//             the first byte counts) — the socket read timeout.
-// ALMIDE_HTTP_TIMEOUT_SECS is NOT read by a call that has limits: it is the
-// default of the calls that take none. Plain `request_stream` is such a call,
-// and it runs here too, as a CLASSIC call (`http_call_spawn_classic`): its
-// one bound is the client read timeout (ALMIDE_HTTP_TIMEOUT_SECS, 120 s by
-// default) between arrivals, which fires as C-328's timeout class.
-//
-// A body is complete only by its own framing: the Content-Length reached, the
-// terminal `0` chunk read, or — for a body framed by the close — the close.
-// A read that fails, or a close that comes, before that is C-328's protocol
-// class (`malformed or incomplete response from "<url>"`), the text the
-// buffered client gives a truncated response, never a silent `ok` with part of
-// the body (owner decision 2026-10-17: Go, Python requests, curl, reqwest and
-// fetch all report it). What arrived before the cut has been delivered. A finished call (answered, failed, timed out or
-// cancelled) has its socket shut down, so the server sees the close at once.
-// Dropping the last copy of the handle cancels it.
 
 pub struct AlmideHttpCallHead {
     status: i64,
@@ -106,8 +63,6 @@ impl AlmideHttpCallShared {
         self.state.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    /// End the call with `outcome` unless it already ended, and close the
-    /// connection either way.
     fn finish(&self, outcome: Result<(), String>) {
         let mut st = self.lock();
         if st.outcome.is_none() {
@@ -141,14 +96,12 @@ impl AlmideHttpCallShared {
         self.deadline.is_some_and(|d| std::time::Instant::now() >= d)
     }
 
-    /// The wall clock, checked from the caller's side.
     fn check_deadline(&self) {
         if self.past_deadline() {
             self.finish(Err(http_call_total_msg(self.total_ms)));
         }
     }
 
-    /// Block until `ready` holds or the call ends, never past the deadline.
     fn wait_until(&self, ready: impl Fn(&AlmideHttpCallState) -> bool) -> std::sync::MutexGuard<'_, AlmideHttpCallState> {
         let mut st = self.lock();
         loop {
@@ -218,10 +171,6 @@ pub fn http_call_decode(f: &mut HttpCallFraming, raw: &mut std::vec::Vec<u8>, ou
             Ok(false)
         }
         HttpCallFraming::Chunked { remaining, awaiting_size } => {
-            // Walk the buffer with a cursor and drop what was consumed ONCE:
-            // draining each size line, data run and CRLF off the front moved
-            // the rest of the buffer per chunk — bytes × chunks (the
-            // http.request_stream inspection, 2026-10-17).
             let mut at = 0;
             let done = http_call_decode_chunks(remaining, awaiting_size, raw, &mut at, out);
             raw.drain(..at);
@@ -230,8 +179,6 @@ pub fn http_call_decode(f: &mut HttpCallFraming, raw: &mut std::vec::Vec<u8>, ou
     }
 }
 
-/// The chunked framing from `raw[*at..]` on: decoded data appended to `out`,
-/// `*at` advanced past everything consumed; `Ok(true)` at the terminal chunk.
 fn http_call_decode_chunks(
     remaining: &mut usize,
     awaiting_size: &mut bool,
@@ -241,7 +188,6 @@ fn http_call_decode_chunks(
 ) -> Result<bool, String> {
     loop {
         if !*awaiting_size && *remaining == 0 {
-            // The CRLF that closes a chunk's data.
             if raw.len() - *at < 2 {
                 return Ok(false);
             }
@@ -272,11 +218,7 @@ fn http_call_decode_chunks(
     }
 }
 
-/// Split the head off `raw` once it is whole: status, header lines
-/// (wire order, repeats kept — the `request_response` rule) and framing. A
-/// 1xx interim head (`100 Continue`) is dropped and the next one awaited
-/// (#2824); a head past `HTTP_MAX_HEAD_BYTES` is an error.
-fn http_call_parse_head(raw: &mut std::vec::Vec<u8>) -> Result<Option<(AlmideHttpCallHead, HttpCallFraming)>, String> {
+fn http_call_parse_head(raw: &mut std::vec::Vec<u8>, head_request: bool) -> Result<Option<(AlmideHttpCallHead, HttpCallFraming)>, String> {
     let (section, status) = loop {
         let Some(idx) = raw.windows(4).position(|w| w == b"\r\n\r\n") else {
             return if raw.len() > HTTP_MAX_HEAD_BYTES { Err("head too large".to_string()) } else { Ok(None) };
@@ -289,22 +231,15 @@ fn http_call_parse_head(raw: &mut std::vec::Vec<u8>) -> Result<Option<(AlmideHtt
         }
     };
     let headers = http_head_fields(&section);
-    let chunked = http_fields_chunked(&headers);
-    let length = headers
-        .iter()
-        .find(|(k, _)| k.eq_ignore_ascii_case("content-length"))
-        .and_then(|(_, v)| v.trim().parse::<usize>().ok());
-    let framing = match (chunked, length) {
-        (true, _) => HttpCallFraming::Chunked { remaining: 0, awaiting_size: true },
-        (false, Some(n)) => HttpCallFraming::Length(n),
-        (false, None) => HttpCallFraming::UntilClose,
+    let framing = match http_body_length(head_request, status, &headers)? {
+        HttpBodyLength::Empty => HttpCallFraming::Length(0),
+        HttpBodyLength::Length(n) => HttpCallFraming::Length(n),
+        HttpBodyLength::Chunked => HttpCallFraming::Chunked { remaining: 0, awaiting_size: true },
+        HttpBodyLength::UntilClose => HttpCallFraming::UntilClose,
     };
     Ok(Some((AlmideHttpCallHead { status, headers }, framing)))
 }
 
-/// The socket timeout for the next blocking step: the idle limit (reads
-/// only) clipped to what is left of the wall clock. `Err` once the wall clock
-/// ran out.
 fn http_call_step_timeout(sh: &AlmideHttpCallShared, idle: bool) -> Result<Option<std::time::Duration>, String> {
     let left = match sh.deadline {
         Some(d) => {
@@ -324,8 +259,6 @@ fn http_call_step_timeout(sh: &AlmideHttpCallShared, idle: bool) -> Result<Optio
     Ok(t.map(|d| d.max(std::time::Duration::from_millis(1))))
 }
 
-/// Name the limit a read error ran into; any other error is `url`'s
-/// classified text.
 fn http_call_io_error(sh: &AlmideHttpCallShared, url: &str, e: &std::io::Error) -> String {
     if sh.past_deadline() {
         return http_call_total_msg(sh.total_ms);
@@ -344,9 +277,6 @@ fn http_call_run(
     headers: &[(String, String)],
 ) -> Result<(), String> {
     let u = http_prepare(method, url, headers)?;
-    // The dial (origin or proxy, #2819) is bounded by the wall clock: each
-    // address gets what is left of it, and the proxy handshakes read under
-    // the same clipped timeout.
     let (stream, route) = http_open_route(&u, &mut |host, port| {
         let left = || http_call_step_timeout(sh, false).unwrap_or(Some(std::time::Duration::from_millis(1)));
         let s = http_dial(host, port, &u.except, &left).map_err(|e| {
@@ -359,11 +289,7 @@ fn http_call_run(
     })
     .map_err(|e| if sh.past_deadline() { http_call_total_msg(sh.total_ms) } else { e })?;
     let request = http_request_bytes(method, &u, &route, body, headers);
-    // The control copy is what `cancel` shuts down. The timeouts go on the
-    // socket that is READ (`AlmideHttpCallSock::tcp`), never on this copy: on
-    // Windows `try_clone` is WSADuplicateSocket, and SO_RCVTIMEO set through
-    // the duplicate does not govern reads on the original handle, so an idle
-    // server outlived `idle_ms` there.
+    let head_request = method.eq_ignore_ascii_case("HEAD");
     let ctl = stream.try_clone().map_err(|e| format!("connection failed: {}", e))?;
     {
         let mut st = sh.lock();
@@ -376,11 +302,10 @@ fn http_call_run(
     if u.https {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            // The handshake reads under the idle limit, clipped to the clock.
             stream.set_read_timeout(http_call_step_timeout(sh, true)?).ok();
             let mut tls = make_tls_stream(&u.host, url, stream)
                 .map_err(|e| if sh.past_deadline() { http_call_total_msg(sh.total_ms) } else { e })?;
-            http_call_pump(sh, url, &mut tls, &request)
+            http_call_pump(sh, url, &mut tls, &request, head_request)
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -389,12 +314,10 @@ fn http_call_run(
         }
     } else {
         let mut s = stream;
-        http_call_pump(sh, url, &mut s, &request)
+        http_call_pump(sh, url, &mut s, &request, head_request)
     }
 }
 
-/// The stream a call reads and writes, and the TCP socket under it — the one
-/// the per-step timeouts must be set on (see `http_call_run`).
 trait AlmideHttpCallSock: std::io::Read + std::io::Write {
     fn tcp(&self) -> &std::net::TcpStream;
 }
@@ -417,6 +340,7 @@ fn http_call_pump<S: AlmideHttpCallSock>(
     url: &str,
     s: &mut S,
     request: &[u8],
+    head_request: bool,
 ) -> Result<(), String> {
     let malformed = |_: String| http_error_text(HttpErrorClass::Protocol, url);
     s.tcp().set_write_timeout(http_call_step_timeout(sh, false)?).ok();
@@ -434,8 +358,6 @@ fn http_call_pump<S: AlmideHttpCallSock>(
                 if sh.lock().outcome.is_some() {
                     return Err(HTTP_CALL_CANCELLED.to_string());
                 }
-                // A peer that closes without TLS close_notify after a body
-                // framed by the close itself has answered completely (#1592).
                 if e.kind() == std::io::ErrorKind::UnexpectedEof && matches!(framing, Some(HttpCallFraming::UntilClose)) {
                     return Ok(());
                 }
@@ -443,8 +365,6 @@ fn http_call_pump<S: AlmideHttpCallSock>(
             }
         };
         if n == 0 {
-            // A close before the framing is complete is a truncated body (see
-            // the header); only a body framed by the close ends here whole.
             return match framing {
                 Some(HttpCallFraming::UntilClose) => Ok(()),
                 _ => Err(http_error_text(HttpErrorClass::Protocol, url)),
@@ -452,7 +372,7 @@ fn http_call_pump<S: AlmideHttpCallSock>(
         }
         raw.extend_from_slice(&buf[..n]);
         if framing.is_none() {
-            let Some((head, f)) = http_call_parse_head(&mut raw).map_err(malformed)? else {
+            let Some((head, f)) = http_call_parse_head(&mut raw, head_request).map_err(malformed)? else {
                 continue;
             };
             let mut st = sh.lock();
@@ -511,7 +431,6 @@ pub fn http_call_spawn_classic(
     http_call_spawn_with(method, url, body.as_ref(), headers, (0, idle_ms), true)
 }
 
-// The request body is bytes and is sent exactly as given (#4744).
 fn http_call_spawn_with(
     method: &str,
     url: &str,

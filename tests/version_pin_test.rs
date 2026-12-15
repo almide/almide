@@ -1,12 +1,3 @@
-//! `[package].almide` compiler-version pin (roadmap: compiler-version-pin).
-//!
-//! All checks go through the env-free `check_compiler_version_with(project,
-//! skip)` core — process env is process-GLOBAL, and parallel `cargo test`
-//! threads racing on `set_var`/`remove_var` made env-reading sibling tests
-//! flaky (the recurring `check_rejects_malformed_pin` CI failure). The thin
-//! env-reading wrapper `check_compiler_version` stays untested here by design:
-//! it only reads the var and delegates.
-
 use almide::project::{parse_toml, check_compiler_version_with, Package, Project};
 
 fn write_toml(dir: &std::path::Path, body: &str) -> std::path::PathBuf {
@@ -21,6 +12,7 @@ fn mk_project(almide_min: Option<&str>) -> Project {
             name: "t".into(),
             version: "0.1.0".into(),
             almide_min: almide_min.map(String::from),
+            repository: None,
         },
         dependencies: vec![],
         permissions: vec![],
@@ -59,7 +51,6 @@ fn parse_omitted_field_is_none() {
 
 #[test]
 fn check_passes_on_sufficient_version() {
-    // Installed version is env!("CARGO_PKG_VERSION"). Pin it to 0.0.1 → always OK.
     let p = mk_project(Some("0.0.1"));
     assert!(check_compiler_version_with(&p, false).is_ok());
 }
@@ -93,8 +84,6 @@ fn check_rejects_malformed_pin() {
 
 #[test]
 fn check_skip_bypasses_malformed_pin() {
-    // The bypass short-circuits BEFORE pin parsing — same as the wrapper with
-    // ALMIDE_SKIP_VERSION_CHECK set.
     let p = mk_project(Some("not-a-version"));
     assert!(check_compiler_version_with(&p, true).is_ok());
 }

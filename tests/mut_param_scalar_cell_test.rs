@@ -1,11 +1,3 @@
-//! #5300: a scalar module `var` (or a scalar local a closure shares) handed to
-//! a `mut` parameter. Each lives in a `Cell`; the standard native codegen
-//! passed `&mut cell.get()`, a copy, and the callee's write was lost with no
-//! error. That codegen is what `almide run` ships when the verified render
-//! walls the program, so its Rust (`almide emit`) is built here directly too.
-//! A write made before an err that then propagates is held here as well: wasm
-//! and the verified render dropped it for a module variable.
-//! spec/lang/mut_param_scalar_module_var_test.almd has the single-file shapes.
 use std::path::Path;
 use std::process::{Command, Output};
 
@@ -18,7 +10,6 @@ fn text(out: &Output) -> String {
     format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
 }
 
-/// The output of the standard codegen's Rust for `source`, built with `flags`.
 fn standard(dir: &Path, source: &str, flags: &[&str]) -> Output {
     let emitted = almide(dir, &["emit", source]);
     assert!(emitted.status.success(), "{}", text(&emitted));
@@ -30,8 +21,6 @@ fn standard(dir: &Path, source: &str, flags: &[&str]) -> Output {
     Command::new(&exe).output().unwrap()
 }
 
-/// `main` (with `m` beside it) prints `expected` as the standard codegen
-/// builds it, as `run` builds it on native, and on wasm.
 fn prints_everywhere(main: &str, m: &str, expected: &str) {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir(dir.path().join("src")).unwrap();
@@ -48,8 +37,6 @@ fn prints_everywhere(main: &str, m: &str, expected: &str) {
     }
 }
 
-/// The issue's program: the list of module variables makes the verified render
-/// wall it, so `run` takes the standard codegen.
 #[test]
 fn a_walled_program_keeps_the_write() {
     prints_everywhere(
@@ -96,8 +83,6 @@ fn own_up() -> Int = {
 fn own_fails() -> Int! = fails(own, true)! + 1
 "#;
 
-/// A variable of one module and a callee of another, each way round: scalars
-/// and heap values, a callee's answer, a field, and a shared local.
 #[test]
 fn a_callee_in_another_module_writes_it() {
     prints_everywhere(
@@ -146,11 +131,6 @@ effect fn main() -> Unit = {
     );
 }
 
-/// C-132, "a write made before the err stays visible", where the err leaves
-/// the caller by `!`: a module variable outlives the caller, and so does a
-/// captured local of the closure the err leaves. A nested place of the
-/// caller's own `mut` parameter lost the write for another reason (the err
-/// arm stored into the ok arm's temporary).
 #[test]
 fn a_write_before_a_propagated_err_stays() {
     prints_everywhere(

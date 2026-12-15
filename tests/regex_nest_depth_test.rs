@@ -1,10 +1,3 @@
-//! #4195: `regex.compile` of a pattern nested far past the 250-group limit
-//! answers `err` on both targets. Native used to run the recursive parser
-//! on the pattern it had just refused, and 50 000 nested groups overflowed
-//! the stack (`Error: stack overflow`, exit 1) where wasm returned the err.
-//!
-//! Control: a depth inside the limit compiles and matches on both targets.
-
 use std::process::Command;
 
 fn run(src: &str, target: &str) -> (Option<i32>, String, String) {

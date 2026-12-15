@@ -1,19 +1,3 @@
-//! Rows `anchor.memory-shape` and `anchor.count-word-writes`: the two
-//! refusals the bounds rules stand on, each judged over an ENUMERATED matrix
-//! rather than a list of cases.
-//!
-//! memory-shape: every module of one or two memories, each declared or
-//! imported, shared or not, 32- or 64-bit, is decoded; exactly the module of
-//! one unshared 32-bit memory is judged, every other is refused for the first
-//! memory that breaks the shape.
-//!
-//! count-word-writes: every plain store operator of the instruction set, at
-//! every static start 0..=16 bytes from a list block (as the store's offset
-//! and as a constant added to the address), and the bulk writes (fill, copy)
-//! from the same starts, placed between a bounds check and its access: a
-//! write whose bytes meet the count word (bytes 4..8) is refused, every
-//! other write is accepted. The function and import names are fresh.
-
 #[path = "../../../tests/support/novel.rs"]
 mod novel;
 mod common;
@@ -48,7 +32,6 @@ fn novel_every_memory_shape_is_judged_only_when_it_is_one_plain_memory() {
     let mut shapes: Vec<Vec<Mem>> = all.iter().map(|m| vec![*m]).collect();
     for a in &all {
         for b in &all {
-            // A text module lists its imports before its definitions.
             if !(b.imported && !a.imported) {
                 shapes.push(vec![*a, *b]);
             }
@@ -75,12 +58,9 @@ fn novel_every_memory_shape_is_judged_only_when_it_is_one_plain_memory() {
             (r, w) => panic!("{text}: expected {w:?}, got {:?}", r.map(|b| b.len())),
         }
     }
-    // One plain memory, declared or imported.
     assert_eq!((judged, refused), (2, shapes.len() - 2));
 }
 
-/// The `xs[i]` read of check.rs with `write` (of `n` instructions) between
-/// the guard and the access. Local 0 is the list block, local 3 an i32.
 fn judged(write: &str, n: usize) -> Result<Report, String> {
     let body = format!(
         "local.get 1
@@ -98,9 +78,7 @@ fn judged(write: &str, n: usize) -> Result<Report, String> {
 
 #[test]
 fn novel_every_write_meeting_the_count_word_is_refused_and_no_other() {
-    // The count word: bytes 4..8 of the block.
     const WORD: (i64, i64) = (4, 8);
-    // (operator, value pushed, bytes written)
     let stores: [(&str, &str, i64); 9] = [
         ("i32.store", "i32.const 0", 4),
         ("i64.store", "i64.const 0", 8),
@@ -119,7 +97,6 @@ fn novel_every_write_meeting_the_count_word_is_refused_and_no_other() {
             cases.push((format!("local.get 0 {val} {op} offset={start}"), 3, meets));
             cases.push((format!("local.get 0 i32.const {start} i32.add {val} {op}"), 5, meets));
         }
-        // A bulk write has no static extent: it runs on from its start.
         let meets = start < WORD.1;
         cases.push((format!("local.get 0 i32.const {start} i32.add i32.const 0 local.get 3 memory.fill"), 6, meets));
         cases.push((format!("local.get 0 i32.const {start} i32.add local.get 3 local.get 3 memory.copy"), 6, meets));

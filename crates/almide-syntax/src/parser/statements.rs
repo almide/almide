@@ -9,12 +9,6 @@ impl Parser {
         if self.check(TokenType::Var) { return self.parse_var_stmt(); }
         if self.check(TokenType::Guard) { return self.parse_guard_stmt(); }
 
-        // name = value (simple assignment). The target may be an UPPERCASE
-        // name too: module globals follow the LIMIT/COUNT convention, and the
-        // Ident-only lookahead sent `COUNT = 1` down the expression path to
-        // die as "Assignments return Unit" (diagnostic sweep 2026-08-18). A
-        // TypeName target that is not an assignable binding is the checker's
-        // E003/E009 to report, with the assignment shape intact.
         let assign_target = self.check(TokenType::Ident) || self.check(TokenType::TypeName);
         if assign_target
             && self.peek_at(1).map(|t| &t.token_type) == Some(&TokenType::Eq)
@@ -23,11 +17,6 @@ impl Parser {
             return self.parse_assign_stmt();
         }
 
-        // A place assignment (#3064): `xs[i] = v`, `obj.field = v`, and the
-        // nested targets GRAMMAR.md lists — `o.inner.xs = v`, `o.m[k] = v`.
-        // A field name may be any token `expect_any_name` accepts (ident,
-        // TypeName, or a soft keyword) so `obj.ok = v` routes here, exactly
-        // as `obj.ok` reads in expression position.
         if assign_target
             && matches!(self.peek_at(1).map(|t| &t.token_type), Some(TokenType::LBracket | TokenType::Dot))
         {
@@ -45,9 +34,6 @@ impl Parser {
         let span = self.current_span();
         self.expect(TokenType::Let)?;
 
-        // `let mut x = …` (Rust): one error, then the binding parses as the
-        // `var` it means — dropped, every later read of `x` was also an
-        // `undefined variable`.
         if self.check(TokenType::Mut) && self.peek_at(1).is_some_and(|t| t.token_type == TokenType::Ident) {
             let diag = self.diag_error(
                 "'let mut' is not valid in Almide",
@@ -59,9 +45,6 @@ impl Parser {
             return self.parse_var_rest(span);
         }
 
-        // `let` alone on its line, the bindings on the lines below and a
-        // closing `in` (Haskell / OCaml layout). Named here: "Expected
-        // identifier (got Newline)" says nothing about what to write.
         if self.check(TokenType::Newline) {
             let tok = self.current().clone();
             let diag = self.diag_error(
@@ -73,10 +56,6 @@ impl Parser {
             return Err(format!("'let' without a binding name at line {}:{}", tok.line, tok.col));
         }
 
-        // Detect `let rec name(args) = ...` (OCaml / SML / F#). Almide
-        // doesn't need `rec` — top-level fns are recursive by default.
-        // Only when a name follows: `let rec = …` / `let rec: T = …` bind a
-        // local called `rec` (#2643).
         let names_after = self.peek_at(1).is_some_and(|t| t.token_type == TokenType::Ident);
         if self.check(TokenType::Ident) && self.current().value == "rec" && names_after {
             let tok = self.current().clone();
@@ -89,12 +68,6 @@ impl Parser {
             return Err(format!("'let rec' is not valid in Almide at line {}:{}", tok.line, tok.col));
         }
 
-        // Record destructuring: let { a, b } = expr. This form is shorthand
-        // only — each name becomes BOTH the field label and a usable local — so
-        // it stays `expect_ident`: a soft-keyword local (`let { ok } = …`) could
-        // be bound but never read (in value position `ok` is the constructor),
-        // so accepting it would only enable a dead binding. Soft keywords are
-        // names in label/member position (`{ ok: … }`, `.ok`), not as bindings.
         if self.check(TokenType::LBrace) {
             let pattern = self.parse_destructure_record()?;
             self.expect(TokenType::Eq)?;
@@ -103,7 +76,6 @@ impl Parser {
             return Ok(Stmt::LetDestructure { pattern, value, mutable: false, span: Some(span) });
         }
 
-        // Tuple destructuring: let (a, b) = expr
         if self.check(TokenType::LParen) {
             let pattern = self.parse_destructure_tuple()?;
             self.expect(TokenType::Eq)?;
@@ -112,7 +84,6 @@ impl Parser {
             return Ok(Stmt::LetDestructure { pattern, value, mutable: false, span: Some(span) });
         }
 
-        // Detect `let mut` (Rust style)
         if self.check(TokenType::Mut) {
             return Err(self.check_hint_or_err(
                 Some(TokenType::Mut), super::hints::HintScope::Block,
@@ -120,7 +91,6 @@ impl Parser {
             ));
         }
 
-        // Allow `let _ = expr`
         let name = if self.check(TokenType::Underscore) {
             self.advance();
             sym("_")
@@ -136,13 +106,6 @@ impl Parser {
         self.expect(TokenType::Eq)?;
         self.skip_newlines();
         let value = self.parse_expr()?;
-        // Detect `let x = expr in <body>` (OCaml/Haskell). Almide lets chain
-        // by newline/semicolon inside a block — no `in` keyword.
-        // Look across an intervening newline so dojo-observed forms like
-        //     let abs_n = int.abs(n)
-        //       in if abs_n == 0 ...
-        // also trigger the let-in diagnostic instead of falling through to
-        // a generic "Expected expression (got In 'in')" parse error.
         self.skip_newlines_if_followed_by(TokenType::In);
         if self.check(TokenType::In) {
             let diag = self.diag_error(
@@ -151,22 +114,11 @@ impl Parser {
                 "let ... in",
             ).with_code("E049");
             let diag = match self.letin_deletion_span() {
-                // Machine-applicable: `in` is not a keyword in Almide at
-                // all, and the body it introduces is already the
-                // newline-chained continuation. Deleting the token yields
-                // the identical program — nothing is decided for the author.
                 Some((line, col, end_col)) => diag.with_machine_fix(line, col, end_col, ""),
-                // No exact span (the `in` is the last token) — keep the
-                // display-only snippet rather than guess a range.
                 None => diag.with_try("let x = 1\nlet y = 2\nx + y"),
             };
             self.errors.push(diag);
-            // Recover: consume `in` and the trailing expression so the partial
-            // `Stmt::Let { name, value }` survives in the AST. This lets
-            // downstream diagnostics (E001 fn-body Unit-leak) cite the actual
-            // binding name in their try: snippet, instead of falling back to
-            // a generic <computation> placeholder.
-            self.advance(); // consume `in`
+            self.advance();
             self.skip_newlines();
             let _orphan = self.parse_expr();
         }
@@ -182,7 +134,6 @@ impl Parser {
         self.parse_var_rest(span)
     }
 
-    /// A `var` binding after its keyword: `name[: T] = value`.
     fn parse_var_rest(&mut self, span: Span) -> Result<Stmt, String> {
         let name = self.expect_ident()?;
         let ty = if self.check(TokenType::Colon) {
@@ -200,9 +151,6 @@ impl Parser {
     fn parse_guard_stmt(&mut self) -> Result<Stmt, String> {
         let span = self.current_span();
         self.expect(TokenType::Guard)?;
-        // `guard let name = scrutinee else { … }` — Swift-style: name binds the unwrapped
-        // value for the rest of the block (the frontend desugars the block tail into a
-        // Some/Ok match). The scrutinee is followed by `else`, so a full expr is fine.
         if self.check(TokenType::Let) || self.check(TokenType::Var) {
             return self.parse_guard_let_rest(span);
         }
@@ -223,14 +171,6 @@ impl Parser {
         Ok(Stmt::Assign { name, value, span: Some(span) })
     }
 
-    /// Parse `root(.field | [index])+ = value` when the tokens spell one;
-    /// restore and return `None` otherwise (a call, a comparison, a read).
-    ///
-    /// Supported targets: a chain of fields, optionally ending in ONE index —
-    /// `s.f`, `o.inner.xs`, `xs[i]`, `o.m[k]`. An index anywhere but last
-    /// (`xs[i].f = v`, `g[i][j] = v`) would need the element read back out of
-    /// its container and written again; it is refused here, at the target,
-    /// with the rewrite spelled out.
     fn try_parse_place_assign(&mut self) -> Result<Option<Stmt>, String> {
         let saved = self.pos;
         let saved_errors = self.errors.len();
@@ -280,7 +220,7 @@ impl Parser {
             let tok = self.current().clone();
             return Err(format!("{} at line {}:{}", msg, tok.line, tok.col));
         }
-        self.advance(); // '='
+        self.advance();
         self.skip_newlines();
         let value = self.parse_expr_ascribed()?;
         let span = Some(span);
@@ -312,10 +252,6 @@ impl Parser {
         Ok(Pattern::Tuple { elements })
     }
 
-    /// `const y = …` / `val y = …` (JS / Kotlin / Scala) in a body: one error
-    /// naming `let`, and the token reads as `let`, so `y` is bound — before,
-    /// `const` read as an undefined variable and `y = …` as an assignment to
-    /// an undefined binding.
     fn respell_local_const(&mut self) -> bool {
         let tok = self.current();
         if tok.token_type != TokenType::Ident || !matches!(tok.value.as_str(), "const" | "val") { return false; }

@@ -1,13 +1,3 @@
-//! v1 walls, round 22 (family B): a heap-result `if` chain is lowered once
-//! per level. A nested `if` arm that declined used to be retried by a second
-//! router on the same arm, so one declining arm deep in a chain cost 2^depth
-//! lowerings: a 34-arm string match in arlk's hol.almd never finished, and the
-//! 28-arm chain below took more than 40 s at 14 arms before the fix.
-//!
-//! The arms are the shape hol's `command` walled on when this was found (a
-//! `!` call through a `mut` param, then a guard raising `err`). The test
-//! bounds the time the native render takes, whether it renders or walls.
-
 use std::sync::mpsc;
 use std::time::Duration;
 

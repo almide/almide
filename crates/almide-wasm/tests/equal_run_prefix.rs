@@ -1,15 +1,3 @@
-//! #5021 — the equal-run prefix (src/equal_run.rs): a loop that walks two
-//! byte windows while they agree takes up to eight of its steps at once,
-//! and then runs itself from where the prefix stopped.
-//!
-//! The claim is that the program does the same. Every case runs on the wasm
-//! leg (with the prefix) and on the interpreter (which has none), and pins
-//! the text: where the run ends for every length and every position of the
-//! first difference, at each limit, at the buffer's end, and where the loop
-//! aborts. The prefix's presence is read from the fn's own bytes (`i64.ctz`
-//! is the op's instruction), so a loop the pass must leave alone is checked
-//! to have none.
-
 mod harness;
 use harness::run_wasm;
 
@@ -18,8 +6,6 @@ fn emit(name: &str, src: &str) -> Vec<u8> {
     almide_wasm::emit_program(&ir).expect("emits")
 }
 
-/// How many `i64.ctz` the exported fn `name` holds: one per prefix (the op's
-/// own instruction; nothing else an entry fn of these programs does emits it).
 fn prefixes(bytes: &[u8], name: &str) -> usize {
     use wasmparser::{ExternalKind, Operator, Parser, Payload, TypeRef};
     let (mut imported, mut index, mut bodies) = (0u32, None, Vec::new());
@@ -51,7 +37,6 @@ fn prefixes(bytes: &[u8], name: &str) -> usize {
     bodies[(index - imported) as usize]
 }
 
-/// Both legs, the pinned text, and the number of prefixes in each named fn.
 fn check(name: &str, src: &str, expected: &str, fns: &[(&str, usize)]) {
     let bytes = emit(name, src);
     for (f, want) in fns {
@@ -64,9 +49,6 @@ fn check(name: &str, src: &str, expected: &str, fns: &[(&str, usize)]) {
     assert_eq!(run.stdout, expected, "{name}: both legs agree on the wrong text");
 }
 
-/// The kernel's shape: two limits and two indices into one buffer. For every
-/// distance and every length of agreement from 0 to 40, the run ends at the
-/// first difference — before, inside and after an 8-byte step.
 #[test]
 fn the_run_ends_at_the_first_difference_wherever_it_is() {
     check(
@@ -105,9 +87,6 @@ fn main() -> Unit = {
     );
 }
 
-/// Each limit stops the run where the loop's own test would: a cap on the
-/// counter, a bound on an index, and the end of the buffer, at every
-/// remainder of 8 — the bytes agree past all of them.
 #[test]
 fn each_limit_stops_the_run_at_its_own_step() {
     check(
@@ -148,9 +127,6 @@ fn main() -> Unit = {
     );
 }
 
-/// An index that leaves its buffer ABORTS, as the loop always did: the
-/// prefix answers 0 there and the loop itself meets the index. The bytes
-/// agree up to the end, and nothing but the buffer's end bounds the walk.
 #[test]
 fn an_index_past_the_end_still_aborts() {
     let src = |start: &str| {
@@ -185,8 +161,6 @@ fn main() -> Unit = {{
     }
 }
 
-/// Two buffers, a counter that starts above zero and is read after the loop,
-/// a `<=` limit, a mirrored `>` limit and a conjunct that reads no counter.
 #[test]
 fn two_buffers_and_the_other_spellings_of_a_limit() {
     check(
@@ -214,11 +188,6 @@ fn main() -> Unit = {
     );
 }
 
-/// The ends of `Int`. A bound within 7 of the smallest Int makes `R - 7`
-/// wrap to a huge value, and a counting side within 8 of its bound has no
-/// whole step left: in both the prefix must not run, and the loop answers
-/// as it always did. A bound that is the largest Int is an ordinary one.
-/// (No case here makes the program itself overflow.)
 #[test]
 fn a_limit_at_either_end_of_int_is_not_stepped_over() {
     check(
@@ -254,9 +223,6 @@ fn main() -> Unit = {
     );
 }
 
-/// Windows of ONE buffer that overlap (the second starts 1, 3 and 8 bytes
-/// after the first), an index that subtracts, and a counter that is a
-/// module-level variable read after the loop.
 #[test]
 fn overlapping_windows_and_a_subtracting_index() {
     check(
@@ -294,10 +260,6 @@ fn main() -> Unit = {
     );
 }
 
-/// What keeps its loop as it is: a body that does more than count, a step
-/// of 2, a compare that is not the last conjunct, a list, an index the
-/// counter enters twice, a limit whose bound calls. Each still answers as
-/// the interpreter does.
 #[test]
 fn a_loop_that_is_not_an_equal_run_gets_no_prefix() {
     check(

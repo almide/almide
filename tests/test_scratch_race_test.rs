@@ -1,16 +1,3 @@
-//! #1877: `almide test` keyed its scratch wasm module and native worker dir
-//! on the test file's RELATIVE path under one shared temp dir, so two
-//! invocations on same-named files from different directories wrote the same
-//! `x_test_almd.wasm` and whichever wrote first ran wasmtime on the OTHER
-//! file's module — a failing file printed "All 1 test file(s) passed".
-//!
-//! The race window is the gap between the write and wasmtime opening the
-//! file, a few milliseconds, so one pair of processes hits it a few percent
-//! of the time; eight processes over eight rounds make a wrong verdict near
-//! certain on the pre-fix binary while the fixed binary (per-run root, keyed
-//! on the absolute path) can never share a path and is deterministically
-//! green.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -28,7 +15,6 @@ fn fresh_root(tag: &str) -> PathBuf {
     root
 }
 
-/// Write `x_test.almd` with `body` into `dir` and return the dir.
 fn case_dir(root: &Path, name: &str, body: &str) -> PathBuf {
     let dir = root.join(name);
     std::fs::create_dir_all(&dir).expect("case dir");
@@ -36,8 +22,6 @@ fn case_dir(root: &Path, name: &str, body: &str) -> PathBuf {
     dir
 }
 
-/// Run `almide test x_test.almd` from inside `dir` (the RELATIVE name is
-/// what the pre-fix harness keyed on), returning (success, stderr).
 fn run_test_in(dir: &Path) -> (bool, String) {
     let out = Command::new(almide_bin())
         .args(["test", "x_test.almd"])
@@ -47,8 +31,6 @@ fn run_test_in(dir: &Path) -> (bool, String) {
     (out.status.success(), String::from_utf8_lossy(&out.stderr).into_owned())
 }
 
-/// Every verdict from `rounds` rounds of `pairs` concurrent (passing,
-/// failing) same-named pairs, as (expected_pass, actual_pass, stderr).
 fn race(root: &Path, rounds: usize, pairs: usize) -> Vec<(bool, bool, String)> {
     let mut verdicts = Vec::new();
     for _ in 0..rounds {

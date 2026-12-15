@@ -1,12 +1,3 @@
-//! Novel-item tests for the decision-site rows that cite the bugs-final fixes
-//! (#4815 #4816 #4819 #4820 #4823 #4824 #4829 #4840 #4841), re-read against
-//! the merged tree (proofs/decision-sites.toml, batch 1a). Each test builds its
-//! subject from tests/support/novel.rs — a fresh name, a fresh module, or every
-//! declared item enumerated at run time — shows it refused (or decided as the
-//! row says), carries its positive control, and is its row's `control_test`.
-//!
-//! Programs are written as templates with `@X@` holes (`fill`), so no Almide
-//! brace is ever a Rust format brace.
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -52,7 +43,6 @@ fn manifest(extra: &str) -> String {
 const PRINTS: &str = "\n[permissions]\nallow = [\"IO.stdout\"]\n";
 const PRINTS_AND_READS: &str = "\n[permissions]\nallow = [\"IO.stdout\", \"FS.read\"]\nfs = { read = [\"*\"] }\n";
 
-/// `<scratch>/proj/` with `almide.toml` = `manifest` and `files` under it.
 struct Tree {
     _td: tempfile::TempDir,
     root: PathBuf,
@@ -70,8 +60,6 @@ fn tree(manifest: &str, files: &[(&str, String)]) -> Tree {
     Tree { _td: td, root, proj }
 }
 
-/// `args` run from inside the project (`{main}` = `src/main.almd`) and from
-/// its parent (`{main}` = `proj/src/main.almd`).
 fn both_sides(t: &Tree, args: &[&str]) -> Vec<(String, Output)> {
     let mut out = Vec::new();
     for (side, cwd, main) in [("inside", &t.proj, "src/main.almd"), ("outside", &t.root, "proj/src/main.almd")] {
@@ -100,9 +88,6 @@ fn admitted(what: &str, o: &Output) {
     assert!(o.status.success(), "{what}: control refused:\n{}", text(o));
 }
 
-/// Two characters per contiguous run of `pred` over all of Unicode: the run's
-/// first and its last. Enumerated at run time from the table the site reads,
-/// so a range added to the table after this test was written is covered.
 fn run_ends(pred: impl Fn(char) -> bool) -> Vec<char> {
     let mut out = Vec::new();
     let mut prev: Option<char> = None;
@@ -126,15 +111,10 @@ fn run_ends(pred: impl Fn(char) -> bool) -> Vec<char> {
     out
 }
 
-/// The characters E101 refuses raw (C-418's table less TAB/LF/CR). NUL is
-/// left out: a raw NUL is refused too, but it is not a character a text
-/// editor or a reviewer handles, and it says nothing a neighbour does not.
 fn hidden_chars() -> Vec<char> {
     run_ends(|c| c != '\0' && almide_lang::lexer::is_hidden_source_char(c))
 }
 
-/// The files of a fresh module with a fresh fn that reads a file
-/// (`FS.read`), and of an entry that reaches it only through the module.
 fn fs_through_a_fresh_module() -> Vec<(String, String)> {
     let (m, f) = (novel::module(), novel::ident("reach"));
     let module = fill("import fs\n\neffect fn @F@(p: String) -> String = fs.read_text(p)!\n", &[("@F@", &f)]);
@@ -147,12 +127,6 @@ fn tree_owned(manifest: &str, files: &[(String, String)]) -> Tree {
     tree(manifest, &borrowed)
 }
 
-// ── [permissions] gate ──────────────────────────────────────────────────
-
-/// perm.allow-gate (#4815): a capability reached only through a fresh user
-/// module is refused by every route that judges the program — check, check
-/// --json, check --effects (now the whole-program gate), run and emit — from
-/// inside and outside the project. Control: granting `FS` admits it.
 #[test]
 fn novel_allow_gate_refuses_a_capability_reached_through_a_fresh_module() {
     let files = fs_through_a_fresh_module();
@@ -172,10 +146,6 @@ fn novel_allow_gate_refuses_a_capability_reached_through_a_fresh_module() {
     admitted("check with FS granted", &inside(&t, &["check", "{main}"]));
 }
 
-/// perm.check-route-gate (#4815): `almide check` judges the whole program —
-/// a fresh module's capability and a fresh module's process command outside
-/// `[permissions] proc` — from inside and outside the project. Control: the
-/// listed command checks clean (check never runs it).
 #[test]
 fn novel_check_judges_a_fresh_module_against_the_entrys_manifest() {
     let files = fs_through_a_fresh_module();
@@ -195,12 +165,6 @@ fn novel_check_judges_a_fresh_module_against_the_entrys_manifest() {
     admitted("check of a listed command", &inside(&t, &["check", "{main}"]));
 }
 
-/// perm.check-effects-gate (#4815): `check --effects` runs the whole-program
-/// gate, so a capability reached only through a fresh imported module is
-/// refused there too (the per-fn report reads the entry's IR alone).
-/// Control: granted, it reports `Permissions OK`.
-/// A fresh module with one fn that reaches `fs` and one that reaches
-/// nothing; the entry calls only the second.
 fn fs_in_a_fresh_module_the_entry_never_calls() -> Vec<(String, String)> {
     let (m, f, g) = (novel::module(), novel::ident("reach"), novel::ident("label"));
     let module = fill("import fs\n\neffect fn @F@(p: String) -> String = fs.read_text(p)!\n\nfn @G@() -> String = \"novel\"\n", &[("@F@", &f), ("@G@", &g)]);
@@ -265,10 +229,6 @@ fn novel_check_effects_refuses_a_capability_of_a_fresh_imported_module() {
     assert!(text(&o).contains("Permissions OK"), "{}", text(&o));
 }
 
-/// perm.allow-vocabulary (#4829, #4815): a fresh name in `allow` is no
-/// capability and is refused — on every route, from inside the project (the
-/// manifest gate) and from outside it (the entry's manifest, read by the one
-/// reader). Control: a declared parent name checks clean.
 #[test]
 fn novel_a_fresh_capability_name_is_refused_on_every_route() {
     let fresh = novel::ident("Cap");
@@ -292,10 +252,6 @@ fn novel_a_fresh_capability_name_is_refused_on_every_route() {
     }
 }
 
-/// perm.empty-allow-deny-all: `allow = []` grants nothing, so a fresh fn's
-/// standard output is a capability violation on every route and side; an
-/// absent `allow` grants nothing either (ADR-0041 D12) and `IO.stdout`
-/// grants it (the control).
 #[test]
 fn novel_an_empty_allow_refuses_every_capability_a_fresh_fn_reaches() {
     let f = novel::ident("say");
@@ -320,12 +276,6 @@ fn novel_an_empty_allow_refuses_every_capability_a_fresh_fn_reaches() {
     admitted("check with IO.stdout granted", &inside(&t, &["check", "{main}"]));
 }
 
-/// perm.manifest-lookup: the manifest that governs an entry is the nearest at
-/// or above it, and only else the working directory's. The entry sits two
-/// fresh directories below its project; the working directory holds a
-/// manifest that grants everything. From outside, the entry's own `allow =
-/// ["IO"]` still refuses its file read. Control: an entry with no project of
-/// its own is governed by the working directory's manifest.
 #[test]
 fn novel_the_nearest_manifest_above_a_fresh_entry_governs_it() {
     let (a, b) = (novel::path_segment(), novel::path_segment());
@@ -346,17 +296,10 @@ fn novel_the_nearest_manifest_above_a_fresh_entry_governs_it() {
         refused(&format!("outside: almide {}", args.join(" ")), &o, &["capability violation"]);
         assert!(!text(&o).contains("outer"), "the file was read:\n{}", text(&o));
     }
-    // Control: no project of its own — the working directory's governs.
     put(&t.root.join("loose/main.almd"), &prog);
     admitted("an entry with no project under the cwd's manifest", &run(&t.root, &["check", "loose/main.almd"]));
 }
 
-/// manifest.parse-failure-dropped (#4829): a manifest the reader refuses in a
-/// fresh way — a hyphenated fresh name, a fresh `native` that is not a list,
-/// a fresh `[trust].media` that is not a table — governs the command all the
-/// same: from outside the project every route ends with its error and the
-/// program never runs. Control: the same project with a manifest that parses
-/// is governed by it (refused by `allow`, then admitted by a grant).
 #[test]
 fn novel_a_manifest_that_does_not_parse_refuses_every_route_from_outside() {
     let secret = novel::ident("secret");
@@ -391,15 +334,9 @@ fn novel_a_manifest_that_does_not_parse_refuses_every_route_from_outside() {
     assert!(text(&o).contains(&secret), "{}", text(&o));
 }
 
-/// manifest.gate-check-manifest (#4829): before any command, a fresh
-/// unknown `allow` name is refused ON ITS LINE (`almide.toml:<n>:`) by the
-/// one manifest check — from inside the project (the dispatch gate) and from
-/// outside it (the governing reader runs the same check). Control: a known
-/// name passes the gate.
 #[test]
 fn novel_the_manifest_gate_refuses_a_fresh_allow_name_on_its_line() {
     let fresh = novel::ident("Cap");
-    // Line 6: [package] (1-3), blank (4), [permissions] (5), allow (6).
     let m = manifest(&format!("\n[permissions]\nallow = [\"{fresh}\"]\n"));
     let main = "fn main() -> Unit = println(\"hi\")\n".to_string();
     let t = tree(&m, &[("src/main.almd", main.clone()), ("src/main_test.almd", "test \"t\" {\n  assert(true)\n}\n".to_string())]);
@@ -413,11 +350,6 @@ fn novel_the_manifest_gate_refuses_a_fresh_allow_name_on_its_line() {
     admitted("a known name", &inside(&t, &["check", "{main}"]));
 }
 
-/// manifest.permission-list-shape: every list key (`allow`, `proc`, `fs`,
-/// `native`, `[trust].owners`) written as a fresh value of any other TOML
-/// shape is refused on its line by the reader, never read as empty; the
-/// gate refuses it on the command line from both sides. Control: the
-/// array-of-strings spelling is not refused for its shape.
 #[test]
 fn novel_a_permission_list_of_another_shape_is_refused() {
     let td = tempfile::TempDir::new().unwrap();
@@ -433,7 +365,6 @@ fn novel_a_permission_list_of_another_shape_is_refused() {
                 Err(e) => assert!(e.contains("must be an array of strings"), "[{table}].{key} = {shape}: {e}"),
             }
         }
-        // Control: an array of strings is not refused for its shape.
         std::fs::write(&path, manifest(&format!("\n[{table}]\n{key} = []\n"))).unwrap();
         if let Err(e) = almide::project::parse_toml(&path) {
             assert!(!e.contains("must be an array of strings"), "[{table}].{key} = []: {e}");
@@ -445,12 +376,6 @@ fn novel_a_permission_list_of_another_shape_is_refused() {
     }
 }
 
-/// manifest.control-text (#4820): every character of the C-418 table,
-/// enumerated at run time (both ends of every range), written as a TOML
-/// escape into a fresh key or a fresh dependency string, is refused by the
-/// manifest reader; a fresh dependency's own manifest holding one is refused
-/// naming the dependency (it was swallowed into "no manifest"). Control: the
-/// same manifests without the character are read.
 #[test]
 fn novel_a_control_or_bidi_character_in_a_manifest_is_refused() {
     let td = tempfile::TempDir::new().unwrap();
@@ -474,7 +399,6 @@ fn novel_a_control_or_bidi_character_in_a_manifest_is_refused() {
     std::fs::write(&path, manifest(&format!("\n[dependencies]\n{} = {{ path = \"../ab\" }}\n", novel::ident("dep")))).unwrap();
     assert!(almide::project::parse_toml(&path).is_ok(), "control: the plain manifest is refused");
 
-    // A fresh path dependency whose manifest holds a bidi control.
     let (dep, f) = (novel::ident("dep"), novel::ident("number"));
     let dep_manifest = |desc: &str| format!("[package]\nname = \"{dep}\"\nversion = \"0.1.0\"\ndescription = \"{desc}\"\n");
     let main = fill("import @D@\n\neffect fn main() -> Unit = println(int.to_string(@D@.@F@()))\n", &[("@D@", &dep), ("@F@", &f)]);
@@ -491,11 +415,6 @@ fn novel_a_control_or_bidi_character_in_a_manifest_is_refused() {
     assert!(text(&o).contains('7'), "{}", text(&o));
 }
 
-/// deps.dep-manifest-swallow (#4820): a fresh path dependency whose manifest
-/// the reader refuses — a hyphenated name, a duplicated key — ends the build
-/// naming the dependency; before #4820 it was read as "no manifest" (its
-/// name became the import key, its dependencies were dropped). Control: the
-/// same dependency with a manifest that parses builds.
 #[test]
 fn novel_a_fresh_dependencys_manifest_error_is_not_swallowed() {
     let (dep, f) = (novel::ident("dep"), novel::ident("number"));
@@ -508,10 +427,6 @@ fn novel_a_fresh_dependencys_manifest_error_is_not_swallowed() {
         let t = tree(&app, &[("src/main.almd", main.clone())]);
         put(&t.proj.join(&dep).join("almide.toml"), &bad);
         put(&t.proj.join(&dep).join("src/mod.almd"), &fill("fn @F@() -> Int = 7\n", &[("@F@", &f)]));
-        // The walk's own refusal (project_fetch.rs, resolve_fetched_dep_manifest),
-        // not only some refusal naming the dependency: with the walk's check
-        // removed, the native-grant survey still refuses the unparsed manifest
-        // as unscannable, and a test asserting the name alone stays green.
         let walk = format!("the manifest of dependency `{dep}`");
         for args in [&["run", "{main}"][..], &["emit", "{main}", "--target", "rust"][..]] {
             refused(&format!("almide {} with a dependency manifest\n{bad}", args.join(" ")), &inside(&t, args), &[walk.as_str(), "is refused:"]);
@@ -523,10 +438,6 @@ fn novel_a_fresh_dependencys_manifest_error_is_not_swallowed() {
     admitted("a dependency manifest that parses", &inside(&t, &["run", "{main}"]));
 }
 
-/// manifest.compiler-version-pin: a fresh minimum far above this compiler is
-/// refused on every compiling command inside the project. (From outside the
-/// project the pin is #4846, open — not asserted here.) Control: a minimum
-/// below this compiler passes.
 #[test]
 fn novel_a_fresh_future_compiler_pin_is_refused_on_every_compiling_command() {
     let digits: u32 = novel::ident("pin").bytes().map(u32::from).sum();
@@ -551,13 +462,6 @@ fn novel_a_fresh_future_compiler_pin_is_refused_on_every_compiling_command() {
     admitted("a pin below this compiler", &inside(&t, &["check", "{main}"]));
 }
 
-// ── process / proc list ─────────────────────────────────────────────────
-
-/// perm.proc-signal-kill: every stdlib fn the sources declare
-/// `@signals_process`, enumerated at run time, needs `kill` on `[permissions]
-/// proc`: a list naming only a fresh command refuses each one on check,
-/// check --json, check --effects and emit, from both sides. Control: `kill`
-/// on the list admits it (checked, never run).
 #[test]
 fn novel_every_declared_signalling_fn_needs_kill_on_the_list() {
     let declared = novel::stdlib_fns_declared("@signals_process");
@@ -610,8 +514,6 @@ fn novel_proc_granted_for_every_command_is_refused_under_critical() {
     admitted("a listed command under critical", &inside(&t, &critical));
 }
 
-// ── effect categories of foreign bodies ─────────────────────────────────
-
 #[test]
 fn novel_a_fresh_inline_rust_fn_outside_the_stdlib_is_native_code_no_list_of_kinds_grants() {
     let (f, dep, mid, g) = (novel::ident("tpl"), novel::ident("dep"), novel::ident("mid"), novel::ident("through"));
@@ -662,12 +564,6 @@ fn novel_a_fresh_inline_rust_fn_outside_the_stdlib_is_native_code_no_list_of_kin
     admitted("the same graph without the template", &o);
 }
 
-// ── @pure ───────────────────────────────────────────────────────────────
-
-/// pure.e092-decl (#4824): `@pure` on a fresh fn whose body cannot be
-/// checked — an `@inline_rust` template (in the entry and in a fresh user
-/// module) or an `effect fn` — is E092 on check and check --json. Control: a
-/// fresh `@pure` fn with an Almide body checks clean.
 #[test]
 fn novel_pure_on_a_fresh_foreign_or_effect_fn_is_refused() {
     let (f, m) = (novel::ident("touch"), novel::module());
@@ -687,9 +583,6 @@ fn novel_pure_on_a_fresh_foreign_or_effect_fn_is_refused() {
     admitted("a @pure fn with an Almide body", &inside(&t, &["check", "{main}"]));
 }
 
-/// pure.e092-reach (#4824): a fresh `@pure` fn that reaches a fresh
-/// `@inline_rust` fn through a fresh module's plain fn is E092 naming the
-/// chain. Control: the same chain ending in an Almide body checks clean.
 #[test]
 fn novel_pure_reaching_a_fresh_template_through_a_fresh_module_is_refused() {
     let (m, a, b, c) = (novel::module(), novel::ident("clean"), novel::ident("hop"), novel::ident("touch"));
@@ -703,13 +596,6 @@ fn novel_pure_reaching_a_fresh_template_through_a_fresh_module_is_refused() {
     admitted("the chain ending in an Almide body", &inside(&t, &["check", "{main}"]));
 }
 
-// ── @bounded / --profile critical ───────────────────────────────────────
-
-/// bounded.bare-callee (#4823): a bare callee is judged by what it resolves
-/// to. Fresh fns of a fresh user module, selectively imported — one named
-/// `print_<fresh>`, one `assert_<fresh>`, one plain — are refused (E074 /
-/// E076) under `@bounded` and `--profile critical`. Controls: a fresh local
-/// `@bounded` fn and the output builtin are admitted.
 #[test]
 fn novel_a_selectively_imported_fresh_fn_is_judged_by_its_target() {
     let m = novel::module();
@@ -737,18 +623,6 @@ fn novel_a_selectively_imported_fresh_fn_is_judged_by_its_target() {
     admitted("a local @bounded callee under critical", &inside(&t, &["check", "--profile", "critical", "{main}"]));
 }
 
-/// bounded.bare-callee (#4878): a bare callee is decided by what the checker
-/// BOUND it to, never by its spelling. A fresh fn-typed parameter, a `let`
-/// and a lambda parameter, each spelled like a fresh profile fn, called
-/// directly and as a pipe stage, are indirect callees: E074 under `--profile
-/// critical` and in a `@bounded` fn, although a top-level fn of that name
-/// exists. Through the parameter, `spin` recurses (`spin` -> `go` -> `id` =
-/// `spin`), which the call graph never saw. Controls: the same files check
-/// clean without the profile, and a direct call of the top-level fn is
-/// admitted under it. #4882 (same root): the checker types a pipe stage by
-/// the same binding, so a parameter whose type differs from the top-level
-/// fn's checks and runs as the parameter (it checked clean as the top-level
-/// fn, then failed in codegen: native invalid Rust, wasm E082).
 #[test]
 fn novel_a_value_spelled_like_a_profile_fn_is_an_indirect_callee() {
     let (id, go, spin, h) = (novel::ident("id"), novel::ident("go"), novel::ident("spin"), novel::ident("h"));
@@ -773,9 +647,6 @@ fn novel_a_value_spelled_like_a_profile_fn_is_an_indirect_callee() {
     let ok = fill("fn @I@(n: Int) -> Int = n\n\nfn @G@(n: Int) -> Int = @I@(n) + (n |> @I@)\n\nfn main() -> Unit = println(int.to_string(@G@(1)))\n", &subs);
     let t = tree(&manifest(PRINTS), &[("src/main.almd", ok)]);
     admitted("the top-level fn called directly under critical", &inside(&t, &["check", "--profile", "critical", "{main}"]));
-    // #4882, the same root: a pipe stage spelled like a fn-typed parameter
-    // is typed by the PARAMETER (its result and arity differ from the
-    // same-named top-level fn's) and runs it, natively and on wasm.
     let pipe_subs = [("@F@", novel::ident("f")), ("@G@", novel::ident("go")), ("@K@", novel::ident("go2")), ("@S@", novel::ident("sh"))];
     let pipe_subs: Vec<(&str, &str)> = pipe_subs.iter().map(|(k, v)| (*k, v.as_str())).collect();
     let pipe_src = fill(
@@ -791,12 +662,6 @@ fn novel_a_value_spelled_like_a_profile_fn_is_an_indirect_callee() {
     }
 }
 
-/// E073 (bounded.shape-rules): recursion is found through every form the
-/// profile judges as a direct call of a user fn — a call, a pipe stage, a
-/// pipe call, an unwrapped pipe stage and UFCS through a value receiver —
-/// self and mutual, with fresh names. The call graph used to follow call
-/// nodes only, so `n |> spin` recursed under `--profile critical`. Control:
-/// the same forms without a cycle are admitted.
 #[test]
 fn novel_recursion_through_every_direct_call_form_is_refused() {
     let (a, b) = (novel::ident("a"), novel::ident("b"));
@@ -821,13 +686,6 @@ fn novel_recursion_through_every_direct_call_form_is_refused() {
     }
 }
 
-/// bounded.member-module-gate (#4840): a receiver the checker typed as a
-/// VALUE is an indirect callee, whatever its spelling. A parameter named
-/// like EVERY registry module (enumerated at run time from STDLIB_MODULES and
-/// BUNDLED_MODULES), and like a fresh module, holding a record whose field is
-/// called, is E074 at that call under `--profile critical`; the same file
-/// checks clean without the profile. Control: a real pure-module member is
-/// admitted.
 #[test]
 fn novel_a_value_named_like_any_module_is_an_indirect_callee() {
     use almide_lang::stdlib_info::{BUNDLED_MODULES, STDLIB_MODULES};
@@ -847,7 +705,6 @@ fn novel_a_value_named_like_any_module_is_an_indirect_callee() {
         );
         let t = tree(&manifest(PRINTS), &[("src/main.almd", src)]);
         if !inside(&t, &["check", "{main}"]).status.success() {
-            // `n` cannot be a parameter name (a keyword or a reserved form).
             not_a_binding.push(n.clone());
             continue;
         }
@@ -863,12 +720,6 @@ fn novel_a_value_named_like_any_module_is_an_indirect_callee() {
     admitted("a real pure-module member under critical", &inside(&t, &["check", "--profile", "critical", "{main}"]));
 }
 
-/// critical.entry-scope (#4823): the critical profile judges the ENTRY; a
-/// fresh user module is reachable from it only as a profile callee, which it
-/// is not — a member call and a selectively imported bare call are both
-/// E074. The module's own body is not profiled: importing a fresh module
-/// whose fn recurses checks clean. Control: the same fn defined in the entry
-/// is admitted.
 #[test]
 fn novel_critical_profiles_the_entry_and_refuses_a_fresh_module_callee() {
     let (m, h, r) = (novel::module(), novel::ident("inc"), novel::ident("down"));
@@ -893,13 +744,6 @@ fn novel_critical_profiles_the_entry_and_refuses_a_fresh_module_callee() {
     admitted("the fn defined in the entry", &inside(&t, &["check", "--profile", "critical", "{main}"]));
 }
 
-// ── fs scope ────────────────────────────────────────────────────────────
-
-/// fsscope.component-preopens (#4816): the embedded component host preopens
-/// only the granted roots. A fresh granted directory is read; a fresh
-/// directory beside it in the same project (so inside the cwd the host
-/// preopens without the key) is not. Control: without the key the cwd is
-/// preopened and the second file is read.
 #[test]
 fn novel_the_component_host_preopens_only_a_fresh_granted_root() {
     let (g, d) = (novel::path_segment(), novel::path_segment());
@@ -920,14 +764,6 @@ fn novel_the_component_host_preopens_only_a_fresh_granted_root() {
     assert!(String::from_utf8_lossy(&o.stdout).contains(&ds), "control: without the key the cwd is not preopened:\n{}", text(&o));
 }
 
-// ── source text ─────────────────────────────────────────────────────────
-
-/// front.e101-hidden-chars (#4820): every character E101 refuses, enumerated
-/// at run time from the C-418 table (both ends of every range), written raw
-/// into a comment of a fresh file, is E101 on check and check --json; a fresh
-/// AST `.json` entry holding one is E101 too (it was not judged). Controls:
-/// the files without the character check clean; the escape `\u{202E}` in a
-/// string literal is not refused.
 #[test]
 fn novel_every_hidden_character_is_refused_raw_in_source_and_in_an_ast_entry() {
     let td = tempfile::TempDir::new().unwrap();
@@ -948,7 +784,6 @@ fn novel_every_hidden_character_is_refused_raw_in_source_and_in_an_ast_entry() {
     std::fs::write(dir.join("escaped.almd"), format!("fn main() -> Unit = println(\"{f}\\u{{202E}}\")\n")).unwrap();
     admitted("the escape, which is ASCII in the source", &run(dir, &["check", "escaped.almd"]));
 
-    // The AST entry: emitted from a clean fresh file, then one string given a raw RLO.
     let o = run(dir, &["clean.almd", "--emit-ast"]);
     admitted("--emit-ast", &o);
     let ast = String::from_utf8_lossy(&o.stdout).into_owned();
@@ -961,10 +796,6 @@ fn novel_every_hidden_character_is_refused_raw_in_source_and_in_an_ast_entry() {
     }
 }
 
-/// front.e101-confusables: a fresh identifier mixing Latin with a Cyrillic
-/// look-alike, and a fresh all-Cyrillic spelling beside its ASCII skeleton
-/// twin in one file, are E101. Controls: the ASCII pair, and the
-/// single-script Cyrillic spelling alone, check clean.
 #[test]
 fn novel_a_fresh_confusable_identifier_is_refused() {
     let digits: String = novel::ident("d").bytes().map(|b| char::from(b'0' + b % 10)).collect();
@@ -991,12 +822,6 @@ fn novel_a_fresh_confusable_identifier_is_refused() {
     }
 }
 
-/// front.diagnostic-echo (#4819): every hidden character, enumerated at run
-/// time, written raw where the parser stops at it, reaches no output of check
-/// or check --json raw — the echoed line, the message quoting it and the
-/// JSON rows all write its escape. A test name written with an escape of a
-/// sample of them is reported escaped by `almide test`. (The LSP route still
-/// sends the message raw: issue draft issue-lsp-hidden-message.)
 #[test]
 fn novel_a_hidden_character_never_reaches_compiler_output_raw() {
     let td = tempfile::TempDir::new().unwrap();
@@ -1023,12 +848,6 @@ fn novel_a_hidden_character_never_reaches_compiler_output_raw() {
     }
 }
 
-/// front.nesting-budget (#4841, #4818): nesting past the `nesting` budget is
-/// refused whatever constructs make it up. A depth of 600 built from a fresh
-/// mix of parentheses, interpolation holes, list literals and calls (the mix
-/// drawn from a novel value), 600 nested types and 600 nested patterns each
-/// end at the budget; so does 5000 of the mix. Control: a depth of 60 of the
-/// same mix is not refused for nesting.
 #[test]
 fn novel_a_fresh_mix_of_nesting_ends_at_the_budget() {
     let td = tempfile::TempDir::new().unwrap();
@@ -1055,13 +874,6 @@ fn novel_a_fresh_mix_of_nesting_ends_at_the_budget() {
     assert!(!text(&o).contains("nesting too deep"), "control: 60 levels hit the budget:\n{}", text(&o));
 }
 
-/// input.e110-input-sink (#4884): a request-decoded type is judged by its
-/// nominal identity, never by a same-named type of another module. The entry
-/// and a fresh module each declare a fresh type name, every pairing of
-/// `: Decode` / `: Codec`; request data is decoded in the module (through the
-/// `http.decode_json` sink and by hand, `T.decode(json.parse(..)!)`) and in
-/// the entry. E110 fires exactly where the decoding side's own type is
-/// `Codec`.
 #[test]
 fn novel_a_decoded_type_is_judged_by_its_own_declaration_not_its_name() {
     let (m, t) = (novel::module(), novel::ident("T"));
@@ -1073,14 +885,12 @@ fn novel_a_decoded_type_is_judged_by_its_own_declaration_not_its_name() {
     for root_p in ["Decode", "Codec"] {
         for mod_p in ["Decode", "Codec"] {
             for (how, dec) in decoders {
-                // decoding in the module
                 let module = fill(&format!("import http\nimport json\n\ntype @T@: {mod_p} = {{ name: String, is_admin: Bool = false }}\n\n{dec}"), &[("@T@", &t)]);
                 let main = fill(&format!("import http\nimport self.@M@\n\ntype @T@: {root_p} = {{ name: String, is_admin: Bool = false }}\n\nfn mk() -> @T@ = @T@ {{ name: \"r\" }}\n\neffect fn main() -> Unit = {{\n  println(mk().name)\n  println(http.body(@M@.create(http.new_request(\"POST\", \"/u\", \"{{}}\", []))!))\n}}\n"), &[("@T@", &t), ("@M@", &m)]);
                 let tr = tree(&manifest(PRINTS), &[("src/main.almd", main), (format!("src/{m}.almd").as_str(), module)]);
                 let o = inside(&tr, &["check", "{main}"]);
                 let what = format!("{how} in the module: entry {root_p}, module {mod_p}");
                 if mod_p == "Codec" { refused(&what, &o, &["E110"]) } else { admitted(&what, &o) }
-                // decoding in the entry
                 let module = fill(&format!("type @T@: {mod_p} = {{ name: String, is_admin: Bool = false }}\n\nfn mk() -> @T@ = @T@ {{ name: \"m\" }}\n\nfn name(u: @T@) -> String = u.name\n"), &[("@T@", &t)]);
                 let main = fill(&format!("import http\nimport json\nimport self.@M@\n\ntype @T@: {root_p} = {{ name: String, is_admin: Bool = false }}\n\n{dec}\neffect fn main() -> Unit = {{\n  println(@M@.name(@M@.mk()))\n  println(http.body(create(http.new_request(\"POST\", \"/u\", \"{{}}\", []))!))\n}}\n"), &[("@T@", &t), ("@M@", &m)]);
                 let tr = tree(&manifest(PRINTS), &[("src/main.almd", main), (format!("src/{m}.almd").as_str(), module)]);
@@ -1092,13 +902,6 @@ fn novel_a_decoded_type_is_judged_by_its_own_declaration_not_its_name() {
     }
 }
 
-/// #4886: a derived method was keyed only by the bare type name, so a
-/// module's `User.decode` (registered first) answered the entry's own
-/// `User.decode(..)` call: the entry's value was typed as the module's
-/// record. Each program now reads its own type's derived methods: the entry
-/// by the bare key, a module by its canonical `module.User` key, and two
-/// modules' same-named types do not share one. Checked, then run on both
-/// targets, the output naming whose fields and defaults were used.
 #[test]
 fn novel_a_derived_method_belongs_to_its_own_type_not_a_same_named_one() {
     let (m, n, t) = (novel::module(), novel::ident("other"), novel::ident("T"));
@@ -1121,12 +924,6 @@ fn novel_a_derived_method_belongs_to_its_own_type_not_a_same_named_one() {
     }
 }
 
-/// #4886, the direct call: the entry declares its own `T` and calls a module
-/// `T`'s DERIVED method on a module value (`m.load()!.encode()`). The bare
-/// slot `T.encode` is the entry's, so the call must link the module type's
-/// own method: before, native emitted invalid Rust and wasm refused (E082).
-/// The control line calls nothing derived and runs either way; the `Decode`
-/// entry (no `encode` of its own) leaves the bare slot to the module.
 #[test]
 fn novel_a_module_value_calls_its_own_derived_method_beside_a_same_named_entry_type() {
     let (m, t) = (novel::module(), novel::ident("T"));

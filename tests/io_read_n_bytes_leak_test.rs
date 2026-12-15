@@ -1,9 +1,3 @@
-//! `io.read(io.stdin()!, n)` leaves no heap block live on wasm. The structural
-//! arm of its predecessor `io.read_n_bytes` took the host's bytes into a
-//! staging block, decoded them into the returned `List[Int]`, and never
-//! released the staging block: one block per
-//! call, so a read-to-EOF loop leaked one per chunk. Found while porting
-//! the stdin line reader to wasm (#3620), whose body read stdin this way.
 use std::io::Write;
 use std::process::{Command, Stdio};
 
@@ -28,7 +22,6 @@ fn an_n_byte_read_releases_its_staging_block_on_wasm() {
     let out = child.wait_with_output().expect("wait");
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{err}");
-    // a full take, a short take, and a take at EOF.
     assert_eq!(String::from_utf8_lossy(&out.stdout), "4 3 0\n");
     let line = err.lines().find(|l| l.contains("__ALMD_WASM_ALLOC")).expect("the alloc count line");
     assert!(line.contains(" live=0 "), "read_n_bytes left blocks live: {line}");

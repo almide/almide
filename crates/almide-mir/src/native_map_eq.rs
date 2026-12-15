@@ -1,7 +1,3 @@
-//! Map equality with dynamic Value payloads, expressed in ordinary typed IR.
-//! Map keys compare independently of insertion order; Value objects retain
-//! their existing order-sensitive deep equality. No Rust Eq assumption is
-//! made about Value (in particular, NaN is not reflexive).
 use almide_ir::{visit_mut::{walk_expr_mut, IrMutVisitor}, *};
 use almide_lang::{intern::sym, types::{constructor::TypeConstructorId as TC, Ty}};
 

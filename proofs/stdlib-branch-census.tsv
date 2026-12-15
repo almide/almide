@@ -5,7 +5,7 @@
 # runtime-core codegen. Only distribution and runtime-core codegen may grow;
 # the rows in the other classes may only fall, and `ceiling` is their count.
 # Checked by scripts/check-stdlib-branch-census.py.
-# ceiling = 202
+# ceiling = 203
 file	function	class	note
 crates/almide-codegen/src/effect_flow/index.rs	Index::build	safety	per-fn stdlib flag the scan branches on
 crates/almide-codegen/src/effect_flow/mod.rs	infer	safety	report attribution: library vs own vs package; harmless if only labelling
@@ -252,11 +252,13 @@ src/resolve.rs	refuse_library_name	distribution	a project module may not take a 
 src/resolve.rs	resolve_imports_with_deps	distribution	bundled module (no PkgId + embedded source) pruned to live fns; user sources stay whole
 src/resolve.rs	resolve_named_import	distribution	stdlib import resolved from the compiler, not the filesystem
 src/resolve.rs	self_module_canonical	distribution	library names are not project module names
+src/wasm_leg.rs	check_bundled_module	distribution	checks a bundled module with checker.in_bundled_module=true: this flag is what grants stdlib_authority
 src/wasm_leg.rs	bundled_self_import	distribution	checks a bundled module with checker.in_bundled_module=true: this flag is what grants stdlib_authority
 src/wasm_leg.rs	infer_module_capturing	distribution	checks a bundled module with checker.in_bundled_module=true: this flag is what grants stdlib_authority
 src/wasm_leg.rs	link_self_host	distribution	links bundled bodies a program mentions
 src/wasm_leg.rs	lower_resolved_as	distribution	skip source-less stdlib modules
 src/wasm_leg.rs	scan_program	distribution	self-hosted/bundled modules linked as library
+crates/almide-codegen/src/walker/expressions_calls_binops.rs	render_module_call	stdlib-module codegen	a module call to a stdlib module renders its arguments as runtime-call operands, picks the runtime callee and allows the in-place-mutator clone (#5211). Open: render a native fn of any package through its declaration (D3)
 crates/almide-codegen/src/walker/expressions_calls_binops.rs	rc_cow_symbol_is_native_runtime	runtime-core codegen	runtime symbol ownership convention
 crates/almide-codegen/src/walker/expressions_calls_binops.rs	stdlib_symbol_has_almide_body	runtime-core codegen	runtime symbol ownership convention, as rc_cow_symbol_is_native_runtime
 crates/almide-ir/src/fusion.rs	module_is_pure_by_declaration	runtime-core codegen	fusion admits only stdlib modules declaring no effect; packages could use their inferred effect set

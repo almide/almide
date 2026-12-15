@@ -1,50 +1,11 @@
-//! Lowering shapes the certificate producer still serves, driven through it.
-//!
-//! `almide verify` hands each program to `almide_mir::pipeline::program_witnesses`,
-//! which lowers the program's own functions to MIR and emits their ownership,
-//! name and capability witnesses. The specialized lowerings below live in
-//! `crates/almide-mir/src/lower/` and are reached only by this producer (and the
-//! corpus classifier) now. The native rung walls on every one of these programs
-//! at its signature subset check, and the structural wasm emitter does not use
-//! MIR lowering.
-//!
-//! Until #2935 these shapes were exercised by the incumbent renderer's tests,
-//! which lowered and ran the same programs. When that renderer and its tests
-//! were deleted, the lowerings lost every test that reached them (#3007). This
-//! file drives them through the product entry instead. Each case asserts:
-//!
-//! - every named function LOWERS. A wall would send it to the bundle as
-//!   `uncertified`, and the specialized path would silently stop being reached;
-//! - every line of its ownership certificate passes the kernel pre-flight
-//!   (`common::reject_reason`, the mirror of the Coq checker `corpus-wall.sh`
-//!   runs), so the lowering is balanced and not merely present;
-//! - no other function is emitted, so every HOF callback was defunctionalized
-//!   inline rather than lifted (the fallback when a specialized lowering
-//!   declines), and the tail-recursive functions named in `loops` certify as
-//!   loops.
-//!
-//! Each assertion was checked against its lowering switched off: with the
-//! tuple-fold lowerings declining, `best` and `find_at` lift their callbacks;
-//! with the tail-call rewrite declining, `pfield` / `prows` lose their loops;
-//! with the result-constructor lowering declining, `parse` walls.
-//!
-//! The binary's name starts with `lower`, so `proofs/coverage.sh` runs it.
-
 mod common;
 use common::reject_reason;
 
 struct Case {
     name: &'static str,
-    /// The lowering this program is here to reach (for the failure message).
     shape: &'static str,
     src: &'static str,
-    /// Functions that must lower and certify. They are also the ONLY functions
-    /// the producer may emit: a lifted `__lambda_*` means a HOF callback was
-    /// lifted instead of defunctionalized inline, i.e. the specialized fold /
-    /// map lowering declined and a generic route took over.
     fns: &'static [&'static str],
-    /// Functions whose certificate must contain a loop `(..)`: the tail-call
-    /// rewrite turned their self-recursion into a loop.
     loops: &'static [&'static str],
 }
 
@@ -291,7 +252,6 @@ effect fn go() -> Unit = {
 }
 effect fn main() -> Unit = go()!
 "#,
-        // `__lambda_mk_0` is the closure block `ok(add1)` builds, not a declined callback.
         fns: &["add1", "mk", "__lambda_mk_0", "go", "main"],
         loops: &[],
     },

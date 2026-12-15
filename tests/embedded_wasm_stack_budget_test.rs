@@ -1,19 +1,7 @@
-//! #3435: the embedded wasm host (`almide run --target wasm`, the wasm leg
-//! of `almide test`) budgets an 8 MiB wasm call stack (`EMBEDDED_WASM_STACK`
-//! in almide-wasm-run), the size of native's main-thread stack. On wasmtime's
-//! 512 KiB default these recursions trapped `call stack exhausted` near depth
-//! 5,400 while native answered; with the budget they reach ~87,000 (native
-//! ~43,000 and ~32,500; measured 2026-10-06, macOS aarch64). Depth 15,000
-//! sits ~3x past the old trap and ~2x inside native's limit, so neither leg
-//! is near its edge on Linux or macOS. Recursion past a leg's budget stays
-//! C-196's contracted resource limit; this pins where the embedded lane's
-//! limit is, not a cross-target promise.
-
 use std::process::Command;
 
 const DEPTH: &str = "15000";
 
-/// #3434's shape: a non-tail tree walk returning `T!`.
 const INFER: &str = r#"import env
 
 type T =
@@ -53,7 +41,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// A recursion with several heap locals live across the call.
 const LOCALS: &str = r#"import env
 
 fn walk(n: Int) -> Int = {

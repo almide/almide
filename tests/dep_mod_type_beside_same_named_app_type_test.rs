@@ -1,14 +1,3 @@
-//! A dependency's `mod type` record does not capture a same-named type the
-//! depending package declares (#4352).
-//!
-//! On v0.69.0-rc1 the app's own `type ToolCall` resolved to the dependency's
-//! private `mod type ToolCall` (in `dep.sse`), so building and reading the
-//! app's own record failed with E033 "cannot build a literal of opaque type
-//! 'ToolCall' outside its module 'dep.sse'". The app's type is declared both
-//! in a submodule (the reported shape) and in the entry file itself. The
-//! control keeps the boundary: a value of the dependency's opaque type, read
-//! from the app, is still E033.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -52,8 +41,6 @@ const APP_PROV: &str = "import dep\n\
                         \n\
                         fn uses_dep() -> String = dep.count()\n";
 
-/// `entry`: the app's `ToolCall` is declared in the entry file; otherwise in
-/// the `prov` submodule.
 fn scratch(tag: &str, entry: bool, main_body: &str) -> PathBuf {
     let root = std::env::temp_dir().join(format!("almide-issue4352-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
@@ -106,7 +93,6 @@ fn a_dependency_mod_type_beside_a_same_named_type_in_an_app_submodule() {
         false,
         "effect fn main() -> Unit = {\n  println(prov.id_of(prov.make(\"x\")))\n  println(\"[${prov.uses_dep()}]\")\n}\n",
     );
-    // The submodule checked on its own is the reported command.
     let (ok, out) = run(&app, &["check", "src/prov.almd"]);
     assert!(ok, "check refused the submodule's own ToolCall:\n{out}");
     assert_runs_on_both_targets(&app, "x\n[]\n");
@@ -125,16 +111,12 @@ fn a_dependency_mod_type_beside_a_same_named_type_in_the_app_entry_file() {
     assert_runs_on_both_targets(&app, "y\n[]\n");
 }
 
-/// The control: the dependency's `mod type` stays opaque to the app. A value
-/// of it, handed out by the dependency, cannot be read in the app — next to
-/// the app's own same-named type and without one.
 #[test]
 fn the_dependency_mod_type_is_still_opaque_to_the_app() {
     if !tools_available() {
         return;
     }
     for (tag, entry) in [("control-entry", true), ("control-submodule", false)] {
-        // The entry file already imports `dep` (it holds the app's type).
         let main = if entry {
             "effect fn main() -> Unit = println(id_of(make(\"a\")) + dep.call(\"z\").id)\n".to_string()
         } else {
@@ -150,11 +132,6 @@ fn the_dependency_mod_type_is_still_opaque_to_the_app() {
     }
 }
 
-/// #4322 and #4352 in one program: the entry declares a record that shadows
-/// the dependency's ROOT `mod type Vault` (#4322's shape) beside the
-/// `ToolCall` that shadows its submodule's `mod type ToolCall` (#4352's).
-/// The two fixes read one entry-own key, so each declaration answers its own
-/// bare spelling, whichever of the two shapes the dependency holds.
 #[test]
 fn a_root_and_a_submodule_mod_type_shadowed_in_one_entry_file() {
     if !tools_available() {

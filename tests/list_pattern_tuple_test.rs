@@ -1,22 +1,5 @@
-//! #2600: list patterns under a TUPLE pattern, run on both legs.
-//!
-//! Exhaustiveness used to read such a list pattern as a zero-field tuple, so
-//! `([], [])` looked covered by `([x, ..xt], [y, ..yt])` (a false E014) and a
-//! missing length went unseen. Once check accepts these exhaustive matches,
-//! both legs have to run them. The Rust leg's `ListPatternLowering` desugars
-//! a tuple arm into a length-test `if`. That desugaring used to drop the
-//! arm's guard: `([x, ..], _) if x > 5` matched every non-empty first list
-//! natively, while wasm honoured the guard (native printed 1, wasm printed 0).
-//! It also ended the chain in `()`, which rustc rejects under a non-`Unit`
-//! match. So these cells assert that the two legs agree.
-//!
-//! They live here rather than as a `spec/` test because the MIR brick walls
-//! list patterns (C-332), and a corpus file with them would only move the
-//! walled-real baseline.
-
 use std::process::Command;
 
-/// The issue's reachable-arm program, both arm orders.
 const REST_FIRST_AND_LAST: &str = r#"
 fn rest_first(xs: List[Int], ys: List[Int]) -> Int =
   match (xs, ys) {
@@ -40,8 +23,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// Exact lengths plus a rest pattern cover every list with no wildcard, and a
-/// rest pattern with a refutable element is one case among the others.
 const LENGTH_CLASSES: &str = r#"
 fn by_length(xs: List[Int]) -> String = match xs {
   [] => "empty",
@@ -62,10 +43,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// Refutable ELEMENT patterns, under a list and under a tuple. The Rust leg's
-/// desugaring read each as a wildcard: `[none, ..]` matched every non-empty
-/// list natively (native `-1`, wasm `7` on v0.63.1), and `some(x)` beside a
-/// list in a tuple bound nothing. They are now tested by a residual match.
 const REFUTABLE_ELEMENTS: &str = r#"
 fn head(xs: List[Option[Int]]) -> Int = match xs {
   [none, ..] => -1,
@@ -106,8 +83,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// A guard on a tuple arm that holds a list pattern: the guard runs after the
-/// binds and a failing guard falls through to the later arms.
 const GUARDED_TUPLE_ARM: &str = r#"
 fn f(xs: List[Int], ys: List[Int]) -> Int =
   match (xs, ys) {
@@ -127,7 +102,6 @@ fn wasmtime_available() -> bool {
     Command::new("wasmtime").arg("--version").output().is_ok_and(|o| o.status.success())
 }
 
-/// Build and run `program` on both legs; assert they agree and return stdout.
 fn agree(program: &str, label: &str) -> String {
     let dir = tempfile::tempdir().expect("tempdir");
     let source = dir.path().join("main.almd");

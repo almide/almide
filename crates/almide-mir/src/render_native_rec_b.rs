@@ -1,31 +1,16 @@
-// ── tail of render_native_rec.rs, include!-spliced back at module level ──
-//
-// A pure code move: this file continues its parent verbatim. The split exists
-// only so the parent stays under the 800-line ceiling the codopsy gate holds
-// this crate to; there is no boundary of meaning here, and `include!` at module
-// level is the one splice Rust allows (an impl-item position rejects it).
-
-/// A declared aggregate's cases: (tag, field types) each.
 type DeclCases = Vec<(u32, Vec<almide_lang::types::Ty>)>;
 
-/// Every declared aggregate: name -> (is_enum, cases (tag, field types)).
 type Decls = std::collections::BTreeMap<String, (bool, DeclCases)>;
 
-/// A field kind of [`Derive::kind`]: Some(Ok(kind)) | Some(Err(name of a
-/// generated type)) | None (no spelling).
 type FieldKind = Option<Result<NTy, String>>;
 
-/// What [`derive_records`] reads and builds: the declared aggregates and the
-/// kinds of generated type each key names.
 struct Derive<'a> {
     layouts: &'a crate::lower::RecordLayouts,
     variants: &'a crate::lower::VariantLayouts,
     decls: Decls,
     record_labels: std::collections::BTreeMap<String, (bool, Vec<String>)>,
-    /// An all-scalar record is a by-value struct, as an anonymous one is.
     anons: std::collections::BTreeSet<String>,
     lists: std::collections::BTreeSet<String>,
-    /// Generated `Option<T>` / `Result<T, E>` carriers (by table key).
     options: std::collections::BTreeSet<String>,
     results: std::collections::BTreeSet<String>,
     maps: std::collections::BTreeSet<String>,
@@ -38,7 +23,6 @@ struct Derive<'a> {
     uses_value: bool,
 }
 
-/// Derive the generated types from the declared record and variant layouts.
 pub(crate) fn derive_records(
     layouts: &crate::lower::RecordLayouts,
     variants: &crate::lower::VariantLayouts,
@@ -65,14 +49,9 @@ pub(crate) fn derive_records(
         uses_value: false,
     };
     d.seed_declared();
-    // A tuple type the program declares in a signature is an anonymous record:
-    // the same uniform slots, keyed by its spelled type.
     d.uses_bytes = tuples.iter().any(|t| matches!(t, Ty::Bytes));
     d.uses_matrix = tuples.iter().any(is_matrix_ty);
-    // Anonymous records: always a generated struct, even all-scalar (a
-    // by-value Rust struct, not the `Vec<i64>` slot block a heap list needs).
     d.uses_value = tuples.iter().any(crate::lower::is_value_ty);
-    // A generic instance's bound fields may name further instances: close over them.
     let mut work: Vec<Ty> = tuples.to_vec();
     let mut seen_inst: BTreeSet<String> = BTreeSet::new();
     while let Some(t) = work.pop() {
@@ -81,7 +60,6 @@ pub(crate) fn derive_records(
             continue;
         }
         d.note_structural(t);
-        // A generic instance: the declared layout with its type params bound.
         if let Ty::Named(n, args) = t {
             d.note_generic(t, n, args, &mut work);
         }
@@ -91,9 +69,6 @@ pub(crate) fn derive_records(
         *si.borrow_mut() = d.decls.keys().filter(|n| n.starts_with("Named(") && d.scalar(n)).cloned().collect();
     });
     set = d.prune(set);
-    // Recursive record and enum edges are boxed by the same field predicate.
-    // Keep only types with a finite construction; Option/list/map defaults
-    // terminate a recursive value, while an uninhabited cycle still declines.
     let rank = d.finite_ranks(&set);
     set.retain(|n| rank.contains_key(n));
     set = d.prune(set);
@@ -107,9 +82,6 @@ pub(crate) fn derive_records(
     if d.uses_matrix {
         names.push(MATRIX_KEY.to_string());
     }
-    // ALS-C11: a Set of a List or Option of Floats holds real `f64` / `f32`
-    // elements (the top-level `Set[Float]` form, #4795), whose key equality the
-    // runtime decides; their list / option carriers are generated here.
     for n in &set {
         if d.sets.contains(n) {
             if let Some(k) = float_container_key(&d.decls[n].1[0].1[0]) {
@@ -125,7 +97,6 @@ pub(crate) fn derive_records(
 }
 
 impl Derive<'_> {
-    /// The non-generic declared records and variants.
     fn seed_declared(&mut self) {
         let (layouts, variants) = (self.layouts, self.variants);
         for (n, (gs, fs)) in layouts {
@@ -141,7 +112,6 @@ impl Derive<'_> {
             if l.generics.is_empty() && !self.decls.contains_key(n) {
                 let cases = l.cases.iter().map(|c| (c.tag, c.fields.iter().map(|(_, t)| t.clone()).collect())).collect();
                 self.decls.insert(n.clone(), (true, cases));
-                // An all-scalar variant is a Rust enum, not a slot block.
                 if !l.cases.is_empty() && l.cases.iter().all(|c| c.fields.iter().all(|(_, t)| is_lane_scalar(t))) {
                     self.anons.insert(n.clone());
                 }
@@ -149,8 +119,6 @@ impl Derive<'_> {
         }
     }
 
-    /// A tuple, anonymous record, list, map or heap carrier type: its own
-    /// generated type.
     fn note_structural(&mut self, t: &almide_lang::types::Ty) {
         use almide_lang::types::constructor::TypeConstructorId;
         use almide_lang::types::Ty;
@@ -170,8 +138,6 @@ impl Derive<'_> {
         }
         if let Ty::Tuple(es) = t {
             self.decls.entry(tuple_key(t)).or_insert((false, vec![(0, es.iter().cloned().collect())]));
-            // An all-scalar tuple is a by-value struct too, as an anonymous
-            // record is: a slot block would put every tuple on the heap.
             if !es.is_empty() && es.iter().all(is_lane_scalar) {
                 self.anons.insert(tuple_key(t));
             }
@@ -205,8 +171,6 @@ impl Derive<'_> {
         }
     }
 
-    /// A generic instance `t` = `n[args]`: the declared layout with its type
-    /// params bound, its bound fields queued on `work`.
     fn note_generic(
         &mut self,
         t: &almide_lang::types::Ty,
@@ -235,8 +199,6 @@ impl Derive<'_> {
             .and_then(|inst| variants.by_type.get(&inst))
             .filter(|l| l.generics.is_empty())
         {
-            // The lowering registers a scalar-argument variant instance under
-            // its instantiation name, fields already bound.
             let cases: Vec<(u32, Vec<Ty>)> =
                 l.cases.iter().map(|c| (c.tag, c.fields.iter().map(|(_, ft)| ft.clone()).collect())).collect();
             cases.iter().flat_map(|(_, fs)| fs.iter()).for_each(|ft| collect_tuples(ft, work));
@@ -251,8 +213,6 @@ impl Derive<'_> {
         }
     }
 
-    /// An all-scalar aggregate keeps the `Vec<i64>` slot convention.
-    /// (A generated carrier or map is never a slot block, whatever its payloads.)
     fn scalar(&self, n: &str) -> bool {
         !self.runtime_types.contains_key(n)
             && !self.closures.contains_key(n)
@@ -264,7 +224,6 @@ impl Derive<'_> {
             && self.decls.get(n).is_some_and(|(_, cs)| cs.iter().all(|(_, fs)| fs.iter().all(|t| !crate::lower::is_heap_ty(t))))
     }
 
-    /// The kind a field or element of type `t` holds (see [`FieldKind`]).
     fn kind(&self, t: &almide_lang::types::Ty, set: &std::collections::BTreeSet<String>) -> FieldKind {
         if let Some(k) = scalar_carrier_kind(t) {
             return Some(Ok(k));
@@ -275,21 +234,15 @@ impl Derive<'_> {
         self.kind_tail(t, set)
     }
 
-    /// The first arms of [`Derive::kind`]; `None` = none of them matches.
     fn kind_head(&self, t: &almide_lang::types::Ty, set: &std::collections::BTreeSet<String>) -> Option<FieldKind> {
         use almide_lang::types::constructor::TypeConstructorId;
         use almide_lang::types::Ty;
         Some(match t {
-            // Unit occupies a zero-valued slot inside an aggregate. Keep it
-            // out of is_lane_scalar: a Unit function still returns no lane.
             Ty::Never => Some(Ok(NTy::Never)),
             Ty::Unit => Some(Ok(NTy::I64)),
             t if is_lane_scalar(t) => Some(Ok(NTy::I64)),
             Ty::String => Some(Ok(NTy::Str)),
-            // Fields use the same closure ABI as parameters and returns.
-            // Construction/call validation still checks captures and signatures.
             Ty::Fn { .. } if set.contains(&tuple_key(t)) => Some(Err(tuple_key(t))),
-            // A list of lane scalars, an all-scalar tuple: one i64 slot block.
             Ty::Applied(TypeConstructorId::List, a) if a.len() == 1 && (is_lane_scalar(&a[0]) || a[0] == Ty::Unit) => Some(Ok(NTy::Vec)),
             Ty::Tuple(es) if es.iter().all(is_lane_scalar) && !set.contains(&tuple_key(t)) => Some(Ok(NTy::Vec)),
             Ty::Applied(TypeConstructorId::List, a) if a.len() == 1 && matches!(a[0], Ty::String) => Some(Ok(NTy::VecStr)),
@@ -299,7 +252,6 @@ impl Derive<'_> {
         })
     }
 
-    /// The remaining arms of [`Derive::kind`], in order.
     fn kind_tail(&self, t: &almide_lang::types::Ty, set: &std::collections::BTreeSet<String>) -> FieldKind {
         use almide_lang::types::constructor::TypeConstructorId;
         use almide_lang::types::Ty;
@@ -312,8 +264,6 @@ impl Derive<'_> {
             t if self.uses_value && crate::lower::is_value_ty(t) => Some(Err(VALUE_KEY.to_string())),
             Ty::Named(_, args) if !args.is_empty() && set.contains(&tuple_key(t)) => Some(Err(tuple_key(t))),
             Ty::Named(_, args) if !args.is_empty() && self.scalar(&tuple_key(t)) => Some(Ok(NTy::Vec)),
-            // An Option field or element holds its carrier; a Result never
-            // does (it has no `Default` to start a struct or a list from).
             Ty::Applied(TypeConstructorId::Option | TypeConstructorId::Result | TypeConstructorId::Map | TypeConstructorId::Set, _) if set.contains(&tuple_key(t)) => {
                 Some(Err(tuple_key(t)))
             }
@@ -325,8 +275,6 @@ impl Derive<'_> {
         self.decls[n].1.iter().flat_map(|(_, fs)| fs.iter()).cloned().collect()
     }
 
-    /// Whole struct construction does not require Default. Enum construction
-    /// still needs its default case before its slots are filled.
     fn res_free(&self, n: &str, set: &std::collections::BTreeSet<String>) -> bool {
         !self.decls[n].0
             || self.closures.contains_key(n)
@@ -338,14 +286,11 @@ impl Derive<'_> {
             || self.fields_of(n).iter().all(|t| !matches!(self.kind(t, set), Some(Ok(NTy::Res | NTy::ResStr))))
     }
 
-    /// `set` less every type a field of which has no spelling, to a fixpoint.
     fn prune(&self, mut set: std::collections::BTreeSet<String>) -> std::collections::BTreeSet<String> {
         loop {
             let before = set.len();
             set = set.iter().filter(|n| self.fields_of(n).iter().all(|t| self.kind(t, &set).is_some()) && self.res_free(n, &set)
                 && (!self.maps.contains(*n) || matches!(self.decls[*n].1[0].1[0], almide_lang::types::Ty::Float32) || self.exact_eq_type(&self.decls[*n].1[0].1[0], &mut Default::default())
-                    // A generated key whose Float fields compare per field
-                    // keys by its canonical bytes (ALS-C11).
                     || self.float_key_type(&self.decls[*n].1[0].1[0], &mut Default::default()))
                 && (!self.sets.contains(*n) || set_element_kind(&self.decls[*n].1[0].1[0]).is_some() || float_container_key(&self.decls[*n].1[0].1[0]).is_some() || self.set_element_type(&self.decls[*n].1[0].1[0]).is_ok())).cloned().collect();
             if set.len() == before {
@@ -355,7 +300,6 @@ impl Derive<'_> {
         set
     }
 
-    /// Every aggregate field of case `fs` ranked strictly below `below`.
     fn case_ok(
         &self,
         fs: &[almide_lang::types::Ty],
@@ -378,11 +322,6 @@ impl Derive<'_> {
         })
     }
 
-    /// A finite Default: a struct whose by-value aggregate fields all have
-    /// one, an enum with a case whose aggregate fields all do (a list is
-    /// empty by default). An enum with none has no finite value to start from.
-    /// Rank = the round a type became finite; an enum's Default is a case
-    /// whose aggregate fields all ranked strictly earlier, so it never recurses.
     fn finite_ranks(&self, set: &std::collections::BTreeSet<String>) -> std::collections::BTreeMap<String, usize> {
         let mut rank: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
         for round in 0.. {
@@ -430,7 +369,6 @@ impl Derive<'_> {
         }
     }
 
-    /// The generated type kept under name `n`.
     fn decl_of(
         &self,
         n: &str,
@@ -451,7 +389,6 @@ impl Derive<'_> {
                 closure_of: Some((params.iter().map(scalar_or_heap).collect(), result)), ..RecDecl::default() };
         }
         if n == VALUE_KEY {
-            // `AlmideValue`'s PartialEq is the language's Value `==` (`value_eq_ref`).
             return RecDecl { name: n.to_string(), fields: Vec::new(), cases: None, list_of: None, alias: Some("AlmideValue"), default_tag: None, option_of: None, result_of: None, map_of: None, eq_safe: true, ord_safe: false, set_of: None, closure_of: None, cell_of: None, eq_fields: None, record_labels: None };
         }
         if n == MATRIX_KEY {
@@ -511,29 +448,20 @@ impl Derive<'_> {
     }
 }
 
-// ── region twins (#4006 C2) ──────────────────────────────────────────
-
 thread_local! {
-    /// The region twin enums of this render, by declared name.
     static REGION_NAMES: RefCell<std::collections::BTreeSet<String>> = const { RefCell::new(std::collections::BTreeSet::new()) };
 }
 
-/// Generated type `i` is a region twin enum (#4006 C2, a `__rgn_` enum of the
-/// region-window rewrite, read off `codegen_annotations.region_enums`):
-/// `Copy`, its recursive fields `AlmideRgn` handles into the arena.
 pub(crate) fn is_region(i: u16) -> bool {
     RECS.with(|r| {
         r.borrow().get(i as usize).is_some_and(|d| d.cases.is_some() && REGION_NAMES.with(|n| n.borrow().contains(&d.name)))
     })
 }
 
-/// The constructor of a boxed field of enum `i`: `Box::new`, or in a region
-/// twin the arena allocation (`prelude_region.rs`'s `almide_rgn_alloc`).
 pub(crate) fn box_new(i: u16) -> &'static str {
     if is_region(i) { "almide_rgn_alloc" } else { "Box::new" }
 }
 
-/// The table as it stands, and putting it back (a render run again).
 pub(crate) fn snapshot() -> Vec<RecDecl> {
     RECS.with(|r| r.borrow().clone())
 }
@@ -541,12 +469,6 @@ pub(crate) fn restore(recs: Vec<RecDecl>) {
     RECS.with(|r| *r.borrow_mut() = recs);
 }
 
-// ── runtime alias targets (#4514) ─────────────────────────────────────
-
-/// The type a generated entry aliases when the render does not define it
-/// itself: a runtime type (`AlmideValue`, `AlmideMap<K, V>`, `AlmideSet<T>`,
-/// `AlmideMatrix`) or a std one (`Vec<u8>`). `None` for a carrier, list or
-/// struct the render spells in full.
 fn alias_target(d: &RecDecl) -> Option<String> {
     if let Some(t) = d.cell_of { return Some(format!("std::rc::Rc<std::cell::RefCell<Option<{}>>>", owned_ty(t))); }
     if let Some(a) = d.alias {
@@ -558,16 +480,10 @@ fn alias_target(d: &RecDecl) -> Option<String> {
     d.set_of.map(|e| format!("AlmideSet<{}>", owned_ty(e)))
 }
 
-/// Every alias target the installed table spells, one per line: the text
-/// whose runtime names the render takes along (#4514). A type the program
-/// declares but never operates on names its runtime definition here and
-/// nowhere else.
 pub(crate) fn alias_targets() -> String {
     RECS.with(|r| r.borrow().iter().filter_map(alias_target).map(|t| t + ";\n").collect())
 }
 
-/// The builtin by-value carriers, derived identically at call boundaries
-/// and inside aggregate fields. Nested types must not lose this spelling.
 pub(crate) fn scalar_carrier_kind(t: &almide_lang::types::Ty) -> Option<NTy> {
     use almide_lang::types::{constructor::TypeConstructorId, Ty};
     match t {
@@ -587,9 +503,6 @@ pub(crate) fn scalar_carrier_kind(t: &almide_lang::types::Ty) -> Option<NTy> {
 #[path = "render_native_carrier_types_test.rs"]
 mod carrier_types_test;
 
-/// A Set element that is a List or Option of Floats (ALS-C11): the table key
-/// of its real-float carrier (`List<F64>`, `Option<F32>`, the names
-/// `list_type_of` / `option_type_of` intern), else `None`.
 pub(crate) fn float_container_key(t: &almide_lang::types::Ty) -> Option<String> {
     use almide_lang::types::{constructor::TypeConstructorId as C, Ty};
     let lane = |t: &Ty| match t {
@@ -604,7 +517,6 @@ pub(crate) fn float_container_key(t: &almide_lang::types::Ty) -> Option<String> 
     }
 }
 
-/// The generated decl of a [`float_container_key`] name.
 fn float_container_decl(n: &str) -> Option<RecDecl> {
     let k = |s: &str| match s {
         "F64>" => Some(NTy::F64),
@@ -617,8 +529,6 @@ fn float_container_decl(n: &str) -> Option<RecDecl> {
     n.strip_prefix("Option<").and_then(k).map(|p| RecDecl { name: n.to_string(), option_of: Some(p), ..RecDecl::default() })
 }
 
-/// The runtime kind of a scalar Set element whose lane is not its value: a
-/// Float32 / Float / Bool element is a real `f32` / `f64` / `bool` (#4795).
 pub(crate) fn set_element_kind(t: &almide_lang::types::Ty) -> Option<NTy> {
     use almide_lang::types::Ty;
     match t {
@@ -629,11 +539,7 @@ pub(crate) fn set_element_kind(t: &almide_lang::types::Ty) -> Option<NTy> {
     }
 }
 
-/// Exact runtime representations admitted as a Set element, recursively;
-/// any other element is refused (#4799: a `wall`, not a bare `false`).
 fn native_set_element_type(t: &almide_lang::types::Ty) -> Result<(), crate::lower::LowerError> {
-    // A List / Option of Floats, the element itself, holds real floats in the
-    // set (ALS-C11); deeper down a Float rides its lane and is refused.
     if float_container_key(t).is_some() {
         return Ok(());
     }
@@ -644,10 +550,7 @@ fn exact_set_component(t: &almide_lang::types::Ty) -> Result<(), crate::lower::L
     use almide_lang::types::{Ty, constructor::TypeConstructorId};
     match t {
         Ty::Int | Ty::Int8 | Ty::Int16 | Ty::Int32 | Ty::Int64 | Ty::UInt8 | Ty::UInt16 | Ty::UInt32 | Ty::UInt64 | Ty::String | Ty::Bytes => Ok(()),
-        // An Option's `==` is its payload's (`Option<T>: PartialEq`), so an
-        // Option of an exact element is exact (`Set[Option[Int]]`, #4799).
         Ty::Applied(TypeConstructorId::List | TypeConstructorId::Set | TypeConstructorId::Option, a) if a.len() == 1 => exact_set_component(&a[0]),
-        // A source-compared type (Float fields, ALS-C11) is a key as well.
         Ty::Named(..) | Ty::Tuple(_) | Ty::Record { .. } => if RECS.with(|r| r.borrow().iter().any(|d| d.name == block_key(t) && (d.eq_safe || d.eq_fields.is_some()))) {
             Ok(())
         } else {
@@ -657,7 +560,6 @@ fn exact_set_component(t: &almide_lang::types::Ty) -> Result<(), crate::lower::L
     }
 }
 
-/// Native counterpart used after declaration types have been bound at a call.
 pub(crate) fn native_set_element_kind(t: NTy) -> bool {
     match t {
         NTy::I64 | NTy::Str | NTy::Vec | NTy::VecStr | NTy::Bool | NTy::F64 | NTy::Opt => true,
@@ -677,39 +579,28 @@ mod set_element_tests {
         for e in [Ty::Float32, Ty::Bool, Ty::Float, Ty::Int8, Ty::UInt64, Ty::Int, Ty::String, Ty::Bytes, Ty::list(Ty::Int), Ty::list(Ty::String), Ty::list(Ty::list(Ty::Int)), Ty::set_of(Ty::String)] {
             assert!(is_native_set(&Ty::set_of(e.clone())), "{e:?}");
         }
-        // A top-level Bool / Float element is a real bool / f64 in the set
-        // (#4795), never the i64 lane with Int's equality and repr.
         assert_eq!(set_element_kind(&Ty::Bool), Some(NTy::Bool));
         assert_eq!(set_element_kind(&Ty::Float), Some(NTy::F64));
-        // A Bool or Float bit lane nested in an element must not silently
-        // acquire Int equality or repr.
         for e in [Ty::set_of(Ty::Float32), Ty::list(Ty::Bool), Ty::set_of(Ty::Bool)] {
             assert!(!is_native_set(&Ty::set_of(e.clone())), "{e:?}");
         }
-        // A List of Floats holds real floats in the set (ALS-C11).
         for e in [Ty::list(Ty::Float32), Ty::list(Ty::Float)] {
             assert!(is_native_set(&Ty::set_of(e.clone())), "{e:?}");
         }
     }
 }
 
-/// A runtime tuple result takes the program's structural tuple identity. Named
-/// records with identical fields remain distinct. Otherwise use a fresh slot type.
 pub(crate) fn tuple_type_of(fields: &[NTy]) -> u16 {
     let existing = RECS.with(|r| r.borrow().iter().position(|d| d.name.starts_with("Tuple(") && d.fields == fields && d.cases.is_none()));
     existing.map(|i| i as u16).unwrap_or_else(|| slots_type_of(fields))
 }
 
-/// Only structural tuples may be rebuilt across runtime tuple identities.
-/// Nominal records and container aliases are never admitted by field shape.
 pub(crate) fn tuple_fields(i: u16) -> Option<Vec<NTy>> {
     RECS.with(|r| r.borrow().get(i as usize)
         .filter(|d| d.name.starts_with("Tuple(") && d.cases.is_none())
         .map(|d| d.fields.clone()))
 }
 
-/// Structural record conversion uses labels from checked declarations.
-/// Equal slot kinds alone never establish record compatibility.
 pub(crate) fn record_fields(i: u16) -> Option<(bool, Vec<(String, NTy)>)> {
     RECS.with(|r| {
         let r = r.borrow(); let d = r.get(i as usize)?;

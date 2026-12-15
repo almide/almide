@@ -12,11 +12,6 @@ impl Parser {
         result
     }
 
-    /// `println!(…)` / `panic!(…)` / `assert_eq!(…)` (a Rust macro whose
-    /// name is also an Almide builtin): one error naming the plain call, and
-    /// the `!` is skipped so the call parses — read as error propagation on
-    /// a function value, it cascaded into three errors. Only these names,
-    /// written with no space before the `!` or its `(`, can mean it.
     fn rust_macro_bang(&mut self, callee: &Expr) -> bool {
         let ExprKind::Ident { name } = &callee.kind else { return false };
         let name = name.as_str();
@@ -39,10 +34,6 @@ impl Parser {
         true
     }
 
-    /// `c ? a : b` (C / JS / Java): one error naming `if … then … else`, and
-    /// the parse goes on as that `if`. The postfix `?` steps aside for it
-    /// (`ternary_follows`), so `c` here is the whole condition, not its last
-    /// operand.
     fn parse_ternary_rest(&mut self, cond: Expr) -> Result<Expr, String> {
         if !self.ternary_follows() { return Ok(cond); }
         let span = cond.span;
@@ -61,9 +52,6 @@ impl Parser {
         }))
     }
 
-    /// A `?` on the condition's line followed, on the same line, by the
-    /// start of an operand — never the Result→Option postfix, which a value
-    /// does not follow.
     pub(crate) fn ternary_follows(&self) -> bool {
         if !self.check(TokenType::Question) || self.newline_before_current() { return false; }
         let q = self.current();
@@ -73,52 +61,34 @@ impl Parser {
             | TokenType::LParen | TokenType::LBracket))
     }
 
-    /// Kept as public entry point for callers that expect parse_or level
-    /// (e.g. parse_if condition). Now identical to parse_expr_bp(0).
     pub(crate) fn parse_or(&mut self) -> Result<Expr, String> {
         self.parse_expr_bp(0)
     }
 
-    // ── Pratt parser core ───────────────────────────────────────
-
-    /// Binding powers for infix operators — the dialect-16 table (#4531):
-    /// the binary operators follow a widely used precedence order (one
-    /// level per row of `docs/CHEATSHEET.md`'s table), with `|>` placed just
-    /// above `??` and `>>` at the top.
-    /// Returns (left_bp, right_bp). left_bp < right_bp = left-assoc,
-    /// left_bp > right_bp = right-assoc.
     pub(crate) fn infix_bp(tt: &TokenType) -> Option<(u8, u8)> {
         match tt {
-            //                             left  right
-            TokenType::Or               => Some((2,  3)),   // left-assoc
-            TokenType::And              => Some((4,  5)),   // left-assoc
+            TokenType::Or               => Some((2,  3)),
+            TokenType::And              => Some((4,  5)),
             TokenType::EqEq  | TokenType::BangEq
             | TokenType::LAngle | TokenType::RAngle
             | TokenType::LtEq  | TokenType::GtEq
-                                        => Some((6,  7)),   // non-assoc (enforced below)
-            TokenType::QuestionQuestion => Some((9,  8)),   // right-assoc: `a ?? b ?? c` = `a ?? (b ?? c)`
-            TokenType::PipeArrow        => Some((10, 25)),  // ★ asymmetric: the right side is ONE stage
-            TokenType::DotDotLt         => Some((12, 12)),  // range, end-exclusive (#966)
-            TokenType::DotDotDot        => Some((12, 12)),  // range, end-inclusive — infix only;
-                                                            // prefix `...` is spread, consumed by the
-                                                            // record/list item parsers before this table
-            TokenType::DotDot           => Some((12, 12)),  // RETIRED range spelling → E031 fix-it
-            TokenType::DotDotEq         => Some((12, 12)),  // RETIRED range spelling → E031 fix-it
+                                        => Some((6,  7)),
+            TokenType::QuestionQuestion => Some((9,  8)),
+            TokenType::PipeArrow        => Some((10, 25)),
+            TokenType::DotDotLt         => Some((12, 12)),
+            TokenType::DotDotDot        => Some((12, 12)),
+            TokenType::DotDot           => Some((12, 12)),
+            TokenType::DotDotEq         => Some((12, 12)),
             TokenType::Plus | TokenType::Minus
-            | TokenType::PlusPlus       => Some((14, 15)),  // left-assoc
+            | TokenType::PlusPlus       => Some((14, 15)),
             TokenType::Star | TokenType::Slash
-            | TokenType::Percent        => Some((16, 17)),  // left-assoc
-            TokenType::Caret            => Some((19, 18)),  // right-assoc
-            TokenType::ComposeArrow     => Some((25, 26)),  // left-assoc, inside |>'s right
+            | TokenType::Percent        => Some((16, 17)),
+            TokenType::Caret            => Some((19, 18)),
+            TokenType::ComposeArrow     => Some((25, 26)),
             _ => None,
         }
     }
 
-    /// The table dialects 1–15 parsed with, kept for `almide fix`'s
-    /// migration (#4531): it reads a file the way it was written, then prints
-    /// it with the parentheses that keep that reading. `??` is absent — it
-    /// was a POSTFIX there (`parse_unwrap_or_postfix`), binding the postfix
-    /// chain before it and a `parse_unary` fallback after it.
     pub(crate) fn legacy_infix_bp(tt: &TokenType) -> Option<(u8, u8)> {
         match tt {
             TokenType::Or               => Some((2,  3)),
@@ -141,24 +111,12 @@ impl Parser {
         }
     }
 
-    /// The binding powers this parser runs with: the current table, or the
-    /// pre-16 one when it reads a file for migration.
     fn bp(&self, tt: &TokenType) -> Option<(u8, u8)> {
         if self.legacy_grouping { Self::legacy_infix_bp(tt) } else { Self::infix_bp(tt) }
     }
 
-    /// All token types that are infix operators (for newline lookahead).
-    /// `DotDotDot` is deliberately ABSENT: a line starting with `...` is a
-    /// spread inside a multiline record/list literal, and joining it to the
-    /// previous item as an inclusive range would rewrite those programs. An
-    /// inclusive range therefore cannot break the line BEFORE its `...`.
-    /// Every other row of `infix_bp` must be here (#3155: `<` and `>` were
-    /// missing); tests/operator_continuation_matrix_test.rs gates the family.
-    /// `??` opens a line like the others (#3155): nothing can start a
-    /// statement with `??`, so the join changes no program that parsed before.
     pub(crate) const INFIX_TOKENS: &'static [TokenType] = &[
         TokenType::Or, TokenType::And,
-        // not Almide, reported once and read as `or` / `and`
         TokenType::PipePipe, TokenType::AmpAmp,
         TokenType::EqEq, TokenType::BangEq, TokenType::LtEq, TokenType::GtEq,
         TokenType::LAngle, TokenType::RAngle,
@@ -170,8 +128,6 @@ impl Parser {
         TokenType::Caret,
     ];
 
-    /// `INFIX_TOKENS` as the pre-16 grammar had it: `??` opened its line from
-    /// `parse_postfix` instead, because it was a postfix.
     const LEGACY_INFIX_TOKENS: &'static [TokenType] = &[
         TokenType::Or, TokenType::And,
         TokenType::PipePipe, TokenType::AmpAmp,
@@ -184,16 +140,6 @@ impl Parser {
         TokenType::Caret,
     ];
 
-    /// Allow an infix operator to open the next line (multiline expressions).
-    ///
-    /// Disambiguation: a leading `-` on a new line that is ATTACHED to its
-    /// operand (no whitespace, e.g. `-1`, `-x`) is a unary on a new statement,
-    /// not a binary continuation. `a\n  - b` (with spaces) still continues as
-    /// binary subtraction.
-    ///
-    /// Returns the comments skipped over when the newlines ARE a continuation
-    /// (#1326); empty when the position is restored, since the comments then
-    /// stay in the stream for the statement-level collectors.
     fn skip_infix_continuation_newlines(&mut self) -> Vec<super::GapComment> {
         let saved_before_skip = self.pos;
         let infix_tokens = if self.legacy_grouping { Self::LEGACY_INFIX_TOKENS } else { Self::INFIX_TOKENS };
@@ -208,10 +154,6 @@ impl Parser {
         gap
     }
 
-    /// `||` / `&&` / prefix `!` are not Almide spellings: one error with the
-    /// hint table's suggestion, then the token reads as the word it stands
-    /// for (`or` / `and` / `not`), so the rest of the expression parses —
-    /// stopping here lost the parse and failed the enclosing fn's type too.
     fn respell_c_style_boolean_operator(&mut self) {
         let (word, tt) = match self.current().token_type {
             TokenType::PipePipe => ("or", TokenType::Or),
@@ -232,7 +174,6 @@ impl Parser {
         tok.value = word.to_string();
     }
 
-    /// Reject chained comparisons: `a < b < c`.
     fn reject_chained_comparison(&mut self, tt: &TokenType) -> Result<(), String> {
         let is_cmp = |t: &TokenType| matches!(t, TokenType::EqEq | TokenType::BangEq
             | TokenType::LAngle | TokenType::RAngle
@@ -255,11 +196,6 @@ impl Parser {
         let mut left = self.parse_unary()?;
 
         loop {
-            // Allow operators on next line for multiline expressions. The
-            // comments in that gap (#1326) are parked against the operator's
-            // index: this loop may still `break` on binding power and leave
-            // the operator — and the comments — to the enclosing loop, whose
-            // `left` is the operand the line really ends with.
             let gap = self.skip_infix_continuation_newlines();
             if !gap.is_empty() {
                 self.pending_gap = Some((self.pos, gap));
@@ -283,20 +219,12 @@ impl Parser {
             let span = Some(self.current_span());
             let op_tok = self.current().clone();
             self.advance();
-            // #1326: the operator may also END the line (`1 + // why` then an
-            // indented operand). A comment on the operator's line ends the
-            // line `left` is on unless the operator itself opened a new line,
-            // in which case it sits between the operand and its continuation.
-            // Either way the comment binds to `left` — the line-end rule —
-            // and fmt reprints the break there with the operator leading the
-            // continuation, so `// why` can never comment out `+ 2`.
             for c in self.walk_newline_run() {
                 gap.push(super::GapComment { own_line: c.own_line || op_on_new_line, ..c });
             }
             self.attach_gap_comments(left.id, gap);
             let below = self.peak;
 
-            // ── Special: |> match { ... } ──
             if tt == TokenType::PipeArrow
                 && self.check(TokenType::Match)
                 && self.peek_at(1).map(|t| &t.token_type) == Some(&TokenType::LBrace)
@@ -312,7 +240,6 @@ impl Parser {
 
             let right = self.nested(|p| p.parse_expr_bp(r_bp))?;
 
-            // ── Build AST node ──
             left = self.build_infix_node(tt, span, &op_tok, left, right);
             self.reach(below + 1)?;
 
@@ -323,10 +250,6 @@ impl Parser {
         Ok(left)
     }
 
-    /// Whether the current `Minus` token is immediately followed by its operand
-    /// with no whitespace (e.g. `-1`, `-x`). Used to disambiguate a leading `-`
-    /// on a new line: attached → unary on a new statement; spaced → binary
-    /// continuation of the previous expression.
     fn minus_attached_to_operand(&self) -> bool {
         if !self.check(TokenType::Minus) { return false; }
         let cur = self.current();
@@ -334,10 +257,8 @@ impl Parser {
         next.line == cur.line && next.col == cur.end_col
     }
 
-    /// `left |> match { arms }` — pipe into a subject-less match: the piped
-    /// value becomes the subject.
     fn parse_pipe_match(&mut self, left: Expr, span: Option<Span>) -> Result<Expr, String> {
-        self.advance(); // consume 'match'
+        self.advance();
         self.skip_newlines();
         self.expect(TokenType::LBrace)?;
         self.skip_newlines();
@@ -353,9 +274,6 @@ impl Parser {
         }))
     }
 
-    /// Build the infix AST node for `left <op> right`. `op_tok` is the
-    /// operator token — its value names Binary ops, its position anchors the
-    /// E031 retired-range tombstone's machine-applicable fix-it.
     fn build_infix_node(
         &mut self,
         tt: TokenType,
@@ -380,12 +298,6 @@ impl Parser {
             TokenType::DotDotDot => Expr::new(self.next_id(), span, ExprKind::Range {
                 start: Box::new(left), end: Box::new(right), inclusive: true,
             }),
-            // #966: the Rust-style range spellings were retired for the
-            // self-describing Swift pair. The range still PARSES — `almide
-            // fix`/`fmt` need the AST to migrate the file, and downstream
-            // sees the program — but the E031 tombstone makes every
-            // compile path fail loudly, with a machine-applicable fix-it
-            // on the operator span.
             TokenType::DotDot | TokenType::DotDotEq => {
                 let (op_line, op_col, op_end_col) = (op_tok.line, op_tok.col, op_tok.end_col);
                 let inclusive = tt == TokenType::DotDotEq;
@@ -400,9 +312,6 @@ impl Parser {
                     "run `almide fix` on this file to migrate every range mechanically",
                     "range expression",
                 ).with_code("E031")
-                 // Machine-applicable: the retired spelling had exactly one
-                 // meaning and the new one denotes the same range, so the
-                 // rewrite is a re-spelling — nothing is decided for the author.
                  .with_machine_fix(op_line, op_col, op_end_col, new_spelling);
                 if let Some(f) = &self.file { d.file = Some(f.clone()); }
                 d.line = Some(op_line);
@@ -448,22 +357,10 @@ impl Parser {
     }
 
     fn parse_postfix_run(&mut self) -> Result<Expr, String> {
-        // #1404: this is the tightest bracket around ONE complete operand, so
-        // it is where a removed comment finds its node. Leading comments are
-        // taken at the operand's first token; trailing ones at the position
-        // just past its last, AFTER the postfix chain closes — `f(1) /* x */`
-        // annotates the call, not the callee.
         let leading = self.take_inline_comments(self.pos, crate::parser::CommentSide::Leading);
         let mut expr = self.parse_primary()?;
         loop {
-            // `obj\n  .method()` — the leading-dot half of the chain
-            // continuation rule (#1091). The comments in that gap bind to the
-            // receiver whose line they end (#1326); the `.` link is consumed
-            // right below, so there is no outer loop to defer to.
             let mut gap = self.skip_newlines_if_method_chain();
-            // The pre-16 grammar (#4531) read `??` as a postfix, so its
-            // line-opening join (#3155) lived here; the current grammar joins
-            // it with the other infix operators (`INFIX_TOKENS`).
             if self.legacy_grouping {
                 gap.extend(self.skip_newlines_if_followed_by_any(&[TokenType::QuestionQuestion]));
             }
@@ -479,9 +376,6 @@ impl Parser {
         Ok(expr)
     }
 
-    /// Remove and return the recorded comments at filtered position `at` on
-    /// `side`. Removal is what keeps a comment from being attached twice when a
-    /// position is visited more than once (backtracking, speculative parses).
     fn take_inline_comments(&mut self, at: usize, side: crate::parser::CommentSide) -> Vec<String> {
         let Some(slot) = self.inline_comments.get_mut(&at) else { return Vec::new() };
         let mut taken = Vec::new();
@@ -499,8 +393,6 @@ impl Parser {
         taken
     }
 
-    /// Bind comments to `id`, merging if the node already has some (a postfix
-    /// chain re-enters with the same operand).
     fn attach_comments(&mut self, id: ExprId, leading: Vec<String>, trailing: Vec<String>) {
         if leading.is_empty() && trailing.is_empty() {
             return;
@@ -510,11 +402,6 @@ impl Parser {
         slot.trailing.extend(trailing);
     }
 
-    /// One postfix step applied to `expr`: a `.` chain link, a `[T](args)` call,
-    /// an `[index]`, a `(args)` call, or one of the unwrap-family operators
-    /// (`!`, `?`, `?.`; and `??` under the pre-16 grammar only).
-    /// Returns `(expr, consumed)`; `consumed = false` means nothing applied and
-    /// the caller's loop ends.
     fn parse_one_postfix(&mut self, expr: Expr) -> Result<(Expr, bool), String> {
         if self.check(TokenType::Dot) {
             return Ok((self.parse_postfix_dot(expr)?, true));
@@ -531,7 +418,6 @@ impl Parser {
         self.parse_postfix_unwrap_op(expr)
     }
 
-    /// `expr[T](args)` — a call with explicit type arguments.
     fn parse_postfix_type_args_call(&mut self, expr: Expr) -> Result<Expr, String> {
         let span = Some(self.current_span());
         let ta = self.parse_type_args()?;
@@ -543,7 +429,6 @@ impl Parser {
         }))
     }
 
-    /// `expr[index]` — index access.
     fn parse_postfix_index(&mut self, expr: Expr) -> Result<Expr, String> {
         let span = Some(self.current_span());
         let open = self.current().clone();
@@ -555,17 +440,6 @@ impl Parser {
         }))
     }
 
-    /// The two `??` diagnostics, read once the operator (and the newlines
-    /// after it) are consumed. Both are silent-miscompile guards: a TERMINAL
-    /// `??` (nothing that can start an expression follows) answers `false`
-    /// and the caller builds no node, and — at statement level (delimiter
-    /// depth 0) — a fallback that is not on the same line as the `??`.
-    /// #1112: without the second, the next statement is silently swallowed
-    /// as the fallback (`let v = f()??\n-5` parsed as `f() ?? -5`, and a
-    /// following `println(v)` became the fallback expr, surfacing as a
-    /// distant E003). Multiline fallbacks are spelled with parens. `??`
-    /// itself MAY open a line (#3155): no statement starts with `??`, so
-    /// joining that line to the operand above is unambiguous.
     fn coalesce_fallback_follows(&mut self, qq: &crate::lexer::Token) -> bool {
         let qq_tok = (qq.line, qq.col, qq.end_col);
         let terminal = matches!(self.current().token_type, TokenType::RBrace | TokenType::EOF);
@@ -597,10 +471,6 @@ impl Parser {
         !terminal
     }
 
-    /// `expr ?? fallback` as the pre-16 grammar read it (#4531): a POSTFIX
-    /// on the chain built so far, with a `parse_unary` fallback. Only the
-    /// migration parser (`legacy_grouping`) reaches it; the current grammar
-    /// reads `??` as a right-associative infix level in `parse_expr_bp`.
     fn parse_unwrap_or_postfix(&mut self, expr: Expr) -> Result<(Expr, bool), String> {
         let span = Some(self.current_span());
         let qq = self.current().clone();
@@ -615,16 +485,11 @@ impl Parser {
         }), true))
     }
 
-    /// The unwrap-family postfixes: `expr!` (propagating unwrap),
-    /// `expr?.field` (optional chain), `expr?`
-    /// (Result→Option). Returns `(expr, consumed)`; `consumed = false` hands
-    /// the unchanged expr back to the caller's loop to break.
     fn parse_postfix_unwrap_op(&mut self, expr: Expr) -> Result<(Expr, bool), String> {
         if self.rust_macro_bang(&expr) {
             return Ok((expr, true));
         }
         if self.check(TokenType::Bang) && !self.newline_before_current() {
-            // expr! — unwrap with error propagation
             let span = Some(self.current_span());
             self.advance();
             return Ok((Expr::new(self.next_id(), span, ExprKind::Unwrap {
@@ -635,7 +500,6 @@ impl Parser {
             return self.parse_unwrap_or_postfix(expr);
         }
         if self.check(TokenType::QuestionDot) && !self.newline_before_current() {
-            // expr?.field — optional chaining
             let span = Some(self.current_span());
             self.advance();
             let field = self.expect_any_name()?;
@@ -644,7 +508,6 @@ impl Parser {
             }), true));
         }
         if self.check(TokenType::Question) && !self.newline_before_current() && !self.ternary_follows() {
-            // expr? — convert to Option
             let span = Some(self.current_span());
             self.advance();
             return Ok((Expr::new(self.next_id(), span, ExprKind::ToOption {
@@ -654,17 +517,9 @@ impl Parser {
         Ok((expr, false))
     }
 
-    /// Handles the `.` postfix branch: tuple index (`expr.0`), field member
-    /// access (`expr.field`), and module-qualified record literals
-    /// (`module.TypeName { .. }`). Takes/returns the loop-carried postfix
-    /// accumulator so the caller's loop shape stays intact.
     fn parse_postfix_dot(&mut self, expr: Expr) -> Result<Expr, String> {
         let dot_span = self.current_span();
         self.advance();
-        // `obj.\n  method()` — the trailing-dot half of the chain continuation
-        // rule (#1091). Once the `.` is consumed a continuation is mandatory,
-        // so the newlines cannot be significant and the skip is unconditional
-        // (same shape as the trailing-operator skip in `parse_expr_bp`).
         self.skip_newlines();
         if self.check(TokenType::Int) {
             let idx_str = self.current().value.clone();
@@ -676,10 +531,6 @@ impl Parser {
                 object: Box::new(expr), index,
             }));
         }
-        // #1510: `t.0.1` — the lexer greedily reads `0.1` as a FLOAT right
-        // after the first dot, so a chained tuple index arrives here as one
-        // Float token. Name the trap and the working spelling instead of the
-        // generic "Expected name".
         if self.check(TokenType::Float) {
             let tok = self.current();
             let (a, b) = tok.value.split_once('.').unwrap_or((tok.value.as_str(), ""));
@@ -690,14 +541,6 @@ impl Parser {
                 ));
             }
         }
-        // Capture the field's token span BEFORE `expect_any_name`
-        // advances past it. The Member's span then covers the
-        // full `object.field` — from the object's starting
-        // column to the field token's end column (same-line
-        // assumption: Almide's lexer never emits a Dot across
-        // lines, since `.` before a newline is a syntax error).
-        // This precise span powers E002's `try_replace` for
-        // rename suggestions like `string.length` → `string.len`.
         let field_span = self.current_span();
         let field = self.expect_any_name()?;
         let full_span = match expr.span {
@@ -708,9 +551,6 @@ impl Parser {
             },
             _ => field_span,
         };
-        // Module-qualified record literal: module.TypeName { field: value }
-        // Detected when: the object is an Ident, the field starts with
-        // uppercase, and the next token is { followed by ident: (record pattern)
         let is_qualified_record = (field.as_str().starts_with(char::is_uppercase)
             || super::caseless::is_caseless_name(field.as_str()))
             && matches!(&expr.kind, ExprKind::Ident { .. })
@@ -723,20 +563,14 @@ impl Parser {
         }))
     }
 
-    /// Parses the `{ .. }` body of a module-qualified record literal
-    /// (`module.TypeName { .. }` or `module.TypeName { ...base, .. }`),
-    /// reached from `parse_postfix_dot` once the qualified-record shape is
-    /// confirmed. `expr` is the already-consumed `module` ident, used only
-    /// to derive the qualified name.
     fn parse_postfix_qualified_record(&mut self, expr: Expr, field: Sym, full_span: Span) -> Result<Expr, String> {
-        // Compose the qualified name: "module.TypeName"
         let module_name = match &expr.kind {
             ExprKind::Ident { name } => name.as_str().to_string(),
             _ => String::new(),
         };
         let qualified = sym(&format!("{}.{}", module_name, field));
         let open_rec = self.current().clone();
-        self.advance(); // skip {
+        self.advance();
         self.skip_newlines();
         if self.check(TokenType::DotDotDot) {
             self.advance();
@@ -779,17 +613,11 @@ impl Parser {
         }
     }
 
-    /// Handles the `(` postfix branch: a call on the current postfix
-    /// accumulator. Takes/returns `expr` like `parse_postfix_dot`.
     fn parse_postfix_call(&mut self, expr: Expr) -> Result<Expr, String> {
         let open = self.current().clone();
         let open_span = self.current_span();
         self.advance();
         let (args, named_args) = self.parse_call_args()?;
-        // Capture the closing `)` span BEFORE `expect_closing`
-        // so we can compute the full call range (callee-start ..
-        // `)`-end) even on single-line calls. Multi-line calls
-        // fall back to the `(`-span since `Span` is single-line.
         let close_span = self.current_span();
         self.expect_closing(TokenType::RParen, open.line, open.col, "function call")?;
         let full_span = match (expr.span, close_span.line == open_span.line) {
@@ -841,17 +669,14 @@ impl Parser {
             args.push(Expr::new(self.next_id(), span, ExprKind::Placeholder));
             return Ok(());
         }
-        // Named argument: `name: expr`
         if self.check(TokenType::Ident)
             && self.peek_at(1).map(|t| &t.token_type) == Some(&TokenType::Colon)
-            && self.peek_at(2).map(|t| &t.token_type) != Some(&TokenType::Colon) // not ::
+            && self.peek_at(2).map(|t| &t.token_type) != Some(&TokenType::Colon)
         {
             let name = self.advance_and_get_sym();
-            self.advance(); // skip :
+            self.advance();
             self.skip_newlines();
             let value = self.parse_expr()?;
-            // Named args may begin after positionals; the reverse order
-            // (a positional AFTER a named) is rejected in the else arm.
             named_args.push((name, value));
         } else {
             if !named_args.is_empty() {
@@ -859,12 +684,9 @@ impl Parser {
                 return Err(format!("positional argument after named argument at line {}:{}", tok.line, tok.col));
             }
             let expr = self.parse_expr()?;
-            // Type ascription: `[]: List[Int]`, `[:]: Map[K,V]`, `(expr): Type`
-            // Disambiguated from named args because those are consumed above
-            // (only triggered when expr is NOT a bare Ident).
             if self.check(TokenType::Colon) && self.peek_at(1).map(|t| &t.token_type) != Some(&TokenType::Colon) {
                 let span = expr.span;
-                self.advance(); // skip :
+                self.advance();
                 let ty = self.parse_type_expr()?;
                 args.push(Expr::new(self.next_id(), span, ExprKind::TypeAscription {
                     expr: Box::new(expr), ty,
@@ -877,13 +699,6 @@ impl Parser {
     }
 }
 
-/// Reject chained ranges: `0..1..2`.
-///
-/// `..` is non-associative for the same reason `<` is: there is no reading of
-/// `0..1..2` that means anything. It used to parse (`..` binds right, so as
-/// `0..(1..2)`), pass `almide check`, and only fall over in codegen as a rustc
-/// type error in generated code (#899). Inspecting the BUILT node rather than
-/// the next token catches it whichever way the operator associates.
 fn reject_chained_range(left: &Expr) -> Result<(), String> {
     let ExprKind::Range { start, end, .. } = &left.kind else { return Ok(()) };
     if !matches!(start.kind, ExprKind::Range { .. })

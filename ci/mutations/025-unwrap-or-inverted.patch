@@ -1,8 +1,8 @@
 diff --git a/crates/almide-wasm/src/calls_modules.rs b/crates/almide-wasm/src/calls_modules.rs
-index a6152a33a..477c7f304 100644
+index d8119cb..18de906 100644
 --- a/crates/almide-wasm/src/calls_modules.rs
 +++ b/crates/almide-wasm/src/calls_modules.rs
-@@ -263,7 +263,7 @@ impl Emitter<'_> {
+@@ -210,7 +210,7 @@ impl Emitter<'_> {
                      i.local_set(hdef);
                      i.local_get(hrecv);
                      if is_option {

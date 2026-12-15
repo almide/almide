@@ -1,34 +1,7 @@
-//! #2842 gate: a user type whose name the generated Rust crate already uses
-//! (`Option`, `Result`, `String`, `HashMap`, …) builds and runs like any other.
-//!
-//! A module's types normally reach Rust mangled (`almide_rt_<mod>_<Type>`),
-//! but two kinds of declaration arrive under their bare name: the entry
-//! program's own types, and the types of a package module whose key is a stdlib
-//! module name (`src/option.almd`, key `option`). Either one declaring
-//! `type Option` emitted `pub struct Option` at the crate root, and every
-//! runtime `Option<A>` then named the user's struct (rustc E0107). The same
-//! module reached as a dependency (`cellpkg.option`) was mangled and built.
-//!
-//! Cells are enumerated, never hand-listed:
-//!   * every stdlib module name `m` (`STDLIB_MODULES` ∪ `BUNDLED_MODULES`) as a
-//!     package module declaring `type <M>`, in-package and as a dependency,
-//!     native and wasm;
-//!   * every name in the codegen's `RUST_RESERVED_TYPE_NAMES`, declared by the
-//!     entry program, native and wasm.
-//!
-//! Every cell must check and run: none is filtered out. A file's own
-//! declaration answers its bare spelling, so `type Int` in `src/int.almd` or
-//! `type String` in the entry program is that file's type in every position
-//! (#2858, module-system §4.5). The cells therefore carry a `Bool` payload,
-//! the one builtin no cell declares, instead of spelling the builtin their
-//! own declaration takes over.
-
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::process::Command;
 
-/// `ALMIDE_BIN` runs the cells against another build (A/B); the default is
-/// this workspace's binary.
 fn almide() -> String {
     std::env::var("ALMIDE_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_almide").to_string())
 }
@@ -61,24 +34,15 @@ fn stdlib_module_names() -> BTreeSet<String> {
     names
 }
 
-/// A cell's payload: its type, the literal `build` is called with, and the
-/// test that reads it back. It is a `Bool`, never the declared name, except
-/// in the cell that declares `Bool` itself (the `bool` module's): there the
-/// bare `Bool` names the declared type (module-system §4.5) and the builtin
-/// cannot be written, so that cell carries a `String`.
 fn cell_payload(ty: &str) -> (&'static str, &'static str, &'static str) {
     if ty == "Bool" { ("String", "\"y\"", " == \"y\"") } else { ("Bool", "true", "") }
 }
 
-/// One cell's module: `type <ty>` built by `build`. The payload is never the
-/// declared name, so the signature and the literal both name the declared
-/// type whatever builtin it shares a name with.
 fn cell_module(ty: &str) -> String {
     let (p, _, _) = cell_payload(ty);
     format!("type {ty} = {{ ok: {p} }}\n\nfn build(b: {p}) -> {ty} = {ty} {{ ok: b }}\n")
 }
 
-/// The line a cell prints when its value came back through its own type.
 fn cell_line(call: &str, tag: &str) -> String {
     format!("if {call}.ok then \"ok-{tag}\" else \"lost-{tag}\"")
 }
@@ -87,9 +51,6 @@ const PKG_TOML: &str = "[package]\nname = \"cellpkg\"\nversion = \"0.1.0\"\n\n[p
 const APP_TOML: &str =
     "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ncellpkg = { path = \"../cellpkg\" }\n\n[permissions]\nallow = [\"IO.stdout\"]\n";
 
-/// A package with one module per stdlib name in `modules`. In-package, the
-/// entry imports them all; as a dependency, `mod.almd` does and the app calls
-/// `cellpkg.run()`. Either way the program prints `ok-<m>` once per module.
 fn stdlib_named_package(root: &Path, modules: &[String], as_dependency: bool) -> std::path::PathBuf {
     let pkg = root.join("cellpkg");
     write(&pkg.join("almide.toml"), PKG_TOML);
@@ -120,8 +81,6 @@ fn stdlib_named_package(root: &Path, modules: &[String], as_dependency: bool) ->
     }
 }
 
-/// Every stdlib-name cell, each of which must check as a dependency on its
-/// own — the reference shape, so a failure names its module.
 fn applicable_stdlib_named_cells() -> Vec<String> {
     let cells: Vec<String> = stdlib_module_names().into_iter().collect();
     for m in &cells {
@@ -153,7 +112,6 @@ fn a_package_module_named_after_a_stdlib_module_builds_its_types_in_both_shapes(
     }
 }
 
-/// The first public top-level fn a bundled module's own source declares.
 fn first_public_fn(module: &str) -> Option<String> {
     let src = almide_lang::stdlib_info::bundled_source(module)?;
     src.lines().find_map(|l| {
@@ -163,11 +121,6 @@ fn first_public_fn(module: &str) -> Option<String> {
     })
 }
 
-/// #2867: a package module keyed like a stdlib module may declare a fn the
-/// stdlib module also declares. In-package the module shared the stdlib's key,
-/// so the native leg bound the package's `regex.is_match(41)` to the stdlib's
-/// signature and body (E0614 / E0061) while wasm printed `42`. Every bundled
-/// module with a public fn is a cell, in one package, native and wasm.
 #[test]
 fn a_package_module_named_after_a_stdlib_module_may_reuse_its_fn_names() {
     let cells: Vec<(String, String)> =
@@ -193,8 +146,6 @@ fn a_package_module_named_after_a_stdlib_module_may_reuse_its_fn_names() {
     }
 }
 
-/// #2865 (b): a package module's record named like a builtin (`type Float`)
-/// reprs by its declared name on the wasm leg.
 #[test]
 fn the_wasm_leg_reprs_a_module_record_named_like_a_builtin() {
     let root = tempfile::tempdir().expect("tempdir");
@@ -219,9 +170,6 @@ fn the_wasm_leg_reprs_a_module_record_named_like_a_builtin() {
     );
 }
 
-/// #2870: every declarable bare builtin head is a cell, enumerated from the
-/// resolver's `BUILTIN_TYPE_HEADS`: the entry program declares a record under
-/// that name and prints it, and the wasm leg must print what native prints.
 #[test]
 fn every_leg_reprs_an_entry_record_named_like_every_builtin() {
     use almide_frontend::canonicalize::resolve::{BUILTIN_TYPE_HEADS, TypeSpelling};
@@ -235,12 +183,7 @@ fn every_leg_reprs_an_entry_record_named_like_every_builtin() {
     assert!(names.len() >= 18 && names.contains(&"String") && names.contains(&"Int"), "the builtin table looks truncated: {names:?}");
     let mut failures = Vec::new();
     for name in &names {
-        // The payload is a builtin the cell does not declare: `type Bool`
-        // carries an Int, every other cell a Bool.
         let (field, ty, value) = if *name == "Bool" { ("n", "Int", "7") } else { ("ok", "Bool", "true") };
-        // `main`'s `-> Unit` names the cell's record when the cell declares
-        // `Unit` (§4.5, #2880), so that main returns the record; an effect
-        // main may declare any Ok type and the payload is discarded.
         let tail = if *name == "Unit" { "  f\n" } else { "" };
         let program = format!(
             "type {name} = {{ {field}: {ty} }}\n\neffect fn main() -> Unit = {{\n  let f = {name} {{ {field}: {value} }}\n  println(\"${{f}}\")\n{tail}}}\n"
@@ -265,8 +208,6 @@ fn every_leg_reprs_an_entry_record_named_like_every_builtin() {
     assert!(failures.is_empty(), "{} cell(s) failed:\n{}", failures.len(), failures.join("\n\n"));
 }
 
-/// The issue's reported cell, alone and end to end, repr included: the
-/// printed type name is the declared one, not the mangle.
 #[test]
 fn a_package_module_option_declaring_option_runs_in_package() {
     let root = tempfile::tempdir().expect("tempdir");
@@ -283,12 +224,8 @@ fn a_package_module_option_declaring_option_runs_in_package() {
     }
 }
 
-/// Every reserved name, declared by the ENTRY program, in one program that
-/// also uses the builtin `Option` / `Result` the runtime is written in.
 #[test]
 fn the_entry_program_may_declare_every_rust_reserved_type_name() {
-    // `Some` / `None` / `Ok` / `Err` are keyword tokens, not type names: the
-    // parser refuses them as a declaration, which is asserted, not skipped.
     let keywords = ["Some", "None", "Ok", "Err"];
     let names: Vec<String> = almide_codegen::pass_ir_link_flatten::RUST_RESERVED_TYPE_NAMES
         .iter()
@@ -333,11 +270,6 @@ fn the_entry_program_may_declare_every_rust_reserved_type_name() {
     }
 }
 
-/// Each declaration shape under a reserved name, beside the shapes that spell
-/// the same name as a CONSTRUCTOR: a variant whose case shares the type's name
-/// (`type Box[T] = | Box(T)`, the case's ctor passed as a fn value and matched
-/// — the case must keep its name), an opaque newtype (its ctor IS the type), a
-/// record (literal and pattern), a variant with a record case.
 #[test]
 fn every_declaration_shape_under_a_reserved_name_builds_on_both_targets() {
     let program = "\

@@ -1,29 +1,3 @@
-// Auto-derive Codec, the strict half (row 22, C-429 / C-436). `include!`d by
-// derive_codec.rs; it shares that module's scope and imports.
-//
-// `T.decode_strict(v)` refuses a key outside the type at EVERY depth, then
-// decodes with `T.decode`. The refusal is a separate walk, `T.__strict(v) ->
-// String` ("" = clean), so `T.decode` and its byte-pinned helper routes stay
-// untouched:
-//
-//   record   the first key of `v` outside its decoded fields is
-//            `unknown key '<k>'`; then each field whose type holds a
-//            `Decode` type is walked, its error carrying the field's path
-//            (`unknown key 'k', at address.geo`, `…, at tags[1]`).
-//   variant  the wire form is `{"<Case>": payload}`: a key after the tag is
-//            `unknown key '<k>'`; a record payload is walked like a record
-//            and a tuple payload element by element, under the case's path.
-//            An unknown tag is `T.decode`'s own `unknown variant for T`.
-//
-// Every worker is a dotted per-type fn (`T.__strict…`), built only from the
-// calls the decode derive already uses on every leg (`value.__keys`,
-// `value.omit`, `value.__field`, `value.as_array`, `list.get`, `list.len`,
-// `__err_at`, `__err_at_index`) plus C-418's escaper `string.__err_text`,
-// which every leg already links, for the one operand the input supplies (the
-// unknown key), so no leg needs a new helper.
-// The path segments are the type's own field and case names. A value of the
-// wrong shape walks clean: `T.decode` reports the shape error itself.
-
 fn s_lit(s: &str) -> IrExpr {
     e_(IrExprKind::LitStr { value: s.to_string() }, Ty::String)
 }
@@ -44,8 +18,6 @@ fn s_if(cond: IrExpr, then: IrExpr, else_: IrExpr) -> IrExpr {
     e_(IrExprKind::If { cond: Box::new(cond), then: Box::new(then), else_: Box::new(else_) }, Ty::String)
 }
 
-/// The first non-empty message of `msgs`, in order, each evaluated only when
-/// every one before it was empty.
 fn first_nonempty(wk: &mut CodecWk, msgs: Vec<IrExpr>) -> IrExpr {
     let mut acc = s_lit("");
     for m in msgs.into_iter().rev() {
@@ -57,7 +29,6 @@ fn first_nonempty(wk: &mut CodecWk, msgs: Vec<IrExpr>) -> IrExpr {
     acc
 }
 
-/// The first key of `v` outside `allowed` (`list.get(value.__keys(value.omit(v, allowed)), 0)`).
 fn first_unknown_key(v: IrExpr, allowed: Vec<IrExpr>) -> IrExpr {
     let value_ty = Ty::Named(sym("Value"), Default::default());
     let omitted = call_mod_("value", "omit", vec![v, e_(IrExprKind::List { elements: allowed }, Ty::list(Ty::String))], value_ty);
@@ -65,7 +36,6 @@ fn first_unknown_key(v: IrExpr, allowed: Vec<IrExpr>) -> IrExpr {
     call_mod_("list", "get", vec![keys, e_(IrExprKind::LitInt { value: 0 }, Ty::Int)], Ty::option(Ty::String))
 }
 
-/// Does a value of `ty` hold a type the strict walk must enter?
 fn strict_needed(wk: &CodecWk, ty: &Ty) -> bool {
     match ty {
         Ty::Named(n, _) => (wk.strict_types)(*n),
@@ -74,8 +44,6 @@ fn strict_needed(wk: &CodecWk, ty: &Ty) -> bool {
     }
 }
 
-/// The strict walk of `x: Value` as a value of `ty`, or `None` when nothing
-/// in `ty` needs one. An `Option` walks its payload (a null walks clean).
 fn strict_value_expr(wk: &mut CodecWk, x: IrExpr, ty: &Ty) -> Option<IrExpr> {
     if !strict_needed(wk, ty) {
         return None;
@@ -91,7 +59,6 @@ fn strict_value_expr(wk: &mut CodecWk, x: IrExpr, ty: &Ty) -> Option<IrExpr> {
     }
 }
 
-/// `T.__strict_at(m, seg)`: "" stays "", a message gains the path segment.
 fn strict_at_worker(wk: &mut CodecWk) -> String {
     let name = format!("{}.__strict_at", wk.type_name);
     if !wk.seen.insert(name.clone()) {
@@ -104,7 +71,6 @@ fn strict_at_worker(wk: &mut CodecWk) -> String {
     name
 }
 
-/// `T.__strict_idx(m, i)`: "" stays "", a message gains `[i]`.
 fn strict_idx_worker(wk: &mut CodecWk) -> String {
     let name = format!("{}.__strict_idx", wk.type_name);
     if !wk.seen.insert(name.clone()) {
@@ -117,8 +83,6 @@ fn strict_idx_worker(wk: &mut CodecWk) -> String {
     name
 }
 
-/// `T.__strict_<mangle>(x)` for a `List[elem]` value: each element walked
-/// in order by an index-recursive `_go` worker, the first message winning.
 fn strict_list_worker(wk: &mut CodecWk, list_ty: &Ty, elem: &Ty) -> String {
     let name = format!("{}.__strict_{}", wk.type_name, ty_mangle(list_ty));
     if !wk.seen.insert(name.clone()) {
@@ -129,7 +93,6 @@ fn strict_list_worker(wk: &mut CodecWk, list_ty: &Ty, elem: &Ty) -> String {
     let go = format!("{}_go", name);
     let next = format!("{}_next", name);
     let idx = strict_idx_worker(wk);
-    // go(xs, i) = if i >= list.len(xs) then "" else next(idx(<elem>(xs[i] ?? null), i), xs, i)
     {
         let xs = wk.vt.alloc(sym("_xs"), lv.clone(), Mutability::Let, None);
         let i = wk.vt.alloc(sym("_i"), Ty::Int, Mutability::Let, None);
@@ -149,7 +112,6 @@ fn strict_list_worker(wk: &mut CodecWk, list_ty: &Ty, elem: &Ty) -> String {
         let body = s_if(cond, s_lit(""), call_named_(&next, vec![msg, xsv(), iv()], Ty::String));
         wk.out.push(mk_worker_fn(&go, vec![(xs, "_xs", lv.clone()), (i, "_i", Ty::Int)], Ty::String, body));
     }
-    // next(m, xs, i) = if m == "" then go(xs, i + 1) else m
     {
         let m = wk.vt.alloc(sym("_m"), Ty::String, Mutability::Let, None);
         let xs = wk.vt.alloc(sym("_xs"), lv.clone(), Mutability::Let, None);
@@ -164,7 +126,6 @@ fn strict_list_worker(wk: &mut CodecWk, list_ty: &Ty, elem: &Ty) -> String {
             s_var(m));
         wk.out.push(mk_worker_fn(&next, vec![(m, "_m", Ty::String), (xs, "_xs", lv.clone()), (i, "_i", Ty::Int)], Ty::String, body));
     }
-    // T.__strict_<mangle>(x) = match value.as_array(x) { ok(xs) => go(xs, 0), err(_) => "" }
     let x = wk.vt.alloc(sym("_x"), value_ty.clone(), Mutability::Let, None);
     let xs = wk.vt.alloc(sym("_xs"), lv.clone(), Mutability::Let, None);
     let body = e_(IrExprKind::Match {
@@ -182,11 +143,6 @@ fn strict_list_worker(wk: &mut CodecWk, list_ty: &Ty, elem: &Ty) -> String {
     name
 }
 
-/// `unknown key '<k>'` for the first key of `v` outside `allowed`, else "".
-/// The key is the input's, so it goes through C-418's escaper
-/// (`string.__err_text`) like every runtime error text's operand (#4263): a
-/// key carrying ESC, a bidi control or a newline reaches the error, and
-/// `http.decode_json`'s 400 body, escaped.
 fn unknown_key_expr(wk: &mut CodecWk, v: IrExpr, allowed: Vec<IrExpr>) -> IrExpr {
     let first = first_unknown_key(v, allowed);
     let k = wk.vt.alloc(sym("_k"), Ty::String, Mutability::Let, None);
@@ -205,8 +161,6 @@ fn unknown_key_expr(wk: &mut CodecWk, v: IrExpr, allowed: Vec<IrExpr>) -> IrExpr
     }, Ty::String)
 }
 
-/// A worker `T.__strict_<tag>(v) -> String` whose body is
-/// `match value.__field(v, "<key>") { ok(x) => at(<walk x>, "<key>"), err(_) => "" }`.
 fn strict_field_worker(wk: &mut CodecWk, tag: &str, key: &str, walk_ty: &Ty) -> Option<String> {
     let value_ty = Ty::Named(sym("Value"), Default::default());
     let name = format!("{}.__strict_f_{}", wk.type_name, tag);
@@ -233,8 +187,6 @@ fn strict_field_worker(wk: &mut CodecWk, tag: &str, key: &str, walk_ty: &Ty) -> 
     Some(name)
 }
 
-/// The strict walk of a record shape (a record type, or a record payload):
-/// its own unknown key first, then each field that holds a `Decode` type.
 fn strict_record_body(wk: &mut CodecWk, v: VarId, scope: &str, fields: &[IrFieldDecl]) -> IrExpr {
     let key = |f: &IrFieldDecl| f.alias.map(|a| a.to_string()).unwrap_or_else(|| f.name.to_string());
     let allowed: Vec<IrExpr> = fields.iter()
@@ -251,7 +203,6 @@ fn strict_record_body(wk: &mut CodecWk, v: VarId, scope: &str, fields: &[IrField
     first_nonempty(wk, msgs)
 }
 
-/// `T.__strict(v)` for a record type.
 pub(super) fn auto_derive_record_strict(wk: &mut CodecWk, fields: &[IrFieldDecl]) -> IrFunction {
     let value_ty = Ty::Named(sym("Value"), Default::default());
     let v = wk.vt.alloc(sym("_v"), value_ty.clone(), Mutability::Let, None);
@@ -259,13 +210,9 @@ pub(super) fn auto_derive_record_strict(wk: &mut CodecWk, fields: &[IrFieldDecl]
     mk_worker_fn(&format!("{}.__strict", wk.type_name), vec![(v, "_v", value_ty)], Ty::String, body)
 }
 
-/// `T.__strict(v)` for a variant type: the tag is the first key (as
-/// `T.decode` reads it); a key after it is unknown, and the tagged case's
-/// payload is walked under the case's path.
 pub(super) fn auto_derive_variant_strict(wk: &mut CodecWk, cases: &[IrVariantDecl]) -> IrFunction {
     let value_ty = Ty::Named(sym("Value"), Default::default());
     let at = strict_at_worker(wk);
-    // One payload worker per case that needs a walk: `T.__strict_c_<Case>(v)`.
     let mut case_workers: Vec<(String, String)> = Vec::new();
     for case in cases {
         let cname = case.name.to_string();
@@ -311,7 +258,6 @@ pub(super) fn auto_derive_variant_strict(wk: &mut CodecWk, cases: &[IrVariantDec
             }
         };
         if let Some(walk) = payload_walk {
-            // T.__strict_c_<Case>(v) = match value.__field(v, "<Case>") { ok(p) => at(walk(p), "<Case>"), err(_) => "" }
             let v = wk.vt.alloc(sym("_v"), value_ty.clone(), Mutability::Let, None);
             let p = wk.vt.alloc(sym("_p"), value_ty.clone(), Mutability::Let, None);
             let body = e_(IrExprKind::Match {
@@ -330,7 +276,6 @@ pub(super) fn auto_derive_variant_strict(wk: &mut CodecWk, cases: &[IrVariantDec
             case_workers.push((cname, name));
         }
     }
-    // T.__strict_case(v, tag) = if tag == "A" then T.__strict_c_A(v) else … else ""
     let case_fn = format!("{}.__strict_case", wk.type_name);
     {
         let v = wk.vt.alloc(sym("_v"), value_ty.clone(), Mutability::Let, None);
@@ -342,7 +287,6 @@ pub(super) fn auto_derive_variant_strict(wk: &mut CodecWk, cases: &[IrVariantDec
         }
         wk.out.push(mk_worker_fn(&case_fn, vec![(v, "_v", value_ty.clone()), (tag, "_tag", Ty::String)], Ty::String, chain));
     }
-    // T.__strict(v) = { let tag = list.get(value.__keys(v), 0) ?? ""; first_nonempty([unknown key after the tag, case walk]) }
     let v = wk.vt.alloc(sym("_v"), value_ty.clone(), Mutability::Let, None);
     let tag = wk.vt.alloc(sym("_tag"), Ty::String, Mutability::Let, None);
     let tag_expr = e_(IrExprKind::UnwrapOr {
@@ -360,9 +304,6 @@ pub(super) fn auto_derive_variant_strict(wk: &mut CodecWk, cases: &[IrVariantDec
     mk_worker_fn(&format!("{}.__strict", wk.type_name), vec![(v, "_v", value_ty)], Ty::String, body)
 }
 
-/// `T.decode_strict(v)` for a record or a variant:
-/// `if T.__strict(v) == "" then T.decode(v) else err(T.__strict(v))` — the
-/// walk runs twice only on the refusing path.
 pub(super) fn auto_derive_decode_strict(wk: &mut CodecWk, type_ty: &Ty) -> IrFunction {
     let value_ty = Ty::Named(sym("Value"), Default::default());
     let result_ty = Ty::result(type_ty.clone(), Ty::String);

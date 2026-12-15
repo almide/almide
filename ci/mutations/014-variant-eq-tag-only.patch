@@ -1,13 +1,13 @@
 diff --git a/crates/almide-wasm/src/equality.rs b/crates/almide-wasm/src/equality.rs
-index d26000187..d218ff162 100644
+index 49eca6b..ea30dd5 100644
 --- a/crates/almide-wasm/src/equality.rs
 +++ b/crates/almide-wasm/src/equality.rs
-@@ -488,7 +488,7 @@ impl Emitter<'_> {
+@@ -457,7 +457,7 @@ impl Emitter<'_> {
                          self.f.instructions().i32_const(0);
                          self.f.instructions().else_();
                          let payload: Vec<_> =
 -                            cases.iter().enumerate().filter(|(_, (_, fs))| !fs.is_empty()).collect();
-+                            cases.iter().enumerate().filter(|(_, (_, fs))| !fs.is_empty() && false).collect(); // [MUTANT: payload compare dropped]
-                         // if tag==A { fields-A } else if tag==B { fields-B }
-                         // … else { 1 } (a unit case: tag equality settled it).
++                            cases.iter().enumerate().filter(|(_, (_, fs))| !fs.is_empty() && false).collect();
                          for (case, (tag, fields)) in &payload {
+                             self.f.instructions().local_get(ha).i32_load(m);
+                             self.fw_tag(SliceTy::Named(ti));

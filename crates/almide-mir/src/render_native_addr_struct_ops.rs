@@ -1,7 +1,3 @@
-// Included from render_native_addr_op.rs; a text move preserving function scope.
-/// The slot-list arms of [`render_addr_op`] over generated structs, in their
-/// order: an enum's scalar read, the struct literals, a record's scalar read
-/// and write.
 fn struct_slot_op(op: &Op, s: AddrSink<'_>) -> Result<Option<bool>, LowerError> {
     if let Some(done) = const_or_empty_alloc(op, AddrSink { st: &mut *s.st, tys: &mut *s.tys, out: &mut *s.out, indent: s.indent }) {
         return Ok(Some(done));
@@ -27,7 +23,6 @@ fn struct_slot_op(op: &Op, s: AddrSink<'_>) -> Result<Option<bool>, LowerError> 
     }
 }
 
-/// `ListGetScalar` of an enum: its tag or a scalar payload at a constant slot.
 fn enum_scalar_get(s: AddrSink<'_>, dst: &ValueId, list: &ValueId, idx: &ValueId) -> Result<bool, LowerError> {
     let AddrSink { st, tys, out, indent } = s;
     macro_rules! line {
@@ -45,7 +40,6 @@ fn enum_scalar_get(s: AddrSink<'_>, dst: &ValueId, list: &ValueId, idx: &ValueId
     Ok(true)
 }
 
-/// The all-scalar struct literal arm of [`struct_slot_op`].
 fn scalar_struct_lit(s: AddrSink<'_>, dst: &ValueId, elems: &[ValueId]) -> Result<bool, LowerError> {
     let AddrSink { st, tys, out, indent } = s;
     macro_rules! line {
@@ -54,8 +48,6 @@ fn scalar_struct_lit(s: AddrSink<'_>, dst: &ValueId, elems: &[ValueId]) -> Resul
             writeln!(out, $($arg)*).unwrap();
         }};
     }
-    // An all-scalar struct literal: slot K is field `fK` (a real f64
-    // goes in as its bits, the value the MIR stores there).
     let i = st.alloc_rec[dst];
     let mut fields = Vec::with_capacity(elems.len());
     for (k, e) in elems.iter().enumerate() {
@@ -73,7 +65,6 @@ fn scalar_struct_lit(s: AddrSink<'_>, dst: &ValueId, elems: &[ValueId]) -> Resul
     Ok(true)
 }
 
-/// A scalar-only enum constructor built from its slot list.
 fn enum_slot_lit(s: AddrSink<'_>, dst: &ValueId, elems: &[ValueId]) -> Result<bool, LowerError> {
     let AddrSink { st, tys, out, indent } = s;
     macro_rules! line {
@@ -88,8 +79,6 @@ fn enum_slot_lit(s: AddrSink<'_>, dst: &ValueId, elems: &[ValueId]) -> Result<bo
     }
     tys.insert(*dst, NTy::Rec(i));
     let n = crate::render_native_rec::struct_name(i);
-    // A constant tag naming a payload-free case is that case: `from_slots` builds `with_tag(t)` and sets
-    // no field of it, through a slot list and a tag match (4% on nested_variant_tag_box).
     let cases = crate::render_native_rec::enum_cases(i).unwrap_or_default();
     let tag = elems.first().filter(|t| !st.set_locals.contains(t)).and_then(|t| st.consts.get(t)).copied();
     let nullary = tag.filter(|&t| cases.iter().any(|(c, fs)| i64::from(*c) == t && fs.is_empty()));
@@ -101,8 +90,6 @@ fn enum_slot_lit(s: AddrSink<'_>, dst: &ValueId, elems: &[ValueId]) -> Result<bo
         .any(|(_, fs)| fs.iter().any(|f| !crate::render_native_rec::has_default(*f))) {
         return Err(wall("native: scalar enum slots require defaultable payloads"));
     }
-    // MIR's scalar slots carry Float bits, just as scalar_struct_lit does.
-    // Preserve NaN payloads and signed zero; numeric `as i64` would lose both.
     let items = elems.iter().map(|e| match ty(tys, e) {
         Some(NTy::F64) => format!("{}.to_bits() as i64", var(*e)),
         _ => var(*e),
@@ -111,7 +98,6 @@ fn enum_slot_lit(s: AddrSink<'_>, dst: &ValueId, elems: &[ValueId]) -> Result<bo
     Ok(true)
 }
 
-/// `ListGetScalar` of a record: a scalar field at a constant slot.
 fn rec_scalar_get(s: AddrSink<'_>, dst: &ValueId, list: &ValueId, idx: &ValueId) -> Result<bool, LowerError> {
     let AddrSink { st, tys, out, indent } = s;
     macro_rules! line {
@@ -131,7 +117,6 @@ fn rec_scalar_get(s: AddrSink<'_>, dst: &ValueId, list: &ValueId, idx: &ValueId)
     Ok(true)
 }
 
-/// `ListSetScalar` of an owned record: a scalar field at a constant slot.
 fn rec_scalar_set(s: AddrSink<'_>, list: &ValueId, idx: &ValueId, val: &ValueId) -> Result<bool, LowerError> {
     let AddrSink { st, tys, out, indent } = s;
     macro_rules! line {

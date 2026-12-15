@@ -3,7 +3,7 @@
 diff --git a/crates/almide-rt-core/src/fs_beneath_core.rs b/crates/almide-rt-core/src/fs_beneath_core.rs
 --- a/crates/almide-rt-core/src/fs_beneath_core.rs
 +++ b/crates/almide-rt-core/src/fs_beneath_core.rs
-@@ -197,7 +197,8 @@
+@@ -133,7 +133,8 @@ pub fn fs_beneath_read_with(dir: &str, rel: &str, walk_only: bool, hook: &mut dy
      let Some((last, parents)) = segs.split_last() else {
          return almide_sfs::read_bounded(dir).map_err(FsBeneathError::Io);
      };

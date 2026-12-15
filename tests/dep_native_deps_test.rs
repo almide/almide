@@ -1,15 +1,3 @@
-//! A dependency package's `[native-deps]` reach the generated `Cargo.toml` of
-//! the project that depends on it (#4521).
-//!
-//! The package `nd` declares a native dep (a local path crate, so no network)
-//! and its `native/ndshim.rs` calls into that crate. The root app depends on
-//! `nd` and declares no `[native-deps]` of its own, so the crate can only come
-//! from `nd`'s manifest. v0.69.0 wrote the dependency crates into the manifest
-//! and then overwrote the file with the root's text, so rustc failed with
-//! E0433 on the crate path. Every native route is driven: `run`, `build`,
-//! `test` and `build --cdylib`; and the manifest `run` leaves in its project
-//! dir is read back as TOML.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -20,7 +8,6 @@ fn write(path: PathBuf, body: &str) {
     std::fs::write(&path, body).expect("write");
 }
 
-/// `root/probe` (the crate), `root/nd` (the package), `root/app` (the root).
 fn fixture(tag: &str) -> (PathBuf, PathBuf) {
     let root = std::env::temp_dir().join(format!("almide-issue4521-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
@@ -77,7 +64,6 @@ fn a_dependency_packages_native_deps_reach_every_native_route() {
     assert!(o.status.success(), "run failed (the dependency's native dep was dropped?):\n{}", text(&o));
     assert_eq!(String::from_utf8_lossy(&o.stdout), "4521\n");
 
-    // What Cargo saw: the manifest the run left in its project dir, read as TOML.
     let manifest = std::fs::read_to_string(root.join(".run/Cargo.toml")).expect("run left no Cargo.toml");
     let doc: toml::Table = toml::from_str(&manifest).unwrap_or_else(|e| panic!("not TOML ({e}):\n{manifest}"));
     let deps = doc.get("dependencies").and_then(toml::Value::as_table);

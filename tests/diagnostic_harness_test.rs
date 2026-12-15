@@ -1,43 +1,3 @@
-//! Diagnostic fixture harness — the Phase 2 substrate of
-//! `docs/roadmap/active/diagnostics-here-try-hint.md`.
-//!
-//! Each directory under `tests/diagnostics/<case>/` is one fixture:
-//!
-//! ```
-//! tests/diagnostics/bang-not/
-//!   broken.almd   // fails to compile with a specific diagnostic
-//!   fixed.almd    // compiles cleanly — the suggested fix
-//!   meta.toml     // expected diagnostic substrings / code
-//! ```
-//!
-//! The harness enforces two invariants per case:
-//!
-//! 1. `broken.almd` produces at least one error, and (if `meta.toml`
-//!    declares expectations) the error payload contains the expected
-//!    code / substring / hint.
-//! 2. `fixed.almd` compiles cleanly — zero errors from `almide check`.
-//!
-//! This is the foundation the `Try:` snippet auto-apply phase will
-//! build on; right now the fixtures only pin "fix exists and
-//! compiles". When individual diagnostics gain populated `try:`
-//! snippets, a follow-up test will mechanically apply them and
-//! assert equality with `fixed.almd`.
-//!
-//! A case whose defect is in `almide.toml` adds `broken.toml` / `fixed.toml`:
-//! each half is then checked in a scratch project with its manifest
-//! (`check_case`).
-//!
-//! A case whose diagnostic is a TARGET verdict sets `check_target = "wasm"`
-//! in `meta.toml`: both halves are then checked with `almide check
-//! --target wasm` (#1922), the route E082 is reported on (#3285). `"wasi"`
-//! checks the rustc wasm32-wasip1 route's E081 (#4913).
-//!
-//! A case whose diagnostic belongs to a PROFILE sets `check_profile =
-//! "critical"`: every check of the case (both halves, `--json` included) then
-//! runs `almide check --profile critical` (E100, #4008).
-//!
-//! Running: `cargo test --test diagnostic_harness_test`.
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -51,12 +11,8 @@ struct Meta {
     expects_error: Option<String>,
     expects_code: Option<String>,
     hint_substring: Option<String>,
-    /// #2804: `"LINE:COL"` of the first diagnostic, asserted against both the
-    /// rendered `broken.almd:LINE:COL` header and the `--json` primary span.
     expects_line_col: Option<String>,
-    /// `--target` for `almide check` (`wasm`: the E082 families; `wasi`).
     check_target: Option<String>,
-    /// `--profile` for `almide check` (only `critical`): the E100 families.
     check_profile: Option<String>,
 }
 
@@ -101,8 +57,6 @@ fn collect_cases() -> Vec<PathBuf> {
     let mut cases = Vec::new();
     if let Ok(entries) = std::fs::read_dir(&root) {
         for entry in entries.flatten() {
-            // `silent/` is not a case: it holds the programs that must
-            // check with NO diagnostic (#2149, `diagnostic_silent_test.rs`).
             if entry.file_type().is_ok_and(|t| t.is_dir()) && entry.file_name() != "silent" {
                 cases.push(entry.path());
             }
@@ -112,11 +66,6 @@ fn collect_cases() -> Vec<PathBuf> {
     cases
 }
 
-/// The cases a heavy test judges on this run: every case on a full run, the
-/// CI slice (`ALMIDE_CI_SLICE`, crates/almide-corpus/src/ci_slice.rs) plus the
-/// cases the change touches otherwise. The floors over the WHOLE population
-/// (`MACHINE_APPLICABLE_FIXTURE_FLOOR`, `REPAIR_GREP_FLOOR`, the non-vacuous
-/// E002 count) are whole-corpus counts, judged only on a full run.
 fn judged_cases(gate: &str) -> Vec<PathBuf> {
     let cases = collect_cases();
     assert!(!cases.is_empty(), "no fixtures found under tests/diagnostics/");
@@ -129,8 +78,6 @@ fn run_check(file: &Path) -> (bool, String, String) {
     run_check_target(file, None)
 }
 
-/// The `--profile` a fixture file's case declares (`check_profile` in the
-/// `meta.toml` beside it), as extra `almide check` arguments.
 fn profile_args(file: &Path) -> Vec<String> {
     let meta = file.parent().map(|d| parse_meta(&d.join("meta.toml"))).unwrap_or_default();
     meta.check_profile.map(|p| vec!["--profile".to_string(), p]).unwrap_or_default()
@@ -152,11 +99,6 @@ fn run_check_target(file: &Path, target: Option<&str>) -> (bool, String, String)
     (out.status.success(), stdout, stderr)
 }
 
-/// Check one half (`"broken"` / `"fixed"`) of a case. A case whose defect is
-/// in the MANIFEST carries `broken.toml` / `fixed.toml` beside the two
-/// programs (#3247): the half is staged alone in a scratch project with its
-/// `.toml` as `almide.toml`, and checked from there, since the manifest is
-/// read from the working directory. Every other case checks in place.
 fn check_case(case: &Path, half: &str) -> (bool, String, String) {
     let file = case.join(format!("{half}.almd"));
     let manifest = case.join(format!("{half}.toml"));
@@ -207,11 +149,6 @@ fn broken_files_produce_expected_diagnostics() {
         let meta = parse_meta(&case.join("meta.toml"));
         let (success, stdout, stderr) = check_case(case, "broken");
         let combined = format!("{}{}", stdout, stderr);
-        // Warning-level diagnostics (E015 reimpl-lint etc.) don't fail
-        // compilation; `!success` is the common case but
-        // warning-emitting broken fixtures still produce the expected
-        // `warning[E...]` line. Accept either so the coverage gate can
-        // include warning codes without skipping.
         assert!(
             !success || combined.contains("error") || combined.contains("warning"),
             "broken.almd in {} unexpectedly passed:\nstdout: {}\nstderr: {}",
@@ -257,10 +194,6 @@ fn broken_files_produce_expected_diagnostics() {
     }
 }
 
-/// #1471: `Diagnostic.hint` is a `String`, not an `Option` — the type says
-/// mandatory — but nothing gated the CONTENT, so an empty hint compiled fine
-/// and several production paths shipped one. Over the whole fixture corpus,
-/// every diagnostic a broken file produces must carry a non-empty hint.
 #[test]
 fn every_diagnostic_carries_a_hint() {
     let cases = judged_cases("diagnostic_harness::every_diagnostic_carries_a_hint");
@@ -308,8 +241,6 @@ fn run_check_json(file: &Path) -> Vec<DiagJson> {
     check_json_rows(&stdout).iter().map(DiagJson::from_value).collect()
 }
 
-/// The diagnostic rows of a `check --json` run: the `diagnostics` array of
-/// its one envelope line (#4590).
 fn check_json_rows(stdout: &str) -> Vec<serde_json::Value> {
     serde_json::from_str::<serde_json::Value>(stdout.trim())
         .ok()
@@ -317,23 +248,13 @@ fn check_json_rows(stdout: &str) -> Vec<serde_json::Value> {
         .unwrap_or_default()
 }
 
-/// Minimal subset of the `almide check --json` diagnostic row the harness
-/// consumes.
 #[derive(Debug)]
 struct DiagJson {
     code: Option<String>,
-    /// #1471: the hint payload — mandatory by type (`Diagnostic.hint` is a
-    /// `String`, not an `Option`), so an empty one is a permission the
-    /// corpus gate below revokes.
     hint: Option<String>,
     try_snippet: Option<String>,
     try_replace: Option<(usize, usize, usize)>,
-    /// #1312: the applicability tag that decides whether an unattended
-    /// fixer may apply this. "unspecified" means nothing applies it.
     applicability: Option<String>,
-    /// #2088: the PRIMARY span — the region the caret underlines: the
-    /// top-level `line` / `col` / `end_col` of the row (the nested
-    /// `try_replace` and `suggestions` objects carry the same field names).
     span: Option<(usize, usize, usize)>,
 }
 
@@ -358,11 +279,6 @@ impl DiagJson {
     }
 }
 
-/// Apply a `try_replace` span to `source` — mirrors
-/// `Diagnostic::apply_try_to` on the harness side so the test can run
-/// without linking the compiler crate. Kept tiny so when the internal
-/// method changes we just mirror the change here. Same 1-indexed,
-/// end-exclusive semantics.
 fn apply_try(source: &str, line: usize, col: usize, end_col: usize, snippet: &str) -> Option<String> {
     if line == 0 || col == 0 || end_col < col { return None; }
     let mut line_start = 0usize;
@@ -399,32 +315,17 @@ fn apply_try(source: &str, line: usize, col: usize, end_col: usize, snippet: &st
 
 #[test]
 fn try_snippets_with_replace_span_apply_cleanly() {
-    // For each fixture, any diagnostic that emits both `try:` and
-    // `try_replace:` is expected to rewrite `broken.almd` into
-    // `fixed.almd` (whitespace-normalised) AND have the rewritten
-    // source compile. Until per-diagnostic migrations in Phase 3 land,
-    // this loop may be a no-op — that's fine; it's the regression
-    // gate for when migrations do arrive.
     let cases = judged_cases("diagnostic_harness::try_snippets_with_replace_span_apply_cleanly");
     for case in &cases {
         let broken = case.join("broken.almd");
         let fixed = case.join("fixed.almd");
         let diagnostics = run_check_json(&broken);
         let meta = parse_meta(&case.join("meta.toml"));
-        // A case with SEVERAL span-anchored fixes (e.g. two unused imports)
-        // reaches fixed.almd only after `almide fix`'s multi-round application;
-        // a single application cannot equal it. Each application must still
-        // COMPILE; the exact fixed.almd equality is asserted only when the
-        // case carries exactly one span fix (#1486).
         let span_fix_count = diagnostics.iter()
             .filter(|d| d.try_snippet.is_some() && d.try_replace.is_some())
             .count();
         for d in &diagnostics {
             let (Some(snippet), Some((line, col, end_col))) = (&d.try_snippet, d.try_replace) else { continue };
-            // #1312: a span never travels without an applicability. An
-            // untagged span is what an unattended fixer applies by
-            // accident — the builders make it unrepresentable, and this
-            // asserts it end-to-end, through the JSON wire.
             assert!(
                 matches!(d.applicability.as_deref(), Some("machine-applicable" | "maybe-incorrect" | "has-placeholders")),
                 "span-anchored fix-it in {} carries applicability {:?} — a span must always be tagged",
@@ -436,7 +337,6 @@ fn try_snippets_with_replace_span_apply_cleanly() {
                     "try_replace failed to apply in {}: line={}, col={}..{}, snippet={:?}",
                     case.display(), line, col, end_col, snippet
                 ));
-            // Write to a scratch file and compile it.
             let scratch = case.join("_applied.almd");
             std::fs::write(&scratch, &rewritten).unwrap();
             let (success, stdout, stderr) = run_check(&scratch);
@@ -446,9 +346,6 @@ fn try_snippets_with_replace_span_apply_cleanly() {
                 "applied try: did not compile in {}:\nrewritten:\n{}\nstdout: {}\nstderr: {}",
                 case.display(), rewritten, stdout, stderr
             );
-            // A fix for a NEIGHBOUR of the case's subject (the E052 rename
-            // beside an E032 case, #4043) repairs a different defect, so it
-            // cannot be expected to produce fixed.almd; it must still compile.
             let fixes_the_subject = meta.expects_code.as_deref().is_none_or(|c| d.code.as_deref() == Some(c));
             if span_fix_count == 1 && fixes_the_subject {
                 let fixed_src = std::fs::read_to_string(&fixed).unwrap();
@@ -462,16 +359,6 @@ fn try_snippets_with_replace_span_apply_cleanly() {
     }
 }
 
-/// #2088. For `E002` the caret and the replacement range name the same
-/// region — the callee — because the message is `undefined function 'X'` and
-/// `X` is what the `try` rewrites. The primary span used to be filled from
-/// whatever the checker had walked last, which for a call WITH arguments was
-/// an argument: `list.nope(xs)` underlined `xs` while offering to rewrite
-/// `list.nope`, and inside a `${}` interpolation the caret ran clear off the
-/// name. A reader who follows the caret edits the argument.
-///
-/// The zero-argument form was always right, which is exactly why this went
-/// unnoticed — the hand-checked examples had no argument to move the cursor.
 #[test]
 fn e002_underlines_the_span_it_offers_to_replace() {
     let mut checked = 0usize;
@@ -491,13 +378,6 @@ fn e002_underlines_the_span_it_offers_to_replace() {
     assert!(checked > 0 || !almide_corpus::full_run(), "no E002 fixture carried a replacement span — this test went vacuous");
 }
 
-/// #1312 ratchet. `almide fix` applies `machine-applicable` fix-its and
-/// nothing else, so if that population silently emptied — a tag downgraded,
-/// a span dropped — the command would keep passing every other gate while
-/// quietly doing nothing. Pin the floor.
-///
-/// Raising this is progress: it means another diagnostic learned to state
-/// its fix exactly. Lowering it needs a reason in the PR body.
 const MACHINE_APPLICABLE_FIXTURE_FLOOR: usize = 27;
 
 #[test]
@@ -515,10 +395,6 @@ fn machine_applicable_fixits_stay_populated() {
     }
     machine.sort();
     eprintln!("machine-applicable fix-its across fixtures: {}", machine.join(", "));
-    // #2149, the reverse half of the coverage test's mechanical-verdict gate:
-    // a code whose doc does NOT declare `**mechanical**` must not hand
-    // `almide fix` an unattended edit — the verdict is the promise the
-    // applicability tag is checked against, in both directions.
     let docs = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("docs/diagnostics");
     let unpromised: Vec<&String> = machine.iter()
         .filter(|entry| {
@@ -540,17 +416,6 @@ fn machine_applicable_fixits_stay_populated() {
     );
 }
 
-/// #2149, the loud half of the two-way repair ratchet (the silent half is
-/// `diagnostic_silent_test.rs`). A case may carry `repair.grep`: one needle
-/// per line (blank lines and `#` comments skipped), each of which must appear
-/// in what the case's diagnostic tells the writer to do — its message, hint,
-/// `try:` snippet, or any `repair` replacement. `hint_substring` pins one
-/// phrase of the prose; `repair.grep` pins the repair itself, so a hint that
-/// drifts away from naming the fix (the #2097 shape: "Fix the argument type")
-/// turns this red.
-///
-/// When `meta.toml` names `expects_code`, only that code's diagnostics are
-/// searched — a needle cannot be satisfied by a cascaded neighbour.
 const REPAIR_GREP_FLOOR: usize = 10;
 
 #[test]

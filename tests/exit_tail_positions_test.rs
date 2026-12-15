@@ -1,6 +1,3 @@
-//! #2327: Never tails execute effects without manufacturing a return value.
-//! Cross exit-code boundaries with expression positions; assert the actual
-//! answer as well as agreement so a shared wrong exit cannot pass.
 use std::process::Command;
 
 #[test]
@@ -65,7 +62,6 @@ fn dynamic_exit_codes_execute_in_every_tail_position() {
                     let stderr = String::from_utf8(out.stderr).unwrap().lines().collect::<Vec<_>>().join("\n");
                     let context =
                         format!("{position}, code {code}, inline {inline}, {leg}: {stderr}");
-                    // C-350: the exit status 0..=255 passes through.
                     let (want_code, want_err) = if !(0..=255).contains(&code) {
                         (1, "Error: exit code must be in 0..=255")
                     } else {

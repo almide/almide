@@ -1,15 +1,3 @@
-// the effect-`!` desugar's return/tail-position recursion, include!-spliced back from
-// desugar_unwrap.rs at module level (a code move under the 800-line ceiling the
-// codopsy gate holds this crate to).
-
-/// Recurse the effect-`!` desugar into RETURN/TAIL positions — an `if`/`match` arm body or a nested
-/// block tail — so a stmt-`!` inside a branch (porta_init's `else { … fs.write(p, c)!; … }`,
-/// signal_instance's nested if/else arm blocks) desugars to the same nested-match continuation. The
-/// err-arm `err(e) => err(e)` propagates to the ENCLOSING fn's `Result[_, String]` return; the
-/// continuation nests only in the ok-arm. Each arm/tail recurses INDEPENDENTLY (no duplication), so
-/// `count_ir_calls` stays exact (`f()` once, continuation in one arm, `err(e)` is a ctor). HOLE-1
-/// (admitted Ok-payload reprs only) is enforced inside the block path (`desugar_effect_unwrap_inner`).
-/// Returns `None` if no `!` is reachable in a return position of `tail` (the body keeps its form).
 fn desugar_tail_effect_unwrap(
     tail: &IrExpr,
     next_var: &mut u32,
@@ -20,9 +8,6 @@ fn desugar_tail_effect_unwrap(
     use almide_lang::types::constructor::TypeConstructorId;
     use almide_lang::types::Ty;
     match &tail.kind {
-        // A void entry has no Result return for its caller to inspect. Its
-        // explicit tail propagation must execute the same checked Err branch
-        // as statement propagation; stripping `!` would silently discard Err.
         IrExprKind::Unwrap { expr } | IrExprKind::Try { expr }
             if unit_main && matches!(tail.ty, Ty::Unit)
                 && matches!(&expr.ty, Ty::Applied(TypeConstructorId::Result, a)
@@ -33,25 +18,16 @@ fn desugar_tail_effect_unwrap(
                 IrPattern::Ok { inner: Box::new(IrPattern::Wildcard) },
                 cont, tail, next_var, true)
         }
-        // A nested block — its own stmts/tail may carry a stmt-`!`.
         IrExprKind::Block { .. } => {
             desugar_effect_unwrap_inner(tail, next_var, unit_main, ret_is_result)
         }
-        // A BARE tail-position OPTION-`!` (`{ let o = r!; o! }`'s continuation, or a plainly
-        // declared-Result fn's `{ let o: Option[Int] = some(42); o! }` / `{ …; list.get(xs, i)! }`)
-        // — WITHOUT this desugar it falls through to `tail.rs`'s raw pass-through, which is a
-        // correct no-op ONLY for a RESULT operand (same repr the fn already returns); an OPTION
-        // operand has a DIFFERENT repr, so the pass-through silently returned the RAW Option
-        // handle AS the Result — a CONFIRMED live wrong-value bug (v0 prints the payload, v1
-        // printed `Error: `), reachable with NO auto-wrap involved at all. Desugar it into the
-        // real none/some match (`match o { none => err("none"), some(v) => ok(v) }` — v0's
-        // unwrap-of-none message), typed at the SYNTHESIZED `Result[T, String]` (from the Option's
-        // own payload type — NOT `tail.ty`/`body.ty`, whose values proved unreliable across the
-        // desugar fixpoint's interleaved probe/lowering streams in two prior reverted attempts;
-        // `ret_is_result` is threaded EXPLICITLY from `lower_body_into` exactly like `unit_main`,
-        // so the gate is a per-fn FACT, not a fragile tree-local type). A RESULT operand keeps
-        // the (correct) pass-through; a non-Result-ABI fn (`unwrap_option_some`'s declared `->
-        // Int`, where the raw payload IS the return) keeps its pre-existing path via the gate.
+        IrExprKind::Unwrap { expr } if !unit_main && unwraps_nested_carrier(&expr.ty, &tail.ty) => {
+            let v = VarId(*next_var);
+            *next_var += 1;
+            let cont = mk_at(tail, IrExprKind::Var { id: v }, tail.ty.clone());
+            let ok = IrPattern::Ok { inner: Box::new(IrPattern::Bind { var: v, ty: tail.ty.clone() }) };
+            build_unwrap_match((**expr).clone(), ok, cont, tail, next_var, false)
+        }
         IrExprKind::Unwrap { expr }
             if ret_is_result
                 && matches!(&expr.ty,
@@ -108,7 +84,6 @@ fn desugar_tail_effect_unwrap(
                 def_id: tail.def_id,
             })
         }
-        // The void `main`'s TAIL loop (`{ let v = f()!; for … { let x = g()!; … } }`).
         IrExprKind::ForIn { .. } | IrExprKind::While { .. } if unit_main => {
             desugar_unit_main_loop(tail, next_var, ret_is_result)
         }
@@ -156,5 +131,17 @@ fn desugar_tail_effect_unwrap(
             })
         }
         _ => None,
+    }
+}
+
+fn unwraps_nested_carrier(operand: &almide_lang::types::Ty, value: &almide_lang::types::Ty) -> bool {
+    use almide_lang::types::constructor::TypeConstructorId as TC;
+    use almide_lang::types::Ty;
+    match (operand, value) {
+        (Ty::Applied(TC::Option, o), Ty::Applied(TC::Option, _)) => o.len() == 1 && &o[0] == value,
+        (Ty::Applied(TC::Result, o), Ty::Applied(TC::Result, v)) => {
+            o.len() == 2 && v.len() == 2 && &o[0] == value && o[1] == v[1]
+        }
+        _ => false,
     }
 }

@@ -1,9 +1,3 @@
-//! #3782: a `fan.min` (then `fan.race`) whose winner is not Int or String compiled on neither
-//! target — the lowering's dead placeholder for a losing arm was `0` for every
-//! type but String, and a Float region spliced through the v1 render as `i64`.
-//! The winner now rides a `Result[T, String]` slot (no placeholder of `T`),
-//! so every winner type works; this pins Float, List and record winners, the
-//! block, mapper, budgeted and `??` spellings, on native and wasm.
 use std::process::Command;
 
 const SOURCE: &str = r#"type P = { x: Float, tag: String }

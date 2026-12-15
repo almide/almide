@@ -1,23 +1,3 @@
-//! A git host for the dependency tests, with no network (ADR-0035).
-//!
-//! The fetch is an in-process smart-HTTP client that only speaks https, so a
-//! test cannot point it at a directory. Instead this file runs, inside the
-//! test process, what a real deployment would put between almide and a
-//! forge:
-//!
-//! - an HTTP proxy that accepts `CONNECT host:443` for ANY host, and
-//! - behind it, a TLS endpoint that presents a certificate for that host,
-//!   signed by a throwaway CA made for this host instance, and answers
-//!   git's smart-HTTP requests by running `git upload-pack --stateless-rpc`
-//!   on the repository registered for the URL.
-//!
-//! The almide child is pointed at it only through the standard variables
-//! every https client honours — `HTTPS_PROXY` and `SSL_CERT_FILE` — so the
-//! manifests and locks name real `https://github.com/<owner>/<repo>` URLs,
-//! which is what trust and the lock read, and nothing in almide knows it is
-//! under test. Spawning `git` here is the TEST serving a repository; the
-//! fetch path itself starts no process (tests/fetch_spawn_gate_test.rs).
-
 #![allow(dead_code)]
 
 use std::collections::HashMap;
@@ -30,20 +10,12 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 struct Shared {
-    /// `host/path` (no `.git`) → the repository directory to serve.
     repos: Mutex<HashMap<String, PathBuf>>,
-    /// Requests served (any URL), for "fetched nothing" assertions.
     requests: AtomicUsize,
-    /// Handshakes that negotiated X25519MLKEM768, and handshakes that
-    /// negotiated any other key exchange group.
     hybrid_handshakes: AtomicUsize,
     other_handshakes: AtomicUsize,
-    /// Answer as a server that only speaks protocol v0.
     v0_only: std::sync::atomic::AtomicBool,
-    /// The status for a repository that is not served (404, or 401 as a
-    /// forge answers an anonymous request for a private repository).
     missing_status: AtomicUsize,
-    moved: Mutex<HashMap<String, String>>,
     ca_params: rcgen::CertificateParams,
     ca_key: rcgen::KeyPair,
     leaves: Mutex<HashMap<String, Arc<rustls::ServerConfig>>>,
@@ -106,7 +78,6 @@ impl GitHost {
             other_handshakes: AtomicUsize::new(0),
             v0_only: std::sync::atomic::AtomicBool::new(false),
             missing_status: AtomicUsize::new(404),
-            moved: Mutex::new(HashMap::new()),
             ca_params,
             ca_key,
             leaves: Mutex::new(HashMap::new()),
@@ -143,13 +114,6 @@ impl GitHost {
         url
     }
 
-    /// Answer `url`'s page with a redirect to `to`, as GitHub does for a
-    /// repository moved to another owner, while its git requests keep
-    /// being served.
-    pub fn moved(&self, url: &str, to: &str) {
-        self.shared.moved.lock().unwrap().insert(key_of(url), to.to_string());
-    }
-
     /// Stop serving `url`: it answers 404 from now on.
     pub fn unserve(&self, url: &str) {
         self.shared.repos.lock().unwrap().remove(&key_of(url));
@@ -183,8 +147,6 @@ impl GitHost {
             .env_remove("https_proxy")
             .env_remove("ALL_PROXY")
             .env_remove("all_proxy")
-            // A native build's cargo honours the same variable: crates.io
-            // is not this host's to answer.
             .env("NO_PROXY", "crates.io")
             .env("no_proxy", "crates.io")
             .env("SSL_CERT_FILE", &self.ca_path)
@@ -228,8 +190,6 @@ fn leaf_for(s: &Shared, host: &str) -> Option<Arc<rustls::ServerConfig>> {
     let params = rcgen::CertificateParams::new(vec![host.to_string()]).ok()?;
     let issuer = rcgen::Issuer::from_params(&s.ca_params, &s.ca_key);
     let leaf = params.signed_by(&key, &issuer).ok()?;
-    // The host knows every key exchange group the fetch offers, the hybrid
-    // one included, so which group a handshake lands on is the client's doing.
     let provider = rustls::crypto::CryptoProvider {
         kx_groups: almide_rt_core::http_client_core::https_kx_groups(),
         ..almide_rt_core::http_client_core::https_crypto_provider()
@@ -273,7 +233,6 @@ fn serve(s: Arc<Shared>, mut tcp: TcpStream) {
     let mut tls = rustls::Stream::new(&mut conn, &mut tcp);
     let Some(req) = read_head(&mut tls) else { return };
     s.requests.fetch_add(1, Ordering::SeqCst);
-    // A request arrived, so the handshake is over: note the group it used.
     let hybrid = tls.conn.negotiated_key_exchange_group().is_some_and(|g| g.name() == rustls::NamedGroup::X25519MLKEM768);
     let counter = if hybrid { &s.hybrid_handshakes } else { &s.other_handshakes };
     counter.fetch_add(1, Ordering::SeqCst);
@@ -293,20 +252,6 @@ fn serve(s: Arc<Shared>, mut tcp: TcpStream) {
         }
         None => Vec::new(),
     };
-    if method == "HEAD" {
-        let key = key_of(&format!("{host}{path}"));
-        if let Some(to) = s.moved.lock().unwrap().get(&key).cloned() {
-            let head = format!("HTTP/1.1 301 Moved Permanently\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
-            let _ = tls.write_all(head.as_bytes());
-            tls.conn.send_close_notify();
-            let _ = tls.flush();
-            return;
-        }
-        let served = s.repos.lock().unwrap().get(&key).is_some_and(|d| d.exists());
-        let status = if served { 200 } else { s.missing_status.load(Ordering::SeqCst) as u16 };
-        respond(&mut tls, status, "text/html", b"");
-        return;
-    }
     let v2 = header("git-protocol").is_some_and(|p| p.contains("version=2")) && !s.v0_only.load(Ordering::SeqCst);
     let (repo_path, advert) = if let Some(p) = path.strip_suffix("/info/refs?service=git-upload-pack") {
         (p, true)

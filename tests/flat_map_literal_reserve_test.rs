@@ -1,10 +1,3 @@
-//! `list.flat_map(xs, (x) => [a, b])` with scalar elements knows its result
-//! length before it starts: `len(xs)` times the literal's length. wasm
-//! still grew the accumulator by doubling from empty, so it allocated and
-//! copied about twice the result. The stdlib inspection's complexity
-//! criterion read the step pattern as a series no class fits (GCE,
-//! 2026-10-14: wasm bytes moved rms 22.5%, instructions rms 8.3%). The
-//! accumulator is now reserved at the final size.
 use std::process::Command;
 
 const SOURCE: &str = r#"effect fn main() -> Unit = {
@@ -51,8 +44,6 @@ fn flat_map_with_a_literal_tail_reserves_its_result() {
             .unwrap_or_else(|| panic!("no {k} in {counts}"))
     };
     assert_eq!(field("live="), 0, "{counts}");
-    // xs, ys and zs hold 0.8 + 1.6 + 2.4 MB; growth by doubling allocated
-    // 13.4 MB in all.
     let bytes = field("bytes=");
     assert!(bytes < 6_000_000, "flat_map allocated {bytes} bytes — growing by doubling again? {counts}");
 }

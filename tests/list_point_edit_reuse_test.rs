@@ -1,15 +1,3 @@
-//! #3533: `list.set` / `swap` / `update` / `drop_end` are declared `@reuse(xs)`,
-//! so a source at its last use — the rhs of `x = f(x, …)`, a fold's
-//! accumulator, a self tail call's argument — is written in place on both
-//! legs instead of copied whole on every step.
-//!
-//! Two pins. VALUES: the shapes that must still copy — a source shared with
-//! another binding, captured by a closure, viewed by a `match` binder, held
-//! in a container, read again by an operand or by another argument — print
-//! what they printed before the change (the outputs below are the pre-change
-//! compiler's, both legs). COST: 2,000 steps over a 100,000-element list in
-//! each rebind shape allocate 2.4 MB on wasm (the embedded host's counter);
-//! the pre-change compiler took a copy per step, 11.1 GB in all.
 use std::process::Command;
 
 const SOURCE: &str = r#"

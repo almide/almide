@@ -1,4 +1,3 @@
-// Arbitrary-size transpose (what almide_rt needs): 512x512, vs Rust naive + Almide f64.
 use almide_kernel::transpose::transpose_matrix;
 use std::hint::black_box;
 use std::time::Instant;

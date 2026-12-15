@@ -1,18 +1,3 @@
-//! #3577: `bytes.set` is declared `@reuse(b)`, so a source at its last use —
-//! the rhs of `b = bytes.set(b, …)`, a fold's accumulator, a self tail call's
-//! argument — is written in place on both legs instead of copied whole on
-//! every step. Native calls the owned twin `almide_rt_bytes_set_owned` with the
-//! binding moved in (the twin takes `impl Into<Vec<u8>>`: the wrapper hands
-//! its buffer over, moved when it is the only holder, copied when shared), and
-//! a temporary source goes in as is; wasm hands the dying block to `$cow`.
-//!
-//! VALUES: the shapes that must still copy — a source shared with another
-//! binding, captured by a closure, held in a container, read again by another
-//! argument — print what they printed before the change (the outputs below
-//! are the pre-change compiler's, both legs). COST: 2,000 steps over a
-//! 100,000-byte buffer in each rebind shape allocate 316 KB on wasm (the
-//! embedded host's counter); the pre-change compiler took a copy per step,
-//! 600 MB in all.
 use std::process::Command;
 
 const SOURCE: &str = r#"fn tail_b(b: Bytes, n: Int) -> Bytes =

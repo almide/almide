@@ -1,14 +1,3 @@
-//! Unit 3: execution via the ported reference interpreter (the executable
-//! spec, L2 of ARCHITECTURE.md §2).
-//!
-//! `run_file` assembles the interpreter's canonical cut — the exact sequence
-//! the crate's own eval_test pins (parse → canonicalize → check →
-//! `lower_program` → `almide_driver::link_ir`, which owns the
-//! optimize→mono→ir_link order) — but through the FULL resolve/canonicalize
-//! path so fixtures with stdlib imports get the same env the checker parity
-//! gates validated. Stdlib calls execute through the interpreter's
-//! self-host-registry bridge, exactly as the incumbent's 3-way oracle runs.
-
 pub struct RunResult {
     pub exit: i32,
     pub stdout: String,
@@ -22,9 +11,6 @@ pub struct RunResult {
     pub stack_exhausted: bool,
 }
 
-// Commissioned (Stage 2): the driver moved to the root crate so the product
-// wasm leg and these gates judge ONE implementation. Same pipeline, same
-// name — `run_file` and every test keep calling s5::lower_to_ir.
 pub use almide::wasm_leg::lower_to_ir;
 
 pub fn run_file(path: &str, source_text: &str) -> Result<RunResult, String> {
@@ -41,10 +27,6 @@ pub fn run_file_until(
 ) -> Result<RunResult, String> {
     use almide::interp::{Interpreter, RunOutcome, RunStatus};
     let ir = lower_to_ir(path, source_text)?;
-    // The front end polls nothing; everything after it does. A stop set
-    // while the stdlib pool is first built is seen within 10 ms instead of
-    // after the whole build, and one set earlier is seen at the pool wait or
-    // at the interpreter's first step.
     let out = match stop {
         Some(stop) if !almide::interp::pool_ready_unless_stopped(&stop) => RunOutcome {
             status: RunStatus::Unsupported(almide::interp::STOPPED.to_string()),
@@ -55,8 +37,6 @@ pub fn run_file_until(
         Some(stop) => Interpreter::new(&ir).with_stop(stop).run_main(),
         None => Interpreter::new(&ir).run_main(),
     };
-    // Surface the distinguished-outcome reason (Unsupported carries it in the
-    // status, not in stderr) so harnesses can report skip classes precisely.
     let stderr = match &out.status {
         almide::interp::RunStatus::Unsupported(r) => r.clone(),
         _ => out.stderr.clone(),

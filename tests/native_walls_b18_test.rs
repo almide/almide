@@ -1,6 +1,3 @@
-//! v1 walls, round 18 (family B): shapes the native render refused, now rendered,
-//! each checked against its expected output on the native render and on wasm.
-
 fn render(src: &str) -> Result<String, String> {
     let src = src.to_string();
     std::thread::Builder::new()
@@ -33,9 +30,6 @@ fn both(src: &str, want: &str) {
     assert_eq!(run(src, Some("wasm")), want);
 }
 
-// A list of (name, check) pairs filtered through its checks in a `let`: the
-// bind position takes the value position's route for a tuple whose closure
-// is a direct slot.
 const TUPLE_CLOSURE_LIST_BIND: &str = r#"
 type Config = { entries: List[(String, String)], problems: List[String] }
 fn get(c: Config, k: String) -> Option[String] = list.find(c.entries, (p) => p.0 == k) |> option.map((p) => p.1)
@@ -59,7 +53,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-// The same shape through map, fold, filter and find, each bound before use.
 const TUPLE_CLOSURE_LIST_HOFS: &str = r#"
 fn checks(lim: Int) -> List[(String, (String) -> Bool)] = [
   ("size", (v) => string.len(v) < lim),
@@ -96,7 +89,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-// Closures that capture a String, built and freed once per call.
 const TUPLE_CLOSURE_LIST_HEAP_CAPTURE: &str = r#"
 fn checks(tag: String) -> List[(String, (String) -> Bool)] = [
   ("size", (v) => string.len(v) < string.len(tag)),

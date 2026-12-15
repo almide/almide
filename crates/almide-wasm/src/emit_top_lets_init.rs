@@ -1,11 +1,3 @@
-//! #5027: the top-level lets' own frame on `--host js`.
-//!
-//! An export can be called before `run()`, or in a module with no `main` at
-//! all, so the top-level lets get a frame of their own the glue calls from
-//! `init()`: [`INIT_EXPORT`](crate::host_exports::INIT_EXPORT), main's
-//! prologue with an empty body. `main` keeps its prologue (wasmtime and
-//! `run()` start there), so `run()` initialises them again, as it does on
-//! every run. The lambdas the prologue lifts count as main's.
 use std::collections::HashSet;
 
 use wasm_encoder::Function;
@@ -13,7 +5,6 @@ use wasm_encoder::Function;
 
 use crate::*;
 
-/// The initialiser frame and the calls it makes, when this build needs one.
 pub(crate) fn lower(
     main_plan: FnPlan,
     init_lets: &[InitLet],
@@ -40,8 +31,6 @@ pub(crate) fn lower(
         })
 }
 
-/// The frame goes last among the extras, so no index promised during
-/// lowering moves, and is exported under its reserved name.
 pub(crate) fn place(
     init_fn: Option<Function>,
     main_index: u32,

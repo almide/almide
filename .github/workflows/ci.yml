@@ -908,7 +908,7 @@ jobs:
       # #4006: the native walls gate over the programs the CLI test files
       # build, which the corpus gate (checks job) never sees: the walled
       # programs this shard's tests met (ALMIDE_NATIVE_WALL_LOG above) may not
-      # exceed the shrink-only `cli-walls` ceiling of proofs/native-walls.txt.
+      # exceed its target's shrink-only `cli-walls` row in proofs/native-walls.txt.
       - name: Native walls of the CLI test programs
         if: env.DOCS_ONLY != 'true' && !cancelled()
         run: bash scripts/check-native-walls.sh --cli-log "$RUNNER_TEMP/native-walls.log"
@@ -2526,6 +2526,25 @@ jobs:
 
       - name: Intrinsic boundary (#1468 — every @intrinsic target has a provider)
         run: bash scripts/check-intrinsic-boundary.sh
+
+      - name: Stdlib branch census (ADR-0046 D1 — every branch on stdlib origin is in the census; the counted rows only fall)
+        run: |
+          set -euo pipefail
+          python3 -I scripts/check-stdlib-branch-census.py --self-test
+          case "${{ github.event_name }}" in
+            pull_request) BASE="${{ github.event.pull_request.base.sha }}" ;;
+            merge_group) BASE="${{ github.event.merge_group.base_sha }}" ;;
+            *) BASE="${{ github.event.before }}" ;;
+          esac
+          base_census="$RUNNER_TEMP/stdlib-branch-census.base.tsv"
+          if [[ "$BASE" =~ ^[0-9a-f]{40}$ ]] && git fetch -q --depth=1 origin "$BASE" \
+              && git cat-file -e "$BASE:scripts/check-stdlib-branch-census.py" 2>/dev/null \
+              && git show "$BASE:proofs/stdlib-branch-census.tsv" > "$base_census" 2>/dev/null; then
+            python3 -I scripts/check-stdlib-branch-census.py --base-census "$base_census"
+          else
+            echo "stdlib-branch-census: the base has no gated census; the ceiling is checked against the count only"
+            python3 -I scripts/check-stdlib-branch-census.py
+          fi
 
       - name: Runtime test placement (#2507 — a unit test under runtime/rs runs nowhere)
         run: bash scripts/check-runtime-test-placement.sh

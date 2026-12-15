@@ -1,25 +1,3 @@
-//! The `mut` parameters of a linked callback (#4640).
-//!
-//! The standard codegen lends a `mut` parameter for writing (`xs: &mut
-//! Vec<i64>`), and the native code reads what the callee wrote through that
-//! borrow after the call. This render has no such borrow: a `mut` parameter
-//! is passed by value and the function RETURNS what it wrote (the C-132
-//! move-mode rewrite, `almide_ir::mut_param`), beside its own result and, for
-//! a function that can fail, on the error arm as well.
-//!
-//! So the adapter copies the lent value in, calls, and stores each returned
-//! value back through the borrow it was lent — once per parameter, on
-//! whichever arm the call took, after the call returned. The copy in reads
-//! the place through a shared reborrow and the value stored is a fresh one
-//! built from the call's result: the rendered function never sees the host's
-//! place, and nothing it owns is reachable from that place afterwards.
-//!
-//! The returned shape is not assumed. It is matched against the forms the
-//! rewrite produces for exactly these parameters, and the host return type is
-//! matched against the result that form leaves; anything else is refused by
-//! name. One form is refused on purpose: a function that can fail without
-//! carrying its parameters on the error arm, where a write made before the
-//! error would be lost.
 use almide_ir::IrFunction;
 use almide_lang::types::Ty;
 use crate::lower::LowerError;
@@ -28,14 +6,11 @@ use crate::native_foreign::{convert_value, host_type};
 use crate::render_native::{wall, NativeSigKind};
 use crate::render_native_closure::owned_nty;
 
-/// What the rendered function returns beside the written parameters: its own
-/// value, if it has one, and whether the error arm carries them too.
 struct Carrier {
     value: Option<Ty>,
     on_err: bool,
 }
 
-/// `ty` as the written parameters `bufs`, alone or after the function's value.
 fn paired(ty: &Ty, bufs: &[Ty]) -> Option<Option<Ty>> {
     if matches!(bufs, [one] if one == ty) { return Some(None); }
     let Ty::Tuple(items) = ty else { return None };
@@ -51,8 +26,6 @@ fn carrier(ret: &Ty, bufs: &[Ty]) -> Option<Carrier> {
     paired(&ok, bufs).map(|value| Carrier { value, on_err: true })
 }
 
-/// The adapter's answer on the arm that did not fail, as the host return
-/// type `theirs` spells it.
 fn answer(shape: &Carrier, theirs: &str) -> Option<&'static str> {
     let value = shape.value.clone().unwrap_or(Ty::Unit);
     let spelled = |ty: &Ty| host_type(ty).is_ok_and(|host| canon(&host) == canon(theirs));
@@ -61,8 +34,6 @@ fn answer(shape: &Carrier, theirs: &str) -> Option<&'static str> {
     (!shape.on_err && (spelled(&value) || (shape.value.is_none() && theirs.is_empty()))).then_some(plain)
 }
 
-/// The adapter's tail for a callback with `mut` parameters `places` (name and
-/// declared type, in parameter order): the call, each write-back, the answer.
 pub(crate) fn returned(
     f: &IrFunction, result: Option<NativeSigKind>, theirs: &str, call: &str, places: &[(&str, &Ty)],
 ) -> Result<String, LowerError> {

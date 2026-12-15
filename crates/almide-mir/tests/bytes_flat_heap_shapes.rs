@@ -1,9 +1,3 @@
-//! #2739: the MIR rung lowers the `Bytes` shapes it walled while the
-//! structural leg ran them — a `Bytes` list element (literal and concat onto a
-//! module `var`), a `Bytes` variant payload, a `(String, Bytes)` pair, a field
-//! read off a record literal — and a map key write to a module `var`. Each
-//! must lower, and the ownership verifier must accept it.
-
 #[test]
 fn bytes_flat_heap_shapes_lower_and_verify() {
     let src = include_str!("fixtures/bytes_flat_heap_shapes.almd");

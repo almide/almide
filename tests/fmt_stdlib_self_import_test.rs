@@ -1,12 +1,3 @@
-//! `almide fmt stdlib/fs.almd` used to add `import fs` to the fs module's own
-//! source: the file calls its own functions as `fs.is_dir(..)`, which the
-//! auto-import read as a use of the stdlib module. A compiler built from that
-//! source then loaded fs, followed fs's `import fs` to load fs again, and so
-//! on until the stack overflowed (`almide query interface fs`).
-//!
-//! A stdlib source never imports its own module, and a project file named
-//! after a stdlib module still gets the import it needs.
-
 use std::path::Path;
 use std::process::Command;
 

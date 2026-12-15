@@ -1,12 +1,3 @@
-// the loop-slot rebind generator of certificate_c_gen.rs, include!-spliced back into
-// the same test module (a code move under the 800-line ceiling the codopsy gate holds
-// this crate to).
-
-/// #3298: slot rebinds (in a loop, or straight-line) over every root kind — a borrowed param,
-/// a payload loaded out of an owned block, an owned `Dup` of either (the
-/// lowering's pre-loop copy), or a fresh object — with the drop-old, the
-/// feeder kind and the scope-end release drawn at random. The certificate's
-/// slot fold and `verify_ownership` must agree on every draw.
 fn gen_loop_slots(seed: u64) -> MirFunction {
     let mut st = seed.wrapping_add(13);
     let v = ValueId;
@@ -25,7 +16,6 @@ fn gen_loop_slots(seed: u64) -> MirFunction {
             slot_copy
         }
     };
-    // A third of the draws rebind straight-line (the line-slot fold).
     let looped = !next_rand(&mut st).is_multiple_of(3);
     if looped {
         ops.extend([Op::LoopStart, Op::ConstInt { dst: c, value: 1 }, Op::LoopBreakUnless { cond: c }]);

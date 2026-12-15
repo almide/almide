@@ -47,10 +47,6 @@ pub mod http {
     pub fn request(src: &GitSource, _dot_git: bool, _suffix: &str, _body: Option<(&str, &[u8])>, _protocol_v2: bool) -> Result<Vec<u8>, HttpError> {
         Err(HttpError::Failed(format!("{}: no https fetch on this target", src.host.as_str())))
     }
-
-    pub fn page_redirect(src: &GitSource) -> Result<Option<String>, HttpError> {
-        Err(HttpError::Failed(format!("{}: no https fetch on this target", src.host.as_str())))
-    }
 }
 pub mod objects;
 pub mod pack;
@@ -135,7 +131,6 @@ impl Refs {
     }
 }
 
-/// An open conversation with one repository.
 struct Session<'a> {
     src: &'a GitSource,
     dot_git: bool,
@@ -143,8 +138,6 @@ struct Session<'a> {
     v2: bool,
     caps: Vec<String>,
     format: ObjectFormat,
-    /// v0: the refs the advertisement listed, `(name, oid)`, `^{}` lines
-    /// included.
     v0_refs: Vec<(String, String)>,
 }
 
@@ -168,43 +161,12 @@ fn from_http(e: http::HttpError) -> FetchError {
     }
 }
 
-const MOVES_SILENTLY: &str = "github.com";
-
-fn refuse_moved(src: &GitSource) -> Result<(), FetchError> {
-    if src.transport != Transport::Https || src.host.as_str() != MOVES_SILENTLY || src.port.is_some() {
-        return Ok(());
-    }
-    static CONFIRMED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-    let key = src.https_url(false);
-    if CONFIRMED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains(&key) {
-        return Ok(());
-    }
-    let here = format!("https://{MOVES_SILENTLY}{}", src.remote_path(false)).to_ascii_lowercase();
-    match http::page_redirect(src) {
-        Ok(Some(to)) if to.trim_end_matches('/').to_ascii_lowercase() != here && to.trim_end_matches('/').to_ascii_lowercase() != src.remote_path(false).to_ascii_lowercase() => {
-            Err(FetchError::NotFound(format!(
-                "{src} has moved: {MOVES_SILENTLY} sends its page to `{to}`, and answers git requests for the old URL with that repository\n  \
-                 note: trust is decided on the owner the URL in almide.toml names, and that is not the owner who serves this content\n  \
-                 hint: write the new URL in almide.toml; if its owner is not github.com/almide, grant it in [trust] owners"
-            )))
-        }
-        Ok(_) => {
-            CONFIRMED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(key);
-            Ok(())
-        }
-        Err(e) => Err(FetchError::Unreachable(format!("{src}: could not confirm which repository {MOVES_SILENTLY} serves under this URL: {}", e.text()))),
-    }
-}
-
 fn hex_ok(s: &str, format: ObjectFormat) -> bool {
     s.len() == 2 * format.len() && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 impl<'a> Session<'a> {
     fn open(src: &'a GitSource) -> Result<Session<'a>, FetchError> {
-        refuse_moved(src)?;
-        // The spelling as written first; without a written `.git`, the
-        // `.git` spelling when the plain one is not found.
         let spellings: &[bool] = if src.dot_git { &[true] } else { &[false, true] };
         let mut last = None;
         for &dot_git in spellings {
@@ -224,7 +186,6 @@ impl<'a> Session<'a> {
                 let body = http::request(src, dot_git, "/info/refs?service=git-upload-pack", None, true).map_err(from_http)?;
                 let mut r = PktReader::new(&body[..]);
                 let mut first = r.lines_to_flush().map_err(remote)?;
-                // A smart server starts with `# service=…` and a flush.
                 if first.first().is_some_and(|l| l.starts_with(b"# service=")) {
                     first = r.lines_to_flush().map_err(remote)?;
                 }
@@ -283,7 +244,6 @@ impl<'a> Session<'a> {
         self.caps.iter().find_map(|c| if c == name { Some("") } else { c.strip_prefix(name).and_then(|r| r.strip_prefix('=')) })
     }
 
-    /// Send one request and return the response stream.
     fn call(&mut self, req: &[u8]) -> Result<Box<dyn Read + '_>, FetchError> {
         match &mut self.ssh {
             Some(pipe) => {
@@ -351,8 +311,6 @@ impl<'a> Session<'a> {
         let mut refs = Refs::default();
         for (name, oid, peeled, _) in raw {
             let commit = peeled.unwrap_or(oid);
-            // A ref is listed only when its name prints as written and its
-            // id is a hash of this repository's format.
             let printable = name.chars().all(|c| !c.is_control() && !c.is_whitespace() && !crate::git_source::is_bidi_control(c));
             let wanted = name == "HEAD" || name.starts_with("refs/heads/") || name.starts_with("refs/tags/");
             if printable && wanted && hex_ok(&commit, self.format) {
@@ -432,8 +390,6 @@ impl<'a> Session<'a> {
         let format = self.format;
         let mut r = PktReader::new(self.call(req)?);
         let err_line = |d: &[u8]| d.strip_prefix(b"ERR ").map(|m| FetchError::NotFound(format!("{src}: the remote refused commit {commit}: {}", pktline::shown(m))));
-        // Up to the pack: v2 sections before `packfile`, or v0 shallow
-        // lines and the NAK.
         loop {
             match r.expect().map_err(remote)? {
                 Pkt::Data(d) => {

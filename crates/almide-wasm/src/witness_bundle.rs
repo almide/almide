@@ -1,26 +1,3 @@
-//! The structural leg's certificate BUNDLE: every witness one build's
-//! shipped pass recorded, in the format `almide-verify bundle` reads
-//! (crates/almide-verify/src/bundle.rs). One producer for both callers —
-//! `almide verify` (src/cli/verify.rs) and the corpus sweep's
-//! `examples/emit_structural_bundle.rs` — so the bundle a user verifies is
-//! the bundle proofs/structural-wall.sh judges.
-//!
-//! The witnesses, for the pass that shipped:
-//! - `ownership`, one per frame (witness.rs), and an `uncertified` record for
-//!   every declined frame;
-//! - `call-modes`, the program's call-mode witness (witness_modes.rs);
-//! - `bounds`, every `xs[i]` / `b[i]` access with the check before it
-//!   (witness_bounds.rs, #4005);
-//! - `init`, every construction site the emitter fills itself — the
-//!   allocation and the slot stores that initialize it (witness_init.rs,
-//!   #4013);
-//! - `fields`, every record / tuple / variant construction site and field
-//!   access, held to the kind's layout (witness_fields.rs, #4279);
-//! - `names`, over the stock-WASI bytes the build ships: `(module:<space>)`
-//!   per shared index space, `locals:<fn>` per function (cert_project.rs);
-//! - `caps` per source-declared function and one `caps-transitive` call
-//!   graph `(program)`, over the structural module (cert_project.rs).
-
 /// One witness: its property, the function it is about, its bytes.
 pub struct Record {
     pub property: &'static str,
@@ -144,16 +121,10 @@ fn records_inner(
     if let Some((_, w)) = modes.into_iter().find(|(p, _)| *p == pass) {
         records.push(Record { property: "call-modes", function: "(program)".into(), bytes: w });
     }
-    // #4278 B1: each shipped runtime helper's own certificate, named by its
-    // emitted function index (the anchor file's `rchelpers` line places it).
     for (f, record, _) in &rc_helpers {
         records.push(Record { property: "rc-sig", function: format!("${f}"), bytes: record.clone() });
     }
-    // A pass with no index access records no stretch; its witness is the
-    // empty program, which the checker accepts vacuously.
     let pick = |v: Vec<(usize, String)>| v.into_iter().find(|(p, _)| *p == pass).map(|(_, w)| w).unwrap_or_default();
-    // The anchors name the bodies as the emitter wrote them: before the
-    // declare post-pass re-encoded every call (#2275), when it ran.
     let (anchored, anchored_map) = if decls.stubs.is_empty() {
         (emitted, fmap.to_vec())
     } else {
@@ -168,7 +139,6 @@ fn records_inner(
     format!(
         "almide-anchors 1\nalloc {}\ninit {}\nbounds {}\nfields {}\njudges {}\nholds {}\n",
         {
-            // `$alloc`'s slot, through the same map (the prune renumbers).
             let ei = cp::function_imports(emitted).map_err(|e| format!("imports: {e}"))?;
             let d = (post_declare(crate::F_ALLOC, &decls.stubs, ei) - ei) as usize;
             match fmap.get(d).copied().flatten() {
@@ -182,14 +152,8 @@ fn records_inner(
         locate.text(&pick(judge_anchors))?,
         locate.text(&pick(hold_anchors))?,
     ) + &rc_lines(&locate, emitted, shipped, fmap, &frames_certified(&rc_frames, &certified_names), &rc_releases, RcRecords { arms: &rc_arms, routines: &rc_routines, window_ids: &rc_window_ids, helpers: &rc_helpers, stubs: &decls.stubs })?
-        // #4005 A4: every self-host prim access the pass emitted, located.
         + &format!("prims {}\n", locate.text(&pick(prim_anchors))?)
-        // #4005 A4: each self-host body's heap-typed parameters, by its
-        // shipped position (a body that did not ship is left out).
         + &format!("selfhost {}\n", locate.heaps(&pick(heap_params)))
-        // The flat release and the free routine, as they ship: with
-        // `alloc` and the `rcfns` line's rc_inc, the four routines the
-        // proof script transcribes (almide-anchor-check proved.rs).
         + &{
             let (ei, si) = (
                 cp::function_imports(emitted).map_err(|e| format!("imports: {e}"))?,
@@ -203,13 +167,7 @@ fn records_inner(
             };
             format!("proved {} {}\n", ship(crate::F_DEC_FLAT), ship(crate::F_FREE))
         }
-        // Per certified function, where its RC frame ships (`-`: its body
-        // did not ship): the anchor check refuses a certified function with
-        // no entry, or one whose position carries no `rc` frame.
         + &format!("rcnames {}\n", rc_names(&locate, &rc_frames, &records))
-        // What each release routine built from a list of slots hands on at
-        // its last reference, as the emitter built it (witness_rc.rs
-        // `DropItem`): a reader of the shipped body can compare.
         + &{
             let (ei, si) = (
                 cp::function_imports(emitted).map_err(|e| format!("imports: {e}"))?,
@@ -221,10 +179,6 @@ fn records_inner(
                     .and_then(|d| fmap.get(d as usize).copied().flatten())
                     .map(|j| j + si)
             };
-            // A side item's flag global as it ships (the prune renumbers
-            // globals): its emitted index through the renumbering read off
-            // the paired bodies -- the located ones, and each recorded
-            // routine's own.
             let mut globals = locate.globals.clone();
             let (em, sh) = (bodies(emitted)?, bodies(shipped)?);
             for (f, items) in &rc_layouts {
@@ -251,10 +205,6 @@ fn records_inner(
     let fw = fields.into_iter().find(|(p, _)| *p == pass).map(|(_, w)| w).unwrap_or_default();
     records.push(Record { property: "fields", function: "(program)".into(), bytes: fw });
     use crate::cert_project as cp;
-    // `to_wasi` keeps every defined function's order and moves it by the
-    // change in the import count — up for the imports it adds, down for the
-    // uncalled ones it prunes (#3114) — so a declared function keeps its
-    // name in the stock-WASI bytes; any other function is named by index.
     let named = cp::decl_names(&decls).map_err(|e| format!("decls: {e}"))?;
     let (shipped_imports, emitted_imports) =
         (cp::function_imports(shipped).map_err(|e| format!("imports: {e}"))?, cp::function_imports(emitted).map_err(|e| format!("imports: {e}"))?);
@@ -273,11 +223,6 @@ fn records_inner(
     Ok(((records, uncertified), anchor_file, coverage))
 }
 
-/// The `coverage` record: each shipped defined body named by the source
-/// functions of the shipped `pass` whose sealed body it is, found by the
-/// digest the seal took (the body as the emitter wrote it, `anchored`) and
-/// the map to where it ships; a named body that maps to no shipped body is
-/// unshipped.
 fn coverage(
     anchored: &[u8],
     map: &[Option<u32>],
@@ -314,13 +259,11 @@ fn coverage(
             }
         }
     }
-    // A function placed at a body is not also unshipped.
     let placed: std::collections::HashSet<String> = cov.positions.iter().flatten().cloned().collect();
     cov.unshipped.retain(|n| !placed.contains(n));
     Ok(cov)
 }
 
-/// Each defined body's bytes (its locals and instructions), undecoded.
 fn raw_bodies(bytes: &[u8]) -> Result<Vec<Vec<u8>>, String> {
     let mut out = Vec::new();
     for payload in wasmparser::Parser::new(0).parse_all(bytes) {
@@ -332,10 +275,6 @@ fn raw_bodies(bytes: &[u8]) -> Result<Vec<Vec<u8>>, String> {
     Ok(out)
 }
 
-/// The `rcnames` tokens: each `ownership` record's function, at the shipped
-/// position of its rc frame (`-` when that body did not ship). A certified
-/// function the rc sink recorded no frame for gets no token, which the anchor
-/// check refuses.
 fn rc_names(locate: &Locator, frames: &[(u64, String, String)], records: &[Record]) -> String {
     let mut seen = std::collections::HashSet::new();
     records
@@ -356,44 +295,18 @@ fn rc_names(locate: &Locator, frames: &[(u64, String, String)], records: &[Recor
         .join(" ")
 }
 
-/// The rc sink's frames that the shipped pass certified.
 fn frames_certified(frames: &[(u64, String, String)], names: &std::collections::HashSet<String>) -> Vec<(u64, String)> {
     frames.iter().filter(|(_, n, _)| names.contains(n)).map(|(k, _, e)| (*k, e.clone())).collect()
 }
 
-/// #4277 (witness_rc.rs): the
-/// release routines as shipped function indices, and per certified frame its
-/// shipped position and live RC events:
-///
-/// ```text
-/// rcfns <inc index | -> <release index> ...
-/// rc <position>|<events>;...
-/// rcarms <position>:<from>-<to> ...
-/// rcroutines <position>:<from>-<to> ...
-/// rchelpers <position>:$<emitted index> ...
-/// ```
-///
-/// A signed runtime helper's body (#4278 B1) is an `rc` frame like any
-/// other, and `rchelpers` names, per such body, the bundle's `rc-sig`
-/// record that declares it.
-///
-/// An `m<local>#<window id>` event (a credit moved into an arm or a routine)
-/// renders as `m<local>@<from>-<to>`: that window's instruction ordinals.
-/// The rc sink's records beside the frames: each taken arm's and compound
-/// routine's instruction window, the window a move event's id names, and the
-/// signed runtime helpers (#4278 B1).
 struct RcRecords<'w> {
     arms: &'w [(u64, usize, usize)],
     routines: &'w [(u64, usize, usize)],
     window_ids: &'w std::collections::HashMap<u64, (u64, usize, usize)>,
     helpers: &'w [(u32, String, String)],
-    /// The pre-declare indices of the stubs that became imports.
     stubs: &'w [u32],
 }
 
-/// The function map of the module BEFORE the declare post-pass: its
-/// defined body `i` is the post-declare body [`post_declare`] names (a stub
-/// became an import: no body, `None`), then through `fmap` as it ships.
 fn pre_declare_map(pre: &[u8], stubs: &[u32], ei: u32, fmap: &[Option<u32>]) -> Result<Vec<Option<u32>>, String> {
     use crate::cert_project as cp;
     let base = cp::function_imports(pre).map_err(|e| format!("imports: {e}"))?;
@@ -409,12 +322,6 @@ fn pre_declare_map(pre: &[u8], stubs: &[u32], ei: u32, fmap: &[Option<u32>]) -> 
         .collect())
 }
 
-/// Where a function the emitter numbered BEFORE the `imports::declare`
-/// post-pass (#2275) is in the finished module `emitted` (`ei` function
-/// imports): an `@extern(wasm, …)` hook's stub and a JS-host fan protocol
-/// helper become imports, so every defined function moves. The runtime
-/// routines (`F_ALLOC`, `F_INC`, the releases, a helper body) are named by
-/// their emit-time index; with no stub the map is the identity.
 fn post_declare(f: u32, stubs: &[u32], ei: u32) -> u32 {
     crate::imports::remap_index(f, stubs, ei.saturating_sub(stubs.len() as u32))
 }
@@ -437,44 +344,28 @@ fn rc_lines(
     let ship = |f: u32| post_declare(f, stubs, ei).checked_sub(ei).and_then(|d| fmap.get(d as usize).copied().flatten()).map(|j| j + si);
     let inc = ship(crate::F_INC).map_or("-".to_string(), |i| i.to_string());
     let decs: Vec<String> = releases.iter().filter_map(|&f| ship(f)).map(|i| i.to_string()).collect();
-    let mut rc: Vec<String> = frames
-        .iter()
-        .filter_map(|(k, ev)| {
-            let ev: Vec<String> = ev
-                .split_whitespace()
-                .map(|t| locate.shipped_holder(*k, t))
-                .filter_map(|t| match t.split_once('#') {
-                    // A move into a window this body does not ship (pruned)
-                    // is dropped with it.
-                    Some((m, id)) => {
-                        let at = window_ids.get(&id.parse::<u64>().ok()?).and_then(|&(wk, a, b)| locate.window(wk, a, b));
-                        match (at, m) {
-                            (Some((_, x, y)), _) => Some(format!("{m}@{x}-{y}")),
-                            // An `if` site whose anchor did not ship stays a
-                            // plain site mark (its arms are then not paired).
-                            (None, "(" | "|") => Some(m.to_string()),
-                            // #1961: a region reclaim is held to the restore
-                            // its window names; a window that did not ship
-                            // leaves it nothing to be held to — kept, with
-                            // `?` for its window, so the RC check refuses it
-                            // instead of never seeing it.
-                            (None, m) if m.starts_with('w') => Some(format!("{m}@?")),
-                            (None, _) => None,
-                        }
-                    }
-                    None => Some(t.to_string()),
-                })
-                .collect();
-            // A body the self-tail-call loop conversion rewrote after sealing
-            // (tco.rs) ships like any other: its anchors and windows were
-            // retargeted to the rewritten body (witness_anchor.rs
-            // `retarget`), and the loop-back's release of a carried local is
-            // the release its next rebind or an exit performs — the
-            // iteration-end rule of a `for` body (witness_paths.rs
-            // `end_iteration`), which the RC check already holds.
-            locate.position(*k).map(|j| format!("{j}|{}", ev.join(" ")))
+    let placed = |t: &str| -> Result<Option<String>, String> {
+        let Some((m, id)) = t.split_once('#') else { return Ok(Some(t.to_string())) };
+        let at = match id.parse::<u64>().ok().and_then(|id| window_ids.get(&id)) {
+            Some(&(wk, a, b)) => locate.window(wk, a, b)?,
+            None => None,
+        };
+        Ok(match (at, m) {
+            (Some((_, x, y)), _) => Some(format!("{m}@{x}-{y}")),
+            (None, "(" | "|") => Some(m.to_string()),
+            (None, m) if m.starts_with('w') => Some(format!("{m}@?")),
+            (None, _) => None,
         })
-        .collect();
+    };
+    let mut rc: Vec<String> = Vec::new();
+    for (k, ev) in frames {
+        let Some(j) = locate.position(*k) else { continue };
+        let mut tokens: Vec<String> = Vec::new();
+        for t in ev.split_whitespace() {
+            tokens.extend(placed(&locate.shipped_holder(*k, t))?);
+        }
+        rc.push(format!("{j}|{}", tokens.join(" ")));
+    }
     let mut signed: Vec<String> = Vec::new();
     for (f, _, ev) in helpers {
         if let Some(j) = ship(*f) {
@@ -483,45 +374,33 @@ fn rc_lines(
             signed.push(format!("{pos}:${f}"));
         }
     }
-    let windows = |w: &[(u64, usize, usize)]| -> String {
-        w.iter()
-            .filter_map(|&(k, a, b)| locate.window(k, a, b).map(|(j, x, y)| format!("{j}:{x}-{y}")))
-            .collect::<Vec<_>>()
-            .join(" ")
+    let windows = |w: &[(u64, usize, usize)]| -> Result<String, String> {
+        let mut out: Vec<String> = Vec::new();
+        for &(k, a, b) in w {
+            out.extend(locate.window(k, a, b)?.map(|(j, x, y)| format!("{j}:{x}-{y}")));
+        }
+        Ok(out.join(" "))
     };
     Ok(format!(
         "rcfns {inc} {}\nrc {}\nrcarms {}\nrcroutines {}\nrchelpers {}\n",
         decs.join(" "),
         rc.join(";"),
-        windows(arms),
-        windows(routines),
+        windows(arms)?,
+        windows(routines)?,
         signed.join(" ")
     ))
 }
 
-/// Turns the sinks' `serial@offset` anchors into `position:ordinal`.
 struct Locator {
-    /// serial -> defined position in the emitted module.
     pos: std::collections::HashMap<u64, usize>,
-    /// Per emitted defined position, each instruction's end offset in its
-    /// body, and the position it ships at.
     ends: Vec<Vec<usize>>,
     ships_at: Vec<Option<u32>>,
-    /// Per located emitted body, each instruction's index in the shipped
-    /// body (`to_wasi` puts `i32.const 1; call $exit` before every
-    /// `unreachable`).
     ords: std::collections::HashMap<usize, Vec<usize>>,
-    /// Emitted global index -> shipped, read off the paired bodies.
     globals: std::collections::HashMap<u32, u32>,
-    /// Per serial of a body rewritten after sealing (tco.rs), its recorded
-    /// end offsets -> the rewritten body's (witness_anchor.rs `retarget`).
     remaps: std::collections::HashMap<u64, std::collections::HashMap<usize, usize>>,
     renames: std::collections::HashMap<u64, std::collections::HashMap<u32, u32>>,
 }
 
-/// Each emitted instruction's index in the shipped body: the two walk in
-/// step, the shipped one allowed to run ahead only into an `unreachable`
-/// (the exit `to_wasi` injects before it).
 fn align(emitted: &[u8], shipped: &[u8], globals: &mut std::collections::HashMap<u32, u32>) -> Result<Vec<usize>, String> {
     use std::mem::discriminant;
     fn ops(b: &[u8]) -> Result<Vec<wasmparser::Operator<'_>>, String> {
@@ -539,8 +418,6 @@ fn align(emitted: &[u8], shipped: &[u8], globals: &mut std::collections::HashMap
         if j >= sh.len() || discriminant(&sh[j]) != discriminant(op) {
             return Err(format!("anchors: an emitted instruction ({op:?}) has no counterpart in the shipped body"));
         }
-        // The prune renumbers globals: a global read or written here names
-        // its shipped index at the paired instruction.
         use wasmparser::Operator::{GlobalGet, GlobalSet};
         match (op, &sh[j]) {
             (GlobalGet { global_index: a }, GlobalGet { global_index: b }) | (GlobalSet { global_index: a }, GlobalSet { global_index: b }) => {
@@ -562,10 +439,8 @@ type Rewrites = (
     std::collections::HashMap<u64, std::collections::HashMap<u32, u32>>,
 );
 
-/// A defined body's bytes and its instructions' end offsets.
 type Body = (Vec<u8>, Vec<usize>);
 
-/// Each defined body's bytes and its instructions' end offsets.
 fn bodies(bytes: &[u8]) -> Result<Vec<Body>, String> {
     let mut out = Vec::new();
     for payload in wasmparser::Parser::new(0).parse_all(bytes) {
@@ -616,25 +491,25 @@ impl Locator {
         Ok(Locator { pos, ends: em.into_iter().map(|(_, e)| e).collect(), ships_at: fmap.to_vec(), ords, globals, remaps, renames })
     }
 
-    /// Body `serial`'s instructions between byte offsets `from` and `to`, as
-    /// `(shipped position, first ordinal, last ordinal)` in the shipped body;
-    /// `None` for a body that did not ship or an empty window.
-    /// A body rewritten after sealing (tco.rs) reads its windows through
-    /// the retarget map.
-    fn window(&self, serial: u64, from: usize, to: usize) -> Option<(u32, usize, usize)> {
-        let (from, to) = (self.remap(serial, from)?, self.remap(serial, to)?);
-        let &i = self.pos.get(&serial)?;
-        let j = self.ships_at[i]?;
+    fn window(&self, serial: u64, from: usize, to: usize) -> Result<Option<(u32, usize, usize)>, String> {
+        let Some(&i) = self.pos.get(&serial) else { return Ok(None) };
+        let Some(j) = self.ships_at[i] else { return Ok(None) };
+        let lost = |end: &str, off: usize| format!("anchors: a window of shipped body {j} {end} at byte {off}, which no instruction of the rewritten body stands for");
+        let start = self.remap_start(serial, from).ok_or_else(|| lost("starts", from))?;
+        let stop = self.remap(serial, to).ok_or_else(|| lost("ends", to))?;
         let ends = &self.ends[i];
-        let first = ends.iter().position(|&e| e > from)?;
-        let last = ends.iter().rposition(|&e| e <= to)?;
-        let ords = self.ords.get(&i)?;
-        (first <= last).then(|| (j, ords[first], ords[last]))
+        let (Some(first), Some(last)) = (ends.iter().position(|&e| e > start), ends.iter().rposition(|&e| e <= stop)) else { return Ok(None) };
+        let Some(ords) = self.ords.get(&i) else { return Ok(None) };
+        Ok((first <= last).then(|| (j, ords[first], ords[last])))
     }
 
-    /// An rc event token whose variable is an outer global holder
-    /// (`0xC000_0000 | g`, the recorder's emitted global index) renamed to
-    /// the global's shipped index.
+    fn remap_start(&self, serial: u64, off: usize) -> Option<usize> {
+        match self.remaps.get(&serial) {
+            Some(m) => m.iter().filter(|&(&from, _)| from <= off).max_by_key(|&(&from, _)| from).map(|(_, &to)| to),
+            None => Some(off),
+        }
+    }
+
     fn shipped_holder(&self, serial: u64, t: &str) -> String {
         const GLOBAL_HOLDER: u32 = 0xC000_0000;
         const CELL_HOLDER: u32 = 0xA000_0000;
@@ -658,7 +533,6 @@ impl Locator {
         }
     }
 
-    /// `serial:params` tokens as `position:params`, the bodies that shipped.
     fn heaps(&self, w: &str) -> String {
         w.split_whitespace()
             .filter_map(|t| {
@@ -669,12 +543,10 @@ impl Locator {
             .join(" ")
     }
 
-    /// The shipped position of body `serial`, when it shipped.
     fn position(&self, serial: u64) -> Option<u32> {
         self.pos.get(&serial).and_then(|&i| self.ships_at[i])
     }
 
-    /// A recorded end offset of body `serial` in the body that shipped.
     fn remap(&self, serial: u64, off: usize) -> Option<usize> {
         match self.remaps.get(&serial) {
             Some(m) => m.get(&off).copied(),
@@ -690,8 +562,6 @@ impl Locator {
         let Some(j) = self.ships_at[i] else { return "-".to_string() };
         match self.ends[i].iter().position(|&e| e == off) {
             Some(o) => format!("{j}:{}", self.ords[&i][o]),
-            // A sealed body whose recorded offset is no instruction's end:
-            // the checker refuses `?`.
             None => "?".to_string(),
         }
     }
@@ -704,7 +574,6 @@ impl Locator {
     }
 }
 
-/// One framing-safe line: a name or reason may not break the bundle's lines.
 fn one_line(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -725,22 +594,14 @@ pub fn render(
     uncertified: &[(String, String)],
     coverage: Option<&Coverage>,
 ) -> String {
-    // Version 3 (#4278): an ownership witness carries an arm share-out `s`,
-    // which a reader before version 3 must refuse rather than skip.
     let share_out = records.iter().any(|r| r.property == "ownership" && r.bytes.contains(['s', 'S']));
-    // Version 4 (#4278, B1): a runtime helper's own certificate (`rc-sig`).
     let helper_sig = records.iter().any(|r| r.property == "rc-sig");
-    // Version 6 (#1961): an ownership (or helper) line carries a region
-    // reclaim `w`, a byte every reader before version 6 skipped as noise.
     let reclaim = records
         .iter()
         .any(|r| (r.property == "ownership" || r.property == "rc-sig") && r.bytes.contains(['w', 'W']));
-    // Version 7 (format v10): an ownership (or helper) line nests a branch
-    // inside a branch arm, which every reader before version 7 poisoned.
     let nested = records
         .iter()
         .any(|r| (r.property == "ownership" || r.property == "rc-sig") && nests_branches(&r.bytes));
-    // Version 8: the `coverage` record, which every reader before refuses.
     let late = if coverage.is_some() { Some(8) } else if nested { Some(7) } else if reclaim { Some(6) } else { None };
     let mut out = match (artifact, share_out, helper_sig) {
         (None, false, false) if late.is_none() => {
@@ -780,7 +641,6 @@ pub fn render(
     out
 }
 
-/// Does a certificate nest a `{…}` inside another on one line (format v10)?
 fn nests_branches(witness: &str) -> bool {
     let mut depth = 0u32;
     witness.chars().any(|c| {

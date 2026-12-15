@@ -3,7 +3,7 @@
 diff --git a/src/git_source.rs b/src/git_source.rs
 --- a/src/git_source.rs
 +++ b/src/git_source.rs
-@@ -202,7 +202,7 @@
+@@ -176,7 +176,7 @@ impl Segment {
  impl CommitId {
      /// 40 (sha1) or 64 (sha256) lowercase hex digits; nothing else.
      pub fn parse(s: &str) -> Result<CommitId, String> {

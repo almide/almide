@@ -1,4 +1,3 @@
-//! Closure environments retain source types, ownership and observable behavior.
 use std::process::Command;
 
 #[test]

@@ -1,10 +1,3 @@
-//! A fresh directory only this user can enter, for scratch files a tool hands
-//! to another process (#4853). A predictable name in a shared temp directory
-//! (`/tmp/almide-build-<pid>.wasm`) lets another local user plant a symlink
-//! there first, so a write clobbers its target, or swap the file between the
-//! write and the reader's read. A name that already exists — whatever it is —
-//! is never reused: the directory is CREATED (never opened), mode 0700, and
-//! the files inside it are written there.
 use std::path::{Path, PathBuf};
 
 /// A new private directory under `base`, named `<stem>-<pid>-<seed>-<n>`;

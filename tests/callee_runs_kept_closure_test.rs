@@ -1,14 +1,3 @@
-//! #5309: a fn that writes its `mut` parameter and also runs a closure some
-//! module `var` keeps, where that closure reads the very variable passed in.
-//! During the call the closure answers the value from before it (C-132: a
-//! `mut` argument is copied in and written back). wasm moved the variable's
-//! buffer out of its shared cell for the call after looking only at the
-//! arguments for a closure, so the kept one read an empty value.
-//!
-//! One program per way the callee reaches the closure, crossed with what is
-//! passed. Each runs as the standard codegen builds it, as `run` builds it on
-//! native, and on wasm with its certificate complete.
-//! spec/lang/callee_runs_kept_closure_test.almd has the plain shapes.
 use std::path::Path;
 use std::process::{Command, Output};
 
@@ -21,7 +10,6 @@ fn text(out: &Output) -> String {
     format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
 }
 
-/// The output of the standard codegen's Rust for `src/main.almd`.
 fn standard(dir: &Path) -> Output {
     let emitted = almide(dir, &["emit", "src/main.almd"]);
     assert!(emitted.status.success(), "{}", text(&emitted));
@@ -32,7 +20,6 @@ fn standard(dir: &Path) -> Output {
     Command::new(&exe).output().unwrap()
 }
 
-/// The module that keeps closures, and the ways to run them.
 const KEEPER: &str = r#"type Box = { f: () -> Int, k: Int }
 
 type Slot = | Empty | Full(() -> Int)
@@ -74,8 +61,6 @@ fn add(mut l: List[Int]) -> Int = {
 }
 "#;
 
-/// The local `x`, its type, what the closure reads of it, the place passed and
-/// the place's type, and the callee's write to it.
 const LOCALS: &[(&str, &str, &str, &str, &str)] = &[
     ("var x = 5", "x", "x", "Int", "p = p + 1"),
     ("var x: List[Int] = [7]", "(list.len(x) * 10 + x[0])", "x", "List[Int]", "list.push(p, 1)"),
@@ -88,18 +73,13 @@ const LOCALS: &[(&str, &str, &str, &str, &str)] = &[
     ("var x = (1, [1])", "(x.0 * 10 + list.len(x.1))", "x.1", "List[Int]", "list.push(p, 1)"),
 ];
 
-/// How the callee comes by the closure.
 struct Callee {
-    /// `fn` or `effect fn`.
     kind: &'static str,
-    /// A further parameter, and the argument for it (`READ` is the read).
     param: &'static str,
     arg: &'static str,
-    /// The body's last expression, which runs the closure.
     run: &'static str,
 }
 
-/// Every local, passed three times in a loop and once after it.
 fn program(callee: &Callee) -> String {
     let Callee { kind, param, arg, run } = callee;
     let bang = if *kind == "effect fn" { "!" } else { "" };
@@ -191,8 +171,6 @@ reaches! {
     an_argument_in_a_list: "fn", ", fs: List[() -> Int]", ", [() => READ]", "fs[0]()";
 }
 
-/// The callee in the keeper's module, a method, two `mut` parameters, a
-/// rebound variable, and a caller that is itself a closure.
 #[test]
 fn other_callees_and_callers() {
     runs_everywhere(

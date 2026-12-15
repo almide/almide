@@ -1,25 +1,3 @@
-//! The `__test_runner` protocol: promote a test file's `test` fns to ordinary
-//! effect fns and synthesize the runner `main` that calls each in declaration
-//! order, printing `test: <name> ... ` / `ok` per test. A caller that reads
-//! the run's progress back gives the runner a [`ProgressMark`]
-//! (`test_progress`), which the tests cannot print.
-//!
-//! # Why it is HERE and not in a wasm leg
-//!
-//! It is the same reason [`link_ir`](crate::link_ir) is here. This transform
-//! decides which programs `almide test --target wasm` can run at all, and it
-//! used to live inside ONE of the two wasm legs — so the test runner rendered
-//! through the incumbent while `build`/`run`/`check --target wasm` rendered
-//! through the structural leg. The two disagreed in the direction that hides:
-//! a file the DEFAULT build emits and runs correctly was reported
-//! `SKIP (v1 wall — no verified wasm rendering)` and its tests never ran, out
-//! of a command that then exited 0 (#2121).
-//!
-//! The transform itself is leg-independent — it is IR in, IR out, and names no
-//! backend. A leg's own limits stay with that leg: `almide-mir` runs its
-//! incumbent-brick refusal before calling this, and neither leg's refusal can
-//! silently become the other's.
-
 use crate::test_progress::ProgressMark;
 use almide_ir::IrProgram;
 
@@ -79,13 +57,9 @@ pub fn synthesize_test_runner_main_spaced(
     synthesize(ir, run_filter, mark, ModuleReinit::PerModuleFn)
 }
 
-/// How the runner re-initializes a MODULE's mutable top-lets before a test.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ModuleReinit {
-    /// Inline `Assign`s in the runner main (the incumbent pipeline, whose
-    /// `disambiguate_module_global_regions` made every module id unique).
     ProgramUniqueIds,
-    /// One `__almd_test_reinit` fn per module, called from the runner main.
     PerModuleFn,
 }
 
@@ -100,8 +74,6 @@ pub const MODULE_REINIT_FN: &str = "__almd_test_reinit";
 /// declaration: the runner names no module.
 pub use almide_lang::stdlib_info::MODULE_TEST_ENTER_FN;
 
-/// The call of `module`'s [`MODULE_TEST_ENTER_FN`], as a statement: the
-/// stmt-position effect call in the shape the frontend gives user code.
 fn test_enter_stmt(module: almide_lang::intern::Sym) -> almide_ir::IrStmt {
     use almide_ir::{CallTarget, IrExpr, IrExprKind, IrStmt, IrStmtKind};
     use almide_lang::types::Ty;
@@ -121,8 +93,6 @@ fn test_enter_stmt(module: almide_lang::intern::Sym) -> almide_ir::IrStmt {
     }
 }
 
-/// Every module of `ir` that declares [`MODULE_TEST_ENTER_FN`], in
-/// `ir.modules` order, with the call of it.
 fn test_enter_stmts(ir: &IrProgram) -> Vec<(almide_lang::intern::Sym, almide_ir::IrStmt)> {
     ir.modules
         .iter()
@@ -141,17 +111,8 @@ fn synthesize(ir: &mut IrProgram, run_filter: Option<&str>, mark: Option<&Progre
         ir.functions.iter().position(|f| !f.is_test && f.name.as_str() == "main")
     {
         if !has_tests {
-            // main-mode: both legs run main only (v0's `__main_runner` protocol).
             return Ok(());
         }
-        // main + test blocks. NATIVE test mode compiles `main` but never calls it —
-        // cargo's harness runs the `#[test]` fns alone. Mirror that: drop the user
-        // `main` so the synthesized runner is the entry and the TESTS run. The old
-        // behaviour kept `main` as the entry and left the tests unlowered, so the
-        // harness skipped the file to native ("wasm test-mode runs main only") —
-        // 17 of the 32 fallbacks in `almide test` were this one harness gap, not a
-        // v1 subset wall (#813). These fixtures' `main` is separately exercised in
-        // MAIN mode by the cross-target parity gate, so nothing loses coverage.
         ir.functions.remove(main_idx);
     }
     if !has_tests {
@@ -159,20 +120,6 @@ fn synthesize(ir: &mut IrProgram, run_filter: Option<&str>, mark: Option<&Progre
             "test mode: no `main` and no test blocks — nothing to run".into(),
         ));
     }
-    // v0's `__test_runner` re-initializes module globals before EVERY test (native
-    // thread-isolation parity: each `#[test]` gets a fresh thread, so a native test
-    // never sees a sibling's writes). The v1 `_start` runs `__global_init`/`__mg_init`
-    // ONCE — so the runner main re-ASSIGNS every MUTABLE top-let to its initializer
-    // before each test (the ordinary `lower_mutable_global_assign` path: take +
-    // drop-old + store — no leak, no new runtime). An IMMUTABLE top-let cannot change
-    // between tests and needs no re-init.
-    //
-    // MODULE top-lets are included (#1233 — the per-test region bridge): the
-    // `disambiguate_module_global_regions` pass now runs BEFORE this synthesis, so
-    // every module id is program-unique and a main-region `Assign` naming one cannot
-    // collide with an unrelated main-side id. `assign_mutable_global_slots` unions the
-    // same two sources and sorts by raw id, so ordering the re-inits the same way
-    // replays declaration order slot-for-slot, exactly as `__mg_init` does.
     let reassign = |tl: &almide_ir::IrTopLet| IrStmt {
         kind: IrStmtKind::Assign { var: tl.var, value: tl.value.clone() },
         span: None,
@@ -188,8 +135,6 @@ fn synthesize(ir: &mut IrProgram, run_filter: Option<&str>, mark: Option<&Progre
     };
     let mut reinit_stmts: Vec<IrStmt> = Vec::new();
     if module_reinit == ModuleReinit::PerModuleFn {
-        // Modules first, in `ir.modules` order (the resolver's, leaves first),
-        // then the entry's own top-lets below.
         for m in ir.modules.iter_mut() {
             let mut tls: Vec<&almide_ir::IrTopLet> = m.top_lets.iter().filter(|tl| tl.mutable).collect();
             if tls.is_empty() {
@@ -242,12 +187,6 @@ fn synthesize(ir: &mut IrProgram, run_filter: Option<&str>, mark: Option<&Progre
         },
         span: None,
     };
-    // `--run <pattern>` (#2085). Dropped here rather than before the wall checks
-    // above so a filtered run walls exactly where an unfiltered one does —
-    // otherwise `--run` would quietly change WHICH files reach the wasm leg.
-    // The predicate is `almide_base::names`, the same one the native leg's
-    // emitted fn name comes from: the two legs must select the same tests, and
-    // when this leg selected all of them regardless, no gate could see it.
     if let Some(pattern) = run_filter {
         ir.functions.retain(|f| !f.is_test || runs_test(f, Some(pattern)));
     }
@@ -259,21 +198,12 @@ fn synthesize(ir: &mut IrProgram, run_filter: Option<&str>, mark: Option<&Progre
             continue;
         }
         let display = f.display_name().to_string();
-        // Raw test names carry spaces/parens/unicode no WAT identifier admits — rename
-        // to a mechanical id and drop `is_test` so the render loop lowers it like any
-        // other effect fn (nothing else references a test fn by name).
         let mangled = format!("__almd_test_{idx}");
         idx += 1;
         f.name = sym(&mangled);
         f.is_test = false;
-        // v0 isolation parity: reset every mutable top-let to its initializer
-        // before the test body runs (see the reinit_stmts derivation above).
         stmts.extend(reinit_stmts.iter().cloned());
         stmts.push(println_stmt(ProgressMark::header(mark, &display)));
-        // The stmt-position effect call, in the SAME shape the frontend gives user
-        // code: `Try { call }` with the LIFTED `Result[Unit, String]` call type — the
-        // never-err strips / can-err propagation then classify it exactly like any
-        // other caller (the C-135 def/callsite agreement).
         let call = IrExpr {
             kind: IrExprKind::Call {
                 target: CallTarget::Named { name: sym(&mangled) },
@@ -312,10 +242,6 @@ fn synthesize(ir: &mut IrProgram, run_filter: Option<&str>, mark: Option<&Progre
     Ok(())
 }
 
-/// `testing.assert_aborts` (ADR-0029 D3): the runner `main` of a program with
-/// abort sites runs ONE site when the host started this instance for it, and
-/// the tests otherwise: `if testing.__abort_site_selected() >= 0 then
-/// __almd_abort_dispatch(testing.__abort_site_selected())! else <tests>`.
 fn abort_site_selector(tests: almide_ir::IrExpr) -> almide_ir::IrExpr {
     use almide_ir::{BinOp, CallTarget, IrExpr, IrExprKind};
     use almide_lang::intern::sym;
@@ -333,8 +259,6 @@ fn abort_site_selector(tests: almide_ir::IrExpr) -> almide_ir::IrExpr {
     mk(IrExprKind::If { cond: Box::new(cond), then: Box::new(run), else_: Box::new(tests) }, Ty::Unit)
 }
 
-/// A synthesized zero-param Unit fn of the runner protocol (the runner `main`,
-/// a module's `__almd_test_reinit`).
 fn runner_fn(name: almide_lang::intern::Sym, body: almide_ir::IrExpr, is_effect: bool) -> almide_ir::IrFunction {
     almide_ir::IrFunction {
         name,
@@ -462,7 +386,6 @@ pub fn synthesize_test_run_main(
     let module_call = |module: almide_lang::intern::Sym, func: &str, args: Vec<IrExpr>, ty: Ty| {
         mk(IrExprKind::Call { target: CallTarget::Module { module, func: sym(func), def_id: None }, args, type_args: Vec::new() }, ty)
     };
-    // Each module's re-init fn, as the spaced single-file runner makes it.
     let mut reinit: Vec<(almide_lang::intern::Sym, IrStmt)> = Vec::new();
     for m in ir.modules.iter_mut() {
         let mut tls: Vec<&almide_ir::IrTopLet> = m.top_lets.iter().filter(|tl| tl.mutable).collect();
@@ -475,7 +398,6 @@ pub fn synthesize_test_run_main(
         m.functions.push(runner_fn(sym(MODULE_REINIT_FN), body, false));
         reinit.push((m.name, stmt(module_call(m.name, MODULE_REINIT_FN, Vec::new(), Ty::Unit))));
     }
-    // Then each module's own per-test entry ([`MODULE_TEST_ENTER_FN`]).
     reinit.extend(test_enter_stmts(ir));
     let selected_now = || module_call(sym("testing"), "__abort_site_selected", Vec::new(), Ty::Int);
     let int = |v: i64| mk(IrExprKind::LitInt { value: v }, Ty::Int);
@@ -533,9 +455,6 @@ pub fn synthesize_test_run_main(
     Ok(counts)
 }
 
-/// The abort form of one assert — the frontend's `desugar_assert_abort`, over
-/// IR that has already left the lowering context (fresh vars come from the
-/// program's own table).
 fn assert_abort(
     vars: &mut almide_ir::VarTable,
     name: &str,
@@ -549,8 +468,6 @@ fn assert_abort(
     let mut stmts: Vec<IrStmt> = Vec::new();
     let mut operands: Vec<IrExpr> = Vec::new();
     for (i, a) in args.into_iter().enumerate() {
-        // The message belongs to the failure arm. Binding it here would
-        // evaluate its effects (and `!`) even when the assertion succeeds.
         if name == "assert" && i == 1 {
             operands.push(a);
             continue;
@@ -575,11 +492,6 @@ fn assert_abort(
         _ => operands[0].clone(),
     };
     let at = span.map(|s| format!("\n  at: line {}", s.line)).unwrap_or_default();
-    // An operand as the frontend's `assert_shown` shows it (#4262): its
-    // rendering through C-418's escaper, so the program's control and bidi
-    // characters never reach the block raw. (The frontend already lowers an
-    // in-test `assert_eq` / `assert_ne` to the harness `assert(cond, msg)`;
-    // this arm is for IR that did not come through it.)
     let shown = |e: &IrExpr| {
         let text = if matches!(e.ty, Ty::String) {
             e.clone()

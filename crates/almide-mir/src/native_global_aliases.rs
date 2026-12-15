@@ -1,6 +1,3 @@
-//! Resolve imported global uses to their declaration after VarId unification.
-//! Reads and writes share the same cell; initializers are never copied into
-//! the importing function. The shared storage analysis owns name resolution.
 use almide_ir::{IrExpr, IrExprKind, IrMutVisitor, IrProgram, IrStmt, IrStmtKind, VarId};
 use std::collections::HashMap;
 
@@ -8,8 +5,6 @@ pub(crate) fn resolve(ir: &mut IrProgram) {
     use almide_ir::top_let_storage::{build_global_tables, top_let_inputs};
     let inputs: Vec<_> = ir.top_lets.iter().map(top_let_inputs).collect();
     let (_, aliases, _) = build_global_tables(&inputs, &ir.var_table);
-    // Unresolvable references remain unbound and are rejected by lowering.
-    // Entries for pruned bodies alone must not add an executable root.
     let mut pass = Resolve(&aliases);
     for f in &mut ir.functions {
         pass.visit_expr_mut(&mut f.body);

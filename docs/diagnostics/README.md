@@ -117,6 +117,7 @@ equal to the set of codes the compiler emits.
 | [E122](E122.md) | a spread of a type parameter without a record shape |
 | [E123](E123.md) | a key-value store is named by a literal, where it is called |
 | [E124](E124.md) | an overwrite of a key whose read was kept |
+| [E125](E125.md) | one place passed to two `mut` parameters of a call |
 | [E126](E126.md) | an operator its operand types do not define |
 | [E420](E420.md) | Function visibility violation |
 

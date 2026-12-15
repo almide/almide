@@ -1,18 +1,3 @@
-//! `almide check` and `almide build` apply the same rules to a function in an
-//! imported module as to one in the entry file (#2373).
-//!
-//! The two paths each carried their own list of post-solve validations, and
-//! the module path's list was missing six of the entry path's twelve. The
-//! visible consequence was ADR-0008: `almide check` rejected an implicitly
-//! propagated `Result`, `almide build` compiled it and shipped an artifact
-//! that ran with the rule removed — but only when the offending function was
-//! one `import` away. Which file the author put the function in decided
-//! whether the rule applied, and nothing in the source says which that is.
-//!
-//! These tests pin the AGREEMENT, not one rule: the same source is put to
-//! both commands and their verdicts are compared. A rule that reaches one
-//! list and not the other fails here whichever rule it is.
-
 use std::path::Path;
 use std::process::Command;
 
@@ -57,7 +42,6 @@ fn verdict(dir: &Path, args: &[&str]) -> (bool, String) {
     (output.status.success(), combined)
 }
 
-/// The offending fn is in an imported module — the shape from the report.
 const RAW: &str = concat!(
     "effect fn read_raw(path: String) -> Result[String, String] =\n",
     "  if string.len(path) > 0 then ok(\"read \" + path) else err(\"empty path\")\n",
@@ -92,7 +76,6 @@ fn build_rejects_implicit_propagation_in_an_imported_module() {
     assert!(build_out.contains("E041"), "build rejected it for some OTHER reason:\n{build_out}");
 }
 
-/// The must-use half of the same family, same placement.
 #[test]
 fn build_rejects_a_discarded_result_in_an_imported_module() {
     if !tools_available() {
@@ -123,8 +106,6 @@ fn build_rejects_a_discarded_result_in_an_imported_module() {
     assert!(!build_ok, "a discarded Result in a module was accepted:\n{build_out}");
 }
 
-/// The documented migration keeps working on both paths, so the rule can be
-/// satisfied rather than only reported.
 #[test]
 fn the_bang_fix_it_satisfies_both_paths() {
     if !tools_available() {

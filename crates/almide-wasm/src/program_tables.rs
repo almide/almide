@@ -1,25 +1,10 @@
-//! The program's global and callable-fn tables, built once before emission:
-//! top-lets as wasm globals with their dependency init order, and the
-//! flattened callable fns (entry + module, Hole-bodied surfaces excluded).
-//! Split from lib.rs for the file budget.
-
 use crate::*;
 
-/// Top-lets (root + module) as wasm globals + the dependency init order
-/// (split from emit_program for the complexity budget).
 #[allow(clippy::type_complexity)]
 pub(crate) fn build_globals(
     ir: &IrProgram,
     types: &TypeTable,
 ) -> (HashMap<GVar, (u32, SliceTy)>, Vec<(VarId, SliceTy)>, Vec<InitLet>) {
-    // Top-lets (root + module) become wasm globals — zero-initialized,
-    // then set by main's prelude in DEPENDENCY order (C-077: the same
-    // `dependency_init_order` the interp uses, so the order matches by
-    // construction). Identities are SPACED (#1596): separately-lowered
-    // modules each carry their own VarTable starting at VarId 0, so a
-    // bare-VarId key collides across tables — the (space, var) pair is
-    // the unambiguous name, and every use-site alias (the entry reading
-    // `m.SYSTEM`) maps to its declaration's slot.
     use almide_ir::top_let_storage::{
         build_global_tables_spaced, dependency_init_order_spaced,
     };
@@ -36,8 +21,6 @@ pub(crate) fn build_globals(
                 decls.push((tl.var, sty));
                 next += 1;
             }
-            // An unsliceable top-let stays out of the pool; reading it
-            // refuses at the var site with its own honest reason.
         };
         for tl in &ir.top_lets {
             add(0, tl, &mut global_map, &mut global_decls);
@@ -49,8 +32,6 @@ pub(crate) fn build_globals(
         }
     }
     let (_info, alias, _off) = build_global_tables_spaced(ir);
-    // Use-site aliases resolve to the declaration's slot — one lookup at
-    // the Var site whatever space the read happens in.
     for (&use_g, &decl_g) in &alias {
         if let Some(&slot) = global_map.get(&decl_g) {
             global_map.insert(use_g, slot);
@@ -74,12 +55,6 @@ pub(crate) fn build_globals(
     (global_map, global_decls, init_lets)
 }
 
-/// The globals no statement ever writes again: every top-level `let` (never
-/// a `var`), under its declaration and under each use-site alias. Main's
-/// prelude stores one once and nothing releases it while the program runs
-/// (the live-heap measurement's release at the end of `main` aside), so the
-/// block it holds, and every block that one holds, outlives any frame that
-/// reads it (#5004: the witness reads a `!` over one as a view).
 pub(crate) fn frozen_globals(ir: &IrProgram) -> HashSet<GVar> {
     let mut frozen: HashSet<GVar> = HashSet::new();
     for (space, lets) in
@@ -93,10 +68,6 @@ pub(crate) fn frozen_globals(ir: &IrProgram) -> HashSet<GVar> {
     frozen
 }
 
-/// The callable-fn flattening (entry fns + module fns under qualified
-/// names, Hole-bodied surfaces excluded) — split from emit_program. The
-/// third field is the fn's variable SPACE (0 = entry program, i+1 =
-/// `ir.modules[i]` — #1596): module fn bodies index their own VarTable.
 pub(crate) fn collect_program_fns(ir: &IrProgram) -> Vec<(&IrFunction, Option<String>, u32)> {
     let mut program_fns: Vec<(&IrFunction, Option<String>, u32)> = ir
         .functions
@@ -106,9 +77,6 @@ pub(crate) fn collect_program_fns(ir: &IrProgram) -> Vec<(&IrFunction, Option<St
         .collect();
     for (i, m) in ir.modules.iter().enumerate() {
         for f in &m.functions {
-            // A Hole body without `@extern` is a bridge SURFACE (`= _`): registering
-            // it would shadow the self-host registry's implementation (expr:Hole ×70).
-            // An `@extern` Hole is a host binding and registers (#2876).
             let is_surface = matches!(f.body.kind, IrExprKind::Hole) && f.extern_attrs.is_empty();
             if !f.is_test && !is_surface {
                 program_fns.push((
@@ -120,6 +88,5 @@ pub(crate) fn collect_program_fns(ir: &IrProgram) -> Vec<(&IrFunction, Option<St
         }
     }
 
-    // Signature table first: call sites need indices and types up front.
     program_fns
 }

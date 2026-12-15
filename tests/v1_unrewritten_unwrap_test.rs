@@ -1,15 +1,3 @@
-//! A `!` that no rewrite gave a continuation, on the certified native render.
-//!
-//! Two lowering paths took such a `!` as it stood. A discarded one in statement
-//! position (an arm's value, a statement of an arm's block) had its wrapper
-//! stripped and its call run for effect only: the callee's err was received and
-//! dropped, and the run went on. One in a scalar operand position ended the
-//! process on the failing side, whatever fn it stood in.
-//!
-//! Both are right only where an err that leaves the fn ends the process anyway:
-//! the void `main`, a test block. There the discarded one is now the die match
-//! the statement rewrite builds; in any other fn the native render refuses the
-//! fn, so the err is never dropped.
 use std::process::Command;
 
 const HELPERS: &str = r##"fn chk(n: Int) -> Result[Unit, String] =
@@ -21,8 +9,6 @@ effect fn fin(s: String) -> Unit = {
 }
 "##;
 
-/// The value of a branch nested in a match arm of the void `main`, with more of
-/// `main` after the match.
 const NESTED_ARM_OF_MAIN: &str = r##"effect fn main() -> Unit = {
   let n = string.len("")
   println("before")
@@ -36,7 +22,6 @@ const NESTED_ARM_OF_MAIN: &str = r##"effect fn main() -> Unit = {
 }
 "##;
 
-/// The same branch as the whole body of a fn whose caller propagates.
 const NESTED_ARM_OF_A_FN: &str = r##"effect fn play(n: Int) -> Unit =
   match int.parse("1") {
     err(_) => fin("abc")!,
@@ -52,8 +37,6 @@ effect fn main() -> Unit = {
 }
 "##;
 
-/// A statement of an arm's block beside an arm that is itself a `!`, in a fn
-/// whose caller inspects the result.
 const ARM_BLOCK_STATEMENT_OF_A_FN: &str = r##"effect fn step(s: String) -> Unit =
   match s {
     "g0" => chk(1)!,
@@ -74,7 +57,6 @@ effect fn main() -> Unit = {
 }
 "##;
 
-/// A test block whose only failure is a discarded `!` in a nested arm.
 const NESTED_ARM_OF_A_TEST: &str = r##"test "a discarded unwrap in a nested arm fails the test" {
   let n = string.len("")
   match int.parse("1") {
@@ -103,9 +85,6 @@ fn almide(dir: &std::path::Path, args: &[&str]) -> Run {
     }
 }
 
-/// `almide run` on the native leg and on the wasm leg: both exit with `code`
-/// and print `stdout`, and a failing run names `error` on stderr. `unwalled`
-/// also requires the certified native render.
 fn runs(name: &str, body: &str, code: i32, stdout: &str, error: &str, unwalled: bool) {
     let dir = tempfile::tempdir().expect("scratch");
     let file = format!("{name}.almd");
@@ -141,9 +120,6 @@ fn a_discarded_unwrap_in_an_arm_block_of_a_fn_reaches_the_caller() {
 fn a_discarded_unwrap_in_a_nested_arm_of_a_test_block_fails_the_test() {
     let dir = tempfile::tempdir().expect("scratch");
     std::fs::write(dir.path().join("nested_arm_test.almd"), format!("{HELPERS}\n{NESTED_ARM_OF_A_TEST}")).expect("source");
-    // The default run takes the wasm leg first and re-runs a failing file on the
-    // native leg: both must fail it. A native leg that drops the err passes the
-    // re-run, which the runner reports as a wasm-only failure.
     let run = almide(dir.path(), &["test", "nested_arm_test.almd"]);
     assert_eq!(run.code, Some(1), "{}{}", run.stdout, run.stderr);
     assert!(run.stderr.contains("Error: bad 0"), "{}{}", run.stdout, run.stderr);

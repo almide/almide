@@ -1,24 +1,9 @@
-//! #3490: which fns a wasm artifact exports is decided by what the IR
-//! records, not by how the fn is spelled.
-//!
-//! 1. A declared `@export(wasm, "sym")` on a fn spelled `__x` (legal since
-//!    #3483) was skipped before the declaration was looked at: the build
-//!    succeeded and the artifact silently lacked the export its host calls.
-//! 2. `_start` (and `cabi_realloc`), which the WASI transform adds, were not
-//!    in the reserved export set, so a program export of that name reached
-//!    the transform and failed there as "this is an Almide bug". A declared
-//!    one now gets the emitter's `duplicate wasm export name` wall; an
-//!    undeclared pub fn of that name is simply not exported.
-//!
-//! Runs the `almide` binary (`ALMIDE_BIN`, else the one cargo built).
-
 use std::process::{Command, Output};
 
 fn almide_bin() -> String {
     std::env::var("ALMIDE_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_almide").to_string())
 }
 
-/// `almide build <source> --target wasm`, as (output, artifact bytes if any).
 fn build_wasm(source: &str) -> (Output, Option<Vec<u8>>) {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("x.almd"), source).unwrap();
@@ -57,7 +42,6 @@ effect fn main() -> Unit = {\n  println(\"m\")\n}\n";
     assert!(names.iter().any(|n| n == "add_two"), "{names:?}");
 }
 
-/// The issue's declared `_start` repro.
 #[test]
 fn a_declared_export_claiming_start_is_refused_by_the_emitter_wall() {
     let src = "@export(wasm, \"_start\")\npub fn boom() -> Int = 7\n\neffect fn main() -> Unit = {\n  println(\"m\")\n}\n";
@@ -68,9 +52,6 @@ fn a_declared_export_claiming_start_is_refused_by_the_emitter_wall() {
     assert!(!t.contains("Almide bug"), "not an internal error from the transform:\n{t}");
 }
 
-/// The issue's implicit `_start` repro: an undeclared pub fn is no export
-/// obligation, so a name the toolchain owns stays the toolchain's — the build
-/// ships with `_start` as the WASI entry, instead of failing in the transform.
 #[test]
 fn an_undeclared_fn_named_start_stays_internal() {
     let src = "pub fn _start() -> Int = 7\n\neffect fn main() -> Unit = {\n  println(\"main ran ${_start()}\")\n}\n";
@@ -82,8 +63,6 @@ fn an_undeclared_fn_named_start_stays_internal() {
     assert_eq!(names.iter().filter(|n| *n == "_start").count(), 1, "one `_start`, the WASI entry: {names:?}");
 }
 
-/// A user fn spelled `__x` (default visibility is pub) is not exported and
-/// does not wall: the `__` export space is the runtime's.
 #[test]
 fn an_undeclared_fn_spelled_in_the_runtime_space_stays_internal() {
     let src = "fn __helper(x: Int) -> Int = x + 1\n\neffect fn main() -> Unit = {\n  println(\"${__helper(1)}\")\n}\n";
@@ -93,7 +72,6 @@ fn an_undeclared_fn_spelled_in_the_runtime_space_stays_internal() {
     assert!(!names.iter().any(|n| n == "__helper"), "{names:?}");
 }
 
-/// The other name the p1 transform writes.
 #[test]
 fn an_export_claiming_cabi_realloc_is_refused_by_the_emitter_wall() {
     let src = "@export(wasm, \"cabi_realloc\")\npub fn r(x: Int) -> Int = x\n\neffect fn main() -> Unit = {\n  println(\"m\")\n}\n";
@@ -104,9 +82,6 @@ fn an_export_claiming_cabi_realloc_is_refused_by_the_emitter_wall() {
     assert!(!t.contains("Almide bug"), "{t}");
 }
 
-/// A compiler-synthesized entry fn still never exports, whatever its
-/// visibility: the Codec derive's helpers are pub and named in the `__` space
-/// (`__encode_list_*`, ...); the only `__` exports are the runtime's own.
 #[test]
 fn synthesized_entry_fns_do_not_export() {
     let src = "import json\n\ntype P: Codec = { a: Int, xs: List[Int] }\n\npub fn keep(x: Int) -> Int = x\n\n\

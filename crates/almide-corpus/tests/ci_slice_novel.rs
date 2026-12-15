@@ -1,8 +1,3 @@
-//! env.ci-slice (proofs/decision-sites.toml): under `ALMIDE_CI_SLICE=k` a
-//! gate judges 1 in k fixtures, and every fixture the change itself touches
-//! joins the slice. The fixtures here are fresh paths no list can hold
-//! (tests/support/novel.rs); the switch is read once per process, so the
-//! selection runs in a child of this test binary with the switch set.
 #[path = "../../../tests/support/novel.rs"]
 mod novel;
 
@@ -44,7 +39,6 @@ fn novel_a_fresh_fixture_the_change_touches_joins_the_slice() {
         assert!(kept.contains(&t.as_str()), "a fixture the change touches was left out of the slice: {t}\nkept: {kept:?}");
     }
     assert!(kept.len() < keys.len(), "the slice judged all {} fixtures", keys.len());
-    // A switch value that is no whole number is refused, never read as a full run.
     let o = child(&novel::ident("k"), &list, &keys);
     assert!(!o.status.success(), "a fresh non-number ALMIDE_CI_SLICE was taken:\n{}", String::from_utf8_lossy(&o.stdout));
 }

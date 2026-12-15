@@ -1,5 +1,3 @@
-//! Type declaration rendering and anonymous record collection.
-
 use std::collections::{HashMap, HashSet};
 use almide_ir::*;
 use almide_ir::record_shape::RecordShapeIndex;
@@ -8,18 +6,8 @@ use super::RenderContext;
 use super::types::render_type;
 use super::helpers::{template_or, render_type_field_fn};
 
-/// `render_type_decl`'s generics-string computation, extracted verbatim
-/// (cog>25 decomposition). Builds e.g. `"<T>"` or `"<T, U>"`, or `""` when
-/// there are none (or #621 phantom-param dropping applies).
-///
-/// The DEFINITION's parameters are bare (#4312), as an anonymous record's
-/// are (#1798): a bound on the definition must hold at every mention of the
-/// type, so `Secret<A: Clone + PartialEq>` refused `Secret[Region]` (a
-/// closure-bearing record, `Clone` only) after the checker accepted it. The
-/// derives add their own per-impl bounds and the repr impl declares its own.
 fn render_type_decl_generics(ctx: &RenderContext, td: &IrTypeDecl) -> String {
     if ctx.ann.phantom_param_structs.contains(td.name.as_str()) {
-        // All params phantom (#621): drop them so Rust doesn't reject E0392.
         return String::new();
     }
     let Some(generics) = &td.generics else { return String::new() };
@@ -30,24 +18,12 @@ fn render_type_decl_generics(ctx: &RenderContext, td: &IrTypeDecl) -> String {
     format!("<{}>", params)
 }
 
-/// `IrTypeDeclKind::Alias` arm of `render_type_decl`, extracted verbatim
-/// (cog>25 decomposition). Returns `None` for the two "no declaration
-/// emitted" cases (Fn alias erasure, transparent-primitive alias); the
-/// caller's `return String::new()` mirrors those.
 fn render_type_decl_alias(ctx: &RenderContext, td: &IrTypeDecl, target: &Ty) -> Option<String> {
-    // Fn type aliases are erased — the type checker expands them at use sites
     if matches!(target, Ty::Fn { .. }) {
         return None;
     }
-    // Opaque (mod/local) aliases → newtype struct
     if matches!(td.visibility, IrVisibility::Mod | IrVisibility::Private) {
         let type_s = render_type(ctx, target);
-        // #3755: lowering marks the newtype `Eq` / `Ord` exactly when the
-        // checker finds its target comparable / orderable — what the wasm
-        // leg (which erases the newtype) already does. Without the `Ord`
-        // derive, `list.min` over `html.SafeHtml` passed check and rustc
-        // refused `SafeHtml: Ord`; with an unconditional `PartialEq`, a
-        // newtype over a closure-bearing type failed to compile at all.
         let derives_conv = |c: &str| td.deriving.as_ref().is_some_and(|d| d.iter().any(|s| s.as_str() == c));
         let derives = match (derives_conv("Eq"), derives_conv("Ord")) {
             (true, true) => "Clone, Debug, PartialEq, Eq, PartialOrd, Ord",
@@ -58,14 +34,6 @@ fn render_type_decl_alias(ctx: &RenderContext, td: &IrTypeDecl, target: &Ty) -> 
             "#[derive({derives})]\npub struct {}({});",
             td.name, type_s
         );
-        // #2496: a newtype's string form is its TARGET's, at every position.
-        // Bare `${id}` already printed the inner value, but a CONTAINER of
-        // the newtype (`${[Id(7)]}`) routes through `AlmideRepr`, which the
-        // struct did not have — rustc E0277 on native while the wasm leg,
-        // which erases the newtype, printed `[7]`. Delegate to the wrapped
-        // value, unless it is a function or a raw pointer (neither has a
-        // repr, so the impl would not compile and the interpolation is
-        // E089 at check time anyway).
         if !ty_has_fn_with(target, &ctx.ann.fn_blocked_types) && !ty_has_raw_ptr(target) {
             return Some(format!(
                 "{decl}\nimpl AlmideRepr for {} {{ fn almide_repr(&self) -> String {{ self.0.almide_repr() }} }}",
@@ -74,10 +42,6 @@ fn render_type_decl_alias(ctx: &RenderContext, td: &IrTypeDecl, target: &Ty) -> 
         }
         return Some(decl);
     }
-    // Transparent aliases to primitives are expanded at use sites
-    // by render_type via type_aliases. Don't emit a Rust `type`
-    // declaration — it would shadow runtime `use` imports
-    // (e.g. `type TcpStream = i64` shadows `std::net::TcpStream`).
     if ctx.type_aliases.contains_key(&td.name) {
         return None;
     }
@@ -99,11 +63,6 @@ pub fn render_type_decl(ctx: &RenderContext, td: &IrTypeDecl) -> String {
         },
     };
 
-    // Emit the `AlmideRepr` impl for records/variants so a record/variant value
-    // interpolated in a string (`"${p}"`) renders to its Almide-literal form —
-    // the SAME construction-literal format `deriving Repr` produces — on BOTH
-    // targets (the WASM half walks the same layout). Closure-bearing types are
-    // skipped (a closure is not `AlmideRepr`; they never reach compound interp).
     if let Some(impl_s) = render_repr_impl(ctx, td) {
         format!("{decl}\n{impl_s}")
     } else {
@@ -111,24 +70,13 @@ pub fn render_type_decl(ctx: &RenderContext, td: &IrTypeDecl) -> String {
     }
 }
 
-/// `IrTypeDeclKind::Record` case of `render_type_decl`, extracted verbatim
-/// (cog>30 decomposition, pattern 2 — mirrors the existing `render_type`'s
-/// Named/Record split and `TyChecker::check_ty`'s Named/Variant split).
 fn render_type_decl_record(ctx: &RenderContext, td: &IrTypeDecl, generics_str: &str, decl_attrs: &[&str]) -> String {
     let IrTypeDeclKind::Record { fields } = &td.kind else { unreachable!() };
     let has_fn_fields = fields.iter().any(|f| ty_has_fn_with(&f.ty, &ctx.ann.fn_blocked_types));
-    // Matrix / Fn / transitively-blocking types prevent PartialEq derive.
-    // Uses the precomputed `eq_blocked_types` set so Named references
-    // to other blocked user types propagate correctly.
     let has_non_eq_fields = fields.iter().any(|f| ty_blocks_eq_with(&f.ty, &ctx.ann.eq_blocked_types));
     let fields_str = fields.iter()
         .map(|f| {
-            // Closure-bearing struct fields use Rc<dyn Fn> (impl Fn is
-            // invalid in struct position, Box<dyn Fn> is not Clone) — also
-            // when the closure is nested in a List/Map/Tuple field. Fn-free
-            // field types fall through to the normal renderer.
             let type_s = render_type_field_fn(ctx, &f.ty);
-            // A field closing a cycle of a recursive record (#4251).
             let type_s = if ctx.ann.boxed_record_fields.contains(&(td.name.to_string(), f.name.to_string())) {
                 format!("AlmideBox<{}>", type_s)
             } else {
@@ -142,8 +90,6 @@ fn render_type_decl_record(ctx: &RenderContext, td: &IrTypeDecl, generics_str: &
         .join("\n");
     let full_name = format!("{}{}", td.name, generics_str);
     let has_hash = td.deriving.as_ref().map_or(false, |d| d.iter().any(|s| s.as_str() == "Hash"));
-    // #1521: `: Ord` validated at check but never reached a derive here, so
-    // list.sort/min/max on a declared-Ord record still failed rustc's bound.
     let has_ord = td.deriving.as_ref().map_or(false, |d| d.iter().any(|s| s.as_str() == "Ord"));
     let mut attrs = decl_attrs.to_vec();
     if has_fn_fields { attrs.push("has_fn_fields"); }
@@ -163,8 +109,6 @@ fn render_type_decl_record(ctx: &RenderContext, td: &IrTypeDecl, generics_str: &
         .unwrap_or(fallback)
 }
 
-/// `IrTypeDeclKind::Variant` case of `render_type_decl`, extracted verbatim
-/// (cog>30 decomposition, pattern 2).
 fn render_type_decl_variant(ctx: &RenderContext, td: &IrTypeDecl, generics_str: &str, decl_attrs: &[&str]) -> String {
     let IrTypeDeclKind::Variant { cases, .. } = &td.kind else { unreachable!() };
     let variants_parts: Vec<String> = cases.iter()
@@ -176,15 +120,10 @@ fn render_type_decl_variant(ctx: &RenderContext, td: &IrTypeDecl, generics_str: 
             IrVariantKind::Tuple { fields } => {
                 let is_recursive = ctx.ann.recursive_enums.contains(&*td.name);
                 let types: Vec<String> = fields.iter().map(|t| {
-                    // Closure payloads (direct or nested in a container) use
-                    // Rc<dyn Fn> — same as a struct field.
                     let rendered = render_type_field_fn(ctx, t);
-                    // Box a field referencing ANY cycle member (mutual recursion), not
-                    // just the enclosing type's own name (#656).
                     if is_recursive && super::ty_contains_any_recursive(t, &ctx.ann.recursive_enums) { format!("{}<{}>", recursive_field_wrapper(ctx, &td.name), rendered) } else { rendered }
                 }).collect();
                 let fields_str = types.join(", ");
-                // Named params via fn_param template (respects JS/TS)
                 let params_str = types.iter().enumerate()
                     .map(|(i, t)| {
                         let name = format!("v{}", i);
@@ -223,8 +162,6 @@ fn render_type_decl_variant(ctx: &RenderContext, td: &IrTypeDecl, generics_str: 
     let variants_str = variants_parts.join(&sep);
     let full_name = format!("{}{}", td.name, generics_str);
     let has_hash = td.deriving.as_ref().map_or(false, |d| d.iter().any(|s| s.as_str() == "Hash"));
-    // A closure payload (Fn directly, or nested in a container) lowers to
-    // `Rc<dyn Fn>`, which is neither Debug nor PartialEq → derive Clone only.
     let has_fn_fields = cases.iter().any(|v| match &v.kind {
         IrVariantKind::Unit => false,
         IrVariantKind::Tuple { fields } => fields.iter().any(|t| ty_has_fn_with(t, &ctx.ann.fn_blocked_types)),
@@ -244,9 +181,6 @@ fn render_type_decl_variant(ctx: &RenderContext, td: &IrTypeDecl, generics_str: 
     };
     let decl = ctx.templates.render_with("enum_decl", None, &enum_attrs, &[("name", full_name.as_str()), ("variants", variants_str.as_str())])
         .unwrap_or(fallback);
-    // A region twin (#1991) is `Copy`: its payloads are scalars, other
-    // region twins, or `AlmideRgn` handles (all `Copy`), and the derived
-    // `Clone` above is what `Copy` requires.
     if ctx.ann.region_enums.contains(&*td.name) {
         format!("{decl}\nimpl Copy for {full_name} {{}}")
     } else {
@@ -254,10 +188,6 @@ fn render_type_decl_variant(ctx: &RenderContext, td: &IrTypeDecl, generics_str: 
     }
 }
 
-/// The wrapper a recursive variant field takes: a region twin's field is an
-/// `AlmideRgn` handle into the prelude arena (#1991), any other recursive
-/// enum's field is an `AlmideBox` — a `Box` whose drop, clone and `==` walk a
-/// deep value without one native frame per level (#4252, #4250).
 fn recursive_field_wrapper(ctx: &RenderContext, enum_name: &str) -> &'static str {
     if ctx.ann.region_enums.contains(enum_name) { "AlmideRgn" } else { "AlmideBox" }
 }
@@ -291,27 +221,12 @@ pub fn type_has_repr_impl(td: &IrTypeDecl, fn_blocked: &HashSet<String>) -> bool
 }
 
 fn render_repr_impl(ctx: &RenderContext, td: &IrTypeDecl) -> Option<String> {
-    // Records/variants without a closure field back a repr; skip everything else.
     if !type_has_repr_impl(td, &ctx.ann.fn_blocked_types) { return None; }
 
-    // Generic header + target. The impl GENERICS carry every param's bounds; the
-    // impl TARGET uses BARE params. For a generic type these MUST differ:
-    //   impl<T: AlmideRepr + Clone> AlmideRepr for Tree<T> { … }
-    //                       ^^^^^^^ bounds belong here          ^^^ bare
-    // The definition's parameters are bare (#4312), so the impl declares what
-    // the repr needs and no more: `generic_bound_minimal` (`T: Clone`) plus
-    // `AlmideRepr` so the field reprs compose. The anonymous records' repr
-    // impls (program_render.rs) use the same set, so a named record's repr
-    // calling one on its anonymous field is satisfiable (#1798). No
-    // `PartialEq`: a closure-bearing argument (`Secret[Region]`) still prints.
-    // A fully-phantom record (#621) has its generics stripped from the struct,
-    // so its impl must be ungenerified too (`impl AlmideRepr for Tagged`).
     let phantom = ctx.ann.phantom_param_structs.contains(td.name.as_str());
     let (impl_generics, target_args) = match td.generics.as_ref().filter(|g| !g.is_empty() && !phantom) {
         Some(generics) => {
             let impl_bounds = generics.iter().map(|g| {
-                // `generic_bound_minimal` (`T: Clone`) with `AlmideRepr`
-                // spliced in after the `name:` colon → `T: AlmideRepr + Clone`.
                 let own = ctx.templates.render_with("generic_bound_minimal", None, &[], &[("name", g.name.as_str())])
                     .unwrap_or_else(|| format!("{}: Clone", g.name));
                 match own.split_once(':') {
@@ -326,10 +241,6 @@ fn render_repr_impl(ctx: &RenderContext, td: &IrTypeDecl) -> Option<String> {
     };
     let full_name = format!("{}{}", td.name, target_args);
 
-    // A recursive type's literal form is written piece by piece on an
-    // explicit stack (#4250): one level's pieces here, nested values of a
-    // cycle member deferred to the walk, so a 200 000-deep chain interpolates
-    // without one native frame per level.
     if ctx.ann.recursive_enums.contains(td.name.as_str()) && !ctx.ann.region_enums.contains(td.name.as_str()) {
         let parts = render_repr_parts_body(ctx, td)?;
         return Some(format!(
@@ -341,17 +252,12 @@ fn render_repr_impl(ctx: &RenderContext, td: &IrTypeDecl) -> Option<String> {
 
     let body = match &td.kind {
         IrTypeDeclKind::Record { fields } => {
-            // `Type { f0: {}, f1: {} }`, fields in declaration order.
             let fmt = fields.iter().enumerate()
                 .map(|(i, f)| format!("{}{}: {{}}", if i > 0 { ", " } else { "" }, f.name))
                 .collect::<Vec<_>>().join("");
             let args = fields.iter()
                 .map(|f| format!("self.{}.almide_repr()", ctx.field_ident(f.name.as_str())))
                 .collect::<Vec<_>>().join(", ");
-            // The flatten pass records the declared name of every qualified type
-            // it mangles (#1836) — the entry program's stdlib-owned shadow
-            // `self.X` -> `almide_rt_self_X` (#1828) included — so the repr
-            // shows the `X` the source declares, as the wasm legs do.
             let shown = ctx.ann.repr_names.get(td.name.as_str())
                 .map(String::as_str).unwrap_or(td.name.as_str());
             format!("format!(\"{} {{{{ {} }}}}\", {})", shown, fmt, args)
@@ -370,9 +276,6 @@ fn render_repr_impl(ctx: &RenderContext, td: &IrTypeDecl) -> Option<String> {
     ))
 }
 
-/// The body of a recursive type's `almide_repr_parts`: the same literal form
-/// `render_repr_impl` formats in one go (record `T { f: v }`, tuple case
-/// `C(a, b)`, record case `C { f: v }`, unit case `C`), pushed as pieces.
 fn render_repr_parts_body(ctx: &RenderContext, td: &IrTypeDecl) -> Option<String> {
     let mut g = ReprParts { ctx, n: 0 };
     let lit = |s: &str| format!("out.push(AlmideReprPart::Lit({:?}));", s);
@@ -430,11 +333,6 @@ fn render_repr_parts_body(ctx: &RenderContext, td: &IrTypeDecl) -> Option<String
     }
 }
 
-/// Generates the statements that push the pieces of one value: `place` is a
-/// Rust expression of type `&T` for the Almide type `ty`. A value with no
-/// cycle member inside is one piece (its ordinary repr); a cycle member is a
-/// deferred node; a container around a cycle member is opened here with the
-/// runtime's own literal spellings (`some(..)`, `[a, b]`, `["k": v]`, …).
 struct ReprParts<'a, 'c> {
     ctx: &'a RenderContext<'c>,
     n: usize,
@@ -500,31 +398,23 @@ impl ReprParts<'_, '_> {
                 code.push_str(" }");
                 code
             }
-            // A non-recursive generic wrapper around a cycle member keeps its
-            // own (recursive) repr.
             _ => format!("out.push(AlmideReprPart::Text(({}).almide_repr()));", place),
         }
     }
 }
 
-/// One match arm of a variant's `AlmideRepr` impl.
 fn render_repr_variant_arm(ctx: &RenderContext, type_name: &str, v: &IrVariantDecl) -> String {
     match &v.kind {
         IrVariantKind::Unit => {
-            // Nullary constructor → bare name.
             format!("{}::{} => \"{}\".to_string(),", type_name, v.name, v.name)
         }
         IrVariantKind::Tuple { fields } => {
-            // `Click(10, 20)`: positional bindings v0, v1, … rendered via repr.
             let binds = (0..fields.len()).map(|i| format!("v{}", i)).collect::<Vec<_>>().join(", ");
             let fmt = (0..fields.len()).map(|_| "{}").collect::<Vec<_>>().join(", ");
             let args = (0..fields.len()).map(|i| format!("v{}.almide_repr()", i)).collect::<Vec<_>>().join(", ");
             format!("{}::{}({}) => format!(\"{}({})\", {}),", type_name, v.name, binds, v.name, fmt, args)
         }
         IrVariantKind::Record { fields } => {
-            // `Scroll { dy: 5 }`: named bindings, field declaration order. The
-            // bindings are shorthand on the ESCAPED field name (`r#ref`,
-            // `almide_kw_self` — #2652); the format string keeps the Almide name.
             let rust_names: Vec<String> = fields.iter().map(|f| ctx.field_ident(f.name.as_str())).collect();
             let binds = rust_names.join(", ");
             let fmt = fields.iter().enumerate()
@@ -536,15 +426,7 @@ fn render_repr_variant_arm(ctx: &RenderContext, type_name: &str, v: &IrVariantDe
     }
 }
 
-// ── Anonymous record collection ──
-// Simplified version of emit_rust::lower_types logic, directly in codegen.
-
-/// The declared record types a structural record can be — matched on field
-/// names AND types (#3189) — each labelled with the Rust struct a record
-/// literal of that shape constructs. A bundled twin (`FileStat`, #1821) is
-/// labelled with the runtime's reserved struct, since its decl is never
-/// emitted.
-pub fn collect_named_records(program: &IrProgram) -> RecordShapeIndex {
+pub(crate) fn collect_named_records(program: &IrProgram) -> RecordShapeIndex {
     RecordShapeIndex::build(program, super::runtime_owned::decl_rust_name)
 }
 
@@ -575,8 +457,6 @@ pub fn take_anon_fn_keys() -> HashSet<Vec<String>> {
 
 pub fn collect_anon_records(program: &IrProgram, named: &RecordShapeIndex) -> HashMap<Vec<String>, String> {
     ANON_FN_KEYS.with(|s| s.borrow_mut().clear());
-    // The same transitive fn-blocked set the derive gate uses (#1674): an anon
-    // record whose field is a fn-BLOCKED named type must also derive Clone only.
     let all_decls: Vec<IrTypeDecl> = program.type_decls.iter()
         .chain(program.modules.iter().flat_map(|m| m.type_decls.iter()))
         .cloned()
@@ -584,38 +464,23 @@ pub fn collect_anon_records(program: &IrProgram, named: &RecordShapeIndex) -> Ha
     ANON_FN_BLOCKED.with(|s| *s.borrow_mut() = compute_fn_blocked_types(&all_decls));
     let mut seen: HashSet<Vec<String>> = HashSet::new();
 
-    // Collect from TYPE DECLARATIONS — a variant case payload or record field
-    // whose type is an anonymous record (e.g. `| Square({ s: Int })`) may NEVER
-    // be constructed in the program, so it is reachable only here; without this
-    // its struct goes unregistered and `render_type` falls back to emitting the
-    // bare field name as a type → `Square(s)` → rustc E0425 (#628).
     for td in program.type_decls.iter().chain(program.modules.iter().flat_map(|m| m.type_decls.iter())) {
         collect_anon_from_type_decl(td, named, &mut seen);
     }
 
-    // Collect from all types AND expressions in the program
     collect_anon_from_fns_and_lets(&program.functions, &program.top_lets, named, &mut seen);
-    // Also collect from module functions and top_lets
     for module in &program.modules {
         collect_anon_from_fns_and_lets(&module.functions, &module.top_lets, named, &mut seen);
     }
 
     let mut map = HashMap::new();
     for key in seen {
-        // Derive struct name from sorted field names to prevent cross-crate
-        // collisions. Two records with different fields must never share a name.
-        // The prefix is reserved: a user type spelled with it is qualified
-        // and mangled before it reaches here (#3487).
         let name = format!("{}{}", crate::pass_ir_link_flatten::ANON_RECORD_PREFIX, key.join("_"));
         map.insert(key, name);
     }
     map
 }
 
-/// Shared body of `collect_anon_records`'s program-level and per-module
-/// loops, extracted (cog>30 decomposition, sequential-phase pattern — was
-/// duplicated verbatim once for `program.functions`/`program.top_lets` and
-/// once for each `module.functions`/`module.top_lets`).
 fn collect_anon_from_fns_and_lets(functions: &[IrFunction], top_lets: &[IrTopLet], named: &RecordShapeIndex, seen: &mut HashSet<Vec<String>>) {
     for func in functions {
         for p in &func.params { collect_anon_from_ty(&p.ty, named, seen); }
@@ -628,8 +493,6 @@ fn collect_anon_from_fns_and_lets(functions: &[IrFunction], top_lets: &[IrTopLet
     }
 }
 
-/// Descend a type declaration's field / variant-payload types, registering any
-/// anonymous record reachable only from the declaration (never constructed).
 fn collect_anon_from_type_decl(td: &IrTypeDecl, named: &RecordShapeIndex, seen: &mut HashSet<Vec<String>>) {
     match &td.kind {
         IrTypeDeclKind::Record { fields } => {
@@ -642,8 +505,6 @@ fn collect_anon_from_type_decl(td: &IrTypeDecl, named: &RecordShapeIndex, seen: 
     }
 }
 
-/// `IrVariantKind` case of `collect_anon_from_type_decl`'s `Variant` arm,
-/// extracted verbatim (cog>30 decomposition).
 fn collect_anon_from_variant_case(kind: &IrVariantKind, named: &RecordShapeIndex, seen: &mut HashSet<Vec<String>>) {
     match kind {
         IrVariantKind::Unit => {}
@@ -656,10 +517,6 @@ fn collect_anon_from_variant_case(kind: &IrVariantKind, named: &RecordShapeIndex
     }
 }
 
-/// `collect_anon_from_expr` group: control-flow-shaped nodes (Block, If,
-/// Match, Call, ForIn, While, Lambda). Not exhaustive — the caller runs this
-/// alongside `collect_anon_from_expr_data`, so a `_ => {}` here just means
-/// "not this group's variant" (cog>25 decomposition).
 fn collect_anon_from_expr_control(expr: &IrExpr, named: &RecordShapeIndex, seen: &mut HashSet<Vec<String>>) {
     match &expr.kind {
         IrExprKind::Block { .. } => collect_anon_from_block(expr, named, seen),
@@ -677,9 +534,6 @@ fn collect_anon_from_expr_control(expr: &IrExpr, named: &RecordShapeIndex, seen:
     }
 }
 
-/// `collect_anon_from_expr` group: operator/data/wrapper nodes (BinOp, UnOp,
-/// collection literals, access, Result/Option wrappers, StringInterp,
-/// codegen-specific wrappers). See `collect_anon_from_expr_control`.
 fn collect_anon_from_expr_data(expr: &IrExpr, named: &RecordShapeIndex, seen: &mut HashSet<Vec<String>>) {
     match &expr.kind {
         IrExprKind::BinOp { left, right, .. } => {
@@ -712,7 +566,6 @@ fn collect_anon_from_expr_data(expr: &IrExpr, named: &RecordShapeIndex, seen: &m
                 if let IrStringPart::Expr { expr } = p { collect_anon_from_expr(expr, named, seen); }
             }
         }
-        // Codegen-specific nodes
         IrExprKind::Clone { expr } | IrExprKind::Deref { expr }
         | IrExprKind::Borrow { expr, .. } | IrExprKind::BoxNew { expr }
         | IrExprKind::ToVec { expr } => {
@@ -728,24 +581,18 @@ fn collect_anon_from_expr(expr: &IrExpr, named: &RecordShapeIndex, seen: &mut Ha
     collect_anon_from_expr_data(expr, named, seen);
 }
 
-/// `IrExprKind::Block` case of `collect_anon_from_expr`, extracted verbatim
-/// (cog>30 decomposition).
 fn collect_anon_from_block(expr: &IrExpr, named: &RecordShapeIndex, seen: &mut HashSet<Vec<String>>) {
     let IrExprKind::Block { stmts, expr: e } = &expr.kind else { unreachable!() };
     for s in stmts { collect_anon_from_stmt(s, named, seen); }
     if let Some(e) = e { collect_anon_from_expr(e, named, seen); }
 }
 
-/// `IrExprKind::Match` case of `collect_anon_from_expr`, extracted verbatim
-/// (cog>30 decomposition).
 fn collect_anon_from_match(expr: &IrExpr, named: &RecordShapeIndex, seen: &mut HashSet<Vec<String>>) {
     let IrExprKind::Match { subject, arms } = &expr.kind else { unreachable!() };
     collect_anon_from_expr(subject, named, seen);
     for arm in arms { collect_anon_from_expr(&arm.body, named, seen); }
 }
 
-/// `IrExprKind::Call` case of `collect_anon_from_expr`, extracted verbatim
-/// (cog>30 decomposition).
 fn collect_anon_from_call(expr: &IrExpr, named: &RecordShapeIndex, seen: &mut HashSet<Vec<String>>) {
     let IrExprKind::Call { args, target, .. } = &expr.kind else { unreachable!() };
     if let CallTarget::Method { object, .. } | CallTarget::Computed { callee: object } = target {

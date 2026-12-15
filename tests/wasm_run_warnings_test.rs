@@ -1,7 +1,3 @@
-//! #1911: checker warnings reach `almide run --target wasm` (and `build
-//! --target wasm`) exactly as they reach the native run — a deprecation a
-//! program carries must not be visible on one target and silent on the other.
-
 use std::path::Path;
 use std::process::Command;
 

@@ -1,42 +1,16 @@
-// ── hofs_list_ops.rs, part 2: the map / set / option / result ops ──
-//
-// include!-spliced into `hofs.rs` at module level next to `hofs_list_ops.rs`
-// (the 800-line file discipline, #1856). The non-HOF structural container ops
-// over everything that is not a list; `eval_container_op` in the list part is
-// the single entry that fans out here by module.
-
 impl<'a> Interpreter<'a> {
-    // ── map ──
     fn eval_container_op_map(&mut self, func: &str, args: &[Value]) -> Option<Flow> {
         match func {
-            // The empty constructor — same value the `[:]` literal evaluates
-            // to (eval.rs::EmptyMap). Without this arm the interp descended
-            // into the self-host body and abstained on `prim.alloc_map`
-            // (C-277's fixture, #1416; `with_capacity`/`set.new` likewise).
             "new" if args.is_empty() => Some(Flow::val(Value::Map(Rc::new(Vec::new())))),
             "len" | "size" => Some(self.map_len(args)),
-            // Element-type-blind, so served here: the pool's `map.is_empty`
-            // body is the Int-keyed core, and a map keyed by a record (the
-            // declared-repr walker over `Map[Secret[String], Int]`) abstained
-            // on it (#4240).
             "is_empty" => Some(self.map_is_empty(args)),
             "get" => Some(self.map_get(args)),
-            // `map.contains` is the stdlib's KEY-membership name
-            // (stdlib/map.almd: `fn contains[K, V](m, key) -> Bool`) —
-            // same op as the `contains_key`/`has` aliases.
             "contains" | "contains_key" | "has" => Some(self.map_contains_key(args)),
-            // `map.set` is FUNCTIONAL (`-> Map`, returns a new map).
             "set" => Some(self.map_set(args)),
             "keys" => Some(self.map_keys(args)),
             "values" => Some(self.map_values(args)),
-            // Served natively so a String-keyed map never reaches the pool's
-            // scalar core impl (the wrong-impl guard walled these on
-            // Map[String, _], #1226). Both are element-type-blind over the
-            // insertion-ordered entry list both backends share.
             "from_list" => Some(self.map_from_list(args)),
             "to_list" => Some(self.map_entries(args)),
-            // v0's AlmideMap semantics exactly: remove keeps order, merge is
-            // a's entries then b's upserted in (FIRST position, LAST value).
             "remove" => Some(self.map_remove(args)),
             "merge" => Some(self.map_merge(args)),
             _ => None,
@@ -65,8 +39,6 @@ impl<'a> Interpreter<'a> {
         }
     }
 
-    /// Insertion order with upsert-in-place — v0's AlmideMap `from_list`
-    /// (FIRST position, LAST value), the same rule `map_insert` implements.
     fn map_from_list(&mut self, args: &[Value]) -> Flow {
         let Some(Value::List(pairs)) = args.first() else {
             return Flow::Abort("internal: map.from_list bad args".into());
@@ -151,31 +123,19 @@ impl<'a> Interpreter<'a> {
         }
     }
 
-    // ── set ──
     fn eval_container_op_set(&mut self, func: &str, args: &[Value]) -> Option<Flow> {
         match func {
-            // The empty constructor — see the `map.new` arm above.
             "new" if args.is_empty() => Some(Flow::val(Value::Set(Rc::new(Vec::new())))),
-            // Dedup preserving FIRST-occurrence insertion order — the same
-            // order both backends print (spec/wasm_cross/compound_repr_interp
-            // pins `set.from_list([3, 1, 2, 1, 3])` as `{3, 1, 2}`), and the
-            // same rule `set_insert` below already implements one element at
-            // a time.
             "from_list" => Some(self.set_from_list(args)),
             "len" | "size" => Some(self.set_len(args)),
             "is_empty" => Some(self.set_is_empty(args)),
             "contains" | "has" => Some(self.set_contains(args)),
             "insert" | "add" => Some(self.set_insert(args)),
             "to_list" => Some(self.set_to_list(args)),
-            // The C-014 order rules the set_insertion_order fixture pins:
-            // union is a-order then b's new elements; intersection and
-            // difference walk a; symmetric difference is (a-b) then (b-a).
             "union" => Some(self.set_union(args)),
             "intersection" => Some(self.set_intersection(args)),
             "difference" => Some(self.set_difference(args)),
             "symmetric_difference" => Some(self.set_symmetric_difference(args)),
-            // ALS-C11: answered here under the key equality rather than by
-            // the self-host bodies, which compare an element's raw bits.
             "remove" => Some(self.set_remove(args)),
             "is_subset" => Some(self.set_relation(args, "is_subset")),
             "is_disjoint" => Some(self.set_relation(args, "is_disjoint")),
@@ -183,7 +143,6 @@ impl<'a> Interpreter<'a> {
         }
     }
 
-    /// Set membership under the collection key equality (ALS-C11).
     fn set_has(members: &[Value], x: &Value) -> bool {
         members.iter().any(|m| crate::value::key_eq(m, x))
     }
@@ -326,7 +285,6 @@ impl<'a> Interpreter<'a> {
         }
     }
 
-    // ── option ──
     fn eval_container_op_option(&mut self, func: &str, args: &[Value]) -> Option<Flow> {
         match func {
             "is_some" => Some(self.option_is_some(args)),
@@ -354,9 +312,6 @@ impl<'a> Interpreter<'a> {
         }
     }
 
-    // Structural Option flatten, matching runtime/rs/src/option.rs. The
-    // generic payload stays a Value: routing through the scalar pool body
-    // would lose its type before the inner Option is read back.
     fn option_flatten(&mut self, args: &[Value]) -> Flow {
         match args {
             [Value::Option(Some(inner))] if matches!(inner.as_ref(), Value::Option(_)) => {
@@ -375,8 +330,6 @@ impl<'a> Interpreter<'a> {
         }
     }
 
-    // some(v) → [v], none → [] (runtime/rs option.rs to_list)
-    /// `option.zip(a, b)`: both some → some((va, vb)), else none.
     fn option_zip(&mut self, args: &[Value]) -> Flow {
         match (args.first(), args.get(1)) {
             (Some(Value::Option(Some(a))), Some(Value::Option(Some(b)))) => {
@@ -398,7 +351,6 @@ impl<'a> Interpreter<'a> {
         }
     }
 
-    // some(v) → ok(v), none → err(msg) (runtime/rs option.rs to_result)
     fn option_to_result(&mut self, args: &[Value]) -> Flow {
         match (args.first(), args.get(1)) {
             (Some(Value::Option(Some(v))), _) => Flow::val(Value::Result(Ok(v.clone()))),
@@ -409,24 +361,13 @@ impl<'a> Interpreter<'a> {
         }
     }
 
-    // ── result ──
     fn eval_container_op_result(&mut self, func: &str, args: &[Value]) -> Option<Flow> {
         match func {
             "is_ok" => Some(self.result_is_ok(args)),
             "is_err" => Some(self.result_is_err(args)),
             "unwrap_or" => Some(self.result_unwrap_or(args)),
             "to_option" => Some(self.result_to_option(args)),
-            // Value-level, like `option.to_list`: the registry body
-            // (`result_to_list`, stdlib/result_core.almd) is the Int-payload
-            // twin and reads the len-as-tag block — the pool tier would run it
-            // for EVERY payload type, and a String / Bool / Float `ok` came
-            // back `[]` or as its raw slot (12 of the 2026-09-04 nightly's 23
-            // findings, once `prim.handle` of a Result stopped abstaining).
             "to_list" => Some(self.result_to_list(args)),
-            // Same class as `to_list`: the registry `result_zip` is the
-            // (Int, Int) twin and reads its payloads as raw slots — a Bool
-            // came back as 0/1, a Float as its bits (8 findings of the
-            // 2026-09-04 60-minute dispatch, seeds 541740772277-9).
             "zip" => Some(self.result_zip(args)),
             "to_err_option" => Some(self.result_to_err_option(args)),
             "flatten" => Some(self.result_flatten(args)),
@@ -435,7 +376,6 @@ impl<'a> Interpreter<'a> {
         }
     }
 
-    /// `result.zip(a, b)`: both ok → ok((va, vb)), else the FIRST err.
     fn result_zip(&mut self, args: &[Value]) -> Flow {
         match (args.first(), args.get(1)) {
             (Some(Value::Result(Ok(a))), Some(Value::Result(Ok(b)))) => {
@@ -484,7 +424,6 @@ impl<'a> Interpreter<'a> {
         }
     }
 
-    // ok(v) → some(v), err(_) → none (runtime/rs result.rs to_option)
     fn result_to_option(&mut self, args: &[Value]) -> Flow {
         match args.first() {
             Some(Value::Result(Ok(v))) => Flow::val(Value::Option(Some(v.clone()))),
@@ -493,7 +432,6 @@ impl<'a> Interpreter<'a> {
         }
     }
 
-    // ok(_) → none, err(e) → some(e) (runtime/rs result.rs to_err_option)
     fn result_to_err_option(&mut self, args: &[Value]) -> Flow {
         match args.first() {
             Some(Value::Result(Ok(_))) => Flow::val(Value::Option(None)),
@@ -502,7 +440,6 @@ impl<'a> Interpreter<'a> {
         }
     }
 
-    // ok(inner) → inner, err(e) → err(e) (runtime/rs result.rs flatten)
     fn result_flatten(&mut self, args: &[Value]) -> Flow {
         match args.first() {
             Some(Value::Result(Ok(inner))) => Flow::val((**inner).clone()),
@@ -511,8 +448,6 @@ impl<'a> Interpreter<'a> {
         }
     }
 
-    // partition(List[Result[T,E]]) → (oks, errs) in list order — the substance
-    // the removed collect wrapped (ADR-0007).
     fn result_partition(&mut self, args: &[Value]) -> Flow {
         match args.first().and_then(|v| v.as_iter_items()) {
             Some(items) => {

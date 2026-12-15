@@ -1,15 +1,15 @@
 diff --git a/crates/almide-wasm/src/list_mut.rs b/crates/almide-wasm/src/list_mut.rs
-index 266505969..df2e40627 100644
+index ccdda6a..cc58571 100644
 --- a/crates/almide-wasm/src/list_mut.rs
 +++ b/crates/almide-wasm/src/list_mut.rs
-@@ -133,8 +133,8 @@ impl Emitter<'_> {
+@@ -57,8 +57,8 @@ impl Emitter<'_> {
          if in_cell {
              self.load_ty_slot(declared, 0);
          }
 -        let copy = self.copy_fn_of(root);
 -        self.f.instructions().call(copy).local_set(hb);
 +        let _ = self.copy_fn_of(root);
-+        self.f.instructions().local_set(hb); // [MUTANT: copy dropped]
-         // Walk down: copy each inner record out of its (already copied)
-         // parent. Holds are kept root-first so the stores below run
-         // innermost-first.
++        self.f.instructions().local_set(hb);
+         let mut holds = vec![hb];
+         for &(_, fty, off) in &steps[..steps.len() - 1] {
+             let parent = holds[holds.len() - 1];

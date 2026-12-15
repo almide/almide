@@ -1,9 +1,3 @@
-//! The declared signature of every lifted lambda (#4006 family G): the
-//! lambda's own parameter types and its body type, recorded where the
-//! lowering lifts it (a `MirParam` carries only a repr, which cannot tell a
-//! String from a list). The native render reads them to type a lambda's
-//! params and result and to group its dispatch tables by signature.
-
 use almide_lang::types::Ty;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -28,8 +22,6 @@ thread_local! {
     static CAPTURES: RefCell<BTreeMap<String, Vec<Capture>>> = const { RefCell::new(BTreeMap::new()) };
 }
 
-/// Physical capture slots, in the same order as the closure block. Rich
-/// captures name their checked wrapper type, rather than erasing its payload.
 pub(crate) fn record_captures(name: &str, slots: Vec<Capture>) {
     CAPTURES.with(|s| s.borrow_mut().insert(name.to_string(), slots));
 }
@@ -71,7 +63,6 @@ pub(crate) fn restore(saved: (BTreeMap<String, (Vec<Ty>, Ty)>, BTreeMap<String, 
     CELLS.with(|s| *s.borrow_mut() = saved.2);
 }
 
-/// A storage identity, distinct from a source tuple/list of the same fields.
 pub(crate) fn cell_key(t: &Ty) -> String { format!("shared-cell({t:?})") }
 pub(crate) fn cell_wrapper_key(t: &Ty) -> String { format!("shared-cell-wrapper({t:?})") }
 pub(crate) fn record_cell(t: &Ty) {

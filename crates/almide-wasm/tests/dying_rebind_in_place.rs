@@ -1,24 +1,6 @@
-//! #3661 — a dying source rebound into a `var` hands its credit over.
-//!
-//! `var a = acc` in a fold callback, and `var a = s` before a self tail
-//! call, SHARED the source's block into the new var (+1) although the
-//! source is never read again. The first in-place write on `a` then met the
-//! block at rc 2 and copied it whole, so a push / set loop in either shape
-//! stayed quadratic in bytes — whatever the mutator (`list.push`,
-//! `bytes.put_u8`, `bytes.append_u8`, a string append). The rebind of a
-//! source that dies there now MOVES the credit, so the write finds rc 1.
-//!
-//! Each row runs its loop N and 2N times and pins the bytes the allocator
-//! was asked for by the last N iterations: a constant per iteration (the
-//! amortized growth of the one block), never a copy of the block. Every row
-//! also releases every block it allocates. The aliasing row keeps a holder
-//! of the source alive past the rebind: there the source does NOT die, the
-//! write must still copy, and the holder keeps its value (C-033).
-
 mod harness;
 use harness::run_wasm;
 
-/// The run's stdout and its `(allocs, bytes requested, frees)`.
 fn run(src: &str) -> (String, u64, u64, u64) {
     let ir = almide_spine::s5::lower_to_ir("dying_rebind.almd", src).expect("front");
     let bytes = {
@@ -31,14 +13,12 @@ fn run(src: &str) -> (String, u64, u64, u64) {
     (out.stdout, c.allocs, c.bytes, c.frees)
 }
 
-/// A fold whose callback rebinds its accumulator into a var and mutates it.
 fn fold(init: &str, mutate: &str, show: &str, n: u32) -> String {
     format!(
         "fn main() -> Unit = {{\n  let r = list.fold(list.range(0, {n}), {init}, (acc, x) => {{\n    var a = acc\n    {mutate}\n    a\n  }})\n  println(int.to_string({show}))\n}}\n"
     )
 }
 
-/// A self tail call that rebinds its param into a var and mutates it.
 fn tail(ty: &str, init: &str, mutate: &str, show: &str, n: u32) -> String {
     format!(
         "fn go(s: {ty}, x: Int) -> {ty} = if x == {n} then s else {{\n  var a = s\n  {mutate}\n  go(a, x + 1)\n}}\n\nfn main() -> Unit = {{\n  let r = go({init}, 0)\n  println(int.to_string({show}))\n}}\n"
@@ -47,8 +27,6 @@ fn tail(ty: &str, init: &str, mutate: &str, show: &str, n: u32) -> String {
 
 const N: u32 = 1000;
 
-/// The row at N and 2N: the expected stdout, every block released, and the
-/// last N iterations asking for at most `per` bytes each.
 fn in_place(name: &str, program: impl Fn(u32) -> String, expect: impl Fn(u32) -> String) {
     let (o1, a1, b1, f1) = run(&program(N));
     let (o2, a2, b2, f2) = run(&program(2 * N));

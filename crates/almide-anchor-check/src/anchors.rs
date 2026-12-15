@@ -1,13 +1,5 @@
-//! The anchor file (`almide-anchors 1`) and the bundle's `rc-sig` records.
-
 use crate::{bundle_records, parse_at, At};
 
-/// #4278 B1: per signed runtime helper (function index), whether it consumes
-/// each parameter — read from the bundle's `rc-sig` record the anchor file
-/// names for it (the record the proven checker judges against the helper's
-/// lines). A helper the anchor file signs must carry its own `rc` frame, so
-/// its logged events are held to its shipped body here like any frame's;
-/// a name with no record, or a signed helper with no frame, is refused.
 pub(crate) fn helper_sigs(
     bundle: &[u8],
     imports: u32,
@@ -44,9 +36,7 @@ pub type RcLines = (
     Vec<(usize, String)>,
 );
 
-/// The anchor file read by [`parse_anchors`]: `(alloc, init anchors, bounds
-/// anchors, judge sites, rc lines)`.
-pub type Anchors = (u32, String, String, Vec<At>, Option<RcLines>);
+pub(crate) type Anchors = (u32, String, String, Vec<At>, Option<RcLines>);
 
 /// [`Anchors`] with the `holds` sites after the judges (#4280).
 pub type AnchorsHeld = (u32, String, String, Vec<At>, Vec<At>, Option<RcLines>);
@@ -76,8 +66,6 @@ pub fn parse_anchors_held(text: &str) -> Result<AnchorsHeld, String> {
             .map(str::to_string)
             .ok_or_else(|| format!("anchors: expected `{key}`, read `{l}`"))
     };
-    // `-`: the module has no `$alloc` (nothing allocates), and no site can
-    // name one.
     let alloc = match field("alloc")?.as_str() {
         "-" => u32::MAX,
         x => x
@@ -85,10 +73,6 @@ pub fn parse_anchors_held(text: &str) -> Result<AnchorsHeld, String> {
             .map_err(|_| "anchors: bad alloc index".to_string())?,
     };
     let (init, bounds) = (field("init")?, field("bounds")?);
-    // The optional `fields` line (#4279) is read by `fields_anchors`.
-    // So are the optional `prims` and `selfhost` lines (#4005 A4), read by
-    // `prims_anchors` and lin.rs, and the `proved` line, read by
-    // `proved_anchors`.
     let mut rest: Vec<&str> = lines
         .filter(|l| {
             !["fields", "prims", "selfhost", "proved", "rcnames", "droplayouts"].iter().any(|k| *l == *k || l.strip_prefix(k).is_some_and(|r| r.starts_with(' ')))
@@ -199,9 +183,6 @@ pub fn prims_anchors(text: &str) -> String {
         .to_string()
 }
 
-/// The anchor file's `proved` line: the flat release and the free routine as
-/// function indices of the shipped module (`-`: the routine did not ship).
-/// `None` when the file has no such line.
 pub(crate) fn proved_anchors(text: &str) -> Result<Option<(Option<u32>, Option<u32>)>, String> {
     let Some(rest) = text.lines().find_map(|l| l.strip_prefix("proved ")) else {
         return Ok(None);
@@ -216,13 +197,8 @@ pub(crate) fn proved_anchors(text: &str) -> Result<Option<(Option<u32>, Option<u
     }
 }
 
-/// One `rcnames` entry: the shipped position of a function's body (`None` when
-/// it did not ship) and its name.
 pub(crate) type RcName = (Option<usize>, String);
 
-/// The anchor file's `rcnames` line: per function the bundle certifies
-/// (an `ownership` record), `<position>:<name>` where its body ships, `-:<name>`
-/// where it did not ship (no bytes to hold). `None` when the file has none.
 pub(crate) fn rc_names(text: &str) -> Result<Option<Vec<RcName>>, String> {
     let Some(rest) = text.lines().find_map(|l| if l == "rcnames" { Some("") } else { l.strip_prefix("rcnames ") }) else {
         return Ok(None);

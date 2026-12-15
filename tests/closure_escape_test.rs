@@ -1,15 +1,3 @@
-//! A fn-typed param is borrowed unless its callable ESCAPES the call (#2288):
-//! a user higher-order fn that only calls its callback takes it as
-//! `&dyn Fn(A) -> B`, and a lambda literal handed to that slot is a scope —
-//! passed as `&|x| …`, no `Rc::new`, no `move`, no capture bind, the outer
-//! params it reads staying borrowed. A callback that is returned, stored in a
-//! record, captured by a closure that outlives the call, or handed to a
-//! runtime twin's owned slot keeps the `Rc<dyn Fn>` handle. A closure VALUE
-//! at a borrowed slot is lent through its handle (`&*g`); a tail-recursive fn
-//! carries the borrowed callable through its loop — unless a self-call REBINDS
-//! the slot to a new callable (a CPS accumulator): that closure is built inside
-//! one loop iteration and cannot outlive it, so the slot keeps the handle. Both
-//! legs print the same thing.
 use std::process::Command;
 
 const PROGRAM: &str = r#"type Box = { f: (Int) -> Int }
@@ -71,8 +59,6 @@ fn a_fn_typed_param_is_borrowed_unless_its_callable_escapes() {
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let rust = String::from_utf8_lossy(&out.stdout).into_owned();
 
-    // The callee only calls its callback: a borrowed callable, called
-    // directly (no `.clone()` of a handle).
     for (name, sig) in [
         ("apply", "pub fn apply(xs: &[i64], f: &dyn Fn(i64) -> i64)"),
         ("forward", "pub fn forward(xs: &[i64], f: &dyn Fn(i64) -> i64)"),
@@ -84,18 +70,13 @@ fn a_fn_typed_param_is_borrowed_unless_its_callable_escapes() {
         assert!(s.starts_with(sig), "{name}:\n{s}");
         assert!(!s.contains("Rc::new") && !s.contains("f.clone())("), "{name} must call the borrowed callable directly:\n{s}");
     }
-    // A lambda literal at that slot is a scope: `&|x| …`, no box, no `move`,
-    // no capture bind — and the outer param it reads stays borrowed.
     let s = fn_sig_and_body(&rust, "scaled");
     assert!(s.starts_with("pub fn scaled(xs: &[i64], k: i64)") && s.contains("apply(xs, &|x|") && !s.contains("move") && !s.contains("Rc::new"), "{s}");
     let s = fn_sig_and_body(&rust, "suffixed");
     assert!(s.starts_with("pub fn suffixed(names: AlmideList<AlmideString>, tag: &str)") && s.contains("apply_str(names, &|n|") && !s.contains("__almide_ir2_cap_") && !s.contains("Rc::new"), "{s}");
-    // A closure value is lent through its handle.
     let s = fn_sig_and_body(&rust, "via_value");
     assert!(s.contains("apply(xs, &(*g))"), "{s}");
 
-    // The callable escapes: returned, stored, captured by an outliving
-    // closure, handed to a runtime twin — the handle stays.
     for (name, sig) in [
         ("stored", "pub fn stored(f: std::rc::Rc<dyn Fn(i64) -> i64>)"),
         ("captured", "pub fn captured(f: std::rc::Rc<dyn Fn(i64) -> i64>)"),

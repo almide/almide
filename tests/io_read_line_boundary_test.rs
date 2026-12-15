@@ -1,4 +1,3 @@
-//! #2114: compare complete lines, UTF-8, CRLF, EOF, and the shared stdin cursor.
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -9,7 +8,6 @@ fn run(program: &Path, wasm: bool, input: &[u8]) -> Vec<u8> {
     let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
         .spawn().expect("run fixture");
     let mut stdin = child.stdin.take().expect("stdin");
-    // Drain stdout while sending input: long echoed lines exceed pipe capacity.
     let input = input.to_vec();
     let writer = std::thread::spawn(move || stdin.write_all(&input).expect("write input"));
     let output = child.wait_with_output().expect("wait");

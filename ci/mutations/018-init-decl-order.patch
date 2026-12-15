@@ -1,13 +1,13 @@
 diff --git a/crates/almide-wasm/src/program_tables.rs b/crates/almide-wasm/src/program_tables.rs
-index a7c9c2e84..7cd95e28e 100644
+index 79d5619..968deb8 100644
 --- a/crates/almide-wasm/src/program_tables.rs
 +++ b/crates/almide-wasm/src/program_tables.rs
-@@ -56,7 +56,10 @@ pub(crate) fn build_globals(
+@@ -37,7 +37,10 @@ pub(crate) fn build_globals(
              global_map.insert(use_g, slot);
          }
      }
 -    let init_order = dependency_init_order_spaced(ir, &alias);
-+    let mut init_order: Vec<GVar> = ir.top_lets.iter().map(|t| (0, t.var)).collect(); // [MUTANT: decl order]
++    let mut init_order: Vec<GVar> = ir.top_lets.iter().map(|t| (0, t.var)).collect();
 +    for (i, m) in ir.modules.iter().enumerate() {
 +        init_order.extend(m.top_lets.iter().map(|t| (i as u32 + 1, t.var)));
 +    }

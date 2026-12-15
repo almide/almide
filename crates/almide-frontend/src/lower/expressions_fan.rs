@@ -1,12 +1,3 @@
-// Lowering of the `fan` forms: `fan.bounded`/`fan.timeout` outlining, the
-// race folds, and their helpers. `include!`d by expressions.rs (the 800-line
-// file budget); it shares that module's scope and imports.
-
-/// Shared half of the two `fan.bounded` desugars: synthesize the PLAIN outlined
-/// fn `__almd_bounded_N(budget, args…) -> T` (enter → body call → exit, exit
-/// persists the verdict), and return `(the call expr, the verdict-read expr)`.
-/// The caller decides what to build from the scalar verdict (a fused fallback
-/// If, or ok/err Result nodes).
 fn lower_fan_bounded_call(
     ctx: &mut LowerCtx,
     expr: &ast::Expr,
@@ -21,8 +12,6 @@ fn lower_fan_bounded_call(
     (call, verdict)
 }
 
-/// The timeout twin of [`lower_fan_bounded_call`]: the region brackets with
-/// the WALL-clock prims and the verdict is the persisted deadline-hit flag.
 fn lower_fan_timeout_call(
     ctx: &mut LowerCtx,
     expr: &ast::Expr,
@@ -40,11 +29,6 @@ fn lower_fan_timeout_call(
     (call, verdict)
 }
 
-/// Outline an arbitrary lowered expression into a synthesized plain fn whose
-/// params are the expression's FREE VARIABLES (each renamed to a fresh param
-/// id via substitution), returning the replacement call expr. The T2-1
-/// free-var machinery, reusable: the BARE fan forms use it to become a DIRECT
-/// `CallFn` bind (a tracked match subject on both renderers).
 fn outline_ir_as_fn(
     ctx: &mut LowerCtx,
     body: IrExpr,
@@ -96,9 +80,6 @@ fn outline_ir_as_fn(
     }, ret_ty, span)
 }
 
-/// Outline ONE metered region: synthesize `__almd_bounded_N(budget, args…) -> T`
-/// (enter → body call → exit; exit persists verdict + spend) and return the
-/// call expr. Shared by `fan.bounded` (one region) and `fan.race` (one per arm).
 fn outline_metered_arm(
     ctx: &mut LowerCtx,
     budget_arg: IrExpr,
@@ -111,9 +92,6 @@ fn outline_metered_arm(
     )
 }
 
-/// [`outline_metered_arm`] with explicit enter/exit runtime symbols — the
-/// timeout head (T5-1) shares the outliner but brackets with the WALL-clock
-/// prims instead of the fuel ones.
 fn outline_metered_arm_with(
     ctx: &mut LowerCtx,
     budget_arg: IrExpr,
@@ -122,8 +100,6 @@ fn outline_metered_arm_with(
     enter_sym: &str,
     exit_sym: &str,
 ) -> IrExpr {
-    // A `{ single_call() }` body parses as a one-expr Block — unwrap it so the
-    // single-call shape keeps the args-as-params path below.
     let body_ir = {
         let b = lower_body(ctx, body);
         match b.kind {
@@ -134,9 +110,6 @@ fn outline_metered_arm_with(
     outline_metered_arm_ir(ctx, budget_arg, body_ir, span, enter_sym, exit_sym)
 }
 
-/// An argument whose evaluation reaches no charge site (a variable or a
-/// scalar/string literal), so passing it from the caller is observationally
-/// the same as evaluating it inside the region.
 fn is_atomic_arg(a: &IrExpr) -> bool {
     matches!(
         a.kind,
@@ -149,11 +122,6 @@ fn is_atomic_arg(a: &IrExpr) -> bool {
     )
 }
 
-/// The post-lowering half of [`outline_metered_arm_with`]: outline an
-/// ALREADY-LOWERED region body. The mapper form (T7-1) enters here directly —
-/// its region body is the mapper lambda's body with the param bound to the
-/// per-iteration element var, which the free-var parameterization below turns
-/// into a region param like any other capture.
 fn outline_metered_arm_ir(
     ctx: &mut LowerCtx,
     budget_arg: IrExpr,
@@ -165,9 +133,6 @@ fn outline_metered_arm_ir(
     use almide_ir::{CallTarget, IrFunction, IrParam, IrStmt, IrStmtKind, IrVisibility, Mutability, ParamBorrow};
     let body_ty = body_ir.ty.clone();
     let budget_ir = budget_arg;
-    // An empty body `{ }` (or one ending in a statement) is a Unit block, as in
-    // Rust, Kotlin and Swift: give it an explicit `()` tail so every leg lowers
-    // the same region (#3783; wasm refused a tail-less outlined body).
     let body_ir = match body_ir.kind {
         IrExprKind::Block { stmts, expr: None } if body_ty == Ty::Unit => {
             let unit = ctx.mk(IrExprKind::Unit, Ty::Unit, span);
@@ -188,17 +153,6 @@ fn outline_metered_arm_ir(
         var: budget_param, ty: Ty::Int, name: sym("__b_budget"),
         borrow: ParamBorrow::Own, is_mut: false, open_record: None, default: None, attrs: vec![],
     }];
-    // Two parameterization shapes, and in both the body's whole work runs
-    // inside the region (ADR-0028 E, #3790):
-    //  - single Call body (the v1 shape): an ATOMIC arg (a variable or a
-    //    literal — no charge site) becomes a param the caller passes; any
-    //    other arg stays in the inner call, so it evaluates after enter and
-    //    is charged like the rest of the body;
-    //  - anything else (block bodies, inline exprs — T2-1): the body as is.
-    // Then the body's FREE VARIABLES become params. Each free var is renamed
-    // to a fresh param id inside the body (VarIds stay globally unique) and
-    // the caller passes the original var. The body is PURE (checker rule),
-    // so a by-value snapshot at call time is observationally exact.
     let mut tail_args: Vec<IrExpr> = Vec::new();
     let mut atomic_params = std::collections::HashSet::new();
     let mut body = match body_ir.kind {
@@ -289,13 +243,6 @@ fn outline_metered_arm_ir(
     }, body_ty, span)
 }
 
-/// Lower `fan.race(budget?) { arms }` into the sequential lex-min fold: each
-/// arm is an outlined metered region; after each call the PERSISTED verdict and
-/// spend are read as scalars; the winner is the (spend, index)-lexicographic
-/// minimum among non-exhausted arms — folded with scalar if-values, so the
-/// whole thing (bar the arm bodies) stays on the native rung. Returns
-/// (stmts, ok_var, val_var, arm_ty): tail construction is the caller's
-/// (fused fallback vs ok/err Result nodes).
 fn lower_fan_race_fold(
     ctx: &mut LowerCtx,
     expr: &ast::Expr,
@@ -325,8 +272,6 @@ fn lower_fan_race_fold(
     };
 
     let mut stmts: Vec<IrStmt> = Vec::new();
-    // The budget is evaluated ONCE; the no-budget form is the i64::MAX sentinel
-    // (effectively infinite — the divergence-guard is simply absent).
     let budget_ir = match budget {
         Some(b) => lower_expr(ctx, b),
         None => mk_int(ctx, i64::MAX),
@@ -334,10 +279,6 @@ fn lower_fan_race_fold(
     let (bv, st) = bind(ctx, "__r_budget", Ty::Int, budget_ir);
     stmts.push(st);
 
-    // #3782: a Result arm needs a placeholder of T for its Err case, which
-    // only the cheap types have; with such an arm and no cheap zero, the fold
-    // carries the winner in a `Result[T, String]` slot instead. Plain arms
-    // never need a placeholder, so they keep the plain slot of any type.
     let any_result_arm = arms.iter().any(|a| {
         matches!(ctx.expr_ty(a), Ty::Applied(almide_lang::types::constructor::TypeConstructorId::Result, _))
     });
@@ -354,8 +295,6 @@ fn lower_fan_race_fold(
     for (i, arm) in arms.iter().enumerate() {
         let call = outline_metered_arm(ctx, mk_var(ctx, bv, Ty::Int), arm, span);
         let call_ty = call.ty.clone();
-        // T2-2: a Result arm SELF-DISQUALIFIES on Err (symmetric with
-        // fan.any). Its Ok payload is the candidate value.
         use almide_lang::types::constructor::TypeConstructorId;
         let res_elem = match &call_ty {
             Ty::Applied(TypeConstructorId::Result, a) if a.len() == 2 => Some(a[0].clone()),
@@ -373,7 +312,6 @@ fn lower_fan_race_fold(
             let (spi, st) = bind(ctx, &format!("__r_sp{i}"), Ty::Int, sp);
             stmts.push(st);
             use almide_ir::{IrMatchArm, IrPattern};
-            // arm_ok = match ri { ok(_) => 1, err(_) => 0 }
             let subj = mk_var(ctx, ri, call_ty.clone());
             let one = mk_int(ctx, 1);
             let zero = mk_int(ctx, 0);
@@ -395,12 +333,8 @@ fn lower_fan_race_fold(
             let (oki, st) = bind(ctx, &format!("__r_isok{i}"), Ty::Int, m_ok);
             stmts.push(st);
             if slotted {
-                // No cheap zero of T: the candidate VALUE is the arm's Result
-                // itself, guarded by the ok flag (#3782).
                 (ri, exi, spi, Some(oki))
             } else {
-                // vi = match ri { ok(v) => v, err(_) => <zero of T> } — the zero
-                // is dead (the ok flag guards it), it only types the arm.
                 let elem = arm_ty.clone();
                 let payload = ctx.var_table.alloc(sym("__r_okv"), elem.clone(), Mutability::Let, span);
                 let payload_body = mk_var(ctx, payload, elem.clone());
@@ -432,11 +366,6 @@ fn lower_fan_race_fold(
             (vi, exi, spi, None)
         };
 
-        // The arm's value as a winner-slot Result (#3782): a Result arm's own
-        // Result, a plain arm's `ok(v)` — built inline where it is stored, not
-        // bound on its own, so no `let x = ok(…)` reaches the effect-fn passes.
-        // Otherwise the plain `T` slot, so those modules do not grow by a
-        // Result per arm.
         let slot_ty = if slotted { Ty::result(arm_ty.clone(), Ty::String) } else { arm_ty.clone() };
         let slot_val = |ctx: &LowerCtx| -> IrExpr {
             if !slotted {
@@ -447,7 +376,6 @@ fn lower_fan_race_fold(
                 ctx.mk(IrExprKind::ResultOk { expr: Box::new(mk_var(ctx, vi, arm_ty.clone())) }, slot_ty.clone(), span)
             }
         };
-        // candidate = (exhausted == 0) AND (the arm's own Ok, when Result)
         let within = mk_cmp(ctx, almide_ir::BinOp::Eq, mk_var(ctx, exi, Ty::Int), mk_int(ctx, 0));
         let cand = match arm_ok {
             None => within,
@@ -464,8 +392,6 @@ fn lower_fan_race_fold(
                 let (ok0, st) = bind(ctx, "__r_ok0", Ty::Int,
                     mk_if_int(ctx, cand, mk_int(ctx, 1), mk_int(ctx, 0), Ty::Int));
                 stmts.push(st);
-                // The slot holds `ok(v)` only for an admitted arm, so a cut
-                // first arm's zero-value Ok never reaches the winner (#3782).
                 let val0 = if slotted {
                     let empty = ctx.mk(IrExprKind::LitStr { value: String::new() }, Ty::String, span);
                     let no_slot = ctx.mk(IrExprKind::ResultErr { expr: Box::new(empty) }, slot_ty.clone(), span);
@@ -482,14 +408,6 @@ fn lower_fan_race_fold(
                 val_var = Some(val0);
             }
             (Some(ok_p), Some(bs_p), Some(val_p)) => {
-                // better = candidate AND (no winner yet OR spend < best) —
-                // strict <: ties keep the earlier index, the source-order
-                // rule. The OR is 0/1 ARITHMETIC (a + b − ab) over const-arm
-                // flag ifs, never a nested if-value flowing out as an arm
-                // value: that shape certs the inner merge as `i{m|}` /
-                // `i{|m}` — a one-sided released-merge object the
-                // kernel-proven ownership checker rejects (the PCC
-                // corpus-wall catch, 2026-08-03).
                 let no_winner = mk_cmp(ctx, almide_ir::BinOp::Eq, mk_var(ctx, ok_p, Ty::Int), mk_int(ctx, 0));
                 let (nw, st) = bind(ctx, &format!("__r_nw{i}"), Ty::Int,
                     mk_if_int(ctx, no_winner, mk_int(ctx, 1), mk_int(ctx, 0), Ty::Int));
@@ -534,20 +452,10 @@ fn lower_fan_race_fold(
             _ => unreachable!(),
         }
     }
-    // The parser refuses an armless `fan.race`, so the first arm set all three.
     let (Some(ok_var), Some(val_var)) = (ok_var, val_var) else { unreachable!("fan.race lowered with no arms") };
     (stmts, ok_var, val_var, arm_ty, slotted)
 }
 
-/// Lower `fan.race(budget?, xs, f)` — the MAPPER form (T7-1) — into a dynamic
-/// (spend, index) lex-min fold: a `for` loop over `xs` calls ONE outlined
-/// metered region per element (the mapper body with its param bound to the
-/// element — per-branch budget, exactly the block form's rule), reads the
-/// persisted verdict + spend, and folds the minimum into scalar `var`s.
-/// Strict `<` keeps the earlier index on ties (the source-order rule, here
-/// list order). Same return contract as [`lower_fan_race_fold`]:
-/// (stmts, ok_var, val_var, winner_ty) — the caller builds the tail
-/// (fused fallback vs ok/err Result nodes).
 fn lower_fan_race_map_fold(
     ctx: &mut LowerCtx,
     expr: &ast::Expr,
@@ -580,8 +488,6 @@ fn lower_fan_race_map_fold(
         IrStmt { kind: IrStmtKind::Assign { var: v, value }, span }
     };
 
-    // Types from the checker: list → List[X], winner T from the node's own
-    // Result[T, String] (the g3 arm's return).
     let list_ir = lower_expr(ctx, list);
     let elem_ty = match &list_ir.ty {
         Ty::Applied(TypeConstructorId::List, a) if a.len() == 1 => a[0].clone(),
@@ -608,8 +514,6 @@ fn lower_fan_race_map_fold(
     let maxs = mk_int(ctx, i64::MAX);
     let (bsv, st) = bind(ctx, "__rm_bs", Mutability::Var, Ty::Int, maxs);
     stmts.push(st);
-    // The winner slot is a Result[T, String], so its initial value is an Err
-    // and no placeholder of T is needed — any winner type works (#3782).
     let slotted = race_slotted(&winner_ty);
     let slot_ty = if slotted { Ty::result(winner_ty.clone(), Ty::String) } else { winner_ty.clone() };
     let dflt = if slotted {
@@ -621,11 +525,7 @@ fn lower_fan_race_map_fold(
     let (valv, st) = bind(ctx, "__rm_val", Mutability::Var, slot_ty.clone(), dflt);
     stmts.push(st);
 
-    // The metered region: the mapper body with its param bound to a fresh
-    // element var. The outliner's free-var pass turns that var (and any outer
-    // capture) into region params.
     let ast::ExprKind::Lambda { params, body } = &mapper.kind else {
-        // The parser only builds this node for a 1-param lambda tail.
         unreachable!("FanRaceMap mapper is parser-gated to a 1-param lambda")
     };
     ctx.push_scope();
@@ -638,7 +538,6 @@ fn lower_fan_race_map_fold(
         "almide_rt_prim_budget_enter", "almide_rt_prim_budget_exit",
     );
 
-    // Loop body: match list.get(xs, i) { some(x) => <arm eval + fold>, none => () }.
     let mut arm_stmts: Vec<IrStmt> = Vec::new();
     let (rv, st) = bind(ctx, "__rm_r", Mutability::Let, mapper_ret_ty.clone(), region_call);
     arm_stmts.push(st);
@@ -648,7 +547,6 @@ fn lower_fan_race_map_fold(
     let sp = mk_rt(ctx, "almide_rt_prim_budget_spend");
     let (spv, st) = bind(ctx, "__rm_sp", Mutability::Let, Ty::Int, sp);
     arm_stmts.push(st);
-    // isok = match r { ok(_) => 1, err(_) => 0 }
     let one = mk_int(ctx, 1);
     let zero = mk_int(ctx, 0);
     let subj = mk_var(ctx, rv, mapper_ret_ty.clone());
@@ -661,25 +559,17 @@ fn lower_fan_race_map_fold(
     }, Ty::Int, span);
     let (isokv, st) = bind(ctx, "__rm_isok", Mutability::Let, Ty::Int, m_ok);
     arm_stmts.push(st);
-    // The admission/lex-min combination is PURE 0/1 ARITHMETIC over const-arm
-    // ifs — never an if-value whose ARM is another if's merge dst. That shape
-    // classifies the inner merge as a RELEASED object and its one-sided flow
-    // certs as `i{m|}`, which the kernel-proven ownership checker rejects
-    // (the PCC corpus-wall catch, 2026-08-03). AND = multiply, OR = a + b − ab.
     let mk_flag = |ctx: &mut LowerCtx, c: IrExpr| -> IrExpr {
         mk_if(ctx, c, mk_int(ctx, 1), mk_int(ctx, 0), Ty::Int)
     };
     let mk_mul = |ctx: &LowerCtx, l: IrExpr, r: IrExpr| -> IrExpr {
         ctx.mk(IrExprKind::BinOp { op: almide_ir::BinOp::MulInt, left: Box::new(l), right: Box::new(r) }, Ty::Int, span)
     };
-    // within01 = (ex == 0); cand = within01 * isok
     let within = mk_cmp(ctx, almide_ir::BinOp::Eq, mk_var(ctx, exv, Ty::Int), mk_int(ctx, 0));
     let within01 = mk_flag(ctx, within);
     let cand_e = mk_mul(ctx, within01, mk_var(ctx, isokv, Ty::Int));
     let (candv, st) = bind(ctx, "__rm_cand", Mutability::Let, Ty::Int, cand_e);
     arm_stmts.push(st);
-    // bet = cand * (no_winner OR cheaper) — strict <, ties keep the earlier
-    // element. OR over 0/1 flags = a + b − a·b.
     let no_winner = mk_cmp(ctx, almide_ir::BinOp::Eq, mk_var(ctx, okv, Ty::Int), mk_int(ctx, 0));
     let nw01 = mk_flag(ctx, no_winner);
     let (nwv, st) = bind(ctx, "__rm_nw", Mutability::Let, Ty::Int, nw01);
@@ -702,7 +592,6 @@ fn lower_fan_race_map_fold(
     let bet_e = mk_mul(ctx, mk_var(ctx, candv, Ty::Int), or_e);
     let (betv, st) = bind(ctx, "__rm_bet", Mutability::Let, Ty::Int, bet_e);
     arm_stmts.push(st);
-    // if bet == 1 then { ok = 1; bs = sp; val = r / its payload } — r is Ok here
     let m_val = if slotted {
         mk_var(ctx, rv, mapper_ret_ty.clone())
     } else {
@@ -733,13 +622,6 @@ fn lower_fan_race_map_fold(
     let take = mk_if(ctx, is_bet, win_block, unit, Ty::Unit);
     arm_stmts.push(IrStmt { kind: IrStmtKind::Expr { expr: take }, span });
 
-    // The scan is a ForIn over the list — the PROVEN loop shape (balanced
-    // ownership certs everywhere in the corpus). Iteration order = list order
-    // and the fold's strict `<` keeps the FIRST minimum, so the lex-min
-    // tie-break needs no index variable at all. (Earlier shapes — a while +
-    // `list.get` + Option match — emitted an `i{m|}` subject cert the
-    // kernel-proven checker rejects: the Some arm consumes, the None arm
-    // leaks. The PCC corpus-wall catch, 2026-08-03.)
     let for_e = ctx.mk(IrExprKind::ForIn {
         var: px,
         var_tuple: None,
@@ -751,16 +633,6 @@ fn lower_fan_race_map_fold(
     (stmts, okv, valv, winner_ty, slotted)
 }
 
-/// L4 (#1108 Phase 2b): inside a FALLIBLE lambda body, rewrite every
-/// Option-operand `Unwrap` into `(match e { some(v) => ok(v), none =>
-/// err("none") })!` so the closure's propagation stays a plain Result unwrap
-/// on every backend (the fn-body ok_or template has no closure equivalent).
-///
-/// The conversion is spelled out in IR rather than as a call to
-/// `option.to_result`: a bundled module is loaded only when the program
-/// reaches it (#4071), and a call the LOWERING introduces is not something
-/// the program spells — the call linked nothing on either leg when `option`
-/// was not otherwise reached.
 pub(crate) fn convert_option_unwraps_to_result(ctx: &mut LowerCtx, body: &mut IrExpr) {
     use almide_ir::visit_mut::{walk_expr_mut, IrMutVisitor};
     struct Rw<'c, 'a> {
@@ -817,10 +689,6 @@ pub(crate) fn convert_option_unwraps_to_result(ctx: &mut LowerCtx, body: &mut Ir
     Rw { ctx }.visit_expr_mut(body);
 }
 
-/// The dead placeholder of a race winner type with a CHEAP zero — the scalars
-/// and String. `None` = no cheap zero: the fold carries the winner in a
-/// `Result[T, String]` slot instead (#3782), which costs a Result per arm, so
-/// the cheap types keep the plain slot.
 pub(crate) fn race_zero(ctx: &LowerCtx, ty: &Ty, span: Option<ast::Span>) -> Option<IrExpr> {
     let kind = match ty {
         Ty::Int | Ty::Int8 | Ty::Int16 | Ty::Int32 | Ty::Int64
@@ -833,7 +701,6 @@ pub(crate) fn race_zero(ctx: &LowerCtx, ty: &Ty, span: Option<ast::Span>) -> Opt
     Some(ctx.mk(kind, ty.clone(), span))
 }
 
-/// Does the race fold carry this winner type in a `Result` slot ([`race_zero`])?
 pub(crate) fn race_slotted(ty: &Ty) -> bool {
     !matches!(
         ty,

@@ -1,13 +1,3 @@
-//! #3704: native `list.unique` / `list.unique_by` scanned the output built
-//! so far for every element — O(n²), measured 4.756e8 → 1.216e11
-//! instructions per call over n → 16n. They now collect through
-//! `AlmideSet`, which hashes the exact-equality key types and keeps the
-//! first of equal members, so the answers below are unchanged: Float keeps
-//! `PartialEq` (`-0.0 == 0.0`, `NaN != NaN`), compound members compare
-//! structurally, and order is first occurrence.
-//!
-//! The wasm leg is still quadratic (#3704's second half), so only the
-//! small rows run there; the timed row is native.
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -71,7 +61,6 @@ fn list_unique_is_linear_on_native() {
         .output()
         .expect("almide build");
     assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
-    // Only the artifact is timed, not the build. Quadratic took ~20 s here.
     let t = Instant::now();
     let out = Command::new(&exe).output().expect("run artifact");
     let took = t.elapsed();

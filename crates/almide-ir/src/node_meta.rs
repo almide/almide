@@ -1,5 +1,3 @@
-// ── Statements ──────────────────────────────────────────────────
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IrStmt {
     #[serde(flatten)]
@@ -21,13 +19,11 @@ pub enum IrStmtKind {
     Guard { cond: IrExpr, else_: IrExpr },
     Expr { expr: IrExpr },
     Comment { text: String },
-    // ── Perceus RC operations (inserted by PerceusPass) ──
     /// Increment reference count of a heap-typed variable (shared reference created).
     RcInc { var: VarId },
     /// Decrement reference count of a heap-typed variable (reference released).
     /// When RC reaches 0, the value is freed (with recursive child drop based on type).
     RcDec { var: VarId },
-    // ── Peephole-optimized list operations (inserted by PeepholePass) ──
     /// xs.swap(a, b)
     ListSwap { target: VarId, a: IrExpr, b: IrExpr },
     /// xs[..=end].reverse()
@@ -37,8 +33,6 @@ pub enum IrStmtKind {
     /// dst[..n].copy_from_slice(&src[..n])
     ListCopySlice { dst: VarId, src: VarId, len: IrExpr },
 }
-
-// ── Type declarations ────────────────────────────────────────────
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -188,8 +182,6 @@ impl IrTypeDecl {
     }
 }
 
-// ── Function parameter metadata ─────────────────────────────────
-
 /// Borrow classification for a function parameter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -242,8 +234,6 @@ pub struct IrParam {
     pub attrs: Vec<almide_lang::ast::Attribute>,
 }
 
-// ── Top-level structures ────────────────────────────────────────
-
 /// The attribute a generator stamps on a fn it may leave out: the fn ships
 /// only when a call reaches it (`almide_optimize::on_demand`, after mono).
 pub const ON_DEMAND_ATTR: &str = "on_demand";
@@ -291,10 +281,7 @@ pub struct IrFunction {
     pub module_origin: Option<String>,
 }
 
-/// Prefix applied to test function names in lowering to guarantee
-/// uniqueness against same-named user fns (`fn foo` + `test "foo"`).
-/// All downstream passes see a pre-normalized, unique `func.name`.
-pub const TEST_NAME_PREFIX: &str = "__test_almd_";
+pub(crate) const TEST_NAME_PREFIX: &str = "__test_almd_";
 
 /// `testing.assert_aborts` (ADR-0029): the IR name of the program's abort-site
 /// dispatcher, `effect fn (site: Int) -> Unit`, which runs the site fn

@@ -1,19 +1,9 @@
-//! #2885 gate: an `effect fn main` may declare any Ok type, and the entry
-//! wrapper throws the payload away (check's E044 rule). The retired incumbent
-//! wasm leg emitted invalid wasm for `-> Int` and turned a record payload into
-//! an `Error: ` line with exit 1. Each Ok shape below must give the same
-//! stdout, stderr and exit code on the wasm leg and native, on the value path
-//! and on the `!` error path.
-
 use std::process::Command;
 
-/// `ALMIDE_BIN` runs the cells against another build (A/B); the default is
-/// this workspace's binary.
 fn almide() -> String {
     std::env::var("ALMIDE_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_almide").to_string())
 }
 
-/// `(stdout, stderr without the leg banner, exit code)`.
 fn run(dir: &std::path::Path, args: &[&str]) -> (String, String, Option<i32>) {
     let mut cmd = Command::new(almide());
     cmd.current_dir(dir).args(args);
@@ -28,7 +18,6 @@ fn run(dir: &std::path::Path, args: &[&str]) -> (String, String, Option<i32>) {
 
 #[test]
 fn an_effect_main_declaring_any_ok_type_runs_alike_on_every_leg() {
-    // (declared Ok type, a value of it, a declaration it needs)
     let shapes = [
         ("Int", "7", ""),
         ("Float", "1.5", ""),

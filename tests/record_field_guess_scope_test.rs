@@ -1,11 +1,3 @@
-//! #5161: a field read on a value whose type is still open guesses the record
-//! from the field name only among the records the file being checked can see.
-//! A user module's `local type` record is no candidate outside its file, and a
-//! public record of a module the file does not import is none either. Before,
-//! both captured an anonymous record through one shared field name and the
-//! program did not compile. The bundled-module half of the issue is pinned by
-//! `spec/lang/record_field_guess_scope_test.almd`.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -38,9 +30,6 @@ fn run(dir: &Path, args: &[&str]) -> (bool, String) {
     )
 }
 
-/// `hidden` declares a `local type` and a public type; `mid` imports it. The
-/// entry imports `hidden` (its local record is still foreign there), and
-/// `other` imports only `mid` (so `hidden.Pub` is a type it cannot spell).
 fn project(name: &str) -> PathBuf {
     let d = scratch(name);
     std::fs::write(

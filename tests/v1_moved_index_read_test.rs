@@ -1,15 +1,3 @@
-//! #4666: a list element read through a borrow keyed on its index variable
-//! is the element that was read, even when the index is rewritten before the
-//! bound name is copied, handed on or used as a key.
-//!
-//! The certified native render spelled the copy over the index again, so it
-//! copied the neighbouring element (`b,c,d,e` where wasm prints `a,b,c,d`).
-//! A read whose index variable is rewritten first is now copied from the
-//! reference it holds (`moved_index_reads`).
-//!
-//! Each program prints one fixed text on the native render (ownership
-//! certificate required, rendered by the certified render itself) and on wasm.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -23,7 +11,6 @@ fn scratch(tag: &str) -> PathBuf {
     dir
 }
 
-/// (stdout, stderr) of `almide run <src>` on `target`, the certificate required.
 fn run(src: &Path, target: Option<&str>) -> (String, String) {
     let mut cmd = Command::new(almide());
     cmd.arg("run").arg(src).env("ALMIDE_CERTIFY_OWNERSHIP", "fail");
@@ -34,8 +21,6 @@ fn run(src: &Path, target: Option<&str>) -> (String, String) {
     (String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
 }
 
-/// `source` prints `expected` on the native render and on wasm, and the
-/// native build is the certified render's own.
 fn prints(tag: &str, source: &str, expected: &str) {
     if let Err(e) = almide_mir::pipeline::try_render_rust_source(source) {
         panic!("{tag} left the certified render: {e:?}");
@@ -50,7 +35,6 @@ fn prints(tag: &str, source: &str, expected: &str) {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The reproduction from #4666.
 const ISSUE: &str = r#"fn main() -> Unit = {
   let ws = ["a", "b", "c", "d", "e"]
   var out: List[String] = []
@@ -65,9 +49,6 @@ const ISSUE: &str = r#"fn main() -> Unit = {
 }
 "#;
 
-/// A borrowed element read whose index variable is rewritten before the read
-/// is copied, handed on or used as a key: the copy is of the element that was
-/// read, not of the one the index names by then.
 const INDEX_MOVES: &str = r#"type E = { name: String, n: Int }
 
 fn show(m: Map[String, Int]) -> String = map.keys(m) |> list.sort |> list.map((k) => "${k}=${map.get(m, k) ?? -1}") |> list.join(",")

@@ -1,27 +1,8 @@
-//! The routine bounds checker — the Rust mirror of `proofs/RoutineBounds.v`'s
-//! `accepts` through `proofs/RoutineBoundsCert.v`'s byte format (#4005 A4).
-//!
-//! A stretch of the `bounds` witness that begins with `R` is a routine
-//! program (bounds.rs hands it here); every other stretch is the list-element
-//! format bounds.rs judges itself. Items, whitespace between them ignored:
-//!
-//! - `hX,O,W` / `HX,O,W` — a header read / write of slot X's block;
-//! - `aX,S,O,W` / `wX,S,O,W` — a payload slot read / write at stride S;
-//! - `nN,X,S` — N := a count of X's block at stride S;
-//! - `cX,N,S` / `eX,N,S` — the routine's test / a loop's exit test;
-//! - `sX`, `L{ … }`, `B{ … | … }`;
-//! - `C{ pairs | pairs | body }` — a helper call: preconditions,
-//!   postconditions (`X:S` pairs), the helper's body.
-//!
-//! Coq's program is a continuation chain; here it is the flat item list,
-//! walked with a loop, and every number is a normalized decimal (`Nat`), so
-//! no overflow can make the two disagree.
-
 use crate::nat::Nat;
 use std::collections::BTreeSet;
 
-type Fact = (Nat, Nat); // (slot, stride)
-type Count = (Nat, Nat, Nat); // (count, slot, stride)
+type Fact = (Nat, Nat);
+type Count = (Nat, Nat, Nat);
 
 #[derive(Debug, PartialEq)]
 pub(crate) enum Item {
@@ -45,7 +26,6 @@ fn number(s: &[u8], i: usize) -> Option<(Nat, usize)> {
     (end > i).then(|| (Nat::from_digits(&s[i..end]), end))
 }
 
-/// `nums k`: k numbers joined by `,`.
 fn nums(s: &[u8], mut i: usize, k: usize) -> Option<(Vec<Nat>, usize)> {
     let mut out = Vec::with_capacity(k);
     for j in 0..k {
@@ -62,7 +42,6 @@ fn nums(s: &[u8], mut i: usize, k: usize) -> Option<(Vec<Nat>, usize)> {
     Some((out, i))
 }
 
-/// `pairs_at`: `X:S` pairs up to the first `|` (not consumed).
 fn pairs_at(s: &[u8], mut i: usize) -> Option<(Vec<Fact>, usize)> {
     let mut out = Vec::new();
     loop {
@@ -84,8 +63,6 @@ fn pairs_at(s: &[u8], mut i: usize) -> Option<(Vec<Fact>, usize)> {
     }
 }
 
-/// `rprog_at`: the items from `i` to the first `}`, `|` or `;` (not
-/// consumed) or the end.
 fn rprog_at(s: &[u8], mut i: usize) -> Option<(Vec<Item>, usize)> {
     let mut items = Vec::new();
     loop {
@@ -159,7 +136,6 @@ fn rprog_at(s: &[u8], mut i: usize) -> Option<(Vec<Item>, usize)> {
     }
 }
 
-/// A routine stretch's text after its `R`: its items and where it ends.
 pub(crate) fn parse_routine(s: &[u8], i: usize) -> Option<(Vec<Item>, usize)> {
     rprog_at(s, i)
 }
@@ -172,12 +148,10 @@ fn positive(n: &Nat) -> bool {
     *n > zero()
 }
 
-/// `in_slot s o w`: 0 < s, 0 < w, o + w <= s.
 fn in_slot(st: &Nat, o: &Nat, w: &Nat) -> bool {
     positive(st) && positive(w) && o.add(w) <= *st
 }
 
-/// `in_hdr o w`: 0 < w, o + w <= PAYLOAD (12).
 fn in_hdr(o: &Nat, w: &Nat) -> bool {
     positive(w) && o.add(w) <= Nat::from_digits(b"12")
 }
@@ -212,11 +186,7 @@ fn minus(kn: &Known, cn: &Counts, ks: &BTreeSet<Nat>) -> (Known, Counts) {
     )
 }
 
-/// `check`: the known facts and counts after `items`, or `None` when an
-/// access is not justified.
 fn check(mut kn: Known, mut cn: Counts, items: &[Item]) -> Option<(Known, Counts)> {
-    // Coq's `QExit` is `(kn, cn) ∩ check ((x, s) :: kn, cn) k`: unfolded over
-    // the sequence, the final sets are met with every pair an exit left from.
     let mut left: Vec<(Known, Counts)> = Vec::new();
     for it in items {
         match it {
@@ -296,7 +266,6 @@ fn check(mut kn: Known, mut cn: Counts, items: &[Item]) -> Option<(Known, Counts
     Some((kn, cn))
 }
 
-/// `RoutineBounds.accepts`: the stretch is accepted from no facts.
 pub(crate) fn accepts(items: &[Item]) -> bool {
     check(Known::new(), Counts::new(), items).is_some()
 }
@@ -305,7 +274,6 @@ pub(crate) fn accepts(items: &[Item]) -> bool {
 mod tests {
     use crate::bounds::check_bounds_cert;
 
-    // The Examples of proofs/RoutineBoundsCert.v, verdict for verdict.
     #[test]
     fn the_coq_examples() {
         assert!(check_bounds_cert(b"c0 a0 c1 a1 w0 w1"));
@@ -323,7 +291,6 @@ mod tests {
         assert!(!check_bounds_cert(b"R L{ s0"));
     }
 
-    // RoutineBounds.v's controls, through the byte format.
     #[test]
     fn the_routine_bounds_controls() {
         assert!(check_bounds_cert(b"R h0,4,4"));

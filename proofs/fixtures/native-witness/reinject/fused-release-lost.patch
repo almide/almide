@@ -1,27 +1,24 @@
 diff --git a/crates/almide-mir/src/lower/defunc_hof_inner.rs b/crates/almide-mir/src/lower/defunc_hof_inner.rs
-index d750f7dcd7..499aa29ca3 100644
+index 7b88bf6..46ff24b 100644
 --- a/crates/almide-mir/src/lower/defunc_hof_inner.rs
 +++ b/crates/almide-mir/src/lower/defunc_hof_inner.rs
-@@ -331,8 +331,9 @@ impl LowerCtx {
-         if !cond_acc_handled {
+@@ -245,7 +245,7 @@ impl LowerCtx {
              self.store_defunc_iteration(func, &st, body_v)?;
          }
-+        // RE-INJECTED (#4006 drill): the fused element's release is lost.
          if let Some(mark) = fused_mark {
 -            self.drop_arm_locals(mark);
 +            self.live_heap_handles.truncate(mark);
          }
  
-         // Advance the index and close the loop.
+         let next_v = self.fresh_value();
 diff --git a/crates/almide-mir/src/render_native.rs b/crates/almide-mir/src/render_native.rs
-index c809fc3ae2..e516423fba 100644
+index 31eced3..8075597 100644
 --- a/crates/almide-mir/src/render_native.rs
 +++ b/crates/almide-mir/src/render_native.rs
-@@ -232,6 +232,10 @@ fn verify_ownership_or_wall(func: &MirFunction) -> Result<(), LowerError> {
+@@ -149,6 +149,9 @@ fn verify_ownership_or_wall(func: &MirFunction) -> Result<(), LowerError> {
              let _ = writeln!(err, "  [{i}] {op:?}");
          }
      }
-+    // RE-INJECTED (#4006 drill): the Rust mirror is bypassed.
 +    if !func.name.is_empty() {
 +        return Ok(());
 +    }

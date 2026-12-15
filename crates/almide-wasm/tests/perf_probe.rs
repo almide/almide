@@ -1,10 +1,3 @@
-//! Perf probe (not a gate yet): emits each kernel once and times five
-//! wasmtime runs, best-of. First measured 2026-08-21 against the a877
-//! oracle's wasm leg — the numbers and the three fixes they forced
-//! (merge sort, single-alloc filter, regionless meter elision) are in
-//! PORTLOG stage 52. Ratio gating follows once a second checkpoint
-//! exists.
-
 mod harness;
 use harness::run_wasm;
 use std::time::Instant;
@@ -15,9 +8,6 @@ fn bench() {
     let dir = std::env::var("ALMIDE_BENCH_DIR").unwrap_or_else(|_| {
         format!("{}/tests/perf", env!("CARGO_MANIFEST_DIR"))
     });
-    // MEASURED baseline, never a guessed one (the first comparison round
-    // mis-called two verdicts by subtracting an estimate): an empty
-    // program through the same emit+run path.
     let empty_ir = almide_spine::s5::lower_to_ir("e.almd", "fn main() -> Unit = println(\"\")\n")
         .expect("front");
     let empty = almide_wasm::emit_program(&empty_ir).expect("emit");

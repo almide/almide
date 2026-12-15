@@ -1,6 +1,3 @@
-// A generic Fn parameter already accepts the statically typed closure.
-// Validate its complete callable bound; an opaque generic name is not an ABI.
-// Keep the original runtime item and all its Clone/Send/Sync constraints.
 fn generic_runtime_callback(d: &DTy, rust: &str, symbol: &str, items: &[&str]) -> bool {
     if !matches!(d, DTy::Fn(..)) || rust.is_empty()
         || !rust.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') { return false; }

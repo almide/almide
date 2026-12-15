@@ -1,39 +1,3 @@
-//! The decision-site detector: every place in the compiler, the CLI or the
-//! runtime glue whose outcome is PASS or REFUSE for a capability, scope,
-//! trust, purity, verification or ownership property is a row of
-//! `proofs/decision-sites.toml` (the judge that reads the rows' evidence is
-//! `tools/almide-gates decision-sites`; this test is its enumerator half).
-//!
-//! A site is found by what it EMITS, never by its name:
-//!
-//! * S1 — a string literal that is a diagnostic code whose row in
-//!   `docs/diagnostics/codes.toml` says `decision = "<domain>"` (every code
-//!   row must carry the column; `"no"` is a classification, a missing column
-//!   is a failure);
-//! * S2 — a construction of a refusal carrier the ledger's `[detector]`
-//!   table declares (a refusal that never becomes a diagnostic code: a host
-//!   errno, a scope error type);
-//! * S3 — a string literal that is a registered switch
-//!   (`almide_base::env::SWITCHES`) whose declared scope is `Gate` (it
-//!   "bypasses or relaxes a check"), or any registered switch read inside an
-//!   item that also holds an S1/S2 key (a switch read where a refusal is
-//!   decided, whatever scope it declares). The other build-changing scopes
-//!   (route, ablation, trap, instrument) are one decision, the switch lock,
-//!   which refuses them by their declared scope (row `env.switch-lock`);
-//! * S4 — a variant of a `clap` `Subcommand` enum: not a site but a ROUTE,
-//!   each of which the ledger's `[routes]` table maps to a route column or
-//!   to `n.a.: <why>`.
-//!
-//! Keys are `file::item::signal::payload` (no line numbers). A row owns the
-//! keys found in its `items` (and the S3 keys of its `switches`); its `keys`
-//! list must equal what is found there, so a new code in an old decision item
-//! is a reviewed ledger diff. A key no row owns is a NEW decision site. A row
-//! whose items, switches and files are all gone is stale.
-//!
-//! `ALMIDE_UPDATE_DECISION_SITES=1` rewrites each row's `keys`, appends every
-//! unowned site as an UNCLASSIFIED row and a missing route as `unknown`, and
-//! still fails until those are classified by hand. `ALMIDE_DECISION_SITES_TSV`
-//! (a file path) writes the found keys for the Almide judge.
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -118,7 +82,6 @@ impl Finder<'_> {
             }
             return;
         }
-        // The registry's own declaration is not a read.
         if self.file == "crates/almide-base/src/env.rs" && self.items.first().is_some_and(|i| i == "SWITCHES") {
             return;
         }
@@ -202,7 +165,6 @@ impl<'ast> Visit<'ast> for Finder<'_> {
     fn visit_lit_str(&mut self, l: &'ast LitStr) {
         self.literal(&l.value());
     }
-    // Only an EXPRESSION path constructs a carrier; naming it in a type does not.
     fn visit_expr_path(&mut self, p: &'ast syn::ExprPath) {
         self.path(&p.path);
         visit::visit_expr_path(self, p);
@@ -212,8 +174,6 @@ impl<'ast> Visit<'ast> for Finder<'_> {
         visit::visit_expr_struct(self, s);
     }
     fn visit_pat(&mut self, p: &'ast syn::Pat) {
-        // A pattern MATCHES a carrier, it does not construct one; its literals
-        // (a code matched in an arm) are not emitted either.
         let _ = p;
     }
     fn visit_macro(&mut self, m: &'ast syn::Macro) {
@@ -253,7 +213,6 @@ fn scan(decls: &Decls) -> Scan {
             switch_reads: BTreeSet::new(),
         };
         finder.visit_file(&ast);
-        // A switch of any scope read where a refusal is decided is a way to turn it off.
         for (item, sws) in &finder.soft_switches {
             if finder.keys.get(item).is_some_and(|k| k.iter().any(|(s, _)| s == "S1" || s == "S2")) {
                 for sw in sws {
@@ -319,7 +278,6 @@ fn key_switch(k: &str) -> Option<&str> {
 }
 
 fn key_item(k: &str) -> &str {
-    // file::item...::Sx::payload
     let mut it = k.rsplitn(3, "::");
     it.next();
     it.next();
@@ -417,8 +375,6 @@ fn every_decision_site_is_ledgered() {
         want_keys.insert(r.id.clone(), mine.into_iter().collect());
     }
 
-    // Keys nobody owns: new decision sites.
-    // Grouped by what they emit (`S1::E006`): one decision usually spans several items.
     let mut new_sites: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for k in all_keys.iter().filter(|k| !owned.contains(**k)) {
         let mut parts = k.rsplitn(3, "::");
@@ -433,7 +389,6 @@ fn every_decision_site_is_ledgered() {
         ));
     }
 
-    // S4: every route of the CLI is a column or says why not.
     let route_map = ledger.get("routes").and_then(|v| v.as_table()).cloned().unwrap_or_default();
     let cli = routes();
     assert!(cli.len() > 20, "only {} CLI routes found", cli.len());
@@ -519,7 +474,6 @@ fn rewrite_keys(text: &str, want: &BTreeMap<String, Vec<String>>) -> String {
         let mut replaced = false;
         while let Some(l) = it.next() {
             if l.starts_with("keys = ") {
-                // Skip a multi-line array.
                 if l.trim_end().ends_with('[') || (l.contains('[') && !l.contains(']')) {
                     for m in it.by_ref() {
                         if m.trim_start().starts_with(']') {

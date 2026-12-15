@@ -1,17 +1,3 @@
-// ── eval_test.rs, part 6: a user fn spelled like a stdlib impl fn ──
-//
-// include!-spliced into `tests/eval_test.rs`. #3825: a program fn whose name
-// equals a self-hosted stdlib IMPL name (`list_len` is how the registry spells
-// `list.len`) ran as that stdlib fn — the named-call tier recognised the
-// spelling and took the stdlib route, dropping the user's body. A user fn and
-// a stdlib impl fn share one identifier space only by spelling; which one a
-// call means is decided by which definition the call resolved to. Covered:
-// registry rows (`list_len`, `map_len`, `string_len`, `int_to_string`), a HOF
-// row (`list_map`), and an `@implements`-declared body
-// (`process_stdin_lines`), each called by name AND alongside the stdlib
-// surface it shadows by spelling. The expected lines are native's and wasm's
-// (both measured: `almide run` with and without `--target wasm`).
-
 const IMPL_NAME_COLLISION_SRC: &str = r#"fn list_len(xs: List[String], i: Int) -> Int = list.len(xs) + i
 fn map_len(m: Map[String, Int], i: Int) -> Int = map.len(m) * 100 + i
 fn string_len(s: String) -> Int = string.len(s) + 1000
@@ -41,10 +27,6 @@ fn a_user_fn_spelled_like_a_stdlib_impl_runs_the_users_body() {
     expect_out(IMPL_NAME_COLLISION_SRC, IMPL_NAME_COLLISION_OUT);
 }
 
-// The other direction: a self-hosted body's OWN bare call of a sibling impl
-// (`zlib_deflate_level` calls `zlib_deflate(data)!`) means the pool's
-// sibling, not the program's fn of that spelling. The expected lines are
-// native's (`almide run`).
 #[test]
 fn a_self_hosted_body_calls_its_own_sibling_not_the_users_namesake() {
     expect_out(

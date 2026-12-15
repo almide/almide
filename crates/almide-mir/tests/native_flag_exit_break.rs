@@ -1,10 +1,3 @@
-//! #4006 no-perf-loss: a tail-recursion loop whose exit flag an arm raises as
-//! its last act breaks right there in the native render
-//! (`render_native_slots::flag_exits`). With the flag left to the loop's
-//! next test, LLVM kept the loop running where it folds the standard
-//! codegen's counted loop: `effect_tco.almd` read 32M instructions against
-//! v0's 7k.
-
 fn render(src: &str) -> String {
     let src = src.to_string();
     std::thread::Builder::new()
@@ -15,7 +8,6 @@ fn render(src: &str) -> String {
         .expect("join")
 }
 
-/// The body of the rendered fn `name`.
 fn body<'a>(code: &'a str, name: &str) -> &'a str {
     let at = code.find(&format!("fn almd_{name}(")).unwrap_or_else(|| panic!("no fn {name} in:\n{code}"));
     let rest = &code[at..];

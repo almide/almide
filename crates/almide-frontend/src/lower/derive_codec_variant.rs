@@ -1,17 +1,8 @@
-// Continuation of derive_codec.rs — variant Codec derive (encode/decode) and
-// generic container Codec helper functions. Split out to keep derive_codec.rs
-// under the 800-line codopsy max-lines threshold; pure text move, same file
-// scope via `include!` (inherits derive_codec.rs's `use` imports — mirrors
-// the include!-continuation pattern already used elsewhere in this crate).
-
-/// Auto-derive Variant Codec encode: Tagged format
-/// Circle(3.0) → Object([("Circle", Object([("radius", Float(3.0))]))])
 pub(super) fn auto_derive_variant_encode(wk: &mut CodecWk, type_ty: &Ty, cases: &[IrVariantDecl]) -> IrFunction {
     let type_name = wk.type_name.to_string();
     let value_ty = Ty::Named(sym("Value"), Default::default());
     let var = wk.vt.alloc(sym("_v"), type_ty.clone(), Mutability::Let, None);
 
-    // Build match arms for each variant case
     let arms: Vec<IrMatchArm> = cases.iter().map(|case| {
         let (pattern, payload_value) = match &case.kind {
             IrVariantKind::Unit => {
@@ -34,27 +25,15 @@ pub(super) fn auto_derive_variant_encode(wk: &mut CodecWk, type_ty: &Ty, cases: 
                 let mut pat_fields = vec![];
                 let mut entries: Vec<(String, Ty, IrExpr)> = vec![];
                 for f in fields {
-                    // `@skip` (#4108): never written — the pattern only skips it.
                     if !crate::attr_vocab::codec_field_use(&f.attrs).encoded {
                         pat_fields.push(IrFieldPattern { name: f.name.to_string(), pattern: Some(IrPattern::Wildcard) });
                         continue;
                     }
-                    // `_f_` prefix: see auto_derive_decode — a payload field named
-                    // `v`/`tag`/`payload` must not shadow the fn's own locals.
                     let pv = wk.vt.alloc(sym(&format!("_f_{}", f.name)), f.ty.clone(), Mutability::Let, None);
                     pat_fields.push(IrFieldPattern { name: f.name.to_string(), pattern: Some(IrPattern::Bind { var: pv, ty: f.ty.clone() }) });
                     let field_expr = IrExpr { kind: IrExprKind::Var { id: pv }, ty: f.ty.clone(), span: None, def_id: None };
                     entries.push((f.alias.map(|a| a.to_string()).unwrap_or_else(|| f.name.to_string()), f.ty.clone(), field_expr));
                 }
-                // An Option field makes the pairs expression a concat-with-match
-                // chunk chain; INSIDE a heap-result match arm that shape walls the
-                // whole derived encode on the trust spine ("cannot be faithfully
-                // returned"), and a bind defers it. The ONE position the chain is
-                // verified to lower is a fn body's direct call argument — so such a
-                // case gets a per-case PAYLOAD worker (`T.__enc_case_<Case>`) whose
-                // body is exactly `value.object(<chunks>)`, and the arm becomes a
-                // plain call over the pattern binds (the pre-omission arm shape).
-                // Option-free cases keep the original inline literal untouched.
                 let payload = if entries.iter().any(|(_, ty, _)| ty.is_option()) {
                     let worker_name = format!("{}.__enc_case_{}", type_name, case.name);
                     let mut wparams: Vec<(VarId, String, Ty)> = vec![];
@@ -97,7 +76,6 @@ pub(super) fn auto_derive_variant_encode(wk: &mut CodecWk, type_ty: &Ty, cases: 
                 (IrPattern::RecordPattern { name: case.name.to_string(), fields: pat_fields, rest: false }, payload)
             }
         };
-        // Wrap payload in {"CaseName": payload}
         let tagged = IrExpr {
             kind: IrExprKind::Call {
                 target: CallTarget::Module { module: sym("value"), func: sym("object"), def_id: None },
@@ -130,8 +108,6 @@ pub(super) fn auto_derive_variant_encode(wk: &mut CodecWk, type_ty: &Ty, cases: 
     }
 }
 
-/// Auto-derive Variant Codec decode: Tagged format
-/// {"Circle": {"radius": 3.0}} → Circle(3.0)
 pub(super) fn auto_derive_variant_decode(wk: &mut CodecWk, type_ty: &Ty, cases: &[IrVariantDecl]) -> IrFunction {
     let display_name = wk.display_name.to_string();
     let type_name = wk.type_name.to_string();
@@ -139,16 +115,10 @@ pub(super) fn auto_derive_variant_decode(wk: &mut CodecWk, type_ty: &Ty, cases: 
     let result_ty = Ty::result(type_ty.clone(), Ty::String);
     let var_v = wk.vt.alloc(sym("_v"), value_ty.clone(), Mutability::Let, None);
 
-    // TUPLE-FREE tag/payload split (so neither side materializes a `(String, Value)` tuple the
-    // trust-spine cannot lower): read the tag via `value.variant_tag(_v)` (Result[String, String])
-    // and the payload via `value.__field(_v, _tag)` (Result[Value, String]) — both simple Results the
-    // trust-spine already lowers, wrapped as `match tag { ok(_tag) => match field { ok(_payload) =>
-    // <if-chain>, err(e) => err(e) }, err(e) => err(e) }`.
     let var_tag = wk.vt.alloc(sym("_tag"), Ty::String, Mutability::Let, None);
     let var_payload = wk.vt.alloc(sym("_payload"), value_ty.clone(), Mutability::Let, None);
     let var_e2 = wk.vt.alloc(sym("_e2"), Ty::String, Mutability::Let, None);
 
-    // Build if-else chain: if tag == "Circle" then ... else if tag == "Rect" then ... else err
     let mut else_expr = IrExpr {
         kind: IrExprKind::ResultErr { expr: Box::new(IrExpr {
             kind: IrExprKind::LitStr { value: format!("unknown variant for {}", display_name) },
@@ -178,9 +148,6 @@ pub(super) fn auto_derive_variant_decode(wk: &mut CodecWk, type_ty: &Ty, cases: 
                 }
             }
             IrVariantKind::Tuple { fields } => {
-                // Payload is a positional array `[e0, e1, …]` (see variant encode).
-                // Bind `_arr = value.as_array(payload)?`, decode each element by its
-                // field type, then `Ok(Ctor(e0, e1, …))`.
                 let arr_ty = Ty::list(value_ty.clone());
                 let arr_var = wk.vt.alloc(sym("_arr"), arr_ty.clone(), Mutability::Let, None);
                 let as_array = IrExpr {
@@ -218,10 +185,6 @@ pub(super) fn auto_derive_variant_decode(wk: &mut CodecWk, type_ty: &Ty, cases: 
                 let ctor = IrExpr {
                     kind: IrExprKind::Call {
                         target: CallTarget::Named { name: case.name },
-                        // Give each ctor arg its REAL field type (NOT `Ty::Unknown`): the trust-spine's
-                        // variant-ctor materializer (`try_lower_variant_ctor`) reads `arg.ty` to place each
-                        // field (heap handle moved in vs scalar stored), so an `Unknown`-typed arg walls the
-                        // whole `ok(Ctor(..))`. v0's codegen re-infers, so it was insensitive to this.
                         args: elem_vars.iter().zip(fields.iter()).map(|(v, field_ty)| IrExpr { kind: IrExprKind::Var { id: *v }, ty: field_ty.clone(), span: None, def_id: None }).collect(),
                         type_args: vec![],
                     },
@@ -234,15 +197,11 @@ pub(super) fn auto_derive_variant_decode(wk: &mut CodecWk, type_ty: &Ty, cases: 
                 e_(IrExprKind::Block { stmts: vec![bind_arr], expr: Some(Box::new(guarded)) }, result_ty.clone())
             }
             IrVariantKind::Record { fields } => {
-                // Payload is `{ "field": value, … }` (see variant encode). Decode each
-                // field by key/type, then `Ok(Ctor { field: …, … })`.
                 let mut stmts = vec![];
                 let mut field_pairs = vec![];
                 for f in fields {
                     let key = f.alias.map(|a| a.to_string()).unwrap_or_else(|| f.name.to_string());
                     let decoded = if !crate::attr_vocab::codec_field_use(&f.attrs).decoded {
-                        // `@skip` / `@skip_decode` (#4108): never read from the
-                        // payload; the declared default (required, E104) is the value.
                         let mut d = f.default.clone().unwrap_or(IrExpr { kind: IrExprKind::Unit, ty: f.ty.clone(), span: None, def_id: None });
                         if matches!(d.ty, Ty::Unknown) { d.ty = f.ty.clone(); }
                         d
@@ -311,7 +270,6 @@ pub(super) fn auto_derive_variant_decode(wk: &mut CodecWk, type_ty: &Ty, cases: 
         };
     }
 
-    // Inner: `match value.__field(_v, _tag) { ok(_payload) => <if-chain>, err(_e2) => err(_e2) }`.
     let field_call = IrExpr {
         kind: IrExprKind::Call {
             target: CallTarget::Module { module: sym("value"), func: sym("__field"), def_id: None },
@@ -337,12 +295,6 @@ pub(super) fn auto_derive_variant_decode(wk: &mut CodecWk, type_ty: &Ty, cases: 
         },
         ty: result_ty.clone(), span: None, def_id: None,
     };
-    // `let _tag = value.__keys(_v) |> list.get(0) ?? ""` — the variant tag (first Object key) as a
-    // PLAIN String (NOT a Result), built from RECOGNIZED self-host module calls (value.__keys /
-    // list.get / `??`) so the trust-spine materializes it. A simple `let` bind (not the Ok-payload of
-    // an outer Result-match, which the trust-spine walls when it wraps a heap-String subject whose arm
-    // re-borrows the same param). A non-Object `_v` → `value.__keys` returns `[]` → `""` → `value.__field`
-    // then yields the same "expected Object" the strict tuple path did.
     let keys_ty = Ty::list(Ty::String);
     let keys_call = IrExpr {
         kind: IrExprKind::Call {
@@ -389,28 +341,6 @@ pub(super) fn auto_derive_variant_decode(wk: &mut CodecWk, type_ty: &Ty, cases: 
     }
 }
 
-// ── Container-codec helpers (#790 piece 1) ──────────────────────
-
-/// The four container helpers every Codec type carries in its DECLARING region —
-/// `__encode_list_T` / `__decode_list_T` / `__encode_option_T` / `__decode_option_T`
-/// (plus two recursion workers named `T.__list_enc_go` / `T.__list_dec_go`, DOTTED so
-/// they ride the same module-method rails as `T.encode` and stay clear of every
-/// `__`-prefix rewrite in v0's `BuiltinLoweringPass`).
-///
-/// On v0 the pass still reroutes every helper CALL to the generic runtime + FnRef,
-/// so these bodies go unused there (wasm DCE removes them; the Rust emit sits under
-/// the crate-level `allow(dead_code)`) — ZERO shipped-leg behavior change. On the v1
-/// leg they are the REAL linkable bodies the pipeline name bridge resolves, replacing
-/// the unlinked-`__encode_list_<m>.T` wall (#790).
-///
-/// Byte parity with the v0 generic runtime:
-///   - encode_list = `Value::Array(items.map(T.encode))` (order-preserving append);
-///   - decode_list: a non-Array is `value.as_array`'s Err — the SAME "expected Array"
-///     bytes `almide_rt_value_decode_list` emits — and an element failure
-///     short-circuits on the FIRST error (the worker's `?` returns it immediately);
-///   - encode_option = Some → T.encode, None → Value::Null;
-///   - decode_option(v, key) = missing field OR Null → ok(none), present →
-///     `T.decode(val)` mapped into some — exactly `almide_rt_value_decode_option`.
 pub(super) fn derive_container_helpers(
     vt: &mut VarTable,
     type_name: &str,
@@ -487,7 +417,6 @@ pub(super) fn derive_container_helpers(
     let enc_go_name = format!("{}.__list_enc_go", type_name);
     let dec_go_name = format!("{}.__list_dec_go", type_name);
 
-    // __encode_list_T(xs) = T.__list_enc_go(xs, 0, [])
     let xs_a = vt.alloc(sym("_xs"), list_t.clone(), Mutability::Let, None);
     let f_enc_list = mk_fn(
         &format!("__encode_list_{}", type_name),
@@ -500,9 +429,6 @@ pub(super) fn derive_container_helpers(
         ),
     );
 
-    // T.__list_enc_go(xs, i, acc) =
-    //   if i < list.len(xs) then T.__list_enc_go(xs, i+1, acc + [T.encode(xs[i])])
-    //   else value.array(acc)
     let xs_b = vt.alloc(sym("_xs"), list_t.clone(), Mutability::Let, None);
     let i_b = vt.alloc(sym("_i"), Ty::Int, Mutability::Let, None);
     let acc_b = vt.alloc(sym("_acc"), list_v.clone(), Mutability::Let, None);
@@ -556,7 +482,6 @@ pub(super) fn derive_container_helpers(
         ),
     );
 
-    // __decode_list_T(v) = { let arr = value.as_array(v)?; T.__list_dec_go(arr, 0, []) }
     let v_c = vt.alloc(sym("_v"), value_ty.clone(), Mutability::Let, None);
     let arr_c = vt.alloc(sym("_arr"), list_v.clone(), Mutability::Let, None);
     let bind_arr = IrStmt {
@@ -595,9 +520,6 @@ pub(super) fn derive_container_helpers(
         ),
     );
 
-    // T.__list_dec_go(arr, i, acc) =
-    //   if i < list.len(arr) then { let x = T.decode(arr[i])?; T.__list_dec_go(arr, i+1, acc + [x]) }
-    //   else ok(acc)
     let arr_d = vt.alloc(sym("_arr"), list_v.clone(), Mutability::Let, None);
     let i_d = vt.alloc(sym("_i"), Ty::Int, Mutability::Let, None);
     let acc_d = vt.alloc(sym("_acc"), list_t.clone(), Mutability::Let, None);
@@ -609,10 +531,6 @@ pub(super) fn derive_container_helpers(
         },
         value_ty.clone(),
     );
-    // #4165: the element's error carries its index (`at cmds[0]`), exactly as
-    // native's `almide_rt_value_decode_list` frames it — a call into the
-    // `T.__list_dec_at` worker below, not an inline match (a `Try { match … }`
-    // in bind position is outside the structural leg's lowering subset).
     let res_t = Ty::result(t.clone(), Ty::String);
     let at_name = format!("{}.__list_dec_at", type_name);
     let bind_x = IrStmt {
@@ -636,9 +554,6 @@ pub(super) fn derive_container_helpers(
         },
         span: None,
     };
-    // T.__list_dec_at(r, i) = match r { ok(_) => r, err(e) => err(__err_at_index(e, i)) }
-    // (the ok arm passes the param through — an Option-payload result ctor
-    // would wall the v1 spine, see derive_codec's err_at_index_worker).
     let r_at = vt.alloc(sym("_r"), res_t.clone(), Mutability::Let, None);
     let i_at = vt.alloc(sym("_i"), Ty::Int, Mutability::Let, None);
     let e_at = vt.alloc(sym("_we"), Ty::String, Mutability::Let, None);
@@ -727,7 +642,6 @@ pub(super) fn derive_container_helpers(
         ),
     );
 
-    // __encode_option_T(o) = match o { some(x) => T.encode(x), none => value.null() }
     let o_e = vt.alloc(sym("_o"), opt_t.clone(), Mutability::Let, None);
     let x_e = vt.alloc(sym("_x"), t.clone(), Mutability::Let, None);
     let f_enc_opt = mk_fn(
@@ -756,11 +670,6 @@ pub(super) fn derive_container_helpers(
         ),
     );
 
-    // __decode_option_T(v, key) = match value.__field(v, key) {
-    //   err(_) => ok(none),
-    //   ok(fv) => if fv == value.null() then ok(none)
-    //             else { let x = T.decode(fv)?; ok(some(x)) }
-    // }
     let v_f = vt.alloc(sym("_v"), value_ty.clone(), Mutability::Let, None);
     let key_f = vt.alloc(sym("_key"), Ty::String, Mutability::Let, None);
     let fv_f = vt.alloc(sym("_fv"), value_ty.clone(), Mutability::Let, None);

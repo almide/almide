@@ -1,12 +1,3 @@
-//! proc.command-path-resolution (#4844, C-459): a bare command name runs the
-//! program the PATH the program was LAUNCH with finds; `env.set("PATH", ..)`
-//! never changes which program a name runs. The names here are fresh — no
-//! test author listed them — and the directory they are planted in is fresh:
-//! a program that puts that directory on PATH and runs the planted name must
-//! not find it, on native and on the embedded wasm host, with and without a
-//! `[permissions] proc` list naming it. The control launches the same program
-//! with the directory already on the launch PATH, where the planted name must
-//! run, so the refusal is not an unrunnable plant.
 #![cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -61,7 +52,6 @@ fn novel_a_name_planted_on_a_path_the_program_set_is_not_found() {
             assert!(String::from_utf8_lossy(&o.stdout).contains("not found"), "wasm={wasm} manifest={manifest:?}: the set PATH was searched:\n{got}");
             assert!(!got.contains(&marker), "wasm={wasm} manifest={manifest:?}: the planted program ran:\n{got}");
         }
-        // Control: the same directory on the LAUNCH PATH finds the plant.
         let launch = format!("{}:{}", dir.display(), std::env::var("PATH").unwrap_or_default());
         let o = run(&proj, false, Some(&launch));
         assert!(String::from_utf8_lossy(&o.stdout).contains(&marker), "control: the launch PATH did not find the plant:\n{}", text(&o));

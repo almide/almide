@@ -158,3 +158,23 @@ test "tuple equality" {
   assert_eq((1, "a") != (2, "a"), true)
   assert_eq((1, "a") != (1, "b"), true)
 }
+
+fn kept(xs: List[String]) -> List[String] = xs |> list.filter((x) => x != "")
+
+test "list compared with an empty literal on either side" {
+  let empty: List[String] = []
+  let full = kept(["a", "", "b"])
+  let nested: List[List[Int]] = [
+    []
+  ]
+  assert_eq(empty == [], true)
+  assert_eq([] == empty, true)
+  assert_eq(full != [], true)
+  assert_eq([] != full, true)
+  assert_eq(full == [], false)
+  assert_eq(kept([""]) == [], true)
+  assert_eq(nested != [], true)
+  assert_eq(nested == [
+    []
+  ], true)
+}

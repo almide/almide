@@ -1,11 +1,3 @@
-//! #3604 / #3810: a range literal (`a..<b`) that heads a fold is the same
-//! list as `list.range(a, b)`, and both legs count it the same way —
-//! `(a..b).fold(..)` natively, never a `Vec<i64>` built per call and walked
-//! once. Besides the allocation, the built list hid the index range from
-//! LLVM: `v[j]` over a `Vec`-sourced `j` kept its bounds check in the loop,
-//! and spectralnorm's indexed spelling ran 1.37x its imperative twin on x86
-//! under `--release`. A collecting chain (`list.map(0..<n, f)`) and an
-//! inclusive `a...b` keep the built list (see `range_literal_fold_bounds`).
 use std::process::Command;
 
 fn almide() -> String {

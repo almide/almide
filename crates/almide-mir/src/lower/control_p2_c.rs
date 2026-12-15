@@ -1,28 +1,10 @@
 impl LowerCtx {
-
-    /// TAIL-VALUE match over a LIST subject with exactly one `[]` arm and one catch-all
-    /// (`_` or a bind-all `ys`) — the len-tag twin of [`Self::try_lower_result_match_value`]:
-    ///   `match list.filter(xs, f) { [] => None, ys => list.get(ys, 0) }`
-    /// The subject is an OWNED tracked temp (a call result is fresh-owned; a Var is Dup'd).
-    /// tag = len@4: THEN (len != 0) = the non-empty arm — a bind-all var ALIASES the subject
-    /// temp itself (arm calls borrow it; if the arm MOVES it out, the release-parity sweep
-    /// compensates with a drop on the empty side). ELSE (len == 0) = the `[]` arm. Same
-    /// IfThen/Else/EndIf merge + release-parity discipline as the Result opener.
-    /// Roll a declined probe back — ops, lifted lambdas and the scope-drop
-    /// list to their marks (a probed subject may have lifted a lambda whose
-    /// dead CallFn would double-count the caps gate's mir tally).
     fn probe_rollback(&mut self, ops_mark: usize, lifted_mark: usize, lhh_mark: usize) {
         self.ops.truncate(ops_mark);
         self.lifted.truncate(lifted_mark);
         self.live_heap_handles.truncate(lhh_mark);
     }
 
-    /// Probe the match SUBJECT to a real borrowed/owned block handle via
-    /// `lower_call_args`; a non-handle result or a deferred-Opaque bind
-    /// declines (rolled back) — the callee would read an empty block.
-    /// Lower one arm body under an active probe: on decline, roll the probe back
-    /// to its marks so the caller's `?` returns `None` with the op stream, the
-    /// lifted set and the live-handle set exactly as they were at entry.
     fn probe_heap_arm(
         &mut self,
         body: &IrExpr,
@@ -87,7 +69,6 @@ impl LowerCtx {
         let tag = self.load_at_offset(h, 4, PrimKind::Load { width: 4 });
         let dst = self.fresh_value();
         self.ops.push(Op::IfThen { cond: tag, dst: Some(dst) });
-        // THEN (len != 0): the non-empty arm; the bind-all aliases the subject temp.
         if let Some(var) = rest_bind {
             self.value_of.insert(var, subj);
         }
@@ -97,7 +78,6 @@ impl LowerCtx {
         let consumed_by_rest = self.consumed_since(&outer);
         let else_marker_at = self.ops.len();
         self.ops.push(Op::Else { val: Some(rest_obj) });
-        // ELSE (len == 0): the `[]` arm.
         let live_after_rest: Vec<ValueId> = self.live_heap_handles.clone();
         let empty_obj =
             self.probe_heap_arm(empty_body, result_ty, ops_mark, lifted_mark, lhh_mark)?;
@@ -107,11 +87,6 @@ impl LowerCtx {
         Some(dst)
     }
 
-    /// Is `pat` structurally valid for the NESTED-refinement chain over variant
-    /// `tyname` — every ctor resolves in the layout with matching arity, every
-    /// nested arg a wildcard / Int-Bool literal (over a scalar field) / a ctor
-    /// over a variant-typed field (recursively)? A Bind or any other shape → false
-    /// (the chain has no arm-scope payload binds).
     fn nested_refinement_pat_valid(&self, pat: &IrPattern, tyname: &str) -> bool {
         let IrPattern::Constructor { name, args } = pat else { return false };
         let Some(layout) = self.variant_layouts.by_type.get(tyname) else { return false };
@@ -134,12 +109,6 @@ impl LowerCtx {
         })
     }
 
-    /// Emit the SHORT-CIRCUIT refinement condition for `pat` over the (borrowed)
-    /// variant block `block` of type `tyname`: outer tag equality, and — ONLY when
-    /// it holds (a FLAT-MARKER if, so an out-of-case slot is never dereferenced) —
-    /// the conjunction (0/1 multiply) of every nested tag/literal refinement.
-    /// All reads are borrows (Handle/Load/LoadHandle — no ownership event).
-    /// Caller guarantees [`Self::nested_refinement_pat_valid`].
     fn nested_refinement_cond(
         &mut self,
         block: ValueId,
@@ -207,8 +176,6 @@ impl LowerCtx {
         Some(dst)
     }
 
-    /// The ordered arm chain of the nested-refinement match: `if cond1 then body1
-    /// else if cond2 then body2 … else <irrefutable body>` over the flat markers.
     fn nested_refinement_chain(
         &mut self,
         subj: ValueId,
@@ -229,16 +196,6 @@ impl LowerCtx {
         Some(dst)
     }
 
-    /// EXECUTE a `match` over a custom variant with NESTED refutable constructor
-    /// patterns (`Node(Red, Node(_, _, 5, _), _, _)` — the C-070 boxed-refinement
-    /// class) as an ORDERED refinement chain: each arm's condition is the outer tag
-    /// equality plus every inner tag/literal constraint, evaluated SHORT-CIRCUIT
-    /// (inner slots read only under their ctor's matching tag — no out-of-case
-    /// dereference), then dispatched first-match-wins via the flat-marker if chain.
-    /// ADMITTED: ctor/wildcard/Int-Bool-literal args (a BINDER would need arm-scope
-    /// payload binds — declined), a SCALAR result, no guards, a trailing wildcard,
-    /// and a Var subject that is a real block (param / materialized). Every payload
-    /// read is a BORROW; the whole attempt rolls back on any miss.
     fn try_lower_nested_refinement_match(
         &mut self,
         subject: &IrExpr,
@@ -249,8 +206,6 @@ impl LowerCtx {
             return None;
         }
         let type_name = self.custom_variant_type_name(&subject.ty)?;
-        // Only fire when some arm actually NESTS a refutable arg — the flat
-        // tag-switch machinery owns every other shape.
         let has_nested = |p: &IrPattern| {
             matches!(p, IrPattern::Constructor { args, .. }
                 if args.iter().any(|a| matches!(a,
@@ -268,8 +223,6 @@ impl LowerCtx {
         {
             return None;
         }
-        // The subject must be a REAL block: a borrowed variant param or a locally
-        // materialized value (a deferred Opaque's tag read would be garbage).
         let IrExprKind::Var { id } = &subject.kind else { return None };
         let subj = self.value_for(*id).ok()?;
         if !self.param_values.contains(&subj) && !self.materialized_aggregates.contains(&subj) {
@@ -289,28 +242,12 @@ impl LowerCtx {
         }
     }
 
-    /// EXECUTE a `match (a, b, …) { (P1, P2, …) => …, _ => … }` over a TUPLE of
-    /// BOUND VARS — the frontend's factored form of a multi-arm nested-ctor match
-    /// (`match t { Node(Red, Node(...), _, _) => …, Node(...) => …, … }` desugars
-    /// to ONE outer `Node(a,b,c,d)` arm whose body re-matches `(a,b,c,d)` — the
-    /// C-070 class). Each arm's condition is the CONJUNCTION of per-element
-    /// refinements (a variant element via [`Self::nested_refinement_cond`], a
-    /// scalar element via literal equality; wildcards free), dispatched
-    /// first-match-wins on the flat-marker chain. Scalar result, no guards, a
-    /// trailing wildcard, all elements plain Vars.
-    /// Resolve the tuple subject's elements for the refinement matches: a
-    /// plain Var (variant block or scalar), or a SCALAR expression
-    /// materialized to a fresh value (read once — the by-value tuple subject
-    /// semantics). `None` = a decline (ops rolled back to the marks).
     fn resolve_tuple_match_elems(
         &mut self,
         elements: &[IrExpr],
         ops_mark: usize,
         lhh_mark: usize,
     ) -> Option<Vec<(ValueId, Ty)>> {
-    // Elements: a plain Var (variant block or scalar), or a SCALAR expression
-    // materialized to a fresh value (read once — exactly the by-value tuple
-    // subject semantics; the match reads only these copies).
     let mut elems: Vec<(ValueId, Ty)> = Vec::with_capacity(elements.len());
     for e in elements {
         let v = match &e.kind {
@@ -355,17 +292,12 @@ impl LowerCtx {
             return None;
         }
         let IrExprKind::Tuple { elements } = &subject.kind else { return None };
-        // A guard, or a non-`_` last row: the widened row chain (binders, String and
-        // list tests, guards) — the plain chain below admits neither.
         if arms.iter().any(|a| a.guard.is_some()) || !matches!(arms.last()?.pattern, IrPattern::Wildcard) {
             if dbg {
                 crate::trace::trace("ALMIDE_DBG_NESTED_MATCH", || "[tuple-match] guard or non-wildcard last arm".to_string());
             }
             return self.try_lower_tuple_refinement_rows(elements, arms, result_ty);
         }
-        // The marks precede the ELEMENT resolution: a scalar-EXPRESSION element
-        // (`n % 3` — the fizz shape) ANF-lowers here, so every decline below must
-        // roll its ops back.
         let ops_mark = self.ops.len();
         let lhh_mark = self.live_heap_handles.len();
         let rollback = |s: &mut Self| {
@@ -376,8 +308,6 @@ impl LowerCtx {
             return None;
         };
 
-        // Validate every refutable arm up front (no mid-emission decline) — the
-        // same row subset the UNIT sibling admits, so both share one predicate.
         if !self.tuple_refinement_rows_valid(&elems, arms) {
             rollback(self);
             return self.try_lower_tuple_refinement_rows(elements, arms, result_ty);
@@ -389,11 +319,6 @@ impl LowerCtx {
         dst
     }
 
-    /// Are every non-default arm's rows within the refinement subset — a
-    /// width-matched tuple pattern whose components are wildcards, scalar
-    /// literals over non-heap elements, or valid nested variant refinements?
-    /// Shared by the value ([`Self::try_lower_tuple_refinement_match`]) and
-    /// UNIT ([`Self::try_lower_tuple_refinement_unit_match`]) entries.
     fn tuple_refinement_rows_valid(&self, elems: &[(ValueId, Ty)], arms: &[IrMatchArm]) -> bool {
         arms[..arms.len() - 1].iter().all(|a| {
             let IrPattern::Tuple { elements: pats } = &a.pattern else { return false };
@@ -405,7 +330,6 @@ impl LowerCtx {
         })
     }
 
-    /// One component of a [`Self::tuple_refinement_rows_valid`] row.
     fn tuple_refinement_row_valid(&self, p: &IrPattern, ty: &Ty) -> bool {
         match p {
             IrPattern::Wildcard => true,
@@ -420,13 +344,6 @@ impl LowerCtx {
         }
     }
 
-    /// The UNIT-statement sibling of [`Self::try_lower_tuple_refinement_match`] —
-    /// the heap-branch tail duplication turns `let s = match (a, b) { … }; use(s)`
-    /// into a STATEMENT match whose arms carry the continuation's effects, so the
-    /// refinement chain must run them under REAL `IfThen`/`Else`/`EndIf` markers
-    /// (only the taken arm executes — `unit_arm_depth` raised per arm, exactly the
-    /// `lower_variant_unit_arm` discipline). Returns `true` iff fully lowered;
-    /// rolls back and returns `false` on any decline.
     pub(crate) fn try_lower_tuple_refinement_unit_match(
         &mut self,
         subject: &IrExpr,
@@ -538,9 +455,6 @@ impl LowerCtx {
 }
 include!("result_match_value.rs");
 
-/// The `[[], rest]` arm classification of
-/// [`LowerCtx::try_lower_list_match_value`]: the empty-list arm and the
-/// bind-all/wildcard rest arm, in either order.
 fn classify_empty_rest_arms(
     arms: &[IrMatchArm],
 ) -> Option<(&IrExpr, (&IrExpr, Option<VarId>))> {

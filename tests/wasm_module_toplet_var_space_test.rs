@@ -1,26 +1,3 @@
-//! #2807: an imported module's top-level let initializer lowers inside `main`'s
-//! prologue, but its VarIds index the MODULE's VarTable, which restarts at 0
-//! like every other. The structural wasm leg looked a Var up in `main`'s
-//! locals before the module's globals, so a module initializer reading a
-//! sibling top-let (`let NAMES = ["a", DEV]`) read whichever `main` local
-//! happened to carry the same VarId:
-//!
-//! - a local of another type walled the build
-//!   (`ty-mismatch:List(ETy(2))-vs-Scalar(Str)`, the reporter's package), and
-//!   the router handed the program to the incumbent;
-//! - a local of the SAME type built, and read the still-unset local: wasm
-//!   printed `a43` where native printed `a43dev`.
-//!
-//! A module initializer that lowers inline is bind-free, so it reads globals
-//! only; `main`'s VarId-keyed tables are hidden while it lowers.
-//!
-//! The same package also showed the wall's `-->` line naming the WRONG file:
-//! the module's line was printed as an entry-file line of `main`. A wall in a
-//! top-let initializer is now reported as that top-let, in its own module.
-//!
-//! Module projects cannot be `spec/wasm_cross` fixtures (single files), so the
-//! cross-target evidence lives here (C-077).
-
 use std::path::Path;
 use std::process::Command;
 
@@ -58,8 +35,6 @@ fn native_stdout(dir: &Path) -> String {
     String::from_utf8_lossy(&r.stdout).into_owned()
 }
 
-/// Build for wasm (structural leg forced when `structural`); `Err(stderr)` on
-/// a failed build, else the wasmtime stdout (`None` without wasmtime).
 fn wasm_stdout(dir: &Path, structural: bool) -> Result<Option<String>, String> {
     let mut cmd = Command::new(almide());
     cmd.current_dir(dir).args(["build", "src/main.almd", "--target", "wasm", "-o", "out.wasm"]);
@@ -93,8 +68,6 @@ let NAMES: List[String] = [\"a\", DEV]
 fn who_of(id: String) -> String = NAMES.join(id)
 ";
 
-/// Same-typed collision: `main`'s String local and the module's `DEV` share a
-/// VarId. Before the fix this BUILT on the structural leg and printed `a43`.
 #[test]
 fn a_module_initializer_reads_its_own_global_not_a_main_local() {
     let main = "import self.fixes
@@ -110,9 +83,6 @@ effect fn main() -> Unit = {
     assert_same_on_both(dir.path(), true);
 }
 
-/// The reporter's shape: `main` binds `env.args()` (a List) and the
-/// module's record catalog names a String constant. Walled the structural leg
-/// `ty-mismatch:List(ETy(..))-vs-Scalar(Str)` before the fix.
 #[test]
 fn a_module_record_catalog_naming_a_constant_builds_on_the_structural_leg() {
     let fixes = "let DEV = \"dev\"
@@ -150,9 +120,6 @@ effect fn main() -> Unit = {
     assert_same_on_both(dir.path(), true);
 }
 
-/// A declined shape (a `continue` in a VALUE-position block, `expr:Continue`
-/// today — the statement-position forms lower since #2745; swap in any other
-/// decline if it starts lowering: the assertion is the location).
 const DECLINES: &str = "// line 1
 
 let COUNT: Int = {

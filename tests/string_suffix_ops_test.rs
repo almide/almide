@@ -1,17 +1,3 @@
-//! `string.take_end` / `drop_end` find their cut by walking back from the end
-//! of the string, and wasm `string.ends_with` compares the suffix's bytes in
-//! place. The stdlib inspection measured all three as O(n) per call where
-//! O(k) or O(|suffix|) is the work (GCE c4-standard-4, develop 595a37476):
-//! - native `take_end` collected every char into a `Vec<char>` (4 bytes per
-//!   char) and wasm counted every codepoint from the start;
-//! - wasm `ends_with` built `strip_suffix`'s stripped string, nearly a copy of
-//!   the input, only to drop it: 1000 calls on a 150 KB string requested
-//!   75 MB.
-//!
-//! The outputs pin both legs to what they printed before the change
-//! (codepoint counting through combining sequences, n = 0, n < 0, n past the
-//! end, the empty string). The program writes its zero-width joiners as
-//! `\u{200D}` escapes: a raw one in source is E101 (#4266).
 use std::process::Command;
 
 const SOURCE: &str = r#"fn main() -> Unit = {
@@ -46,7 +32,6 @@ rld: false false
 true true false
 "#;
 
-/// 1000 `ends_with` calls on a 150 KB string, then one take_end / drop_end.
 const SIZED: &str = r#"fn main() -> Unit = {
   let s = string.repeat("aé", 50000) + "!"
   var hits = 0

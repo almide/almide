@@ -1,27 +1,3 @@
-//! The fan v2 SURFACE MATRIX gate (head × form — docs/roadmap/active/fan-v2.md).
-//!
-//! Every cell of the 6-head × 2-form matrix is machine-pinned here: an
-//! implemented cell must TYPE-CHECK, and an intentionally-absent cell must
-//! produce its EXACT matrix answer (never a generic parse error — the dojo
-//! MSR rounds showed a misrouted hint costs a model its whole retry budget).
-//! The API-completeness rule: a surface with a hand-maintained shape drifts;
-//! a gated matrix cannot. Cell states:
-//!
-//!   head     | block form        | mapper form
-//!   ---------+-------------------+---------------------------------------
-//!   (all)    | compiles          | compiles (fan.map)
-//!   settle   | compiles          | compiles
-//!   any      | REMOVED (E027)    | REMOVED (E027) — a `??` chain /
-//!            |                   | list.find_map, dialect epoch 14 (ADR-0028)
-//!   min      | compiles (clock)  | compiles (clock, xs, f — (spend, index)
-//!            |                   | lex-min over a dynamic list); a clockless
-//!            |                   | spelling is the targeted parse error
-//!   bounded  | compiles (body)   | DESIGN-NONE (compose with fan.map)
-//!   timeout  | compiles (body)   | DESIGN-NONE (single deadlined body)
-//!
-//! Changing any cell (adding a bounded mapper, retiring a form)
-//! MUST update this table in the same PR — that is the point of the gate.
-
 use std::io::Write;
 use std::process::Command;
 
@@ -29,7 +5,6 @@ fn almide() -> &'static str {
     env!("CARGO_BIN_EXE_almide")
 }
 
-/// Run `almide check` on `src`; return (ok, combined output).
 fn check(name: &str, src: &str) -> (bool, String) {
     let dir = std::env::temp_dir().join("almd-fan-matrix");
     std::fs::create_dir_all(&dir).unwrap();
@@ -57,7 +32,6 @@ fn pure_work(n: Int) -> Int = n * 2
 
 #[test]
 fn fan_surface_matrix() {
-    // ── Implemented cells: every one must type-check. ──
     let implemented: &[(&str, String)] = &[
         ("all_block", format!("{HELPERS}\neffect fn main() -> Unit = {{\n  let (x, y) = fan {{ ea(), eb() }}\n  println(int.to_string(x + y))\n}}\n")),
         ("all_mapper", format!("{HELPERS}\neffect fn main() -> Unit = {{\n  let ys = fan.map([1, 2, 3], (x) => ok(pure_work(x)))!\n  println(int.to_string(list.len(ys)))\n}}\n")),
@@ -75,7 +49,6 @@ fn fan_surface_matrix() {
         assert!(ok, "matrix cell `{name}` must type-check but failed:\n{text}");
     }
 
-    // ── Intentionally-absent cells: the EXACT matrix answer, no drift. ──
     let absent: &[(&str, String, &str)] = &[
         (
             "any_block",
@@ -99,7 +72,6 @@ fn fan_surface_matrix() {
         ),
         (
             "race_mapper_nonresult",
-            // The mapper-form contract: the mapper must return a Result.
             format!("{HELPERS}\neffect fn main() -> Unit = {{\n  let v = fan.min(compute.ms(100), [1, 2], (x) => pure_work(x)) ?? -1\n  println(int.to_string(v))\n}}\n"),
             "fan.min mapper",
         ),

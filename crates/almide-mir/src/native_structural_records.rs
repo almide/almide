@@ -1,20 +1,3 @@
-//! One generated type per declared record on the native MIR path.
-//!
-//! A structural record type IS the declared record type with its field names
-//! and field types (`almide_ir::record_shape`, #3189): the checker unifies the
-//! two. It spells the declared type on a literal that meets it directly
-//! (`let r: R = { .. }`, `some({ .. })` against `Option[R]`), and leaves the
-//! structural spelling where the literal sits inside another value first
-//! (`let t = (s, { .. })`, later returned as `(String, R)`). The native render
-//! generates one Rust type per type spelling, so the second form built a
-//! struct of its own beside the declared one and rustc refused the function
-//! that returns it under the declared signature.
-//!
-//! This pass rewrites every structural record type a declared record matches
-//! into that declared type (a generic one with the arguments its fields
-//! bind), in every type position of the program, before any generated type is
-//! derived. A record no declared type matches, or a generic one whose
-//! parameters the fields do not all bind, keeps its structural type.
 use almide_ir::{record_shape::RecordShapeIndex, visit_mut::{walk_expr_mut, walk_pattern_mut, walk_stmt_mut, IrMutVisitor}, *};
 use almide_lang::types::Ty;
 
@@ -38,8 +21,6 @@ struct Nominal<'a> {
     shapes: &'a RecordShapeIndex,
 }
 
-/// `t` with each structural record a declared record matches spelled as that
-/// record, innermost first.
 pub(crate) fn declared(t: &Ty, shapes: &RecordShapeIndex) -> Ty {
     let t = t.map_children(&|c| declared(c, shapes));
     let Ty::Record { fields } = &t else { return t };

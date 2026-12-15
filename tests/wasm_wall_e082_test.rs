@@ -1,11 +1,3 @@
-//! #1922 — a wasm wall is a named diagnostic (E082) and `almide check
-//! --target wasm` reports it at CHECK time by running the build path's own
-//! route (no declared table: measured, so it cannot drift from what `build`
-//! does). Since #2752 there is one leg: E082 is that leg's refusal, with its
-//! reason — there is no fallback renderer to hand the program to. E082 lives
-//! in the build path, so it is pinned here rather than through the
-//! check-harness fixtures (the E054 / E081 precedent).
-
 use std::path::Path;
 use std::process::Command;
 
@@ -20,16 +12,6 @@ fn almide_bin() -> String {
     "almide".to_string()
 }
 
-/// A shape the wasm leg refuses ON PURPOSE, not one it merely has not
-/// reached yet: a typed hole (`todo(msg)`). C-268 gives the holes no
-/// cross-target promise — native aborts only if the hole runs, the wasm leg
-/// refuses the whole function at build time whether or not it is reachable —
-/// so here the hole is unreachable, native runs, and the wasm route walls.
-/// `the_ingredient_is_still_refused_in_the_emitter` pins that refusal's
-/// spelling in the emitter source, so the day it is lowered this test fails
-/// with a pointer instead of passing silently. (Until #2933 this was
-/// `list.push(o.inner.xs, 2)`, a mut op through a deeper field path; that
-/// shape now lowers.)
 const WALLED: &str = r#"fn later(n: Int) -> Int = todo("later")
 
 effect fn main() -> Unit = {
@@ -39,8 +21,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// The wasm leg's decline reason for `WALLED`'s `todo(..)`, as the emitter
-/// spells it.
 const STRUCTURAL_DECLINE: &str = "expr:Todo";
 
 #[test]
@@ -59,7 +39,6 @@ fn the_ingredient_is_still_refused_in_the_emitter() {
     );
 }
 
-/// A plain fs program builds (through the p1 fs service, since #2742).
 const SERVED: &str = r#"import fs
 
 effect fn main() -> Unit = {
@@ -82,7 +61,6 @@ fn check_target_wasm_reports_the_wall_as_e082() {
         return;
     }
     let src = write("typedhole.almd", WALLED);
-    // The native check stays clean: E082 is a wasm-route verdict.
     let o = Command::new(almide_bin()).args(["check", src.to_str().unwrap()]).output().expect("spawn");
     assert!(o.status.success(), "the native check must stay clean:\n{}", String::from_utf8_lossy(&o.stderr));
 
@@ -102,7 +80,6 @@ fn check_target_wasm_reports_the_wall_as_e082() {
     assert!(!log.contains("incumbent"), "there is no second leg to name:\n{log}");
     assert!(!log.contains("No errors found"), "a refused route is not a clean check:\n{log}");
 
-    // The build path carries the same code (the backstop).
     let o = Command::new(almide_bin())
         .args(["build", src.to_str().unwrap(), "--target", "wasm", "-o", "/dev/null"])
         .output()

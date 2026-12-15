@@ -1,12 +1,4 @@
-// ── display.rs, the map arm ──
-//
-// include!-spliced into `display.rs` at module level (the 800-line file
-// discipline): map display (`["k": v, …]`, `[:]` when empty), the display
-// engine's one map-shaped arm. The imports are display.rs's own.
-
 impl Emitter<'_> {
-    /// Map display (`["k": v, …]`, `[:]` when empty) — split from
-    /// `emit_display_at` for the complexity budget.
     fn emit_display_map(&mut self, kh: ETy, vh: ETy, ir: Option<&Ty>, path: &mut Vec<u32>) -> Result<(), EmitError> {
                 let (k, v) = (self.types.el(kh), self.types.el(vh));
                 let (koff, voff, esz) = crate::collections::entry_layout(k, v);

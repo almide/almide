@@ -67,26 +67,10 @@ pub fn link_ir(ir: &mut IrProgram) {
 /// reorder what it cannot spell) while making the gate insertion point explicit
 /// rather than implicit in a hand-copied sequence.
 pub fn optimize_half(ir: &mut IrProgram) {
-    // The exit-code range rule, BEFORE the optimizer so the guard it inserts is
-    // folded and DCE'd like any other branch (a literal out-of-range code
-    // collapses to the abort arm). Here rather than in a consumer because every
-    // leg must see the SAME rule: four hand-written checks would be four rules
-    // that agree today. See `almide_ir::exit_code` for why 0..=255, and where the
-    // preview-1 build's 126..=255 wall lives instead (#2303, #2780).
     almide_ir::exit_code::guard_exit_codes(ir);
-    // A diverging operand ends its expression (#3144): the operands to its
-    // left run as statements, then it aborts. After the exit guard, whose
-    // replacement is itself a diverging block an operand may hold.
     almide_ir::diverge::cut_diverging_operands(ir);
     almide_optimize::optimize::optimize_program(ir);
-    // A `guard let` exit nested in an operand binds ahead of its statement
-    // (#4678), after the optimizer so nothing sinks it back: no leg then
-    // holds a half-built literal or argument list across the return.
     almide_ir::exit_anf::hoist_value_exits(ir);
-    // The address-hold rule (C-376, #4153): a let-bound address of a `var`
-    // holds the block it points into for the binding's scope, on every leg.
-    // After the optimizer, so DCE never sees the hold (it is read once, by
-    // the address op, and must stay a distinct binding).
     almide_ir::addr_hold::hold_address_blocks(ir);
     almide_ir::reclassify_top_lets(ir);
 }
@@ -95,9 +79,6 @@ pub fn optimize_half(ir: &mut IrProgram) {
 /// linker sees the monomorphized call graph.
 pub fn link_half(ir: &mut IrProgram) {
     almide_optimize::mono::monomorphize(ir);
-    // After mono, so a generic caller (`http.decode_json[T]`) names its
-    // concrete `T.decode_strict`: an `@on_demand` derive nothing reaches is
-    // dropped, on every leg alike.
     almide_optimize::on_demand::prune_unreached(ir);
     almide_frontend::ir_link::ir_link(ir);
 }

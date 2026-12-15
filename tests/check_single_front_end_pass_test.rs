@@ -1,10 +1,3 @@
-//! `almide check` runs the front end once (#4187). With user modules it used
-//! to check the program, then parse, resolve and check every source a second
-//! time from disk to lower the whole program for its gates (E109, the
-//! project permissions). The whole-program IR is now lowered in the same
-//! pass, so a program split into a module lexes exactly one more source than
-//! the same program in one file — before, it lexed every source twice.
-
 use std::process::Command;
 
 fn sources_lexed(dir: &std::path::Path, entry: &str) -> u64 {

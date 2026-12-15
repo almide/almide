@@ -1,6 +1,3 @@
-//! Structural equality lowering — split from emitter.rs for the
-//! complexity budget.
-
 use almide_ir::{BinOp, IrExpr};
 use wasm_encoder::{BlockType, ValType};
 
@@ -8,17 +5,6 @@ use crate::emitter::Emitter;
 use crate::types_table::NamedDef;
 use crate::*;
 
-/// Whether [`Emitter::emit_val_eq`] has a lowering for a value of `ty`: the
-/// one question every equality-needing op asks (`list.unique`, `list.dedup`,
-/// `list.index_of` / `list.contains`, a deep set or map key scan) before it
-/// compares elements, so each one admits exactly the shapes `==` compares.
-/// #4578: those ops each kept their own list of element shapes, and a list
-/// that left out `Set` walled `list.unique` over a `List[Set[String]]` while
-/// `a == b` on the same two sets lowered. A component of a compound shape is
-/// answered by the recursive comparison itself.
-///
-/// The match is exhaustive on purpose: a new `SliceTy` variant must say here
-/// whether it has equality, and the arms mirror `emit_val_eq_level`'s.
 pub(crate) fn has_structural_eq(ty: SliceTy) -> bool {
     match ty {
         SliceTy::Scalar(_)
@@ -36,9 +22,6 @@ pub(crate) fn has_structural_eq(ty: SliceTy) -> bool {
 }
 
 impl Emitter<'_> {
-    /// Comparison operators — Int ordering, and equality over ints,
-    /// bools, and byte-equal blocks (strings, List[Int/Bool]).
-    /// List[String] holds addresses — identity is NOT equality: refused.
     pub(crate) fn lower_cmp(
         &mut self,
         op: BinOp,
@@ -49,7 +32,6 @@ impl Emitter<'_> {
         if matches!(op, Lt | Gt | Lte | Gte) {
             return self.lower_order_cmp(op, left, right);
         }
-        // #4610: `x % 2^k == 0` is a low-bits test (rem_test.rs).
         if let Some(t) = self.try_lower_rem_zero_test(op, left, right)? {
             return Ok(t);
         }
@@ -62,21 +44,10 @@ impl Emitter<'_> {
         Ok(BOOL)
     }
 
-    /// Structural equality: `[a, b]` on the stack -> i32 verdict.
-    /// Byte-equality only where payload bytes ARE the values (strings,
-    /// bytes, Int/Bool lists); address-carrying elements compare
-    /// ELEMENT-WISE (byte-compare would be an identity test).
     pub(crate) fn emit_val_eq(&mut self, ty: SliceTy) -> Result<(), EmitError> {
         self.emit_val_eq_at(ty, &mut Vec::new())
     }
 
-    /// The recursive core: `path` carries the Named types currently being
-    /// inlined — a CYCLE (recursive type) is cut with a call to the
-    /// runtime-recursive `$named_eq_<ti>` helper (the display doctrine).
-    /// #3450: a comparison whose inlined shape would hold more i32 slots
-    /// than the pool has left becomes a CALL to an outlined
-    /// `(a, b) -> i32` helper on a fresh pool, so nesting depth is bounded
-    /// by nothing but the type itself.
     pub(crate) fn emit_val_eq_at(
         &mut self,
         ty: SliceTy,
@@ -89,8 +60,6 @@ impl Emitter<'_> {
         self.emit_val_eq_level(ty, path)
     }
 
-    /// The outlined comparison: `[a, b]` on the stack -> a call to the
-    /// `$named_eqty_<ety>` helper whose body is ONE inlined level of `ty`.
     fn emit_eq_outlined(&mut self, ty: SliceTy) -> Result<(), EmitError> {
         use crate::work::NamedOp;
         let ti = self.types.intern(ty).index() as u32;
@@ -106,8 +75,6 @@ impl Emitter<'_> {
         Ok(())
     }
 
-    /// `[a, b]` f64 on the stack -> the collection key equality's verdict
-    /// (ALS-C11): `a == b`, or both NaN.
     fn emit_f64_key_eq(&mut self) -> Result<(), EmitError> {
         let hb = self.hold_f64()?;
         let ha = self.hold_f64()?;
@@ -130,9 +97,6 @@ impl Emitter<'_> {
         Ok(())
     }
 
-    /// How many i32 holds inlining `ty`'s comparison keeps live at its
-    /// deepest point (mirrors the hold counts of `emit_val_eq_level` and
-    /// its splits; a Named on `path` is already a call and holds none).
     fn eq_hold_need(&self, ty: SliceTy, path: &mut Vec<u32>) -> u32 {
         match ty {
             SliceTy::List(h) => match self.types.el(h) {
@@ -173,8 +137,6 @@ impl Emitter<'_> {
         fields.iter().map(|(t, _)| self.eq_hold_need(*t, path)).max().unwrap_or(0)
     }
 
-    /// One inlined level of `ty`'s comparison; every component recurses
-    /// through `emit_val_eq_at` (which may outline it).
     pub(crate) fn emit_val_eq_level(
         &mut self,
         ty: SliceTy,
@@ -194,8 +156,6 @@ impl Emitter<'_> {
             STR | SliceTy::Scalar(Scalar::Bytes) => {
                 self.f.instructions().call(F_STR_EQ);
             }
-            // Deep structural Value equality via the recursive helper
-            // (tags, IEEE floats, in-order arrays/objects).
             SliceTy::Value => {
                 let ti = self.types.tuple(vec![STR, SliceTy::Value]);
                 let def = self.types.tuple_def(ti);
@@ -221,9 +181,6 @@ impl Emitter<'_> {
             SliceTy::List(h) => self.emit_list_eq(h, path)?,
             SliceTy::Option(h) => self.emit_option_eq(h, path)?,
             SliceTy::Result(o, er) => {
-                // Tags must agree; the ACTIVE side's payload compares
-                // (recursive) — ok vs ok through el(o), err vs err
-                // through el(er).
                 let (ot, et) = (self.types.el(o), self.types.el(er));
                 let hb = self.hold_i32()?;
                 let ha = self.hold_i32()?;
@@ -272,7 +229,6 @@ impl Emitter<'_> {
                 }
             }
             SliceTy::Tuple(id) => {
-                // Field-wise AND, each field recursing through emit_val_eq.
                 let fields = self.types.tuple_def(id).fields;
                 let hb = self.hold_i32()?;
                 let ha = self.hold_i32()?;
@@ -292,9 +248,6 @@ impl Emitter<'_> {
                 self.release_i32();
                 self.release_i32();
             }
-            // Order-INSENSITIVE map equality (native AlmideMap PartialEq):
-            // same entry count, then every a-entry's key scans in b with
-            // an equal value (recursive through emit_val_eq).
             SliceTy::Map(kh, vh) => {
                 let (kt, vt) = (self.types.el(kh), self.types.el(vh));
                 let scan = self.keyed_find(kt)?;
@@ -352,8 +305,6 @@ impl Emitter<'_> {
                     self.release_i32();
                 }
             }
-            // Order-insensitive set equality: same count (dedup makes the
-            // count the cardinality), then every a-member scans in b.
             SliceTy::Set(h) => {
                 let et = self.types.el(h);
                 let scan = self.keyed_find(et)?;
@@ -403,9 +354,6 @@ impl Emitter<'_> {
         Ok(())
     }
 
-    /// Element-wise list equality (recursive): same len, then every
-    /// element equal under `emit_val_eq`. Five holds per nesting level;
-    /// the pool bound turns absurd nesting into an honest refusal.
     fn emit_list_eq(&mut self, h: ETy, path: &mut Vec<u32>) -> Result<(), EmitError> {
         let el = self.types.el(h);
         let stride = el.slot_size() as i32;
@@ -423,7 +371,6 @@ impl Emitter<'_> {
             i.i32_const(0);
             i.else_();
             i.i32_const(1).local_set(verdict);
-            // cur walks a's payload; b's element is at (cur - a + b).
             i.local_get(ha).i32_const(almide_layout::PAYLOAD as i32).i32_add().local_set(cur);
             i.local_get(cur).local_get(ha).i32_load(len_memarg()).i32_add().local_set(end);
             i.block(BlockType::Empty).loop_(BlockType::Empty);
@@ -458,9 +405,7 @@ impl Emitter<'_> {
         Ok(())
     }
 
-    /// Named (record/variant) equality (split from emit_val_eq for the complexity budget).
     pub(crate) fn emit_named_eq(&mut self, ti: u32, path: &mut Vec<u32>) -> Result<(), EmitError> {
-
                 enum Shape {
                     Record(Vec<(SliceTy, u32)>),
                     UnitVariant,
@@ -488,7 +433,6 @@ impl Emitter<'_> {
                 };
                 match shape {
                     Shape::UnitVariant => {
-                        // Unit-case variants: the tag IS the value.
                         let m = slot_memarg(almide_layout::SUM_TAG);
                         let hb = self.hold_i32()?;
                         self.f.instructions().local_set(hb);
@@ -500,7 +444,6 @@ impl Emitter<'_> {
                         self.release_i32();
                     }
                     Shape::Variant(cases) => {
-                        // tags equal AND (dispatch by tag → field-wise).
                         let hb = self.hold_i32()?;
                         let ha = self.hold_i32()?;
                         let m = slot_memarg(almide_layout::SUM_TAG);
@@ -515,8 +458,6 @@ impl Emitter<'_> {
                         self.f.instructions().else_();
                         let payload: Vec<_> =
                             cases.iter().enumerate().filter(|(_, (_, fs))| !fs.is_empty()).collect();
-                        // if tag==A { fields-A } else if tag==B { fields-B }
-                        // … else { 1 } (a unit case: tag equality settled it).
                         for (case, (tag, fields)) in &payload {
                             self.f.instructions().local_get(ha).i32_load(m);
                             self.fw_tag(SliceTy::Named(ti));
@@ -527,9 +468,6 @@ impl Emitter<'_> {
                                 self.f.instructions().if_(BlockType::Result(ValType::I32));
                                 self.f.instructions().local_get(ha);
                                 self.load_ty_slot(*fty, *off);
-                                // The left block's read sits under its own tag test; the
-                                // right block's is covered by the tags-equal test only, which
-                                // the byte check does not follow, so it stays unrecorded.
                                 self.fw_field(SliceTy::Named(ti), Some(*case), pos);
                                 self.f.instructions().local_get(hb);
                                 self.load_ty_slot(*fty, *off);
@@ -542,7 +480,7 @@ impl Emitter<'_> {
                         for _ in &payload {
                             self.f.instructions().end();
                         }
-                        self.f.instructions().end(); // the tags-differ if
+                        self.f.instructions().end();
                         self.release_i32();
                         self.release_i32();
                     }
@@ -571,12 +509,7 @@ impl Emitter<'_> {
 }
 
 impl Emitter<'_> {
-    /// Option equality — split from `emit_val_eq_at` for the complexity
-    /// budget. Null-ness must agree; both-null is equal; both-some
-    /// compares the payload (recursive).
     fn emit_option_eq(&mut self, h: ETy, path: &mut Vec<u32>) -> Result<(), EmitError> {
-                // Null-ness must agree; both-null is equal; both-some
-                // compares the payload (recursive).
                 let et = self.types.el(h);
                 let hb = self.hold_i32()?;
                 let ha = self.hold_i32()?;
@@ -603,22 +536,13 @@ impl Emitter<'_> {
 }
 
 impl Emitter<'_> {
-    /// The four ordering operators — split from `lower_cmp` for the
-    /// complexity budget. C-179: a UInt64 operand's slot is a u64 bit
-    /// pattern, so ordering reads it UNSIGNED.
     fn lower_order_cmp(&mut self, op: BinOp, left: &IrExpr, right: &IrExpr) -> Result<SliceTy, EmitError> {
-        // C-179: a UInt64 operand's slot is a u64 bit pattern —
-        // ordering reads it UNSIGNED.
         let unsigned = crate::binop::is_uint64(&left.ty) || crate::binop::is_uint64(&right.ty);
         let lt = self.lower(left, None)?;
         self.lower(right, Some(lt))?;
         match lt {
             INT | BOOL => self.emit_order_int_bool(lt, op, unsigned),
             FLOAT | STR => self.emit_order_float_str(lt, op),
-            // #4036: a tuple / list / option / record operand orders
-            // structurally (lexicographic over fields and elements, the
-            // shorter list first on a shared prefix) — the type-directed
-            // compare `list.sort` already uses, read against zero.
             other => {
                 self.emit_val_cmp(other)?;
                 self.emit_sign_order(op);
@@ -627,8 +551,6 @@ impl Emitter<'_> {
         Ok(BOOL)
     }
 
-    /// `[verdict: i32]` whose sign orders `a` against `b` -> the i32 verdict
-    /// of `a op b`.
     fn emit_sign_order(&mut self, op: BinOp) {
         use BinOp::*;
         let mut i = self.f.instructions();
@@ -641,7 +563,6 @@ impl Emitter<'_> {
         };
     }
 
-    /// Int (signed/unsigned by C-179) and Bool (false < true) ordering.
     fn emit_order_int_bool(&mut self, lt: SliceTy, op: BinOp, unsigned: bool) {
         use BinOp::*;
         let mut i = self.f.instructions();
@@ -661,8 +582,6 @@ impl Emitter<'_> {
         };
     }
 
-    /// Float (IEEE compares) and String (byte-lexicographic with length
-    /// tiebreak via the shared $str_cmp) ordering.
     fn emit_order_float_str(&mut self, lt: SliceTy, op: BinOp) {
         use BinOp::*;
         let mut i = self.f.instructions();

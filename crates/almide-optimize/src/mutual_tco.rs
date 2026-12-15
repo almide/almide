@@ -1,45 +1,3 @@
-//! MUTUAL tail-call elimination on the SHARED IR (#1043) — one rewrite, every
-//! consumer: the v0 Rust codegen, the v1 trust-spine native render, the v1
-//! wasm render and almide-interp all consume `monomorphize`'s output, so a
-//! tail-call SCC collapsed HERE is loop-shaped for all four by construction.
-//! (The previous spelling lived in almide-codegen's TailCallOpt pass, which
-//! only the v0 leg ran — the DEFAULT native path kept plain calls and its
-//! termination kept hanging off LLVM's opt-level, the exact dependence #1043
-//! objects to.)
-//!
-//! Each tail-call SCC of size >= 2 collapses into ONE dispatcher:
-//!
-//!   fn __mutual_tco_<n>_<first>(tag: Int, <member-0 slots>, <member-1 slots>, …) -> R {
-//!     var __mt_running = true
-//!     var __mt_result: R = <zero>
-//!     while __mt_running {
-//!       if tag == 0 { <body-0> } else { <body-1> }
-//!     }
-//!     __mt_result
-//!   }
-//!
-//! where a member body's tail call `g(args)` becomes `{ temps = args; g's
-//! slots = temps; tag = g }` (the arm then simply ends — the loop re-checks
-//! and dispatches), and a base-case tail becomes `{ __mt_result = v;
-//! __mt_running = false }`. NO `break`/`continue` and no `while true`: the
-//! running-flag state machine is exactly the scalar-loop subset the v1 MIR
-//! `while` lowering executes (Int/Bool cond, SetLocal-carried scalar state),
-//! so the trust spine needs no new op, no new cert letter and no
-//! verify_ownership change to run it.
-//!
-//! Every member becomes a THIN WRAPPER `f(a, b) = __mutual_tco_…(k, …, a, b,
-//! …)` passing zero-literals in the other members' slots. The wrappers
-//! preserve every external surface — non-tail call sites, function values,
-//! exports — so any shape this pass does NOT rewrite (a call under `?`, a
-//! call in non-tail position) still calls the wrapper and stays semantically
-//! correct; it merely keeps its stack frame. Safe-by-default.
-//!
-//! SCOPE (v1): ALL-SCALAR groups — every member's params and the
-//! (necessarily shared) return type are Int/Float/Bool. Scalars are Copy: no
-//! borrow preservation, no per-iteration RcDec, no clone/move census. Heap-
-//! typed groups keep today's shape (v0: plain calls at the pinned opt-level;
-//! v1 wasm: per-fn `return_call`, C-178).
-
 use std::collections::{HashMap, HashSet};
 
 use almide_ir::{
@@ -48,7 +6,6 @@ use almide_ir::{
 };
 use almide_lang::types::Ty;
 
-/// Scalar gate: params AND the return type must be one of these.
 fn scalar(ty: &Ty) -> bool {
     matches!(ty, Ty::Int | Ty::Float | Ty::Bool)
 }
@@ -60,29 +17,12 @@ fn candidate(f: &IrFunction) -> bool {
         && f.extern_attrs.is_empty()
         && f.export_attrs.is_empty()
         && !f.has_attrs_besides_effect_origin()
-        // Module-qualified names (stdlib splices, linked module fns) render
-        // through a prefix scheme this pass does not participate in.
         && !f.name.as_str().contains('.')
         && scalar(&f.ret_ty)
         && f.params.iter().all(|p| scalar(&p.ty))
-        // A `mut` parameter is the CALLER's variable (the keyword is
-        // authoritative — `pass_borrow_inference_ownership::param_borrow`).
-        // The merged dispatcher owns its frame slots by construction
-        // (`dispatcher_params` builds every slot `borrow: Own, is_mut: false`),
-        // so a member with a `mut` param loses the write-back: native failed to
-        // compile the dispatcher (E0425 on the substituted-away param) and the
-        // wasm leg printed the entry value instead of the mutated one. Leave
-        // such a group in plain mutual recursion, which answers correctly on
-        // both targets; the group merely keeps its stack frames (#2293's
-        // family, the mutual cell). Removing this clause turns
-        // `spec/lang/tco_test.almd` and
-        // `spec/wasm_cross/mut_param_tail_recursion.almd` red on every leg.
         && f.params.iter().all(|p| !p.is_mut)
 }
 
-/// Collect fn names called in TAIL position (body root; If arms; Match arm
-/// bodies; a Block's trailing expr). Everything else is by definition not a
-/// tail call and is left for the wrappers to serve.
 fn collect_tail_callees(expr: &IrExpr, out: &mut HashSet<almide_base::intern::Sym>) {
     match &expr.kind {
         IrExprKind::Call { target: CallTarget::Named { name }, .. } => {
@@ -100,11 +40,6 @@ fn collect_tail_callees(expr: &IrExpr, out: &mut HashSet<almide_base::intern::Sy
         IrExprKind::Block { expr: Some(tail), .. } => {
             collect_tail_callees(tail, out);
         }
-        // Explicit-preserve (traversal-totality): every remaining variant is
-        // BY DEFINITION not a tail position — a call under any of these keeps
-        // its stack frame and (after the rewrite) targets the member's
-        // wrapper, which is the conservative-correct default for a variant
-        // added later.
         IrExprKind::Call { .. } | IrExprKind::ResultOk { .. }
         | IrExprKind::Block { .. }
         | IrExprKind::TailCall { .. } | IrExprKind::RuntimeCall { .. }
@@ -136,10 +71,6 @@ fn collect_tail_callees(expr: &IrExpr, out: &mut HashSet<almide_base::intern::Sy
     }
 }
 
-/// Tarjan strongly-connected components over the tail-call edges, iterative
-/// (an explicit stack — the input is user code, so no recursion budget is
-/// assumed). Only size >= 2 groups are rewritten; size-1 self-loops belong to
-/// the per-fn TCO the codegen legs already run.
 fn sccs(n: usize, edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
     let mut t = Tarjan::new(n);
     for root in 0..n {
@@ -158,8 +89,6 @@ struct NodeState {
     visited: bool,
 }
 
-/// Tarjan's running state: per-node marks, the DFS counter, the component
-/// stack, and the components closed so far.
 struct Tarjan {
     node: Vec<NodeState>,
     counter: u32,
@@ -177,8 +106,6 @@ impl Tarjan {
         }
     }
 
-    /// One DFS tree, driven by an EXPLICIT stack of `(node, edge cursor)` —
-    /// the input is user code, so no recursion budget is assumed.
     fn walk(&mut self, root: usize, edges: &[Vec<usize>]) {
         let mut work: Vec<(usize, usize)> = vec![(root, 0)];
         while let Some(&mut (v, ref mut cursor)) = work.last_mut() {
@@ -199,7 +126,6 @@ impl Tarjan {
         }
     }
 
-    /// First visit of `v`: stamp its index/lowlink and push it on the component stack.
     fn enter(&mut self, v: usize) {
         self.node[v].visited = true;
         self.node[v].index = self.counter;
@@ -209,8 +135,6 @@ impl Tarjan {
         self.stack.push(v);
     }
 
-    /// `v`'s edges are exhausted: propagate its lowlink to its DFS parent, and
-    /// if `v` is a component root, pop that component off the stack.
     fn close(&mut self, v: usize, parent: Option<usize>) {
         if let Some(p) = parent {
             self.node[p].lowlink = self.node[p].lowlink.min(self.node[v].lowlink);
@@ -297,8 +221,6 @@ pub fn run_mutual_tco(program: &mut IrProgram) {
             continue;
         }
         let fis: Vec<usize> = scc.iter().map(|&d| members[d]).collect();
-        // A tail call returns the callee's result unchanged, so intra-SCC ret
-        // types agree by construction — but verify rather than trust.
         let ret_ty = functions[fis[0]].ret_ty.clone();
         if !fis.iter().all(|&i| functions[i].ret_ty == ret_ty) {
             continue;
@@ -308,27 +230,15 @@ pub fn run_mutual_tco(program: &mut IrProgram) {
     }
 }
 
-/// The dispatcher's control vars plus the per-member parameter slots and jump
-/// temps — everything the SCC rewrite threads through its phases.
 struct SccFrame {
-    /// Which member's arm runs on the next loop turn.
     tag: VarId,
-    /// The `while` guard; a base case clears it.
     running: VarId,
-    /// The value the dispatcher finally returns.
     result: VarId,
-    /// Member k's dispatcher-param slots, reassigned on every jump.
     slots: Vec<Vec<(VarId, Ty)>>,
-    /// Member k's jump temps, bound before the slot assigns so an arg that
-    /// reads several current slots sees their pre-jump values — simultaneous
-    /// assignment.
     temps: Vec<Vec<(VarId, Ty)>>,
 }
 
 impl SccFrame {
-    /// Allocate every var the rewrite needs. Slot/temp names carry the MEMBER
-    /// INDEX: `is_even(n)` and `is_odd(n)` must NOT both render a param `n`
-    /// (the E0415 duplicate-binder class).
     fn alloc(
         var_table: &mut VarTable,
         functions: &[IrFunction],
@@ -370,7 +280,6 @@ impl SccFrame {
         SccFrame { tag, running, result, slots, temps }
     }
 
-    /// The dispatcher's signature: the tag, then every member's slots in order.
     fn dispatcher_params(&self, var_table: &VarTable) -> Vec<IrParam> {
         let own = |var: VarId, ty: Ty| IrParam {
             var,
@@ -430,8 +339,6 @@ fn rewrite_scc(
     functions.push(dispatcher);
 }
 
-/// Each member's body with its params substituted by its own slots, then its
-/// tail positions rewritten to jumps / base cases.
 fn member_arm_bodies(
     functions: &[IrFunction],
     fis: &[usize],
@@ -451,8 +358,6 @@ fn member_arm_bodies(
         .collect()
 }
 
-/// `if tag == 0 { arm0 } else if tag == 1 { arm1 } else { armN }` — the last
-/// member rides the final else, so the chain is total without a trap arm.
 fn tag_dispatch_chain(mut arm_bodies: Vec<IrExpr>, tag_var: VarId) -> IrExpr {
     let mut chain = arm_bodies.pop().expect("scc has >= 2 members");
     for (k, arm) in arm_bodies.into_iter().enumerate().rev() {
@@ -476,7 +381,6 @@ fn tag_dispatch_chain(mut arm_bodies: Vec<IrExpr>, tag_var: VarId) -> IrExpr {
     chain
 }
 
-/// `{ var running = true; var result = 0; while running { <chain> }; result }`.
 fn dispatcher_body(chain: IrExpr, frame: &SccFrame, ret_ty: &Ty) -> IrExpr {
     let while_expr = IrExpr {
         kind: IrExprKind::While {
@@ -506,8 +410,6 @@ fn dispatcher_body(chain: IrExpr, frame: &SccFrame, ret_ty: &Ty) -> IrExpr {
     }
 }
 
-/// Members become thin wrappers: own args in own slots, zero-literals in the
-/// others (never read before the entry arm assigns or jumps away).
 fn retarget_members_to_dispatcher(
     functions: &mut [IrFunction],
     fis: &[usize],
@@ -540,12 +442,6 @@ fn retarget_members_to_dispatcher(
     }
 }
 
-/// Rewrite a member body's TAIL positions: an intra-SCC call becomes the
-/// slot-assign jump, everything else becomes the result-and-halt base case.
-/// Any shape not named here is a base case, and a base case containing a
-/// member call still calls that member's WRAPPER — correct by construction,
-/// merely un-optimized — so the catch-all is safe against future IrExprKind
-/// growth (it moves the whole expr into the output, dropping nothing).
 fn rewrite_tail(
     expr: IrExpr,
     member_idx: &HashMap<almide_base::intern::Sym, usize>,
@@ -610,11 +506,6 @@ fn rewrite_tail(
     }
 }
 
-/// `f → g(args)` in tail position: bind g's temps from the args (all reads
-/// see pre-jump slot values), move the temps into g's slots, set the tag.
-/// The arm then ends; the running loop re-checks and dispatches on the new
-/// tag — no `continue` needed, which is what keeps the dispatcher inside the
-/// scalar-loop subset every backend already executes.
 fn emit_jump(target: usize, args: Vec<IrExpr>, frame: &SccFrame) -> IrExpr {
     let mut stmts: Vec<IrStmt> = Vec::new();
     for (i, arg) in args.into_iter().enumerate() {

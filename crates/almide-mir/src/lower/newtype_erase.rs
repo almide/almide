@@ -1,55 +1,26 @@
-/// TRANSPARENT-NEWTYPE ERASURE (a pre-lowering program pass): `mod type SafeHtml =
-/// String` is a purely NOMINAL wrapper — the frontend rejects every operation that
-/// could observe the wrapper at runtime (direct `println`, arithmetic, off-type
-/// passing), so by IR time the newtype exists ONLY as (1) `Ty::Named(name, [])`
-/// tags, (2) a 1-arg ctor CALL `SafeHtml(s)` (which would render as an unlinked
-/// `$SafeHtml` — an honest wall), and (3) a 1-arg ctor PATTERN `SafeHtml(s) => …`.
-/// Erase all three to the inner type: the value IS its payload (v0's runtime is the
-/// same `#[repr(transparent)]` story), equality/print/drop all follow the inner ty.
-/// Alias CHAINS (`type A = B; type B = String`) resolve to a fixpoint first.
-/// GENERIC aliases keep their decl (the target mentions type params) — untouched.
-/// Runs on the WHOLE linked program (pipeline + classify — desugar-before-both:
-/// the caps `mir == ir` count sees the erased tree on BOTH sides by construction).
-/// The self-host STDLIB opaque-nominal rep table of [`erase_transparent_newtypes`]
-/// — verbatim move (each entry is an independent `if !declared.contains(name) {
-/// map.insert(...) }` gate; none reads another's insert, so they are a pure
-/// name-router with no shared state to thread).
 fn seed_selfhost_newtype_reps(
     map: &mut std::collections::HashMap<String, almide_lang::types::Ty>,
     declared: &std::collections::HashSet<&str>,
 ) {
     use almide_lang::types::Ty;
-    // Path — value.Path's self-host rep is json_path.almd's List[String] of
-    // segments (#4220); value.almd's own List[(Bool, String, Int)] body is the
-    // native one, and the two never meet (Path is opaque outside value).
     if !declared.contains("Path") {
         map.insert(
             "Path".to_string(),
             Ty::Applied(almide_lang::types::constructor::TypeConstructorId::List, vec![Ty::String].into()),
         );
     }
-    // HttpResponse — the self-host rep is `[status, body, k1, v1, …]`
-    // (stdlib/http_response.almd, the same List[String] discipline).
     if !crate::lower::owned_tco_slots() && !declared.contains("HttpResponse") {
         map.insert(
             "HttpResponse".to_string(),
             Ty::Applied(almide_lang::types::constructor::TypeConstructorId::List, vec![Ty::String].into()),
         );
     }
-    // HttpRequest — the self-host rep is `[method, target, body, nh, k1, v1,
-    // …, p1, v1, …]` (stdlib/http_request.almd, #2588).
     if !crate::lower::owned_tco_slots() && !declared.contains("HttpRequest") {
         map.insert(
             "HttpRequest".to_string(),
             Ty::Applied(almide_lang::types::constructor::TypeConstructorId::List, vec![Ty::String].into()),
         );
     }
-    // FileStat — the fs.stat Ok payload. Its decl lives in the BUNDLED stdlib fs module,
-    // which `source_to_ir` skips (defs come from the self-host registry), so the nominal
-    // `Named(FileStat)` never reaches `record_layouts` and a `meta.size` member read walls.
-    // Erase it to the STRUCTURAL record (the SAME field order stdlib/fs.almd declares and
-    // stdlib/fs_stat.almd constructs — `aggregate_field_tys` resolves a `Ty::Record`
-    // without any registry), so member reads land on the right uniform slots.
     if !declared.contains("FileStat") {
         use almide_lang::intern::sym;
         map.insert(
@@ -64,24 +35,11 @@ fn seed_selfhost_newtype_reps(
             },
         );
     }
-    // Compute / Duration — the ADR-0001 S2 time types. Their VALUES erase to
-    // i64 nanoseconds at frontend lowering (`lower_time_ctor` / the saturating
-    // time algebra), but a let-bound budget (`let b = compute.ms(n)`) still
-    // carries the checker's nominal tag; left alone, `repr_of` reads the tag
-    // as a heap Ptr (i32 slot) while the stored value is the erased i64 — a
-    // validate-time i64/i32 mismatch. The tag erases HERE, after the checker's
-    // clock firewall has done its job, never before.
     for (_, time_ty) in almide_lang::time_units::TIME_MODULES {
         if !declared.contains(time_ty) {
             map.insert((*time_ty).to_string(), almide_lang::types::Ty::Int);
         }
     }
-    // ProcessStatus — the process stdlib record (stdlib/process.almd). Its decl lives in
-    // the BUNDLED stdlib module `source_to_ir` skips, so an ANNOTATED literal
-    // (`let s: process.ProcessStatus = { code: …, stdout: …, stderr: … }`) carried an
-    // unresolvable `Named(ProcessStatus)` — the construct declined and every member read
-    // walled (the process_named_type walls). Erase it to the STRUCTURAL record (the same
-    // field order the decl declares), the exact FileStat treatment above.
     if !declared.contains("ProcessStatus") {
         use almide_lang::intern::sym;
         map.insert(
@@ -97,13 +55,6 @@ fn seed_selfhost_newtype_reps(
     }
 }
 
-
-/// The eraser's read-only substitution context — hoisted to module scope (was
-/// a local `struct`/`impl` nested in [`erase_transparent_newtypes`]) so the
-/// sequential-phase helpers below ([`build_newtype_substitution_map`],
-/// [`erase_newtypes_in_program_body`]) can share it without threading it as a
-/// closure. Depends on nothing local to the caller (`map` is a plain
-/// borrowed field), so hoisting is a pure move, no behavior change.
 struct NewtypeEraser<'a> {
     map: &'a std::collections::HashMap<String, almide_lang::types::Ty>,
 }
@@ -114,8 +65,6 @@ impl NewtypeEraser<'_> {
 }
 impl almide_ir::visit_mut::IrMutVisitor for NewtypeEraser<'_> {
     fn visit_expr_mut(&mut self, e: &mut almide_ir::IrExpr) {
-        // Patterns are erased against their subject's type BEFORE the walk
-        // substitutes it away (#4275).
         if let almide_ir::IrExprKind::Match { subject, arms } = &mut e.kind {
             for arm in arms.iter_mut() {
                 self.erase_newtype_pattern(&mut arm.pattern, Some(&subject.ty));
@@ -147,11 +96,6 @@ impl almide_ir::visit_mut::IrMutVisitor for NewtypeEraser<'_> {
     }
 }
 impl NewtypeEraser<'_> {
-    /// Is a constructor `name` at a position typed `ty` the newtype `name`'s
-    /// own constructor? The table is keyed by the bare type name, while a
-    /// user's variant may spell a case the same way — `| Path(String)` beside
-    /// `value`'s `mod type Path` (#4275): the position's type decides. A
-    /// position whose type is not known keeps the name's reading.
     fn is_newtype_ctor_at(&self, name: &str, ty: Option<&almide_lang::types::Ty>) -> bool {
         use almide_lang::types::Ty;
         self.map.contains_key(name)
@@ -161,9 +105,6 @@ impl NewtypeEraser<'_> {
             }
     }
 
-    /// The 1-arg newtype ctor PATTERN always matches — it IS the inner
-    /// pattern. `ty` is the type of the value the pattern meets (pre-erasure),
-    /// carried down through the shapes whose sub-position type is evident.
     fn erase_newtype_pattern(&self, p: &mut almide_ir::IrPattern, ty: Option<&almide_lang::types::Ty>) {
         use almide_ir::IrPattern;
         use almide_lang::types::Ty;
@@ -205,10 +146,6 @@ impl NewtypeEraser<'_> {
     }
 }
 impl NewtypeEraser<'_> {
-    /// `visit_expr_mut`'s Lambda-param-type substitution — extracted (one of
-    /// 3 independent phases run in sequence on the SAME `e`, each re-reading
-    /// `e.kind` fresh; none depends on another's outcome except through `e`
-    /// itself, which each phase already re-checks). No behavior change.
     fn subst_lambda_param_tys(&self, e: &mut almide_ir::IrExpr) {
         if let almide_ir::IrExprKind::Lambda { params, .. } = &mut e.kind {
             for (_, ty) in params.iter_mut() {
@@ -217,10 +154,6 @@ impl NewtypeEraser<'_> {
         }
     }
 
-    /// The 1-arg newtype ctor CALL is the payload itself (same block, same
-    /// ownership — the arg was already erased/visited by the caller).
-    /// `declared` is the call's type before erasure: a construction the
-    /// checker typed as another type's case is that case (#4275).
     fn erase_newtype_ctor_call(&self, e: &mut almide_ir::IrExpr, declared: &almide_lang::types::Ty) {
         use almide_ir::{CallTarget, IrExprKind};
         let is_newtype_ctor = matches!(&e.kind,
@@ -234,9 +167,6 @@ impl NewtypeEraser<'_> {
         }
     }
 
-    /// A match REDUCED to one bare-Bind arm by the pattern erasure
-    /// (`match h { SafeHtml(s) => s }` → `match h { s => s }`) is a `let`:
-    /// `{ let s = h; body }`. Count-invariant (subject + body appear once).
     fn erase_unit_bind_match(&self, e: &mut almide_ir::IrExpr) {
         use almide_ir::{IrExpr, IrExprKind, IrPattern, IrStmt};
         let is_unit_bind_match = matches!(&e.kind,
@@ -275,8 +205,6 @@ impl NewtypeEraser<'_> {
     }
 }
 
-/// [`erase_transparent_newtypes`]'s per-`IrFunction` rewrite (hoisted, was a
-/// local fn — needs no local state, a pure move).
 fn rewrite_newtype_erased_fns(
     v: &mut NewtypeEraser<'_>,
     map: &std::collections::HashMap<String, almide_lang::types::Ty>,
@@ -292,11 +220,6 @@ fn rewrite_newtype_erased_fns(
     }
 }
 
-/// Phase 1 of [`erase_transparent_newtypes`]: collect every transparent-alias
-/// mapping (program + module type decls + the self-host opaque-nominal
-/// table) and resolve alias-of-alias chains to a fixpoint. Extracted
-/// verbatim — an empty result short-circuits the caller exactly as the
-/// inlined `if map.is_empty() { return; }` did.
 fn build_newtype_substitution_map(
     program: &almide_ir::IrProgram,
 ) -> std::collections::HashMap<String, almide_lang::types::Ty> {
@@ -319,11 +242,6 @@ fn build_newtype_substitution_map(
     for m in &program.modules {
         collect(&m.type_decls, &mut map);
     }
-    // SELF-HOST REP table: opaque STDLIB nominals whose v1 self-host owns the
-    // representation (`stdlib/json_path.almd` — value.Path = a List[String] of
-    // segments). Publishing the rep here makes every user-side bind/param of the
-    // opaque type route the CORRECT drop (heap_elem_list str). Only when the
-    // program does not declare its own type of the same name.
     let declared: std::collections::HashSet<&str> = program
         .type_decls
         .iter()
@@ -334,8 +252,6 @@ fn build_newtype_substitution_map(
     if map.is_empty() {
         return map;
     }
-    // Resolve alias-of-alias chains to a fixpoint (bounded — a cycle would be a
-    // frontend error; the bound just keeps this total).
     for _ in 0..8 {
         let snapshot = map.clone();
         let mut changed = false;
@@ -353,20 +269,12 @@ fn build_newtype_substitution_map(
     map
 }
 
-/// Phase 2 of [`erase_transparent_newtypes`]: apply the substitution to every
-/// region of the program (top-level functions, then each module's functions
-/// + top-lets, then the program's own top-lets). Each region is disjoint
-/// (writes only its own `program`/`m` field) and reads only the shared
-/// read-only `map`/`v` — the established sequential-phase-decomposition
-/// pattern, no shared mutable accumulator threaded across regions.
 fn erase_newtypes_in_program_body(
     v: &mut NewtypeEraser<'_>,
     map: &std::collections::HashMap<String, almide_lang::types::Ty>,
     program: &mut almide_ir::IrProgram,
 ) {
     use almide_ir::visit_mut::IrMutVisitor;
-    // Captures are lifted from these declarations after erasure. Keep their
-    // types equal to the erased expressions and function signatures.
     for info in &mut program.var_table.entries { info.ty = subst(&info.ty, map); }
     rewrite_newtype_erased_fns(v, map, &mut program.functions);
     let mut modules = std::mem::take(&mut program.modules);
@@ -386,9 +294,6 @@ fn erase_newtypes_in_program_body(
 }
 
 pub fn erase_transparent_newtypes(program: &mut almide_ir::IrProgram) {
-    // While the runtime-backed nominal types are still visible, route their
-    // interpolations to the declared repr (see runtime_backed_interp.rs) —
-    // erasure below turns the self-hosted ones into their carrier.
     rewrite_runtime_backed_interps(program);
     let map = build_newtype_substitution_map(program);
     if map.is_empty() {
@@ -396,38 +301,9 @@ pub fn erase_transparent_newtypes(program: &mut almide_ir::IrProgram) {
     }
     let mut v = NewtypeEraser { map: &map };
     erase_newtypes_in_program_body(&mut v, &map, program);
-    // Other type decls may carry alias-typed fields (a record holding a SafeHtml).
     erase_newtypes_in_type_decls(&mut program.type_decls, &map);
 }
 
-/// INLINE-SUBSTITUTE pure call-bearing GLOBAL initializers at their use sites (a
-/// program-level pre-pass, run right after [`erase_transparent_newtypes`] in BOTH the
-/// pipeline and classify IR construction — desugar-before-both by construction).
-///
-/// `let BANNER = make_banner()` (the #632 / C-077 family) cannot materialize at a USE
-/// site under the count discipline (the reference is a `Var` = 0 IR calls; injecting the
-/// CallFn would breach `mir == ir`), and an eager `__init_globals` prologue is a whole
-/// new count/ownership subsystem. But v0 NATIVE globals are LAZY statics — every use
-/// evaluates the initializer's VALUE — so for a PURE initializer, substituting the init
-/// EXPRESSION at each use site is byte-equivalent (same value each time; v0-wasm's
-/// dependency-sorted eager init is pinned observably equal by C-077). The substitution
-/// happens in the SHARED IR both the lowering and `count_ir_calls` read, so the call
-/// counts stay 1:1.
-///
-/// GATES: (a) the init CONTAINS a call (const inits keep the existing materialization);
-/// (b) the init is transitively PURE — every `Named` callee is a non-`effect` fn whose
-/// body (transitively) makes only pure-module/Named calls (no RuntimeCall, no impure
-/// Module call) — an effectful init keeps walling (substitution would re-run the
-/// effect per use, an observable divergence); (c) REGION-LOCAL — main top-lets
-/// substitute into main functions/top-lets, a module's into its own functions — the
-/// main/module VarId numbering regions can collide, so cross-region substitution by
-/// raw VarId would hit unrelated locals (the bridge owns cross-module reads).
-/// Self-referencing inits never substitute into their own init (cycle guard); chained
-/// call-globals resolve by a bounded fixpoint.
-/// The purity-registry builder shared by both of [`inline_pure_call_globals`]'s
-/// regions — extracted (was the nested double loop at the top of the
-/// function body: program-level functions, then each module's functions).
-/// Pure data collection into two disjoint maps, no behavior change.
 fn build_purity_registry(
     program: &almide_ir::IrProgram,
 ) -> (
@@ -445,12 +321,6 @@ fn build_purity_registry(
     }
     for m in &program.modules {
         for f in &m.functions {
-            // QUALIFIED only (#1597's wrong-source family): the bare insert
-            // let a module fn's BODY shadow a root fn of the same name in
-            // `fns_by_name` — the purity recursion (and any inline decided
-            // from it) then read ANOTHER function's body. A Named call can
-            // only mean a root fn; a Module call looks up its qualified
-            // spelling (the consumer already does).
             let qualified = format!("{}.{}", m.name.as_str(), f.name.as_str());
             fns_by_name.insert(qualified.clone(), f.body.clone());
             if f.is_effect {
@@ -486,11 +356,6 @@ pub fn inline_pure_call_globals(program: &mut almide_ir::IrProgram) {
                     return;
                 }
                 match &e.kind {
-                    // Creating a closure runs nothing — only calling it does, and
-                    // that call is analyzed where it happens (its caps reach the
-                    // creator through the FuncRef edge). `http.route("…",
-                    // get_user)` names an effect handler; the table is still a
-                    // pure value (#2588).
                     IrExprKind::Lambda { .. } | IrExprKind::ClosureCreate { .. } => return,
                     IrExprKind::RuntimeCall { .. } => self.ok = false,
                     IrExprKind::Call { target, .. } | IrExprKind::TailCall { target, .. } => {
@@ -504,7 +369,6 @@ pub fn inline_pure_call_globals(program: &mut almide_ir::IrProgram) {
                             CallTarget::Named { name } => {
                                 self.mark_impure_if_named_call_impure(name.as_str());
                             }
-                            // A Method/Computed callee is unanalyzable here — decline.
                             _ => self.ok = false,
                         }
                     }
@@ -514,19 +378,10 @@ pub fn inline_pure_call_globals(program: &mut almide_ir::IrProgram) {
             }
         }
         impl V<'_> {
-            /// The `CallTarget::Module` callee-purity check for `V::visit_expr` — routes an
-            /// impure/unknown callee to `self.ok = false`. Verbatim extraction (guard-clause
-            /// flattening) of the former inline if-else-if / match nesting, no behavior
-            /// change — see docs/roadmap/active/code-health-codopsy.md.
             fn mark_impure_if_module_call_impure(&mut self, module: &str, func: &str) {
                 if crate::purity::is_pure(module, func) {
                     return;
                 }
-                // Not a known-pure STDLIB call — but a USER module's fn (`let gray_50 =
-                // v.rgb(…)` calling view.rgb, the ceangal theme class) is in the registry
-                // under its QUALIFIED name: recurse into its body exactly like a Named
-                // callee (the same cycle guard applies). An unknown qualified name stays
-                // impure (declines).
                 let q = format!("{module}.{func}");
                 if self.effects.contains(&q) {
                     self.ok = false;
@@ -546,9 +401,6 @@ pub fn inline_pure_call_globals(program: &mut almide_ir::IrProgram) {
                 }
             }
 
-            /// The `CallTarget::Named` sibling of
-            /// [`Self::mark_impure_if_module_call_impure`]. Verbatim extraction, no behavior
-            /// change.
             fn mark_impure_if_named_call_impure(&mut self, name: &str) {
                 let n = name.to_string();
                 if self.effects.contains(&n) {
@@ -565,8 +417,6 @@ pub fn inline_pure_call_globals(program: &mut almide_ir::IrProgram) {
                             self.ok = false;
                         }
                     }
-                    // An unknown callee (a variant ctor is fine — no body, no effect;
-                    // anything else unknown declines).
                     None => {}
                 }
             }
@@ -576,7 +426,6 @@ pub fn inline_pure_call_globals(program: &mut almide_ir::IrProgram) {
         v.ok
     }
 
-    // One REGION: substitute qualifying globals into the given fns + sibling inits.
     fn run_region(
         top_lets: &mut [almide_ir::IrTopLet],
         fn_bodies: &mut [almide_ir::IrFunction],
@@ -586,18 +435,7 @@ pub fn inline_pure_call_globals(program: &mut almide_ir::IrProgram) {
     ) {
         let qualifying: Vec<(almide_ir::VarId, IrExpr)> = top_lets
             .iter()
-            // A MUTABLE `var` must NEVER inline: substituting its INITIALIZER into a use
-            // site freezes the read at the init value (writes through the global slot
-            // become invisible — `speeds[i]` read `list.repeat(0.0, 4)[i]` = 0.0 forever).
             .filter(|tl| !tl.mutable)
-            // Nor may an IN-PLACE MUTATOR's receiver (#906): substituting `bytes.zeros(64)`
-            // into `bytes.put_f32_le(g_pool, …)` turns the receiver into a fresh temporary,
-            // and the wall that catches it names the SUBSTITUTED shape ("a non-var
-            // receiver") instead of the global the user wrote. Keeping the `Var` lets the
-            // receiver check report the real cause and the real fix (declare it `var`).
-            // Costs nothing: such a program cannot lower on EITHER leg today — the wasm
-            // receiver check walls it and native renders the top-let as a non-writable
-            // Rust `static`, so the generated crate does not build.
             .filter(|tl| !mutated.contains(&tl.var))
             .filter(|tl| crate::lower::expr_contains_call(&tl.value))
             .filter(|tl| {
@@ -609,8 +447,6 @@ pub fn inline_pure_call_globals(program: &mut almide_ir::IrProgram) {
         if qualifying.is_empty() {
             return;
         }
-        // Bounded fixpoint: a chained call-global (`let A = f(); let B = g(A)`) resolves
-        // in ≤ chain-depth rounds; the cycle guard is the self-substitution skip.
         for _ in 0..4 {
             let mut changed = false;
             for (var, init) in &qualifying {
@@ -623,11 +459,6 @@ pub fn inline_pure_call_globals(program: &mut almide_ir::IrProgram) {
             }
         }
     }
-    // One `(var, init)` substitution pass over BOTH regions ([`run_region`]'s
-    // former inner two `for` loops) — extracted so the fixpoint driver above
-    // only sees a single per-var step. Returns whether anything changed,
-    // exactly the OR the inlined `changed = true` writes accumulated —
-    // same mutation order, same convergence criterion, no behavior change.
     fn substitute_one_global_in_region(
         var: almide_ir::VarId,
         init: &IrExpr,
@@ -654,21 +485,13 @@ pub fn inline_pure_call_globals(program: &mut almide_ir::IrProgram) {
         }
         changed
     }
-    // Cheap change detector: substitution either changes the tree or returns an
-    // identical clone — compare the debug forms (bounded corpora; not hot).
     fn exprs_eq_shallow(a: &almide_ir::IrExpr, b: &almide_ir::IrExpr) -> bool {
         format!("{a:?}") == format!("{b:?}")
     }
 
     let fns_snapshot = fns_by_name;
     let effects_snapshot = effect_fns;
-    // Program-wide (both regions + every module body), so a global mutated in ONE
-    // module is fenced everywhere it is referenced.
     let mutated = collect_inplace_mutator_receivers(program);
-    // C-007 (#2571): the MAIN-region members of the substitution set whose init
-    // can abort — the same admission `run_region` applies, plus `init_can_abort`.
-    // Their value still inlines below; `synthesize_global_init` re-evaluates the
-    // init once at startup so the abort is eager (see EAGER_ABORT_GLOBALS).
     let eager_abort: HashSet<almide_ir::VarId> = program
         .top_lets
         .iter()
@@ -701,9 +524,6 @@ pub fn inline_pure_call_globals(program: &mut almide_ir::IrProgram) {
             .collect();
         format!("[ginit] main top-lets: {} -> eager_abort={eager_abort:?}", rows.join("; "))
     });
-    // This pass also runs over the top-let-free stdlib splice programs of the
-    // same render; those must not clear the user program's set (its runner is
-    // synthesized after them). A program with top-lets always recomputes.
     if !program.top_lets.is_empty() {
         crate::lower::EAGER_ABORT_GLOBALS.with(|s| *s.borrow_mut() = eager_abort);
     }
@@ -720,28 +540,12 @@ pub fn inline_pure_call_globals(program: &mut almide_ir::IrProgram) {
     }
     program.modules = modules;
 
-    // CROSS-REGION step (#881): a module fn reading ANOTHER module's
-    // pure-call-init top-let (`theme`'s `v.color(v.white)` where `white =
-    // rgb(1.0, …)` lives in the view module) references it through its OWN
-    // region's synthesized ref id — the per-region loops above cannot see the
-    // pairing, and the const-init machinery later declines the call-bearing
-    // init ("would inject an uncounted call"). Resolve each such ref BY NAME
-    // and substitute the referent's init at the use sites — the same
-    // lazy-static value semantics as the per-region inline. Fenced to
-    // IMMUTABLE referents whose init is VAR-FREE (an init referencing its
-    // region's locals would capture unrelated ids in the reader's region) and
-    // pure by the same registry the per-region pass uses.
     let mut plan: Vec<(usize, almide_ir::VarId, IrExpr)> = Vec::new();
     {
         let (by_name, by_bare) = crate::lower::bridge_cross_module_toplets_build_lookup(program);
         for (mi, m) in program.modules.iter().enumerate() {
             for (i, info) in m.var_table.entries.iter().enumerate() {
                 let Some(mo) = &info.module_origin else { continue };
-                // A ref pointing at its OWN module is the per-region pass's job.
-                // The comparison must use the origin SPELLING (`ceangal_view`),
-                // not the dotted module name — with the dotted form this guard
-                // never fired, which was harmless only because the by_name lookup
-                // below never hit either (#904). Both are keyed consistently now.
                 if *mo == crate::lower::module_origin_key(m) {
                     continue;
                 }
@@ -749,21 +553,9 @@ pub fn inline_pure_call_globals(program: &mut almide_ir::IrProgram) {
                     .get(&(mo.clone(), info.name.as_str().to_uppercase()))
                     .or_else(|| by_bare.get(&info.name.as_str().to_uppercase()));
                 let Some(Some((rty, init, mutable, _))) = looked_up else { continue };
-                // EVERY immutable, Var-free, pure referent substitutes —
-                // scalar consts included. The alternative (registering the
-                // referent in the SHARED globals union under the reader's
-                // region-local ref id) was tried and is UNSOUND: region ids
-                // collide, so a reader's id could pick up an UNRELATED
-                // module's init — observed as scroll's `FRICTION = 0.035`
-                // standing in for a `view.Color` reference; a same-typed
-                // collision would have been a silently wrong VALUE.
-                // Substitution is region-scoped by construction.
                 if *mutable || expr_contains_var(init) {
                     continue;
                 }
-                // by_bare has no module qualifier — a same-bare-name toplet in
-                // an unrelated module could match; refuse a concrete ty
-                // mismatch (same fence as the main-region bridge).
                 if !crate::lower::bridged_ref_ty_agrees(rty, &info.ty) {
                     continue;
                 }

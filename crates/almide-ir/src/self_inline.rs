@@ -1,65 +1,3 @@
-//! Self-recursive inlining, one level (#4456) — the native legs' answer to
-//! "LLVM never inlines a recursive call".
-//!
-//! ```text
-//! fn fib(n: Int) -> Int = if n < 2 then n else fib(n - 1) + fib(n - 2)
-//! ```
-//! becomes (conceptually)
-//! ```text
-//! fn fib(n: Int) -> Int =
-//!   if n < 2 then n
-//!   else { let a = n - 1; if a < 2 then a else fib(a - 1) + fib(a - 2) }
-//!      + { let b = n - 2; if b < 2 then b else fib(b - 1) + fib(b - 2) }
-//! ```
-//!
-//! Each self-call in the body is replaced, ONCE, by a copy of the body with
-//! the call's arguments bound to fresh `let`s; the calls inside the copies
-//! stay calls. LLVM's inliner refuses recursive edges, so without this the
-//! rendered Rust (or any C a clang build sees) keeps one call per node. With
-//! it, LLVM sees all the grandchild calls of a node in one function, and
-//! because the function is pure (it infers `memory(none)` from the scalar
-//! body) it merges the identical ones — `fib(a - 2)` and `fib(b - 1)` are
-//! both `fib(n - 3)`. fib(35) on the native leg: 293M → 11M instructions,
-//! 27.0 → 2.2 ms (GCE n2-standard-8, rustc 1.99.1, x86-64-v3).
-//!
-//! ## Why this preserves every observable
-//!
-//! Inlining is beta-reduction with the arguments bound first: the arguments
-//! are evaluated once, in their original order, before the copied body runs —
-//! exactly the evaluation a call performs. No operator is reassociated (so
-//! Int stays wrapping in the same places, contract C-170, and Float rounds
-//! identically). The admitted body language (below) has no allocation, no
-//! effect, no trap and no call other than the self-call, so nothing an
-//! alloc ledger, a meter or stdout could see moves. The one difference is
-//! recursion DEPTH, which only shrinks: a stack overflow can be removed,
-//! never added (call-stack exhaustion is outside the promise, contract C-196).
-//!
-//! ## Preconditions (every one checked by [`eligible`])
-//!
-//! * A plain user fn: not effect, test or generic; no extern/export/other
-//!   attribute. One to four parameters, every one `Int`/`Float`/`Bool`,
-//!   neither `mut` nor defaulted; a scalar return type.
-//! * The body is built only from the parameters, immutable scalar `let`s,
-//!   scalar literals, `+ - *` (Int and Float), Float `/` (IEEE, no trap),
-//!   comparisons, `and`/`or`/`not`, negation, `if`, and self-calls whose
-//!   arguments are themselves in this language. Int `/`, `%` and `^` are
-//!   out (a trap, or a runtime helper call).
-//! * At least one self-call, at most [`MAX_SELF_CALLS`], and none in tail
-//!   position: a tail self-call is the TCO loop's to rewrite, and a copy in
-//!   tail position would hide it.
-//! * The body has at most [`MAX_BODY_NODES`] nodes, so the rewritten body is
-//!   bounded by `(1 + MAX_SELF_CALLS) * MAX_BODY_NODES`.
-//!
-//! Run BEFORE the accumulator rewrite (`accum_tre`): a function this pass
-//! rewrites no longer has `accum_tre`'s shape and keeps its calls for LLVM
-//! to merge, which wins (fib: 2.2 ms against 27.0 for the accumulator loop
-//! alone); a function it declines still gets the accumulator loop.
-//!
-//! Native legs only (the v1 native rungs and the standard Rust codegen). The
-//! wasm legs keep the accumulator loop: wasmtime does no call merging, and
-//! the copies would cost module bytes. `ALMIDE_SELF_INLINE_OFF` is the
-//! ablation the perf gate drives.
-
 use std::collections::HashMap;
 
 use almide_base::intern::Sym;
@@ -109,7 +47,6 @@ struct Scan {
 }
 
 impl Scan {
-    /// Is `e` in the admitted language, reading only vars in `scope`?
     fn pure(&mut self, e: &IrExpr, scope: &mut Vec<VarId>) -> bool {
         self.nodes += 1;
         if !is_scalar(&e.ty) {
@@ -158,7 +95,6 @@ impl Scan {
     }
 }
 
-/// Does a self-call sit in tail position of `e`?
 fn self_call_in_tail(e: &IrExpr, name: Sym) -> bool {
     match &e.kind {
         IrExprKind::Call { target: CallTarget::Named { name: n }, .. } => *n == name,
@@ -177,7 +113,6 @@ pub fn rewrite(func: &mut IrFunction, vars: &mut VarTable) -> bool {
     let original = func.body.clone();
     let params: Vec<VarId> = func.params.iter().map(|p| p.var).collect();
     let mut cx = Inline { name: func.name, ret_ty: func.ret_ty.clone(), params, original: &original, vars };
-    // The outer body keeps its own vars: only the self-calls change.
     func.body = cx.outer(&original);
     true
 }
@@ -191,7 +126,6 @@ struct Inline<'a> {
 }
 
 impl Inline<'_> {
-    /// The outer body: identical, except every self-call becomes a copy.
     fn outer(&mut self, e: &IrExpr) -> IrExpr {
         let mut out = e.clone();
         out.kind = match &e.kind {
@@ -228,8 +162,6 @@ impl Inline<'_> {
         out
     }
 
-    /// `{ let p1' = a1; …; body[p := p'] }` — the arguments bound first, in
-    /// order, then a copy of the original body over fresh vars.
     fn copy_at(&mut self, args: Vec<IrExpr>, span: Option<Span>) -> IrExpr {
         let mut map: HashMap<VarId, VarId> = HashMap::new();
         let mut stmts = Vec::with_capacity(args.len());
@@ -248,8 +180,6 @@ impl Inline<'_> {
         }
     }
 
-    /// A copy of `e` (in the admitted language) with every var renamed
-    /// through `map`; each `let` it binds gets a fresh var. Self-calls stay.
     fn renamed(&mut self, e: &IrExpr, map: &mut HashMap<VarId, VarId>) -> IrExpr {
         let mut out = e.clone();
         out.kind = match &e.kind {

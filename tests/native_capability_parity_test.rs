@@ -1,13 +1,3 @@
-//! The native leg's capability report agrees with the wasm leg's (#4006).
-//!
-//! A host op joins the native floor only as a `host_ops::HOST_OPS` row whose
-//! capabilities the certificate counts at its call site (the owner's ruling on
-//! the native IO family). This holds that accounting to the wasm leg's for the
-//! same program: the capabilities `main` reaches on the native render
-//! (`almide_mir::pipeline::native_capability_reach`, over the MIR the native
-//! renderer rendered from) equal the reach of `main`'s `caps` witness in the
-//! wasm certificate bundle (`almide verify --emit`, `cert_project::caps`).
-
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -16,7 +6,6 @@ fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("spec/wasm_cross").join(name)
 }
 
-/// `main`'s reach in the wasm bundle: its `caps` witness is `declared|reach`.
 fn wasm_main_reach(path: &Path) -> BTreeSet<u32> {
     let out = std::env::temp_dir().join(format!(
         "almide-caps-parity-{}-{}.bundle",
@@ -56,16 +45,12 @@ fn native_main_reach(path: &Path) -> BTreeSet<u32> {
         .unwrap_or_else(|e| panic!("{}: walls on the native render: {e:?}", path.display()))
 }
 
-/// Programs on the native floor that reach a host op through it, and two
-/// that reach only the console.
 const PROGRAMS: &[&str] = &[
     "env_args.almd",
     "datetime_monotonic_ns.almd",
     "env_sleep_pause.almd",
     "env_platform_reporting.almd",
     "effect_unit_yields_result.almd",
-    // (grain_gc_shapes left the floor: its tail call passes a heap arg past a
-    // typed release, which the render walls, #3550.)
     "while_loops.almd",
 ];
 
@@ -84,7 +69,6 @@ fn native_and_wasm_capability_reports_agree() {
 
 #[test]
 fn a_host_op_program_reaches_its_capability_natively() {
-    // `env.args` reads argv: CliArgs (id 2), counted at the native call site.
     let native = native_main_reach(&fixture("env_args.almd"));
     assert!(native.contains(&almide_mir::Capability::CliArgs.id()), "{native:?}");
 }

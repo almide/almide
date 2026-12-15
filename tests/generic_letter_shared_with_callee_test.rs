@@ -1,11 +1,3 @@
-//! #4218: a generic body over `A` calls generic fns whose own letter is also
-//! `A` (`option.is_none[A]`, `list.map[A, B]`). The two `A`s are different
-//! variables that share a spelling: the callee's binds to the caller's `A?`
-//! (or to the caller's `A` itself) as it binds to any other type. Unifying
-//! them by name failed the occurs check, so the callee's parameter stayed
-//! unbound and the call was refused (E025) where the same body over `T`
-//! checked.
-
 use std::process::Command;
 
 const SRC: &str = r#"fn gather[A](xs: List[A?]) -> List[A]? =

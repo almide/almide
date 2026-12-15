@@ -1,15 +1,3 @@
-//! #1117: `guard cond else process.exit(n)` must exit n on native run — for a
-//! CONSTANT-false condition as well as a runtime-false one. Before the fix the
-//! mir guard desugar built its early-return If AFTER the optimize-stage const
-//! fold had run, and the render path dropped the else's exit call: stdout up
-//! to the guard, exit 0 — a silent wrong-exit-code miscompile on run/build.
-//!
-//! Assertions are native-only and ABSOLUTE (the differential corpus gate can
-//! not see a divergence both targets share). The wasm leg still loses the
-//! exit code for the runtime-cond shape (silent exit 0) and walls on the
-//! const-cond shape — tracked separately (see the issue filed from this test's
-//! PR); extend these assertions to wasm when that leg lands.
-
 use std::io::Write;
 use std::process::Command;
 
@@ -49,8 +37,6 @@ effect fn main() -> Unit = {
 
 #[test]
 fn folded_const_guard_else_exit_exits_with_code() {
-    // `1 > 2` reaches the guard desugar as a LitBool via the optimize fold —
-    // the exact matrix probe that measured exit 0.
     let (code, stdout) = run_native(
         r#"import process
 

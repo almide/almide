@@ -1,10 +1,3 @@
-//! In an effect fn, a Result-typed call handed to `some(…)`, `ok(…)` or
-//! `err(…)` keeps its Result when the constructor's own type says the payload
-//! IS a Result. The auto-`?` pass decided list elements from the list's type
-//! but hard-coded "unwrap" for these three, so `some(int.parse("x"))` (an
-//! `Option[Result[Int, String]]` the checker accepts) lowered as
-//! `Some(int.parse("x")?)`: native failed to compile (E0308) and wasm walled.
-//! Found by the inspection campaign (the `error` module's message reader, seed 1791814733).
 use std::process::Command;
 
 const PROGRAM: &str = r#"effect fn main() -> Unit = {

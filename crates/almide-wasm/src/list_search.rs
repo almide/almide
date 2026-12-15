@@ -1,6 +1,3 @@
-//! Search-flavored list ops: window (the singular guarded form), unique_by
-//! (key-scan dedup).
-
 use almide_ir::IrExpr;
 use wasm_encoder::{BlockType, ValType};
 
@@ -8,9 +5,6 @@ use crate::emitter::Emitter;
 use crate::*;
 
 impl Emitter<'_> {
-    /// `list.window(xs, n)` — n <= 0 dies loudly (both targets, C-153
-    /// family; a negative n is 0, #4147), n > len is the empty list, else len-n+1
-    /// overlapping windows.
     pub(crate) fn lower_list_window(
         &mut self,
         xs: &IrExpr,
@@ -33,7 +27,6 @@ impl Emitter<'_> {
         let die = self.pool.intern("Error: window size must be positive");
         let mut i = self.f.instructions();
         i.local_set(hn64);
-        // A size of 0 or less aborts (#4147: a negative size is read as 0).
         i.local_get(hn64).i64_const(0).i64_le_s().if_(BlockType::Empty);
         i.i32_const(die as i32).call(F_EPRINTLN_BLOCK);
         i.i32_const(1).call(F_EXIT_IMPORT).unreachable();
@@ -46,7 +39,6 @@ impl Emitter<'_> {
         i.i32_const(0).call(F_ALLOC);
         i.else_();
         i.local_get(hn64).i32_wrap_i64().local_set(hw);
-        // wins = count - n + 1
         i.local_get(hb)
             .i32_load(len_memarg())
             .i32_const(stride)
@@ -62,7 +54,6 @@ impl Emitter<'_> {
         i.local_get(hk).local_get(hc).i32_ge_u().br_if(1);
         i.local_get(hw).i32_const(stride).i32_mul().call(F_ALLOC);
         let _ = i;
-        // window block: alloc + copy stride*n bytes from offset k*stride
         let hwin = self.hold_i32()?;
         let mut i = self.f.instructions();
         i.local_set(hwin);
@@ -97,9 +88,6 @@ impl Emitter<'_> {
         Ok(Some(Lowered::owned(SliceTy::List(self.types.intern(SliceTy::List(inner))))))
     }
 
-    /// `list.map(xs, f)` with a FN-VALUE callback: the closure
-    /// convention (env block first, table slot in payload[0]) per
-    /// element via call_indirect.
     pub(crate) fn lower_list_map_fnvalue(
         &mut self,
         xs: &IrExpr,
@@ -130,10 +118,6 @@ impl Emitter<'_> {
             i.block(BlockType::Empty).loop_(BlockType::Empty);
         }
         self.hof_elem_into(elem, bh, ch, ih, hx);
-        // One activation per element (as an inlined callback's): the element
-        // hold is a VIEW of the list's slot; a droppable element that is not
-        // a handle takes no share below, so the callee's release of its param
-        // would be unrecorded — declined.
         self.witness_loop_open();
         let shares = self.rc_droppable(elem) && self.elem_is_handle(elem);
         if shares {
@@ -147,10 +131,6 @@ impl Emitter<'_> {
             i.local_get(henv);
             i.local_get(hx);
         }
-        // Closure convention (calls.rs): the callee OWNS its args and its
-        // epilogue decs every droppable param, so the element — a borrowed
-        // read the list still holds — takes the RC-3 +1 here, exactly as
-        // the fs walkers' per-line call does. The share moves into the callee.
         self.share_handle_top(elem);
         if shares {
             self.witness_walk_share(Some(hx), None);
@@ -161,8 +141,6 @@ impl Emitter<'_> {
             Some(u.val_type()),
         );
         self.f.instructions().call_indirect(0, ti);
-        // The callee hands back its result's one credit (the closure
-        // convention, #1986): born here, it moves into the result's slot.
         self.store_ty_slot(u, 0);
         if self.rc_droppable(u)
             && let Some(w) = self.witness.as_mut()
@@ -181,10 +159,6 @@ impl Emitter<'_> {
         Ok(Some(Lowered::owned(SliceTy::List(self.types.intern(u)))))
     }
 
-    /// `list.unique_by(xs, f)` — first-seen dedup keyed by the callback's
-    /// result; elements keep first-occurrence order. A SCALAR key (Int /
-    /// Bool / String / Float) scans the seen set through the scan family;
-    /// any other equatable key takes the deep lane (#1797).
     pub(crate) fn lower_list_unique_by(
         &mut self,
         xs: &IrExpr,
@@ -196,13 +170,7 @@ impl Emitter<'_> {
         let SliceTy::Scalar(_) = kt else {
             return self.lower_list_unique_by_deep(kt, elem, (bh, ch, ih), cb, body);
         };
-        // An Int / String key probes the seen block through the key index
-        // and grows it in place, the index's append hook following each
-        // key (#3704: the seen-list scan was O(n²)); the other scalar keys
-        // keep the scan family, so a Float key's `-0.0 == 0.0` and
-        // `NaN != NaN` answers are unchanged.
         let indexed = crate::map_index::index_key(kt).is_some();
-        // A Float key keeps `==` (C-053, ALS-C11 leaves the list family IEEE).
         let scan = if indexed {
             self.keyed_find(kt)?
         } else if kt == FLOAT {
@@ -233,9 +201,6 @@ impl Emitter<'_> {
         self.hof_elem_into(elem, bh, ch, ih, params[0]);
         self.witness_callback_open(cb, None);
         self.lower(body, Some(kt))?;
-        // A handle key (a String) holds one credit here: the seen list keeps
-        // a first sighting, a repeat is released at once, and the seen list
-        // goes with its keys at the end (#2977 — every String key leaked).
         let key_dec = self.elem_is_handle(kt).then(|| self.dec_fn_of(kt));
         if key_dec.is_some() && !self.rc_owned_result(body) {
             self.rc_inc_top();
@@ -277,19 +242,12 @@ impl Emitter<'_> {
         {
             let mut i = self.f.instructions();
             i.local_get(hout).local_get(hkept).i32_const(stride).i32_mul().i32_store(len_memarg());
-            // The seen-keys scratch block is this arm's own: released
-            // here, with the keys it holds (it was never, #2005 — 64 B per
-            // call). An indexed seen block's side-table record is retired
-            // first: a List drop never does (map_index.rs invariant 2).
             if let Some(forget) = forget {
                 i.local_get(hseen).i32_const(0).call(forget).drop();
             }
             i.local_get(hseen).call(seen_dec);
         }
-        // #4278 B1: logged as the arm's own temporary.
         self.arm_temp_released();
-        // The kept slots are COPIES of the source's handles (after LEN is
-        // final — the walk reads it).
         self.emit_inc_elems(hout, elem);
         self.f.instructions().local_get(hout);
         self.release_for(kt);
@@ -300,21 +258,11 @@ impl Emitter<'_> {
     }
 }
 
-/// The key types the deep lane admits: every shape `emit_val_eq` compares
-/// structurally. `Fn`/`Matrix` have no equality; `Unit` never FLOWS out of
-/// a lambda body as a value (the void convention) — each walls by name.
 fn unique_by_key_equatable(kt: SliceTy) -> bool {
     kt != SliceTy::Unit && crate::equality::has_structural_eq(kt)
 }
 
 impl Emitter<'_> {
-    /// The NON-SCALAR key lane of `list.unique_by` (#1797): the seen set is
-    /// a list of key HANDLES (every non-scalar key is an i32 block) scanned
-    /// with the type-directed `==` (`emit_val_eq`) instead of the scalar
-    /// scan family — the documented `(s) => string.get(s, 0)` (an
-    /// `Option[String]` key) walled `list-unique-by-key-nonscalar` here.
-    /// `loop_` is `hof_loop_open`'s (base, count, idx) triple; the caller
-    /// already lowered `xs` and holds those three.
     fn lower_list_unique_by_deep(
         &mut self,
         kt: SliceTy,
@@ -343,11 +291,6 @@ impl Emitter<'_> {
         self.hof_elem_into(elem, bh, ch, ih, param);
         self.witness_callback_open(cb, None);
         self.lower(body, Some(kt))?;
-        // Every key holds one credit (RC-3 share rule for a key read from a
-        // droppable local; a fresh key transfers as-is): the seen list keeps
-        // a first sighting, a repeat is released at once, and the seen list
-        // goes with its keys at the end (#2977 — the list and every repeat
-        // key leaked).
         self.rc_share_guard(body, kt);
         let key = self.witness_credit_take(body, kt);
         self.witness_seen_key(key);
@@ -376,9 +319,7 @@ impl Emitter<'_> {
             i.local_get(hout).local_get(hkept).i32_const(stride).i32_mul().i32_store(len_memarg());
             i.local_get(hseen).call(seen_dec);
         }
-        // #4278 B1: logged as the arm's own temporary.
         self.arm_temp_released();
-        // The kept slots are COPIES of the source's handles (after LEN).
         self.emit_inc_elems(hout, elem);
         self.f.instructions().local_get(hout);
         for _ in 0..7 {
@@ -387,9 +328,6 @@ impl Emitter<'_> {
         Ok(Some(Lowered::owned(SliceTy::List(self.types.intern(elem)))))
     }
 
-    /// `[] -> i32`: 1 when the key in `hkey` structurally equals any handle
-    /// in the 4-byte-slot list `hseen`, else 0. The verdict local is set on
-    /// the first hit and the scan breaks out of its own block.
     fn emit_seen_key_scan(&mut self, kt: SliceTy, hseen: u32, hkey: u32) -> Result<(), EmitError> {
         let hj = self.hold_i32()?;
         let hf = self.hold_i32()?;
@@ -420,16 +358,6 @@ impl Emitter<'_> {
 }
 
 impl Emitter<'_> {
-    /// `list.unique`'s path for an Int or String element (#3704; called from
-    /// `lower_list_unique`, list_comb.rs): the output is
-    /// built the way `set.from_list` builds a set — each element probed
-    /// through the key index, appended in place through `$map_reserve`
-    /// with the index's append hook following it — so the dedup is O(n)
-    /// where the walk of the output was O(n²). A List block is not a
-    /// Map / Set block (its drop never retires a side-table record,
-    /// map_index.rs invariant 2), so the record is retired here
-    /// (`$mapidx_forget`) before the block leaves as a List. The source
-    /// is on the stack.
     pub(crate) fn emit_indexed_dedup(&mut self, h: ETy, elem: SliceTy) -> ArmResult {
         let stride = elem.slot_size() as i32;
         let find = self.keyed_find(elem)?;
@@ -454,7 +382,6 @@ impl Emitter<'_> {
         {
             let mut i = self.f.instructions();
             i.local_set(hx);
-            // seen? one keyed probe of the output
             i.local_get(hacc).i32_const(stride).i32_const(0).local_get(hx).call(find);
             i.i32_eqz().if_(BlockType::Empty);
         }
@@ -464,12 +391,10 @@ impl Emitter<'_> {
             i.end();
             i.local_get(hc).i32_const(stride).i32_add().local_set(hc);
             i.br(0).end().end();
-            // the output leaves as a List: retire its side-table record
             if let Some(forget) = forget {
                 i.local_get(hacc).i32_const(0).call(forget).drop();
             }
         }
-        // The kept elements are COPIES of the source's handles.
         self.emit_inc_elems(hacc, elem);
         self.f.instructions().local_get(hacc);
         self.release_val(elem);
@@ -480,13 +405,6 @@ impl Emitter<'_> {
     }
 }
 
-/// One append through the in-place growth the key index follows: `old`
-/// keeps the pre-growth block, `$map_reserve` makes room for one slot (in
-/// place under class slack, else the doubled block, which `acc` then
-/// holds), the value from `val` is stored at the old end (`share`: it
-/// takes +1 first), `len` grows, and the index's append hook is told the
-/// block may have moved. The caller probed `acc` for the value and found
-/// it absent.
 pub(crate) struct KeyedPush {
     pub(crate) acc: u32,
     pub(crate) old: u32,

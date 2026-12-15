@@ -13,7 +13,6 @@
 pub mod bridge;
 pub mod matmul;
 pub mod scale;
-/// The audited raw-pointer boundary for wasm SIMD loads/stores.
 #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
 mod simd_wasm;
 pub mod transpose;

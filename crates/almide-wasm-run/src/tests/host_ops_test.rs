@@ -1,16 +1,5 @@
-//! #4338: every op the guest emitter, the stock-WASI transform or the cert
-//! projection names falls in exactly one family of `almide_wasm::host_ops`.
-//! The families' disjointness is a compile-time assertion there; this test
-//! holds the ops declared OUTSIDE the table to it, so a new op written as a
-//! bare number inside another family's range is refused too.
-//!
-//! The ops are read from their declarations: every `const OP_…: i32 = <n>;`
-//! in the three crates' sources, the p1 served set, the abort-site pair and
-//! every op the cert projection gives a capability.
-
 use almide_wasm::host_ops::{family_of, FAMILIES};
 
-/// `(file, line, op)` for every `const OP_<NAME>: i32 = <literal>;` under `dir`.
 fn literal_op_consts(dir: &std::path::Path, out: &mut Vec<(String, usize, i32)>) {
     for entry in std::fs::read_dir(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display())) {
         let path = entry.expect("dir entry").path();
@@ -68,8 +57,6 @@ fn every_declared_op_falls_in_exactly_one_family() {
     assert!(stray.is_empty(), "ops outside the host_ops table (#4338):\n{}", stray.join("\n"));
 }
 
-/// The dispatch ranges the embedded host and the transform use are the
-/// table's own.
 #[test]
 fn the_dispatch_ranges_are_the_declared_families() {
     assert_eq!(family_of(crate::net_host::UDP_FIRST), Some("UDP"));

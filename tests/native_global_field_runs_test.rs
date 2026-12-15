@@ -1,12 +1,3 @@
-//! Runs of field writes to a module-level `var` on the native render (#4621).
-//!
-//! The native IR pass takes the var out of its slot once around a run (or a
-//! loop) of its field writes and writes a local instead. A heap-field write
-//! is a `FieldAssign` whose target is the var itself, not an expression: when
-//! the pass substituted only expressions, the grouped run still targeted the
-//! global, so the pass grouped its own output again until the compiler's
-//! stack overflowed (two consecutive heap-field writes were enough). Each
-//! program here must build natively and print what the wasm leg prints.
 use std::path::Path;
 use std::process::Command;
 

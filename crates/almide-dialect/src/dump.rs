@@ -1,5 +1,3 @@
-//! Pretty-printer for dialect Module — human-readable MLIR-like textual form.
-
 use crate::{Module, Block, ValueId};
 use crate::ops::*;
 use crate::types::DialectType;
@@ -55,7 +53,6 @@ fn fmt_type(ty: &DialectType) -> String {
         DialectType::Closure { params, ret } => {
             format!("closure({}) -> {}", list(params), fmt_type(ret))
         }
-        // Every nullary variant was handled by the shared scalar table above.
         _ => "unknown".into(),
     }
 }
@@ -105,9 +102,6 @@ fn dump_op(out: &mut String, op: &Operation, level: usize) {
     out.push_str(&format!(" : {}\n", fmt_type(&op.result_ty)));
 }
 
-/// Constants.
-///
-/// Extracted from `dump_op` (name-router split); `false` means "not my group".
 fn dump_op_const(out: &mut String, op: &Operation) -> bool {
     match &op.kind {
         OpKind::ConstInt(v) => out.push_str(&format!("almide.const {} : i64", v)),
@@ -119,9 +113,6 @@ fn dump_op_const(out: &mut String, op: &Operation) -> bool {
     }
     true
 }
-/// Value-producing ops with no nested region.
-///
-/// Extracted from `dump_op` (name-router split); `false` means "not my group".
 fn dump_op_value(out: &mut String, op: &Operation) -> bool {
     match &op.kind {
         OpKind::BinOp { op: binop, lhs, rhs } => {
@@ -156,10 +147,6 @@ fn dump_op_value(out: &mut String, op: &Operation) -> bool {
     true
 }
 
-/// Aggregate literals and the projections that read them.
-///
-/// Extracted from `dump_op_value` (name-router split); `false` means "not my
-/// group", so the caller can try the next one.
 fn dump_op_aggregate(out: &mut String, op: &Operation) -> bool {
     match &op.kind {
         OpKind::ListOp { elements } => {
@@ -196,10 +183,6 @@ fn dump_op_aggregate(out: &mut String, op: &Operation) -> bool {
     true
 }
 
-/// The Option/Result wrapper ops and their eliminators.
-///
-/// Extracted from `dump_op_value` (name-router split); `false` means "not my
-/// group".
 fn dump_op_wrapper(out: &mut String, op: &Operation) -> bool {
     match &op.kind {
         OpKind::ResultOkOp { value } => out.push_str(&format!("almide.ok {}", fmt_val(*value))),
@@ -215,9 +198,6 @@ fn dump_op_wrapper(out: &mut String, op: &Operation) -> bool {
     }
     true
 }
-/// Region-bearing ops (dumped elided).
-///
-/// Extracted from `dump_op` (name-router split); `false` means "not my group".
 fn dump_op_region(out: &mut String, op: &Operation) -> bool {
     match &op.kind {
         OpKind::IfOp { cond, .. } => {

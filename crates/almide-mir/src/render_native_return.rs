@@ -1,4 +1,3 @@
-// A raw Never function has no MIR return value but still has the Rust ! ABI.
 fn native_return_spelling(func: &MirFunction, tys: &BTreeMap<ValueId, NTy>, ret_override: Option<NTy>) -> Result<String, LowerError> {
     if ret_override == Some(NTy::Never) { return Ok(" -> !".into()); }
     match func.ret {

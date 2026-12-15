@@ -1,15 +1,3 @@
-//! #3270: a `mut` param written inside a branch arm. `lower_place_mutation`
-//! took the param's copy-on-write `Dup` inside the arm, the arm's teardown
-//! dropped it, and the var still named the dropped copy after the join: the
-//! read after the `if` was a use after free on the then path and a value the
-//! else path never computed. The copy is now taken at function entry.
-//!
-//! Each helper of the spec fixture must pass `verify_ownership` and reach the
-//! certificate view with no rejected line. The certificate alone does not see
-//! the unfixed shape: the read probes only a line born by an `i`, and the
-//! copy's line opens with the `Dup`'s `a` (A/B: unfixed, all three helpers
-//! fail `verify_ownership` and certify).
-
 mod common;
 use common::reject_reason;
 

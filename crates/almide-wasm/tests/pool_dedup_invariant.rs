@@ -1,20 +1,3 @@
-//! #2344: the closed set the pool's dedup safety argument rests on.
-//!
-//! `Pool::intern` deduplicates, so a string literal block is SHARED between
-//! every site that names it instead of being private to one. The audit that
-//! licensed that change enumerated why it is safe, and the load-bearing
-//! clause is a CLOSED SET: `cow_fn_of` was called from exactly four files,
-//! three of them list paths that cannot see a pooled block and one that reads
-//! a `mut` var where only a Str is reachable. The fifth (bytes_recv.rs, a
-//! record var's Bytes field under a set) was admitted on the same argument:
-//! neither a record with a field nor a Bytes block is ever pooled.
-//!
-//! A count is exactly the kind of premise that expires without anyone
-//! noticing. Add another cow-then-write site, or pool a list, and the
-//! argument is void while every test stays green — so the premise is checked
-//! here rather than trusted. This test does not prove the dedup is safe; it
-//! fails when the reasoning that did stops applying.
-
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -44,10 +27,6 @@ fn rust_sources() -> Vec<(String, String)> {
     out
 }
 
-/// The declared sites, by file. `cow_fn_of`'s own definition and the helper
-/// body `emit_cow_elems` (which calls `F_COW` as the implementation of the
-/// variant `cow_fn_of` returns for a list of heap elements) are not call sites
-/// and are excluded by matching on the CALL spelling.
 const DECLARED_COW_CALLERS: &[(&str, &str)] = &[
     (
         "bytes_recv.rs",
@@ -58,7 +37,13 @@ const DECLARED_COW_CALLERS: &[(&str, &str)] = &[
         "concat_dying.rs",
         "$list_push on a dying var whose slice type is a List (#3530) — lists are never pooled",
     ),
-    ("emitter_vars.rs", "reads a `mut` var — only a Str is a reachable static"),
+    (
+        "data_unwrap.rs",
+        "an owned Option or Result carrier made unique before its payload is moved out (#5347) — \
+         nothing is written into the block, its payload is read and the block flat-released, \
+         and the pool holds no Option or Result block",
+    ),
+    ("emitter_vars.rs","reads a `mut` var — only a Str is a reachable static"),
     (
         "list_edit.rs",
         "the owned source of list.set / swap / update, refused unless it is a SliceTy::List \
@@ -73,7 +58,6 @@ const DECLARED_COW_CALLERS: &[(&str, &str)] = &[
 fn cow_then_write_is_still_the_declared_set() {
     let mut found: BTreeMap<String, usize> = BTreeMap::new();
     for (name, text) in rust_sources() {
-        // `self.cow_fn_of(` is the call; `fn cow_fn_of(` is the definition.
         let n = text.matches("self.cow_fn_of(").count();
         if n > 0 {
             *found.entry(name).or_default() += n;
@@ -107,9 +91,6 @@ fn cow_then_write_is_still_the_declared_set() {
     assert_eq!(found.len(), DECLARED_COW_CALLERS.len(), "found: {found:?}");
 }
 
-/// Clause 1: the pool takes strings and opaque payload bytes, and nothing
-/// else. A `pub(crate) fn` on `Pool` that admits a third kind of content is
-/// the other way the argument expires.
 #[test]
 fn the_pool_still_admits_only_strings_and_block_payloads() {
     let func_rs = std::fs::read_to_string(src_dir().join("func.rs")).expect("read func.rs");
@@ -139,10 +120,6 @@ fn the_pool_still_admits_only_strings_and_block_payloads() {
     );
 }
 
-/// Clause 2, as an assertion rather than a comment: `emit_cow` returns a
-/// static UNCOPIED, so a reader must not treat `cow(x)` as "safe to write".
-/// If this early return is ever removed, the invariant comment on
-/// `Pool::intern` becomes wrong and should be rewritten, not silently left.
 #[test]
 fn cow_still_returns_a_static_uncopied() {
     let alloc_rs = std::fs::read_to_string(src_dir().join("runtime_alloc_cow.rs")).expect("read runtime_alloc_cow.rs");
@@ -157,21 +134,6 @@ fn cow_still_returns_a_static_uncopied() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// #2369: the pool's KEY SPACE, executed rather than read.
-//
-// Strings and block payloads used to share one `HashMap<String, _>`, with
-// payloads under a `"\0blk:"` prefix — a prefix a source literal can spell.
-// `"\u{0}blk:[1, 0, 0, 0]"` and the funcref block for table slot 1 therefore
-// aliased, and whichever was interned first won: the string read as the
-// block's four payload bytes (`string.len` = 4, native says 17), or the
-// closure read the string's text as a table index and trapped. Both are legal
-// programs answering differently on the two legs.
-//
-// These run the emitter rather than grep the source, because the collision is
-// a property of the map's contents at emit time and a reader would have to
-// simulate both intern orders to see it.
-
 mod harness;
 
 fn wasm_stdout(src: &str) -> (String, i32) {
@@ -181,7 +143,6 @@ fn wasm_stdout(src: &str) -> (String, i32) {
     (r.stdout, r.exit)
 }
 
-/// Block interned FIRST: the literal must still be its own 17 bytes.
 #[test]
 fn a_literal_that_spells_a_block_key_is_not_the_block() {
     let (out, exit) = wasm_stdout(
@@ -202,7 +163,6 @@ fn main() -> Unit = {
     );
 }
 
-/// Literal interned FIRST: the closure must still reach its own function.
 #[test]
 fn a_block_does_not_take_the_address_of_a_literal_that_spells_its_key() {
     let (out, exit) = wasm_stdout(

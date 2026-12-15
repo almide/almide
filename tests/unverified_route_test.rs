@@ -1,8 +1,3 @@
-//! C-463 (#4006, owner ruling 2026-11-24 W3): the routes the verified native
-//! render does not serve stay, declared unverified. Each says so on stderr
-//! when used, and the critical profile refuses the one it can name, the rustc
-//! `--target wasi` route.
-
 use std::process::Command;
 
 fn almide() -> &'static str {

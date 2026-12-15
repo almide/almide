@@ -1,26 +1,8 @@
-//! #3908 family gate (R-env-02): the environment-variable family of `env` is
-//! a MATRIX, never a point. It is the four roles {read one, read all, write,
-//! unset} — `get`, `vars`, `set`, `remove` — each with exactly the declared
-//! signature. `set` and `remove` are the fallible pair: both refuse a name no
-//! environment can hold with an err (#4200), so both return
-//! `Result[Unit, String]`.
-//!
-//! Intentional omissions (shrink-only — a name may leave this list only by
-//! becoming a cell of the matrix, with its spec coverage, in the same PR):
-//! the other languages' spellings of the same four roles (`var`, `environ`,
-//! `unset`, `delete`, `put`), which would give one role a second name
-//! (R-L0-01). Any other public `env` fn whose name says "variable" fails here
-//! too, so the family cannot grow point-wise.
-//!
-//! The rule is a pure function over the module text so the negative control
-//! below can run it on a text with one cell removed and see it fail.
-
 fn env_source() -> String {
     let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("stdlib/env.almd");
     std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("read {}: {e}", p.display()))
 }
 
-/// The four cells, each with its declared signature.
 const CELLS: &[&str] = &[
     "effect fn get(name: String) -> String?",
     "effect fn vars() -> Map[String, String]",
@@ -28,11 +10,8 @@ const CELLS: &[&str] = &[
     "effect fn remove(name: String) -> Result[Unit, String]",
 ];
 
-/// Shrink-only: the same roles under other languages' names.
 const INTENTIONALLY_OMITTED: &[&str] = &["var", "environ", "unset", "delete", "put", "get_env", "set_var", "remove_var"];
 
-/// The family rule over `env.almd`: every cell declared with its signature,
-/// no omitted spelling declared as a public fn.
 fn family_problems(src: &str) -> Vec<String> {
     let mut problems = Vec::new();
     for cell in CELLS {
@@ -61,8 +40,6 @@ fn the_env_variable_family_is_get_vars_set_remove() {
     );
 }
 
-/// Negative control: the gate must FAIL on a text with one cell removed, with
-/// a cell's signature changed, and with an omitted spelling added.
 #[test]
 fn control_the_gate_fails_when_a_cell_is_dropped_or_respelled() {
     let src = env_source();

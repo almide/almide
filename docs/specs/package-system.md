@@ -196,7 +196,7 @@ error: almide.toml:5: unknown key `brnach` in dependency `foo` is refused — al
 | Section | Declared keys |
 |---|---|
 | top level | `[package]`, `[dependencies]`, `[native-deps]`, `[permissions]`, `[target]`, `[trust]`, `[build]` |
-| `[package]` | `name`, `version`, `almide`; and `description`, `edition`, `license`, `repository`, which describe the package and change nothing |
+| `[package]` | `name`, `version`, `almide`, `repository` (§6.3); and `description`, `edition`, `license`, which describe the package and change nothing |
 | a `[dependencies]` entry (inline table, dotted keys or `[dependencies.<name>]`) | `git`, `tag`, `branch`, `version`, `path`, `subdir` |
 | `[permissions]` | `allow`, `proc`, `native`, `fs` |
 | `[trust]` | `owners`, `media` |
@@ -480,12 +480,15 @@ trusts:
   (a `file://` or plain-path `git` source is refused outright, §6.5);
 - a dependency's own `[trust]` is never read: a package cannot grant trust on
   the root's behalf;
-- the owner is the one that serves the content. GitHub keeps answering the git
-  requests of a repository moved to another owner under its old URL, with no
-  redirect, so before the first request to a `github.com` https source the
-  repository's page is asked once; a redirect to another repository refuses
-  the source, naming the new URL (#5319, `tests/moved_repository_test.rs`).
-  An ssh source to github.com is not asked.
+- the package lives where it was fetched from (ADR-0048). A dependency whose
+  `[package] repository` names another repository than its source is refused,
+  naming both (host, port and path compared without case, on every host
+  alike); one that is not a git source is refused naming it. A repository
+  moved to another owner whose old URL keeps answering is refused this way,
+  since the package names its new home. A package that does not name its
+  repository passes, and `almide deps` says so. A fork names its own
+  repository (`tests/package_repository_test.rs`). No check is particular to
+  one host.
 
 ```toml
 [dependencies]

@@ -1,8 +1,8 @@
 diff --git a/crates/almide-wasm/src/types_table.rs b/crates/almide-wasm/src/types_table.rs
-index 4d5fd203f..77f49ae86 100644
+index 49a1cf5..098de15 100644
 --- a/crates/almide-wasm/src/types_table.rs
 +++ b/crates/almide-wasm/src/types_table.rs
-@@ -155,7 +155,8 @@ impl TypeTable {
+@@ -107,7 +107,8 @@ impl TypeTable {
              return Some(i);
          }
          let widths: Vec<u32> = infos.iter().map(|(_, t)| t.slot_size()).collect();

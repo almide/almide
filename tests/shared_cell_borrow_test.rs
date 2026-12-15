@@ -1,8 +1,3 @@
-/// SharedCellBorrowPass emission pins (#1143): a closure-captured Map read
-/// borrows the cell in place when its statement proves safe, keeps the
-/// owned `.get()` snapshot when it does not, and a branch-lift helper's
-/// snapshot param is never treated as a cell.
-
 use almide::lexer::Lexer;
 use almide::parser::Parser;
 use almide::canonicalize;
@@ -29,8 +24,6 @@ fn compile_to_rust(src: &str) -> String {
     }
 }
 
-/// The user-code half of the emission (after the runtime preamble), so the
-/// assertions can't accidentally match runtime library text.
 fn user_code(full: &str) -> String {
     full.rsplit("//__ALMIDE_RT_BOUNDARY__").next().unwrap().to_string()
 }
@@ -53,17 +46,10 @@ effect fn main() -> Unit = {
 #[test]
 fn closure_map_read_borrows_the_cell_in_place() {
     let out = user_code(&compile_to_rust(COUNTER_LOOP));
-    // The read statement (`let cur = ...`) holds only shared borrows, so it
-    // borrows instead of snapshotting the whole Map per call — through the
-    // named wrapper (#2186), so a wrong proof panics naming `stats`.
     assert!(
         out.contains(".borrow_proven(\"stats\")"),
         "expected an in-place cell borrow in the closure read:\n{out}"
     );
-    // The closure body must not deep-clone the cell per read any more.
-    // The read statement is the `let cur` line; the write back (`stats =
-    // map.set(stats, ...)`) after it is a separate statement and not pinned
-    // here. The unfused `map.get(..) ?? 0` reads as one `match` line.
     let closure = out.split("Rc::new(move").nth(1).expect("closure body present");
     let read = closure.lines().find(|l| l.contains("let cur")).expect("the `let cur` read in the closure");
     assert!(
@@ -91,8 +77,6 @@ effect fn main() -> Unit = {
 #[test]
 fn match_subject_read_is_hoisted_before_the_arms() {
     let out = user_code(&compile_to_rust(MATCH_SUBJECT));
-    // The subject read is hoisted to its own bind (guard dies at the `;`),
-    // then the arms take their mut borrows without overlap.
     assert!(
         out.contains("__almide_ir2_scb_subj"),
         "expected the hoisted match subject bind:\n{out}"
@@ -120,9 +104,6 @@ effect fn main() -> Unit = {
 #[test]
 fn forin_head_read_keeps_the_owned_snapshot() {
     let out = user_code(&compile_to_rust(FORIN_HEAD_READ));
-    // A for-loop head's temporaries live for the whole loop, and the body
-    // mutates the same cell — the head read must stay on the `.get()`
-    // snapshot (a borrow would panic on the body's borrow_mut).
     let closure = out.split("Rc::new(move").nth(1).expect("closure body present");
     let head = closure.split("{").collect::<Vec<_>>().join("{");
     assert!(

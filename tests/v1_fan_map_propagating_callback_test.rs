@@ -1,15 +1,5 @@
-//! `fan.map(xs, <callback whose body propagates>)!` on the native render
-//! (C-004, ADR-0024 D1: every element runs, the lowest-index `Err` is the
-//! result). The lowering refused the consumed spelling fn-wide (#1865) while
-//! the un-consumed ones (`?? fb`, a `match` over the Result) lowered; the
-//! native render now lowers it through the same route — the unwrap ladder's
-//! hoisted `match` over the call, the callback on its own Result channel.
-//! `spec/embedded_cross/fan_mapper_effect_callback_forms.almd` is the corpus
-//! program this unwalls.
 use std::process::Command;
 
-/// Record, list and scalar elements, a captured value, a `for` iterable, the
-/// `?` consumer, 2000 elements, and a propagation out of `main`.
 const CONSUMED: &str = r#"effect fn helper(n: Int) -> Result[String, String] = if n > 3 then err("big ${n}") else ok("v${n}")
 effect fn nums(n: Int) -> Result[List[Int], String] = if n < 0 then err("neg ${n}") else ok([n, n * 2])
 effect fn unit_ok(n: Int) -> Result[Int, String] = if n == 13 then err("unlucky") else ok(n + 1)
@@ -106,8 +96,6 @@ fn the_callback_forms_fixture_renders_on_the_native_route() {
     render(&src).unwrap_or_else(|e| panic!("the fixture walls: {e}"));
 }
 
-/// Off the native render the refusal stands: the shared lowering lowers the
-/// helpers and none of the fns that hold the consumed spelling.
 #[test]
 fn the_shared_lowering_still_refuses_the_consumed_spelling() {
     let lowered = almide_mir::pipeline::lowered_functions(CONSUMED).expect("the helpers lower");

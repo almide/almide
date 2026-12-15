@@ -1,21 +1,3 @@
-//! Family gate for #2497: every stdlib fn whose declared return carries a
-//! `Bytes` (an RcCow-represented type) inside a `Result` must be bindable
-//! through `!` — `let b = f(...)!` — and build natively.
-//!
-//! `almide check` was green and rustc red for the two http raw-body clients
-//! (since removed for `http.body_bytes` of a response): the binding is typed
-//! `AlmideRcCow<Vec<u8>>` (the Almide `Bytes` shape), the intrinsic returned
-//! `Result<Vec<u8>, String>`, and the #617 glue that wraps a raw runtime
-//! result decided "is this a native runtime symbol" by the `almide_rt_`
-//! prefix alone, so the `?` handed the binding a bare `Vec<u8>` (E0308).
-//! Every `almide_rt_` sibling in the table below already glued.
-//!
-//! The table is the closed set of PUBLIC stdlib fns declared
-//! `-> Result[..Bytes.., _]` (`grep -n '-> Result\[.*Bytes' stdlib/<module>.almd`,
-//! `prim` excluded as the trust-spine internal). A new one belongs in a row.
-//! Compile-only: nothing here may reach the network or the filesystem — the
-//! program is built, never run.
-
 use std::path::Path;
 use std::process::Command;
 
@@ -34,9 +16,6 @@ fn almide_bin() -> String {
     "almide".to_string()
 }
 
-/// One row: the fn under test, the modules it needs imported, and the call
-/// as written by a user (arguments are placeholders that type-check; the
-/// program never runs).
 struct Row {
     tag: &'static str,
     imports: &'static [&'static str],
@@ -48,7 +27,6 @@ const ROWS: &[Row] = &[
     Row { tag: "base64.decode_url", imports: &["base64"], call: "base64.decode_url(\"AQI=\")" },
     Row { tag: "hex.decode", imports: &["hex"], call: "hex.decode(\"0102\")" },
     Row { tag: "fs.read_bytes", imports: &["fs"], call: "fs.read_bytes(\"/nonexistent/2497\")" },
-    // The handle readers take an opaque handle, so the placeholder builds one.
     Row { tag: "io.read", imports: &["io", "net"], call: "io.read(net.tcp_connect(\"127.0.0.1\", 9)!, 1)" },
     Row { tag: "io.read_exact", imports: &["io"], call: "io.read_exact(io.stdin()!, 1)" },
     Row { tag: "io.read_to_end", imports: &["io"], call: "io.read_to_end(io.stdin()!)" },
@@ -68,16 +46,12 @@ const ROWS: &[Row] = &[
     Row { tag: "zlib.gunzip", imports: &["zlib"], call: "zlib.gunzip(bytes.from_list([1, 2]))" },
 ];
 
-/// `fs.read_bytes_if_exists` carries the Bytes one level deeper
-/// (`Result[Bytes?, String]`) — the glue's Option arm.
 const OPTION_ROW: Row = Row {
     tag: "fs.read_bytes_if_exists",
     imports: &["fs"],
     call: "fs.read_bytes_if_exists(\"/nonexistent/2497\")",
 };
 
-/// The program for a set of rows: every call bound through `!` in one
-/// effect `main`, each binding read once so nothing is unused.
 fn program(rows: &[&Row]) -> String {
     let mut imports: Vec<&str> = rows.iter().flat_map(|r| r.imports.iter().copied()).collect();
     imports.sort();
@@ -98,7 +72,6 @@ fn program(rows: &[&Row]) -> String {
     src
 }
 
-/// Build (never run) `src`; returns the combined output on failure.
 fn native_build(tag: &str, src: &str) -> Result<(), String> {
     let dir = std::env::temp_dir().join(format!("almide-2497-{}-{}", tag.replace('.', "_"), std::process::id()));
     std::fs::create_dir_all(&dir).expect("mk temp dir");
@@ -127,8 +100,6 @@ fn native_build(tag: &str, src: &str) -> Result<(), String> {
 #[test]
 fn every_result_bytes_fn_binds_through_bang_and_builds_natively() {
     let all: Vec<&Row> = ROWS.iter().chain(std::iter::once(&OPTION_ROW)).collect();
-    // One build for the whole family on the green path; only a failure pays
-    // for the per-row builds that name the culprits.
     if native_build("family", &program(&all)).is_ok() {
         return;
     }

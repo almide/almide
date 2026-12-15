@@ -1,11 +1,3 @@
-//! #1808: a PACKAGE build is a deterministic function of its sources. The
-//! host/browser determinism sweeps cover `spec/wasm_cross` (single files);
-//! the cross-module top-level initializer order lives only in a package,
-//! and a hash-seeded map in the initializer dependency walk moved a whole
-//! module's init block between two builds of ONE binary. Build the package
-//! fixture several times in-process-fresh binaries and demand one byte
-//! sequence — the ratchet the sweeps cannot see.
-
 use std::process::Command;
 
 fn almide_bin() -> String {

@@ -1,7 +1,3 @@
-//! `almide-lin-prove <artifact.wasm> <anchors>` — prints the linear
-//! certificate (`;`-separated `Q` stretches) for the module's self-host
-//! bodies on stdout, and each body left out, with why, on stderr.
-
 use std::io::Write;
 
 fn main() {

@@ -1,7 +1,3 @@
-//! #4543: the guard-let forms. The plain `else err("…")` (a raise, no
-//! arrow) must keep parsing as the else VALUE — only `pattern =>` after
-//! `else` is a failure arm.
-
 #[cfg(test)]
 mod tests {
     use crate::ast::{Decl, ExprKind, Pattern, Stmt};

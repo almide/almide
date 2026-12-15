@@ -33,9 +33,6 @@ pub struct EnvKeySnapshot {
     shadowed: ShadowedBindings,
 }
 
-/// The bindings a temporary unprefixed registration of one module's decls can
-/// overwrite or add, saved by value. Keyed positionally: `keys[i]` owns index
-/// `i` of every vector.
 #[derive(Default)]
 struct ShadowedBindings {
     keys: Vec<Sym>,
@@ -59,10 +56,6 @@ pub struct FnDeclSite {
     pub module: Option<Sym>,
 }
 
-/// The keys a `register_decls(.., prefix = None)` over these decls can write.
-/// A decl kind missing here keeps the pre-#2375 behaviour for that kind
-/// rather than restoring something wrong, so the failure mode of an omission
-/// is the old bug and never a new one.
 fn bare_keys_written_by(decls: &[almide_lang::ast::Decl]) -> Vec<Sym> {
     use almide_lang::ast::Decl;
     let mut keys = Vec::new();
@@ -97,14 +90,10 @@ fn put_values_back<V>(
     }
 }
 
-/// How a mutable binding was declared — what E011 decides from (#4859).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum MutableDecl {
-    /// A `var` inside a fn body, declared at this lambda nesting depth.
     Local { lambda_depth: usize },
-    /// A module-level `var`.
     TopLevel,
-    /// A `mut` parameter.
     Param,
 }
 
@@ -137,7 +126,6 @@ pub struct TypeEnv {
     /// slot) is the effect use a call of `rd` is. Same lifetime as
     /// `let_origins`.
     pub effect_aliases: Vec<std::collections::HashMap<Sym, Sym>>,
-    pub(crate) shadowed_mutability: Vec<std::collections::HashMap<Sym, Option<Option<MutableDecl>>>>,
     /// #3274: the module-scope twin of `effect_aliases` — a top-level
     /// `let g = rd`, keyed by the bare name.
     pub top_effect_aliases: std::collections::HashMap<Sym, Sym>,
@@ -235,6 +223,7 @@ pub struct TypeEnv {
     /// local `var` (with the lambda depth it was declared at), a module-level
     /// `var`, or a `mut` parameter.
     pub(crate) mutable_decl: std::collections::HashMap<Sym, MutableDecl>,
+    shadowed_mutability: Vec<std::collections::HashMap<Sym, (bool, Option<MutableDecl>)>>,
     /// Variables that are function parameters (for better error messages).
     pub param_vars: std::collections::HashSet<Sym>,
     /// Declaration locations: variable name -> (line, col)
@@ -391,7 +380,6 @@ impl TypeEnv {
             scopes: vec![std::collections::HashMap::new()],
             let_origins: vec![std::collections::HashMap::new()],
             effect_aliases: vec![std::collections::HashMap::new()],
-            shadowed_mutability: vec![std::collections::HashMap::new()],
             top_effect_aliases: std::collections::HashMap::new(),
             current_ret: None,
             lambda_ret: None,
@@ -419,6 +407,7 @@ impl TypeEnv {
             mutable_top_lets: std::collections::HashSet::new(),
             lambda_depth: 0,
             mutable_decl: std::collections::HashMap::new(),
+            shadowed_mutability: vec![std::collections::HashMap::new()],
             param_vars: std::collections::HashSet::new(),
             var_decl_locs: std::collections::HashMap::new(),
             top_lets: std::collections::HashMap::new(),
@@ -547,9 +536,6 @@ impl TypeEnv {
             }
         }
         self.top_lets.retain(|k, _| snapshot.top_lets.contains(k));
-        // The retains above restore PRESENCE; these restore CONTENT for the
-        // keys the bare registration could write, and remove the ones it
-        // added to the side tables no retain covers (#2375).
         let s = snapshot.shadowed;
         put_values_back(&mut self.functions, &s.keys, s.functions);
         put_values_back(&mut self.types, &s.keys, s.types);
@@ -562,15 +548,6 @@ impl TypeEnv {
         put_values_back(&mut self.def_map, &s.keys, s.def_map);
     }
 
-    /// The `types` key a type spelled through module `module` is declared
-    /// under — what a module-qualified constructor (`m.Ctor(..)`, `m.Ctor`
-    /// as a value, `m.Ctor { .. }`) and a named-record literal
-    /// (`m.Rec { .. }`) result carries. A user module's type keeps its #433
-    /// qualified `m.Type`; a stdlib-owned type is its BARE name (#1828), the identity
-    /// its signatures and annotations already spell — `net.V4(..)` is the
-    /// same `IpAddr` that `net.parse_ip` returns, so `==` on them compares
-    /// one type on every target, also inside `Option`/`Result`/`List`
-    /// (#4383). `None` when no such declaration exists.
     pub(crate) fn module_type_key(&self, module: &str, type_name: &str) -> Option<String> {
         let qualified = format!("{module}.{type_name}");
         let canonical = almide_lang::stdlib_info::stdlib_owned_type_key(&qualified);
@@ -580,11 +557,6 @@ impl TypeEnv {
         self.types.contains_key(&sym(&qualified)).then_some(qualified)
     }
 
-    /// The `types` key a `Named` type is declared under. A stdlib-owned type
-    /// is keyed by its BARE name (#1828), but an alias target written
-    /// `url.Url` (`local type W = url.Url`) keeps the qualified spelling,
-    /// which is no key at all. Without this the capability walks below
-    /// found no declaration and said yes for every such type (#3755).
     fn canonical_named(&self, name: Sym) -> Sym {
         if self.types.contains_key(&name) {
             return name;
@@ -599,12 +571,6 @@ impl TypeEnv {
         }
     }
 
-    /// What a `Named` type IS, for the capability walks (eq / hash / ord).
-    /// An opaque newtype (`mod type SafeHtml = String`) is registered in
-    /// `types` as itself — `Named(SafeHtml)` — so the walk read the name as a
-    /// cycle and said yes for any target; its target is what decides (#3755).
-    /// The wasm leg erases the newtype and compares the target, and native's
-    /// derive follows the same answer (`lower_type_decl`).
     fn named_def(&self, name: Sym) -> Option<&Ty> {
         self.opaque_alias_targets.get(&name).or_else(|| self.types.get(&name))
     }
@@ -616,12 +582,10 @@ impl TypeEnv {
 
     fn is_eq_inner(&self, ty: &Ty, seen: &mut std::collections::HashSet<Sym>) -> bool {
         match ty {
-            // Fn types are never Eq
             Ty::Fn { .. } => false,
-            // Named/Variant need cycle detection via `seen`
             Ty::Variant { name, .. } => {
                 if !seen.insert(*name) {
-                    return true; // Recursive type — assume Eq to break cycle
+                    return true;
                 }
                 ty.children().iter().all(|child| self.is_eq_inner(child, seen))
             }
@@ -631,11 +595,6 @@ impl TypeEnv {
                     return true;
                 }
                 match self.named_def(*name) {
-                    // A Named that resolves to its variant DEFINITION is one
-                    // logical node: re-entering the Variant arm would read the
-                    // name already in `seen` as a cycle and skip the payloads
-                    // (#1773's class — a Float payload passed as hashable).
-                    // Claim the variant's name and walk the payloads directly.
                     Some(resolved @ Ty::Variant { name: vn, .. }) => {
                         seen.insert(*vn);
                         resolved.children().iter().all(|child| self.is_eq_inner(child, seen))
@@ -644,7 +603,6 @@ impl TypeEnv {
                     None => true,
                 }
             }
-            // All other types: Eq if all children are Eq
             _ => ty.children().iter().all(|child| self.is_eq_inner(child, seen)),
         }
     }
@@ -658,10 +616,8 @@ impl TypeEnv {
 
     fn is_hash_inner(&self, ty: &Ty, seen: &mut std::collections::HashSet<Sym>) -> bool {
         match ty {
-            // Float, Fn, Map are never hashable
             Ty::Float | Ty::Fn { .. } => false,
             Ty::Applied(almide_lang::types::TypeConstructorId::Map, _) => false,
-            // Named/Variant need cycle detection via `seen`
             Ty::Variant { name, .. } => {
                 if !seen.insert(*name) {
                     return true;
@@ -674,10 +630,6 @@ impl TypeEnv {
                     return true;
                 }
                 match self.named_def(*name) {
-                    // One logical node with its variant definition — see
-                    // is_eq_inner. Without the bypass the payload walk was
-                    // skipped as a false cycle and `| Temp(Float)` keyed a
-                    // Map (#1773: check passed, rustc refused Hash on f64).
                     Some(resolved @ Ty::Variant { name: vn, .. }) => {
                         seen.insert(*vn);
                         resolved.children().iter().all(|child| self.is_hash_inner(child, seen))
@@ -686,7 +638,6 @@ impl TypeEnv {
                     None => true,
                 }
             }
-            // All other types: hashable if all children are hashable
             _ => ty.children().iter().all(|child| self.is_hash_inner(child, seen)),
         }
     }
@@ -719,8 +670,6 @@ impl TypeEnv {
                     return None;
                 }
                 match self.named_def(*name) {
-                    // Mirror of is_hash_inner's variant-definition bypass —
-                    // the two traversals must never disagree on reachability.
                     Some(resolved @ Ty::Variant { name: vn, .. }) => {
                         seen.insert(*vn);
                         resolved.children().iter().find_map(|child| self.hash_blocker_inner(child, seen))
@@ -742,8 +691,6 @@ impl TypeEnv {
     /// The built-in `Eq` (#4796) is admitted the same way, by `is_eq`.
     pub fn structural_bound_admits(&self, proto: Sym, ty: &Ty) -> Option<bool> {
         if proto == sym("Eq") {
-            // #4796: the equality `list.unique` / `list.contains` compare by
-            // (`is_eq`: no function anywhere in the type), as `Ord` is order.
             return Some(self.is_eq(ty));
         }
         (proto == sym("Ord")).then(|| matches!(ty, Ty::Float) || self.is_ord(ty))
@@ -763,10 +710,6 @@ impl TypeEnv {
             Ty::Float | Ty::Float32 | Ty::Float64 | Ty::Fn { .. } => false,
             Ty::Applied(almide_lang::types::TypeConstructorId::Map, _) => false,
             Ty::Applied(almide_lang::types::TypeConstructorId::Set, _) => false,
-            // #3588: a Matrix is a grid of f64 and a Value can hold one, so both
-            // are a Float inside a compound — no order. Neither has children to
-            // walk, so the structural default below said yes while rustc
-            // rejected the monomorph (`AlmideMatrix: Ord`) and wasm walled.
             Ty::Matrix => false,
             Ty::Variant { name, .. } => {
                 if !seen.insert(*name) {
@@ -781,22 +724,11 @@ impl TypeEnv {
                     return true;
                 }
                 if let Some(resolved) = self.named_def(*name).cloned() {
-                    // #1521: a user record/variant is Ord natively only when it
-                    // DECLARES `: Ord` (the derive). Structural orderability of
-                    // its fields is not enough — check said yes while rustc
-                    // rejected the monomorph ("P: Ord is not satisfied") —
-                    // list.max(List[record]) was the silent cell.
                     if matches!(resolved, Ty::Record { .. } | Ty::OpenRecord { .. } | Ty::Variant { .. })
                         && !self.declares_ord(*name)
                     {
                         return false;
                     }
-                    // Definition bypass (see is_eq_inner): the declares_ord
-                    // gate above already admitted the derive; the fields and
-                    // payloads must still order structurally. A record's
-                    // definition is walked here, not re-entered as the
-                    // structural record it is spelled with (that arm asks
-                    // which DECLARED record it is).
                     if let Ty::Variant { name: vn, .. } = &resolved {
                         seen.insert(*vn);
                     }
@@ -805,12 +737,6 @@ impl TypeEnv {
                     }
                     self.is_ord_inner(&resolved, seen)
                 } else {
-                    // A stdlib-owned type with no declaration is the builtin
-                    // `Value` (it can hold a Float, #3588) or a runtime-backed
-                    // handle (`HttpRequest`, `HttpCall`, …): native has no
-                    // `Ord` for either. Wasm ordered the handle by whatever its
-                    // representation happened to be, and native refused the
-                    // build (#3755). An opaque handle has no order to give.
                     almide_lang::stdlib_info::stdlib_owned_type_owner(name.as_str()).is_none()
                 }
             }
@@ -819,13 +745,6 @@ impl TypeEnv {
         }
     }
 
-    /// A structural record (an un-annotated literal's type) IS the declared
-    /// record with its field names and types (#3189, `RecordShapeIndex` —
-    /// the answer native and wasm build it by), so it orders only when that
-    /// record declares `: Ord`. One that is no declared record is an anonymous
-    /// `AlmdRec_*` struct: nothing declares the derive for it, so it has no
-    /// order — check accepted `list.min` over either while rustc refused the
-    /// monomorph (stdlib inspection fuzz, `http.HttpLimits` literals).
     fn structural_record_is_ord(&self, fields: &[(Sym, Ty)], seen: &mut std::collections::HashSet<Sym>) -> bool {
         let index = almide_ir::record_shape::RecordShapeIndex::from_records(
             self.types.iter().filter_map(|(name, def)| match def {
@@ -839,9 +758,6 @@ impl TypeEnv {
             && fields.iter().all(|(_, field)| self.is_ord_inner(field, seen))
     }
 
-    /// Does the user type declare `: Ord`? Keyed leniently like the derive
-    /// checks: `type_protocols` interns bare names, a cross-module type may
-    /// carry the qualified `mod.Type` spelling — accept either.
     fn declares_ord(&self, name: Sym) -> bool {
         let bare = name.as_str().rsplit('.').next().unwrap_or(name.as_str());
         let declares = |n: &str| self.type_protocols.get(&sym(n))
@@ -852,51 +768,48 @@ impl TypeEnv {
     pub fn push_scope(&mut self) {
         self.scopes.push(std::collections::HashMap::new());
         self.let_origins.push(std::collections::HashMap::new());
-        self.effect_aliases.push(std::collections::HashMap::new());
         self.shadowed_mutability.push(std::collections::HashMap::new());
+        self.effect_aliases.push(std::collections::HashMap::new());
     }
 
     pub fn pop_scope(&mut self) {
         self.scopes.pop();
         self.let_origins.pop();
-        self.effect_aliases.pop();
-        for (name, before) in self.shadowed_mutability.pop().unwrap_or_default() {
-            self.mutable_vars.remove(&name);
-            self.mutable_decl.remove(&name);
-            if let Some(decl) = before {
-                self.mutable_vars.insert(name);
-                if let Some(decl) = decl {
-                    self.mutable_decl.insert(name, decl);
-                }
-            }
+        for (name, (mutable, decl)) in self.shadowed_mutability.pop().unwrap_or_default() {
+            self.set_mutability(name, mutable, decl);
         }
+        self.effect_aliases.pop();
+    }
+
+    fn set_mutability(&mut self, name: Sym, mutable: bool, decl: Option<MutableDecl>) {
+        if mutable {
+            self.mutable_vars.insert(name);
+        } else {
+            self.mutable_vars.remove(&name);
+        }
+        match decl {
+            Some(d) => self.mutable_decl.insert(name, d),
+            None => self.mutable_decl.remove(&name),
+        };
     }
 
     pub fn define_var(&mut self, name: &str, ty: Ty) {
         if let Some(scope) = self.scopes.last_mut() {
             scope.insert(sym(name), ty);
         }
-        // Any binding that is not a `let` (a parameter, a pattern, a loop
-        // variable) shadows an earlier `let` of the same name in this
-        // scope: it has no call origin, so the entry must not survive it.
+        let key = sym(name);
+        let hidden = (self.mutable_vars.contains(&key), self.mutable_decl.get(&key).copied());
+        if let Some(shadowed) = self.shadowed_mutability.last_mut() {
+            shadowed.entry(key).or_insert(hidden);
+        }
+        self.set_mutability(key, false, None);
         if let Some(origins) = self.let_origins.last_mut() {
             origins.remove(&sym(name));
         }
         if let Some(aliases) = self.effect_aliases.last_mut() {
             aliases.remove(&sym(name));
         }
-        // A new binding also shadows a parameter of the same name; the fn
-        // decl re-inserts its own parameters right after defining them.
         self.param_vars.remove(&sym(name));
-        self.shadow_mutability(sym(name));
-    }
-
-    fn shadow_mutability(&mut self, name: Sym) {
-        let was_mutable = self.mutable_vars.remove(&name);
-        let decl = self.mutable_decl.remove(&name);
-        if let Some(shadowed) = self.shadowed_mutability.last_mut() {
-            shadowed.entry(name).or_insert(was_mutable.then_some(decl));
-        }
     }
 
     /// #2097: remember the value expression a `let` bound in the CURRENT
@@ -963,7 +876,6 @@ impl TypeEnv {
     }
 
     pub fn lookup_var(&self, name: &str) -> Option<&Ty> {
-        // Interned once, not once per scope (#3509).
         let key = sym(name);
         self.scopes.iter().rev().find_map(|scope| scope.get(&key))
     }
@@ -982,18 +894,14 @@ impl TypeEnv {
         for name in self.functions.keys() {
             names.push(name.to_string());
         }
-        // Builtins not in env.functions
         for b in crate::check::OUTPUT_ABORT_BUILTINS.iter().map(|(b, _)| *b).chain(["to_string"]) {
             names.push(b.to_string());
         }
-        // Stdlib module-qualified function names (e.g. "string.trim", "list.map")
         for &module in crate::stdlib::STDLIB_MODULES {
             for func in crate::stdlib::module_functions(module) {
                 names.push(format!("{}.{}", module, func));
             }
         }
-        // Every caller feeds a did-you-mean: a `__`-prefixed fn is an internal
-        // carrier (`int.__to_uint16`), never a name to suggest.
         names.retain(|n| !n.rsplit('.').next().is_some_and(|last| last.starts_with("__")));
         names
     }
@@ -1007,6 +915,16 @@ impl TypeEnv {
         let module = *self.import_table.direct.get(name)?;
         let key = sym(&format!("{}.{}", module.as_str(), name.as_str()));
         self.top_lets.contains_key(&key).then_some((module, key))
+    }
+
+    pub(crate) fn admit_selected_vars(&mut self) {
+        let selected: Vec<Sym> = self.import_table.direct.keys().copied().collect();
+        for name in selected {
+            let is_var = self.selective_top_let(&name).is_some_and(|(_, key)| self.mutable_top_lets.contains(&key));
+            if is_var && !self.top_lets.contains_key(&name) {
+                self.set_mutability(name, true, Some(MutableDecl::TopLevel));
+            }
+        }
     }
 
     /// The module a selectively imported bare CALL `name(..)` is a fn of
@@ -1079,9 +997,6 @@ impl TypeEnv {
         Some((Self::owner_qualified(*t, *owner), c.clone()))
     }
 
-    /// Qualify a candidate's type with its owner so the resolved `.ty` carries
-    /// the namespaced enum (`mod.Type`) — unless already qualified or owned by
-    /// stdlib.
     fn owner_qualified(t: Sym, owner: Option<Sym>) -> Sym {
         match owner {
             Some(o) if !t.as_str().contains('.') && !almide_lang::stdlib_info::is_bundled_module(o.as_str())
@@ -1110,11 +1025,6 @@ impl TypeEnv {
         }
     }
 
-    /// Can a bare constructor owned by `owner` be named from the file being
-    /// checked or lowered (`cur_mod`, `None` for the entry program)? Its own
-    /// module, a bundled module, or a module in the file's import table —
-    /// never a module it reaches only through another import (#2636). An
-    /// unowned candidate is the entry program's, visible only there.
     fn ctor_owner_visible(&self, owner: Option<Sym>, cur_mod: Option<&str>) -> bool {
         Self::ctor_owner_is_file(owner, cur_mod)
             || owner.is_some_and(|o| {
@@ -1123,10 +1033,6 @@ impl TypeEnv {
             })
     }
 
-    /// Is a constructor owned by `owner` the file's OWN (`cur_mod`, `None`
-    /// for the entry program)? A module's cases register under its name. The
-    /// entry program's register unowned — or under the root scope `self` when
-    /// the type shadows a stdlib-owned name (#1828: `type HttpRequest = | ..`).
     fn ctor_owner_is_file(owner: Option<Sym>, cur_mod: Option<&str>) -> bool {
         match (owner, cur_mod) {
             (None, None) => true,
@@ -1143,10 +1049,6 @@ impl TypeEnv {
         let visible: Vec<(Sym, Option<Sym>)> = self.constructors.get(name).map_or_else(Vec::new, |c| {
             c.iter().filter(|(_, owner, _)| self.ctor_owner_visible(*owner, cur_mod)).map(|(t, m, _c)| (*t, *m)).collect()
         });
-        // The file's own candidates are the name's meaning here, as
-        // `lookup_ctor_in` picks them: an import's same-named case competes
-        // only when the file declares none (#3176 — the entry program's
-        // `type Mine = | Pair(..)` beside an import's `| Pair`).
         let own: Vec<(Sym, Option<Sym>)> = visible.iter().copied()
             .filter(|(_, owner)| Self::ctor_owner_is_file(*owner, cur_mod)).collect();
         if own.is_empty() { visible } else { own }
@@ -1182,7 +1084,6 @@ impl TypeEnv {
     fn resolve_named_with_seen(&self, ty: &Ty, seen: &mut std::collections::HashSet<Sym>) -> Ty {
         match ty {
             Ty::Named(name, args) => {
-                // Cycle detection: prevent infinite recursion on recursive type aliases
                 if !seen.insert(*name) {
                     return ty.clone();
                 }
@@ -1190,8 +1091,6 @@ impl TypeEnv {
                     if args.is_empty() {
                         resolved.clone()
                     } else {
-                        // Build substitution from generic params to concrete args
-                        // Extract generic param names from the resolved type's TypeVars
                         let mut param_names = Vec::new();
                         Self::collect_typevars(resolved, &mut param_names);
                         let bindings: std::collections::HashMap<_, _> = param_names.iter()

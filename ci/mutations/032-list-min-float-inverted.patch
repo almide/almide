@@ -1,13 +1,13 @@
 diff --git a/crates/almide-wasm/src/list_order.rs b/crates/almide-wasm/src/list_order.rs
-index 8ae92437a..f4be2db7d 100644
+index d56f940..9cd0344 100644
 --- a/crates/almide-wasm/src/list_order.rs
 +++ b/crates/almide-wasm/src/list_order.rs
-@@ -226,7 +226,7 @@ impl Emitter<'_> {
+@@ -193,7 +193,7 @@ impl Emitter<'_> {
                              crate::list_sort::push_float_order_key(&mut i, l);
                          }
                          if is_min {
 -                            i.i64_lt_s();
-+                            i.i64_gt_s(); // [MUTANT: min/max inverted]
++                            i.i64_gt_s();
                          } else {
                              i.i64_gt_s();
                          }

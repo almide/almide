@@ -1,30 +1,3 @@
-// The client's error classes and their ONE renderer (ADR-0023 §4.2, C-328,
-// C-370). `include!`d by http_client_core.rs — the splice discipline
-// applies: no `use` lines, everything fully qualified.
-//
-// Every client failure the program can observe is put in a class before it
-// is written, and the text of a class is built from the pieces below and
-// nothing else: the URL (or header name) the program passed, quoted by
-// `http_quote`, and, for too-large, the limit. No text carries an OS errno
-// or a library's wording, so the same failure reads the same on native,
-// the embedded lane and the stock p3 component — whose shim
-// (crates/almide-wasm-run/src/wasi_p3_http_err.rs) emits its texts FROM
-// these constants and twins `http_quote` byte for byte. What is not
-// classified (a proxy's answer, a trust store that does not load) keeps its
-// own text, which native and the embedded lane share by running this code.
-//
-//   class          text
-//   invalid-url    invalid URL "<url>": <reason>
-//   refused-header invalid header name "<name>": … / invalid header value
-//                  for "<name>": … / forbidden header name "<name>": …
-//   dns            cannot resolve the host of "<url>"
-//   connect        could not connect to "<url>" (connection refused or unreachable)
-//   timeout        timed out waiting for "<url>" (raise ALMIDE_HTTP_TIMEOUT_SECS; 0 = no timeout)
-//   tls            TLS handshake with "<url>" failed
-//   too-large      response from "<url>" is larger than <n> bytes (raise ALMIDE_HTTP_MAX_RESPONSE_BYTES; 0 = no limit)
-//   protocol       malformed or incomplete response from "<url>"
-//   status         HTTP <status>: <the body's first 500 chars> (the streaming calls)
-
 /// The head of a non-2xx refusal (`request_stream` and its streaming twins):
 /// `HTTP <status>`, which the caller follows with `: ` and the body. No reason
 /// phrase (owner ruling 2026-10-17): wasi:http hands a guest the status code

@@ -1,16 +1,3 @@
-//! `[target.'cfg(...)'.native-deps]` reaches Cargo as a target-specific
-//! dependency (#3350): a build compiles the crate only when the target matches.
-//!
-//! `[native-deps]` used to be copied into `[dependencies]` for every target, so
-//! a crate that does not build on some target (arboard on Android, jni off it)
-//! broke those builds. The probe here is a local path crate whose only content
-//! is a `compile_error!`: gated on a cfg the host does not satisfy, the build
-//! must succeed (Cargo never compiles it); gated on one the host does satisfy,
-//! the build must fail with that crate's error (the gate is a real target
-//! test, not a dropped dependency). A host build is a cross build as far as a
-//! non-host cfg is concerned, so no cross toolchain is needed. No network: the
-//! only dependency is the path crate.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -24,7 +11,6 @@ fn cargo_available() -> bool {
     Command::new("cargo").arg("--version").output().is_ok()
 }
 
-/// A cfg the host satisfies, and one it does not.
 fn host_cfg() -> &'static str {
     if cfg!(target_os = "macos") {
         r#"cfg(target_os = "macos")"#
@@ -37,7 +23,6 @@ fn host_cfg() -> &'static str {
 
 const NON_HOST_CFG: &str = r#"cfg(any(target_os = "android", target_os = "ios"))"#;
 
-/// A package whose only native dep is the poisoned probe crate, gated on `cfg`.
 fn package(tag: &str, cfg: &str) -> PathBuf {
     let root = std::env::temp_dir().join(format!("almide-issue3350-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
@@ -102,8 +87,6 @@ fn a_dep_gated_on_the_host_target_is_compiled() {
     let _ = std::fs::remove_dir_all(app.parent().expect("root"));
 }
 
-/// The check-time refusal reaches the CLI: `almide check` names the key and
-/// its line before any build starts.
 #[test]
 fn a_malformed_cfg_is_refused_before_building() {
     let app = package("bad", "cfg(target_os = android)");

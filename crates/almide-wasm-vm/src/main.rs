@@ -1,8 +1,3 @@
-//! `almide-wasm-vm [--fuel N] [--memory-pages N] [--stack-cells N]
-//! [--call-depth N] <program.wasm>` — run a shipped artifact. Exit codes:
-//! the program's own (0, its `proc_exit` code, or 1 after a trap), or 2
-//! when the module is refused or the command line is wrong.
-
 use std::io::Write;
 use std::process::ExitCode;
 
@@ -57,8 +52,6 @@ fn main() -> ExitCode {
         Ok(report) => {
             let _ = out.flush();
             drop(out);
-            // the code as given, as native and the embedded host exit: the
-            // operating system keeps what it keeps (its low 8 bits on Unix)
             std::process::exit(report.exit)
         }
         Err(e) => {

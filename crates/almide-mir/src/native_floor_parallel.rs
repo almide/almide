@@ -1,7 +1,3 @@
-// Parallel runtime dependencies are closed under the actual fan header.
-// Keep this separate from the ordinary floor: a renderer taking these items
-// must also emit fan_glue and its trap/output routing before every item.
-// This does not select a parallel source call or admit a source ABI.
 pub(crate) fn parallel_runtime_body(symbol: &str) -> Result<(Vec<String>, String, Vec<&'static str>), String> {
     if !almide_codegen::generated::runtime_fn_modes::crosses_threads(symbol) {
         return Err(format!("`{symbol}` is not a thread-crossing runtime call"));
@@ -9,7 +5,6 @@ pub(crate) fn parallel_runtime_body(symbol: &str) -> Result<(Vec<String>, String
     runtime_body_with_fan(symbol)
 }
 
-/// The generated Send-free twin preserves the declared host operation.
 pub(crate) fn send_free_runtime_body(symbol: &str) -> Option<(Vec<String>, String, Vec<&'static str>)> {
     let twin = almide_codegen::generated::runtime_fn_modes::send_free_twin(symbol)?;
     runtime_body_with_fan(twin).ok()
@@ -34,7 +29,6 @@ mod parallel_runtime_tests {
     #[test]
     fn parallel_mapper_dependencies_compile_and_run_both_schedules() {
         assert!(parallel_runtime_body("almide_rt_string_len").is_err());
-        // The normal floor must not assume output/thread hooks are ambient.
         assert!(runtime_body("almide_rt_fan_map_par").is_none());
         let (params, ret, items) = parallel_runtime_body("almide_rt_fan_map_par").expect("the runtime source defines almide_rt_fan_map_par");
         assert_eq!(params, ["AlmideList<A>", "F"]);
@@ -57,14 +51,14 @@ fn main() {
         panic!("the trap did not run");
     }
     let caller = std::thread::current().id();
-    let count = std::sync::atomic::AtomicUsize::new(0); // text of a test program rustc builds, never on the playground compile path
+    let count = std::sync::atomic::AtomicUsize::new(0); // sanctioned: a test program rustc builds
     let worker = std::sync::atomic::AtomicBool::new(false);
     let parallel = !almide_rt_list_par_sequential() && almide_rt_list_par_workers(64) > 1;
     let first_pair = std::sync::Barrier::new(2);
     let result: Result<AlmideList<i64>, AlmideString> = almide_rt_fan_map_par((0..64).collect(), |i| {
         // Otherwise the caller can drain this tiny queue before a worker
         // is scheduled, making the thread-observation assertion flaky.
-        let ordinal = count.fetch_add(1, std::sync::atomic::Ordering::SeqCst); // the same test program text, off the playground compile path
+        let ordinal = count.fetch_add(1, std::sync::atomic::Ordering::SeqCst); // sanctioned: a test program rustc builds
         if parallel && ordinal < 2 { first_pair.wait(); }
         if std::thread::current().id() != caller { worker.store(true, std::sync::atomic::Ordering::SeqCst); }
         println!("element {i}");

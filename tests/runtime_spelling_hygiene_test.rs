@@ -1,29 +1,3 @@
-//! A user program cannot reach the generated crate's runtime spellings
-//! (#3486, #3487).
-//!
-//! The native runtime is spliced into the same Rust module as the user's code,
-//! and several facts about the generated crate are keyed on runtime
-//! spellings. A user could write them:
-//!
-//! - #3487: a user fn `almide_rt_list_len` was collapsed into the runtime call
-//!   of that name and defined twice beside it (rustc E0428 / E0308), and a
-//!   user `type AlmdRec_x_y` was the name of the struct emitted for the
-//!   anonymous record `{ x, y }` (E0428 / E0107). Lowering now escapes the fn
-//!   (`almide_fn_almide_rt_…`, the #3483 escape) and `IrLinkFlatten`
-//!   qualifies the type (`almide_rt_self_AlmdRec_x_y`, the #2842 rename).
-//! - #3486: decisions were made by `contains` on the generated Rust TEXT,
-//!   which carries every user string literal verbatim. `"almide_rt_prim_budget_x"`
-//!   refused a working program (run) and failed a passing test file (test);
-//!   `"AlmideHttpRequest almide_rt_zlib_ almide_rt_matrix_"` spliced 98
-//!   runtime fns and declared rustls / flate2. The metered-prim route (a
-//!   refusal then, the region splice since #3669) is now read from the IR's
-//!   `RuntimeCall`s, and module / crate inclusion from the
-//!   code's identifier tokens.
-//!
-//! Every colliding program is checked against a twin whose user spelling is
-//! neutral, on both legs where the leg can run it. `ALMIDE_BIN` points the
-//! whole file at another build for an A/B.
-
 use std::process::Command;
 
 fn almide_bin() -> String {
@@ -38,7 +12,6 @@ fn log(out: &std::process::Output) -> String {
     format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
 }
 
-/// `almide <args…> <file>` on `program` written as `name`; the output.
 fn almide(name: &str, program: &str, args: &[&str]) -> std::process::Output {
     let dir = tempfile::tempdir().expect("tempdir");
     let source = dir.path().join(name);
@@ -51,7 +24,6 @@ fn almide(name: &str, program: &str, args: &[&str]) -> std::process::Output {
         .expect("almide")
 }
 
-/// [`almide`] with `ALMIDE_VERBOSE` set, so the native route's note is printed.
 fn almide_verbose(name: &str, program: &str, args: &[&str]) -> std::process::Output {
     let dir = tempfile::tempdir().expect("tempdir");
     let source = dir.path().join(name);
@@ -65,14 +37,12 @@ fn almide_verbose(name: &str, program: &str, args: &[&str]) -> std::process::Out
         .expect("almide")
 }
 
-/// `almide run` on one leg must succeed; its stdout.
 fn run(program: &str, target: &str) -> String {
     let out = almide("main.almd", program, &["run", "--target", target]);
     assert!(out.status.success(), "{target} run failed:\n{}", log(&out));
     String::from_utf8_lossy(&out.stdout).to_string()
 }
 
-/// The `--target rust` emission of `program`.
 fn emit_rust(program: &str) -> String {
     let dir = tempfile::tempdir().expect("tempdir");
     let source = dir.path().join("main.almd");
@@ -82,10 +52,6 @@ fn emit_rust(program: &str) -> String {
     String::from_utf8_lossy(&out.stdout).to_string()
 }
 
-// ── #3487.1: a user fn spelled `almide_rt_<module>_<fn>` ─────────────────
-
-/// The `@extern` fn walls the v1 native render, so `run` takes the v0
-/// fallback where the collision lived.
 const USER_RT_FN: &str = r#"@extern(rs, "std::cmp", "max")
 fn my_max(a: Int, b: Int) -> Int
 
@@ -104,8 +70,6 @@ fn a_user_fn_spelled_like_a_runtime_symbol_is_its_own_fn_on_native() {
     assert_eq!(run(&USER_RT_FN.replace("almide_rt_list_len", "almide_rx_list_len"), "rust"), "2\n101\n3\n");
 }
 
-/// Wasm cannot run the `@extern` fn, so its twin drops it; the user fn and the
-/// runtime call must still be two different fns there.
 #[test]
 fn a_user_fn_spelled_like_a_runtime_symbol_is_its_own_fn_on_wasm() {
     if !wasmtime_available() {
@@ -117,8 +81,6 @@ fn a_user_fn_spelled_like_a_runtime_symbol_is_its_own_fn_on_wasm() {
     assert_eq!(run(&program, "wasm"), "2\n101\n3\n");
 }
 
-/// Closed by construction on the emitted Rust: the user's fn is defined and
-/// called under its escaped name, and the runtime's keeps its own.
 #[test]
 fn a_user_fn_cannot_spell_a_runtime_symbol_in_the_emitted_rust() {
     let rust = emit_rust(USER_RT_FN);
@@ -126,8 +88,6 @@ fn a_user_fn_cannot_spell_a_runtime_symbol_in_the_emitted_rust() {
     assert!(rust.contains("almide_fn_almide_rt_list_len(1i64)"), "the user's call reaches the user fn");
     assert_eq!(rust.matches("fn almide_rt_list_len<").count() + rust.matches("fn almide_rt_list_len(").count(), 1, "one runtime definition");
 }
-
-// ── #3487.2: a user type spelled `AlmdRec_<sorted field names>` ──────────
 
 const USER_ANON_REC_TYPE: &str = r#"type AlmdRec_x_y = { x: String, y: String }
 
@@ -154,8 +114,6 @@ fn a_user_type_spelled_like_an_anonymous_record_struct_runs_on_wasm() {
     }
     assert_eq!(run(USER_ANON_REC_TYPE, "wasm"), "1 2 p q\n");
 }
-
-// ── #3486.1: a literal spelled like a metered prim ───────────────────────
 
 const PRIM_LITERAL: &str = r#"@extern(rs, "std::cmp", "max")
 fn my_max(a: Int, b: Int) -> Int
@@ -189,15 +147,6 @@ fn a_literal_spelled_like_a_metered_prim_does_not_fail_the_native_test_harness()
     }
 }
 
-/// The negative control: a program that DOES call the metered prims takes
-/// the metered route on both native routes when the v1 render walls — its
-/// regions are rendered by the trust spine and linked in (#3669) — while the
-/// literal twin above takes the plain fallback. A region that is itself
-/// outside the v1 subset is still refused, never run unmetered.
-///
-/// The whole-program wall is an `@export(c)` fn over a `Region` parameter:
-/// the plain and the `Handle` `@extern` both render natively now (#4641,
-/// #4006).
 #[test]
 fn a_real_metered_prim_takes_the_metered_route_on_the_native_fallback() {
     const SPLICE_NOTE: &str = "its regions rendered by the trust spine";
@@ -226,29 +175,19 @@ effect fn main() -> Unit = {
     assert!(!log(&out).contains(SPLICE_NOTE), "a literal took the metered route:\n{}", log(&out));
 
     let walled = program
-        // `list.chunk`: the native render now covers `string.split` and
-        // `list.sort_by`, which this twin used to name.
         .replace("fn heavy(n: Int) -> Int = if n <= 0 then 0 else n + heavy(n - 1)", "fn heavy(n: Int) -> Int = list.len(list.chunk([\"a\", \"bb\", \"c\"], 1)) + n")
         .replace("heavy(10) }", "heavy(52) }");
-    // #3673: a region outside the v1 subset is metered by the standard
-    // codegen itself — never run unmetered, and no longer refused.
     let out = almide_verbose("main.almd", &walled, &["run", "--target", "rust"]);
     assert!(out.status.success(), "a region outside the v1 subset was refused:\n{}", log(&out));
     assert_eq!(String::from_utf8_lossy(&out.stdout), "2\n55\n");
     assert!(log(&out).contains("its regions metered by the standard codegen"), "{}", log(&out));
     assert!(log(&out).contains("list.chunk"), "{}", log(&out));
 
-    // The native test harness renders on the trust spine only — there is no
-    // fallback to splice into — so its metered route is the render itself:
-    // the budget is honoured (the second test runs out) and nothing is
-    // built by the standard codegen.
     let test = "// wasm:skip\nfn heavy(n: Int) -> Int = if n <= 0 then 0 else n + heavy(n - 1)\n\ntest \"a\" {\n  let r = fan.bounded(compute.ns(1000000)) { heavy(10) } ?? -1\n  assert_eq(r, 55)\n}\n\ntest \"b\" {\n  let r = fan.bounded(compute.ns(3)) { heavy(1000) } ?? -1\n  assert_eq(r, -1)\n}\n";
     let out = almide_verbose("main_test.almd", test, &["test"]);
     assert!(out.status.success(), "a metered test failed on the native harness:\n{}", log(&out));
     assert!(!log(&out).contains("the standard codegen"), "the metered test left the trust spine:\n{}", log(&out));
 }
-
-// ── #3486.2: a literal spelled like a runtime module or type ─────────────
 
 const RUNTIME_LITERALS: &str = r#"effect fn main() -> Unit = {
   println("AlmideHttpRequest almide_rt_zlib_ almide_rt_matrix_ almide_rt_sse_x")
@@ -269,8 +208,6 @@ fn a_literal_spelled_like_a_runtime_module_splices_nothing_and_adds_no_crate() {
     assert_eq!(run(RUNTIME_LITERALS, "rust"), "AlmideHttpRequest almide_rt_zlib_ almide_rt_matrix_ almide_rt_sse_x\n");
 }
 
-/// The positive control: a real use still splices its module and declares
-/// its crate — the identifier scan did not lose the references it exists for.
 #[test]
 fn a_real_runtime_use_still_splices_its_module_and_crate() {
     let rust = emit_rust("import zlib\n\neffect fn main() -> Unit = {\n  let c = zlib.compress(bytes.from_string(\"aaaa\"))!\n  println(int.to_string(bytes.len(c)))\n}\n");

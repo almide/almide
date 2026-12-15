@@ -1,11 +1,3 @@
-
-/// Where a rendered op writes, and the running state it updates.
-///
-/// `tys` is the value→type map the whole function accumulates, `out` the source
-/// being built, and `used_shims` the set of runtime helpers the render has
-/// pulled in. All three are per-function state that every op handler both reads
-/// and extends, so they travel as one value instead of three `&mut`s that a
-/// caller could pair with a different function's buffer.
 pub(crate) struct OpSink<'a> {
     pub tys: &'a mut BTreeMap<ValueId, NTy>,
     pub out: &'a mut String,
@@ -13,7 +5,6 @@ pub(crate) struct OpSink<'a> {
     pub used_shims: &'a mut Vec<&'static str>,
 }
 
-/// `Op::ListGetScalar` — bounds-checked element load via the `almide_idx_get` shim.
 fn render_list_get_scalar(
     dst: &ValueId,
     list: &ValueId,
@@ -32,7 +23,6 @@ fn render_list_get_scalar(
         return Err(wall("native: ListGet on a non-list value"));
     }
     used_shims.push(IDX_GET_SHIM);
-    // The shim checks the index, then reads (render_native_bounds).
     let slot = crate::render_native_bounds::Slot { base: *list, idx: Some(*idx), k: 0 };
     crate::render_native_bounds::check(slot);
     crate::render_native_bounds::access(slot);
@@ -47,7 +37,6 @@ fn render_list_get_scalar(
     Ok(())
 }
 
-/// `Op::ListSetScalar` — bounds-checked element store via the `almide_idx_set` shim.
 fn render_list_set_scalar(
     list: &ValueId,
     idx: &ValueId,
@@ -63,14 +52,10 @@ fn render_list_set_scalar(
         }};
     }
     let lt = *tys.get(list).ok_or_else(|| wall("native: ListSet of untyped list"))?;
-    // A borrowed param cannot be mutated in place (the MIR COW discipline
-    // guarantees a MakeUnique'd OWNED vec here; a VecRef reaching this op
-    // is a call-mode violation, walled like the Drop-of-param case).
     if lt != NTy::Vec {
         return Err(wall("native: ListSet on a non-owned list"));
     }
     used_shims.push(IDX_SET_SHIM);
-    // The shim checks the index, then stores (render_native_bounds).
     let slot = crate::render_native_bounds::Slot { base: *list, idx: Some(*idx), k: 0 };
     crate::render_native_bounds::check(slot);
     crate::render_native_bounds::store(slot);
@@ -78,7 +63,6 @@ fn render_list_set_scalar(
     Ok(())
 }
 
-/// `Op::SetLocal` — assign (or first-declare) a loop-carried local.
 pub(crate) fn render_set_local(
     local: &ValueId,
     src: &ValueId,
@@ -93,7 +77,6 @@ pub(crate) fn render_set_local(
         }};
     }
     let t = *tys.get(src).ok_or_else(|| wall("native: SetLocal of untyped value"))?;
-    // An in-out param's slot is the caller's buffer (`crate::native_inout`).
     if crate::native_inout::is_rendering_inout(*local) {
         let prev = tys.get(local).copied();
         if prev != Some(crate::render_native::owned_nty(t)) {
@@ -102,7 +85,6 @@ pub(crate) fn render_set_local(
         line!("*{} = {};", var(*local), end_if_copy_rhs(*src, t));
         return Ok(());
     }
-    // A borrowed slot re-pointed at a payload of the same record kind.
     if let (Some(NTy::RecRef(a)), NTy::RecRef(b)) = (tys.get(local), t) {
         if *a == b {
             line!("{} = {};", var(*local), var(*src));
@@ -134,10 +116,7 @@ pub(crate) fn render_set_local(
     Ok(())
 }
 
-/// `Op::CallFn` — a user fn call (by declared sig table) or a CLOSED runtime
-/// shim call; the single largest op arm (native call-mode resolution).
 #[allow(clippy::too_many_arguments)]
-/// The call being rendered.
 #[derive(Copy, Clone)]
 pub(crate) struct NativeCall<'a> {
     pub dst: &'a Option<ValueId>,
@@ -146,11 +125,6 @@ pub(crate) struct NativeCall<'a> {
     pub result: &'a Option<Repr>,
 }
 
-/// Where a native render writes, and what it may look up while writing.
-///
-/// The output buffer, the running value-type map and the shim list are all
-/// accumulated across the whole function, so they travel together rather than
-/// as three separate `&mut`s a caller could pair with the wrong `out`.
 pub(crate) struct NativeSink<'a, 'f> {
     pub user_fns: &'a BTreeMap<&'a str, &'a MirFunction>,
     pub sigs: &'a NativeSigs,
@@ -168,16 +142,11 @@ fn render_call_fn(call: NativeCall<'_>, sink: NativeSink<'_, '_>) -> Result<(), 
             call, user_fns, sigs, OpSink { tys, out, indent, used_shims });
     }
     if let Some(callee) = user_fns.get(name.as_str()) {
-        // A closure argument of another signature than the linked body
-        // declares is an argument kind it refuses (#4588): the call it
-        // rendered is taken back.
         let marks = (out.len(), used_shims.len());
         let rendered = crate::native_hof::check_result(&call, user_fns, sigs)
             .and_then(|()| render_user_fn_call(call, callee, sigs, OpSink { tys: &mut *tys, out: &mut *out, indent, used_shims: &mut *used_shims }))
             .and_then(|()| crate::native_closure_decl::check(call, user_fns, (&mut *out, &mut *used_shims), marks));
         return match rendered {
-            // A linked self-hosted body that refuses the call's argument
-            // kinds: the runtime body its declaration names serves it, if any.
             Err(e) => crate::native_hof::serve_or(e, call, user_fns, sigs, OpSink { tys, out, indent, used_shims }),
             ok => ok,
         };
@@ -200,8 +169,6 @@ fn render_call_fn(call: NativeCall<'_>, sink: NativeSink<'_, '_>) -> Result<(), 
     } else if let Some(floor) = protocol_instance_floor(&call, tys) {
         render_declared_floor_call(call, floor, OpSink { tys, out, indent, used_shims })
     } else if crate::native_hof::declared_only(name) {
-        // A combinator with no linked body and no floor entry: the runtime
-        // body its declaration names serves it, as it does a refused link.
         crate::native_hof::serve_or(wall(format!("native: the declared runtime body of `{name}` refused the call")),
             call, user_fns, sigs, OpSink { tys, out, indent, used_shims })
     } else {
@@ -212,9 +179,6 @@ fn render_call_fn(call: NativeCall<'_>, sink: NativeSink<'_, '_>) -> Result<(), 
     }
 }
 
-/// The argument of an in-out param (`crate::native_inout`): the caller's own
-/// buffer, lent `&mut` — re-lent when it is the caller's own in-out param.
-/// Anything but an owned buffer of the param's type is refused.
 fn inout_arg(name: &str, a: &CallArg, want: NTy, got: NTy) -> Result<String, LowerError> {
     let CallArg::Handle(v) = a else {
         return Err(wall(format!("native: in-out argument of `{name}` is not a handle")));
@@ -228,9 +192,6 @@ fn inout_arg(name: &str, a: &CallArg, want: NTy, got: NTy) -> Result<String, Low
     Ok(if crate::native_inout::is_rendering_inout(*v) { format!("&mut *{}", var(*v)) } else { format!("&mut {}", var(*v)) })
 }
 
-/// A user fn call (by declared sig table): each arg rendered in the callee's
-/// declared param mode, then the result bound from the declared return.
-/// Extracted verbatim from `render_call_fn` (codopsy r2, #852).
 fn render_user_fn_call(
     call: NativeCall<'_>,
     callee: &MirFunction,
@@ -247,7 +208,6 @@ fn render_user_fn_call(
         let want = declared_param_want(callee_sig, i, p)?;
         let (code, got) = call_arg(a, s.tys)?;
         let arg = if callee.inout_params.contains(&p.value) {
-            // The caller lends its own buffer (`crate::native_inout`).
             inout_arg(name, a, want, got)?
         } else if callee.owned_params.contains(&p.value) {
             moved_arg(name, crate::render_native::owned_nty(want), code, got)?
@@ -255,13 +215,10 @@ fn render_user_fn_call(
             && got == want
             && matches!(a, CallArg::Handle(v) if crate::render_native_move::moving_arg(*v))
         {
-            // A by-value Result param given the caller's dying Result: moved,
-            // where the copy would leave the caller one it never reads.
             crate::render_native_move::take_expr(&code)
         } else {
             user_arg_in_declared_mode(name, want, code, got)?
         };
-        // A narrow param crosses in its real Rust type (#4006).
         rendered_args.push(match callee_sig.and_then(|(ps, _)| ps.get(i)).and_then(|k| k.narrow_rust()) {
             Some(t) => format!("({arg} as {t})"),
             None => arg,
@@ -275,11 +232,6 @@ fn render_user_fn_call(
     bind_user_fn_result(call, callee_sig, &rendered, s)
 }
 
-/// Decides the NTy a user-fn param WANTS its arg rendered as.
-/// The DECLARED kind (sig table) disambiguates a heap param:
-/// `&str` vs `&[i64]`; absent (a synthesized helper) the repr
-/// fallback keeps the string convention.
-/// Extracted verbatim from `render_call_fn` (codopsy r2, #852).
 fn declared_param_want(
     callee_sig: Option<&(Vec<NativeSigKind>, Option<NativeSigKind>)>,
     i: usize,
@@ -300,23 +252,12 @@ fn declared_param_want(
     })
 }
 
-/// Renders ONE user-fn call arg in the param's wanted mode: f64 through the
-/// bits boundary, scalars must already be i64, an owned vec is borrowed for a
-/// list param, and everything else follows the string convention — walling on
-/// any kind mismatch. Extracted verbatim from `render_call_fn`
-/// (codopsy r2, #852).
-/// An argument handed to a MOVE param (#4006 class P): the caller's own value,
-/// moved (its `Consume` follows the call — `MirFunction::call_moves`).
 fn moved_arg(name: &str, want: NTy, code: String, got: NTy) -> Result<String, LowerError> {
     let same = crate::native_value_repr::same_owned(want, got);
     if matches!(got, NTy::StrRef | NTy::VecRef | NTy::VecStrRef | NTy::RecRef(_)) {
         return Err(wall(format!("native: a borrowed or other-typed arg ({got:?}, wanted {want:?}) to a move param of `{name}`")));
     }
     if same { return Ok(code); }
-    // A checked structural argument may have a distinct generated Rust
-    // struct from the named parameter, including inside lists. Rebuild the
-    // declared value just as at a borrowed boundary. The MIR still consumes
-    // the caller's owned argument; this adapter adds no borrowed credit.
     crate::native_value_repr::tuple_copy(&code, got, want)
         .ok_or_else(|| wall(format!("native: an incompatible owned arg ({got:?}, wanted {want:?}) to a move param of `{name}`")))
 }
@@ -394,8 +335,6 @@ fn user_arg_in_declared_mode(
     }
 }
 
-/// The carrier arms of [`user_arg_in_declared_mode`] (`want` is `ResStr`,
-/// `Res` or `Opt`): the arg must carry the same carrier.
 fn carrier_arg_in_declared_mode(
     name: &str,
     want: NTy,
@@ -419,7 +358,6 @@ fn carrier_arg_in_declared_mode(
             }
             Ok(format!("{code}.clone()"))
         }
-        // `NTy::Opt`, the one carrier left.
         _ => {
             if got != NTy::Opt {
                 return Err(wall(format!(
@@ -431,10 +369,6 @@ fn carrier_arg_in_declared_mode(
     }
 }
 
-/// Binds a user-fn call's result: the dst's NTy comes from the callee's
-/// declared return (repr fallback otherwise), a dst-less call is a bare
-/// statement, and an absent result repr defaults to scalar. Extracted verbatim
-/// from `render_call_fn` (codopsy r2, #852).
 fn bind_user_fn_result(
     call: NativeCall<'_>,
     callee_sig: Option<&(Vec<NativeSigKind>, Option<NativeSigKind>)>,
@@ -451,8 +385,6 @@ fn bind_user_fn_result(
     }
     match (dst, result) {
         (Some(d), Some(r)) => {
-            // A heap result is FRESH OWNED (the callee moved it out).
-            // Its KIND comes from the callee's declared return.
             let t = match callee_sig.and_then(|(_, r)| *r) {
                 Some(NativeSigKind::Never) => NTy::Never,
                 Some(NativeSigKind::ListI64) => NTy::Vec,
@@ -472,7 +404,6 @@ fn bind_user_fn_result(
         }
         (None, _) => line!("{rendered};"),
         (Some(d), None) => {
-            // Result repr unknown: scalar by convention.
             tys.insert(*d, NTy::I64);
             line!("let mut {}: i64 = {};", var(*d), rendered);
         }
@@ -480,12 +411,6 @@ fn bind_user_fn_result(
     Ok(())
 }
 
-/// A CLOSED runtime shim call (the native runtime floor): the shim's fixed
-/// param list gates each arg, its source is pulled into `used_shims`, and the
-/// result binds by the shim's declared return. Extracted verbatim from
-/// `render_call_fn` (codopsy r2, #852).
-/// The list `+` operator: a fresh list of `a`'s elements then `b`'s.
-/// An OWNED list operand of `+`: a `Vec` the render may grow or move from.
 fn owned_list(t: NTy) -> bool {
     match t {
         NTy::Vec | NTy::VecStr => true,
@@ -518,23 +443,11 @@ fn render_list_concat(call: NativeCall<'_>, s: OpSink<'_>) -> Result<(), LowerEr
     for _ in 0..indent {
         out.push_str("    ");
     }
-    // The left list's last use (#4006 class P): grow its own buffer. The
-    // right side must be another value that cannot view the left one's
-    // buffer: an owned list of its own (`xs + xs` reads the left list as the
-    // right one). The right list's last use, when its elements own heap
-    // (a `List[String]`, a list of lists — #4503's prepend `[x] + xss`):
-    // move its elements over instead of cloning each one.
-    // Or the left list is a borrowed field or payload read whose carrier
-    // dies at the concatenation (`sc = { ...sc, funs: sc.funs + [..] }`,
-    // `set_moving_args`' taken args) and the right one an owned list of its
-    // own: grow that field's list itself, moved out of the carrier.
     if let [CallArg::Handle(l), CallArg::Handle(r)] = args.as_slice() {
         let taken = crate::render_native_move::taken_arg(*l);
         if l != r && (owned_list(at) || taken.is_some()) && owned_list(bt) {
             let left = crate::render_native_move::moving_arg(*l);
             let right = crate::render_native_move::moving_arg(*r) && bt != NTy::Vec;
-            // A taken left list is owned here whatever the right one is: a
-            // field of a `mut` parameter grows in place (#4902).
             if left || right || taken.is_some() {
                 let head = match (left, taken) {
                     (true, _) => format!("let mut r: {ty} = {}", crate::render_native_move::take_expr(&a)),
@@ -544,7 +457,6 @@ fn render_list_concat(call: NativeCall<'_>, s: OpSink<'_>) -> Result<(), LowerEr
                 let tail = if right {
                     format!("r.extend({})", crate::render_native_move::take_expr(&b))
                 } else if bt == NTy::Vec && crate::render_native_move::is_stack_single(*r) {
-                    // `xs + [x]` on a dying `xs`: a push, not a slice copy.
                     format!("r.push({b}[0])")
                 } else {
                     format!("r.extend_from_slice({sb})")
@@ -564,27 +476,16 @@ fn render_list_concat(call: NativeCall<'_>, s: OpSink<'_>) -> Result<(), LowerEr
     Ok(())
 }
 
-/// A stdlib call its declaration puts on the native floor (`@intrinsic`, a
-/// per-type signature, a runtime body the header can carry): the runtime
-/// body is rendered beside the program and called as v0 calls it.
-/// The declared floor entry of the conformer a protocol-generic stdlib call
-/// answers with, given the kinds its args carry (`list.join` over strings).
 fn protocol_instance_floor(call: &NativeCall<'_>, tys: &BTreeMap<ValueId, NTy>) -> Option<&'static crate::native_floor::FloorFn> {
     let kinds: Vec<NTy> = call.args.iter().map(|a| call_arg(a, tys).map(|(_, k)| k)).collect::<Result<_, _>>().ok()?;
     crate::native_floor::declared(&crate::native_floor::protocol_instance(call.name, &kinds)?)
 }
 
-/// The payload kind of the generated Option a floor call binds, when the
-/// borrowing twin can lend it (a kind with a reference form).
 fn lent_payload(ret: Option<NTy>) -> Option<NTy> {
     let p = crate::render_native_rec::option_payload(ret?.rec()?)?;
     matches!(p, NTy::Rec(_) | NTy::Str | NTy::Vec | NTy::VecStr).then_some(p)
 }
 
-/// [`render_declared_floor_call`]'s borrowing twin (its symbol, its items):
-/// a result read only through borrows, from a Value the function borrows
-/// (v0's decode path), or an element Option whose list the function borrows
-/// — the element lent (`Option<&A>`), no copy of it (render_native_borrow_read).
 fn borrow_twin_route(
     dst: Option<&ValueId>,
     floor: &'static crate::native_floor::FloorFn,
@@ -593,8 +494,6 @@ fn borrow_twin_route(
 ) -> Option<(&'static str, &'static Vec<&'static str>, Option<(&'static str, usize)>)> {
     let (d, (twin, items)) = (dst?, floor.borrow_twin.as_ref()?);
     if crate::render_native_borrow_read::borrowed_result(*d) && unedited {
-        // A derived decode's read of a declared slot: the twin's `_at` form,
-        // which tries that slot before it scans (native_decode_hint).
         return Some(match (crate::native_decode_hint::slot(*d), &floor.hinted_twin) {
             (Some(slot), Some((at, at_items))) => (at.as_str(), at_items, Some((twin.as_str(), slot))),
             _ => (twin.as_str(), items, None),
@@ -611,23 +510,15 @@ fn render_declared_floor_call(
 ) -> Result<(), LowerError> {
     let NativeCall { dst, name, args, .. } = call;
     let OpSink { tys, out, indent, used_shims } = s;
-    // The body only reads the Values it takes by value: lend them instead.
     let floor = floor.by_ref.as_deref().unwrap_or(floor);
     let mut rendered: Vec<(String, NTy)> = args.iter().map(|a| call_arg(a, tys)).collect::<Result<_, _>>()?;
     let mut dying: Vec<bool> =
         args.iter().map(|a| matches!(a, CallArg::Handle(v) if crate::render_native_move::moving_arg(*v))).collect();
-    // A borrowed read whose carrier dies at the call: the call takes the
-    // payload, moved out, where its param (or its `@reuse` twin's) is by value.
     take_dying_payloads(args, floor, &mut rendered, &mut dying);
-    // A `mut b: Bytes` fn called for its result (the move-mode rewrite's
-    // `c = bytes.append_u16_le(c, x)`): it edits the arg itself, which dies
-    // here, and that buffer is the result.
     let edited = match (dst, floor.ret) {
         (Some(_), crate::native_floor::FloorRet::Unit) => {
             floor.params.iter().position(|p| *p == crate::native_floor::FloorParam::BytesMut).and_then(|k| {
                 let (code, got) = rendered.get(k)?.clone();
-                // Only the arg itself, when it dies here: a borrowed or still-live
-                // buffer would be a copy v0 never makes, so that call walls.
                 let own = NTy::Rec(got.rec()?);
                 (got == own && dying[k]).then_some(())?;
                 let src = crate::render_native_move::take_expr(&code);
@@ -640,8 +531,6 @@ fn render_declared_floor_call(
     };
     let dst_map = dst.and_then(crate::render_native_rec::declared_map);
     let (expr, ret) = crate::native_floor::render_call(floor, name, &rendered, &dying, dst_map)?;
-    // A result read only through borrows, from a Value the function borrows:
-    // the runtime's borrowing twin, no copy of the field (v0's decode path).
     let by_ref = borrow_twin_route(dst.as_ref(), floor, edited.is_none(), ret);
     let expr = match by_ref {
         Some((at, _, Some((twin, slot)))) => {
@@ -689,11 +578,6 @@ fn render_declared_floor_call(
     Ok(())
 }
 
-/// `a + b` over strings where one side is an owned string that dies at the
-/// concatenation: the result reuses its buffer — `b.prepend(a)` /
-/// `a.concat(b)`, AlmideStr's in-place edits when the buffer is unique — the
-/// expression v0's `AlmideConcat` renders, where the shim allocates a third
-/// string. `false` leaves the call to the shim.
 fn render_concat_in_place(call: NativeCall<'_>, tys: &mut BTreeMap<ValueId, NTy>, out: &mut String, indent: usize) -> bool {
     let (Some(d), [CallArg::Handle(a), CallArg::Handle(b)]) = (call.dst, call.args.as_slice()) else { return false };
     if a == b {
@@ -701,10 +585,6 @@ fn render_concat_in_place(call: NativeCall<'_>, tys: &mut BTreeMap<ValueId, NTy>
     }
     let (Some(ta), Some(tb)) = (tys.get(a).copied(), tys.get(b).copied()) else { return false };
     let dying = |v: &ValueId, t: NTy| t == NTy::Str && crate::render_native_move::moving_arg(*v);
-    // Edit the side whose buffer can be edited in place: an owned, dying
-    // string that is not a literal (a literal is an immortal static block,
-    // copied before any edit), the left one first as v0's `AlmideConcat`
-    // appends into an owned left and prepends only onto a borrowed one.
     let editable = |v: &ValueId, t: NTy| dying(v, t) && !crate::render_native_move::is_static_str(*v);
     let operand = |v: &ValueId, t: NTy| crate::render_native_move::static_str_operand(*v).unwrap_or_else(|| as_str_arg(&var(*v), t));
     let left = |a: &ValueId, b: &ValueId, tb: NTy| format!("{}.concat({})", crate::render_native_move::take_expr(&var(*a)), operand(b, tb));
@@ -771,10 +651,6 @@ fn render_closed_shim_call(
     Ok(())
 }
 
-/// Renders ONE shim call arg against the shim's declared NTy: f64 through the
-/// bits boundary, i64 must match exactly, heap args by the string convention —
-/// walling on any mismatch. Extracted verbatim from `render_call_fn`
-/// (codopsy r2, #852).
 fn shim_arg_in_declared_mode(
     name: &str,
     want: NTy,
@@ -789,8 +665,6 @@ fn shim_arg_in_declared_mode(
             }
             Ok(code)
         }
-        // A scalar-list param (#1869): borrowed at the MIR call boundary —
-        // an owned `Vec<i64>` local by reference, a `&[i64]` param as is.
         NTy::VecRef | NTy::Vec => match got {
             NTy::Vec => Ok(format!("&{code}")),
             NTy::VecRef => Ok(code),
@@ -805,7 +679,6 @@ fn shim_arg_in_declared_mode(
             if !got.is_stringy() {
                 return Err(wall(format!("native: shim `{name}` arg type mismatch")));
             }
-            // Heap args are BORROWED at the MIR level — by reference.
             Ok(as_str_arg(&code, got))
         }
     }

@@ -1,4 +1,3 @@
-//! A same-named module function must not prove a root function effect-free.
 use std::process::Command;
 
 #[test]

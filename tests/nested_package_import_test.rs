@@ -1,11 +1,3 @@
-//! #1557 leg 3: a NESTED package import (`import self.application.place_order`
-//! — the domain/application/infra directory layout) must resolve on the v1
-//! wasm leg. The import-audit gate matched only the FIRST path segment after
-//! `self` while the CLI resolver registers the module under its LAST (binding)
-//! segment, so every nested path walled "package sibling not resolved" even
-//! though the module was already delivered. Pinned as a compiler test because
-//! the spec corpus's integration harness only expresses FLAT sibling libs.
-
 use std::path::Path;
 use std::process::Command;
 

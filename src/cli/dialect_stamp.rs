@@ -1,16 +1,3 @@
-//! `almide check --stamp`: advance a file's `@dialect(N)` stamp, forward only,
-//! and only after the file has checked clean.
-//!
-//! The stamp means "verified against dialect N", so the only honest place to
-//! write it is a successful verification — not the formatter, which never
-//! type-checks anything. Callers wire this into `cmd_check` AFTER the
-//! error-or-exit gate, so reaching it is itself the proof.
-//!
-//! The edit is textual and surgical: replace the epoch in an existing stamp
-//! line, or prepend one. Reformatting the file would make `--stamp`
-//! indistinguishable from `fmt`, and a flag that quietly rewrites unrelated
-//! lines is a flag nobody dares put in a loop.
-
 /// What `--stamp` did, for the caller to report.
 #[derive(Debug, PartialEq, Eq)]
 pub enum StampOutcome {
@@ -26,8 +13,6 @@ pub enum StampOutcome {
     Write { from: Option<u32>, to: u32, source: String },
 }
 
-/// A file's stamp line is the first non-blank, non-comment line when it is an
-/// `@dialect(...)`. Returns (line index, epoch).
 fn find_stamp_line(source: &str) -> Option<(usize, u32)> {
     for (i, line) in source.lines().enumerate() {
         let t = line.trim();
@@ -92,8 +77,6 @@ mod tests {
         assert_eq!(plan(&format!("@dialect(3)\n\n{SRC}"), 3), StampOutcome::AlreadyCurrent);
     }
 
-    /// Forward only. A stamp from a newer compiler records a verification this
-    /// binary cannot perform; lowering it would forge evidence.
     #[test]
     fn a_newer_stamp_is_never_walked_backwards() {
         assert_eq!(

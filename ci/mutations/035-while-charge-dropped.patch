@@ -1,15 +1,12 @@
 diff --git a/crates/almide-wasm/src/stmts_loop.rs b/crates/almide-wasm/src/stmts_loop.rs
-index 76dbf11257..e670c4c0ba 100644
+index 7da5b07..23b0338 100644
 --- a/crates/almide-wasm/src/stmts_loop.rs
 +++ b/crates/almide-wasm/src/stmts_loop.rs
-@@ -46,9 +46,7 @@ impl Emitter<'_> {
+@@ -19,7 +19,6 @@ impl Emitter<'_> {
          let limits = self.hoist_room_limits(Some(cond), body)?;
          let induction = self.induction_ranges(cond, body, &entry);
          self.f.instructions().block(BlockType::Empty).loop_(BlockType::Empty);
--        // Deterministic meter: one loop-head charge per condition
--        // CHECK (n iterations = n+1 checks), ALS-DT2.
 -        self.emit_det_charge_const(1);
-+        // [MUTANT: while loop-head charge dropped]
-         // The witness (#2757): an iteration runs the condition, then either
-         // leaves (the failing check) or runs the body.
          self.witness_loop_open();
+         for &(v, head, _) in &induction {
+             self.int_ranges.insert(v, head);

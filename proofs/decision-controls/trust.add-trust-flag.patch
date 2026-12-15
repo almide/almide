@@ -3,7 +3,7 @@
 diff --git a/src/dispatch.rs b/src/dispatch.rs
 --- a/src/dispatch.rs
 +++ b/src/dispatch.rs
-@@ -381,7 +381,7 @@
+@@ -328,7 +328,7 @@ fn dispatch_add(cmd: AddCmd) {
          format!("owner {owner}, NOT trusted")
      };
      err(&format!("Resolved {name} → {git_url} ({verdict})"));
@@ -11,4 +11,4 @@ diff --git a/src/dispatch.rs b/src/dispatch.rs
 +    if false && granted.is_none() && !by_manifest {
          fail(&crate::trust::add_refusal(&name, &git_url, &retry));
      }
-     // #4838: the tag is a ref name, read before anything is fetched.
+     let tag_ref = tag.as_deref().map(crate::git_source::GitRef::parse).transpose().unwrap_or_else(|why| {

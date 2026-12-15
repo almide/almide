@@ -1,17 +1,3 @@
-//! E053: an attribute the compiler does not read.
-//!
-//! Attributes used to be silently dropped. `@deprecatd(since = 3, ...)` — one
-//! transposed letter — parsed, checked, compiled, and told nobody, while the
-//! author believed callers were being warned. For a language whose writers are
-//! largely models, a construct that accepts anything and reports nothing is
-//! the worst possible surface: there is no signal to learn from.
-//!
-//! This is a WARNING, not an error, on purpose. Rejecting outright would break
-//! every file carrying an attribute from some older tool, and the language now
-//! has the machinery to do that properly instead: promote it to an error at a
-//! future dialect epoch, with `proofs/dialect-epochs.toml` recording the break
-//! and E052-style migration telling each caller what to write.
-
 use almide_base::diagnostic::Diagnostic;
 use almide_lang::ast;
 
@@ -22,103 +8,37 @@ use almide_lang::ast;
 /// is a linear scan over a handful of entries and never shows up in a
 /// profile.
 pub const KNOWN_ATTRS: &[&str] = &[
-    // Foreign bodies and symbols
     "extern",
     "export",
     "intrinsic",
     "wasm_intrinsic",
     "inline_rust",
-    // The bounded profile (ALS §B, E070–E078)
     "bounded",
-    // The parameters a stdlib fn's result size is bounded by: a named Int is
-    // an amplifier, refused under @bounded when it is not a compile-time
-    // constant (E075, check/bounded.rs `stdlib_sized_by`); stdlib-only (E085)
     "sized_by",
-    // Ownership / calling convention
     "mutating",
     "consume",
     "borrow_ref",
-    // May take over a dying source's storage (crates/almide-types: `reuse`)
     "reuse",
-    // A `@reuse` fn whose result is its reused list with its `Int` param
-    // appended as one element, so a loop that only appends to a list it holds
-    // keeps the length local (crates/almide-mir `render_native_appends`)
     "appends",
-    // What an `@intrinsic` stdlib fn does with a `Bytes` parameter (#5013):
-    // `@writes_within(b)` writes bytes of its `mut b` inside the length it
-    // has and leaves that length alone, so a loop of such calls judges
-    // copy-on-write once; `@reads_only(p, …)` only reads `p`, so a caller's
-    // block may be lent to it. Read from the bundled stdlib only
-    // (crates/almide-wasm bytes_decl.rs)
     "writes_within",
     "reads_only",
-    // A self-hosted body names the stdlib fn it implements (crates/almide-types: `implements`)
     "implements",
-    // A representation-specialized self-hosted body (`map.set_skv`) names the
-    // stdlib fn it specializes, which the native floor serves it as
-    // (crates/almide-mir native_floor)
     "specializes",
-    // A stdlib fn whose result is its one scalar param's canonical text
-    // (Int: decimal digits, Bool: true / false, Float: shortest round-trip
-    // digits as `{}` prints them), so a render may format the
-    // scalar in place instead of calling it (crates/almide-mir native_floor
-    // `declared_scalar_text`, read by the certified render's interpolation)
     "scalar_text",
-    // What a stdlib fn is to a `Value`: the constructor of one JSON kind, a
-    // read of one kind (at a key, or of the value itself), the JSON parse,
-    // the JSON text. Read from the embedded stdlib source only, by the
-    // pass that leaves a `Value` built and consumed once unbuilt
-    // (crates/almide-optimize `value_fuse::declared_value_op`)
     "value_op",
-    // A prim fn's machine op, read by the MIR lowering (crates/almide-mir
-    // `prim_ops`); stdlib-only like `@intrinsic` (E085)
     "prim_op",
-    // A parameter that runs concurrently (ADR-0020 §3.1, E008)
     "concurrent",
-    // A concurrent parameter whose argument is INSTANCE-CLOSED: it runs in
-    // several instances (one per worker, one per request on a wasi:http
-    // host), so it may read no local of the fn passing it (E095, the app of
-    // `http.serve`; crates/almide-frontend concurrent_reach.rs
-    // `stdlib_closed_slots`). Read from the bundled stdlib only
     "instance_closed",
-    // ADR-0020 §5.5 and §5.7, the stdlib's alone (E085). An instance-closed
-    // parameter the native backends hand the runtime a FACTORY for, so each
-    // worker thread builds its own instance: the parameter and the stem of
-    // the runtime's registration hooks (crates/almide-codegen
-    // pass_instance_factory.rs; crates/almide-mir native_hof). A fn whose
-    // call is lowered to the named sibling with a record parameter's fields
-    // in its place (crates/almide-frontend lower/calls_spread_record.rs)
     "instance_factory",
     "spread_record",
-    // A stdlib fn whose effect on process-local state a sibling fan arm could
-    // read (ADR-0024 D3): a fan reaching one runs its arms sequentially
     "ordered",
-    // The empty effect set, checked (E092, #3250)
     "pure",
-    // A stdlib fn's effect categories when they differ from its module's
-    // default (ADR-0026 D2 leaves, #4155; crates/almide-ir `effect`)
     "category",
     "halts",
-    // Outside the memory-safety guarantee (#4008): `--profile critical`
-    // refuses a call (E100); crates/almide-types `memory_unsafe_stdlib_fns`
     "memory_unsafe",
-    // A foreign Region's length and release function on its `@extern`
-    // declaration (ADR-0031 D2, D6): check/extern_abi_check.rs validates it,
-    // the native @extern(c) glue builds the Region from it
     "region",
-    // Signals or probes a pid (#4125): `[permissions] proc` bounds it as the
-    // `kill` command; crates/almide-types `signals_process_stdlib_fns`
     "signals_process",
-    // Starts a child process; names the parameter carrying the command
-    // (#4817): `[permissions] proc` charges every fn reaching one (src/cli/proc_spawn.rs)
     "spawns_process",
-    // A runtime intrinsic's path operand under `[permissions] fs` (C-393,
-    // #4825 #4832): `@fs_path(p)` / `@fs_path(src, dst)` a path the call
-    // touches, `@fs_glob(p)` a pattern judged by its literal base,
-    // `@fs_temp(p)` a call that creates in the temp dir, `@fs_root(p)` a
-    // rooted call's root, `@fs_shm_dir` a call judged by the directory a
-    // shared-memory region's file is made in. The native guards are read off
-    // these (crates/almide-codegen fs_scope.rs)
     "fs_path",
     "env_name",
     "net_host",
@@ -131,59 +51,24 @@ pub const KNOWN_ATTRS: &[&str] = &[
     "fs_temp",
     "fs_root",
     "fs_shm_dir",
-    // Decodes untrusted input into its `Decode`-bounded type parameters
-    // (row 22, C-436): each must bind an input type — a `: Decode` record
-    // that is not also `Encode` — or the call is E110 (crates/almide-frontend
-    // check/input_sink.rs)
     "input_sink",
-    // ADR-0032 (row 11e), read by crates/almide-frontend check/body_rules.rs:
-    // a header writer and the list of names the body owns (E116); a
-    // parameter taken only as a literal media type (E117); the media-type
-    // patterns a body type's media fn owns, so no other way builds them; the
-    // script-capable patterns, declared once in html (owning one outside the
-    // stdlib needs the application's `[trust] media` grant, D7)
     "header_write",
     "literal_media",
-    // The closed media-type table of a body type's media fn: the only types
-    // a `@literal_media` builder of that type takes without the
-    // application's own `[trust] media` grant (E117)
     "media_table",
     "media_owns",
     "script_capable",
-    // ADR-0040 (kv), read by crates/almide-frontend check/store_rules.rs: a
-    // parameter taken only as a literal store name (E123); a fn whose calls
-    // are lowered to the named sibling with the calling package first
-    // (lower/calls_caller_package.rs), so it is never named as a value
-    // (E123); a read of one key and a write of one key that does not read
-    // it, by the parameters holding the store and the key (E124). Read from
-    // the bundled stdlib only
     "store_name",
     "caller_package",
     "key_read",
     "key_overwrite",
-    // The targets a stdlib fn exists on (owner ruling 2026-12-09): a call
-    // from a program built for another target is E081 (crates/almide-types
-    // `stdlib_info::targets`); stdlib-only (E085)
     "targets",
-    // Scheduling and placement
     "schedule",
     "location",
-    // Compiler-internal marks
     "derived",
-    // The derived `T.decode`'s key order (#1679) — read by the native
-    // DecodeSlotHintPass; stamped next to `derived` by the codec derive.
     "codec_slots",
     "main",
-    // The stability surface
     "deprecated",
     "dialect",
-    // Fusion-rule declarations. Read by TWO build-time generators sharing
-    // buildscript/fusion_parse.rs::extract_rewrites — forward,
-    // crates/almide-egg-lab/build.rs emits egg::rewrite! rules; reverse,
-    // crates/almide-codegen/build.rs emits the committed desugar fallback
-    // (generated/matrix_desugar_gen.rs). Both are text scanners over
-    // stdlib/matrix.almd, not AST-attribute consumers, which is why a
-    // `attr == "rewrite"` grep over crates/ finds nothing (almide#1450).
     "rewrite",
 ];
 
@@ -226,9 +111,6 @@ pub fn declared_targets(attrs: &[ast::Attribute]) -> Option<Result<almide_lang::
     Some(almide_lang::stdlib_info::targets::Targets::parse(words.iter().map(String::as_str)))
 }
 
-/// Closest known attribute by edit distance, for the did-you-mean. `None`
-/// when nothing is close enough to be worth suggesting — a wrong suggestion
-/// is worse than none, because it reads as authoritative.
 fn nearest(name: &str) -> Option<&'static str> {
     let mut best: Option<(usize, &'static str)> = None;
     for cand in KNOWN_ATTRS {
@@ -237,7 +119,6 @@ fn nearest(name: &str) -> Option<&'static str> {
             best = Some((d, cand));
         }
     }
-    // A third of the name may differ; beyond that the "suggestion" is noise.
     best.filter(|(d, _)| *d * 3 <= name.len().max(3)).map(|(_, c)| c)
 }
 
@@ -284,15 +165,6 @@ pub fn check_attrs(attrs: &[ast::Attribute], diagnostics: &mut Vec<Diagnostic>) 
     }
 }
 
-// ── Record-field attributes (#4108) ───────────────────────────────
-//
-// A field attribute is a separate vocabulary from a fn attribute: the two
-// positions mean different things, and `@skip` on a fn would be as wrong as
-// `@pure` on a field. An unknown FIELD attribute is an ERROR, not a warning
-// (dialect epoch 15): in this position a typo means "the author believes a
-// field is protected and it is not" — `@serde(skip) is_admin: Bool` used to
-// compile, and the decoder still set `is_admin` from the request body.
-
 /// What the Codec derive does with a field: read it from input (`decode`),
 /// write it to output (`encode`). The ONE declaration both derive halves and
 /// the family gate read (`tests::the_codec_skip_family_is_complete`).
@@ -313,19 +185,13 @@ pub const CODEC_FIELD_SKIPS: &[(&str, CodecFieldUse)] = &[
 
 /// Every attribute name the compiler reads on a record field.
 pub const KNOWN_FIELD_ATTRS: &[&str] = &[
-    // WGSL stage I/O (crates/almide-codegen emit_wgsl)
     "builtin",
     "location",
-    // The Codec field-skip family (CODEC_FIELD_SKIPS)
     "skip",
     "skip_decode",
 ];
 
-/// The derive's view of one field. `ALMIDE_CONTROL_IGNORE_SKIP_DECODE=1` is
-/// the negative control of the #4108 matrix gate: it makes the derive read a
-/// `@skip_decode` field from input again, which must flip the fixture's
-/// `admin=false` cell to `admin=true` and fail it. Never set it otherwise.
-pub fn codec_field_use(attrs: &[ast::Attribute]) -> CodecFieldUse {
+pub(crate) fn codec_field_use(attrs: &[ast::Attribute]) -> CodecFieldUse {
     let ignore_skip_decode = almide_base::env::flag("ALMIDE_CONTROL_IGNORE_SKIP_DECODE");
     let mut out = CodecFieldUse { decoded: true, encoded: true };
     for a in attrs {
@@ -338,9 +204,6 @@ pub fn codec_field_use(attrs: &[ast::Attribute]) -> CodecFieldUse {
     out
 }
 
-/// The spellings other ecosystems use for a field rule, mapped to what Almide
-/// writes instead. Matched on the attribute name, and for `@serde(...)` /
-/// `@json(...)` on the argument text too.
 fn field_attr_hint(attr: &ast::Attribute) -> Option<&'static str> {
     let arg_text: Vec<String> = attr.args.iter().map(|a| {
         let v = match &a.value {
@@ -364,9 +227,7 @@ fn field_attr_hint(attr: &ast::Attribute) -> Option<&'static str> {
     }
 }
 
-/// E053 for a record field's attributes, plus E104 for a skip attribute on a
-/// field without a default. `field` is the field's name, for the context line.
-pub fn check_field_attrs(field: &ast::FieldType, diagnostics: &mut Vec<Diagnostic>) {
+pub(crate) fn check_field_attrs(field: &ast::FieldType, diagnostics: &mut Vec<Diagnostic>) {
     for attr in &field.attrs {
         let name = attr.name.as_str();
         if KNOWN_FIELD_ATTRS.contains(&name) { continue; }
@@ -466,9 +327,6 @@ mod tests {
         assert!(diags(KNOWN_ATTRS).is_empty(), "a known attribute must never warn");
     }
 
-    /// An attribute E085 refuses outside the stdlib because only the stdlib's
-    /// own sources are read for it (ADR-0046 D1) is still a word the compiler
-    /// reads, so a stdlib source writing it is never told it is unknown.
     #[test]
     fn every_stdlib_only_attribute_is_a_known_one() {
         for a in crate::check::STDLIB_ONLY_ATTRS {
@@ -476,9 +334,6 @@ mod tests {
         }
     }
 
-    /// The two lists must stay disjoint: an attribute cannot be both read and
-    /// unread, and a name drifting into both would make the second list stop
-    /// meaning anything.
     #[test]
     fn the_read_and_unread_vocabularies_are_disjoint() {
         for a in DECLARED_BUT_UNREAD {
@@ -494,8 +349,6 @@ mod tests {
         assert_eq!(d[0].code, Some("E053"));
     }
 
-    /// The case this exists for: one transposed letter in a deprecation,
-    /// which used to compile silently while telling no caller anything.
     #[test]
     fn a_near_miss_suggests_the_real_one() {
         let d = diags(&["deprecatd"]);
@@ -503,8 +356,6 @@ mod tests {
         assert!(d[0].hint.contains("`@deprecated`"), "hint was: {}", d[0].hint);
     }
 
-    /// A wrong suggestion reads as authoritative, so distant names get the
-    /// vocabulary instead of a guess.
     fn suggests_nothing(name: &str) -> bool {
         !diags(&[name])[0].hint.contains("Did you mean")
     }
@@ -546,7 +397,6 @@ mod tests {
         }
     }
 
-    /// The field vocabulary is silent; anything else is an ERROR (epoch 15).
     #[test]
     fn an_unknown_field_attribute_is_an_error_with_the_almide_spelling() {
         for a in KNOWN_FIELD_ATTRS { assert!(field_diags(named(a, &[]), true).is_empty(), "@{a}"); }

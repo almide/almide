@@ -1,6 +1,3 @@
-//! `import self` brings the package into scope under the package's own name, so
-//! `pkgx.hello()` is its use. E060 looked for a use of `self`, and its fix
-//! deleted an import the program needs (#5256).
 use std::process::Command;
 
 fn check(main: &str) -> String {

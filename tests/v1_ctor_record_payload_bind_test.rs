@@ -1,14 +1,5 @@
-//! `ok(..)` / `some(..)` / `err(..)` bound to a name with a record literal, a
-//! record spread or a field projection as its payload (`let r = ok(Comment {
-//! .. })` — the expected value of an equality assertion is this bind). The
-//! bind built call, tuple and branch payloads through a `let` of their own
-//! first; a record or projection payload had no such route and refused with
-//! "ResultOk heap bind cannot be faithfully materialized". They take the same
-//! route now.
 use std::process::Command;
 
-/// Record, spread and projection payloads under ok, some and err, compared
-/// with a decoded value, and built in a loop.
 const SHAPE: &str = r##"type Src = | A | B
 type Comment = { id: String, color: Option[String], source: Src }
 
@@ -46,8 +37,6 @@ fn main() -> Unit = {
 
 const SHAPE_STDOUT: &str = "ok x -\nk\ny blue\nspread red\nerr bad\nsame\ndifferent\ndifferent\n18890\n";
 
-/// Payloads that never needed the route: a bound record, a string literal,
-/// a scalar, a list literal and a concatenation.
 const CONTROL: &str = r##"type Comment = { id: String, color: Option[String] }
 
 fn show(r: Result[Comment, String]) -> String = match r {

@@ -25,7 +25,6 @@
 
 #![forbid(unsafe_code)]
 
-/// The compiler's debug-trace channels.
 pub(crate) mod trace;
 
 pub mod affine_shape;
@@ -93,7 +92,7 @@ mod native_slot_order;
 mod native_slot_chain;
 mod native_cell_window;
 mod native_map_entries;
-pub mod native_move_params;
+pub(crate) mod native_move_params;
 mod native_tail_unnest;
 mod render_native_spine_clone;
 pub(crate) mod native_inout;
@@ -131,8 +130,6 @@ mod native_closure_decl;
 mod option_blocks;
 
 use std::collections::{BTreeMap, BTreeSet};
-
-// ───────────────────────────── Layout / Repr ──────────────────────────────
 
 /// A scalar's byte width — a VALUE OBJECT, not a raw number. Magic widths are
 /// structurally impossible: you write `ScalarWidth::Word`, never `4`. The byte
@@ -196,7 +193,6 @@ impl Repr {
 pub struct LayoutId(u32);
 
 impl LayoutId {
-    /// Construct a layout id (only the layout registry should call this).
     pub(crate) const fn new(id: u32) -> Self {
         LayoutId(id)
     }
@@ -210,8 +206,6 @@ pub const PLACEHOLDER_LAYOUT: LayoutId = LayoutId::new(0);
 /// at definition and never re-decided downstream.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, PartialOrd, Ord)]
 pub struct ValueId(pub u32);
-
-// ──────────────────────────── Ownership nodes ─────────────────────────────
 
 /// How a freshly [`Op::Alloc`]'d value is initialized — the COMPUTATION the
 /// ownership skeleton carries. The value-semantics subset only needs integer

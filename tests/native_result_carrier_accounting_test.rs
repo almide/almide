@@ -1,13 +1,3 @@
-//! #4349: the native Result-window rewrite keeps a MINTED carrier's ownership
-//! accounting. It used to turn `Alloc{ResOkScalar|ResErrStr}` into a carrier
-//! prim AND delete the carrier's `Drop`/`DropListStr`/`Consume`, leaving the
-//! carrier with no object in the ownership mirror. Every borrowing use of it
-//! (a call's handle arg, its Err view, a `Dup` of that view) then read as a
-//! use-after-free: 17 spec/wasm_cross fixtures walled although the MIR the
-//! wasm leg proves was balanced and the rendered Rust holds the carrier as an
-//! owned local. Now the carrier prims are alloc-class to the mirror and the
-//! certificate, and a carrier read is a dereference that must find it live.
-
 use almide_mir::native_result_rewrite::rewrite_result_ops;
 use almide_mir::{
     verify_ownership, Init, MirFunction, Op, PrimKind, Repr, ValueId, ViolationKind, PLACEHOLDER_LAYOUT,
@@ -15,10 +5,6 @@ use almide_mir::{
 use std::collections::BTreeSet;
 use std::path::Path;
 
-/// The 17 fixtures the false use-after-free walled. None may wall on the
-/// ownership mirror again; the first three render natively outright (the
-/// others now stop at an honest subset wall further on — `int op And`,
-/// `Alloc DynListStr`, … — which is not this bug).
 const FALSE_UAF: &[&str] = &[
     "effect_main_guard_err",
     "tm_res_int_lit_print",
@@ -82,9 +68,6 @@ fn kinds(f: &MirFunction) -> Vec<ViolationKind> {
     verify_ownership(f).err().unwrap_or_default().into_iter().map(|x| x.kind).collect()
 }
 
-/// The lowered `ok(5)` printed through its Err view, as the shared lowering
-/// emits it (tm_res_int_lit_print, reduced): tag read, Err view dup'd for the
-/// print, the carrier released at scope end.
 fn lowered_ok_err_view() -> MirFunction {
     let ptr = Repr::Ptr { layout: PLACEHOLDER_LAYOUT };
     func(vec![
@@ -125,8 +108,6 @@ fn the_rewrite_keeps_a_minted_carriers_release_and_verifies() {
     assert_eq!(kinds(&f), vec![], "the rewritten MIR verifies: {:#?}", f.ops);
 }
 
-/// NEGATIVE CONTROL: a carrier read after the carrier's release is a
-/// use-after-free — the mirror is not made blind to carriers, it counts them.
 #[test]
 fn a_carrier_read_after_its_release_is_a_use_after_free() {
     for read in [PrimKind::ResTag, PrimKind::ResOkScalar, PrimKind::ResErrStr, PrimKind::ResCopy] {
@@ -144,8 +125,6 @@ fn a_carrier_read_after_its_release_is_a_use_after_free() {
     }
 }
 
-/// NEGATIVE CONTROL: a minted carrier with no release leaks, and a second
-/// release is a double free.
 #[test]
 fn a_carrier_is_released_exactly_once() {
     let leak = func(vec![Op::ConstInt { dst: v(0), value: 5 }, prim(PrimKind::ResMakeOk, 1, 0)]);
@@ -159,7 +138,6 @@ fn a_carrier_is_released_exactly_once() {
     assert!(kinds(&twice).contains(&ViolationKind::DoubleFree), "{:?}", kinds(&twice));
 }
 
-/// A carrier COPY is its own object: each copy is released on its own.
 #[test]
 fn a_carrier_copy_is_released_on_its_own() {
     let f = func(vec![

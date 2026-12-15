@@ -1,21 +1,3 @@
-//! Metamorphic binding-shape variants (#515, completeness §3).
-//!
-//! THE language rule under test: `let x = e` is accepted ⟺ `var x = e` is
-//! accepted ⟺ `var x = d; x = e` is accepted (mod mutability), and the
-//! effect-Result unwrap/coercion applied to `e` is IDENTICAL in every
-//! binding position. The checker and the lowering each implement this rule
-//! once; fixture C-064 pins it pointwise. This module pins it
-//! METAMORPHICALLY: every clean synthesized program is replayed with its
-//! binding shapes rewritten, and any acceptance or behavior delta is a
-//! finding.
-//!
-//! Scope guard: only generator-SHAPED lines are rewritten (`let rN: T =
-//! e;` single-line, bracket/quote balanced), and the rung only runs on
-//! `Origin::Synthesis` programs — corpus mutations can contain arbitrary
-//! text the line heuristic must not touch.
-
-/// True iff the line is a complete one-line `let` statement we can rewrite:
-/// starts with `let `, ends with `;`, and all brackets/quotes are balanced.
 fn is_rewritable_let(trimmed: &str) -> bool {
     if !trimmed.starts_with("let ") || !trimmed.ends_with(';') {
         return false;
@@ -44,8 +26,6 @@ fn is_rewritable_let(trimmed: &str) -> bool {
     depth == 0 && !in_str
 }
 
-/// Variant A: every rewritable `let` becomes `var` — mutability of the
-/// binding must not change what the binding position accepts or computes.
 fn let_to_var(source: &str) -> Option<String> {
     let mut changed = false;
     let out: Vec<String> = source
@@ -64,11 +44,6 @@ fn let_to_var(source: &str) -> Option<String> {
     changed.then(|| out.join("\n"))
 }
 
-/// Variant B: every rewritable `let x: T = e;` becomes
-/// `var x: T = e;\n x = e;` — the ASSIGN position must accept exactly what
-/// the bind position accepted, with identical unwrap/coercion. Generated
-/// synthesis expressions are pure (the denylist excludes nondeterminism),
-/// so the re-evaluation is observably equivalent.
 fn bind_then_assign(source: &str) -> Option<String> {
     let mut changed = false;
     let out: Vec<String> = source
@@ -77,9 +52,9 @@ fn bind_then_assign(source: &str) -> Option<String> {
             let trimmed = line.trim_start();
             if is_rewritable_let(trimmed) {
                 if let Some(eq) = trimmed.find(" = ") {
-                    let header = &trimmed[4..eq]; // `name: Ty`
+                    let header = &trimmed[4..eq];
                     let name = header.split(':').next().unwrap_or(header).trim();
-                    let expr = &trimmed[eq + 3..trimmed.len() - 1]; // sans `;`
+                    let expr = &trimmed[eq + 3..trimmed.len() - 1];
                     changed = true;
                     let indent = &line[..line.len() - trimmed.len()];
                     return format!(
@@ -132,7 +107,6 @@ mod tests {
 
     #[test]
     fn multiline_and_strings_untouched() {
-        // unbalanced (multi-line) lets and let-text inside strings are skipped
         let src = "  let a: Int = f(\n    1);\n  println(\"let r1: Int = 2;\")";
         assert!(binding_variants(src).is_empty());
     }

@@ -1,61 +1,17 @@
-//! #3085: no two live spellings for one stdlib operation.
-//!
-//! The cheatsheet promises "No synonyms", and the promise leaked twice in the
-//! same place: #1735 deprecated `string.length` and left `list.length`, and
-//! `matrix.concat_cols_many` / `matrix.row_dot` were "deprecated aliases" in
-//! the docs for months with no marker in the source, so nothing warned. A rule
-//! the author has to remember at an unrelated keystroke needs a gate; this is
-//! it.
-//!
-//! **Rule.** Inside one public stdlib module, the fns that do the same thing
-//! form an alias class, and at most ONE member of a class may be live — every
-//! other member carries `@deprecated(use = "<module>.<live member>")`. Two fns
-//! are aliases when their signatures are identical AND any of:
-//!
-//! 1. they bind the same `@intrinsic` symbol;
-//! 2. they carry the same `@inline_rust` template;
-//! 3. one's body is a bare forward to the other, passing its parameters
-//!    through in order (`fn b(x) = a(x)`);
-//! 4. their names are both in one synonym vocabulary (`len`/`length`/`size`),
-//!    whatever the implementation — a synonym written as its own body is
-//!    still a synonym.
-//!
-//! A deprecated member must name a replacement that exists in the same module
-//! and is itself live, so the chain ends at the canonical spelling.
-//!
-//! **Allowlist.** `ALLOWED` is shrink-only: an entry that no longer trips the
-//! rule fails the gate (delete it), and its length may not exceed
-//! `ALLOWED_CEILING`, which may only go down. Each entry says why the second
-//! live spelling is intended.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use almide::ast;
 use almide::ast::ExprKind;
 
-/// The synonym vocabularies of rule 4. `count` is deliberately absent: it is
-/// count-by-predicate (`list.count(xs, f)`) or count-of-occurrences
-/// (`string.count_matches(s, sub)`) wherever it appears, never an element count.
 const SYNONYM_VOCABULARIES: &[&[&str]] = &[&["len", "length", "size"]];
 
-/// Modules that are not user surface.
 const NOT_SURFACE: &[&str] = &["prim"];
 
-/// `(module, fn)` pairs allowed to stay live although the rule groups them
-/// with another live fn.
 const ALLOWED: &[(&str, &str, &str)] = &[
-    // The byte-width matrix (get_/next_/put_/append_ per width and endianness):
-    // the 8-bit row has every cell like the wider rows, and its u8 read and
-    // i8 append forward to the base `get` / `push` because one byte has no
-    // endianness or sign to apply on that side.
     ("bytes", "get_u8", "byte-width matrix: the u8 read cell, the same byte `get` reads"),
     ("bytes", "append_i8", "byte-width matrix: the i8 append cell, the same low byte `push` appends"),
 ];
 
-/// Shrink-only: lower it when an entry leaves `ALLOWED`, never raise it.
-/// (Raised once, 10 -> 11, for the trio's Int cell, the Float-to-Int saturating conversion
-/// (#4145); lowered 11 -> 2 when dialect epoch 15 removed the `float.to_T_saturating`
-/// cells for `T.from_saturating`.)
 const ALLOWED_CEILING: usize = 2;
 
 struct SurfaceFn {
@@ -82,7 +38,6 @@ fn attr_string(attrs: &[ast::Attribute], name: &str, arg: Option<&str>) -> Optio
     })
 }
 
-/// `fn b(x, y) = a(x, y)` / `= module.a(x, y)` → `Some("a")`.
 fn forward_target(module: &str, params: &[ast::Param], body: Option<&ast::Expr>) -> Option<String> {
     let ExprKind::Call { callee, args, named_args, .. } = &body?.kind else { return None };
     if !named_args.is_empty() || args.len() != params.len() {
@@ -136,9 +91,7 @@ fn same_signature(module: &str, a: &str, b: &str) -> bool {
     tys(&x) == tys(&y) && x.ret == y.ret && x.is_effect == y.is_effect
 }
 
-/// Alias classes of one module, as sets of fn names (only classes of 2+).
 fn alias_classes(module: &str, fns: &[SurfaceFn]) -> Vec<BTreeSet<String>> {
-    // Union-find over indices.
     let mut parent: Vec<usize> = (0..fns.len()).collect();
     fn find(p: &mut [usize], i: usize) -> usize {
         if p[i] != i {
@@ -235,7 +188,6 @@ fn every_deprecated_alias_names_a_live_replacement_in_its_module() {
         let fns = surface(module);
         for f in fns.iter().filter(|f| f.deprecated) {
             let Some(target) = f.deprecated_use.as_deref() else { continue };
-            // Operator replacements (`use = "??"`) are not fn names.
             let Some((m, name)) = target.split_once('.') else { continue };
             if m != module {
                 continue;
@@ -252,8 +204,6 @@ fn every_deprecated_alias_names_a_live_replacement_in_its_module() {
     assert!(bad.is_empty(), "deprecation chains that do not end at a live fn:\n  {}", bad.join("\n  "));
 }
 
-/// The gate must see what it guards: if the parse or the classes silently
-/// came back empty, every assertion above would pass on nothing.
 #[test]
 fn the_gate_sees_the_known_deprecated_aliases() {
     for (module, alias, canonical) in [

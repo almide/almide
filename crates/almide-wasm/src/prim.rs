@@ -1,24 +1,10 @@
-//! The prim floor — the self-host stdlib's raw-memory/bit/float ops.
-//! Every op is a DIRECT wasm mapping; addresses are absolute byte
-//! addresses (the interp's heap-slice model: `prim.handle` returns the
-//! block BASE, payload begins at base + PAYLOAD), so load/store use
-//! align-hint 0 — the ops do arbitrary byte arithmetic by design.
-
 use almide_ir::{IrExpr, IrExprKind};
 use wasm_encoder::{BlockType, MemArg, ValType};
 
 use crate::emitter::Emitter;
 
-/// The largest entropy request the emitter will lower (#2118): the staging
-/// room itself, which `crates/almide-wasi/src/lib.rs` re-asserts against
-/// its own layout. Every stdlib caller asks for 8; a computed length is
-/// refused outright, because that is the shape that could reach past the span
-/// and the host checks nothing.
 const ENTROPY_MAX: i64 = crate::WASI_STAGING_ROOM;
 
-/// Is this entropy length one the emitter will lower? A literal inside the
-/// bound; nothing else. Split out so the rule is testable without a program
-/// that can reach `prim.random_get` — no source can, which is the point.
 fn entropy_length_ok(n: &IrExpr) -> bool {
     matches!(&n.kind, IrExprKind::LitInt { value } if *value >= 0 && *value <= ENTROPY_MAX)
 }
@@ -40,8 +26,6 @@ mod entropy_bound_tests {
         for value in [-1, ENTROPY_MAX + 1, i64::MAX] {
             assert!(!entropy_length_ok(&expr(IrExprKind::LitInt { value })), "{value}");
         }
-        // A computed length is the shape that could reach past the staging
-        // span, and the one the host checks nothing about.
         assert!(!entropy_length_ok(&expr(IrExprKind::Var { id: almide_ir::VarId(0) })));
     }
 }
@@ -59,7 +43,6 @@ impl Emitter<'_> {
         args: &[IrExpr],
     ) -> ArmResult {
         match (func, args) {
-            // handle: any BLOCK value's base address as Int.
             ("handle", [x]) => {
                 match self.lower_arg(x, None, ArgMode::Raw)? {
                     SliceTy::Scalar(Scalar::Str)
@@ -120,19 +103,14 @@ impl Emitter<'_> {
                 crate::witness::bounds::prim(self.f);
                 Ok(None)
             }
-            // RawPtr <-> Int identity casts (both are the i64 address).
             ("int_to_ptr" | "ptr_to_int", [x]) => {
                 self.lower_arg(x, Some(INT), ArgMode::Raw)?;
                 Ok(Some(Lowered::scalar(INT)))
             }
-            // Host entropy (C-112): n bytes written at address p via the
-            // fs_call boundary (op 32) + host_read; returns 0.
             _ => self.lower_prim_call_b(func, args),
         }
     }
 
-    /// The alloc / bitop / float-delegate half of the prim dispatch —
-    /// split from `lower_prim_call` for the complexity budget.
     fn lower_prim_call_b(
         &mut self,
         func: &str,
@@ -140,14 +118,6 @@ impl Emitter<'_> {
     ) -> ArmResult {
         match (func, args) {
             ("random_get", [p, n]) => {
-                // #2118: the host writes `n` bytes at the park's staging
-                // address and checks nothing — it is the one writer into that
-                // span without a bound, and a length past it would reach the
-                // env.set overlay and then live guest blocks. The span is a
-                // compile-time constant and every stdlib caller asks for 8,
-                // so the bound belongs HERE, before an artifact exists,
-                // rather than as a branch every module carries for a case it
-                // cannot reach.
                 if !entropy_length_ok(n) {
                     return match &n.kind {
                         IrExprKind::LitInt { value } => {
@@ -189,14 +159,12 @@ impl Emitter<'_> {
                 Ok(Some(Lowered::owned(STR)))
             }
             ("alloc_list", [n]) => {
-                // List[Int]: n slots of 8 bytes.
                 self.lower_arg(n, Some(INT), ArgMode::Raw)?;
                 self.emit_alloc_size_guard(8)?;
                 self.f.instructions().i32_wrap_i64().i32_const(8).i32_mul().call(F_ALLOC);
                 Ok(Some(Lowered::owned(SliceTy::List(self.types.intern(INT)))))
             }
             ("alloc_list_f64", [n]) => {
-                // List[Float]: the same 8-byte slots, Float-typed.
                 self.lower_arg(n, Some(INT), ArgMode::Raw)?;
                 self.emit_alloc_size_guard(8)?;
                 self.f.instructions().i32_wrap_i64().i32_const(8).i32_mul().call(F_ALLOC);
@@ -225,20 +193,13 @@ impl Emitter<'_> {
             | "feq" | "fne" | "flt" | "fle" | "fgt" | "fge", _) => {
                 self.lower_prim_float(func, args)
             }
-            // die(msg_handle): the guarded-abort floor — surface the line
-            // on stderr, then trap (abort parity is its own gate class).
             ("die", [msg]) => {
-                // The die convention carries its own trailing "\n" in the
-                // message block, and the host print appends one — print
-                // ptr/len directly with the trailing newline stripped so
-                // stderr is the interp's line VERBATIM, not doubled.
                 self.lower_arg(msg, Some(INT), ArgMode::Raw)?;
                 let b = self.tmp_i32_local;
                 let mut i = self.f.instructions();
                 i.i32_wrap_i64().local_set(b);
                 i.local_get(b).i32_const(almide_layout::PAYLOAD as i32).i32_add();
                 i.local_get(b).i32_load(len_memarg());
-                // len -= (len > 0 && payload[len-1] == '\n')
                 i.local_get(b).i32_load(len_memarg());
                 i.if_(BlockType::Result(ValType::I32));
                 i.local_get(b)
@@ -257,8 +218,6 @@ impl Emitter<'_> {
                 i.call(F_EPRINTLN_IMPORT).unreachable();
                 Ok(None)
             }
-            // Bump world: refcounts are inert — evaluate for effect order,
-            // drop the value.
             ("rc_inc", [x]) | ("rc_dec", [x]) => {
                 self.lower_arg(x, None, ArgMode::Raw)?;
                 self.f.instructions().drop();
@@ -268,7 +227,6 @@ impl Emitter<'_> {
         }
     }
 
-    /// The float half of the prim floor — split for the complexity budget.
     fn lower_prim_float(
         &mut self,
         func: &str,
@@ -280,7 +238,6 @@ impl Emitter<'_> {
                 self.f.instructions().f64_convert_i64_s();
                 Ok(Some(Lowered::scalar(FLOAT)))
             }
-            // Rust `as i64` semantics = saturating truncation.
             ("f2i", [a]) => {
                 self.lower_arg(a, Some(FLOAT), ArgMode::Raw)?;
                 self.f.instructions().i64_trunc_sat_f64_s();
@@ -292,14 +249,6 @@ impl Emitter<'_> {
                 Ok(Some(Lowered::scalar(INT)))
             }
             ("ffrombits", [a]) => {
-                // A literal bit pattern (the self-hosted libm's constants,
-                // `prim.ffrombits(4586165620538955084)`) is an `f64.const` of
-                // those exact bits: wasm encodes the constant as raw IEEE
-                // bits, so nothing rounds. Cranelift does not fold
-                // `bitcast(iconst)`, and the reinterpret form cost a 64-bit
-                // integer materialization plus a GPR->FPR move per constant
-                // per call (5 instructions on aarch64, against one pooled
-                // load) — ~14 constants on every sin/cos call.
                 if let IrExprKind::LitInt { value } = &a.kind {
                     self.f.instructions().f64_const(wasm_encoder::Ieee64::new(*value as u64));
                     return Ok(Some(Lowered::scalar(FLOAT)));
@@ -324,8 +273,6 @@ impl Emitter<'_> {
         }
     }
 
-    /// The f32 lane over the widened carrier — split from
-    /// lower_prim_float for the complexity budget.
     fn lower_prim_f32(
         &mut self,
         func: &str,
@@ -341,13 +288,6 @@ impl Emitter<'_> {
                 self.lower_arg(a, Some(FLOAT), ArgMode::Raw)?;
                 Ok(Some(Lowered::scalar(FLOAT)))
             }
-            // i64 → f32 DIRECTLY (single rounding — native's `n as f32`
-            // and the incumbent's f32.convert_i64_s), then widened onto
-            // the f64 carrier. The i2f-then-demote spelling double-rounds:
-            // 2^60 + 2^36 + 1 loses its +1 to the f64 step and then sits
-            // exactly on the f32 tie, rounding to even (2^60) where the
-            // single rounding reads the true value above the tie (2^60 +
-            // 2^37).
             ("i2f32", [a]) => {
                 self.lower_arg(a, Some(INT), ArgMode::Raw)?;
                 self.f.instructions().f32_convert_i64_s().f64_promote_f32();
@@ -369,8 +309,6 @@ impl Emitter<'_> {
 }
 
 impl Emitter<'_> {
-    /// The unary-rounding / sign / compare half of the prim float ops —
-    /// split from `lower_prim_float` for the complexity budget.
     fn lower_prim_float_b(
         &mut self,
         func: &str,
@@ -397,8 +335,6 @@ impl Emitter<'_> {
                 self.f.instructions().f64_abs();
                 Ok(Some(Lowered::scalar(FLOAT)))
             }
-            // f64.sqrt is IEEE-correctly-rounded on every target — the
-            // one transcendental wasm itself guarantees bit-exact.
             ("fsqrt", [a]) => {
                 self.lower_arg(a, Some(FLOAT), ArgMode::Raw)?;
                 self.f.instructions().f64_sqrt();
@@ -431,15 +367,6 @@ impl Emitter<'_> {
 }
 
 impl Emitter<'_> {
-    /// The prim allocators' size judgment, in i64 BEFORE the i32 wrap
-    /// (the `bytes.zeros` / `bytes.repeat` shape, C-197): an element count
-    /// whose byte total lies past the structural bound is the defined
-    /// `Error: out of memory` abort, never a wrapped small request that
-    /// the allocator satisfies and the element stores then overrun
-    /// (#1908's sibling: `(bytes.get_f16_le_array(b, 0, i64::MAX) ?? [])` wrapped
-    /// `n * 8` to a small size and trapped out of bounds on the first
-    /// store past it, where native died in the C-197 form). The count is
-    /// on the stack (i64) and stays there.
     pub(crate) fn emit_alloc_size_guard(&mut self, elem_bytes: i64) -> Result<(), EmitError> {
         let h = self.hold_i64()?;
         let oom = self.pool.intern("Error: out of memory");

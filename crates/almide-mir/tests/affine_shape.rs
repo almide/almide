@@ -1,8 +1,3 @@
-//! The affine-shape classification (#4236) agrees with the ownership the MIR
-//! lowering decided: a body that never aliases a live heap value is
-//! affine-shaped, and each `Dup` it does emit is attributed to its source —
-//! a borrowed param or a value the body owns.
-
 use almide_mir::affine_shape::AffineShape;
 
 fn shape_of(src: &str, name: &str) -> AffineShape {

@@ -1,20 +1,3 @@
-//! #4261 — appending to a field of a rebuilt record, or to a fold
-//! accumulator, extends the collection in place instead of copying it.
-//!
-//! `r = { ...r, xs: r.xs + [i], n: r.n + 1 }`, `r = { ...r, s: r.s + "x" }`,
-//! `list.fold(xs, R { … }, (acc, i) => { ...acc, xs: acc.xs + [i] })` and
-//! `list.fold(xs, "", (acc, i) => acc + "x")` copied the whole list or string
-//! on every step (4.1 s for 160 000 list appends). A dying spread base now
-//! moves the field the append reads out of its slot, and the append consumes
-//! that owned value (`$cow` + `$list_push`, `$str_append`: in place at rc 1);
-//! a dying String accumulator goes through `$str_append` the same way
-//! (concat_dying.rs).
-//!
-//! Each row runs at N=250 and N=2000 under the allocation counter and pins
-//! the growth of the bytes requested to the linear bound, as
-//! record_map_field_update.rs does for #3406: 8x the appends may request at
-//! most 12x the bytes. A copy per step is quadratic (64x).
-
 mod harness;
 use harness::run_wasm;
 

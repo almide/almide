@@ -1,29 +1,9 @@
-//! E089 (#2496): a `${…}` segment whose value has no defined string form is
-//! rejected at check time instead of at rustc.
-//!
-//! Each rejected shape below used to pass `almide check` and die in the
-//! generated Rust with `E0277 … doesn't implement std::fmt::Display` (or,
-//! through a container, `… : AlmideRepr is not satisfied`), while both wasm
-//! legs walled it — so nothing here ever printed on any leg, and the
-//! rejection cannot break a program that built.
-//!
-//! The accepted half is the other side of the family gate: a type that DOES
-//! render must keep rendering. `Bytes`, `Unit` and `Matrix` render inside a
-//! container (`[[1, 2]]`, `some(())`, `[matrix.from_lists([[0]])]`) — they are
-//! gaps at the top level only — and a generic body that interpolates its
-//! parameter stays legal for every instantiation that has a string form.
-//!
-//! The concrete one-liners are also fixture families under
-//! `tests/diagnostics/e089-*`; what lives here is what a fixture cannot say:
-//! the instantiation chain, and the accepted column.
-
 use almide::lexer::Lexer;
 use almide::parser::Parser;
 use almide::canonicalize;
 use almide::check::Checker;
 use almide::diagnostic::Level;
 
-/// The checker's errors for `input`, as `(code, message)`.
 fn errors(input: &str) -> Vec<(String, String)> {
     let tokens = Lexer::tokenize(input);
     let mut parser = Parser::new(tokens);
@@ -61,16 +41,12 @@ fn assert_accepted(src: &str) {
 
 const SHOW: &str = "fn show[T](v: T) -> String = \"v=${v}\"\n";
 
-/// The scalar gaps: each renders nowhere, and each names its own fix.
 #[test]
 fn a_value_with_no_string_form_is_rejected_at_the_segment() {
     assert_e089(
         "effect fn main() -> Unit = {\n  let u = ()\n  println(\"u=${u}\")\n}\n",
         "a Unit value",
     );
-    // A CALL segment inside an effect fn takes a different route through the
-    // checker (the implicit-propagation check owns its Result); it used to
-    // skip the string-form rule entirely.
     assert_e089(
         "effect fn main() -> Unit = {\n  println(\"b=${bytes.from_list([1, 2])}\")\n}\n",
         "a Bytes value",
@@ -97,8 +73,6 @@ fn a_value_with_no_string_form_is_rejected_at_the_segment() {
     );
 }
 
-/// A function value reached THROUGH a container, tuple, anonymous record, or
-/// a named record / variant field: the repr would have to render it.
 #[test]
 fn a_value_holding_a_function_is_rejected_and_the_message_names_it() {
     for (src, wanted) in [
@@ -114,8 +88,6 @@ fn a_value_holding_a_function_is_rejected_and_the_message_names_it() {
     }
 }
 
-/// The generic body is checked once with `T` rigid, so the rule fires at the
-/// CALL — naming both ends.
 #[test]
 fn a_generic_instantiated_with_an_unprintable_type_is_rejected_at_the_call() {
     for (arg, wanted) in [
@@ -132,8 +104,6 @@ fn a_generic_instantiated_with_an_unprintable_type_is_rejected_at_the_call() {
     }
 }
 
-/// The requirement travels through intermediate generic calls, and the
-/// message lists the hops it took.
 #[test]
 fn the_requirement_propagates_through_intermediate_generic_calls() {
     let two = format!(
@@ -152,29 +122,17 @@ fn the_requirement_propagates_through_intermediate_generic_calls() {
     assert_e089(&three, "makes it `Unit`");
 }
 
-/// The other column: everything that renders must still check.
 #[test]
 fn types_that_do_render_are_still_accepted() {
-    // The three top-level gaps render INSIDE a container.
     assert_accepted("effect fn main() -> Unit = {\n  let b = bytes.from_list([1, 2])\n  println(\"xs=${[b]}\")\n  println(\"o=${some(b)}\")\n}\n");
     assert_accepted("effect fn main() -> Unit = {\n  println(\"xs=${[(), ()]}\")\n  println(\"o=${some(())}\")\n  println(\"t=${(1, ())}\")\n}\n");
     assert_accepted("effect fn main() -> Unit = {\n  println(\"xs=${[matrix.zeros(1, 1)]}\")\n}\n");
     assert_accepted("type RB = { b: Bytes, u: Unit }\n\neffect fn main() -> Unit = {\n  let r = RB { b: bytes.from_list([1]), u: () }\n  println(\"r=${r}\")\n}\n");
-    // Scalars, containers, records, variants.
     assert_accepted("type P = { n: Int, s: String }\ntype C = | On | Off\n\neffect fn main() -> Unit = {\n  println(\"${1} ${1.5} ${true} ${\"s\"} ${[1, 2]} ${[\"a\": 1]} ${(1, \"x\")} ${some(1)} ${P { n: 1, s: \"a\" }} ${On}\")\n}\n");
-    // A generic body interpolating its parameter is legal — for every
-    // instantiation that has a string form.
     assert_accepted(&format!("{SHOW}\neffect fn main() -> Unit = {{\n  println(show(1))\n  println(show(\"a\"))\n  println(show([1, 2]))\n  println(show(some(()))) \n}}\n"));
-    // A generic over a CONTAINER of the parameter: Bytes renders there.
     assert_accepted("fn showl[T](xs: List[T]) -> String = \"v=${xs}\"\n\neffect fn main() -> Unit = {\n  println(showl([bytes.from_list([1])]))\n}\n");
 }
 
-/// An opaque newtype's string form is its TARGET's, at every position: the
-/// emitted struct renders the wrapped value, so a newtype over a printable
-/// type prints (bare AND inside a container — the container route had no
-/// `AlmideRepr` impl at all, rustc E0277 on native while the wasm leg, which
-/// erases the newtype, printed the value), and a newtype over one of the
-/// gaps is the same gap.
 #[test]
 fn an_opaque_newtype_inherits_its_targets_string_form() {
     assert_e089(
@@ -189,8 +147,6 @@ fn an_opaque_newtype_inherits_its_targets_string_form() {
     assert_accepted("local type Name = String\n\neffect fn main() -> Unit = {\n  println(\"n=${some(Name(\"a\"))}\")\n}\n");
 }
 
-/// A segment whose type never resolved is E025's business — E089 must not
-/// stack a second error under it.
 #[test]
 fn an_undecidable_segment_stays_e025_alone() {
     let src = "fn main() -> Unit = {\n  let xs = []\n  println(\"${xs}\")\n}\n";

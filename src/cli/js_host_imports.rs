@@ -1,20 +1,5 @@
-//! The `imports()` side of `--host js`: one closure per `@extern(wasm, ...)`
-//! import the module names, plus the WASI shims (#2265, #3353, #3356).
-
 use super::*;
 
-/// A hook import's body around its call (#3356). A FALLIBLE extern (an
-/// `effect fn`, or one declaring `Result[T, String]`) takes the hook's value
-/// as ok and a throw or rejection as err — a Result block the calling Almide
-/// code propagates through its own release path. An infallible one cannot
-/// return an err, so a throw abandons the instance: the frames it unwinds
-/// never release their blocks, and no later call may run on that heap.
-/// A SYNC hook's call (#3371) goes through `sync()`, which refuses a
-/// thenable: an unmarked hook that returns a Promise would otherwise hand the
-/// module `"[object Promise]"` or `0`. That refusal is not the hook's err —
-/// the fallible catch passes it through — and abandons the instance like a
-/// throw from an infallible hook. A marked (`returns: promise`) hook awaits
-/// instead and carries no check.
 pub(super) fn hook_body(e: &HostExtern, call: &str, sync: bool, result: Option<&Val>, recorded: Option<&ExportRet>) -> Result<String, String> {
     let (module, name) = (&e.module, &e.import);
     if returns_result(&e.sig) {
@@ -41,7 +26,6 @@ pub(super) fn hook_body(e: &HostExtern, call: &str, sync: bool, result: Option<&
 
 pub(super) fn import_object_js(sigs: &WasmSigs, surface: &HostSurface, suspension: &jspi::Suspension, import_rets: &ImportRets) -> Result<String, String> {
     let mut js = String::from("\nfunction imports() {\n  const wasiImports = {};\n  const jsImports = {};\n");
-    // #3383: the fan overlap protocol's imports (js_host_fan.rs).
     let mut fan_js = String::new();
     for (module, name, sig) in &sigs.imports {
         if module == "wasi_snapshot_preview1" {
@@ -61,8 +45,6 @@ pub(super) fn import_object_js(sigs: &WasmSigs, surface: &HostSurface, suspensio
             conv.push(from_wasm(m, v, &args[i], name, false));
         }
         let suspends = suspension.imports.contains(name);
-        // An async hook's arguments are decoded before it runs (the call
-        // expression), its result encoded after the promise settles.
         let call = if suspends {
             format!("(await hook(\"{module}\", \"{name}\")({}))", conv.join(", "))
         } else {

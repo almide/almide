@@ -1,7 +1,3 @@
-//! wasm `$str_eq` compares strings eight bytes at a time, then the tail
-//! byte by byte. Every length from 0 to 40, a difference at every position
-//! (in the word part and in the tail), equal lengths with equal contents,
-//! different lengths and multi-byte text must answer what native answers.
 use std::process::Command;
 
 const SOURCE: &str = r##"fn flip(s: String, at: Int) -> String =

@@ -1,12 +1,3 @@
-// The certificate PRODUCER for `almide verify` (#2152) — include!-spliced into
-// `pipeline.rs` after pipeline_native_rungs.rs, sharing its imports.
-//
-// This is the untrusted side of the seam: it lowers a program through the same
-// MIR the v1 pipeline certifies and projects each function to the witness
-// strings `crate::certificate` emits. It judges nothing. The judge is the
-// independent `almide-verify` binary, which reads these strings and shares no
-// code with this crate.
-
 /// One lowered function's per-function witnesses.
 pub struct FunctionWitnesses {
     /// The MIR function name (lifted lambdas appear under their own names).
@@ -31,9 +22,6 @@ pub struct ProgramWitnesses {
     pub walled: Vec<(String, String)>,
 }
 
-/// The program's top-level `let` globals (declared types and initializers),
-/// entry file and modules alike — the maps every lowering entry is threaded
-/// with (the emit_cert_from_source example's `collect_top_level_globals`).
 #[allow(clippy::type_complexity)]
 fn witness_globals(
     ir: &almide_ir::IrProgram,
@@ -45,13 +33,10 @@ fn witness_globals(
         types.insert(tl.var, tl.ty.clone());
         inits.insert(tl.var, tl.value.clone());
     }
-    // An entry-file reference to another module's top-let (#3058).
     crate::lower::bind_cross_module_toplets(ir, &mut types, &mut inits);
     (types, inits)
 }
 
-/// Record and variant layouts over the entry file's AND every module's type
-/// declarations, so a cross-module type lowers instead of walling.
 fn witness_layouts(ir: &almide_ir::IrProgram) -> (crate::lower::RecordLayouts, crate::lower::VariantLayouts) {
     let mut records = crate::lower::build_record_layouts(&ir.type_decls);
     let mut variants = crate::lower::build_variant_layouts(&ir.type_decls);
@@ -63,10 +48,6 @@ fn witness_layouts(ir: &almide_ir::IrProgram) -> (crate::lower::RecordLayouts, c
     (records, variants)
 }
 
-/// Lower every function of `source` (with its resolved cross-module siblings)
-/// to MIR under strict values: the lowered functions, plus each walled
-/// function with its wall. Shared by the witness producer and the affine-shape
-/// census (`pipeline_affine.rs`), so both read the same MIR.
 #[allow(clippy::type_complexity)]
 fn witness_lowered(
     source: &str,
@@ -114,13 +95,6 @@ pub fn program_witnesses(
             caps: crate::certificate::cap_witness_string(f),
         })
         .collect();
-    // The call-mode witness indexes functions by name. An out-of-program
-    // callee has no row only when it is a member of a set the render serves
-    // and borrows its heap args by the renderer contract
-    // (`certificate::render_served_callee`, #4828); its spelling admits
-    // nothing. A wall name the lowering minted (`*_x`, `*_wall`), a
-    // `__repr_*` routine no product path generates, a fn that walled: each
-    // gets the out-of-range index the checker rejects.
     let program: std::collections::BTreeMap<String, crate::MirFunction> =
         lowered.into_iter().map(|f| (f.name.clone(), f)).collect();
     let call_modes = (!program.is_empty())

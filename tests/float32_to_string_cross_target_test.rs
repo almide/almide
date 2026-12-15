@@ -1,21 +1,3 @@
-//! Lock for the Float32 printer (stdlib/float_to_string.almd's f32 Schubfach,
-//! C-372) against native Rust's `f32` Display: `${x}` and `float32.to_string`
-//! must print the shortest decimal that round-trips to the same binary32.
-//!
-//! The program replays a deterministic xorshift32 stream INSIDE itself and
-//! prints both forms for:
-//!   * every biased exponent (0..=255) with significands {0, 1, 2, 3, mid,
-//!     max-1, max}, each with the sign bit clear and set — every power of two
-//!     (the asymmetric interval), the subnormal boundary, MIN/MAX, ±0, ±inf,
-//!     NaN;
-//!   * the exact-tie shapes, where the magnitude rounds up (2^-12 prints
-//!     0.00024414063, 2^20 + 0.25 prints 1048576.3);
-//!   * ALMIDE_F32_SWEEP_N (default 100,000) pseudo-random bit patterns.
-//!
-//! The oracle is Rust's `format!("{}", f32)` (+ the `.0` suffix of an integral
-//! value for `to_string`). Skips cleanly when the `almide` binary or a WASM
-//! runtime is unavailable.
-
 use std::path::Path;
 use std::process::Command;
 
@@ -82,7 +64,6 @@ fn build_program(n: u64) -> String {
     }
     s.push_str(&format!("  var x = {SEED}\n"));
     s.push_str(&format!("  for _ in 0..<{n} {{\n"));
-    // xorshift32 on the low 32 bits of the i64 carrier
     s.push_str("    let a = int.band(int.bxor(x, int.bshl(x, 13)), 4294967295)\n");
     s.push_str("    let b = int.bxor(a, int.bshr(a, 17))\n");
     s.push_str("    x = int.band(int.bxor(b, int.bshl(b, 5)), 4294967295)\n");

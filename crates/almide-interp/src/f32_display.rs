@@ -1,28 +1,3 @@
-//! Float32 display (C-372, #3081).
-//!
-//! The interpreter carries a Float32 on the widened f64 carrier, so a
-//! `Value::Float` cannot say whether it prints as a Float or as a Float32 —
-//! and the two differ (`0.1f32` is `0.1`, its widened f64 `0.10000000149011612`).
-//! The IR type of the displayed expression can, at any depth: this walk takes
-//! the value and its type and replaces every Float32 leaf with the f64 whose
-//! own shortest digits ARE the binary32's shortest digits — the f64 nearest to
-//! the f32 Display text. The display path (`display_bare` / the repr) is then
-//! unchanged. That substitution is exact: for every one of the 2^32 binary32
-//! patterns, f64 Display of `f32_display.parse::<f64>()` equals the f32
-//! Display (checked exhaustively, 2026-09-30). Non-finite values print their
-//! names either way.
-//!
-//! A UInt64 has the same problem on the i64 carrier (C-179, #3187): a value
-//! in the upper half is a negative `Value::Int`, and only the type says it
-//! reads unsigned. Its leaf becomes a display-only atom that prints the
-//! unsigned digits bare at the top and nested alike (a unit-shaped variant
-//! named by the digits — the one `Value` whose repr is its own name). The
-//! view is built for one display and dropped; nothing compares or stores it.
-//!
-//! A GENERIC declaration's fields are spelled with its parameters (`T`), so
-//! the walk substitutes the instance's arguments before it reads them
-//! (`Box[UInt64]`, `Tree[Float32]`).
-
 use std::collections::HashMap;
 
 use almide_base::intern::{sym, Sym};
@@ -32,7 +7,6 @@ use almide_lang::types::Ty;
 use crate::value::{Value, VariantPayload};
 use crate::Interpreter;
 
-/// The f64 that prints as `g`'s binary32 Display (see the module doc).
 fn f32_leaf(f: f64) -> f64 {
     let g = f as f32;
     if !g.is_finite() {
@@ -41,8 +15,6 @@ fn f32_leaf(f: f64) -> f64 {
     format!("{g}").parse::<f64>().unwrap_or(g as f64)
 }
 
-/// A UInt64 leaf's display: the slot's bits read unsigned. A non-negative
-/// slot prints as it is; only the upper half needs the atom.
 fn u64_leaf(n: i64) -> Option<Value> {
     (n < 0).then(|| Value::Variant {
         ty: Some(sym("UInt64")),
@@ -51,8 +23,6 @@ fn u64_leaf(n: i64) -> Option<Value> {
     })
 }
 
-/// `ty` with the declaration's parameters replaced by the instance's
-/// arguments. A parameter arrives as a bare `Named("T", [])` (or a TypeVar).
 fn subst(ty: &Ty, env: &HashMap<Sym, Ty>) -> Ty {
     match ty {
         Ty::TypeVar(n) if env.contains_key(n) => env[n].clone(),
@@ -68,7 +38,6 @@ fn arg(ty: &Ty, i: usize) -> Option<&Ty> {
     }
 }
 
-/// The declaration named `name`, in the program or any of its modules.
 fn decl_named(program: &IrProgram, name: Sym) -> Option<&IrTypeDecl> {
     program
         .type_decls
@@ -77,8 +46,6 @@ fn decl_named(program: &IrProgram, name: Sym) -> Option<&IrTypeDecl> {
         .find(|d| d.name == name)
 }
 
-/// The parameter environment of the generic instance `Named(n, args)`
-/// (empty for a non-generic declaration).
 fn instance_env(decl: &IrTypeDecl, args: &[Ty]) -> HashMap<Sym, Ty> {
     match &decl.generics {
         Some(ps) if ps.len() == args.len() => ps.iter().map(|p| p.name).zip(args.iter().cloned()).collect(),
@@ -86,8 +53,6 @@ fn instance_env(decl: &IrTypeDecl, args: &[Ty]) -> HashMap<Sym, Ty> {
     }
 }
 
-/// Does `ty` hold a leaf `is_leaf` accepts anywhere a display would reach
-/// it? `depth` bounds a walk through recursive declarations.
 fn mentions(program: &IrProgram, ty: &Ty, depth: u32, is_leaf: &dyn Fn(&Ty) -> bool) -> bool {
     if depth > 8 {
         return false;
@@ -117,12 +82,8 @@ fn mentions(program: &IrProgram, ty: &Ty, depth: u32, is_leaf: &dyn Fn(&Ty) -> b
     }
 }
 
-/// A display-only leaf hook: `Some(view)` replaces the value at a leaf,
-/// `None` walks on into it.
 type Leaf<'l> = &'l mut dyn FnMut(&Value, &Ty) -> Option<Value>;
 
-/// `v` with every leaf `leaf` answers (per `ty`) replaced by its view. A
-/// shape that does not line up with the type is left as it is.
 fn display_view(program: &IrProgram, v: &Value, ty: &Ty, leaf: Leaf<'_>) -> Value {
     if let Some(view) = leaf(v, ty) {
         return view;
@@ -227,7 +188,6 @@ fn view_fields(
         .into()
 }
 
-/// The Float32 / UInt64 leaves (C-372, C-179).
 fn sized_leaf(v: &Value, ty: &Ty) -> Option<Value> {
     match (v, ty) {
         (Value::Float(f), Ty::Float32) => Some(Value::Float(f32_leaf(*f))),
@@ -236,7 +196,6 @@ fn sized_leaf(v: &Value, ty: &Ty) -> Option<Value> {
     }
 }
 
-/// The declared repr surface of a runtime-backed leaf type (#4204).
 fn declared_repr_of(program: &IrProgram, ty: &Ty) -> Option<String> {
     let Ty::Named(n, args) = ty else { return None };
     if !args.is_empty() || decl_named(program, *n).is_some() {
@@ -246,34 +205,19 @@ fn declared_repr_of(program: &IrProgram, ty: &Ty) -> Option<String> {
 }
 
 impl Interpreter<'_> {
-    /// Does `ty` hold a Float32 or a UInt64 anywhere a display would reach
-    /// it? `depth` bounds a walk through recursive declarations.
     pub(crate) fn mentions_sized_display(&self, ty: &Ty, depth: u32) -> bool {
         mentions(self.program, ty, depth, &|t| matches!(t, Ty::Float32 | Ty::UInt64))
     }
 
-    /// `v` with every Float32 leaf (per `ty`) replaced by the f64 that
-    /// displays as the binary32's digits, and every upper-half UInt64 leaf by
-    /// its unsigned digits. A shape that does not line up with the type is
-    /// left as it is.
     pub(crate) fn sized_display_view(&self, v: &Value, ty: &Ty) -> Value {
         display_view(self.program, v, ty, &mut sized_leaf)
     }
 
-    /// Does `ty` hold a runtime-backed value whose module declares its repr
-    /// (`http.__http_request_repr`, #4204) anywhere a display would reach it?
     pub(crate) fn mentions_declared_repr(&self, ty: &Ty) -> bool {
         let program = self.program;
         mentions(program, ty, 0, &|t| declared_repr_of(program, t).is_some())
     }
 
-    /// `v` with every runtime-backed leaf replaced by its declared repr's
-    /// text, as a display-only atom (the UInt64 leaf's form: a unit variant
-    /// whose name is the text, so it prints the same bare and nested). The
-    /// repr is the module's own function, run as any call to it would be —
-    /// the self-hosted body the wasm leg links. A repr call that does not
-    /// answer a String ends the display with its flow (an abstention stays
-    /// an abstention).
     pub(crate) fn declared_repr_view(&mut self, v: &Value, ty: &Ty) -> Result<Value, crate::Flow> {
         let program = self.program;
         let mut failed: Option<crate::Flow> = None;

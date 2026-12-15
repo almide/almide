@@ -1,22 +1,3 @@
-//! The embedded host's kv ops (ADR-0020 §4, ADR-0040, #2699), ops 152..=157,
-//! served with the SAME store native runs (`almide_rt_core::kv_core`;
-//! runtime/rs/src/kv.rs includes it verbatim) through the same entry
-//! (`AlmideKvTables::call`), so a store answers on `almide run --target wasm`
-//! what it answers natively by construction: its limits, its expiry and its
-//! fixed err texts included.
-//!
-//! The table belongs to ONE run (a field of the run's `Host`), not to the
-//! process: `almide test` runs files on worker threads, and one file's stores
-//! must not reach another's. It is dropped with the run, as a native
-//! process's stores go at exit. The lane runs one request at a time on one
-//! thread, so an update never waits here; an update given up half way (its
-//! function aborted under the contained serve loop, #4203) leaves its key
-//! taken by that same thread, which takes it again on the next request.
-//!
-//! Operands are stdlib/kv.almd's: `a` is the handle and the key
-//! (`<limits>;<chars in the id>\n<id><key>`), `b` the value. A read answers
-//! `1` then the value, or `0` for an absent key.
-
 use std::sync::Mutex;
 
 use almide_rt_core::kv_core::{AlmideKvOp, AlmideKvTables};
@@ -29,12 +10,9 @@ const OP_PUT: i32 = nth(KV, 1);
 const OP_DELETE: i32 = nth(KV, 2);
 const OP_BEGIN: i32 = nth(KV, 3);
 const OP_COMMIT: i32 = nth(KV, 4);
-/// The test runner's per-block reset (`kv.__almd_test_enter`): every `test`
-/// block starts with every store empty (§4.4).
 const OP_SCOPE: i32 = nth(KV, 5);
 const _: () = assert!(OP_SCOPE == OP_LAST);
 
-/// One run's stores.
 #[derive(Default)]
 pub(crate) struct KvRun {
     table: AlmideKvTables,
@@ -53,14 +31,10 @@ fn call(run: &mut KvRun, op: i32, a: &str, b: &[u8]) -> Result<String, String> {
         OP_COMMIT => AlmideKvOp::Commit,
         _ => return Err(format!("unknown kv op {op}")),
     };
-    // A guest String is UTF-8; bytes that are not would be a value the
-    // native leg could never have been handed.
     let b = std::str::from_utf8(b).map_err(|_| almide_rt_core::kv_core::ALMIDE_KV_ERR_OPERAND.to_string())?;
     run.table.call(op, a, b)
 }
 
-/// The `fs_call` form: status 0 = ok, 1 = err, the answer parked for
-/// `host_read`.
 pub(crate) fn dispatch(run: &Mutex<KvRun>, op: i32, a: &str, b: &[u8]) -> (i64, Vec<u8>) {
     let r = call(&mut run.lock().unwrap_or_else(|p| p.into_inner()), op, a, b);
     let (status, buf) = match r {
@@ -75,7 +49,6 @@ mod tests {
     use super::*;
     use almide_rt_core::kv_core::{ALMIDE_KV_ERR_KEYS, ALMIDE_KV_ERR_OPERAND};
 
-    /// A handle of store `s//<name>` under `limits`, then the key.
     fn at(limits: &str, name: &str, key: &str) -> String {
         let id = format!("s//{name}");
         format!("{limits};{}\n{id}{key}", id.chars().count())

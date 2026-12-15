@@ -1,7 +1,3 @@
-//! #2116: `io.read_all` is bounded by the guest heap, not by the host's
-//! park span. Before this, stock WASI refused at 257,024 bytes wearing the
-//! unsupported-op message and a p2 component died at 326,657 with no
-//! diagnostic at all, against a native leg with no bound.
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -18,7 +14,6 @@ fn run(program: &Path, wasm: bool, input: &[u8]) -> String {
         .spawn()
         .expect("run fixture");
     let mut stdin = child.stdin.take().expect("stdin");
-    // Megabyte inputs exceed the pipe buffer: feed and drain concurrently.
     let input = input.to_vec();
     let writer = std::thread::spawn(move || {
         let _ = stdin.write_all(&input);
@@ -76,10 +71,6 @@ effect fn main() -> Unit = {
     .expect("source");
     let artifacts = build(dir.path(), &source);
 
-    // 4096 is the per-take chunk; 257,024 and 326,657 were the two park
-    // cliffs; 1 MiB is past both by an order of magnitude. Head and tail
-    // markers catch a chunk delivered out of order, which a length alone
-    // would not see.
     for size in [6usize, 4095, 4096, 4097, 8192, 257_023, 257_024, 326_657, 1_000_000] {
         let mut input = vec![b'a'; size];
         input[..3].copy_from_slice(b"HEA");
@@ -123,8 +114,6 @@ effect fn main() -> Unit = println("chars=${string.len(io.read_all())}")
     )
     .expect("source");
     let artifacts = build(dir.path(), &source);
-    // 3-byte characters never align with the 4096-byte take, so every
-    // chunk boundary falls inside one of them.
     let input = "あ".repeat(20_000);
     let mut answers = Vec::new();
     for (name, artifact) in &artifacts {

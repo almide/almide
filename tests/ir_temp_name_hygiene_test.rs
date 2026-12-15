@@ -1,27 +1,5 @@
-//! Compiler-temp IR vars and user bindings live in disjoint Rust name spaces
-//! (#3333).
-//!
-//! The Rust walker renders a var by its NAME. Lowering and the codegen passes
-//! allocate temps (`__lit_guard_N`, `__tco_tmp_<param>`, `__eff_wrapN`,
-//! `__cap_N`, `_fn_argN`, …) whose names a user can also spell, so a user
-//! binding with the same spelling was one Rust identifier with the temp:
-//!
-//! - a user `__cap_0` bound to a captured-and-written var was rendered as the
-//!   capture rename (`let __cap_0 = x.clone()`, an `Rc` clone of `x`'s cell),
-//!   so writes through it reached `x` — native printed `111 111`, wasm `11 111`;
-//! - a user `__lit_guard_0`, `__tco_tmp_a` or `__eff_wrap0` read under the
-//!   temp's binding was refused with a `[COMPILER BUG]` by the #3049 gate.
-//!
-//! A temp is now marked `VarInfo::synthetic` at allocation (only a source
-//! binder clears it) and renders as `__almide_ir{k}_{rest}`, inside the
-//! reserved `__almide_` space that `escape_rust_ident` keeps every user name
-//! out of. Each program runs on both legs and against a twin whose user names
-//! are neutral, so a collision shows as a divergence from the twin.
-
 use std::process::Command;
 
-/// Every collision shape found by the audit, with the user name spelling the
-/// temp at the position the temp is generated.
 const COLLIDING: &str = r#"
 fn adder(n: Int) -> (Int) -> Int = (x) => x + n
 
@@ -61,8 +39,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// The user spellings above and their neutral twins (longest first, so no
-/// replacement rewrites part of another).
 const RENAMES: &[(&str, &str)] = &[
     ("__almide_ir2_tco_tmp_b", "u_rendered"),
     ("__lit_guard_0", "u_lit"),
@@ -88,7 +64,6 @@ fn write(dir: &std::path::Path, program: &str) -> std::path::PathBuf {
     source
 }
 
-/// Build and run `program` on one leg; the stdout.
 fn run(program: &str, target: &str) -> String {
     let dir = tempfile::tempdir().expect("tempdir");
     let source = write(dir.path(), program);
@@ -133,9 +108,6 @@ fn user_names_spelling_temps_answer_like_their_neutral_twin_on_wasm() {
     assert_eq!(run(&neutral_twin(), "wasm"), EXPECTED);
 }
 
-/// The closed-by-construction property: a user binding that spells a temp's
-/// RENDERED Rust name is escaped out of the reserved space, so the temp and
-/// the user binding are two Rust identifiers.
 #[test]
 fn a_user_name_cannot_spell_a_rendered_temp() {
     let dir = tempfile::tempdir().expect("tempdir");

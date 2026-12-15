@@ -1,14 +1,3 @@
-//! #3413: a list pattern nested below a custom-variant constructor pattern
-//! (`Op(_, [_, b])`, a boxed recursive payload `Pair(Op(_, [x]), _)`, a
-//! record-payload field, a tuple element's case) panicked the native build
-//! with a ListPatternLowering postcondition violation: the length-test chain
-//! only reached a list pattern at the top of an arm. Guards here read the
-//! list's binders and the outer binders together. Kept OUT of the spec corpus
-//! on purpose: the incumbent brick walls a custom-variant match on a list
-//! payload, and a corpus function it walls is a walled-real baseline entry —
-//! this runs both legs directly instead (the option-payload forms are pinned
-//! by spec/wasm_cross/list_pattern_in_option_payload.almd).
-
 use std::process::Command;
 
 fn almide_bin() -> String {

@@ -1,10 +1,3 @@
-//! `list.group_by(xs, key) |> map.map((g) => list.len(g))` is ONE counting
-//! pass on the native render (`native_group_count`): the runtime's
-//! `almide_rt_list_group_count`, which keeps a count per key and builds no
-//! group. Spelled literally the chain copies every element for its key,
-//! pushes it into a group and copies each group again to measure it. Every
-//! refused shape below keeps the two calls.
-
 fn render(src: &str) -> String {
     let src = src.to_string();
     std::thread::Builder::new()
@@ -15,7 +8,6 @@ fn render(src: &str) -> String {
         .expect("join")
 }
 
-/// The rendered `main` of a program that prints the map `counts` evaluates to.
 fn main_with(items: &str, counts: &str) -> String {
     let code = render(&format!(
         "fn main() -> Unit = {{\n  let xs = {items}\n  let counts = {counts}\n  println(int.to_string(map.len(counts)))\n}}\n"
@@ -61,7 +53,6 @@ fn groups_read_for_anything_else_are_built() {
     }
 }
 
-/// A group map that is named stays a map of groups: its second reader sees them.
 #[test]
 fn a_named_group_map_is_built() {
     let code = render(

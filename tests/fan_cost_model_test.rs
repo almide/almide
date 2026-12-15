@@ -1,16 +1,7 @@
-//! #3341: the fan cost model is ONE formula on both legs. The native runtime
-//! (`runtime/rs/src/list.rs` `almide_rt_fan_plan`) and the embedded wasm host
-//! (`crates/almide-wasm-run/src/host_fan.rs` `plan`) each carry a copy — the
-//! native one is emitted into every program, so it cannot import the host's.
-//! This test pins each copy to its leg's measured constants in
-//! `docs/benchmarks/fan-cost-model.txt` and both to one formula, so the
-//! legs cannot drift apart and nobody changes a constant without the ledger.
-
 fn read(rel: &str) -> String {
     std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"))
 }
 
-/// `key = value` from the ledger (comments are `#` lines).
 fn ledger(key: &str) -> u128 {
     read("docs/benchmarks/fan-cost-model.txt")
         .lines()
@@ -21,15 +12,12 @@ fn ledger(key: &str) -> u128 {
         .expect("a number")
 }
 
-/// The value of `const NAME: u128 = N;` in `src`.
 fn constant(src: &str, name: &str) -> u128 {
     let at = src.find(&format!("{name}: u128 = ")).unwrap_or_else(|| panic!("no `{name}`"));
     let rest = &src[at + name.len() + ": u128 = ".len()..];
     rest[..rest.find(';').expect(";")].replace('_', "").parse().expect("a number")
 }
 
-/// The two formula lines (`let saved` / `let cost`) of a plan function,
-/// with the leg's constant names normalised.
 fn formula(src: &str) -> Vec<String> {
     src.lines()
         .map(str::trim)

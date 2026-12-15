@@ -1,11 +1,3 @@
-// proc_detach_sys (#5128, owner ruling 2026-12-10, amended the same day):
-// `process.spawn_detached`'s start in a session of its own, the one thing
-// about a detached child std has no form of (Command can set a process group,
-// never a session). process_core.rs includes this file, so native
-// (runtime/rs/src/process.rs, through process_core) and the embedded wasm host
-// (almide-wasm-run, which takes the workspace's `forbid(unsafe_code)` and
-// cannot carry a copy) run the same code. tests/net_unix_core.rs fails if
-// `unsafe` appears in another file of this crate or a block here lacks its
 // SAFETY line.
 //
 // It started as a double fork; fork copies the caller's whole address space
@@ -21,9 +13,6 @@
 mod almide_proc_detach_sys {
     type CChar = std::ffi::c_char;
 
-    /// Room for glibc's posix_spawnattr_t (336 bytes) and
-    /// posix_spawn_file_actions_t (80 bytes), musl's and macOS's (a pointer),
-    /// 8-byte aligned: the functions below only ever see its address.
     #[repr(C, align(8))]
     struct Opaque([u8; 512]);
 
@@ -47,19 +36,6 @@ mod almide_proc_detach_sys {
         fn waitpid(pid: i32, status: *mut i32, options: i32) -> i32;
     }
 
-    /// The detach step: a shell in its own new session (POSIX_SPAWN_SETSID,
-    /// so no controlling terminal) started with its stdout and stderr on the
-    /// log its caller opened (never its path, which could be another file by
-    /// then), that takes its stdin from /dev/null, enters `dir`, starts the
-    /// program in the
-    /// background (in that session, not its leader, so it can never take a
-    /// terminal), writes its pid to fd 3 and ends at once. This process reaps
-    /// the step; init reaps the program when it ends. No fork of this
-    /// process, no thread, no zombie.
-    ///
-    /// `dir` enters as chdir(2) would take it: [`step_dir`] spells a relative
-    /// one so that `cd` reads neither an option nor `-` (the directory before)
-    /// nor looks it up along `CDPATH`, and `-P` leaves its `..` to the system.
     const STEP: &str = "dir=$1; shift; exec </dev/null || exit 125; \
         if [ -n \"$dir\" ]; then cd -P \"$dir\" || exit 126; fi; \"$@\" 3>&- & echo $! >&3";
 
@@ -109,7 +85,6 @@ mod almide_proc_detach_sys {
         let flagged = check(unsafe { posix_spawnattr_setflags(&mut attr, POSIX_SPAWN_SETSID) });
         // SAFETY: fa is a live, aligned buffer larger than posix_spawn_file_actions_t.
         let made = flagged.and_then(|_| check(unsafe { posix_spawn_file_actions_init(&mut fa) }));
-        // The log first: its descriptor may be 3, which the pipe then takes.
         let duped = made.as_ref().map_err(|e| std::io::Error::from(e.kind())).and_then(|_| {
             [(lfd, 1), (lfd, 2), (wfd, 3)].into_iter().try_for_each(|(fd, to)| {
                 // SAFETY: fa was initialized; fd is the log or the pipe's write end, both open until spawn returns.

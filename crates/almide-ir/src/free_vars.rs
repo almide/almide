@@ -1,23 +1,3 @@
-//! Closure capture analysis — the single source of truth (Closure Architecture v2, P1).
-//!
-//! A closure's *captures* are the `VarId`s it references from an enclosing scope.
-//! This used to be computed by three independent implementations (the WASM
-//! lifting pass's `FreeVarCollector`, the WASM emitter's `ClosureScanner`, and
-//! Rust's implicit `move`), which could subtly diverge — e.g. on binder handling
-//! (`Match`/`ForIn`/`Block`) or capture order — and produced two near-duplicate
-//! WASM env builders keyed off them. `free_vars` consolidates the codegen-path
-//! analysis into one scope-tracking traversal that every consumer calls, so the
-//! capture set for a given lambda is computed exactly once and identically.
-//!
-//! Scope-tracking: a lambda's own params, block bindings (`Bind`/`BindDestructure`),
-//! match-arm patterns, and for-in loop vars are *locally bound* and excluded. A
-//! `ClosureCreate`'s captures are treated as references (the enclosing vars a
-//! nested closure needs). The result is **sorted by `VarId`** so any downstream
-//! env layout is host-deterministic (mirrors the existing `captures.sort()` the
-//! emitter relied on; see the Determinism Belt).
-//!
-//! Full design: docs/roadmap/done/closure-architecture-v2.md.
-
 use std::collections::HashSet;
 use crate::{IrExpr, IrExprKind, IrStmt, IrStmtKind, IrPattern, VarId};
 use crate::visit::{IrVisitor, walk_expr, walk_stmt};
@@ -122,16 +102,12 @@ struct FreeVarCollector {
 }
 
 impl FreeVarCollector {
-    /// Record `id` as free unless an enclosing binder already covers it.
     fn note_reference(&mut self, id: VarId) {
         if !self.bound.contains(&id) {
             self.free.insert(id);
         }
     }
 
-    /// Walk a statement-list body (Block / While / ForIn), registering each
-    /// `let`'s binding for the statements that follow. All three node kinds
-    /// share this discipline: a bind is in scope from the next statement on.
     fn visit_body_stmts(&mut self, body: &[IrStmt]) {
         for stmt in body {
             IrVisitor::visit_stmt(self, stmt);
@@ -147,7 +123,6 @@ impl FreeVarCollector {
         }
     }
 
-    /// `Lambda`: params bind for the body only.
     fn visit_lambda_scope(&mut self, params: &[(VarId, crate::Ty)], body: &IrExpr) {
         let saved = self.bound.clone();
         for (v, _) in params {
@@ -157,7 +132,6 @@ impl FreeVarCollector {
         self.bound = saved;
     }
 
-    /// `Block`: statement binds accumulate, then the tail expression sees them all.
     fn visit_block_scope(&mut self, stmts: &[IrStmt], tail: Option<&IrExpr>) {
         let saved = self.bound.clone();
         self.visit_body_stmts(stmts);
@@ -167,8 +141,6 @@ impl FreeVarCollector {
         self.bound = saved;
     }
 
-    /// `Match`: the subject is outside every arm's scope; each arm's pattern
-    /// binds for that arm's guard and body only.
     fn visit_match_scope(&mut self, subject: &IrExpr, arms: &[crate::IrMatchArm]) {
         self.visit_expr(subject);
         for arm in arms {
@@ -182,8 +154,6 @@ impl FreeVarCollector {
         }
     }
 
-    /// `ForIn`: the iterable is evaluated outside the loop scope; the loop
-    /// var (or destructured tuple of vars) binds for the body.
     fn visit_for_in_scope(
         &mut self,
         var: VarId,
@@ -203,11 +173,6 @@ impl FreeVarCollector {
         self.bound = saved;
     }
 
-    /// `While`: the condition is outside the body scope. The body is a
-    /// statement scope like a Block's — its `let`s bind for the remainder of
-    /// the body. Falling to the generic walk left those binds unregistered, so
-    /// a loop-local was counted FREE and an outliner lifted it into a phantom
-    /// param (the race-mapper `__rm_o` unbound-var wall, 2026-08-03).
     fn visit_while_scope(&mut self, cond: &IrExpr, body: &[IrStmt]) {
         self.visit_expr(cond);
         let saved = self.bound.clone();
@@ -220,13 +185,11 @@ impl IrVisitor for FreeVarCollector {
     fn visit_expr(&mut self, expr: &IrExpr) {
         match &expr.kind {
             IrExprKind::Var { id } => self.note_reference(*id),
-            // A nested closure's captures are references to THIS scope.
             IrExprKind::ClosureCreate { captures, .. } => {
                 for (vid, _) in captures {
                     self.note_reference(*vid);
                 }
             }
-            // ── Scope-introducing nodes: each saves and restores `bound` ──
             IrExprKind::Lambda { params, body, .. } => self.visit_lambda_scope(params, body),
             IrExprKind::Block { stmts, expr: tail } => {
                 self.visit_block_scope(stmts, tail.as_deref())
@@ -241,11 +204,6 @@ impl IrVisitor for FreeVarCollector {
     }
 
     fn visit_stmt(&mut self, stmt: &IrStmt) {
-        // The *target* of an assignment is a `VarId` field, not a `Var` expr, so the
-        // expr walk above never sees it. But a closure that writes a variable does
-        // reference it — count the target free so a write-only capture (`xs[0] = 9`,
-        // `s = …` with no read of `s`) is still recognized as captured. Without this
-        // such a closure captured nothing and the write went nowhere.
         match &stmt.kind {
             IrStmtKind::Assign { var: target, .. }
             | IrStmtKind::IndexAssign { target, .. }
@@ -283,6 +241,18 @@ pub fn collect_pattern_bindings(pattern: &IrPattern, bound: &mut HashSet<VarId>)
                 }
             }
         }
-        _ => {}
+        IrPattern::As { var, inner, .. } => {
+            bound.insert(*var);
+            collect_pattern_bindings(inner, bound);
+        }
+        IrPattern::List { elements, rest } => {
+            for e in elements {
+                collect_pattern_bindings(e, bound);
+            }
+            if let Some(r) = rest {
+                collect_pattern_bindings(r, bound);
+            }
+        }
+        IrPattern::Wildcard | IrPattern::Literal { .. } | IrPattern::None => {}
     }
 }

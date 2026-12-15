@@ -1,14 +1,3 @@
-//! A `guard c else err(e)` in an arm of a BOUND branch in a loop body
-//! (`for a in args { let found = match a { …, _ => { …; guard g else err(e);
-//! some(r) } }; … }`). A failing guard leaves the fn with `err(e)`. It used to
-//! stay a `Guard`, and the arm became an if-result that merged the arm's
-//! Option with the Err, which the certified native render refused (#4640). It
-//! now takes the spelling the loop error flag already carries, `if g then ()
-//! else { err(e)! }`, as the same guard does as a statement of the loop body.
-//!
-//! Each program prints one fixed text on the native render (ownership
-//! certificate required, rendered by the certified render itself) and on wasm.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -22,7 +11,6 @@ fn scratch(tag: &str) -> PathBuf {
     dir
 }
 
-/// (stdout, stderr) of `almide run <src>` on `target`, the certificate required.
 fn run(src: &Path, target: Option<&str>) -> (String, String) {
     let mut cmd = Command::new(almide());
     cmd.arg("run").arg(src).env("ALMIDE_CERTIFY_OWNERSHIP", "fail");
@@ -33,8 +21,6 @@ fn run(src: &Path, target: Option<&str>) -> (String, String) {
     (String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
 }
 
-/// `source` prints `expected` on the native render and on wasm, and the
-/// native build is the certified render's own.
 fn prints(tag: &str, source: &str, expected: &str) {
     if let Err(e) = almide_mir::pipeline::try_render_rust_source(source) {
         panic!("{tag} left the certified render: {e:?}");

@@ -1,17 +1,3 @@
-//! The generator's type universe.
-//!
-//! `GenType` is a *closed* set of types the type-directed generator can
-//! produce a value of. It is intentionally narrower than Almide's full
-//! type system: we want every generated program to be well-typed *by
-//! construction*, so the generator only commits to types whose value
-//! grammar it fully understands. Exotic shapes (records, variants,
-//! protocols) enter the corpus through the *mutation* path instead,
-//! where the parser has already proven they type-check.
-//!
-//! Each `GenType` knows how to print itself as an Almide type
-//! annotation (`render`), so the generator can emit `let v: T = ...`
-//! and lambda parameter types without a separate formatter.
-
 use std::fmt::Write;
 
 /// A type the generator can synthesize an expression of.
@@ -187,8 +173,6 @@ impl GenType {
         match self {
             GenType::Int | GenType::String | GenType::Bool => true,
             GenType::Sized(name) => !name.starts_with("Float"),
-            // A hashable record (`{ neg: Bool, limbs: List[Int] }`): the
-            // heap-backed Numeric conformer a set's sum and product take.
             GenType::Nominal("BigInt") => true,
             _ => false,
         }
@@ -226,17 +210,9 @@ impl GenType {
             if pre.is_empty() {
                 return Some(format!("(({x}) => {expr})"));
             }
-            // A callback has no room for the `let` a tuple is destructured
-            // with: read its fields instead (value.as_object's
-            // `List[(String, Value)]` was "not printable" for want of this).
             let expr = e.observe_fields(&x, depth + 1)?;
             Some(format!("(({x}) => {expr})"))
         };
-        // An observation that calls an effect closure (a handler) cannot sit
-        // in a plain callback: an Option or Result is taken apart with a
-        // `match`, a list mapped in its fallible form — when the observation
-        // propagates (`h(req)!`); one that recovers its own error (`?? []`)
-        // maps in the plain form (a trailing `!` on a List is E034).
         if let GenType::List(e) | GenType::Option(e) | GenType::Result(e) = self {
             if e.observe_calls_effect() {
                 let (pre, expr) = e.observe(&x, depth + 1)?;
@@ -258,9 +234,6 @@ impl GenType {
                 ));
             }
         }
-        // The error side becomes the String of what the nominal's readers see
-        // (bound first: a call interpolated in `${…}` can be E041), so the
-        // image is an ordinary `Result[_, String]`.
         if let GenType::ResultNom(e, k) = self {
             let nom = super::nominal::get(k)?;
             if nom.observe_calls_effect {
@@ -413,8 +386,6 @@ impl GenType {
     pub fn is_observable(&self) -> bool {
         match self {
             GenType::Int | GenType::String | GenType::Bool | GenType::Unit => true,
-            // Float is observable but its *formatting* is a divergence
-            // we WANT to surface — so it is allowed.
             GenType::Float => true,
             GenType::List(e) | GenType::Option(e) | GenType::Result(e) => e.is_observable(),
             GenType::Tuple2(a, b) => a.is_observable() && b.is_observable(),
@@ -422,14 +393,9 @@ impl GenType {
             GenType::Map(v) => v.is_observable(),
             GenType::Sized(_) => true,
             GenType::Set(e) => e.is_observable(),
-            // A Bytes or Matrix value has no string form (E089); a Value is
-            // observed through `json.stringify`.
             GenType::Bytes | GenType::Matrix | GenType::Value => false,
-            // No string form of its own: observed through its readers.
             GenType::Nominal(_) | GenType::ResultNom(..) => false,
-            // Prints `Secret(***)`: observed through `secret.reveal`.
             GenType::Secret(_) => false,
-            // No string form of its own: observed through its `to_list`.
             GenType::Coll(..) => false,
         }
     }
@@ -471,10 +437,6 @@ impl GenType {
 /// want to differential-test. For non-directly-interpolable shapes the
 /// generator wraps them so the printed form is still deterministic.
 pub fn render_print(name: &str, ty: &GenType) -> String {
-    // A Bytes or Matrix has no string form (E089), at the top level or inside
-    // a list, option, result or tuple: print its observable image instead.
-    // The image is a call, bound to a typed `let` first: a call interpolated
-    // in `${…}` whose type is a Result is E041 (ADR-0008), #3636.
     if !ty.is_observable() {
         if let (Some((pre, expr)), Some(seen)) = (ty.observe(name, 0), ty.observed()) {
             return format!(
@@ -483,11 +445,6 @@ pub fn render_print(name: &str, ty: &GenType) -> String {
             );
         }
     }
-    // Every other printable shape interpolates via `${...}`, so the type is
-    // not needed to render — the parameter documents the contract that only
-    // observable types reach here (enforced by the caller). The label
-    // keeps multi-statement programs' outputs aligned to their producing
-    // binding for triage.
     let mut out = String::new();
     let _ = write!(out, "println(\"{name} = ${{{name}}}\")");
     out
@@ -499,7 +456,6 @@ mod tests {
 
     #[test]
     fn a_tuple_inside_a_callback_is_observed_through_its_fields() {
-        // value.as_object: Result[List[(String, Value)], String].
         let t = GenType::Result(Box::new(GenType::List(Box::new(GenType::Tuple2(
             Box::new(GenType::String),
             Box::new(GenType::Value),
@@ -507,15 +463,10 @@ mod tests {
         let (pre, expr) = t.observe("v", 0).expect("observable");
         assert!(pre.is_empty(), "{pre}");
         assert!(expr.contains(".0") && expr.contains("json.stringify(o1.1)"), "{expr}");
-        // A top-level tuple keeps its `let` form.
         let top = GenType::Tuple2(Box::new(GenType::String), Box::new(GenType::Value));
         assert!(!top.observe("v", 0).expect("observable").0.is_empty());
     }
 
-    /// #3636: the observed image of a non-printable value is a call, and a
-    /// call interpolated inside `${…}` whose type is a Result is E041
-    /// (base64.decode, hex.decode, json.parse, value.as_array in
-    /// the inspection diamond). It is bound to a typed `let` first.
     #[test]
     fn a_non_printable_value_is_bound_to_a_typed_let_before_it_is_printed() {
         let p = render_print("d", &GenType::Result(Box::new(GenType::Bytes)));
@@ -533,7 +484,6 @@ mod tests {
             p,
             "let w_o: String = json.stringify(w)\n  println(\"w = ${w_o}\")"
         );
-        // A printable value is interpolated as it is.
         assert_eq!(render_print("x", &GenType::Int), "println(\"x = ${x}\")");
     }
 }

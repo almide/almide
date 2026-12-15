@@ -1,11 +1,3 @@
-//! C-462: proofs/incomplete-verification.toml lists the corpus programs whose
-//! wasm certificate is still INCOMPLETE, the only ones the repository's
-//! harnesses run with `--allow-incomplete-verification`. The list is
-//! shrink-only against its `# ceiling` header line: more rows than the
-//! ceiling is a program listed instead of certified; fewer is a ceiling left
-//! high after a fix. Each row is one well-formed `entry`, unique, naming a
-//! file of this repository.
-
 use std::collections::HashSet;
 use std::path::Path;
 

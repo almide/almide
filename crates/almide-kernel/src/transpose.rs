@@ -1,15 +1,3 @@
-//! 8x8 f32 transpose — Exo-style: algorithm (what) and schedule (how) separated.
-//!
-//! - `transpose_8x8_naive` is the **algorithm**: the spec, `out[j][i] = in[i][j]`.
-//! - The **schedule** is an explicit composition of named passes (load → unpack
-//!   → shuffle → permute → store), not one hand-written SIMD blob. Each pass is
-//!   an independent transform; composing them *is* the schedule. To change how
-//!   the transpose runs, recompose the passes — the algorithm above is untouched.
-//! - **Equivalence** (Exo's program-equivalence guarantee) is pinned by the
-//!   differential test: every schedule must be bitwise-exact to the naive
-//!   algorithm. Static proof (Lean) is the optional stronger backstop; the
-//!   differential test is the everyday guarantee.
-
 /// Algorithm: `out[j*8 + i] = in[i*8 + j]` (the spec every schedule must match).
 pub fn transpose_8x8_naive(input: &[f32; 64]) -> [f32; 64] {
     let mut out = [0.0f32; 64];
@@ -36,13 +24,6 @@ pub fn transpose_8x8(input: &[f32; 64]) -> [f32; 64] {
     transpose_8x8_naive(input)
 }
 
-// ============== schedule: wasm simd128 (128-bit = f32x4) ==============
-// 8x8 decomposes into four 4x4 blocks; each block transposed by a 4x4 shuffle
-// pass, then the off-diagonal blocks swap places. The 4x4 pass is the unit;
-// the schedule composes four of them + the block swap. Bitwise-exact (no reassoc
-// — it's pure data movement).
-
-/// pass: transpose a 4x4 block held in four f32x4 rows.
 #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
 #[inline(always)]
 fn transpose_4x4(
@@ -67,8 +48,6 @@ fn transpose_4x4(
 #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
 fn transpose_8x8_simd128(input: &[f32; 64]) -> [f32; 64] {
     use crate::simd_wasm::{load_f32x4, store_f32x4};
-    // 64 f32 = exactly 16 four-lane windows: window `2r` is row `r`'s left half
-    // (cols 0-3) and window `2r + 1` its right half (cols 4-7).
     let (w, _) = input.as_chunks::<4>();
     let ld = |half: usize| load_f32x4(&w[half]);
     let (l0, r0) = (ld(0), ld(1));
@@ -79,10 +58,10 @@ fn transpose_8x8_simd128(input: &[f32; 64]) -> [f32; 64] {
     let (l5, r5) = (ld(10), ld(11));
     let (l6, r6) = (ld(12), ld(13));
     let (l7, r7) = (ld(14), ld(15));
-    let a = transpose_4x4(l0, l1, l2, l3); // top-left  → out rows 0-3, left
-    let b = transpose_4x4(l4, l5, l6, l7); // bot-left  → out rows 0-3, right
-    let c = transpose_4x4(r0, r1, r2, r3); // top-right → out rows 4-7, left
-    let d = transpose_4x4(r4, r5, r6, r7); // bot-right → out rows 4-7, right
+    let a = transpose_4x4(l0, l1, l2, l3);
+    let b = transpose_4x4(l4, l5, l6, l7);
+    let c = transpose_4x4(r0, r1, r2, r3);
+    let d = transpose_4x4(r4, r5, r6, r7);
     let mut out = [0.0f32; 64];
     let (ow, _) = out.as_chunks_mut::<4>();
     for j in 0..4 {
@@ -101,7 +80,7 @@ fn transpose_8x8_simd128(input: &[f32; 64]) -> [f32; 64] {
 pub fn transpose_matrix(input: &[f32], rows: usize, cols: usize, out: &mut [f32]) {
     assert_eq!(input.len(), rows * cols);
     assert_eq!(out.len(), rows * cols);
-    let rt = rows / 8 * 8; // tiled extent (multiple of 8)
+    let rt = rows / 8 * 8;
     let ct = cols / 8 * 8;
     for ti in (0..rt).step_by(8) {
         for tj in (0..ct).step_by(8) {
@@ -111,8 +90,6 @@ pub fn transpose_matrix(input: &[f32], rows: usize, cols: usize, out: &mut [f32]
     transpose_edges(input, rows, cols, out, rt, ct);
 }
 
-/// Gather the 8x8 tile whose top-left corner is `(ti, tj)`, run it through the
-/// 8x8 kernel, and scatter the result into its transposed position.
 fn transpose_tile(input: &[f32], rows: usize, cols: usize, out: &mut [f32], ti: usize, tj: usize) {
     let mut tile = [0.0f32; 64];
     for r in 0..8 {
@@ -126,8 +103,6 @@ fn transpose_tile(input: &[f32], rows: usize, cols: usize, out: &mut [f32], ti: 
     }
 }
 
-/// The (i, j) cells no full 8x8 tile covered: the bottom `rows % 8` rows in
-/// full, plus the right `cols % 8` columns of every tiled row.
 fn transpose_edges(input: &[f32], rows: usize, cols: usize, out: &mut [f32], rt: usize, ct: usize) {
     for i in 0..rows {
         let first_col = if i < rt { ct } else { 0 };
@@ -143,7 +118,6 @@ mod tests {
 
     #[test]
     fn matrix_transpose_arbitrary_sizes() {
-        // includes ragged sizes (not multiples of 8) and non-square
         for &(rows, cols) in &[(8, 8), (16, 16), (13, 8), (8, 13), (37, 41), (1, 5), (100, 7)] {
             let input: Vec<f32> = (0..rows * cols).map(|k| k as f32 * 0.5 - 1.0).collect();
             let mut out = vec![0.0f32; rows * cols];
@@ -156,9 +130,6 @@ mod tests {
         }
     }
 
-    /// Static equivalence (all inputs) for arbitrary-size transpose: the index
-    /// array proves the SIMD-tiled + ragged-scalar path is the transpose
-    /// permutation everywhere, for every size, in one run each.
     #[test]
     fn matrix_schedule_is_transpose_permutation_all_inputs() {
         for &(rows, cols) in &[(16, 16), (13, 8), (8, 13), (37, 41), (100, 7), (256, 256)] {
@@ -183,12 +154,11 @@ mod tests {
                 assert_eq!(out[j * 8 + i], input[i * 8 + j]);
             }
         }
-        assert_eq!(transpose_8x8_naive(&out), input); // transpose twice == identity
+        assert_eq!(transpose_8x8_naive(&out), input);
     }
 
     #[test]
     fn schedule_matches_algorithm_bitwise() {
-        // Every schedule must be bitwise-exact to the algorithm (the spec).
         for seed in 0..100u32 {
             let input: [f32; 64] = std::array::from_fn(|k| {
                 let h = (k as u32).wrapping_mul(2654435761).wrapping_add(seed.wrapping_mul(40503));
@@ -206,26 +176,14 @@ mod tests {
         }
     }
 
-    /// Exo-style static equivalence, specialized for a permutation kernel.
-    ///
-    /// transpose is a permutation: it moves positions, never touching values. So
-    /// running it on the index array `input[k] = k` extracts the *entire*
-    /// permutation in one shot. If the extracted permutation equals the transpose
-    /// spec (`out position j*8+i ← in position i*8+j`), the SIMD schedule is
-    /// correct for **every possible input** — not 100 samples, ALL of them.
-    ///
-    /// This is the static-equivalence guarantee Exo gets from effect analysis +
-    /// SMT, but a permutation is decidable without a solver: one index run is a
-    /// total proof. f32 represents 0..64 exactly (< 2^24), so `out[p] as usize`
-    /// recovers the source index losslessly.
     #[test]
     fn schedule_is_the_transpose_permutation_for_all_inputs() {
         let index_input: [f32; 64] = std::array::from_fn(|k| k as f32);
         let out = transpose_8x8(&index_input);
         for p in 0..64 {
-            let source = out[p] as usize; // output position p was filled from input[source]
-            let (i, j) = (p % 8, p / 8); // p = j*8 + i
-            let spec_source = i * 8 + j; // transpose: out[j*8+i] = in[i*8+j]
+            let source = out[p] as usize;
+            let (i, j) = (p % 8, p / 8);
+            let spec_source = i * 8 + j;
             assert_eq!(source, spec_source, "permutation wrong at output position {p}");
         }
     }

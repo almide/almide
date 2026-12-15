@@ -1,18 +1,3 @@
-//! Caseless type-side names (#1456).
-//!
-//! Almide splits names by case: an uppercase start is a type-side name (a
-//! type, a variant case, a constructor), anything else is a value-side name.
-//! Scripts without case — CJK, kana, Hangul, Thai, Arabic, Hebrew, ... —
-//! have no uppercase, so the lexer leaves every caseless name on the value
-//! side. A caseless name becomes type-side by DECLARATION instead: when this
-//! module writes `type 住所 = …` or a variant case `| 赤`, every token spelled
-//! `住所` / `赤` in the module is reclassified `TypeName`, and from there on it
-//! takes exactly the paths an ASCII capital takes (record literal, constructor
-//! pattern in `match`, type position, convention method head).
-//!
-//! The consequence mirrors ASCII: `let Red = 1` is not a binding, and neither
-//! is `let 赤 = 1` in a module that declares the case `赤`.
-
 use std::collections::HashSet;
 
 use crate::lexer::{Token, TokenType};
@@ -50,13 +35,9 @@ pub fn declared_caseless_type_names(tokens: &[Token]) -> HashSet<String> {
     names
 }
 
-/// Walk one `type` declaration's body from just after its name, collecting
-/// caseless case heads; returns the index where the declaration ends.
 fn scan_type_body(tokens: &[Token], mut i: usize, names: &mut HashSet<String>) -> usize {
     let mut depth = 0usize;
     let mut seen_eq = false;
-    // The last significant token at depth 0, so a case head is recognised and
-    // a line break after `=` / `|` does not end the declaration.
     let mut prev: Option<TokenType> = None;
     while i < tokens.len() {
         let t = &tokens[i];
@@ -129,8 +110,6 @@ pub fn compatibility_hint(ch: char) -> Option<String> {
     })
 }
 
-/// Is the name at `i` a path qualifier (`地理` in `地理.住所`)? A qualifier
-/// names a module, never a declared type.
 fn is_qualifier(tokens: &[Token], i: usize) -> bool {
     tokens.get(i + 1).is_some_and(|t| t.token_type == TokenType::Dot)
 }
@@ -169,12 +148,9 @@ mod tests {
 
     #[test]
     fn value_side_names_are_not_collected() {
-        // Field names, payload names, later declarations' bodies.
         assert_eq!(declared("type 住所 = { 都市: String }\nlet 値 = 1"), vec!["住所"]);
         assert_eq!(declared("type T = | A(名前) \nlet x = 値"), Vec::<String>::new());
         assert_eq!(declared("type T = { x: Int }\nfn f() -> Int = 値"), Vec::<String>::new());
-        // A qualifier is not a case head: in `type 別名 = 地理.住所` the name
-        // after `=` is followed by `.`, so it is a path, not a type.
         assert_eq!(declared("type 別名 = 地理.住所"), vec!["別名"]);
         assert_eq!(declared("type 別名 =\n  | 地理.住所"), vec!["別名"]);
         assert!(!is_caseless_name("_名"));

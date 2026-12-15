@@ -1,11 +1,3 @@
-//! #4199, native only: the net handle tables are process-wide, and the lock
-//! that guards them is never held across a call that waits. Two `fan` arms on
-//! their own threads, one blocked in `accept` on `main`'s listener and one
-//! connecting to it, must both finish: holding the table lock across the
-//! accept would leave the connecting arm waiting on the lock forever. The
-//! cross-target transcript (spec/embedded_cross/net_tcp_fan_handles.almd) has
-//! no arm waiting on another, because the embedded lane runs arms in turn;
-//! this is the shape it cannot carry. Unix-domain sockets take the same rule.
 #![cfg(unix)]
 
 use std::process::Command;

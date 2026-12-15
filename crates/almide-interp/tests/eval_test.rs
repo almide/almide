@@ -1,16 +1,3 @@
-//! Library-level evaluator battery.
-//!
-//! Each test lowers `.almd` source to a linked `IrProgram` through the SAME
-//! public frontend / optimize functions the driver uses — at the pre-codegen
-//! cut point (`lower_program → optimize_program → monomorphize → ir_link`) —
-//! then interprets `main` and asserts on the observable `(exit, stdout,
-//! stderr)`.
-//!
-//! Stdlib bodies are NOT loaded (the lightweight `canonicalize(..,
-//! iter::empty())` recipe), so stdlib calls resolve to `Module` targets and are
-//! served by the interp's bridge / native HOFs — exactly the dispatch the
-//! production cut point exercises.
-
 use almide_frontend::canonicalize;
 use almide_frontend::check::Checker;
 use almide_frontend::lower::lower_program;
@@ -18,7 +5,6 @@ use almide_interp::{Interpreter, RunStatus};
 use almide_lang::lexer::Lexer;
 use almide_lang::parser::Parser;
 
-/// Lower source to a linked `IrProgram` at the interpreter's cut point.
 fn lower(src: &str) -> almide_ir::IrProgram {
     let tokens = Lexer::tokenize(src);
     let mut parser = Parser::new(tokens);
@@ -39,14 +25,12 @@ fn lower(src: &str) -> almide_ir::IrProgram {
     ir
 }
 
-/// Run `main` and return `(exit, stdout, stderr)`.
 fn run(src: &str) -> (i32, String, String) {
     let ir = lower(src);
     let out = Interpreter::new(&ir).run_main();
     (out.exit_code(), out.stdout, out.stderr)
 }
 
-/// Convenience: assert a clean run with the given stdout.
 fn expect_out(src: &str, expected_stdout: &str) {
     let (exit, stdout, stderr) = run(src);
     assert_eq!(
@@ -57,7 +41,6 @@ fn expect_out(src: &str, expected_stdout: &str) {
     assert_eq!(stdout, expected_stdout, "stdout mismatch (stderr=<{}>)", stderr);
 }
 
-/// Wrap a list of statements in a `main` that prints `expr`.
 fn main_print(body: &str) -> String {
     format!("fn main() -> Unit = {{\n{}\n}}", body)
 }
@@ -86,8 +69,6 @@ fn heap_branch_outlining_preserves_enclosing_writes() {
     );
 }
 
-// ── Literals ────────────────────────────────────────────────────
-
 #[test]
 fn lit_int_and_string() {
     expect_out(&main_print(r#"  println("${42}")"#), "42\n");
@@ -102,12 +83,9 @@ fn lit_bool_and_unit() {
 
 #[test]
 fn lit_float_display_is_plain() {
-    // EMPIRICAL: `${3.0}` renders `3` (plain Display), not `3.0`.
     expect_out(&main_print(r#"  println("${3.0}")"#), "3\n");
     expect_out(&main_print(r#"  println("${1.5}")"#), "1.5\n");
 }
-
-// ── Arithmetic ──────────────────────────────────────────────────
 
 #[test]
 fn int_arithmetic() {
@@ -141,8 +119,6 @@ fn int_mod_by_zero_aborts() {
 
 #[test]
 fn float_arithmetic_inheritance() {
-    // The known float divergence lives in `{}` Display; the interp inherits
-    // native's shortest-roundtrip.
     expect_out(&main_print(r#"  println("${0.1 + 0.2}")"#), "0.30000000000000004\n");
 }
 
@@ -152,8 +128,6 @@ fn unary_negation_and_not() {
     expect_out(&main_print(r#"  let b = true
   println("${not b}")"#), "false\n");
 }
-
-// ── Strings ─────────────────────────────────────────────────────
 
 #[test]
 fn string_concat_and_bridge() {
@@ -165,8 +139,6 @@ fn string_concat_and_bridge() {
 
 #[test]
 fn string_interp_compound_repr() {
-    // The load-bearing display contract for this branch: a List/Map/Tuple/etc.
-    // in a string-interp part renders via `almide_repr`.
     expect_out(&main_print(r#"  let xs = [1, 2, 3]
   println("${xs}")"#), "[1, 2, 3]\n");
     expect_out(&main_print(r#"  let t = (1, "two", true)
@@ -181,14 +153,11 @@ fn string_interp_compound_repr() {
 
 #[test]
 fn string_interp_string_in_container_is_quoted() {
-    // A bare String stays raw; a String inside a container is quoted+escaped.
     expect_out(&main_print(r#"  let s = "hi"
   println("${s}")"#), "hi\n");
     expect_out(&main_print(r#"  let xs = ["a", "b"]
   println("${xs}")"#), "[\"a\", \"b\"]\n");
 }
-
-// ── Lists / Maps / Sets ─────────────────────────────────────────
 
 #[test]
 fn list_ops() {
@@ -228,8 +197,6 @@ fn map_insertion_order_preserved() {
     expect_out(&main_print(r#"  let m = ["z": 1, "a": 2, "m": 3]
   println("${m}")"#), "[\"z\": 1, \"a\": 2, \"m\": 3]\n");
 }
-
-// ── Records / Variants ──────────────────────────────────────────
 
 #[test]
 fn record_construct_and_display() {
@@ -292,7 +259,6 @@ fn main() -> Unit = {
 
 #[test]
 fn record_pattern_destructure() {
-    // Shorthand `{ x, y }` binds each field via lowered Bind sub-patterns.
     let src = r#"
 type P = { x: Int, y: Int }
 fn f(p: P) -> Int =
@@ -307,8 +273,6 @@ fn main() -> Unit = {
 
 #[test]
 fn list_pattern_match() {
-    // List patterns survive to the interp (ListPatternLowering is post-cut),
-    // so the interp matches them itself.
     let src = r#"
 fn describe(xs: List[Int]) -> String =
   match xs {
@@ -326,8 +290,6 @@ fn main() -> Unit = {
 }"#;
     expect_out(src, "empty\none 9\ntwo 1 2\nmany\n");
 }
-
-// ── Closures: capture + HOF ─────────────────────────────────────
 
 #[test]
 fn closure_capture() {
@@ -388,8 +350,6 @@ fn main() -> Unit = {
     expect_out(src, "[3, 6, 9]\n");
 }
 
-// ── Match ───────────────────────────────────────────────────────
-
 #[test]
 fn match_literal_and_wildcard() {
     let src = r#"
@@ -438,8 +398,6 @@ fn main() -> Unit = {
     expect_out(src, "1-2\n");
 }
 
-// ── Recursion ───────────────────────────────────────────────────
-
 #[test]
 fn recursion_factorial() {
     let src = r#"
@@ -462,8 +420,6 @@ fn main() -> Unit = {
     expect_out(src, "55\n");
 }
 
-// ── for / while ─────────────────────────────────────────────────
-
 #[test]
 fn for_in_range_accumulate() {
     let src = r#"
@@ -479,8 +435,6 @@ fn main() -> Unit = {
 
 #[test]
 fn for_in_range_exclusive_and_inclusive() {
-    // `1..<5` is exclusive (sum 1+2+3+4 = 10); `1...3` materializes to
-    // [1, 2, 3] when displayed.
     let src = r#"
 fn main() -> Unit = {
   var sum = 0
@@ -521,11 +475,8 @@ fn main() -> Unit = {
   }
   println("${sum}")
 }"#;
-    // odds below 5: 1 + 3 = 4
     expect_out(src, "4\n");
 }
-
-// ── Result / Option propagation ─────────────────────────────────
 
 #[test]
 fn option_unwrap_or() {
@@ -541,7 +492,6 @@ fn main() -> Unit = {
 
 #[test]
 fn unwrap_ok_continues_in_effect_main() {
-    // `!` (Unwrap) on an Ok value continues; the program prints normally.
     let src = r#"
 effect fn main() -> Unit = {
   let x = int.parse("41")!
@@ -552,9 +502,6 @@ effect fn main() -> Unit = {
 
 #[test]
 fn unwrap_err_aborts_with_inner_error() {
-    // `!` (Unwrap) on an Err short-circuits; reaching `main` unhandled, the
-    // program terminates with `Error: <inner>` and exit 1 — the
-    // unhandled-main-error termination contract.
     let src = r#"
 effect fn main() -> Unit = {
   let x = int.parse("nope")!
@@ -566,12 +513,6 @@ effect fn main() -> Unit = {
     assert!(stdout.is_empty(), "no output should precede the abort, got <{}>", stdout);
 }
 
-/// #1341: a NESTED variant match bound to a `let` under an explicit Result
-/// carrier, then unwrapped with `!`. The bind is heap-typed, so `branch_lift`
-/// hoists the whole match into a synthesized helper fn before the interpreter's
-/// cut point — the arm binders of BOTH levels have to survive that hoist and
-/// still be readable by the arm bodies. This is C-269's third vote, kept here
-/// as a fast standalone check (the fixture leg needs two full backend builds).
 #[test]
 fn nested_variant_match_in_bind_position() {
     let src = r#"
@@ -605,11 +546,8 @@ effect fn main() -> Unit = {
     );
 }
 
-// ── Fuel ────────────────────────────────────────────────────────
-
 #[test]
 fn fuel_exhaustion_is_clean() {
-    // An unbounded loop must terminate as FuelExhausted, not hang/panic.
     let src = r#"
 fn main() -> Unit = {
   var i = 0
@@ -622,8 +560,6 @@ fn main() -> Unit = {
     assert_eq!(out.status, RunStatus::FuelExhausted);
 }
 
-// ── Unhandled abort termination contract ────────────────────────
-
 #[test]
 fn panic_terminates_with_panic_line() {
     let src = r#"
@@ -632,7 +568,6 @@ fn main() -> Unit = {
 }"#;
     let (exit, _o, stderr) = run(src);
     assert_eq!(exit, 1);
-    // C-219: `PANIC: <msg>` with no trailing newline, as both backends print it.
     assert_eq!(stderr, "PANIC: kaboom", "got <{}>", stderr);
 }
 
@@ -646,8 +581,6 @@ fn assert_eq_pass_and_fail() {
     assert!(stderr.contains("Error:"), "got <{}>", stderr);
 }
 
-// ── Spread record ───────────────────────────────────────────────
-
 #[test]
 fn spread_record_override() {
     let src = r#"
@@ -660,8 +593,6 @@ fn main() -> Unit = {
     expect_out(src, "Cfg { a: 1, b: 20, c: 3 }\n");
 }
 
-// ── Top-level let visibility (known gap probe) ──────────────────
-
 #[test]
 fn top_level_let_referenced_from_fn() {
     let src = r#"
@@ -670,22 +601,12 @@ fn bump(x: Int) -> Int = x + BASE
 fn main() -> Unit = {
   println("${bump(5)}")
 }"#;
-    // Documents current behavior. If top-lets aren't threaded into nested-call
-    // scopes this will surface as an unbound-variable abort.
     let (exit, stdout, stderr) = run(src);
     eprintln!("exit={} stdout=<{}> stderr=<{}>", exit, stdout, stderr);
     assert_eq!(exit, 0, "top-let not visible from fn: stderr=<{}>", stderr);
     assert_eq!(stdout, "105\n");
 }
 
-// ── Module call vs a program fn of the same bare name (#2058) ───
-
-/// `json.parse(s) ?? value.null()` inside a program fn NAMED `parse` spun to
-/// fuel exhaustion: the module-call resolver's flattened-helper tier answered
-/// `module.func` with the program's own `func`, so the body called itself.
-/// A `module.func` call never names a program-root fn. Pinned json-free
-/// (the eval_test recipe loads no `json` module): the same shapes over
-/// `int.parse` and `json.stringify`, expression-bodied and block-bodied.
 #[test]
 fn module_call_never_resolves_to_the_program_fn_of_the_same_name() {
     expect_out(

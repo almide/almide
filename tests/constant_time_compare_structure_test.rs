@@ -1,27 +1,3 @@
-//! #4106 structural constant-time gate (C-423). `bytes.is_equal_constant_time`
-//! / `string.is_equal_constant_time` promise no early exit on the first
-//! differing byte. The cross fixture only shows the ANSWER is right; this gate
-//! inspects the CODE both legs actually run, deterministically:
-//!
-//! - wasm: build a program that calls the compare and the same program
-//!   without it; the functions only the first module carries are the
-//!   compare's. A taint walk over each one marks every value derived from a
-//!   byte load (`i32/i64.load8_*`), through the operand stack, locals, block
-//!   results and callee return summaries, and fails if any `if` / `br_if` /
-//!   `br_table` / `select` condition is tainted. Wide loads (`i32.load`,
-//!   `i64.load`) are the block-header reads (len@4) and stay clean: the
-//!   self-host floor reads payload bytes only through `prim.load8`.
-//! - native: the runtime fns are cut out of runtime/rs/src/{bytes,string}.rs
-//!   VERBATIM, compiled by rustc at opt-level 3 to LLVM IR, and the same taint
-//!   walk runs over SSA (sources: `load i8`; through phis, casts, inline-asm
-//!   barriers): no `br i1` / `switch` / `select i1` on a tainted value, and no
-//!   call to `bcmp` / `memcmp`.
-//!
-//! NEGATIVE CONTROLS (same walks, must FAIL): on wasm, a user twin that exits
-//! at the first differing byte and plain `==` on Bytes; on native, a twin with
-//! `if a[i] != b[i] { return false }` and plain slice `==`. A gate whose
-//! controls pass proves nothing, so each control is asserted to be caught.
-
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -37,8 +13,6 @@ fn scratch(name: &str) -> PathBuf {
     d
 }
 
-// ── wasm leg ────────────────────────────────────────────────────────────────
-
 fn build_wasm(dir: &Path, name: &str, src: &str) -> Vec<u8> {
     let p = dir.join(format!("{name}.almd"));
     let out = dir.join(format!("{name}.wasm"));
@@ -52,17 +26,11 @@ fn build_wasm(dir: &Path, name: &str, src: &str) -> Vec<u8> {
 }
 
 struct Module {
-    /// (param count, result count) per type index
     types: Vec<(usize, usize)>,
-    /// type index per function index (imports first)
     func_types: Vec<u32>,
     n_imports: usize,
-    /// raw body bytes per defined function
     bodies: Vec<Vec<u8>>,
-    /// local count (params + declared) per defined function
     locals: Vec<usize>,
-    /// exported function indices (the entry: its body differs between the
-    /// builds only at the call site, and branching on the ANSWER is the point)
     exports: HashSet<u32>,
 }
 
@@ -120,9 +88,6 @@ fn parse(bytes: &[u8]) -> Module {
     m
 }
 
-/// The entry exports: their bodies differ between the builds only at the
-/// call site, and branching on the ANSWER there is the point of the call. A
-/// user fn the entry file also exports stays analyzed (the control twin is one).
 const ENTRY_EXPORTS: &[&str] = &["_start", "main"];
 
 fn op_name(op: &wasmparser::Operator) -> String {
@@ -145,9 +110,6 @@ struct Frame {
     unreachable: bool,
 }
 
-/// Taint walk over one defined function. Returns (does a tainted value reach
-/// the return, the tainted branch sites). `summ` holds each function's
-/// "returns a tainted value" so far (imports: clean unless an arg is tainted).
 fn walk(m: &Module, def: usize, summ: &[bool]) -> (bool, Vec<String>) {
     let body = wasmparser::FunctionBody::new(wasmparser::BinaryReader::new(&m.bodies[def], 0));
     let mut tainted_locals: HashSet<u32> = HashSet::new();
@@ -306,12 +268,9 @@ fn walk(m: &Module, def: usize, summ: &[bool]) -> (bool, Vec<String>) {
     }
 }
 
-/// The functions `with` carries that `without` does not (by body bytes), and
-/// the tainted branch sites in each.
 fn wasm_findings(with: &[u8], without: &[u8]) -> (usize, Vec<String>) {
     let (mw, mo) = (parse(with), parse(without));
     let base: HashSet<&Vec<u8>> = mo.bodies.iter().collect();
-    // return-taint summaries to a fixpoint over the whole module
     let mut summ = vec![false; mw.bodies.len()];
     loop {
         let next: Vec<bool> = (0..mw.bodies.len()).map(|d| walk(&mw, d, &summ).0).collect();
@@ -337,9 +296,6 @@ fn wasm_findings(with: &[u8], without: &[u8]) -> (usize, Vec<String>) {
     (n, out)
 }
 
-/// One program shape for every build, so the module diff isolates the call:
-/// `x`/`y` are Strings built at run time, `a`/`b` Bytes, `cond` is the only
-/// thing that changes.
 fn program(cond: &str, extra: &str) -> String {
     format!(
         "{extra}fn main() -> Unit = {{\n  let a = bytes.from_string(\"abcdef\")\n  let b = bytes.from_string(\"abcdeg\")\n  let x = bytes.to_string_lossy(a)\n  let y = bytes.to_string_lossy(b)\n  println(if string.len(x) == string.len(y) and {cond} then \"eq\" else \"ne\")\n}}\n"
@@ -362,9 +318,6 @@ fn wasm_constant_time_compare_has_no_data_dependent_branch() {
 fn control_wasm_early_exit_twins_are_caught() {
     let dir = scratch("wasm-ctl");
     let base = build_wasm(&dir, "baseline", &program("bytes.len(a) == bytes.len(b)", ""));
-    // The twin reads with the checked index `a[i]` (an Int straight off a
-    // byte load): `bytes.get(a, i) ?? 0` hands the byte through an Option
-    // box, a store/load round trip the taint walk does not follow.
     let twin = "fn early(a: Bytes, b: Bytes, i: Int) -> Bool =\n  if i >= bytes.len(a) then true\n  else if a[i] != b[i] then false\n  else early(a, b, i + 1)\n\n";
     for (name, call, extra) in [("early_twin", "early(a, b, 0)", twin), ("plain_eq", "a == b", ""), ("plain_eq_string", "x == y", "")] {
         let with = build_wasm(&dir, name, &program(call, extra));
@@ -375,10 +328,6 @@ fn control_wasm_early_exit_twins_are_caught() {
     }
 }
 
-// ── native leg ──────────────────────────────────────────────────────────────
-
-/// Cut `pub fn <name>` out of a runtime source verbatim (to its closing `}` at
-/// column 0).
 fn cut_fn(file: &str, name: &str) -> String {
     let src = std::fs::read_to_string(root().join(file)).unwrap();
     let start = src.find(&format!("pub fn {name}(")).unwrap_or_else(|| panic!("{name} not in {file}"));
@@ -400,7 +349,6 @@ fn llvm_ir(dir: &Path, src: &str) -> String {
     std::fs::read_to_string(out).unwrap()
 }
 
-/// The body lines of `define ... @name(` in an LLVM IR text.
 fn define_body<'a>(ir: &'a str, name: &str) -> Vec<&'a str> {
     let mut lines = ir.lines().skip_while(|l| !(l.starts_with("define") && l.contains(&format!("@{name}("))));
     let head = lines.next().unwrap_or_else(|| panic!("no define for {name}"));
@@ -424,7 +372,6 @@ fn ssa_names(s: &str) -> Vec<String> {
     out
 }
 
-/// Tainted conditional sites + forbidden calls in one function's IR.
 fn native_findings(body: &[&str]) -> Vec<String> {
     let mut tainted: HashSet<String> = HashSet::new();
     let mut defs: HashMap<String, (bool, Vec<String>)> = HashMap::new();
@@ -476,7 +423,6 @@ fn native_constant_time_compare_has_no_data_dependent_branch() {
     let bytes_fn = cut_fn("runtime/rs/src/bytes.rs", "almide_rt_bytes_is_equal_constant_time");
     let string_fn = cut_fn("runtime/rs/src/string.rs", "almide_rt_string_is_equal_constant_time");
     assert!(bytes_fn.contains("black_box") && string_fn.contains("black_box"), "the runtime fns lost their barrier");
-    // The runtime's Bytes is the list block it ships (ADR-0037), spliced in as generated programs splice it.
     let list = format!("#[allow(dead_code, unused_imports)]\nmod almide_str_block {{\n{}\n{}\n}}\nuse almide_str_block::AlmideList;\n", almide_str::SOURCE, almide_str::LIST_SOURCE);
     let ir = llvm_ir(&dir, &format!("{list}#[no_mangle]\n{bytes_fn}\n#[no_mangle]\n{string_fn}\n"));
     for name in ["almide_rt_bytes_is_equal_constant_time", "almide_rt_string_is_equal_constant_time"] {

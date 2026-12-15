@@ -1,22 +1,3 @@
-//! Speculation safety: may an expression be evaluated EARLIER, LATER, MORE OFTEN
-//! or NOT AT ALL without changing what the program does?
-//!
-//! Several rewrites ask this. Native LICM (almide-codegen `pass_licm_purity`)
-//! hoists a loop-invariant expression above a loop that might run zero times.
-//! The small-scalar-fn inliner (almide-mir `inline_small_scalar_fns`, which the
-//! wasm leg and the v1 native renderer both run) substitutes an argument for a
-//! param that the callee might read once, twice, only in one branch, or never.
-//! Each used to answer the question with its own predicate, and they
-//! disagreed: the inliner counted only calls, so `pick(false, 10 / z)` lost its
-//! division-by-zero error on the legs that inline and kept it on the classic
-//! native codegen (#2947). The trap rules live HERE, once, and both rewrites
-//! read them.
-//!
-//! The runtime errors a call-free expression can raise: integer `/` and `%`
-//! (a zero divisor, or `MIN / -1` overflow), integer `**` (a negative
-//! exponent), and index/map access out of range. Float arithmetic is total
-//! (IEEE inf/NaN), and so are comparison, boolean and wrapping integer ops.
-
 use crate::{BinOp, IrExpr, IrExprKind};
 
 /// May this BinOp raise a runtime error? Integer division and modulo fail on a

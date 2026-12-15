@@ -1,23 +1,3 @@
-//! #3103 ruling (A): a `mut` argument is copied in and written back, so a
-//! callee that reads the module-level `var` its argument is rooted at sees
-//! the global's PRE-call value — on every leg. Native and the interpreter
-//! pass a copy. The structural leg hands the callee the global's own block
-//! (in place, no copy), so a callee reading the global mid-call saw its own
-//! in-progress writes.
-//!
-//! The copy is paid only where it is observable: when the callee can REACH
-//! that global — its body, or anything it calls transitively, reads or
-//! writes it. Reach is a compile-time over-approximation over the program's
-//! call graph: a call through a closure or fn value (a `Computed` or
-//! `Method` target, or a fn reference that does not resolve) reaches every
-//! global, and a lambda's body counts toward the fn that holds it. A callee
-//! that cannot reach the global keeps the in-place, zero-copy call.
-//!
-//! The copy itself ([`Emitter::detach_shared_mut_arg`]) runs after the
-//! argument is read: the global is repointed at a fresh copy of the place
-//! (the pre-call value), and the block the argument holds is the callee's
-//! alone. The C-132 write-back stores the returned buffer into the place.
-
 use std::collections::{HashMap, HashSet};
 
 use almide_ir::visit::{walk_expr, walk_stmt, IrVisitor};
@@ -26,10 +6,8 @@ use almide_ir::{CallTarget, IrExpr, IrExprKind, IrFunction, IrStmt, IrStmtKind, 
 use crate::emitter::Emitter;
 use crate::*;
 
-/// The globals a fn can reach; `None` = any (an unresolvable call).
 pub(crate) type Reach = Option<HashSet<GVar>>;
 
-/// Per table index: the globals the fn reaches, transitively.
 pub(crate) fn global_reach(
     program_fns: &[(&IrFunction, Option<String>, u32)],
     table: &FnTable,
@@ -68,10 +46,6 @@ pub(crate) fn global_reach(
     }
 }
 
-/// Per table index: can the fn run a closure some module-level `var` keeps
-/// (#5309)? It can when it reaches a `var` whose type has room for a function
-/// value (`TypeTable::holds_closure`): the closure was stored there by
-/// anyone, at any time, so nothing at the call site shows it.
 pub(crate) fn runs_kept_closures(
     ir: &almide_ir::IrProgram,
     reach: &[Reach],
@@ -90,7 +64,6 @@ pub(crate) fn runs_kept_closures(
     reach.iter().map(|r| !slots.is_empty() && r.as_ref().is_none_or(|set| set.iter().any(keeps))).collect()
 }
 
-/// `into ∪= from`; true when `into` grew.
 fn merge(into: &mut Reach, from: Reach) -> bool {
     match (into.as_mut(), from) {
         (None, _) => false,
@@ -125,9 +98,6 @@ impl Scan<'_> {
         }
     }
 
-    /// Every table fn a name may denote, as the emitter resolves it (the
-    /// current module, the entry program, a qualified or `Type.method`
-    /// suffix key) — over-approximated: more edges only cost a copy.
     fn named(&mut self, name: &str) -> bool {
         let before = self.callees.len();
         let suffix = format!(".{name}");
@@ -148,7 +118,6 @@ impl IrVisitor for Scan<'_> {
         match &e.kind {
             IrExprKind::Var { id } => self.global(*id),
             IrExprKind::Call { target, .. } | IrExprKind::TailCall { target, .. } => match target {
-                // An unresolved bare name is a builtin or a constructor.
                 CallTarget::Named { name } => {
                     self.named(name.as_str());
                 }
@@ -182,27 +151,11 @@ impl IrVisitor for Scan<'_> {
 }
 
 impl Emitter<'_> {
-    /// May a call to table fn `callee` run a closure of this program, one that
-    /// shares a local of this frame? It is handed one by an argument whose type
-    /// has room for it, or finds one a module-level `var` keeps (#5309).
     pub(crate) fn call_runs_closures(&self, callee: usize) -> bool {
         self.work.runs_kept_closures.get(callee) != Some(&false)
             || self.table.infos[callee].params.iter().any(|&p| self.types.holds_closure(p))
     }
 
-    /// After a `mut` argument rooted at a module-level `var` was read for
-    /// a call to table fn `callee`: when the callee can reach that global,
-    /// repoint the global at a fresh copy of the place, so the callee's
-    /// in-place writes land in the block the argument holds and a read of
-    /// the global inside the call sees the pre-call value. Only an OWNED
-    /// argument position is detached (a `mut` param always is): the site's
-    /// share keeps the argument's block alive when the global lets go of it.
-    /// A place with a tuple step keeps the in-place call.
-    ///
-    /// #5309: a local in a C-319 cell is the same case when the callee may run
-    /// a closure that shares it ([`Emitter::call_runs_closures`]): the callee
-    /// writes the block in place whenever it has room, and the closure read
-    /// that write in the middle of the call.
     pub(crate) fn detach_shared_mut_arg(&mut self, arg: &IrExpr, callee: usize) -> Result<(), EmitError> {
         let mut path: Vec<almide_base::intern::Sym> = Vec::new();
         let mut cur = arg;
@@ -228,7 +181,7 @@ impl Emitter<'_> {
         }
         path.reverse();
         if path.is_empty() {
-            if !self.rc_droppable(ty) {
+            if !self.rc_droppable(ty) || matches!(ty, SliceTy::Fn(_)) {
                 return Ok(());
             }
             let (copy, dec) = (self.copy_fn_of(ty), self.dec_fn_of(ty));
@@ -239,8 +192,6 @@ impl Emitter<'_> {
             self.f.instructions().call(dec).local_get(h);
             self.emit_store_mut_var(id, idx, ty, global)?;
             self.release_i32();
-            // The holder's old block released, the copy its new credit: a
-            // rebind of the outer holder (`o`, witness_mut.rs).
             self.witness_mut_rebind(id, global);
             return Ok(());
         }
@@ -248,7 +199,7 @@ impl Emitter<'_> {
         for field in &path {
             leaf = self.record_field_slot(leaf, field)?.0;
         }
-        if !self.rc_droppable(leaf) {
+        if !self.rc_droppable(leaf) || matches!(leaf, SliceTy::Fn(_)) {
             return Ok(());
         }
         self.field_assign_with(&id, &path, false, |s, fty| {

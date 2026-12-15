@@ -1,9 +1,3 @@
-//! Decoding a module: the sections the structural emitter's shipped artifact
-//! carries, in order, each checked against the closed feature set (REQ-VM-2).
-//! A start section, a passive or declarative segment, an import this VM does
-//! not serve, a second memory or table, a shared memory, an f32 global — each
-//! is refused here, before any instance exists.
-
 use crate::error::LoadError;
 use crate::reader::Reader;
 use crate::types::{FuncType, ValType};
@@ -45,7 +39,6 @@ impl HostFn {
         }
     }
 
-    /// The exact WASI preview-1 signature.
     fn signature(self) -> FuncType {
         use ValType::{I32, I64};
         let (params, results): (&[ValType], &[ValType]) = match self {
@@ -150,8 +143,6 @@ pub fn decode(bytes: &[u8]) -> R<Module> {
     d.finish()
 }
 
-/// The order sections must appear in; `None` refuses the section outright
-/// (the start section: the emitter never writes one).
 fn section_rank(id: u8) -> Option<u8> {
     Some(match id {
         1 => 1,
@@ -173,7 +164,6 @@ impl Draft {
     fn section(&mut self, id: u8, s: &mut Reader) -> R<()> {
         match id {
             0 => {
-                // a custom section (names, producers) carries no semantics
                 s.name()?;
                 s.skip_rest();
                 Ok(())
@@ -250,8 +240,6 @@ impl Draft {
         if s.vec_len()? != 1 || s.byte()? != 0x70 {
             return s.fail("only one funcref table is accepted");
         }
-        // no instruction of the closed set grows or writes a table, so its
-        // size is its minimum for the whole run, whatever maximum it declares
         let (min, max) = limits(s)?;
         if max.is_some_and(|m| m < min) {
             return s.fail("the table's maximum is below its minimum");
@@ -320,8 +308,6 @@ impl Draft {
 
     fn element_section(&mut self, s: &mut Reader) -> R<()> {
         for _ in 0..s.vec_len()? {
-            // flag 0 (table 0 implied) or flag 2 naming table 0 and funcref
-            // elements: the same active segment, spelled two ways
             let explicit = match s.u32()? {
                 0 => false,
                 2 => true,
@@ -382,7 +368,6 @@ impl Draft {
         Ok(())
     }
 
-    /// Cross-section checks, then the module.
     fn finish(self) -> R<Module> {
         let fail = |why: &str| Err(LoadError::whole(why));
         if self.func_types.len() > self.imports.len() && !self.code_seen {
@@ -449,7 +434,6 @@ fn limits(s: &mut Reader) -> R<(u32, Option<u32>)> {
     }
 }
 
-/// A constant expression: one `*.const` of the expected type, then `end`.
 fn const_expr(s: &mut Reader, ty: ValType) -> R<u64> {
     let value = match (s.byte()?, ty) {
         (0x41, ValType::I32) => u64::from(s.i32()? as u32),

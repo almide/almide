@@ -1,19 +1,3 @@
-//! A module's top-lets that differ only in case are two slots when read or
-//! written from another module (#3316).
-//!
-//! A cross-module read `m.buf` lowers to a synthetic use-site Var that the
-//! global machinery resolves to its declaration by (module origin, name).
-//! The use-site Var carried the name UPPER-cased and the key folded case on
-//! both sides, so `var buf` and `let BUF` in one module shared a key: the
-//! structural wasm leg (and the interpreter, which resolves through the same
-//! table) read and wrote whichever was declared last. The key is now the
-//! exact source spelling.
-//!
-//! Native refuses this program today with E0428 (the static-name collision
-//! of #3305). This test pins the wasm output exactly. Native must print the
-//! same output, or refuse with that one known error until #3305 lands. Any
-//! other native outcome fails the test.
-
 use std::path::Path;
 use std::process::Command;
 
@@ -55,23 +39,18 @@ fn wasm_runtime_available() -> bool {
 
 const MODULE: &str = "var buf = 0\nlet BUF = 100\npub fn touch(k: Int) -> Unit = { buf = k + 1 }\n";
 
-/// Each case: the entry module, and the output both legs must print.
 const CASES: &[(&str, &str, &str)] = &[
     (
-        // The module writes its own var; the entry reads both twins.
         "module_writes",
         "import self.m\neffect fn main() -> Unit = {\n  m.touch(3)\n  println(int.to_string(m.buf))\n  println(int.to_string(m.BUF))\n}\n",
         "4\n100\n",
     ),
     (
-        // The entry writes the var through the module path.
         "entry_writes",
         "import self.m\nfn poke(k: Int) -> Unit = { m.buf = k + 1 }\neffect fn main() -> Unit = {\n  poke(3)\n  println(int.to_string(m.buf))\n  println(int.to_string(m.BUF))\n}\n",
         "4\n100\n",
     ),
     (
-        // The let is declared FIRST: a folded key resolved to the last one
-        // declared, so the order of the twins must not matter either.
         "let_first",
         "import self.n\neffect fn main() -> Unit = {\n  n.touch(3)\n  println(int.to_string(n.buf))\n  println(int.to_string(n.BUF))\n}\n",
         "4\n100\n",

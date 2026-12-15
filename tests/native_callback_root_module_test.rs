@@ -1,19 +1,3 @@
-//! `almide test` in a package whose `native/*.rs` calls back into the
-//! package's own Almide modules (#3424).
-//!
-//! The native code spells the names a consumer of the package links
-//! (`crate::almide_rt_tf_0v0_entry` for the root module, `..._1extra_...` for
-//! a sub-module). Two defects met in one transcript:
-//!
-//! 1. A test that FAILED on the wasm leg was re-run natively (to tell a
-//!    failing test from a wasm miscompile), and when that re-run could not
-//!    BUILD, its rustc error replaced the failed assertion as the file's
-//!    report.
-//! 2. The native build of a test file copied `native/` into the crate but not
-//!    the modules it calls: the root module was loaded only when the test
-//!    file imported it, and the package's own modules lowered unversioned —
-//!    so every native build of the package failed with E0425.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -38,9 +22,6 @@ pub fn call_entry(x: i64) -> i64 { crate::almide_rt_tf_0v0_entry(x) }
 pub fn call_triple(x: i64) -> i64 { crate::almide_rt_tf_0v0_1extra_triple(x) }
 ";
 
-/// The issue's package: a root module and two sub-modules the test file does
-/// not import (`extra` is reached only from `native/host.rs`), and one test
-/// file importing `self.calc`.
 fn package(tag: &str, tests: &str, host_rs: &str) -> PathBuf {
     let root = std::env::temp_dir().join(format!("almide-issue3424-{}-{}", tag, std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
@@ -56,7 +37,6 @@ fn package(tag: &str, tests: &str, host_rs: &str) -> PathBuf {
 const PASSING: &str = "test \"passes\" { assert(c.double(2) == 4) }\n";
 const FAILING: &str = "test \"passes\" { assert(c.double(2) == 4) }\ntest \"fails\" { assert(c.double(2) == 5) }\n";
 
-/// `almide test src/double_test.almd [extra...]` in `root`: (success, stderr).
 fn almide_test(root: &Path, extra: &[&str]) -> (bool, String) {
     let out = Command::new(almide_bin())
         .current_dir(root)
@@ -120,9 +100,6 @@ fn a_package_whose_native_code_does_not_call_back_is_unchanged() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// Defect 1 on its own: whatever stops the native re-run from building, a
-/// test that ran on wasm and failed is reported as that failure, with the
-/// build error after it as a note.
 #[test]
 fn a_native_rerun_that_cannot_build_does_not_replace_the_wasm_verdict() {
     if !available() {

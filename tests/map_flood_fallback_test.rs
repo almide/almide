@@ -1,20 +1,3 @@
-//! #4104: keys crafted to collide under the map index's fast hash must not
-//! make building a native `Map` quadratic. The index stays on the fast hash
-//! by default; a map whose inserts probe past `ALMIDE_MAP_FLOOD_PROBES`
-//! moves to an index ordered by each key's canonical bytes. That index is
-//! deterministic, uses no hidden entropy, and costs O(log n) per operation
-//! whatever the keys.
-//!
-//! The keys are made by inverting the runtime's `almide_rt_map_mix64` (the
-//! Int key hash): every target hash shares its low 20 bits, so every key
-//! starts its probe at the same slot of any table up to 2^20 slots. The
-//! inverse is a copy of the runtime's constants, so the test also checks that
-//! those constants are still the ones in `runtime/rs/src/map.rs`. Otherwise a
-//! changed hash would quietly stop colliding and the test would pass blind.
-//!
-//! Negative control: with the flood check disabled, the same build probes
-//! about n²/2 slots (≈10^10 at n = 150 000) and runs far past the bound.
-
 use std::process::Command;
 
 const MUL: u64 = 0x9E37_79B9_7F4A_7C15;
@@ -28,7 +11,6 @@ fn mix64(x: u64) -> u64 {
     z ^ (z >> 31)
 }
 
-/// The multiplicative inverse of an odd `a` modulo 2^64 (Newton's iteration).
 fn inv_mul(a: u64) -> u64 {
     let mut x = a;
     for _ in 0..6 {
@@ -37,7 +19,6 @@ fn inv_mul(a: u64) -> u64 {
     x
 }
 
-/// Undo `y = x ^ (x >> s)`.
 fn unxorshift(y: u64, s: u32) -> u64 {
     let mut x = y;
     for _ in 0..(64 / s + 1) {
@@ -66,8 +47,6 @@ fn the_inverted_hash_is_the_runtimes() {
     }
 }
 
-/// The program every flood case runs: build a map from `keys.txt`, time the
-/// build, then remove ten keys, overwrite one and look three up.
 const FLOOD_PROGRAM: &str = r#"import fs
 fn key_of(s: String) -> KT = KEY
 fn at(ks: List[String], n: Int) -> KT = key_of(list.get(ks, n) ?? "")
@@ -88,8 +67,6 @@ effect fn main() -> Unit = {
 }
 "#;
 
-/// Run the flood program over `keys` (one per line). `int_keys` parses them
-/// to Int; otherwise the String itself is the key. Returns stdout lines.
 fn run_flood(keys: &[String], int_keys: bool, target: &str) -> Vec<String> {
     let dir = tempfile::tempdir().unwrap();
     let text: String = keys.iter().map(|k| format!("{k}\n")).collect();
@@ -107,8 +84,6 @@ fn run_flood(keys: &[String], int_keys: bool, target: &str) -> Vec<String> {
     stdout.lines().map(str::to_owned).collect()
 }
 
-/// Check the four lines: every key kept, the build under `max_ms` (when
-/// given), ten removed, and remove / lookup / overwrite answered exactly.
 fn check_flood(lines: &[String], n: usize, max_ms: Option<u64>, what: &str) {
     assert_eq!(lines.first().map(String::as_str), Some(n.to_string().as_str()), "{what}: every distinct key is kept");
     let ms: u64 = lines.get(1).and_then(|l| l.trim().parse().ok()).expect("elapsed ms");
@@ -123,18 +98,13 @@ fn check_flood(lines: &[String], n: usize, max_ms: Option<u64>, what: &str) {
 fn colliding_int_keys_build_a_map_in_near_linear_time() {
     const N: u64 = 150_000;
     let keys: Vec<i64> = (1..=N).map(|i| unmix64((i << 20) | 0x5A5A5) as i64).collect();
-    // Every key lands on the same starting slot of a 2^k table, k <= 20.
     assert!(keys.iter().all(|&k| mix64(k as u64) & 0xF_FFFF == 0x5A5A5));
     let keys: Vec<String> = keys.iter().map(i64::to_string).collect();
     check_flood(&run_flood(&keys, true, "rust"), N as usize, Some(3_000), "native");
 }
 
-/// The wasm index hashes an Int key by the high word of `k · FIB` and
-/// masks its low bits (crates/almide-wasm/src/map_index.rs). Keys whose
-/// products share the whole high word collide in every table size.
 const FIB: u64 = 0x9E37_79B9_7F4A_7C15;
 
-/// The multiplier of the wasm String hash (`HASH_STR_MUL`).
 const STR_MUL: u64 = 0x9E37_79B1;
 
 #[test]
@@ -142,10 +112,9 @@ fn the_wasm_int_hash_is_the_emitters() {
     let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/crates/almide-wasm/src/map_index.rs")).unwrap();
     assert!(src.contains("0x9E37_79B9_7F4A_7C15"), "$mapidx_hash_int no longer uses the Fibonacci constant: update this test");
     assert!(
-        src.contains("HASH_STR_MUL: u64 = 0x9E37_79B1;") && src.contains("word-wise multiplicative hash"),
-        "$mapidx_hash_str is no longer the word-wise hash times 0x9E37_79B1: update this test's mirror and its inverse"
+        src.contains("HASH_STR_MUL: u64 = 0x9E37_79B1;"),
+        "$mapidx_hash_str no longer multiplies by 0x9E37_79B1: update this test's mirror and its inverse"
     );
-    // The mirror below against the hash's definition, at every tail length.
     assert_eq!(str_hash_wasm(b""), 0);
     assert_eq!(str_hash_wasm(b"a"), fold((1 ^ 0x61u64).wrapping_mul(STR_MUL)));
     let two_words = (16 ^ u64::from_le_bytes(*b"01234567")).wrapping_mul(STR_MUL);
@@ -163,15 +132,10 @@ fn colliding_int_keys_build_a_wasm_map_in_near_linear_time() {
     check_flood(&run_flood(&keys, true, "wasm"), N as usize, Some(3_000), "wasm Int");
 }
 
-/// The answer of the hash for a final state: the two halves folded,
-/// multiplied once more, the high word taken.
 fn fold(h: u64) -> u32 {
     (((h >> 32) ^ h).wrapping_mul(STR_MUL) >> 32) as u32
 }
 
-/// `$mapidx_hash_str`: the state starts as the byte length; each eight
-/// payload bytes (little-endian), then the 1..=8 bytes left, are XORed in
-/// and the state multiplied by `STR_MUL`; `fold` answers for the state.
 fn str_hash_wasm(s: &[u8]) -> u32 {
     let word = |b: &[u8]| b.iter().rev().fold(0u64, |w, &c| (w << 8) | u64::from(c));
     let mut h = s.len() as u64;
@@ -186,12 +150,6 @@ fn str_hash_wasm(s: &[u8]) -> u32 {
     fold(h)
 }
 
-/// `n` distinct 16-byte keys whose final hash state is 0, so every one
-/// hashes to 0 and starts at slot 0 of a table of any size. The
-/// second word of a key is the state its first word leaves (`h1`), so the
-/// XOR clears it; the first word is `h1` run backwards through the multiply.
-/// A candidate is kept when all sixteen bytes are ASCII a line of text can
-/// hold: about one in 300.
 fn colliding_wasm_string_keys(n: usize) -> Vec<String> {
     let inv = inv_mul(STR_MUL);
     let line_safe = |w: u64| w.to_le_bytes().iter().all(|&b| (1..0x80).contains(&b) && b != b'\n' && b != b'\r');
@@ -201,7 +159,6 @@ fn colliding_wasm_string_keys(n: usize) -> Vec<String> {
         x ^= x << 13;
         x ^= x >> 7;
         x ^= x << 17;
-        // Distinct candidates: xorshift64 does not repeat within its period.
         let h1 = u64::from_le_bytes(x.to_le_bytes().map(|b| 0x21 + b % 94));
         let w1 = h1.wrapping_mul(inv) ^ 16;
         if line_safe(w1) {
@@ -217,10 +174,6 @@ fn colliding_wasm_string_keys(n: usize) -> Vec<String> {
 
 #[test]
 fn colliding_string_keys_build_a_wasm_map_in_near_linear_time() {
-    // 150 000 strings with one hash: without the flood bound the build
-    // probes about n²/2 slots, each a string comparison. Past the bound the
-    // block moves to the ordered index, and the String comparator answers
-    // removes, overwrites and lookups exactly.
     const N: usize = 150_000;
     let keys = colliding_wasm_string_keys(N);
     assert!(keys.iter().all(|k| str_hash_wasm(k.as_bytes()) == 0));

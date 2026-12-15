@@ -1,8 +1,3 @@
-//! Keep the raw `panic` builtin's identity through ordinary MIR checking.
-//! A test build unwinds it, including calls from ordinary helpers; an abort
-//! probe child terminates instead. A typed identity helper marks the message;
-//! the actual Die stays in the caller, including at value-producing joins.
-//! Neither message text nor a user's function spelling grants this behavior.
 use almide_ir::{visit_mut::{walk_expr_mut, IrMutVisitor}, *};
 use almide_lang::{intern::{sym, Sym}, types::Ty};
 
@@ -44,8 +39,6 @@ impl IrMutVisitor for Rewrite<'_> {
         if let Some(text) = typed_hole_text(e) {
             let message = IrExpr { kind: IrExprKind::LitStr { value: text }, ty: Ty::String, span: e.span, def_id: None };
             e.kind = IrExprKind::Call { target: CallTarget::Named { name: sym("panic") }, args: vec![message], type_args: Vec::new() };
-            // The hole checked as whatever its context demanded; the abort
-            // that stands for it yields nothing, as `panic` does.
             e.ty = Ty::Never;
         }
         let IrExprKind::Call { target: CallTarget::Named { name }, args, type_args } = &e.kind else { return; };
@@ -63,17 +56,11 @@ impl IrMutVisitor for Rewrite<'_> {
     }
 }
 
-/// A declaration whose body the native render takes from its host: a native
-/// foreign target or an intrinsic. Its bodyless `Hole` is not a typed hole.
 fn host_bound(f: &IrFunction) -> bool {
     crate::native_foreign::selected(f).is_some()
         || f.attrs.iter().any(|a| matches!(a.name.as_str(), "intrinsic" | "inline_rust" | "wasm_intrinsic"))
 }
 
-/// A typed hole is the abort it is (#4640): `todo("m")`, a written `_`, and
-/// the bodyless declaration of a host this target does not have all panic
-/// with the text the standard render gives them. A compiler-made `Hole`
-/// carries no span and is left alone.
 fn typed_hole_text(e: &IrExpr) -> Option<String> {
     match (&e.kind, e.span) {
         (IrExprKind::Todo { message }, _) => Some(format!("not yet implemented: {message}")),
@@ -82,9 +69,6 @@ fn typed_hole_text(e: &IrExpr) -> Option<String> {
     }
 }
 
-/// Follow only identity/handle operations from this Die operand to its
-/// compiler-created marker. An arbitrary function or prefixed string cannot
-/// select the test panic path.
 pub(crate) fn is_message(func: &crate::MirFunction, mut value: crate::ValueId) -> bool {
     use crate::{Op, PrimKind};
     for _ in 0..func.ops.len() {

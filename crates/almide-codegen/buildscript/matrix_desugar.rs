@@ -1,12 +1,3 @@
-//! Generates `matrix_desugar_gen.rs`: the reverse of the `@rewrite` fusion
-//! rules in `stdlib/matrix.almd`. For each rule `from => to` (un-fused tree =>
-//! fused op), emit `to_op + args => from-tree IR`, so a target without a native
-//! arm for a fused op can rebuild and emit the primitive composition instead of
-//! panicking (ICE). Same single source of truth as the egg fusion rules and the
-//! shared `fusion_parse.rs` parser — one `@rewrite` declaration now drives
-//! fusion (forward) AND desugar (reverse). Adding a fusion op can never again
-//! leave a target ICE-ing: if it has an `@rewrite`, it has a desugar.
-
 #[path = "fusion_parse.rs"]
 mod fusion_parse;
 
@@ -43,10 +34,6 @@ pub fn generate(workspace_root: &Path, out_dir: &Path) {
     out.push_str("/// nodes are matrix-typed (matrix ops return Matrix).\n");
     out.push_str("pub(super) fn desugar_matrix_fusion(method: &str, args: &[IrExpr]) -> Option<IrExpr> {\n");
     out.push_str("    match method {\n");
-    // Several @rewrite rules can share one `to` (e.g. `scale` on either matmul
-    // operand both fuse to `mul_scaled`). Their `from`s are equivalent by
-    // construction — both reduce to the same fused op — so one desugar arm
-    // suffices. Keep the first; skipping the rest avoids an unreachable arm.
     let mut seen: Vec<String> = Vec::new();
     for decl in &decls {
         let (to_func, caps) = match &decl.to {
@@ -84,9 +71,6 @@ pub fn generate(workspace_root: &Path, out_dir: &Path) {
     crate::in_checkout::write_if_changed(&out_dir.join("matrix_desugar_gen.rs"), &out);
 }
 
-/// Emit a Rust expression building the un-fused IR for `from`: each `?cap` maps
-/// to `args[i].clone()` (i = its position in the fused op's arg list), each
-/// `matrix.f(..)` to `mk_mx("f", vec![..])`.
 fn emit_from(pat: &Pat, caps: &[String], rule: &str) -> String {
     match pat {
         Pat::Capture(name) => {

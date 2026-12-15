@@ -1,24 +1,3 @@
-//! `xtarget-fuzz inspect <module.fn>` — the harness behind the stdlib
-//! inspection ledger (proofs/stdlib-inspection.toml). One run checks one
-//! function against the criteria the ledger states and prints the evidence
-//! lines for its row:
-//!
-//!   parity      a focused differential campaign (criteria 1 and 4)
-//!   complexity  the plain call and each rebind use-shape, from built
-//!               artifacts on both legs (criterion 2): user-space
-//!               instructions (`perf stat -e instructions:u`) at n .. 16n,
-//!               fitted to the lowest order class that explains them; wall
-//!               time where no PMU counts (reported, never stampable)
-//!   alloc       0 live wasm blocks at exit for every timing program
-//!   diamond     the call through a module diamond equals the direct call,
-//!               on both legs (criterion 5)
-//!
-//! Criterion 3 (codopsy A) is a property of the change, not of a run: it is
-//! measured when a fix lands and recorded in the row's `stamp`.
-//!
-//! A verdict is PASS, FAIL or a named reason it could not be judged; only an
-//! all-PASS run may be stamped.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -43,30 +22,11 @@ struct Ctx {
     almide: PathBuf,
     wasmtime: PathBuf,
     dir: PathBuf,
-    /// `perf stat -e instructions:u` works here (a PMU is exposed): the
-    /// complexity criterion counts instructions instead of timing.
     icount: bool,
-    /// The LD_PRELOAD byte counter ([`MEMSHIM_C`], compiled at start), or
-    /// None when no C compiler is here: then a counted verdict is reported
-    /// but not stampable, since bulk copies are invisible to instructions.
     memshim: Option<PathBuf>,
-    /// The largest k this function's probes may run: [`MAX_K`], or less for
-    /// a call that holds a socket per call (`effect_recipes::max_k`).
     max_k: u64,
-    /// The calibration targets' multiplier: 10 for a function only the
-    /// embedded host serves, whose every run compiles the program first. The
-    /// compile is the same in both programs and cancels, but its run-to-run
-    /// jitter does not, so the call's own work must stand further above it.
     calibrate_scale: f64,
-    /// The targets the function is declared on (`@targets` in its stdlib
-    /// source; every target when it has none): the judges measure exactly
-    /// their legs ([`legs`]).
     targets: Targets,
-    /// Count only the program's own task (`perf stat --no-inherit`): its
-    /// threads and the processes it starts are left out. A call that starts
-    /// a process which outlives the program (`process.spawn_detached`)
-    /// would otherwise be charged that process's work whenever it happens
-    /// to end before the count is read.
     own_task_only: bool,
 }
 
@@ -90,8 +50,6 @@ pub fn cmd_inspect(args: &[String]) {
     let _ = std::fs::create_dir_all(&dir);
     let icount = icount_available();
     let mut ctx = Ctx {
-        // Absolute: every run enters its sandbox as its cwd, where a
-        // relative path to the compiler would not resolve.
         almide: absolute(super::resolve_almide(&repo, args)),
         wasmtime: super::resolve_wasmtime(),
         memshim: if icount { build_memshim(&dir) } else { None },
@@ -106,9 +64,6 @@ pub fn cmd_inspect(args: &[String]) {
         targets: Targets::ALL,
         own_task_only: name == "process.spawn_detached",
     };
-    // A function declared on fewer than every target (`@targets`, owner
-    // ruling 2026-12-09) is inspected on exactly its declared legs, before
-    // the catalogue; one that serves, by its own recipe on those legs.
     let declared = declared::declared_targets(&repo, &name);
     let is_served = serve::SERVED.contains(&name.as_str());
     ctx.targets = declared;
@@ -117,16 +72,12 @@ pub fn cmd_inspect(args: &[String]) {
         return declared::inspect(&mut ctx, &name, args);
     }
     let engine = Engine::with_family(&repo, Family::Synthesis);
-    // A function that serves until stopped is inspected as sessions the
-    // harness drives (`inspect/serve.rs`), not as calls a program makes.
     if aborts::TESTED.contains(&name.as_str()) {
         return aborts::inspect(&mut ctx, &engine, &name, args);
     }
     if is_served {
         return serve::inspect(&mut ctx, &engine, &name, args);
     }
-    // An `@input_sink` takes a user-declared input type the catalogue does
-    // not hold: its probes declare one (`inspect/sink.rs`).
     if sink::SINKS.contains(&name.as_str()) {
         return sink::inspect(&mut ctx, &name, args);
     }
@@ -135,21 +86,8 @@ pub fn cmd_inspect(args: &[String]) {
         std::process::exit(2);
     });
     ctx.max_k = crate::generator::inspect_max_k(&name, target.is_effect()).unwrap_or(MAX_K);
-    // A generic function is also inspected with its free type variables at
-    // String, the heap instantiation (Target::new_filled). A function the
-    // grammar cannot build at String is a failed criterion, not a skip.
     let heap = target.generic.then(|| engine.inspect_target_heap(&name));
     let order = super::flag_value(args, "--order");
-    // Every size must sit in one memory tier: from 2000 to 8000 Int
-    // elements a list crosses L1 (16 to 64 KiB), and the 4n step read x3.6
-    // for a linear map on native — a cache cliff, not an order. Starting at
-    // 200,000 elements (1.6 MB) keeps n, 2n and 4n all past L2; only a declared
-    // quadratic function stays small enough to finish. Not a power of two:
-    // at exactly 2^18 Int elements (2 MiB) wasm list.map ran 4x slower than
-    // at 262,000 or 2^19 with identical allocation counts — a placement
-    // effect of two blocks exactly 2 MiB apart, not an order.
-    // Counted instructions see no cache tier at all, so the counted judge
-    // starts small (n .. 16n); the timed fallback keeps the past-L2 sizes.
     let default_n = match (order == Some("n2"), ctx.icount) {
         (true, true) => 500,
         (true, false) => 2000,
@@ -160,8 +98,6 @@ pub fn cmd_inspect(args: &[String]) {
         .and_then(|s| s.parse().ok())
         .unwrap_or(default_n);
     let order_rebind = super::flag_value(args, "--order-rebind");
-    // `--emit DIR`: write the probe programs at size n and stop, so a row's
-    // evidence can be re-run by hand on both legs (#3666's audit).
     if let Some(out) = super::flag_value(args, "--emit") {
         let root = Path::new(out);
         let mut files = probe_files(&target, n);
@@ -191,8 +127,6 @@ pub fn cmd_inspect(args: &[String]) {
     verdicts.push(("parity", parity(&ctx, &name, args)));
     let per_inst = |f: &dyn Fn(&Target) -> String| -> String {
         match &heap {
-            // Every variable pinned: the one instantiation, labelled with its
-            // bindings (String for a Map key).
             None if !target.pinned.is_empty() => {
                 let v = f(&target);
                 match v.split_once(": ") {
@@ -226,7 +160,6 @@ pub fn cmd_inspect(args: &[String]) {
     for (k, v) in &verdicts {
         println!("{k} = {}", toml_str(v));
     }
-    // C-462: the programs whose wasm legs ran only under the flag, never hidden.
     crate::incomplete::print_report();
     let _ = std::fs::remove_dir_all(&ctx.dir);
     if !all_pass {
@@ -234,9 +167,6 @@ pub fn cmd_inspect(args: &[String]) {
     }
 }
 
-/// The programs the criteria run at size `n`, as files: the plain call
-/// (3 calls), each rebind shape (3 steps) and the diamond project (at
-/// `n.min(64)`, as [`diamond`] runs it).
 fn absolute(p: PathBuf) -> PathBuf {
     std::fs::canonicalize(&p).unwrap_or(p)
 }
@@ -248,7 +178,6 @@ fn probe_files(t: &Target, n: u64) -> Vec<(String, String)> {
             .into_iter()
             .map(|(shape, src)| (format!("{shape}.almd"), src)),
     );
-    // Paths that run alone are emitted as the projects that run.
     if t.diamond_runs_paths_alone() {
         for (path, project) in ["d", "l", "r"]
             .into_iter()
@@ -272,15 +201,10 @@ fn probe_files(t: &Target, n: u64) -> Vec<(String, String)> {
     files
 }
 
-/// One criterion's verdict at both instantiations: PASS only when both
-/// pass, each half labelled with what the type variables were.
 fn both_instantiations(int: &str, heap: &str) -> String {
     both_labelled("Int", int, "String", heap)
 }
 
-/// [`both_instantiations`] labelled with what each target's variables were
-/// bound to: a bounded variable takes a conformer, not the fill
-/// (`[B: Body]` is measured at Bytes and at String).
 fn both_labelled(a_vars: &str, a: &str, b_vars: &str, b: &str) -> String {
     let body = |v: &str| v.split_once(": ").map_or(v, |(_, r)| r).to_string();
     let ok = a.starts_with("PASS") && b.starts_with("PASS");
@@ -296,7 +220,6 @@ fn toml_str(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
-/// Criteria 1 and 4: a fresh `--focus` campaign through the full ladder.
 fn parity(ctx: &Ctx, name: &str, args: &[String]) -> String {
     let count = super::flag_value(args, "--count").unwrap_or("200");
     let seed = super::flag_value(args, "--seed")
@@ -345,15 +268,11 @@ fn parity(ctx: &Ctx, name: &str, args: &[String]) -> String {
         .find(|l| l.contains("program(s) call it"))
         .and_then(|l| l.split_once('=').map(|(_, r)| r.trim().to_string()))
         .unwrap_or_else(|| "no program called it".into());
-    // "<hits> program(s) call it, <clean> of them clean on every leg"
     let clean = focus
         .split(", ")
         .nth(1)
         .and_then(|c| c.split_whitespace().next()?.parse::<u64>().ok())
         .unwrap_or(0);
-    // C-462: the campaign's wasm legs ran under the flag; its count of the
-    // programs judged INCOMPLETE is part of the verdict, and a campaign that
-    // did not print one is not read as clean.
     let incomplete = err.lines().find_map(|l| {
         l.trim()
             .strip_prefix("INCOMPLETE")
@@ -368,9 +287,6 @@ fn parity(ctx: &Ctx, name: &str, args: &[String]) -> String {
     format!("{verdict}: seed {seed}, {count} programs; {focus}; unique findings {findings}; INCOMPLETE {incomplete}")
 }
 
-/// A rebind step that multiplies the value (`flat_map`, `intersperse`)
-/// cannot run k steps; it is reported, not timed. Judged on the loop shape
-/// at size 16: the digest after 4 steps against the start.
 fn grows_per_step(ctx: &Ctx, t: &Target) -> Option<String> {
     let at = |k: u64| -> Option<i64> {
         let src = t
@@ -403,8 +319,6 @@ fn expected_ratio(order: &str) -> Option<f64> {
     })
 }
 
-/// Criterion 2. The plain call is judged against `--order`; every rebind
-/// shape against `--order-rebind`. An undeclared order is reported, not passed.
 fn complexity(
     ctx: &Ctx,
     t: &Target,
@@ -414,7 +328,6 @@ fn complexity(
 ) -> String {
     let mut parts = Vec::new();
     let mut ok = true;
-    // A stdin reader is sized by its stdin (`stdin_for`), not a parameter.
     if t.size_param.is_none() && !t.reads_stdin() {
         return "PASS: no size parameter — constant-size arguments only (the plain call is the parity campaign's)".into();
     }
@@ -462,7 +375,6 @@ fn complexity(
     format!("{}: {}", if ok { "PASS" } else { "FAIL" }, parts.join("; "))
 }
 
-/// Criterion 2's judge, dispatched on the meter this host offers.
 fn judge(
     ctx: &Ctx,
     label: &str,
@@ -478,10 +390,6 @@ fn judge(
         .and_then(|ok| Err(format!("{ok} [meter=wall-time, no PMU: not stampable]")))
 }
 
-/// The wall-time judge: calibrate `k` at size `n`, then time (program -
-/// baseline) at n, 2n and 4n on both legs; the growth per doubling must fit
-/// the declared order. Kept for hosts without a PMU, where it reports but
-/// never passes: a cache tier crossed between two sizes reads as an order.
 fn judge_timed(
     ctx: &Ctx,
     label: &str,
@@ -492,9 +400,6 @@ fn judge_timed(
     let mut k = 1u64;
     loop {
         let (p, b) = programs(n, k);
-        // Both legs: a call one leg optimizes away must not drive k so high
-        // that the other leg runs for hours (eight list.* runs hit the
-        // 30-minute cap that way).
         let mut most = Duration::ZERO;
         for &leg in legs(ctx) {
             most = most.max(delta(ctx, &p, &b, leg).map_err(|e| format!("{label} {e}"))?);
@@ -529,8 +434,6 @@ fn judge_timed(
         }
     }
     if worst == 0.0 {
-        // Every timing sat under the noise floor at the largest k: the call
-        // costs at most floor/k at every size, which bounds it, not grows it.
         let bound = NOISE_FLOOR.as_secs_f64() / k as f64 * 1e9;
         line.push_str(&format!(
             " (under the {}ms floor at every size: <= {bound:.1} ns/call)",
@@ -562,8 +465,6 @@ fn ratio(a: Duration, b: Duration) -> f64 {
     b.as_secs_f64() / a.as_secs_f64().max(1e-4)
 }
 
-/// Built-artifact time of `prog` minus `base`, best of three each, after
-/// checking both print the same thing on this leg's twin run.
 fn delta(ctx: &Ctx, prog: &str, base: &str, leg: Leg) -> Result<Duration, String> {
     let tp = best_time(ctx, prog, leg)?;
     let tb = best_time(ctx, base, leg)?;
@@ -582,7 +483,6 @@ fn best_time(ctx: &Ctx, src: &str, leg: Leg) -> Result<Duration, String> {
             return Err("nondeterministic output".into());
         }
     }
-    // Same output on the other leg (criterion 1, on the timing programs too).
     if matches!(leg, Leg::Wasm) {
         let native = run_artifact(ctx, &build(ctx, src, Leg::Native)?, Leg::Native)?;
         if first.as_deref() != Some(native.as_str()) {
@@ -596,28 +496,13 @@ fn build(ctx: &Ctx, src: &str, leg: Leg) -> Result<PathBuf, String> {
     build_as(ctx, src, leg, false)
 }
 
-/// `canonical`: build the wasm leg with the meter's fixed allocator
-/// (`ALMIDE_WASM_CANONICAL_ALLOC`, owner ruling 2026-10-15). `$alloc` then
-/// never reuses a freed block, so a copy series depends on the program's
-/// requests and not on the free lists' state. The native leg ignores it.
 fn build_as(ctx: &Ctx, src: &str, leg: Leg, canonical: bool) -> Result<PathBuf, String> {
     let file = ctx.dir.join(format!("p{:016x}.almd", hash(src)));
     std::fs::write(&file, src).map_err(|e| e.to_string())?;
     let canonical = canonical && matches!(leg, Leg::Wasm);
-    // A test-file probe (`// @xf-test`) is run by `almide test` on its leg's
-    // lane: its artifact is the source, or the native libtest binary built
-    // once here (`aborts::test_art`).
     if crate::generator::aborts_gen::is_test_probe(src) {
         return aborts::test_art(ctx, &file, src, matches!(leg, Leg::Wasm));
     }
-    // A program only the embedded host serves (ADR-0027 D1) is built and run
-    // there in one step: its artifact is the source, under a name that
-    // carries the allocator choice (`run_cmd`).
-    // A served probe's wasm leg is the embedded lane too: the counted judge
-    // has two legs, and the stock `wasmtime serve` leg is compared in the
-    // served parity campaign (`serve::parity`).
-    // A function declared on Almide's host and no stock target
-    // (`@targets(.., embedded)`) has its wasm leg there too.
     if matches!(leg, Leg::Wasm)
         && (crate::generator::needs_embedded(src)
             || serve_plan(src).is_some()
@@ -655,12 +540,8 @@ fn build_as(ctx: &Ctx, src: &str, leg: Leg, canonical: bool) -> Result<PathBuf, 
     Ok(art)
 }
 
-/// One run of a timing program may take this long; past it the run is
-/// killed and reported as a timeout, never as a time.
 const RUN_CAP: Duration = Duration::from_secs(60);
 
-/// The program an artifact was built from: `build_as` writes `p<hash>.almd`
-/// and names every artifact of it `p<hash>.<kind>`.
 fn source_of(art: &Path) -> String {
     let stem = art
         .file_name()
@@ -675,20 +556,14 @@ fn source_of(art: &Path) -> String {
     std::fs::read_to_string(art.with_file_name(format!("{stem}.almd"))).unwrap_or_default()
 }
 
-/// The session plan of a served probe (`// @xf-serve ...`), else None.
 fn serve_plan(src: &str) -> Option<crate::oracle::serve::Plan> {
     crate::oracle::serve::plan_of(src)
 }
 
-/// An artifact `build_as` left as source for the embedded host.
 fn is_embedded(art: &Path) -> bool {
     art.to_string_lossy().ends_with(".embedded.almd")
 }
 
-/// `almide run <src> --target wasm --` on the embedded host, with the
-/// allocator the artifact's name asks for. Each run compiles: the compile
-/// is the same work in the program with the call and the one without, so
-/// the counted judge's difference cancels it.
 fn embedded_cmd(ctx: &Ctx, art: &Path) -> Command {
     let mut c = Command::new(&ctx.almide);
     c.arg("run").arg(art).args(["--target", "wasm", crate::incomplete::FLAG, "--"]);
@@ -718,12 +593,8 @@ fn run_artifact(ctx: &Ctx, art: &Path, leg: Leg) -> Result<String, String> {
         world.enter(&mut cmd);
         cmd
     };
-    // A served probe runs as a session: the harness is its client, and its
-    // output is the transcript (`oracle/serve.rs`).
     if let Some(plan) = serve_plan(&src) {
         let s = crate::oracle::serve::drive_socket(&mut make(), &plan, false)?;
-        // The SIGTERM drains and returns from serve (ADR-0020 §5.6): any
-        // other exit is a failed run.
         if !s.output.status.success() {
             return Err(format!("after SIGTERM: {}", run_failure(&s.output)));
         }
@@ -742,11 +613,6 @@ fn run_artifact(ctx: &Ctx, art: &Path, leg: Leg) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// Wait for `child` under `cap`, draining its stdout and stderr WHILE it
-/// runs. Reading them only after exit deadlocked any probe that wrote more
-/// than a pipe buffer holds (64 KiB on Linux): the child blocked on the full
-/// pipe, and the cap reported the block as a timeout (`io.write` /
-/// `io.write_bytes`, every call shape). Returns the output and the wall time.
 fn wait_capped(
     mut child: std::process::Child,
     cap: Duration,
@@ -767,9 +633,6 @@ fn wait_capped(
             .take()
             .map(|p| Box::new(p) as Box<dyn Read + Send>),
     );
-    // stderr is read only for a failure's first lines: keep its first MiB and
-    // discard the rest as it streams (io.eprint's probe writes k·16n bytes to
-    // it, and holding them all ran the harness itself out of memory at 30 GB).
     let err_t = {
         let pipe = child.stderr.take();
         std::thread::spawn(move || {
@@ -819,12 +682,6 @@ fn wait_capped(
     ))
 }
 
-/// Why a probe run failed: its exit and its first error line — or, when the
-/// program stopped because the probed call returned `err` ([`ERR_PATH`]),
-/// that it took the error path (#3666), or, when a call given an in-domain
-/// input returned `none` / `false` ([`OFF_DOMAIN`]), that it refused it
-/// (#3671). Every verdict reads a failed run through this, so such a run is
-/// never timed, counted or matched.
 fn run_failure(out: &std::process::Output) -> String {
     format!(
         "exit {:?}: {}",
@@ -835,8 +692,6 @@ fn run_failure(out: &std::process::Output) -> String {
 
 fn failure_reason(stderr: &[u8]) -> String {
     let text = String::from_utf8_lossy(stderr);
-    // The wasm allocator's exit report (`__ALMD_WASM_ALLOC ...`) can follow
-    // the panic message on the same line.
     let reason = |rest: &str| {
         rest.split("__ALMD_")
             .next()
@@ -860,9 +715,6 @@ fn failure_reason(stderr: &[u8]) -> String {
     }
 }
 
-/// The first `error` line of a failed run's stderr, else its first line: a
-/// warning printed ahead of the error (a deprecated call's E052) must not
-/// stand in for the reason.
 fn first_error(stderr: &[u8]) -> String {
     let text = String::from_utf8_lossy(stderr);
     let mut lines = text.lines().filter(|l| !l.trim().is_empty());
@@ -882,12 +734,8 @@ fn hash(s: &str) -> u64 {
     h.finish()
 }
 
-/// Live wasm blocks at exit, on the embedded host, for the plain call and
-/// every rebind shape at size n.
 fn alloc(ctx: &Ctx, t: &Target, n: u64) -> String {
     let mut progs = vec![("call", t.direct_program(n, 3, true))];
-    // A rebind that multiplies the value cannot take 50 steps: it runs out
-    // of memory, and the count read off a trapped run is not a leak.
     if t.rebind_param.is_some() && grows_per_step(ctx, t).is_none() {
         progs.extend(t.rebind_programs(n, 50));
     }
@@ -921,16 +769,11 @@ fn alloc(ctx: &Ctx, t: &Target, n: u64) -> String {
     format!("{}: {}", if ok { "PASS" } else { "FAIL" }, parts.join(", "))
 }
 
-/// One alloc probe's verdict from its `almide run` output: `live=0` passes.
-/// The counters are printed at exit whatever the exit, so a run that failed
-/// reports its exit: blocks an abort left behind are not a leak (#3636).
 #[cfg(test)]
 fn alloc_part(label: &str, out: &std::process::Output) -> (bool, String) {
     alloc_part_exiting(label, out, 0)
 }
 
-/// [`alloc_part`] for a probe that must end with exit code `expected` (a
-/// `-> Never` call's, `Target::expected_exit`; 0 for every other).
 fn alloc_part_exiting(label: &str, out: &std::process::Output, expected: i32) -> (bool, String) {
     if out.status.code() != Some(expected) {
         return (
@@ -958,8 +801,6 @@ fn alloc_part_exiting(label: &str, out: &std::process::Output, expected: i32) ->
     }
 }
 
-/// Criterion 5: the three lines (direct, via left, via right) agree, and the
-/// whole output agrees across legs.
 fn diamond(ctx: &Ctx, t: &Target, n: u64) -> String {
     if !t.ret_is_observable() {
         return "SKIP: the return type is not printable".into();
@@ -988,8 +829,6 @@ fn diamond(ctx: &Ctx, t: &Target, n: u64) -> String {
     diamond_verdict_exiting(&nat, &was, expected)
 }
 
-/// One diamond project's run. The project resolves from its own directory,
-/// so the run stays there; it still gets the sandbox's argv, env and stdin.
 fn run_diamond(
     ctx: &Ctx,
     root: &Path,
@@ -1014,8 +853,6 @@ fn run_diamond(
     Ok(out)
 }
 
-/// Paths run one project each, read as one run: their outputs in order,
-/// failing as the first one that did not exit `expected` did.
 fn joined(outs: Vec<std::process::Output>, expected: i32) -> std::process::Output {
     let mut all = outs
         .iter()
@@ -1026,16 +863,11 @@ fn joined(outs: Vec<std::process::Output>, expected: i32) -> std::process::Outpu
     all
 }
 
-/// Criterion 5's verdict from the diamond project's run on each leg. Every
-/// path prints a line: its return, `()` for a Unit return (#3636), and a
-/// `mut` parameter's mutated copy — so no output is a failure.
 #[cfg(test)]
 fn diamond_verdict(nat: &std::process::Output, was: &std::process::Output) -> String {
     diamond_verdict_exiting(nat, was, 0)
 }
 
-/// [`diamond_verdict`] for paths that must each end with exit code
-/// `expected` (a `-> Never` call's; 0 for every other).
 fn diamond_verdict_exiting(
     nat: &std::process::Output,
     was: &std::process::Output,
@@ -1054,7 +886,6 @@ fn diamond_verdict_exiting(
         String::from_utf8_lossy(&nat.stdout).into_owned(),
         String::from_utf8_lossy(&was.stdout).into_owned(),
     );
-    // `render_print` writes `<name> = <value>`: compare the values.
     let lines: Vec<&str> = a
         .lines()
         .map(|l| l.split_once(" = ").map(|(_, v)| v).unwrap_or(l))
@@ -1072,18 +903,6 @@ fn diamond_verdict_exiting(
     }
 }
 
-// ── The counted judge ───────────────────────────────────────────────────
-//
-// Wall time on a shared VM crosses cache tiers between sizes: a linear
-// `list.drop` read x3.1 from 200k to 400k Ints (L2) and x3.5 from 2M to 4M
-// (L3) while every other doubling read x2.0. Retired instructions see no
-// tier and repeat to the instruction (`/bin/true` 135,023-135,024 over three
-// runs on c4-standard-4). This is rustc-perf's primary metric
-// (`instructions:u`); the class is chosen the way Google Benchmark's `oAuto`
-// chooses one, by least squares over the candidate curves, here with an
-// intercept for the program-shape constant the baseline does not cancel.
-
-/// The order classes, cheapest first, and their curves.
 const CLASSES: &[(&str, fn(f64) -> f64)] = &[
     ("1", |_| 1.0),
     ("log", |n| n.ln()),
@@ -1093,23 +912,8 @@ const CLASSES: &[(&str, fn(f64) -> f64)] = &[
     ("n3", |n| n * n * n),
 ];
 
-/// Relative residual a class must stay within to explain the counts. Counts
-/// repeat to ~0.05%, so 3% is far above measurement and far below the 20%+
-/// a wrong class leaves over a 16x size range.
 const FIT_TOLERANCE: f64 = 0.03;
 
-/// Calibrate `k` until the call's own instructions at size `n` dominate,
-/// then count the MARGINAL cost of k more calls — the program at 2k calls
-/// minus the same program at k — at n, 2n, 4n, 8n and 16n on both legs.
-///
-/// Not (program at k) - (baseline at 0): that difference also holds every
-/// one-off cost the call's presence changes — a final copy, a teardown walk,
-/// the first call's reallocation into a fresh heap — and an O(n) one-off
-/// grows with n like an O(n) call would. Measured on reuse-attr (c4-standard-4):
-/// three rebind shapes read `log` from a one-off whose step doubled with n,
-/// and a list builder's moved bytes left a linear fit by 9-28% at the
-/// smallest size only. Between k and 2k calls every one-off cancels and the
-/// series is the steady per-call cost (times k).
 fn judge_counted(
     ctx: &Ctx,
     label: &str,
@@ -1118,10 +922,6 @@ fn judge_counted(
     programs: &dyn Fn(u64, u64) -> (String, String),
 ) -> Result<String, String> {
     let marginal = |m: u64, k: u64| (programs(m, 2 * k).0, programs(m, k).0);
-    // Each leg is calibrated on its own: a k one leg's cost reaches can
-    // leave the other's marginal under its run-to-run jitter, and a
-    // difference under the jitter clips to 0 and reads as O(1) at every
-    // size (value.as_array: native O(n) at k = 1, wasm 0 / 0 / 0 / 0 / 0).
     let calibrate = |leg: Leg| -> Result<u64, String> {
         calibrate_k(n, ctx.max_k, ctx.calibrate_scale, &mut |m, k| {
             let (p, b) = marginal(m, k);
@@ -1133,11 +933,6 @@ fn judge_counted(
     for &leg in legs(ctx) {
         ks.push((leg, calibrate(leg)?));
     }
-    // XF_SIZE_STEPS (doublings, default 5) and XF_REPS (median of R runs per
-    // size, default 1) widen a series whose single run fits no class within
-    // the tolerance (coordinator ruling 2026-11-16, fs.glob / fs.walk). The
-    // defaults reproduce the stamped evidence exactly; the tolerance and the
-    // order comparison are unchanged, and the line records both settings.
     let env_u = |k: &str, d: u64| {
         std::env::var(k)
             .ok()
@@ -1149,8 +944,6 @@ fn judge_counted(
     let reps = env_u("XF_REPS", 1);
     let sizes: Vec<u64> = (0..steps).map(|i| n << i).collect();
     let k_both = ks.iter().map(|(_, k)| *k).min().unwrap_or(1);
-    // With one declared leg there is nothing to agree with: each count still
-    // checks that its program prints the same on both of its runs.
     for &m in sizes.iter().filter(|_| legs(ctx).len() == 2) {
         legs_agree(ctx, &programs(m, k_both).0)
             .map_err(|e| format!("{label} k={k_both} n={m}: {e}"))?;
@@ -1171,8 +964,6 @@ fn judge_counted(
         let mut ts = Vec::new();
         for &m in &sizes {
             let (p, b) = marginal(m, k);
-            // Which leg, k and size failed is the first thing a timeout's
-            // diagnosis needs (value.as_array timed out with none of it).
             let mut runs = Vec::new();
             for _ in 0..reps {
                 runs.push(
@@ -1191,12 +982,6 @@ fn judge_counted(
             walls.sort();
             ts.push(walls[walls.len() / 2]);
         }
-        // XF_SUBTRACT_FIXED=1 (coordinator ruling 2026-11-16): a call whose
-        // cost is one fixed setup (a child's spawn, a first buffer) plus its
-        // order is measured once more at size 0 — the same call, empty
-        // operand, the same k and median — and that constant is taken off
-        // every point before the unchanged fitter and tolerance judge the
-        // marginal. The line records the baseline.
         if std::env::var("XF_SUBTRACT_FIXED").as_deref() == Ok("1") {
             let (p, b) = marginal(0, k);
             let mut runs = Vec::new();
@@ -1248,9 +1033,6 @@ fn judge_counted(
             times.join("/")
         ));
     }
-    // A series no class explains within tolerance has no order to compare:
-    // the best-fitting class of such a series can be anything, O(1)
-    // included, so it never passes.
     if unexplained {
         return Err(format!(
             "{line} (unexplained: a series fits no class within {:.0}%)",
@@ -1275,8 +1057,6 @@ fn judge_counted(
     }
 }
 
-/// The legs the judges measure: those of the function's declared targets,
-/// native and wasm for every function with no declaration.
 fn legs(ctx: &Ctx) -> &'static [Leg] {
     match (ctx.targets.on_leg("native"), ctx.targets.wasm != Wasm::None) {
         (true, true) => &[Leg::Native, Leg::Wasm],
@@ -1293,54 +1073,19 @@ fn leg_tag(leg: Leg) -> &'static str {
     }
 }
 
-/// Whether the counted judge's k is large enough for one leg: either meter
-/// past its target. Instructions alone undercount a call whose cost is
-/// one large copy — `rep movsb` retires as one instruction whatever the
-/// length (see `MEMSHIM_C`) — so an instructions-only target drove k up by
-/// 4x until each run copied gigabytes at 16n and hit the 60 s cap
-/// (set.insert / set.union's call shape on GCE, 2026-10-14). 2e8 bytes is
-/// about 20 ms of copying on c4-standard-4, the same order as 2e7
-/// instructions.
 fn counted_calibrated(d: &Delta, scale: f64) -> bool {
     const CALIBRATE_INSTRUCTIONS: f64 = 2.0e7;
     const CALIBRATE_BYTES: f64 = 2.0e8;
-    // A call whose work is the kernel's (an effect function's write) retires
-    // few user instructions: k stops on the wall clock too, before a run
-    // reaches the cap. Only k's growth reads it; the fit stays on the counts.
     const CALIBRATE_WALL: Duration = Duration::from_secs(2);
     d.instructions >= CALIBRATE_INSTRUCTIONS * scale
         || d.moved >= CALIBRATE_BYTES * scale
         || d.wall >= CALIBRATE_WALL
 }
 
-/// The size span the counted judge measures over: n..16n.
 const SIZE_SPAN: u64 = 16;
 
-/// The wall budget for the judge's longest run — the 2k-call program at 16n
-/// — that k's growth must keep: half of [`RUN_CAP`], so that run's own
-/// jitter on a shared VM stays far from the cap.
 const CALIBRATE_TOP_WALL: Duration = Duration::from_secs(RUN_CAP.as_secs() / 2);
 
-/// Calibrate one leg's k at size `n`: grow k by 4x until the marginal
-/// passes [`counted_calibrated`], or k reaches `max_k`, or the next k would
-/// carry the judge's longest run past [`CALIBRATE_TOP_WALL`]. `measure(m, k)`
-/// is the marginal (2k calls minus k calls) at size m.
-///
-/// The wall stop in [`counted_calibrated`] reads the marginal at n only. A
-/// kernel-bound call's user instructions are flat in n while the kernel's
-/// copy grows with it, so the run at 16n with 2k calls is ~32x that
-/// marginal, and a 4x step can land past the 2 s stop by up to 4x:
-/// net.tcp_write calibrated to k = 1048576 on instructions (7.3e7, flat) at
-/// 0.76 s per 262144 calls at n, and its 16n run passed the 60 s cap (GCE
-/// c4-standard-4, 2026-10-20; the stamped run at k = 262144 read 9.2 s at
-/// 16n). So before each step the longest run at the next k is projected,
-/// first from n assuming the per-call wall is linear in the size (cheap,
-/// and far under the budget for any call whose cost is user instructions:
-/// 2e7 instructions are milliseconds), and only when that bound is over
-/// budget measured at 16n with the current k, which reads the true growth
-/// (process.run's wall grows 1.8x over 16x, not 16x). A call whose cost the
-/// counters see is never measured at 16n here, so its k is the
-/// instruction/byte threshold's alone.
 fn calibrate_k(
     n: u64,
     max_k: u64,
@@ -1365,29 +1110,12 @@ fn calibrate_k(
     }
 }
 
-/// The wall of the 2·(grow·k)-call program at `span` times the size `d` was
-/// measured at, from the marginal of k calls there: the program's fixed part
-/// (the baseline's wall less its k calls) held, the per-call part times
-/// 2·grow calls and times `span` (linear in the size).
 fn projected_top_wall(d: &Delta, grow: u64, span: u64) -> Duration {
     let fixed = d.base_wall.saturating_sub(d.wall);
     let factor = u32::try_from(2 * grow * span).unwrap_or(u32::MAX);
     fixed.saturating_add(d.wall.saturating_mul(factor))
 }
 
-/// The cheapest class whose `a + c·f(n)` least-squares fit leaves every
-/// point within [`FIT_TOLERANCE`] (relative RMS), else the best-fitting one
-/// with its residual above the tolerance (the caller refuses to pass it).
-/// A series that stays under [`COUNT_FLOOR_DIVISOR`]'s per-call floor at
-/// every size is O(1) outright: it cannot hold a linear term, and what is
-/// left is the run's own jitter, which a relative fit reads as no class at
-/// all. Measured:
-/// - a sized-int saturating conversion at k = 1M read 7.8e5 / 147 / 579 / 82 / 48
-///   instructions, which a relative fit called 1789% off every class.
-/// - wasm `string.drop`'s loop at k = 16 read 177 / 159 / 127 / 243 / 335
-///   per call (rms 17.5%).
-/// - native `string.drop_end`'s loop at k = 64 read 566 / 625 / 607 / 585 /
-///   632 per call (rms 3.5%).
 fn fit_series(sizes: &[u64], ys: &[f64], k: u64) -> (usize, f64) {
     let floor = sizes[0] as f64 / COUNT_FLOOR_DIVISOR * k as f64;
     if ys.iter().all(|&y| y < floor) {
@@ -1396,16 +1124,6 @@ fn fit_series(sizes: &[u64], ys: &[f64], k: u64) -> (usize, f64) {
     fit_class(sizes, ys)
 }
 
-/// The per-call floor is `n / 16` at the smallest size `n`, held at every
-/// size. Work linear in the input touches every element; even at 64 bytes
-/// per instruction (one AVX-512 load), m elements cost at least m / 64 per
-/// call. Across the judge's 16x range, a linear term therefore adds at least
-/// (16n - n) / 64 ≈ 0.23n per call between the first and last point. A
-/// series that stays below n / 16 ≈ 0.06n at every point has no room for
-/// that rise, so the floor sits about 3.75x under the smallest linear term
-/// it could hide. The same floor applies to bytes moved, where a linear copy
-/// moves at least m bytes per call. Owner ruling 2026-10-12: the counted
-/// twin of the timed judge's [`NOISE_FLOOR`].
 const COUNT_FLOOR_DIVISOR: f64 = 16.0;
 
 fn fit_class(sizes: &[u64], ys: &[f64]) -> (usize, f64) {
@@ -1432,21 +1150,9 @@ fn fit_class(sizes: &[u64], ys: &[f64]) -> (usize, f64) {
     best
 }
 
-/// The nlogn class (owner ruling Q17, 2026-10-18): `a + b·n + c·n·ln n`, so
-/// a sort plus linear work fits (fs.list_dir / walk / glob return sorted
-/// entries), under a slope cap that keeps the linear term from admitting a
-/// steeper curve. Over n..16n that model alone fits n^1.2 at 0.4% and
-/// n·ln²n at 0.1%; the cap is n·ln n's own log-log slope across the measured
-/// sizes plus 0.03, taken on the fitted curve without its intercept (a
-/// program-shape constant is not the call's cost). It refuses n^1.2 (1.200)
-/// and n·ln²n (1.179) against a cap of 1.119 at n = 20000, admits n·ln n
-/// (1.089) and a sort plus linear work (below it), and leaves n^1.1 (1.100)
-/// where the 2-term fit already put it (0.71%). A curve that fails the cap
-/// reports a residual above the tolerance.
 fn fit_nlogn(sizes: &[u64], ys: &[f64], floor: f64) -> f64 {
     let ns: Vec<f64> = sizes.iter().map(|&m| m as f64).collect();
     let (n0, n1) = (ns[0], ns[ns.len() - 1]);
-    // Columns scaled to 1 at n0 keep the normal equations well conditioned.
     let cols = |n: f64| [1.0, n / n0, (n * n.ln()) / (n0 * n0.ln())];
     let Some([a, b, c]) = least_squares_3(&ns, ys, cols) else {
         return f64::MAX;
@@ -1468,12 +1174,8 @@ fn fit_nlogn(sizes: &[u64], ys: &[f64], floor: f64) -> f64 {
     (sq / ns.len() as f64).sqrt()
 }
 
-/// How far above n·ln n's own log-log slope the nlogn class reaches (Q17).
 const NLOGN_SLOPE_MARGIN: f64 = 0.03;
 
-/// Least-squares `y = a·x0 + b·x1 + c·x2` over the columns `cols(n)`, by the
-/// normal equations (Gaussian elimination with partial pivoting); None when
-/// they are singular.
 fn least_squares_3(ns: &[f64], ys: &[f64], cols: impl Fn(f64) -> [f64; 3]) -> Option<[f64; 3]> {
     let mut m = [[0.0f64; 4]; 3];
     for (&n, &y) in ns.iter().zip(ys) {
@@ -1503,7 +1205,6 @@ fn least_squares_3(ns: &[f64], ys: &[f64], cols: impl Fn(f64) -> [f64; 3]) -> Op
     Some([m[0][3] / m[0][0], m[1][3] / m[1][1], m[2][3] / m[2][2]])
 }
 
-/// Relative RMS residual of the least-squares line `y = a + c·x`.
 fn fit_rms(xs: &[f64], ys: &[f64], floor: f64) -> f64 {
     let n = xs.len() as f64;
     let (mx, my) = (xs.iter().sum::<f64>() / n, ys.iter().sum::<f64>() / n);
@@ -1519,9 +1220,6 @@ fn fit_rms(xs: &[f64], ys: &[f64], floor: f64) -> f64 {
     (sq / n).sqrt()
 }
 
-/// One leg's (program - baseline) difference under both meters, and wall
-/// time for the record; the baseline's own wall bounds k's growth
-/// ([`calibrate_k`]).
 struct Delta {
     instructions: f64,
     moved: f64,
@@ -1540,16 +1238,12 @@ fn counted_delta(ctx: &Ctx, prog: &str, base: &str, leg: Leg) -> Result<Delta, S
     })
 }
 
-/// One run's meters.
 struct Counts {
     instructions: u64,
     moved: u64,
     wall: Duration,
 }
 
-/// The smaller counts of two runs (instructions repeat to ~0.05%; the
-/// minimum drops a rare interrupt-path outlier), with the same output checks
-/// the timed judge makes: deterministic, and equal across legs.
 fn counted(ctx: &Ctx, src: &str, leg: Leg) -> Result<Counts, String> {
     let art = build_as(ctx, src, leg, true)?;
     let mut best = Counts {
@@ -1572,11 +1266,6 @@ fn counted(ctx: &Ctx, src: &str, leg: Leg) -> Result<Counts, String> {
     Ok(best)
 }
 
-/// The two legs print the same for `src`. Run once per size by the counted
-/// judge at the smaller of the two legs' k: checked inside every wasm count,
-/// it ran native at the WASM leg's k, which for an O(1)-on-wasm call over an
-/// O(n)-on-native one is no k native can afford (value.as_array: native took
-/// 102 s at k = 65536 and the run hit the 60 s cap as a "wasm" timeout).
 fn legs_agree(ctx: &Ctx, src: &str) -> Result<(), String> {
     let native = run_artifact(ctx, &build(ctx, src, Leg::Native)?, Leg::Native)?;
     let wasm = run_artifact(ctx, &build_as(ctx, src, Leg::Wasm, true)?, Leg::Wasm)?;
@@ -1586,17 +1275,6 @@ fn legs_agree(ctx: &Ctx, src: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The second meter. glibc copies and fills large blocks with `rep movsb` /
-/// `rep stosb`, which retire as ONE instruction whatever the length, and
-/// wasm's `memory.copy` / `memory.fill` reach the same glibc routines through
-/// wasmtime: on c4-standard-4, 20 `memory.copy`s of 1 MB and of 16 MB both
-/// counted 6.27M instructions, so a quadratic built from copies would count
-/// as constant. (Raising glibc's rep thresholds did not help: +0.57M per
-/// 300 MB.) This shim counts the bytes each memcpy / memmove / memset is
-/// asked to move — the same probe read 21.6M / 84.5M / 336M bytes for 1 / 4
-/// / 16 MB — and the judge fits that series as well. The shim also replaces
-/// the copies with plain loops, so a copy's instruction count no longer steps
-/// where glibc changes strategy by length (see the shim's header).
 const MEMSHIM_C: &str = include_str!("memshim.c");
 
 fn build_memshim(dir: &Path) -> Option<PathBuf> {
@@ -1620,10 +1298,6 @@ fn build_memshim(dir: &Path) -> Option<PathBuf> {
     ok.then_some(so)
 }
 
-/// One run under `perf stat -x, -e instructions:u`: stdout and the counts.
-/// The count goes to a file so the program's stderr stays its own. The shim
-/// is preloaded through `env`, which execs the program, so perf's own copies
-/// are not counted and only the program's exit writes the byte total.
 fn run_counted(ctx: &Ctx, art: &Path, leg: Leg) -> Result<(String, Counts), String> {
     let stat = ctx.dir.join(format!("stat-{}.csv", std::process::id()));
     let moved_file = ctx.dir.join(format!("moved-{}.txt", std::process::id()));
@@ -1665,11 +1339,6 @@ fn run_counted(ctx: &Ctx, art: &Path, leg: Leg) -> Result<(String, Counts), Stri
             &mut cmd
         }
         Leg::Native => cmd.arg(art),
-        // Compile on every run, single-threaded: wasmtime's compile cache
-        // makes a module's first run count ~10x its later ones (c4-standard-4:
-        // 41.7M against 4.46M), and parallel compilation adds worker-thread
-        // spinning. A fresh compile is the same work at every n, so the fit's
-        // intercept absorbs it.
         Leg::Wasm => cmd
             .arg(&ctx.wasmtime)
             .args(["run", "-C", "cache=n", "-C", "parallel-compilation=n"])
@@ -1681,8 +1350,6 @@ fn run_counted(ctx: &Ctx, art: &Path, leg: Leg) -> Result<(String, Counts), Stri
     }
     world.enter(&mut cmd);
     let (out, wall) = match serve_plan(&source_of(art)) {
-        // A served probe: the session's transcript is its output, and the
-        // SIGTERM goes to perf's child, the server, so perf reports.
         Some(plan) => {
             let s = crate::oracle::serve::drive_socket(&mut cmd, &plan, true)?;
             (
@@ -1734,7 +1401,6 @@ fn run_counted(ctx: &Ctx, art: &Path, leg: Leg) -> Result<(String, Counts), Stri
     ))
 }
 
-/// The count of the `instructions:u` row of `perf stat -x,` output.
 fn parse_instructions(csv: &str) -> Option<u64> {
     csv.lines()
         .find(|l| l.contains("instructions"))
@@ -1742,8 +1408,6 @@ fn parse_instructions(csv: &str) -> Option<u64> {
         .and_then(|c| c.trim().parse().ok())
 }
 
-/// Whether this host counts user-space instructions (a PMU is exposed and
-/// `perf_event_paranoid` lets an unprivileged process read it).
 fn icount_available() -> bool {
     let dir = std::env::temp_dir().join(format!("xtarget-icount-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&dir);
@@ -1764,10 +1428,6 @@ fn icount_available() -> bool {
 mod run_tests {
     use super::*;
 
-    /// A probe that writes more than a pipe buffer holds (64 KiB on Linux)
-    /// must finish, not block on a full pipe until the cap reads it as a
-    /// timeout: `io.write` / `io.write_bytes` were "timed out (60s cap)" on
-    /// every call shape this way.
     #[test]
     fn a_run_that_writes_more_than_a_pipe_holds_finishes() {
         let child = Command::new("sh")
@@ -1797,11 +1457,6 @@ mod run_tests {
         assert!(e.contains("timed out"), "{e}");
     }
 
-    /// The counted judge's k stops growing on EITHER meter: a call whose
-    /// cost is one large copy retires a handful of instructions (`rep
-    /// movsb`), so an instructions-only target drove k up by 4x until each
-    /// run copied gigabytes and hit the 60 s cap (set.insert / set.union's
-    /// call shape on GCE).
     #[test]
     fn calibration_stops_on_bytes_moved_as_well_as_instructions() {
         let counted_calibrated_t = |d: &Delta| counted_calibrated(d, 1.0);
@@ -1814,8 +1469,6 @@ mod run_tests {
         assert!(!counted_calibrated_t(&d(1e3, 1e3)));
         assert!(counted_calibrated_t(&d(3e7, 0.0)));
         assert!(counted_calibrated_t(&d(1e3, 3e8)));
-        // fs.write_text at n = 20000 calibrated to k = 65536 on instructions and
-        // timed out at 60 s: its bytes go to the kernel.
         assert!(counted_calibrated_t(&Delta {
             instructions: 1e3,
             moved: 0.0,
@@ -1824,9 +1477,6 @@ mod run_tests {
         }));
     }
 
-    /// A synthetic leg: `instr(m)` user instructions and `secs(m)` wall per
-    /// call at size m, a fixed `fixed` seconds per program; returns the
-    /// marginal [`calibrate_k`] reads and the sizes it was asked about.
     fn synthetic(
         instr: fn(u64) -> f64,
         secs: fn(u64) -> f64,
@@ -1843,16 +1493,10 @@ mod run_tests {
         }
     }
 
-    /// The wall of the judge's longest run (2k calls at 16n) under `secs`.
     fn top_run(k: u64, n: u64, secs: fn(u64) -> f64, fixed: f64) -> f64 {
         fixed + 2.0 * k as f64 * secs(n * SIZE_SPAN)
     }
 
-    /// net.tcp_write's native shape (GCE c4-standard-4): flat user
-    /// instructions, wall linear in n·k (0.764 s per 262144 calls at
-    /// n = 20000). With ~70 instructions per call, 262144 calls stay under
-    /// the instruction target, the instruction-only rule took k = 1048576,
-    /// and its 16n run read ~98 s against the 60 s cap.
     #[test]
     fn a_kernel_bound_call_keeps_its_longest_run_under_the_cap() {
         let n = 20_000;
@@ -1867,10 +1511,6 @@ mod run_tests {
         assert_eq!(k, 262_144, "the last k whose longest run fits the budget");
     }
 
-    /// A call whose kernel wall barely grows with n (process.run: 1.8x over
-    /// 16x) under a large fixed part (an embedded run compiles first) is
-    /// measured at 16n and keeps growing: the size-linear bound alone would
-    /// stop it early.
     #[test]
     fn a_kernel_bound_call_with_flat_wall_keeps_its_threshold_k() {
         let n = 20_000;
@@ -1888,9 +1528,6 @@ mod run_tests {
         );
     }
 
-    /// A call whose cost the counters see — list.reverse at ~3 instructions
-    /// per element, 1 ns each — calibrates on the instruction threshold
-    /// alone, never measures at 16n, and gets the k it always had.
     #[test]
     fn a_counted_call_keeps_its_threshold_k_and_is_never_probed_at_16n() {
         let n = 20_000;
@@ -1913,14 +1550,6 @@ mod run_tests {
         }
     }
 
-    /// The shim's copies cost the same instructions per byte in both
-    /// directions. A memmove copies forward when the destination sits below
-    /// the source and backward otherwise, so which loop runs depends on where
-    /// the allocator put two blocks — and that changed with n: wasm env.set's
-    /// overlay log sat in the park (below the value) at n = 20000 and in a
-    /// heap block (above it) from 40000 on, and its series read 5 then 4
-    /// instructions per byte, fitted nlogn (GCE c4-standard-4, 2026-10-17).
-    /// Skipped where no PMU is readable.
     #[test]
     fn the_shims_forward_and_backward_copies_count_alike() {
         if !icount_available() {
@@ -1930,8 +1559,6 @@ mod run_tests {
         let dir = std::env::temp_dir().join(format!("xtarget-memshim-dir-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let shim = build_memshim(&dir).expect("cc builds the shim");
-        // memmove 1 MB 64 times, down (forward copy) or up (backward copy)
-        // by 64 bytes; the program is the same, only the direction differs.
         let driver = dir.join("driver.c");
         std::fs::write(
             &driver,
@@ -1966,8 +1593,6 @@ mod run_tests {
         };
         let (down, up) = (count("down"), count("up"));
         let _ = std::fs::remove_dir_all(&dir);
-        // 64 MiB copied each way: a one-instruction-per-byte difference is
-        // 6.7e7, so 1% of either count is far under it and far over jitter.
         let diff = down.abs_diff(up) as f64 / down.max(up) as f64;
         assert!(
             diff < 0.01,
@@ -1990,9 +1615,6 @@ mod verdict_tests {
         }
     }
 
-    /// #3636: a probe that exited non-zero is a failed run, not a leak count:
-    /// the allocator's exit report is printed whatever the exit, and a
-    /// `live=` read off an aborted run counts blocks the abort left behind.
     #[test]
     fn alloc_reports_the_exit_of_a_failed_run_not_its_live_count() {
         let (ok, part) = alloc_part(
@@ -2019,9 +1641,6 @@ mod verdict_tests {
         );
     }
 
-    /// #3666: a probe that stopped because the probed call returned `err`
-    /// is reported as the error path it took — in the timed / counted runs,
-    /// the alloc probe and the diamond alike — never as a count or a match.
     #[test]
     fn a_run_that_took_the_error_path_is_reported_as_such() {
         let stderr = format!("PANIC: {ERR_PATH}: invalid base64 character\nalloc: live=0 peak=9\n");
@@ -2035,9 +1654,6 @@ mod verdict_tests {
             !ok && part.contains(want) && !part.contains("live="),
             "{part}"
         );
-        // On wasm the allocator's exit report follows the panic message on
-        // the same line (measured: `...string__ALMD_WASM_ALLOC allocs=5 ...
-        // live=3`); it is not part of the reason.
         let wasm = format!("PANIC: {ERR_PATH}: invalid base64 character__ALMD_WASM_ALLOC allocs=5 reused=0 live=3\n");
         let (ok, part) = alloc_part("call", &output(1, "", &wasm));
         assert!(
@@ -2046,16 +1662,12 @@ mod verdict_tests {
         );
         let v = diamond_verdict(&output(1, "", &stderr), &output(1, "", &stderr));
         assert!(v.starts_with("FAIL: ") && v.contains(want), "{v}");
-        // Any other failure keeps its own first error line.
         assert_eq!(
             run_failure(&output(2, "", "warning: x\nerror: boom\n")),
             "exit Some(2): error: boom"
         );
     }
 
-    /// #3671: a probe that stopped because a call given an in-domain input
-    /// returned `none` / `false` is reported as the refusal it measured, in
-    /// every verdict, never as a count or a match.
     #[test]
     fn a_run_that_refused_its_in_domain_input_is_reported_as_such() {
         let stderr = format!("PANIC: {OFF_DOMAIN}: none\nalloc: live=0 peak=9\n");
@@ -2076,8 +1688,6 @@ mod verdict_tests {
         assert!(v.starts_with("FAIL: ") && v.contains(want), "{v}");
     }
 
-    /// `--emit` writes every program a verdict runs: the plain call, each
-    /// rebind shape, and the diamond project.
     #[test]
     fn emit_writes_every_probe_program() {
         let t = crate::generator::inspect_gen::tests::target("result.map");
@@ -2095,9 +1705,6 @@ mod verdict_tests {
         }
     }
 
-    /// #3636: a Unit function with no `mut` parameter prints `()` on each
-    /// path, so 0 lines is never "nothing to compare": it is a FAIL, as is a
-    /// failed leg.
     #[test]
     fn a_unit_diamond_prints_its_value_on_each_path() {
         let t = crate::generator::inspect_gen::tests::target("testing.assert_gt");
@@ -2140,8 +1747,6 @@ mod fit_tests {
         assert_eq!(class_of(|n| 40.0 * n), "n");
         assert_eq!(class_of(|n| 0.05 * n * n), "n2");
         assert_eq!(class_of(|n| 1.0e-6 * n * n * n), "n3");
-        // n log n over a 16x range is within tolerance of a line with an
-        // intercept: it reads as n or nlogn, never as n2.
         assert!(matches!(class_of(|n| 40.0 * n * n.ln()), "n" | "nlogn"));
     }
 
@@ -2157,17 +1762,12 @@ mod fit_tests {
 
     #[test]
     fn a_sort_plus_linear_work_reads_as_nlogn() {
-        // A sorted listing: n log n for the sort plus a linear term for the
-        // entries. The 2-term n and nlogn fits miss it by 3.1% and 4.9%.
         assert_eq!(class_of_exact(|n| 20.0 * n + n * n.ln()), "nlogn");
-        // A program-shape intercept below zero does not steepen the curve.
         assert_eq!(class_of_exact(|n| -1.0e5 + 20.0 * n + n * n.ln()), "nlogn");
     }
 
     #[test]
     fn the_linear_term_does_not_let_a_steeper_curve_pass_as_nlogn() {
-        // Over n..16n `a + b·n + c·n·ln n` fits these within 3%; the slope cap
-        // (n·ln n's own log-log slope + 0.03) refuses them.
         for f in [|n: f64| n.powf(1.2), |n: f64| n * n.ln() * n.ln()] {
             assert!(!explained(f) || !matches!(class_of_exact(f), "1" | "log" | "n" | "nlogn"));
         }
@@ -2175,9 +1775,6 @@ mod fit_tests {
 
     #[test]
     fn a_single_cache_step_does_not_read_as_a_higher_order() {
-        // The wall-time failure this judge replaces: linear, with one x1.5
-        // jump between two sizes. Counted instructions never show it, but
-        // the fit must not over-read a modest bump either.
         let ys: Vec<f64> = sizes()
             .iter()
             .enumerate()
@@ -2188,9 +1785,6 @@ mod fit_tests {
 
     #[test]
     fn a_series_no_class_explains_reports_its_residual_above_tolerance() {
-        // Measured on wasm list.drop: a (program - baseline) difference that
-        // shrinks to zero as n grows. No class explains it, and the judge
-        // must see that rather than a best-fit class.
         let ys = [2.617e5, 2.409e5, 2.015e5, 1.213e5, 0.0];
         assert!(fit_class(&sizes(), &ys).1 > FIT_TOLERANCE);
     }
@@ -2199,14 +1793,8 @@ mod fit_tests {
     fn under_the_per_call_floor_is_constant() {
         let ys = [7.811e5, 1.47e2, 5.79e2, 8.2e1, 4.8e1];
         assert_eq!(fit_series(&sizes(), &ys, 1 << 20), (0, 0.0));
-        // 763 per call at the first size, ~0 after: under n / 16 = 1250
-        // everywhere, so constant.
         assert_eq!(fit_series(&sizes(), &ys, 1024), (0, 0.0));
-        // The same shape at 64 calls is 12,205 per call at the first size:
-        // above the floor, so it is fitted, and no class explains it.
         assert!(fit_series(&sizes(), &ys, 64).1 > FIT_TOLERANCE);
-        // The tiny flat series the floor exists for: wasm string.drop's loop
-        // (k = 16) and native string.drop_end's loop (k = 64).
         let drop = [2.826e3, 2.550e3, 2.036e3, 3.894e3, 5.355e3];
         assert_eq!(fit_series(&sizes(), &drop, 16), (0, 0.0));
         let drop_end = [3.622e4, 4.002e4, 3.883e4, 3.743e4, 4.045e4];
@@ -2215,9 +1803,6 @@ mod fit_tests {
 
     #[test]
     fn the_floor_never_hides_a_linear_series() {
-        // The cheapest linear series physically possible: m / 64 per call
-        // (64 bytes per instruction), plus a constant. It crosses the floor
-        // and is fitted as n.
         for k in [1u64, 64, 1 << 20] {
             let ys: Vec<f64> = sizes()
                 .iter()

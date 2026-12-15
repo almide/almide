@@ -1,11 +1,3 @@
-//! Cross-target fixture for `io.read_all` (#876): the self-hosted wasm body
-//! (an `io.read_n_bytes` read-to-EOF loop over one growing `Bytes` buffer)
-//! must byte-match the native intrinsic (`read_to_string`) for piped stdin.
-//!
-//! Stdin-reading programs cannot live in the spec suites (the test harness
-//! does not pipe per-file stdin), so this is the executable evidence — the
-//! same Command-with-stdin shape both targets run under.
-
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -70,7 +62,6 @@ fn read_all_byte_matches_across_targets() {
     let file = dir.path().join("read_all_fixture.almd");
     std::fs::write(&file, PROGRAM).expect("write fixture");
 
-    // Multi-chunk boundary: past one 4096-byte read so the self-host loops.
     let big_line = "x".repeat(9000);
     for stdin in ["hi\nthere\n", "", &format!("{big_line}\nend\n")] {
         let (native_code, native_out) = run_with_stdin(&file, false, stdin);

@@ -1,23 +1,3 @@
-//! The `@export(c)` ABI (#4447, #4448, C-452), gated as a matrix: every row
-//! of the C ABI table (`almide_lang::types::extern_abi`) × {fn, effect fn},
-//! called by a C host whose prototypes are written here by hand — never
-//! derived from the table — so a wrapper that drifts from the C types it
-//! promises reads back a wrong value.
-//!
-//! The wrapper used to keep its own type match: every return outside `Int`,
-//! `Bool`, `Float`, `Unit` and `Handle` was cast `as i32`, and so was every
-//! effect fn's return (lifted to `Result[T, String]` by then). An effect fn's
-//! `Float` came back as an `int32_t`, an `Int64` was narrowed, an effect fn
-//! returning `Unit` or `String` died at rustc (E0605), and a `String`
-//! parameter became a Rust `String` inside an `extern "C"` fn — undefined
-//! behaviour for a C caller passing `const char*`. `check` ran no E090 on the
-//! signature. `Int` itself crossed as a C `int` (dialect epoch 15 made it an
-//! `int64_t`, in `@extern(c)` too).
-//!
-//! The C host is the package's own `native/host.rs`: it declares each export
-//! in an `extern "C"` block and calls it from `cf_*` driver fns, which the
-//! Almide `main` calls through `@extern(c)`. No C toolchain is needed.
-
 use std::path::Path;
 use std::process::Command;
 
@@ -25,13 +5,10 @@ fn run_package(tag: &str, almd: &str, host: &str, args: &[&str]) -> (Option<i32>
     run_package_with(tag, almd, host, args, &[])
 }
 
-/// [`run_package`] with arguments after the source path too
-/// (`almide src/main.almd --target rust`).
 fn run_package_with(tag: &str, almd: &str, host: &str, args: &[&str], after: &[&str]) -> (Option<i32>, String, String) {
     run_package_env(tag, almd, host, args, after, &[])
 }
 
-/// [`run_package_with`] under the environment variables `envs`.
 fn run_package_env(tag: &str, almd: &str, host: &str, args: &[&str], after: &[&str], envs: &[(&str, &str)]) -> (Option<i32>, String, String) {
     let dir = std::env::temp_dir().join(format!("almide_export_c_abi_{tag}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -53,24 +30,17 @@ fn run_package_env(tag: &str, almd: &str, host: &str, args: &[&str], after: &[&s
     (out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
 }
 
-/// One row of the C table, exported as `x_<id>(v: T) -> T` and as
-/// `xe_<id>(v: T, fail: Bool) -> T` (an effect fn that errs when `fail`).
 struct Row {
     id: &'static str,
     almide_ty: &'static str,
-    /// The C type the host's prototype spells — by hand, not from the table.
     c_ty: &'static str,
-    /// The Almide body over `v`.
     body: &'static str,
-    /// The argument the host passes.
     arg: &'static str,
-    /// How `main` prints the value the host got back (`r`).
     print: &'static str,
     expected: &'static str,
 }
 
 const ROWS: &[Row] = &[
-    // `Int` is an `int64_t`: a value past 32 bits crosses whole, both ways.
     Row { id: "int", almide_ty: "Int", c_ty: "i64", body: "v + 1", arg: "5000000000", print: "int.to_string(r)", expected: "5000000001" },
     Row { id: "int_neg", almide_ty: "Int", c_ty: "i64", body: "v - 1", arg: "-4294967296", print: "int.to_string(r)", expected: "-4294967297" },
     Row { id: "int8", almide_ty: "Int8", c_ty: "i8", body: "v", arg: "-100", print: "int.to_string(int.from(r))", expected: "-100" },
@@ -80,25 +50,18 @@ const ROWS: &[Row] = &[
     Row { id: "uint8", almide_ty: "UInt8", c_ty: "u8", body: "v", arg: "250", print: "int.to_string(int.from(r))", expected: "250" },
     Row { id: "uint16", almide_ty: "UInt16", c_ty: "u16", body: "v", arg: "65000", print: "int.to_string(int.from(r))", expected: "65000" },
     Row { id: "uint32", almide_ty: "UInt32", c_ty: "u32", body: "v", arg: "4000000000", print: "int.to_string(int.from(r))", expected: "4000000000" },
-    // 18e18 is past i64::MAX; its two's-complement Int is 18e18 - 2^64.
     Row { id: "uint64", almide_ty: "UInt64", c_ty: "u64", body: "v", arg: "18000000000000000000", print: "int.to_string(int.from_wrapping(r))", expected: "-446744073709551616" },
     Row { id: "float", almide_ty: "Float", c_ty: "f64", body: "v / 2.0", arg: "3.0", print: "float.to_string(r)", expected: "1.5" },
     Row { id: "float32", almide_ty: "Float32", c_ty: "f32", body: "v", arg: "1.5", print: "float.to_string(float.from(r))", expected: "1.5" },
     Row { id: "float64", almide_ty: "Float64", c_ty: "f64", body: "v", arg: "2.25", print: "float.to_string(r)", expected: "2.25" },
-    // `Bool` is an `int`: any nonzero is true going in, 1 coming out.
     Row { id: "bool", almide_ty: "Bool", c_ty: "i32", body: "v", arg: "7", print: "\"${r}\"", expected: "true" },
     Row { id: "bool_f", almide_ty: "Bool", c_ty: "i32", body: "v", arg: "0", print: "\"${r}\"", expected: "false" },
 ];
 
-/// The matrix program and its host: every row as a fn and an effect fn, a
-/// `Unit` return in both forms, and a `Handle` that comes back as the same
-/// pointer.
 fn matrix() -> (String, String, String) {
     matrix_of(true)
 }
 
-/// [`matrix`], with or without its `Handle` exports: without them every
-/// export stays in the scalar rows the certified native route adapts.
 fn matrix_of(handle: bool) -> (String, String, String) {
     let mut almd = String::from(
         "local fn gate(fail: Bool) -> Result[Int, String] = if fail then err(\"refused\") else ok(0)\n\n",
@@ -127,7 +90,6 @@ fn matrix_of(handle: bool) -> (String, String, String) {
             expected.push_str(&format!("{label} {}\n", r.expected));
         }
     }
-    // Unit: `void` in both forms; the fn prints, the host returns nothing.
     almd.push_str(concat!(
         "@export(c, \"x_unit\")\nfn x_unit(v: Int) -> Unit = println(\"unit ${v}\")\n\n",
         "@export(c, \"xe_unit\")\neffect fn xe_unit(v: Int, fail: Bool) -> Unit = {\n  let _g = gate(fail)!\n  println(\"unit effect ${v}\")\n}\n\n",
@@ -138,7 +100,6 @@ fn matrix_of(handle: bool) -> (String, String, String) {
     main.push_str("  c_unit()\n");
     expected.push_str("unit 5000000000\nunit effect -5000000000\n");
     if handle {
-        // Handle: the same pointer comes back, in both forms.
         almd.push_str(concat!(
             "@export(c, \"x_handle\")\nfn x_handle(v: Handle) -> Handle = v\n\n",
             "@export(c, \"xe_handle\")\neffect fn xe_handle(v: Handle, fail: Bool) -> Handle = {\n  let _g = gate(fail)!\n  v\n}\n\n",
@@ -161,7 +122,6 @@ fn matrix_of(handle: bool) -> (String, String, String) {
     (almd, host, expected)
 }
 
-/// Every row × {fn, effect fn} round-trips through hand-written C prototypes.
 #[test]
 #[cfg(unix)]
 fn every_export_c_row_crosses_at_its_c_type_as_fn_and_effect_fn() {
@@ -171,9 +131,6 @@ fn every_export_c_row_crosses_at_its_c_type_as_fn_and_effect_fn() {
     assert_eq!(stdout, expected, "--- stderr ---\n{stderr}\n--- program ---\n{almd}\n--- host ---\n{host}");
 }
 
-/// The same matrix builds as a C library (`--cdylib`, the route #4448 found
-/// dying at rustc on an effect fn's `Unit` return), and the wrapper the
-/// standard codegen emits spells the C types of the table.
 #[test]
 #[cfg(unix)]
 fn the_matrix_builds_as_a_cdylib_and_spells_the_table_types() {
@@ -192,8 +149,6 @@ fn the_matrix_builds_as_a_cdylib_and_spells_the_table_types() {
     ] {
         assert!(rust.contains(want), "no `{want}` in the emitted Rust");
     }
-    // Each `#[export_name]` wrapper, up to its closing brace: none narrows
-    // a value with `as i32` (the old catch-all), and every export has one.
     let wrappers: Vec<&str> = rust.split("#[export_name").skip(1).map(|w| w.split("\n}\n").next().unwrap_or(w)).collect();
     assert_eq!(wrappers.len(), ROWS.len() * 2 + 4, "one C wrapper per export");
     for w in &wrappers {
@@ -201,9 +156,6 @@ fn the_matrix_builds_as_a_cdylib_and_spells_the_table_types() {
     }
 }
 
-/// C-452: an effect export's err has no C form. The message goes to stderr
-/// and the process exits 1 before the caller regains control: the host's
-/// line after the call never prints, nor does `main`'s.
 #[test]
 #[cfg(unix)]
 fn an_effect_export_err_writes_its_message_and_exits_1() {
@@ -230,8 +182,6 @@ fn an_effect_export_err_writes_its_message_and_exits_1() {
     assert_eq!(stderr.matches("host regained control").count(), 1, "the host ran on after the err\n{stderr}");
 }
 
-/// C-452's judge fixture: the program calls its own exports through
-/// `@extern(c)` bindings to the same symbols, then an effect export errs.
 #[test]
 #[cfg(unix)]
 fn the_c452_fixture_round_trips_its_exports_and_exits_1_on_err() {
@@ -263,10 +213,6 @@ fn the_c452_fixture_round_trips_its_exports_and_exits_1_on_err() {
     assert_eq!(stderr, "over 100: 200\n", "stdout: {stdout}");
 }
 
-/// E090 at `check`: a parameter or return with no C form is refused, one
-/// diagnostic each, as a fn and as an effect fn, and the declared return of
-/// an effect fn is what is judged. A `String` parameter is refused rather
-/// than compiled into an `extern "C"` fn taking a Rust `String`.
 #[test]
 fn export_c_types_without_a_c_form_are_e090() {
     const NO_C_FORM: &[&str] = &[
@@ -280,7 +226,6 @@ fn export_c_types_without_a_c_form_are_e090() {
             almd.push_str(&format!("@export(c, \"{k}{i}\")\n{eff}fn {k}{i}(v: {t}) -> Int = 0\n\n"));
             want.push(format!("@export(c) fn '{k}{i}': parameter 'v' has type"));
         }
-        // A fn's return, and an effect fn's declared (ok) return.
         let body = match *t {
             "String" => "\"\"",
             "Bytes" => "bytes.new()",
@@ -309,20 +254,12 @@ fn export_c_types_without_a_c_form_are_e090() {
         assert!(out.contains(w.as_str()), "no E090 for `{w}`\n--- check output ---\n{out}\n--- program ---\n{almd}");
     }
     assert_eq!(out.matches("error[E090]").count(), want.len(), "one E090 per declaration\n--- check output ---\n{out}");
-    // The String parameter names the shape a C caller can pass instead.
     assert!(out.contains("a C caller's `const char*` has no length and no owner"), "{out}");
-    // Every row the table accepts checks clean.
     let (almd_ok, host, _) = matrix();
     let (code, stdout, stderr) = run_package("e090_clean", &almd_ok, &host, &["check"]);
     assert_eq!(code, Some(0), "check refused the accepted @export(c) rows:\n{stdout}{stderr}");
 }
 
-/// The v1 native render (`try_render_rust_source`) adapts an `@export(c)`
-/// fn whose signature stays in the scalar rows of the table: a crate-root
-/// `extern "C"` item under the declared symbol, spelling the table's C types
-/// — for an export no Almide code calls too. Any other row has no adapter
-/// there, so the render walls, naming the fn and the type, and the build
-/// takes the standard codegen, which renders that wrapper.
 #[test]
 fn the_v1_native_render_adapts_the_scalar_rows_and_walls_every_other() {
     let main = "effect fn main() -> Unit = println(int.to_string(wide(2)))\n";
@@ -341,15 +278,9 @@ fn the_v1_native_render_adapts_the_scalar_rows_and_walls_every_other() {
     }
     assert_eq!(rust.matches("#[export_name").count(), 2, "one C adapter per export");
 
-    // A `Handle` is adapted (#4006): its address rides the i64 lane and the
-    // same pointer comes back.
     let handle = format!("fn wide(v: Int) -> Int = v + 1\n\n@export(c, \"keep\")\nfn keep(h: Handle) -> Handle = h\n\n{main}");
     let rust = almide_mir::pipeline::try_render_rust_source(&handle).expect("the v1 render walled a Handle @export(c) row");
     assert!(rust.contains("pub extern \"C\" fn __c_almd_keep(a0: *mut u8) -> *mut u8 {"), "{rust}");
-    // A Region parameter is adapted (C-452, ADR-0031 A2): the caller's
-    // `(uint8_t*, size_t)` is lent as a block of its bytes, held to the
-    // still-held check after the call, and a `@region(out = p)` one is
-    // copied back.
     let region = format!("import ffi\n\nfn wide(v: Int) -> Int = v + 1\n\n@export(c, \"size\")\neffect fn size(buf: Region) -> Int = ffi.len(buf)\n\n@export(c, \"fill\")\n@region(out = out)\neffect fn fill(out: Region) -> Int = {{\n  ffi.write(out, 0, bytes.from_list([7]))!\n  1\n}}\n\n{main}");
     let rust = almide_mir::pipeline::try_render_rust_source(&region).expect("the v1 render walled a Region @export(c) row");
     for want in [
@@ -361,18 +292,12 @@ fn the_v1_native_render_adapts_the_scalar_rows_and_walls_every_other() {
     ] {
         assert!(rust.contains(want), "no `{want}` in the v1 render:\n{rust}");
     }
-    // A String or a record has no C form at all (E090): no render either.
     for decl in ["fn name(s: String) -> Int = string.len(s)", "fn pair(n: Int) -> (Int, Int) = (n, n)"] {
         let src = format!("fn wide(v: Int) -> Int = v + 1\n\n@export(c, \"other\")\n{decl}\n\n{main}");
         assert!(almide_mir::pipeline::try_render_rust_source(&src).is_err(), "the v1 render accepted `{decl}`");
     }
 }
 
-/// The scalar matrix runs on the certified native route — no wall, the
-/// ownership certificate enforced — and answers what the standard codegen's
-/// wrapper answers for the same program and the same hand-written C host.
-/// With the `Handle` exports it runs on the certified route as well, the
-/// same pointer coming back (#4006).
 #[test]
 #[cfg(unix)]
 fn the_scalar_matrix_runs_on_the_certified_native_route_as_on_the_standard_codegen() {
@@ -393,9 +318,6 @@ fn the_scalar_matrix_runs_on_the_certified_native_route_as_on_the_standard_codeg
     assert_eq!(stdout, expected, "--- stderr ---\n{stderr}");
 }
 
-/// C-452 on the certified native route: the effect export's err writes its
-/// message and exits 1 before the host regains control, with the lines
-/// `main` printed before it flushed — the standard codegen's answer.
 #[test]
 #[cfg(unix)]
 fn an_effect_export_err_exits_1_on_the_certified_native_route_too() {
@@ -424,8 +346,6 @@ fn an_effect_export_err_exits_1_on_the_certified_native_route_too() {
     assert_eq!(stderr.matches("host regained control").count(), 1, "the host ran on after the err\n{stderr}");
 }
 
-/// C-452's judge fixture renders on the certified native route: one adapter
-/// per export, none left to the standard codegen.
 #[test]
 fn the_c452_fixture_renders_on_the_certified_native_route() {
     let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/spec/native_only/export_c_scalar_abi.almd");

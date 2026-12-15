@@ -1,15 +1,3 @@
-//! Two modules of one package each declare `type Entry`, and the entry
-//! program reads a record FIELD typed with one of them (#1957, case 2).
-//!
-//! A type declaration's body was resolved without the declaring module's
-//! scope, so `symbols.Toc`'s field `symbols: List[Entry]` fell to the
-//! unique-owner rule — ambiguous once `vault.Entry` existed too — and stayed
-//! a bare `Entry`. The entry program saw that bare name through
-//! `symbols.toc().symbols`: the flat native leg refused the build with the
-//! #433 "unresolvable bare type name" gate, and the wasm leg read the OTHER
-//! `Entry`'s layout and printed a blank. `almide check` was green. The body
-//! now resolves in the declaring module's scope, like a fn signature.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 

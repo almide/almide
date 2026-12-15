@@ -1,8 +1,8 @@
 diff --git a/crates/almide-wasm/src/list_order.rs b/crates/almide-wasm/src/list_order.rs
-index ec3c6130be..b2d7bcc028 100644
+index d56f940..cfcdb81 100644
 --- a/crates/almide-wasm/src/list_order.rs
 +++ b/crates/almide-wasm/src/list_order.rs
-@@ -70,10 +70,10 @@ impl Emitter<'_> {
+@@ -50,10 +50,10 @@ impl Emitter<'_> {
                  i.local_get(hn).i64_const(stride as i64).i64_mul().i64_sub().i32_wrap_i64();
                  i.local_get(hn).i64_const(0).i64_lt_s();
                  i.local_get(hn)
@@ -15,7 +15,7 @@ index ec3c6130be..b2d7bcc028 100644
                      .i64_extend_i32_u()
                      .i64_ge_s();
                  i.i32_or();
-@@ -128,10 +128,10 @@ impl Emitter<'_> {
+@@ -103,10 +103,10 @@ impl Emitter<'_> {
                      .i64_const(0)
                      .i64_lt_s()
                      .local_get(hn)
@@ -28,9 +28,9 @@ index ec3c6130be..b2d7bcc028 100644
                      .i64_extend_i32_u()
                      .i64_gt_s()
                      .i32_or();
-@@ -514,11 +514,12 @@ impl Emitter<'_> {
-                 // compared below len and allocated a wrapped byte count,
-                 // #2685).
+@@ -442,11 +442,12 @@ impl Emitter<'_> {
+                 i.local_set(hn);
+                 i.local_get(hn).i64_const(0).local_get(hn).i64_const(0).i64_gt_s().select().local_set(hn);
                  i.local_get(hb).i32_load(len_memarg());
 -                i.local_get(hn).i64_const(stride as i64).i64_mul().i32_wrap_i64();
 +                i.local_get(hb).i32_load(len_memarg()).i64_extend_i32_u();
