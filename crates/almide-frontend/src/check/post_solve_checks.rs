@@ -285,6 +285,7 @@ impl Checker {
                 std::collections::hash_map::Entry::Occupied(mut e) => {
                     if must_use && !e.get().4 {
                         e.get_mut().2 = what;
+                        e.get_mut().3 = mechanical;
                         e.get_mut().4 = true;
                     }
                 }
