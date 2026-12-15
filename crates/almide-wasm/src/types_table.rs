@@ -126,6 +126,7 @@ impl TypeTable {
     }
 
     fn concrete_record_for(&self, infos: &[(String, SliceTy)]) -> Option<u32> {
+        if std::env::var_os("ALMIDE_PROBE_SHAPES").is_none() { return None; }
         let mut want: Vec<(String, SliceTy)> = infos.to_vec();
         want.sort_by(|a, b| a.0.cmp(&b.0));
         let defs = self.defs.borrow();

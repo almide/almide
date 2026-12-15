@@ -114,6 +114,7 @@ impl RecordShapeIndex {
     }
 
     fn bind(&self, shape: &RecordShape, fields: &[(Sym, Ty)]) -> Option<Vec<Option<Ty>>> {
+        if std::env::var_os("ALMIDE_PROBE_SHAPES").is_none() { return None; }
         let mut m = Matcher { index: self, generics: &shape.generics, bound: vec![None; shape.generics.len()] };
         for (name, decl_ty) in &shape.fields {
             let (_, actual) = fields.iter().find(|(n, _)| n == name)?;
