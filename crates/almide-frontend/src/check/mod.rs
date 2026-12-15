@@ -359,6 +359,7 @@ pub struct Checker {
     /// Calls to an `@input_sink` fn awaiting the post-solve input-type
     /// check (E110, row 22) — see `input_sink.rs`.
     pub(crate) deferred_input_sink_checks: Vec<InputSinkSite>,
+    pub(crate) lambdas_being_bound: Vec<Sym>,
     /// Protocol bounds whose type parameter was an open inference var at the
     /// call, judged post-solve — see `calls::DeferredBoundSite`.
     pub(crate) deferred_protocol_bounds: Vec<calls::DeferredBoundSite>,
@@ -665,6 +666,7 @@ impl Checker {
             errored_slots: Vec::new(),
             deferred_type_param_checks: Vec::new(),
             deferred_input_sink_checks: Vec::new(),
+            lambdas_being_bound: Vec::new(),
             deferred_protocol_bounds: Vec::new(),
             type_budget_sites: std::collections::HashSet::new(),
             deferred_implicit_prop_checks: Vec::new(),

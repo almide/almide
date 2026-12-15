@@ -1,0 +1,9 @@
+fn main() -> Unit = {
+  var q = [1, 2]
+  while true {
+    match list.pop(q) {
+      some(x) => println("${x}"),
+      none => break,
+    }
+  }
+}

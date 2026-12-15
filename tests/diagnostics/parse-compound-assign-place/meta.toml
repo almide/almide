@@ -1,0 +1,2 @@
+expects_error = "Almide has no compound assignment"
+hint_substring = "`xs[0] = xs[0] - ...`"
