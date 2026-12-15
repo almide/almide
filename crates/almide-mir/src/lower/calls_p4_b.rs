@@ -254,7 +254,8 @@ impl LowerCtx {
         let lhh_mark = self.live_heap_handles.len();
         let bindings = self.value_of.clone();
         let lowered = self.try_lower_scalar_binop_shortcircuit_body(op, left, right);
-        if lowered.is_some() && self.value_of == bindings {
+        let rebound = bindings.iter().any(|(v, val)| self.value_of.get(v) != Some(val));
+        if lowered.is_some() && !rebound {
             return lowered;
         }
         self.ops.truncate(ops_mark);
