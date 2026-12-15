@@ -4,7 +4,7 @@
 27	12	206	27	spec/wasm_cross/alias_combinator_rc.almd
 166	112	1428	166	spec/wasm_cross/alias_cow.almd
 16	0	2096456	16	spec/wasm_cross/allocation_within_limits.almd
-10	1	176	10	spec/wasm_cross/anon_record_structural_identity.almd
+10	1	168	10	spec/wasm_cross/anon_record_structural_identity.almd
 9	6	104	9	spec/wasm_cross/anon_record_variant_payloads.almd
 6	1	144	6	spec/wasm_cross/anon_records_and_fusion.almd
 5	2	88	5	spec/wasm_cross/append_accumulator.almd
@@ -748,7 +748,7 @@
 19	9	242	19	spec/wasm_cross/r5_lowmisc_param_try_err.almd
 10	0	170	10	spec/wasm_cross/r5_mod_global_init_order.almd
 2	0	32	2	spec/wasm_cross/r5_mod_producer_variant.almd
-7	0	143	7	spec/wasm_cross/r5_wasm_inferred_record_repr.almd
+12	4	271	12	spec/wasm_cross/r5_wasm_inferred_record_repr.almd
 6	1	29	6	spec/wasm_cross/r5_wasm_interp_alias_rc.almd
 5018	7	59052	5018	spec/wasm_cross/r5_wasm_split_replace_iterative.almd
 9	5	89	9	spec/wasm_cross/r5_wasm_tuple_variant_pattern.almd
