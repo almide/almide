@@ -1,0 +1,30 @@
+type Tagged = { n: Int, tags: List[String] }
+
+var shared = [1]
+var tagged = Tagged { n: 0, tags: [] }
+
+fn add(mut ys: List[Int]) -> Unit = {
+  list.push(ys, 2)
+}
+
+fn tag(mut q: Tagged) -> Unit = {
+  list.push(q.tags, "t")
+}
+
+test "a module list var written through a mut param in an if arm" {
+  let t = true
+  let f = false
+  if t then add(shared) else ()
+  if f then add(shared) else ()
+  match t {
+    true => add(shared),
+    false => (),
+  }
+  assert_eq(shared, [1, 2, 2])
+}
+
+test "a module record var written through a mut param in an if arm" {
+  let t = true
+  if t then tag(tagged) else ()
+  assert_eq(tagged.tags, ["t"])
+}
