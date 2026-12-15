@@ -6,25 +6,84 @@ inductive Ty where
   | res (t : Ty)
   | pair (a b : Ty)
   | list (t : Ty)
-  | data (k : Nat)
+  | data (k : Nat) (a b : Ty)
   | fn (a b : Ty)
+  | dict (k v : Ty)
+  | tv (i : Nat)
 deriving DecidableEq, Repr, Inhabited
 
-def Ty.noFn : Ty → Bool
+@[simp] def Ty.sub (σ : Nat → Ty) : Ty → Ty
+  | .unit => .unit
+  | .int => .int
+  | .bool => .bool
+  | .str => .str
+  | .opt t => .opt (t.sub σ)
+  | .res t => .res (t.sub σ)
+  | .pair a b => .pair (a.sub σ) (b.sub σ)
+  | .list t => .list (t.sub σ)
+  | .data k a b => .data k (a.sub σ) (b.sub σ)
+  | .fn a b => .fn (a.sub σ) (b.sub σ)
+  | .dict k v => .dict (k.sub σ) (v.sub σ)
+  | .tv i => σ i
+
+theorem sub_sub (σ τ : Nat → Ty) (t : Ty) : (t.sub σ).sub τ = t.sub fun i => (σ i).sub τ := by
+  induction t <;> simp [*]
+
+theorem sub_tv (t : Ty) : t.sub .tv = t := by induction t <;> simp [*]
+
+def args (a b : Ty) : Nat → Ty
+  | 0 => a
+  | 1 => b
+  | _ => .unit
+
+theorem args_sub (a b : Ty) (σ : Nat → Ty) : (fun i => (args a b i).sub σ) = args (a.sub σ) (b.sub σ) := by
+  funext i
+  match i with
+  | 0 => rfl
+  | 1 => rfl
+  | _ + 2 => rfl
+
+def inst (ts : List Ty) (i : Nat) : Ty := ts.getD i .unit
+
+structure Scope where
+  ret : Option Ty := none
+  eq : List Bool := []
+  key : List Bool := []
+
+def Ty.eqOk (S : Scope) : Ty → Bool
   | .fn _ _ => false
-  | .opt t | .res t | .list t => t.noFn
-  | .pair a b => a.noFn && b.noFn
+  | .opt t | .res t | .list t => t.eqOk S
+  | .pair a b | .data _ a b | .dict a b => a.eqOk S && b.eqOk S
+  | .tv i => S.eq.getD i false
   | _ => true
 
 structure Decl where
   isRecord : Bool
+  vars : Nat
+  key : Bool
   cases : List (List Ty)
 deriving Inhabited
+
+def Ty.keyOk (ds : List Decl) (S : Scope) : Ty → Bool
+  | .fn _ _ | .dict _ _ => false
+  | .opt t | .res t | .list t => t.keyOk ds S
+  | .pair a b => a.keyOk ds S && b.keyOk ds S
+  | .data k a b => ((ds[k]?.map (·.key)).getD false) && a.keyOk ds S && b.keyOk ds S
+  | .tv i => S.key.getD i false
+  | _ => true
 
 def payload : List Ty → Ty
   | [] => .unit
   | [t] => t
   | t :: ts => .pair t (payload ts)
+
+theorem payload_sub (σ : Nat → Ty) : ∀ ts : List Ty, payload (ts.map (·.sub σ)) = (payload ts).sub σ
+  | [] => rfl
+  | [_] => rfl
+  | t :: u :: ts => by
+    have := payload_sub σ (u :: ts)
+    simp only [List.map_cons] at this ⊢
+    simp only [payload, Ty.sub, this]
 
 inductive Pat where
   | wild | bind
@@ -38,6 +97,11 @@ deriving DecidableEq, Repr, Inhabited
 
 inductive Op where
   | add | sub | mul | div | cat | eq | ne | lt
+  | look | has | drop | put
+deriving DecidableEq, Repr, Inhabited
+
+inductive Un where
+  | build | keys | vals | entries | size
 deriving DecidableEq, Repr, Inhabited
 
 mutual
@@ -46,6 +110,7 @@ inductive Expr where
   | int (n : Int) | bool (b : Bool) | str (s : String)
   | var (i : Nat)
   | op (o : Op) (a b : Expr)
+  | un (o : Un) (e : Expr)
   | and (a b : Expr) | or (a b : Expr)
   | ite (c a b : Expr)
   | letE (mu : Bool) (ann : Option Ty) (e body : Expr)
@@ -58,11 +123,12 @@ inductive Expr where
   | matchE (e : Expr) (arms : Arms)
   | orElse (e d : Expr)
   | prop (e : Expr)
-  | call (f : Nat) (e : Expr)
+  | call (f : Nat) (ts : List Ty) (e : Expr)
   | nil (t : Ty) | cons (a b : Expr)
   | len (e : Expr) | get (e i : Expr)
   | map (e f : Expr) | filter (e f : Expr)
-  | data (k c : Nat) (e : Expr)
+  | mapVals (e f : Expr) | sift (e f : Expr)
+  | data (k c : Nat) (a b : Ty) (e : Expr)
   | field (e : Expr) (i n : Nat)
   | update (e : Expr) (i n : Nat) (v : Expr)
   | lam (a : Ty) (body : Expr)
@@ -75,19 +141,47 @@ end
 instance : Inhabited Expr := ⟨.int 0⟩
 
 structure Fn where
-  param : Ty
+  vars : Nat
+  eq : List Bool
+  key : List Bool
+  params : List Ty
   ret : Ty
   body : Expr
+deriving Inhabited
 
 structure World where
   decls : List Decl
   fns : List Fn
 
-def World.caseTy (W : World) (k c : Nat) : Option Ty :=
-  W.decls[k]?.bind fun d => d.cases[c]?.map payload
+def World.caseTy (W : World) (k c : Nat) (a b : Ty) : Option Ty :=
+  W.decls[k]?.bind fun d => d.cases[c]?.map fun ts => (payload ts).sub (args a b)
 
-def World.recordTys (W : World) (k : Nat) : Option (List Ty) :=
-  W.decls[k]?.bind fun d => if d.isRecord then d.cases[0]? else none
+def World.recordTys (W : World) (k : Nat) (a b : Ty) : Option (List Ty) :=
+  W.decls[k]?.bind fun d => if d.isRecord then d.cases[0]?.map (·.map (·.sub (args a b))) else none
+
+theorem caseTy_sub {W : World} {k c : Nat} {a b t : Ty} (σ : Nat → Ty) (h : W.caseTy k c a b = some t) :
+    W.caseTy k c (a.sub σ) (b.sub σ) = some (t.sub σ) := by
+  simp only [World.caseTy, Option.bind_eq_some_iff, Option.map_eq_some_iff] at h ⊢
+  obtain ⟨d, hd, ts, hts, rfl⟩ := h
+  exact ⟨d, hd, ts, hts, by rw [sub_sub, args_sub]⟩
+
+theorem recordTys_sub {W : World} {k : Nat} {a b : Ty} {ts : List Ty} (σ : Nat → Ty)
+    (h : W.recordTys k a b = some ts) :
+    W.recordTys k (a.sub σ) (b.sub σ) = some (ts.map (·.sub σ)) := by
+  simp only [World.recordTys, Option.bind_eq_some_iff] at h ⊢
+  obtain ⟨d, hd, h⟩ := h
+  refine ⟨d, hd, ?_⟩
+  split at h
+  · rename_i hr
+    rw [if_pos hr]
+    simp only [Option.map_eq_some_iff] at h ⊢
+    obtain ⟨us, hus, rfl⟩ := h
+    refine ⟨us, hus, ?_⟩
+    simp only [List.map_map]
+    apply List.map_congr_left
+    intro u _
+    simp only [Function.comp, sub_sub, args_sub]
+  · simp at h
 
 def minInt : Int := -9223372036854775808
 def maxInt : Int := 9223372036854775807
@@ -108,11 +202,21 @@ inductive Val where
   | pair (a b : Val)
   | nil | cons (v w : Val)
   | data (k c : Nat) (v : Val)
+  | dict (v : Val)
   | loc (l : Nat)
   | clo (env : Val) (body : Expr)
 
 instance : Inhabited Val := ⟨.unit⟩
 
+def anyOf (p : Val → Bool) : Val → Bool
+  | .cons v w => p v || anyOf p w
+  | _ => false
+
+def Val.count : Val → Nat
+  | .cons _ w => w.count + 1
+  | _ => 0
+
+mutual
 def same : Val → Val → Bool
   | .unit, .unit => true
   | .int a, .int b => decide (a = b)
@@ -126,7 +230,40 @@ def same : Val → Val → Bool
   | .nil, .nil => true
   | .cons a b, .cons c d => same a c && same b d
   | .data k c v, .data j d w => decide (k = j) && decide (c = d) && same v w
+  | .dict a, .dict b => decide (a.count = b.count) && within a b
   | _, _ => false
+def within : Val → Val → Bool
+  | .cons v w, d => anyOf (fun u => same v u) d && within w d
+  | _, _ => true
+end
+
+def lookIn (k : Val) : Val → Option Val
+  | .cons (.pair a v) w => if same k a then some v else lookIn k w
+  | _ => none
+
+def dropIn (k : Val) : Val → Val
+  | .cons (.pair a v) w => if same k a then w else .cons (.pair a v) (dropIn k w)
+  | w => w
+
+def putIn (k v : Val) : Val → Val
+  | .cons (.pair a u) w => if same k a then .cons (.pair a v) w else .cons (.pair a u) (putIn k v w)
+  | _ => .cons (.pair k v) .nil
+
+def buildFrom : Val → Val → Val
+  | .cons (.pair k v) w, d => buildFrom w (putIn k v d)
+  | _, d => d
+
+def keysOf : Val → Val
+  | .cons (.pair k _) w => .cons k (keysOf w)
+  | _ => .nil
+
+def valsOf : Val → Val
+  | .cons (.pair _ v) w => .cons v (valsOf w)
+  | _ => .nil
+
+def rezip : Val → Val → Val
+  | .cons (.pair k _) w, .cons v u => .cons (.pair k v) (rezip w u)
+  | _, _ => .nil
 
 def Val.push : List Val → Val → Val
   | [], w => w
@@ -137,9 +274,11 @@ def cellAt : Val → Nat → Option Val
   | .cons _ w, i + 1 => cellAt w i
   | _, _ => none
 
-def Val.count : Val → Nat
-  | .cons _ w => w.count + 1
-  | _ => 0
+def spread : Nat → Val → List Val
+  | 0, _ => []
+  | 1, v => [v]
+  | n + 2, .pair a b => a :: spread (n + 1) b
+  | _, _ => []
 
 def Val.append : Val → Val → Val
   | .cons v w, u => .cons v (w.append u)
@@ -183,9 +322,9 @@ def patTy (W : World) : Pat → Ty → Option (List Ty)
   | .nil, .list _ => some []
   | .cons p q, .list t =>
     joined (patTy W p t) (patTy W q (.list t))
-  | .ctor k c p, .data j =>
+  | .ctor k c p, .data j a b =>
     if k = j then
-      match W.caseTy k c with
+      match W.caseTy k c a b with
       | some t => patTy W p t
       | none => none
     else none
@@ -231,7 +370,7 @@ def refine (W : World) : Pat → Ty → List Pat
   | .wild, .res _ => [.ok .wild, .err .wild]
   | .wild, .pair _ _ => [.pair .wild .wild]
   | .wild, .list _ => [.nil, .cons .wild .wild]
-  | .wild, .data k =>
+  | .wild, .data k _ _ =>
     match W.decls[k]? with
     | some d => (List.range d.cases.length).map (.ctor k · .wild)
     | none => [.wild]
@@ -240,8 +379,8 @@ def refine (W : World) : Pat → Ty → List Pat
   | .err p, .res _ => (refine W p .str).map .err
   | .pair p q, .pair s t => (refine W p s).flatMap fun a => (refine W q t).map (.pair a)
   | .cons p q, .list t => (refine W p t).flatMap fun a => (refine W q (.list t)).map (.cons a)
-  | .ctor k c p, .data _ =>
-    match W.caseTy k c with
+  | .ctor k c p, .data _ a b =>
+    match W.caseTy k c a b with
     | some t => (refine W p t).map (.ctor k c)
     | none => [.ctor k c p]
   | p, _ => [p]
@@ -276,16 +415,28 @@ def allReached (W : World) (s : Ty) : List Pat → List Pat → Bool
   | _, [] => true
   | before, p :: rest => !dead W before p s && allReached W s (before ++ [p]) rest
 
-def opTy : Op → Ty → Ty → Option Ty
+def unTy (W : World) (S : Scope) : Un → Ty → Option Ty
+  | .build, .list (.pair k v) => if k.keyOk W.decls S then some (.dict k v) else none
+  | .keys, .dict k _ => some (.list k)
+  | .vals, .dict _ v => some (.list v)
+  | .entries, .dict k v => some (.list (.pair k v))
+  | .size, .dict _ _ => some .int
+  | _, _ => none
+
+def opTy (W : World) (S : Scope) : Op → Ty → Ty → Option Ty
   | .add, .int, .int => some .int
   | .sub, .int, .int => some .int
   | .mul, .int, .int => some .int
   | .div, .int, .int => some .int
   | .cat, .str, .str => some .str
   | .cat, .list a, .list b => if a = b then some (.list a) else none
-  | .eq, a, b => if a = b ∧ a.noFn then some .bool else none
-  | .ne, a, b => if a = b ∧ a.noFn then some .bool else none
+  | .eq, a, b => if a = b ∧ a.eqOk S then some .bool else none
+  | .ne, a, b => if a = b ∧ a.eqOk S then some .bool else none
   | .lt, .int, .int => some .bool
+  | .look, .dict k v, t => if k = t ∧ k.keyOk W.decls S then some (.opt v) else none
+  | .has, .dict k _, t => if k = t ∧ k.keyOk W.decls S then some .bool else none
+  | .drop, .dict k v, t => if k = t ∧ k.keyOk W.decls S then some (.dict k v) else none
+  | .put, .dict k v, .pair t u => if (k = t ∧ v = u) ∧ k.keyOk W.decls S then some (.dict k v) else none
   | _, _, _ => none
 
 def Arms.pats : Arms → List Pat
@@ -313,6 +464,17 @@ abbrev Ctx := List Slot
 
 def fixed (ts : List Ty) : Ctx := ts.map (⟨.fixed, ·⟩)
 
+def Slot.inst (σ : Nat → Ty) (s : Slot) : Slot := ⟨s.mode, s.ty.sub σ⟩
+
+abbrev Ctx.inst (σ : Nat → Ty) (Γ : Ctx) : Ctx := Γ.map (Slot.inst σ)
+
+theorem inst_at {σ : Nat → Ty} {Γ : Ctx} {i : Nat} {s : Slot} (h : Γ[i]? = some s) :
+    (Ctx.inst σ Γ)[i]? = some (s.inst σ) := by simp [Ctx.inst, h]
+
+theorem inst_fixed (σ : Nat → Ty) (ts : List Ty) (Γ : Ctx) :
+    Ctx.inst σ (fixed ts ++ Γ) = fixed (ts.map (·.sub σ)) ++ Ctx.inst σ Γ := by
+  simp [Ctx.inst, fixed, Slot.inst]
+
 def Slot.shut (s : Slot) : Slot :=
   match s.mode with
   | .cell => ⟨.seen, s.ty⟩
@@ -320,130 +482,151 @@ def Slot.shut (s : Slot) : Slot :=
 
 def captured (Γ : Ctx) : Ctx := Γ.map Slot.shut
 
+theorem inst_captured (σ : Nat → Ty) (Γ : Ctx) : Ctx.inst σ (captured Γ) = captured (Ctx.inst σ Γ) := by
+  simp only [Ctx.inst, captured, List.map_map]
+  apply List.map_congr_left
+  intro s _
+  obtain ⟨m, t⟩ := s
+  cases m <;> rfl
+
+def boundsOk (W : World) (S : Scope) (g : Fn) (ts : List Ty) : Bool :=
+  (List.range g.vars).all fun i =>
+    (!g.eq.getD i false || (inst ts i).eqOk S) && (!g.key.getD i false || (inst ts i).keyOk W.decls S)
+
 mutual
-def check (W : World) (ρ : Option Ty) (Γ : Ctx) : Expr → Option Ty
+def check (W : World) (S : Scope) (Γ : Ctx) : Expr → Option Ty
   | .unit => some .unit
   | .int n => if inRange n then some .int else none
   | .bool _ => some .bool
   | .str _ => some .str
   | .var i => Γ[i]?.map (·.ty)
   | .op o a b =>
-    match check W ρ Γ a, check W ρ Γ b with
-    | some s, some t => opTy o s t
+    match check W S Γ a, check W S Γ b with
+    | some s, some t => opTy W S o s t
     | _, _ => none
+  | .un o e => (check W S Γ e).bind (unTy W S o)
   | .and a b | .or a b =>
-    match check W ρ Γ a, check W ρ Γ b with
+    match check W S Γ a, check W S Γ b with
     | some .bool, some .bool => some .bool
     | _, _ => none
   | .ite c a b =>
-    match check W ρ Γ c, check W ρ Γ a, check W ρ Γ b with
+    match check W S Γ c, check W S Γ a, check W S Γ b with
     | some .bool, some s, some t => if s = t then some s else none
     | _, _, _ => none
   | .letE mu ann e body =>
-    match check W ρ Γ e with
+    match check W S Γ e with
     | some t =>
-      if ann = none ∨ ann = some t then check W ρ (⟨if mu then .cell else .fixed, t⟩ :: Γ) body else none
+      if ann = none ∨ ann = some t then check W S (⟨if mu then .cell else .fixed, t⟩ :: Γ) body else none
     | none => none
   | .assign i e body =>
-    match Γ[i]?, check W ρ Γ e with
-    | some ⟨.cell, s⟩, some t => if s = t then check W ρ Γ body else none
+    match Γ[i]?, check W S Γ e with
+    | some ⟨.cell, s⟩, some t => if s = t then check W S Γ body else none
     | _, _ => none
   | .each xs i e body =>
-    match check W ρ Γ xs, Γ[i]? with
+    match check W S Γ xs, Γ[i]? with
     | some (.list a), some ⟨.cell, s⟩ =>
-      if check W ρ (⟨.fixed, a⟩ :: Γ) e = some s then check W ρ Γ body else none
+      if check W S (⟨.fixed, a⟩ :: Γ) e = some s then check W S Γ body else none
     | _, _ => none
   | .none t => some (.opt t)
-  | .some e => (check W ρ Γ e).map .opt
-  | .ok e => (check W ρ Γ e).map .res
+  | .some e => (check W S Γ e).map .opt
+  | .ok e => (check W S Γ e).map .res
   | .err t e =>
-    match check W ρ Γ e with
+    match check W S Γ e with
     | some .str => some (.res t)
     | _ => none
   | .pair a b =>
-    match check W ρ Γ a, check W ρ Γ b with
+    match check W S Γ a, check W S Γ b with
     | some s, some t => some (.pair s t)
     | _, _ => none
   | .fst e =>
-    match check W ρ Γ e with
+    match check W S Γ e with
     | some (.pair s _) => some s
     | _ => none
   | .snd e =>
-    match check W ρ Γ e with
+    match check W S Γ e with
     | some (.pair _ t) => some t
     | _ => none
   | .matchE e arms =>
-    match check W ρ Γ e with
+    match check W S Γ e with
     | some s =>
       if exhausts W (deepest arms.pats + 1) arms.pats .wild s && allReached W s [] arms.pats then
-        match checkArms W ρ Γ s arms with
+        match checkArms W S Γ s arms with
         | some (some t) => some t
         | _ => none
       else none
     | none => none
   | .orElse e d =>
-    match check W ρ Γ e, check W ρ Γ d with
+    match check W S Γ e, check W S Γ d with
     | some (.opt s), some t => if s = t then some s else none
     | some (.res s), some t => if s = t then some s else none
     | _, _ => none
   | .prop e =>
-    match ρ, check W ρ Γ e with
+    match S.ret, check W S Γ e with
     | some (.res _), some (.res t) => some t
     | _, _ => none
-  | .call f e =>
-    match W.fns[f]?, check W ρ Γ e with
-    | some g, some t => if g.param = t then some g.ret else none
+  | .call f ts e =>
+    match W.fns[f]?, check W S Γ e with
+    | some g, some t =>
+      if (payload g.params).sub (inst ts) = t ∧ boundsOk W S g ts then some (g.ret.sub (inst ts)) else none
     | _, _ => none
   | .nil t => some (.list t)
   | .cons a b =>
-    match check W ρ Γ a, check W ρ Γ b with
+    match check W S Γ a, check W S Γ b with
     | some s, some (.list t) => if s = t then some (.list t) else none
     | _, _ => none
   | .len e =>
-    match check W ρ Γ e with
+    match check W S Γ e with
     | some (.list _) => some .int
     | _ => none
   | .get e i =>
-    match check W ρ Γ e, check W ρ Γ i with
+    match check W S Γ e, check W S Γ i with
     | some (.list t), some .int => some (.opt t)
     | _, _ => none
   | .map e f =>
-    match check W ρ Γ e, check W ρ Γ f with
+    match check W S Γ e, check W S Γ f with
     | some (.list t), some (.fn a b) => if t = a then some (.list b) else none
     | _, _ => none
   | .filter e f =>
-    match check W ρ Γ e, check W ρ Γ f with
+    match check W S Γ e, check W S Γ f with
     | some (.list t), some (.fn a .bool) => if t = a then some (.list t) else none
     | _, _ => none
-  | .data k c e =>
-    match W.caseTy k c, check W ρ Γ e with
-    | some s, some t => if s = t then some (.data k) else none
+  | .mapVals e f =>
+    match check W S Γ e, check W S Γ f with
+    | some (.dict k t), some (.fn a b) => if t = a then some (.dict k b) else none
+    | _, _ => none
+  | .sift e f =>
+    match check W S Γ e, check W S Γ f with
+    | some (.dict k t), some (.fn a .bool) => if .pair k t = a then some (.dict k t) else none
+    | _, _ => none
+  | .data k c a b e =>
+    match W.caseTy k c a b, check W S Γ e with
+    | some s, some t => if s = t then some (.data k a b) else none
     | _, _ => none
   | .field e i n =>
-    match check W ρ Γ e with
-    | some (.data k) =>
-      match W.recordTys k with
+    match check W S Γ e with
+    | some (.data k a b) =>
+      match W.recordTys k a b with
       | some ts => if ts.length = n then ts[i]? else none
       | none => none
     | _ => none
   | .update e i n v =>
-    match check W ρ Γ e, check W ρ Γ v with
-    | some (.data k), some t =>
-      match W.recordTys k with
-      | some ts => if ts.length = n ∧ ts[i]? = some t then some (.data k) else none
+    match check W S Γ e, check W S Γ v with
+    | some (.data k a b), some t =>
+      match W.recordTys k a b with
+      | some ts => if ts.length = n ∧ ts[i]? = some t then some (.data k a b) else none
       | none => none
     | _, _ => none
-  | .lam a body => (check W none (⟨.fixed, a⟩ :: captured Γ) body).map (.fn a)
+  | .lam a body => (check W { S with ret := none } (⟨.fixed, a⟩ :: captured Γ) body).map (.fn a)
   | .app f e =>
-    match check W ρ Γ f, check W ρ Γ e with
+    match check W S Γ f, check W S Γ e with
     | some (.fn a b), some t => if a = t then some b else none
     | _, _ => none
-def checkArms (W : World) (ρ : Option Ty) (Γ : Ctx) (s : Ty) : Arms → Option (Option Ty)
+def checkArms (W : World) (S : Scope) (Γ : Ctx) (s : Ty) : Arms → Option (Option Ty)
   | .nil => some none
   | .cons p e rest =>
     match patTy W p s with
     | some bs =>
-      match check W ρ (fixed bs ++ Γ) e, checkArms W ρ Γ s rest with
+      match check W S (fixed bs ++ Γ) e, checkArms W S Γ s rest with
       | some t, some none => some (some t)
       | some t, some (some u) => if t = u then some (some t) else none
       | _, _ => none
@@ -451,7 +634,7 @@ def checkArms (W : World) (ρ : Option Ty) (Γ : Ctx) (s : Ty) : Arms → Option
 end
 
 def fnOk (W : World) (f : Fn) : Bool :=
-  decide (check W (some f.ret) [⟨.fixed, f.param⟩] f.body = some f.ret)
+  decide (check W ⟨some f.ret, f.eq, f.key⟩ (fixed f.params) f.body = some f.ret)
 
 def FnsOk (W : World) : Prop := ∀ (k : Nat) (f : Fn), W.fns[k]? = some f → fnOk W f = true
 
@@ -484,7 +667,22 @@ def opEval : Op → Val → Val → Option (Option Val)
   | .eq, a, b => some (some (.bool (same a b)))
   | .ne, a, b => some (some (.bool (!same a b)))
   | .lt, .int a, .int b => some (some (.bool (decide (a < b))))
+  | .look, .dict d, k =>
+    match lookIn k d with
+    | some v => some (some (.some v))
+    | none => some (some .none)
+  | .has, .dict d, k => some (some (.bool (lookIn k d).isSome))
+  | .drop, .dict d, k => some (some (.dict (dropIn k d)))
+  | .put, .dict d, .pair k v => some (some (.dict (putIn k v d)))
   | _, _, _ => none
+
+def unEval : Un → Val → Option Val
+  | .build, v => some (.dict (buildFrom v .nil))
+  | .keys, .dict d => some (keysOf d)
+  | .vals, .dict d => some (valsOf d)
+  | .entries, .dict d => some d
+  | .size, .dict d => some (.int (wrap d.count))
+  | _, _ => none
 
 mutual
 def eval (W : World) : Nat → Heap → Val → Expr → Out
@@ -509,6 +707,11 @@ def eval (W : World) : Nat → Heap → Val → Expr → Out
       match opEval o x y with
       | some (some v) => .val h v
       | some none => .abort
+      | none => .stuck
+    | .un o e =>
+      (eval W n h env e).bind fun h v =>
+      match unEval o v with
+      | some w => .val h w
       | none => .stuck
     | .and a b =>
       (eval W n h env a).bind fun h x =>
@@ -582,10 +785,10 @@ def eval (W : World) : Nat → Heap → Val → Expr → Out
       | .ok x => .val h x
       | .err s => .early h (.err s)
       | _ => .stuck
-    | .call f e =>
+    | .call f _ e =>
       (eval W n h env e).bind fun h v =>
       match W.fns[f]? with
-      | some g => (eval W n h (.cons v .nil) g.body).returned
+      | some g => (eval W n h (Val.push (spread g.params.length v) .nil) g.body).returned
       | none => .stuck
     | .nil _ => .val h .nil
     | .cons a b =>
@@ -607,7 +810,17 @@ def eval (W : World) : Nat → Heap → Val → Expr → Out
       (eval W n h env e).bind fun h v => (eval W n h env f).bind fun h g => mapV W n h g v
     | .filter e f =>
       (eval W n h env e).bind fun h v => (eval W n h env f).bind fun h g => filterV W n h g v
-    | .data k c e => (eval W n h env e).bind fun h v => .val h (.data k c v)
+    | .mapVals e f =>
+      (eval W n h env e).bind fun h v => (eval W n h env f).bind fun h g =>
+      match v with
+      | .dict d => (mapV W n h g (valsOf d)).bind fun h r => .val h (.dict (rezip d r))
+      | _ => .stuck
+    | .sift e f =>
+      (eval W n h env e).bind fun h v => (eval W n h env f).bind fun h g =>
+      match v with
+      | .dict d => (filterV W n h g d).bind fun h r => .val h (.dict r)
+      | _ => .stuck
+    | .data k c _ _ e => (eval W n h env e).bind fun h v => .val h (.data k c v)
     | .field e i m =>
       (eval W n h env e).bind fun h v =>
       match v with
@@ -681,9 +894,11 @@ abbrev Store := List Ty
   | .pair a b, .ty (.pair s t) => fits W Ψ a (.ty s) ∧ fits W Ψ b (.ty t)
   | .nil, .ty (.list _) => True
   | .cons v w, .ty (.list t) => fits W Ψ v (.ty t) ∧ fits W Ψ w (.ty (.list t))
-  | .data k c v, .ty (.data j) => k = j ∧ ∃ t, W.caseTy k c = some t ∧ fits W Ψ v (.ty t)
+  | .data k c v, .ty (.data j a b) => k = j ∧ ∃ t, W.caseTy k c a b = some t ∧ fits W Ψ v (.ty t)
+  | .dict d, .ty (.dict k v) => fits W Ψ d (.ty (.list (.pair k v)))
   | .clo env body, .ty (.fn a b) =>
-    ∃ Γ, fits W Ψ env (.env Γ) ∧ check W none (⟨.fixed, a⟩ :: Γ) body = some b
+    ∃ (Γ : Ctx) (S : Scope) (σ : Nat → Ty) (a' b' : Ty), S.ret = none ∧ a'.sub σ = a ∧ b'.sub σ = b ∧
+      fits W Ψ env (.env (Ctx.inst σ Γ)) ∧ check W S (⟨.fixed, a'⟩ :: Γ) body = some b'
   | .nil, .env [] => True
   | .cons v w, .env (s :: Γ) =>
     ((s.mode = .fixed ∧ fits W Ψ v (.ty s.ty)) ∨
@@ -735,8 +950,11 @@ theorem fits_grows {W : World} {Ψ Ψ' : Store} (g : Grows Ψ Ψ') :
   | clo env body ih => intro s h; cases s with
     | ty t =>
       cases t <;> simp at h ⊢
-      obtain ⟨Γ, he, hb⟩ := h
-      exact ⟨Γ, ih _ he, hb⟩
+      obtain ⟨Γ, S, σ, a, b, hs, ha, hb, he, hc⟩ := h
+      exact ⟨Γ, S, σ, a, b, hs, ha, hb, ih _ he, hc⟩
+    | env Γ => simp at h
+  | dict d ih => intro s h; cases s with
+    | ty t => cases t <;> simp at h ⊢; exact ih _ h
     | env Γ => simp at h
   | nil => intro s h; cases s with
     | ty t => cases t <;> simp at h ⊢
@@ -888,8 +1106,8 @@ theorem Binds.append {W : World} {Ψ : Store} {ts us : List Ty} {vs ws : List Va
     rw [List.getElem?_append_right (by rw [← a.size]; omega), ← a.size] at ht
     exact b.each _ v t hv ht
 
-theorem patMatch_ok {W : World} {Ψ : Store} : ∀ (p : Pat) (t : Ty) (v : Val) (ts : List Ty) (vs : List Val),
-    patTy W p t = some ts → fits W Ψ v (.ty t) → patMatch p v = some vs → Binds W Ψ ts vs := by
+theorem patMatch_ok {W : World} {Ψ : Store} {σ : Nat → Ty} : ∀ (p : Pat) (t : Ty) (v : Val) (ts : List Ty) (vs : List Val),
+    patTy W p t = some ts → fits W Ψ v (.ty (t.sub σ)) → patMatch p v = some vs → Binds W Ψ (ts.map (·.sub σ)) vs := by
   intro p
   induction p with
   | wild => intro t v ts vs h _ m; simp [patTy] at h; simp [patMatch] at m; subst h m; exact .nil
@@ -947,14 +1165,14 @@ theorem patMatch_ok {W : World} {Ψ : Store} : ∀ (p : Pat) (t : Ty) (v : Val) 
     cases v <;> simp [patMatch] at m
     obtain ⟨a, b, ha, hb, rfl⟩ := joined_eq h
     obtain ⟨c, d, hc, hd, rfl⟩ := joined_eq m
-    exact (ihp _ _ _ _ ha hv.1 hc).append (ihq _ _ _ _ hb hv.2 hd)
+    rw [List.map_append]; exact (ihp _ _ _ _ ha hv.1 hc).append (ihq _ _ _ _ hb hv.2 hd)
   | cons p q ihp ihq =>
     intro t v ts vs h hv m
     cases t <;> simp [patTy] at h
     cases v <;> simp [patMatch] at m
     obtain ⟨a, b, ha, hb, rfl⟩ := joined_eq h
     obtain ⟨c, d, hc, hd, rfl⟩ := joined_eq m
-    exact (ihp _ _ _ _ ha hv.1 hc).append (ihq _ _ _ _ hb hv.2 hd)
+    rw [List.map_append]; exact (ihp _ _ _ _ ha hv.1 hc).append (ihq (.list _) _ _ _ hb hv.2 hd)
   | ctor k c p ih =>
     intro t v ts vs h hv m
     cases t <;> simp [patTy] at h
@@ -962,8 +1180,11 @@ theorem patMatch_ok {W : World} {Ψ : Store} : ∀ (p : Pat) (t : Ty) (v : Val) 
     obtain ⟨_, h⟩ := h
     obtain ⟨⟨rfl, rfl⟩, m⟩ := m
     obtain ⟨_, s, hs, hv⟩ := hv
-    simp only [hs] at h
-    exact ih _ _ _ _ h hv m
+    split at h
+    · rename_i u hu
+      rw [caseTy_sub σ hu] at hs; cases hs
+      exact ih _ _ _ _ h hv m
+    · simp at h
 
 theorem covers_match : ∀ (p s : Pat) (v : Val), covers p s = true →
     (patMatch s v).isSome → (patMatch p v).isSome := by
@@ -1012,14 +1233,14 @@ theorem covers_match : ∀ (p s : Pat) (v : Val), covers p s = true →
     · rename_i e; rw [if_pos e]; exact ih _ _ h m
     · simp at m
 
-theorem refine_total {W : World} {Ψ : Store} : ∀ (s : Pat) (t : Ty) (v : Val), fits W Ψ v (.ty t) →
+theorem refine_total {W : World} {Ψ : Store} {σ : Nat → Ty} : ∀ (s : Pat) (t : Ty) (v : Val), fits W Ψ v (.ty (t.sub σ)) →
     (patMatch s v).isSome → ∃ r ∈ refine W s t, (patMatch r v).isSome := by
   intro s
   induction s with
   | wild =>
     intro t v hv m
     cases t with
-    | data k =>
+    | data k a b =>
       cases v <;> simp at hv
       rename_i j c v
       obtain ⟨rfl, t, ht, _⟩ := hv
@@ -1029,26 +1250,39 @@ theorem refine_total {W : World} {Ψ : Store} : ∀ (s : Pat) (t : Ty) (v : Val)
       refine ⟨.ctor j c .wild, List.mem_map.mpr ⟨c, ?_, rfl⟩, by simp [patMatch]⟩
       exact List.mem_range.mpr (List.getElem?_eq_some_iff.mp hts).1
     | fn a b => exact ⟨.wild, by simp [refine], m⟩
+    | dict a b => exact ⟨.wild, by simp [refine], m⟩
+    | tv i => exact ⟨.wild, by simp [refine], m⟩
     | _ => cases v <;> simp [refine, patMatch, joined] at hv ⊢
   | some p ih =>
     intro t v hv m
-    cases t <;> cases v <;> simp [patMatch] at hv m
+    by_cases ht : ∃ i, t = .tv i
+    · obtain ⟨i, rfl⟩ := ht; exact ⟨_, by simp [refine], m⟩
+    cases t <;> first | exact (ht ⟨_, rfl⟩).elim | skip
+    all_goals cases v <;> simp [patMatch] at hv m
     obtain ⟨r, hr, hm⟩ := ih _ _ hv m
     exact ⟨.some r, List.mem_map.mpr ⟨r, hr, rfl⟩, by simpa [patMatch] using hm⟩
   | ok p ih =>
     intro t v hv m
-    cases t <;> cases v <;> simp [patMatch] at hv m
+    by_cases ht : ∃ i, t = .tv i
+    · obtain ⟨i, rfl⟩ := ht; exact ⟨_, by simp [refine], m⟩
+    cases t <;> first | exact (ht ⟨_, rfl⟩).elim | skip
+    all_goals cases v <;> simp [patMatch] at hv m
     obtain ⟨r, hr, hm⟩ := ih _ _ hv m
     exact ⟨.ok r, List.mem_map.mpr ⟨r, hr, rfl⟩, by simpa [patMatch] using hm⟩
   | err p ih =>
     intro t v hv m
-    cases t <;> cases v <;> simp [patMatch] at hv m
+    by_cases ht : ∃ i, t = .tv i
+    · obtain ⟨i, rfl⟩ := ht; exact ⟨_, by simp [refine], m⟩
+    cases t <;> first | exact (ht ⟨_, rfl⟩).elim | skip
+    all_goals cases v <;> simp [patMatch] at hv m
     obtain ⟨r, hr, hm⟩ := ih .str (.str _) trivial m
     exact ⟨.err r, List.mem_map.mpr ⟨r, hr, rfl⟩, by simpa [patMatch] using hm⟩
   | pair p q ihp ihq =>
     intro t v hv m
+    by_cases ht : ∃ i, t = .tv i
+    · obtain ⟨i, rfl⟩ := ht; exact ⟨_, by simp [refine], m⟩
     cases v <;> simp only [patMatch] at m <;> try simp at m
-    cases t <;> simp at hv
+    cases t <;> first | exact (ht ⟨_, rfl⟩).elim | simp at hv
     rw [joined_some, Bool.and_eq_true] at m
     obtain ⟨r, hr, hra⟩ := ihp _ _ hv.1 m.1
     obtain ⟨u, hu, hub⟩ := ihq _ _ hv.2 m.2
@@ -1057,30 +1291,39 @@ theorem refine_total {W : World} {Ψ : Store} : ∀ (s : Pat) (t : Ty) (v : Val)
     exact ⟨r, hr, u, hu, rfl⟩
   | cons p q ihp ihq =>
     intro t v hv m
+    by_cases ht : ∃ i, t = .tv i
+    · obtain ⟨i, rfl⟩ := ht; exact ⟨_, by simp [refine], m⟩
     cases v <;> simp only [patMatch] at m <;> try simp at m
-    cases t <;> simp at hv
+    cases t <;> first | exact (ht ⟨_, rfl⟩).elim | simp at hv
     rw [joined_some, Bool.and_eq_true] at m
     obtain ⟨r, hr, hra⟩ := ihp _ _ hv.1 m.1
-    obtain ⟨u, hu, hub⟩ := ihq _ _ hv.2 m.2
+    obtain ⟨u, hu, hub⟩ := ihq (.list _) _ hv.2 m.2
     refine ⟨.cons r u, ?_, by simp only [patMatch, joined_some, hra, hub, Bool.and_self]⟩
     simp only [refine, List.mem_flatMap, List.mem_map]
     exact ⟨r, hr, u, hu, rfl⟩
   | ctor k c p ih =>
     intro t v hv m
+    by_cases ht : ∃ i, t = .tv i
+    · obtain ⟨i, rfl⟩ := ht; exact ⟨_, by simp [refine], m⟩
     cases v <;> simp only [patMatch] at m <;> try simp at m
-    cases t <;> simp at hv
+    cases t <;> first | exact (ht ⟨_, rfl⟩).elim | simp at hv
     split at m <;> try simp at m
     rename_i e
     obtain ⟨rfl, rfl⟩ := e
+    rename_i a b
     obtain ⟨_, s, hs, hv⟩ := hv
-    obtain ⟨r, hr, hm⟩ := ih _ _ hv m
-    refine ⟨.ctor k c r, ?_, by simpa [patMatch] using hm⟩
-    simp only [refine, hs]
-    exact List.mem_map.mpr ⟨r, hr, rfl⟩
+    cases hu : W.caseTy k c a b with
+    | none => exact ⟨.ctor k c p, by simp [refine, hu], by simpa [patMatch] using m⟩
+    | some u =>
+      rw [caseTy_sub σ hu] at hs; cases hs
+      obtain ⟨r, hr, hm⟩ := ih _ _ hv m
+      refine ⟨.ctor k c r, ?_, by simpa [patMatch] using hm⟩
+      simp only [refine, hu]
+      exact List.mem_map.mpr ⟨r, hr, rfl⟩
   | _ => intro t v _ m; exact ⟨_, by simp [refine], m⟩
 
-theorem exhausts_match {W : World} {Ψ : Store} : ∀ (fuel : Nat) (arms : List Pat) (s : Pat) (t : Ty) (v : Val),
-    exhausts W fuel arms s t = true → fits W Ψ v (.ty t) → (patMatch s v).isSome →
+theorem exhausts_match {W : World} {Ψ : Store} {σ : Nat → Ty} : ∀ (fuel : Nat) (arms : List Pat) (s : Pat) (t : Ty) (v : Val),
+    exhausts W fuel arms s t = true → fits W Ψ v (.ty (t.sub σ)) → (patMatch s v).isSome →
     ∃ p ∈ arms, (patMatch p v).isSome := by
   intro fuel
   induction fuel with
@@ -1119,8 +1362,8 @@ theorem bare_match : ∀ (p : Pat) (v : Val), (patMatch p.bare v).isSome = (patM
     rw [joined_some, joined_some, ihp, ihq]
   | _ => intro v; cases v <;> simp [Pat.bare, patMatch]
 
-theorem dead_arm_never_first {W : World} {Ψ : Store} {before : List Pat} {p : Pat} {s : Ty} {v : Val}
-    (h : dead W before p s = true) (hv : fits W Ψ v (.ty s)) (hm : (patMatch p v).isSome) :
+theorem dead_arm_never_first {W : World} {Ψ : Store} {σ : Nat → Ty} {before : List Pat} {p : Pat} {s : Ty} {v : Val}
+    (h : dead W before p s = true) (hv : fits W Ψ v (.ty (s.sub σ))) (hm : (patMatch p v).isSome) :
     ∃ q ∈ before, (patMatch q v).isSome :=
   exhausts_match _ _ _ _ _ h hv (by rw [bare_match]; exact hm)
 
@@ -1135,11 +1378,11 @@ theorem pick_some : ∀ (arms : Arms) (v : Val), (∃ p ∈ arms.pats, (patMatch
       apply pick_some rest v
       simpa [Arms.pats, hp] using h
 
-theorem pick_checked {W : World} {Ψ : Store} {ρ : Option Ty} {Γ : Ctx} {s : Ty} {v : Val}
-    (hv : fits W Ψ v (.ty s)) :
+theorem pick_checked {W : World} {Ψ : Store} {S : Scope} {σ : Nat → Ty} {Γ : Ctx} {s : Ty} {v : Val}
+    (hv : fits W Ψ v (.ty (s.sub σ))) :
     ∀ (arms : Arms) (t : Ty) (vs : List Val) (e : Expr),
-      checkArms W ρ Γ s arms = some (some t) → arms.pick v = some (vs, e) →
-      ∃ ts, Binds W Ψ ts vs ∧ check W ρ (fixed ts ++ Γ) e = some t
+      checkArms W S Γ s arms = some (some t) → arms.pick v = some (vs, e) →
+      ∃ ts, Binds W Ψ (ts.map (·.sub σ)) vs ∧ check W S (fixed ts ++ Γ) e = some t
   | .nil, t, vs, e, h, _ => by simp [checkArms] at h
   | .cons p e rest, t, vs, e', h, hp => by
     simp only [checkArms] at h
@@ -1231,26 +1474,142 @@ theorem setNth_ok {W : World} {Ψ : Store} : ∀ {ts : List Ty} {v w : Val} {i :
         obtain ⟨x, hx, hf⟩ := ih hv.2 (by simpa using ht) hw
         exact ⟨.pair _ x, by simp only [List.length_cons] at hx ⊢; simp only [setNthOf, hx, Option.map_some], hv.1, hf⟩
 
-theorem record_payload {W : World} {Ψ : Store} {k c : Nat} {ts : List Ty} {v : Val}
-    (hr : W.recordTys k = some ts) (one : ∀ d, W.decls[k]? = some d → d.isRecord = true → d.cases.length = 1)
-    {t : Ty} (ht : W.caseTy k c = some t) (hv : fits W Ψ v (.ty t)) : c = 0 ∧ fits W Ψ v (.ty (payload ts)) := by
+theorem record_payload {W : World} {Ψ : Store} {k c : Nat} {a b : Ty} {ts : List Ty} {v : Val}
+    (hr : W.recordTys k a b = some ts) (one : ∀ d, W.decls[k]? = some d → d.isRecord = true → d.cases.length = 1)
+    {t : Ty} (ht : W.caseTy k c a b = some t) (hv : fits W Ψ v (.ty t)) :
+    c = 0 ∧ t = payload ts ∧ fits W Ψ v (.ty (payload ts)) := by
   simp only [World.recordTys, Option.bind_eq_some_iff] at hr
   obtain ⟨d, hd, hr⟩ := hr
   split at hr
   · rename_i hrec
-    simp only [World.caseTy, hd, Option.bind_some, Option.map_eq_some_iff] at ht
+    simp only [World.caseTy, hd, Option.bind_some, Option.map_eq_some_iff] at ht hr
     obtain ⟨us, hus, rfl⟩ := ht
+    obtain ⟨ws, hws, rfl⟩ := hr
     have hc := (List.getElem?_eq_some_iff.mp hus).1
     rw [one d hd hrec] at hc
     have : c = 0 := by omega
     subst this
-    rw [hr] at hus; cases hus
-    exact ⟨rfl, hv⟩
+    rw [hws] at hus; cases hus
+    rw [payload_sub]
+    exact ⟨rfl, rfl, hv⟩
   · simp at hr
 
-theorem opEval_ok {W : World} {Ψ : Store} {o : Op} {s t u : Ty} {x y : Val} (h : opTy o s t = some u)
-    (hx : fits W Ψ x (.ty s)) (hy : fits W Ψ y (.ty t)) :
-    opEval o x y = some none ∨ ∃ v, opEval o x y = some (some v) ∧ fits W Ψ v (.ty u) := by
+theorem spread_ok {W : World} {Ψ : Store} : ∀ {ts : List Ty} {v : Val},
+    fits W Ψ v (.ty (payload ts)) → Binds W Ψ ts (spread ts.length v)
+  | [], _, _ => .nil
+  | [t], v, h => ⟨rfl, by
+      intro i w s hw hs
+      cases i with
+      | zero => simp [spread] at hw hs; subst hw hs; exact h
+      | succ i => simp at hs⟩
+  | t :: u :: ts, v, h => by
+    cases v <;> simp [payload] at h
+    have rest := spread_ok (ts := u :: ts) h.2
+    refine ⟨by simpa [spread] using rest.size, ?_⟩
+    intro i w s hw hs
+    cases i with
+    | zero => simp [spread] at hw hs; subst hw hs; exact h.1
+    | succ i => exact rest.each i w s (by simpa [spread] using hw) (by simpa using hs)
+
+abbrev Entries (W : World) (Ψ : Store) (k v : Ty) (d : Val) : Prop := fits W Ψ d (.ty (.list (.pair k v)))
+
+theorem look_ok {W : World} {Ψ : Store} {a b : Ty} {k u : Val} : ∀ {d : Val},
+    Entries W Ψ a b d → lookIn k d = some u → fits W Ψ u (.ty b) := by
+  intro d
+  induction d with
+  | cons v w _ ih =>
+    intro h hl
+    cases v <;> simp at h
+    simp only [lookIn] at hl
+    split at hl
+    · cases hl; exact h.1.2
+    · exact ih h.2 hl
+  | _ => intro _ hl; simp [lookIn] at hl
+
+theorem drop_ok {W : World} {Ψ : Store} {a b : Ty} {k : Val} : ∀ {d : Val},
+    Entries W Ψ a b d → Entries W Ψ a b (dropIn k d) := by
+  intro d
+  induction d with
+  | cons v w _ ih =>
+    intro h
+    cases v <;> simp at h
+    simp only [dropIn]
+    split
+    · exact h.2
+    · exact ⟨h.1, ih h.2⟩
+  | _ => intro h; exact h
+
+theorem put_ok {W : World} {Ψ : Store} {a b : Ty} {k u : Val} (hk : fits W Ψ k (.ty a)) (hu : fits W Ψ u (.ty b)) :
+    ∀ {d : Val}, Entries W Ψ a b d → Entries W Ψ a b (putIn k u d) := by
+  intro d
+  induction d with
+  | cons v w _ ih =>
+    intro h
+    cases v <;> simp at h
+    simp only [putIn]
+    split
+    · exact ⟨⟨h.1.1, hu⟩, h.2⟩
+    · exact ⟨h.1, ih h.2⟩
+  | _ => intro _; exact ⟨⟨hk, hu⟩, trivial⟩
+
+theorem build_ok {W : World} {Ψ : Store} {a b : Ty} : ∀ {w d : Val},
+    Entries W Ψ a b w → Entries W Ψ a b d → Entries W Ψ a b (buildFrom w d) := by
+  intro w
+  induction w with
+  | cons v w _ ih =>
+    intro d h hd
+    cases v <;> simp at h
+    exact ih h.2 (put_ok h.1.1 h.1.2 hd)
+  | _ => intro d _ hd; exact hd
+
+theorem keys_ok {W : World} {Ψ : Store} {a b : Ty} : ∀ {d : Val},
+    Entries W Ψ a b d → fits W Ψ (keysOf d) (.ty (.list a)) := by
+  intro d
+  induction d with
+  | cons v w _ ih => intro h; cases v <;> simp at h; exact ⟨h.1.1, ih h.2⟩
+  | _ => intro _; trivial
+
+theorem vals_ok {W : World} {Ψ : Store} {a b : Ty} : ∀ {d : Val},
+    Entries W Ψ a b d → fits W Ψ (valsOf d) (.ty (.list b)) := by
+  intro d
+  induction d with
+  | cons v w _ ih => intro h; cases v <;> simp at h; exact ⟨h.1.2, ih h.2⟩
+  | _ => intro _; trivial
+
+theorem rezip_ok {W : World} {Ψ : Store} {a b c : Ty} : ∀ {d r : Val},
+    Entries W Ψ a b d → fits W Ψ r (.ty (.list c)) → Entries W Ψ a c (rezip d r) := by
+  intro d
+  induction d with
+  | cons v w _ ih =>
+    intro r h hr
+    cases v <;> simp at h
+    cases r <;> simp at hr
+    · trivial
+    · exact ⟨⟨h.1.1, hr.1⟩, ih h.2 hr.2⟩
+  | _ => intro r _ _; trivial
+
+theorem unEval_ok {W : World} {S : Scope} {Ψ : Store} {σ : Nat → Ty} {o : Un} {s u : Ty} {x : Val}
+    (h : unTy W S o s = some u) (hx : fits W Ψ x (.ty (s.sub σ))) :
+    ∃ v, unEval o x = some v ∧ fits W Ψ v (.ty (u.sub σ)) := by
+  cases o
+  case build =>
+    cases s <;> simp [unTy] at h
+    rename_i s
+    cases s <;> simp at h
+    obtain ⟨_, rfl⟩ := h
+    exact ⟨_, rfl, build_ok hx trivial⟩
+  all_goals
+    cases s <;> simp [unTy] at h
+    subst h
+    cases x <;> simp at hx
+  case keys => exact ⟨_, rfl, keys_ok hx⟩
+  case vals => exact ⟨_, rfl, vals_ok hx⟩
+  case entries => exact ⟨_, rfl, hx⟩
+  case size => exact ⟨_, rfl, wrap_in_range _⟩
+
+theorem opEval_ok {W : World} {S : Scope} {Ψ : Store} {σ : Nat → Ty} {o : Op} {s t u : Ty} {x y : Val}
+    (h : opTy W S o s t = some u) (hx : fits W Ψ x (.ty (s.sub σ))) (hy : fits W Ψ y (.ty (t.sub σ))) :
+    opEval o x y = some none ∨ ∃ v, opEval o x y = some (some v) ∧ fits W Ψ v (.ty (u.sub σ)) := by
   cases o
   case eq => simp [opTy] at h; obtain ⟨_, rfl⟩ := h; exact .inr ⟨_, rfl, trivial⟩
   case ne => simp [opTy] at h; obtain ⟨_, rfl⟩ := h; exact .inr ⟨_, rfl, trivial⟩
@@ -1263,6 +1622,31 @@ theorem opEval_ok {W : World} {Ψ : Store} {o : Op} {s t u : Ty} {x y : Val} (h 
     · obtain ⟨rfl, rfl⟩ := h
       refine .inr ⟨x.append y, ?_, append_ok hy hx⟩
       cases x <;> simp at hx <;> rfl
+  case look =>
+    cases s <;> simp [opTy] at h
+    obtain ⟨_, rfl⟩ := h
+    cases x <;> simp at hx
+    rename_i d
+    simp only [opEval]
+    cases hl : lookIn y d with
+    | none => exact .inr ⟨_, rfl, trivial⟩
+    | some v => exact .inr ⟨_, rfl, (show fits W Ψ v _ from look_ok hx hl)⟩
+  case has =>
+    cases s <;> simp [opTy] at h
+    obtain ⟨_, rfl⟩ := h
+    cases x <;> simp at hx
+    exact .inr ⟨_, rfl, trivial⟩
+  case drop =>
+    cases s <;> simp [opTy] at h
+    obtain ⟨_, rfl⟩ := h
+    cases x <;> simp at hx
+    exact .inr ⟨_, rfl, drop_ok hx⟩
+  case put =>
+    cases s <;> cases t <;> simp [opTy] at h
+    obtain ⟨⟨⟨rfl, rfl⟩, _⟩, rfl⟩ := h
+    cases x <;> simp at hx
+    cases y <;> simp at hy
+    exact .inr ⟨_, rfl, put_ok hy.1 hy.2 hx⟩
   all_goals
     cases s <;> cases t <;> simp [opTy] at h
     subst h
@@ -1277,28 +1661,36 @@ theorem opEval_ok {W : World} {Ψ : Store} {o : Op} {s t u : Ty} {x y : Val} (h 
     | exact .inr ⟨_, rfl, wrap_in_range _⟩
     | exact .inr ⟨_, rfl, trivial⟩
 
-def declOk (d : Decl) : Bool := (!d.isRecord || decide (d.cases.length = 1)) && d.cases.all (·.all Ty.noFn)
+def anyVar : Scope := ⟨none, [true, true], [true, true]⟩
+
+def World.keyed (W : World) (k : Nat) (d : Decl) : Bool :=
+  d.cases.all (·.all (Ty.keyOk (W.decls.set k { d with key := true }) anyVar))
+
+def World.declOk (W : World) (k : Nat) (d : Decl) : Bool :=
+  (!d.isRecord || decide (d.cases.length = 1)) && d.cases.all (·.all (Ty.eqOk anyVar)) && d.key == W.keyed k d
 
 def DeclsOk (W : World) : Prop :=
   ∀ (k : Nat) (d : Decl), W.decls[k]? = some d → d.isRecord = true → d.cases.length = 1
 
 structure Sound (W : World) (n : Nat) : Prop where
-  eval : ∀ (ρ : Option Ty) (Γ : Ctx) (Ψ : Store) (h : Heap) (env : Val) (e : Expr) (t : Ty),
-    check W ρ Γ e = some t → HeapOk W Ψ h → fits W Ψ env (.env Γ) → Good W Ψ ρ t (eval W n h env e)
+  eval : ∀ (S : Scope) (σ : Nat → Ty) (Γ : Ctx) (Ψ : Store) (h : Heap) (env : Val) (e : Expr) (t : Ty),
+    check W S Γ e = some t → HeapOk W Ψ h → fits W Ψ env (.env (Ctx.inst σ Γ)) →
+    Good W Ψ (S.ret.map (·.sub σ)) (t.sub σ) (eval W n h env e)
   map : ∀ (ρ : Option Ty) (Ψ : Store) (h : Heap) (g v : Val) (a b : Ty),
     HeapOk W Ψ h → fits W Ψ g (.ty (.fn a b)) → fits W Ψ v (.ty (.list a)) →
     Good W Ψ ρ (.list b) (mapV W n h g v)
   filter : ∀ (ρ : Option Ty) (Ψ : Store) (h : Heap) (g v : Val) (a : Ty),
     HeapOk W Ψ h → fits W Ψ g (.ty (.fn a .bool)) → fits W Ψ v (.ty (.list a)) →
     Good W Ψ ρ (.list a) (filterV W n h g v)
-  each : ∀ (ρ : Option Ty) (Γ : Ctx) (Ψ : Store) (h : Heap) (env : Val) (l : Nat) (e : Expr) (v : Val) (a s : Ty),
-    check W ρ (⟨.fixed, a⟩ :: Γ) e = some s → HeapOk W Ψ h → fits W Ψ env (.env Γ) → Ψ[l]? = some s →
-    fits W Ψ v (.ty (.list a)) → Good W Ψ ρ .unit (eachV W n h env l e v)
+  each : ∀ (S : Scope) (σ : Nat → Ty) (Γ : Ctx) (Ψ : Store) (h : Heap) (env : Val) (l : Nat) (e : Expr) (v : Val) (a s : Ty),
+    check W S (⟨.fixed, a⟩ :: Γ) e = some s → HeapOk W Ψ h → fits W Ψ env (.env (Ctx.inst σ Γ)) →
+    Ψ[l]? = some (s.sub σ) → fits W Ψ v (.ty (.list (a.sub σ))) →
+    Good W Ψ (S.ret.map (·.sub σ)) .unit (eachV W n h env l e v)
 
 theorem env_cell {W : World} {Ψ : Store} {Γ : Ctx} {env : Val} {i : Nat} {s : Ty}
-    (he : fits W Ψ env (.env Γ)) (hs : Γ[i]? = some ⟨.cell, s⟩) :
-    ∃ l, cellAt env i = some (.loc l) ∧ Ψ[l]? = some s := by
-  obtain ⟨v, hv, h⟩ := env_read he hs
+    {σ : Nat → Ty} (he : fits W Ψ env (.env (Ctx.inst σ Γ)))
+    (hs : Γ[i]? = some ⟨.cell, s⟩) : ∃ l, cellAt env i = some (.loc l) ∧ Ψ[l]? = some (s.sub σ) := by
+  obtain ⟨v, hv, h⟩ := env_read he (inst_at hs)
   rcases h with ⟨hm, _⟩ | ⟨_, l, rfl, hl⟩
   · cases hm
   · exact ⟨l, hv, hl⟩
@@ -1311,8 +1703,10 @@ theorem run_closure {W : World} {n : Nat} (ih : Sound W n) {ρ : Option Ty} {Ψ 
     {env v : Val} {body : Expr} {a b : Ty} (hh : HeapOk W Ψ h)
     (hg : fits W Ψ (.clo env body) (.ty (.fn a b))) (hv : fits W Ψ v (.ty a)) :
     Good W Ψ ρ b (eval W n h (.cons v env) body) := by
-  obtain ⟨Γ, he, hb⟩ := hg
-  exact (ih.eval _ _ _ _ _ _ _ hb hh (fits_bound hv he)).sealed
+  obtain ⟨Γ, S, σ, a, b, hs, rfl, rfl, he, hb⟩ := hg
+  have := ih.eval _ σ _ _ _ _ _ _ hb hh (fits_bound hv he)
+  rw [hs] at this
+  exact this.sealed
 
 theorem checked_never_stuck {W : World} (hf : FnsOk W) (hd : DeclsOk W) : ∀ n, Sound W n := by
   intro n
@@ -1344,14 +1738,14 @@ theorem checked_never_stuck {W : World} (hf : FnsOk W) (hd : DeclsOk W) : ∀ n,
         rename_i c; cases c
         · exact .done hh hr
         · exact .done hh ⟨fits_grows g2 _ _ (fits_grows g1 _ _ hv.1), hr⟩
-    · intro ρ Γ Ψ h env l e v a s hc hh he hl hv
+    · intro S σ Γ Ψ h env l e v a s hc hh he hl hv
       cases v <;> simp only [fits] at hv <;> try exact hv.elim
       · simp only [eachV]; exact .done hh trivial
       · simp only [eachV]
-        refine (ih.eval _ _ _ _ _ _ _ hc hh (fits_bound hv.1 he)).bind fun Ψ1 h x g1 hh hx => ?_
-        exact ih.each _ _ _ _ _ _ _ _ _ _ hc (hh.write (g1.at hl) hx) (fits_grows g1 _ _ he) (g1.at hl)
+        refine (ih.eval _ _ _ _ _ _ _ _ hc hh (fits_bound hv.1 he)).bind fun Ψ1 h x g1 hh hx => ?_
+        exact ih.each _ _ _ _ _ _ _ _ _ _ _ hc (hh.write (g1.at hl) hx) (fits_grows g1 _ _ he) (g1.at hl)
           (fits_grows g1 _ _ hv.2)
-    intro ρ Γ Ψ h env e t hc hh he
+    intro S σ Γ Ψ h env e t hc hh he
     cases e with
     | unit => simp [check] at hc; subst hc; exact .done hh trivial
     | int k => simp [check] at hc; obtain ⟨hk, rfl⟩ := hc; exact .done hh hk
@@ -1360,7 +1754,7 @@ theorem checked_never_stuck {W : World} (hf : FnsOk W) (hd : DeclsOk W) : ∀ n,
     | var i =>
       simp only [check, Option.map_eq_some_iff] at hc
       obtain ⟨s, hs, rfl⟩ := hc
-      obtain ⟨v, hv, hr⟩ := env_read he hs
+      obtain ⟨v, hv, hr⟩ := env_read he (inst_at hs)
       simp only [AlmideCore.eval, hv]
       rcases hr with ⟨_, hr⟩ | ⟨_, l, rfl, hl⟩
       · cases v <;> first | (simp at hr; done) | exact .done hh hr
@@ -1371,23 +1765,30 @@ theorem checked_never_stuck {W : World} (hf : FnsOk W) (hd : DeclsOk W) : ∀ n,
       split at hc
       · rename_i s u ha hb
         simp only [AlmideCore.eval]
-        refine (ih.eval _ _ _ _ _ _ _ ha hh he).bind fun Ψ1 h x g1 hh hx => ?_
-        refine (ih.eval _ _ _ _ _ _ _ hb hh (fits_grows g1 _ _ he)).bind fun Ψ2 h y g2 hh hy => ?_
+        refine (ih.eval _ _ _ _ _ _ _ _ ha hh he).bind fun Ψ1 h x g1 hh hx => ?_
+        refine (ih.eval _ _ _ _ _ _ _ _ hb hh (fits_grows g1 _ _ he)).bind fun Ψ2 h y g2 hh hy => ?_
         rcases opEval_ok hc (fits_grows g2 _ _ hx) hy with hr | ⟨v, hr, hv⟩
         · simp only [hr]; trivial
         · simp only [hr]; exact .done hh hv
       · simp at hc
+    | un o e =>
+      simp only [check, Option.bind_eq_some_iff] at hc
+      obtain ⟨s, hs, hc⟩ := hc
+      simp only [AlmideCore.eval]
+      refine (ih.eval _ _ _ _ _ _ _ _ hs hh he).bind fun Ψ1 h v g1 hh hv => ?_
+      obtain ⟨w, hw, hf⟩ := unEval_ok hc hv
+      simp only [hw]; exact .done hh hf
     | and a b =>
       simp only [check] at hc
       split at hc
       · rename_i ha hb
         simp at hc; subst hc
         simp only [AlmideCore.eval]
-        refine (ih.eval _ _ _ _ _ _ _ ha hh he).bind fun Ψ1 h x g1 hh hx => ?_
+        refine (ih.eval _ _ _ _ _ _ _ _ ha hh he).bind fun Ψ1 h x g1 hh hx => ?_
         cases x <;> simp at hx
         rename_i c; cases c
         · exact .done hh trivial
-        · exact ih.eval _ _ _ _ _ _ _ hb hh (fits_grows g1 _ _ he)
+        · exact ih.eval _ _ _ _ _ _ _ _ hb hh (fits_grows g1 _ _ he)
       · simp at hc
     | or a b =>
       simp only [check] at hc
@@ -1395,10 +1796,10 @@ theorem checked_never_stuck {W : World} (hf : FnsOk W) (hd : DeclsOk W) : ∀ n,
       · rename_i ha hb
         simp at hc; subst hc
         simp only [AlmideCore.eval]
-        refine (ih.eval _ _ _ _ _ _ _ ha hh he).bind fun Ψ1 h x g1 hh hx => ?_
+        refine (ih.eval _ _ _ _ _ _ _ _ ha hh he).bind fun Ψ1 h x g1 hh hx => ?_
         cases x <;> simp at hx
         rename_i c; cases c
-        · exact ih.eval _ _ _ _ _ _ _ hb hh (fits_grows g1 _ _ he)
+        · exact ih.eval _ _ _ _ _ _ _ _ hb hh (fits_grows g1 _ _ he)
         · exact .done hh trivial
       · simp at hc
     | ite c a b =>
@@ -1409,11 +1810,11 @@ theorem checked_never_stuck {W : World} (hf : FnsOk W) (hd : DeclsOk W) : ∀ n,
         · rename_i hsu
           simp at hc; subst hc; subst hsu
           simp only [AlmideCore.eval]
-          refine (ih.eval _ _ _ _ _ _ _ hc' hh he).bind fun Ψ1 h x g1 hh hx => ?_
+          refine (ih.eval _ _ _ _ _ _ _ _ hc' hh he).bind fun Ψ1 h x g1 hh hx => ?_
           cases x <;> simp at hx
           rename_i c; cases c
-          · exact ih.eval _ _ _ _ _ _ _ hb hh (fits_grows g1 _ _ he)
-          · exact ih.eval _ _ _ _ _ _ _ ha hh (fits_grows g1 _ _ he)
+          · exact ih.eval _ _ _ _ _ _ _ _ hb hh (fits_grows g1 _ _ he)
+          · exact ih.eval _ _ _ _ _ _ _ _ ha hh (fits_grows g1 _ _ he)
         · simp at hc
       · simp at hc
     | letE mu ann e body =>
@@ -1422,13 +1823,13 @@ theorem checked_never_stuck {W : World} (hf : FnsOk W) (hd : DeclsOk W) : ∀ n,
       · rename_i s hs
         split at hc
         · simp only [AlmideCore.eval]
-          refine (ih.eval _ _ _ _ _ _ _ hs hh he).bind fun Ψ1 h v g1 hh hv => ?_
+          refine (ih.eval _ _ _ _ _ _ _ _ hs hh he).bind fun Ψ1 h v g1 hh hv => ?_
           cases mu
-          · exact ih.eval _ _ _ _ _ _ _ hc hh (fits_bound hv (fits_grows g1 _ _ he))
-          · have g2 : Grows Ψ1 (Ψ1 ++ [s]) := ⟨[s], rfl⟩
-            refine Good.later g2 (ih.eval _ _ _ _ _ _ _ hc (hh.alloc hv)
-              ⟨.inr ⟨by simp, h.length, rfl, ?_⟩, fits_grows (g1.trans g2) _ _ he⟩)
-            rw [hh.size]; simp
+          · exact ih.eval _ _ _ _ _ _ _ _ hc hh (fits_bound hv (fits_grows g1 _ _ he))
+          · have g2 : Grows Ψ1 (Ψ1 ++ [s.sub σ]) := ⟨[s.sub σ], rfl⟩
+            refine Good.later g2 (ih.eval _ _ _ _ _ _ _ _ hc (hh.alloc hv)
+              ⟨.inr ⟨by simp [Slot.inst], h.length, rfl, ?_⟩, fits_grows (g1.trans g2) _ _ he⟩)
+            rw [hh.size]; simp [Slot.inst]
         · simp at hc
       · simp at hc
     | assign i e body =>
@@ -1439,10 +1840,10 @@ theorem checked_never_stuck {W : World} (hf : FnsOk W) (hd : DeclsOk W) : ∀ n,
         · rename_i hsu
           subst hsu
           simp only [AlmideCore.eval]
-          refine (ih.eval _ _ _ _ _ _ _ hu hh he).bind fun Ψ1 h v g1 hh hv => ?_
+          refine (ih.eval _ _ _ _ _ _ _ _ hu hh he).bind fun Ψ1 h v g1 hh hv => ?_
           obtain ⟨l, hl, hc'⟩ := env_cell he hs
           simp only [hl]
-          exact ih.eval _ _ _ _ _ _ _ hc (hh.write (g1.at hc') hv) (fits_grows g1 _ _ he)
+          exact ih.eval _ _ _ _ _ _ _ _ hc (hh.write (g1.at hc') hv) (fits_grows g1 _ _ he)
         · simp at hc
       · simp at hc
     | each xs i e body =>
@@ -1452,30 +1853,30 @@ theorem checked_never_stuck {W : World} (hf : FnsOk W) (hd : DeclsOk W) : ∀ n,
         split at hc
         · rename_i hb
           simp only [AlmideCore.eval]
-          refine (ih.eval _ _ _ _ _ _ _ hx hh he).bind fun Ψ1 h v g1 hh hv => ?_
+          refine (ih.eval _ _ _ _ _ _ _ _ hx hh he).bind fun Ψ1 h v g1 hh hv => ?_
           obtain ⟨l, hl, hc'⟩ := env_cell he hs
           simp only [hl]
-          refine (ih.each _ _ _ _ _ _ _ _ _ _ hb hh (fits_grows g1 _ _ he) (g1.at hc') hv).bind
+          refine (ih.each _ _ _ _ _ _ _ _ _ _ _ hb hh (fits_grows g1 _ _ he) (g1.at hc') hv).bind
             fun Ψ2 h _ g2 hh _ => ?_
-          exact ih.eval _ _ _ _ _ _ _ hc hh (fits_grows (g1.trans g2) _ _ he)
+          exact ih.eval _ _ _ _ _ _ _ _ hc hh (fits_grows (g1.trans g2) _ _ he)
         · simp at hc
       · simp at hc
     | none s => simp [check] at hc; subst hc; exact .done hh trivial
     | some e =>
       simp only [check, Option.map_eq_some_iff] at hc
       obtain ⟨s, hs, rfl⟩ := hc
-      exact (ih.eval _ _ _ _ _ _ _ hs hh he).bind fun _ _ _ _ hh hv => .done hh hv
+      exact (ih.eval _ _ _ _ _ _ _ _ hs hh he).bind fun _ _ _ _ hh hv => .done hh hv
     | ok e =>
       simp only [check, Option.map_eq_some_iff] at hc
       obtain ⟨s, hs, rfl⟩ := hc
-      exact (ih.eval _ _ _ _ _ _ _ hs hh he).bind fun _ _ _ _ hh hv => .done hh hv
+      exact (ih.eval _ _ _ _ _ _ _ _ hs hh he).bind fun _ _ _ _ hh hv => .done hh hv
     | err u e =>
       simp only [check] at hc
       split at hc
       · rename_i hs
         simp at hc; subst hc
         simp only [AlmideCore.eval]
-        refine (ih.eval _ _ _ _ _ _ _ hs hh he).bind fun Ψ1 h v g1 hh hv => ?_
+        refine (ih.eval _ _ _ _ _ _ _ _ hs hh he).bind fun Ψ1 h v g1 hh hv => ?_
         cases v <;> simp at hv
         exact .done hh trivial
       · simp at hc
@@ -1485,8 +1886,8 @@ theorem checked_never_stuck {W : World} (hf : FnsOk W) (hd : DeclsOk W) : ∀ n,
       · rename_i s u ha hb
         simp at hc; subst hc
         simp only [AlmideCore.eval]
-        refine (ih.eval _ _ _ _ _ _ _ ha hh he).bind fun Ψ1 h x g1 hh hx => ?_
-        refine (ih.eval _ _ _ _ _ _ _ hb hh (fits_grows g1 _ _ he)).bind fun Ψ2 h y g2 hh hy => ?_
+        refine (ih.eval _ _ _ _ _ _ _ _ ha hh he).bind fun Ψ1 h x g1 hh hx => ?_
+        refine (ih.eval _ _ _ _ _ _ _ _ hb hh (fits_grows g1 _ _ he)).bind fun Ψ2 h y g2 hh hy => ?_
         exact .done hh ⟨fits_grows g2 _ _ hx, hy⟩
       · simp at hc
     | fst e =>
@@ -1495,7 +1896,7 @@ theorem checked_never_stuck {W : World} (hf : FnsOk W) (hd : DeclsOk W) : ∀ n,
       · rename_i s u hs
         simp at hc; subst hc
         simp only [AlmideCore.eval]
-        refine (ih.eval _ _ _ _ _ _ _ hs hh he).bind fun Ψ1 h v g1 hh hv => ?_
+        refine (ih.eval _ _ _ _ _ _ _ _ hs hh he).bind fun Ψ1 h v g1 hh hv => ?_
         cases v <;> simp at hv
         exact .done hh hv.1
       · simp at hc
@@ -1505,7 +1906,7 @@ theorem checked_never_stuck {W : World} (hf : FnsOk W) (hd : DeclsOk W) : ∀ n,
       · rename_i s u hs
         simp at hc; subst hc
         simp only [AlmideCore.eval]
-        refine (ih.eval _ _ _ _ _ _ _ hs hh he).bind fun Ψ1 h v g1 hh hv => ?_
+        refine (ih.eval _ _ _ _ _ _ _ _ hs hh he).bind fun Ψ1 h v g1 hh hv => ?_
         cases v <;> simp at hv
         exact .done hh hv.2
       · simp at hc
@@ -1521,12 +1922,13 @@ theorem checked_never_stuck {W : World} (hf : FnsOk W) (hd : DeclsOk W) : ∀ n,
           · rename_i u hu
             simp at hc; subst hc
             simp only [AlmideCore.eval]
-            refine (ih.eval _ _ _ _ _ _ _ hs hh he).bind fun Ψ1 h v g1 hh hv => ?_
+            refine (ih.eval _ _ _ _ _ _ _ _ hs hh he).bind fun Ψ1 h v g1 hh hv => ?_
             obtain ⟨vs, b, hp⟩ := pick_some arms v
               (exhausts_match _ _ _ _ v hx hv (by simp [patMatch]))
             obtain ⟨ts, hts, hb⟩ := pick_checked hv arms u vs b hu hp
             simp only [hp]
-            exact ih.eval _ _ _ _ _ _ _ hb hh (env_push (fits_grows g1 _ _ he) hts.size hts.each)
+            exact ih.eval _ _ _ _ _ _ _ _ hb hh (by
+              rw [inst_fixed]; exact env_push (fits_grows g1 _ _ he) hts.size hts.each)
           · simp at hc
         · simp at hc
       · simp at hc
@@ -1538,9 +1940,9 @@ theorem checked_never_stuck {W : World} (hf : FnsOk W) (hd : DeclsOk W) : ∀ n,
         · rename_i hsu
           simp at hc; subst hc; subst hsu
           simp only [AlmideCore.eval]
-          refine (ih.eval _ _ _ _ _ _ _ hs hh he).bind fun Ψ1 h v g1 hh hv => ?_
+          refine (ih.eval _ _ _ _ _ _ _ _ hs hh he).bind fun Ψ1 h v g1 hh hv => ?_
           cases v <;> simp at hv
-          · exact ih.eval _ _ _ _ _ _ _ hd hh (fits_grows g1 _ _ he)
+          · exact ih.eval _ _ _ _ _ _ _ _ hd hh (fits_grows g1 _ _ he)
           · exact .done hh hv
         · simp at hc
       · rename_i s u hs hd
@@ -1548,24 +1950,24 @@ theorem checked_never_stuck {W : World} (hf : FnsOk W) (hd : DeclsOk W) : ∀ n,
         · rename_i hsu
           simp at hc; subst hc; subst hsu
           simp only [AlmideCore.eval]
-          refine (ih.eval _ _ _ _ _ _ _ hs hh he).bind fun Ψ1 h v g1 hh hv => ?_
+          refine (ih.eval _ _ _ _ _ _ _ _ hs hh he).bind fun Ψ1 h v g1 hh hv => ?_
           cases v <;> simp at hv
           · exact .done hh hv
-          · exact ih.eval _ _ _ _ _ _ _ hd hh (fits_grows g1 _ _ he)
+          · exact ih.eval _ _ _ _ _ _ _ _ hd hh (fits_grows g1 _ _ he)
         · simp at hc
       · simp at hc
     | prop e =>
       simp only [check] at hc
       split at hc
-      · rename_i s u hs
+      · rename_i s u hr hs
         simp at hc; subst hc
         simp only [AlmideCore.eval]
-        refine (ih.eval _ _ _ _ _ _ _ hs hh he).bind fun Ψ1 h v g1 hh hv => ?_
+        refine (ih.eval _ _ _ _ _ _ _ _ hs hh he).bind fun Ψ1 h v g1 hh hv => ?_
         cases v <;> simp at hv
         · exact .done hh hv
-        · exact ⟨_, rfl, Ψ1, .refl _, hh, trivial⟩
+        · exact ⟨_, congrArg (Option.map _) hr, Ψ1, .refl _, hh, trivial⟩
       · simp at hc
-    | call f e =>
+    | call f ts e =>
       simp only [check] at hc
       split at hc
       · rename_i g u hg hu
@@ -1573,11 +1975,19 @@ theorem checked_never_stuck {W : World} (hf : FnsOk W) (hd : DeclsOk W) : ∀ n,
         · rename_i hgu
           simp at hc; subst hc
           simp only [AlmideCore.eval]
-          refine (ih.eval _ _ _ _ _ _ _ hu hh he).bind fun Ψ1 h v g1 hh hv => ?_
+          refine (ih.eval _ _ _ _ _ _ _ _ hu hh he).bind fun Ψ1 h v g1 hh hv => ?_
           simp only [hg]
           have hbody := hf f g hg
           simp only [fnOk, decide_eq_true_eq] at hbody
-          exact (ih.eval _ _ _ _ _ _ _ hbody hh (fits_bound (hgu ▸ hv) (env := .nil) (by simp only [fits]))).returned
+          rw [← hgu.1, sub_sub, ← payload_sub] at hv
+          have binds := spread_ok hv
+          simp only [List.length_map] at binds
+          have := ih.eval _ (fun i => (inst ts i).sub σ) _ _ _ _ _ _ hbody hh (by
+            have := env_push (Γ := []) (env := .nil) (Ψ := Ψ1) (W := W) (by simp only [fits]) binds.size binds.each
+            simpa [Ctx.inst, fixed, Slot.inst, Function.comp_def] using this)
+          rw [← sub_sub] at this
+          simp only [Option.map_some, ← sub_sub] at this
+          exact this.returned
         · simp at hc
       · simp at hc
     | nil s => simp [check] at hc; subst hc; exact .done hh trivial
@@ -1589,8 +1999,8 @@ theorem checked_never_stuck {W : World} (hf : FnsOk W) (hd : DeclsOk W) : ∀ n,
         · rename_i hsu
           simp at hc; subst hc; subst hsu
           simp only [AlmideCore.eval]
-          refine (ih.eval _ _ _ _ _ _ _ ha hh he).bind fun Ψ1 h x g1 hh hx => ?_
-          refine (ih.eval _ _ _ _ _ _ _ hb hh (fits_grows g1 _ _ he)).bind fun Ψ2 h y g2 hh hy => ?_
+          refine (ih.eval _ _ _ _ _ _ _ _ ha hh he).bind fun Ψ1 h x g1 hh hx => ?_
+          refine (ih.eval _ _ _ _ _ _ _ _ hb hh (fits_grows g1 _ _ he)).bind fun Ψ2 h y g2 hh hy => ?_
           exact .done hh ⟨fits_grows g2 _ _ hx, hy⟩
         · simp at hc
       · simp at hc
@@ -1600,7 +2010,7 @@ theorem checked_never_stuck {W : World} (hf : FnsOk W) (hd : DeclsOk W) : ∀ n,
       · rename_i s hs
         simp at hc; subst hc
         simp only [AlmideCore.eval]
-        exact (ih.eval _ _ _ _ _ _ _ hs hh he).bind fun _ _ _ _ hh _ => .done hh (wrap_in_range _)
+        exact (ih.eval _ _ _ _ _ _ _ _ hs hh he).bind fun _ _ _ _ hh _ => .done hh (wrap_in_range _)
       · simp at hc
     | get e i =>
       simp only [check] at hc
@@ -1608,8 +2018,8 @@ theorem checked_never_stuck {W : World} (hf : FnsOk W) (hd : DeclsOk W) : ∀ n,
       · rename_i s hs hi
         simp at hc; subst hc
         simp only [AlmideCore.eval]
-        refine (ih.eval _ _ _ _ _ _ _ hs hh he).bind fun Ψ1 h v g1 hh hv => ?_
-        refine (ih.eval _ _ _ _ _ _ _ hi hh (fits_grows g1 _ _ he)).bind fun Ψ2 h j g2 hh hj => ?_
+        refine (ih.eval _ _ _ _ _ _ _ _ hs hh he).bind fun Ψ1 h v g1 hh hv => ?_
+        refine (ih.eval _ _ _ _ _ _ _ _ hi hh (fits_grows g1 _ _ he)).bind fun Ψ2 h j g2 hh hj => ?_
         cases j <;> simp at hj
         simp only
         split
@@ -1626,8 +2036,8 @@ theorem checked_never_stuck {W : World} (hf : FnsOk W) (hd : DeclsOk W) : ∀ n,
         · rename_i hsa
           simp at hc; subst hc; subst hsa
           simp only [AlmideCore.eval]
-          refine (ih.eval _ _ _ _ _ _ _ hs hh he).bind fun Ψ1 h v g1 hh hv => ?_
-          refine (ih.eval _ _ _ _ _ _ _ hg hh (fits_grows g1 _ _ he)).bind fun Ψ2 h j g2 hh hj => ?_
+          refine (ih.eval _ _ _ _ _ _ _ _ hs hh he).bind fun Ψ1 h v g1 hh hv => ?_
+          refine (ih.eval _ _ _ _ _ _ _ _ hg hh (fits_grows g1 _ _ he)).bind fun Ψ2 h j g2 hh hj => ?_
           exact ih.map _ _ _ _ _ _ _ hh hj (fits_grows g2 _ _ hv)
         · simp at hc
       · simp at hc
@@ -1639,12 +2049,43 @@ theorem checked_never_stuck {W : World} (hf : FnsOk W) (hd : DeclsOk W) : ∀ n,
         · rename_i hsa
           simp at hc; subst hc; subst hsa
           simp only [AlmideCore.eval]
-          refine (ih.eval _ _ _ _ _ _ _ hs hh he).bind fun Ψ1 h v g1 hh hv => ?_
-          refine (ih.eval _ _ _ _ _ _ _ hg hh (fits_grows g1 _ _ he)).bind fun Ψ2 h j g2 hh hj => ?_
+          refine (ih.eval _ _ _ _ _ _ _ _ hs hh he).bind fun Ψ1 h v g1 hh hv => ?_
+          refine (ih.eval _ _ _ _ _ _ _ _ hg hh (fits_grows g1 _ _ he)).bind fun Ψ2 h j g2 hh hj => ?_
           exact ih.filter _ _ _ _ _ _ hh hj (fits_grows g2 _ _ hv)
         · simp at hc
       · simp at hc
-    | data k c e =>
+    | mapVals e f =>
+      simp only [check] at hc
+      split at hc
+      · rename_i k s a b hs hg
+        split at hc
+        · rename_i hsa
+          simp at hc; subst hc; subst hsa
+          simp only [AlmideCore.eval]
+          refine (ih.eval _ _ _ _ _ _ _ _ hs hh he).bind fun Ψ1 h v g1 hh hv => ?_
+          refine (ih.eval _ _ _ _ _ _ _ _ hg hh (fits_grows g1 _ _ he)).bind fun Ψ2 h j g2 hh hj => ?_
+          replace hv := fits_grows g2 _ _ hv
+          cases v <;> simp at hv
+          refine (ih.map _ _ _ _ _ _ _ hh hj (vals_ok hv)).bind fun Ψ3 h r g3 hh hr => ?_
+          exact .done hh (rezip_ok (fits_grows g3 _ _ hv) hr)
+        · simp at hc
+      · simp at hc
+    | sift e f =>
+      simp only [check] at hc
+      split at hc
+      · rename_i k s a hs hg
+        split at hc
+        · rename_i hsa
+          simp at hc; subst hc; subst hsa
+          simp only [AlmideCore.eval]
+          refine (ih.eval _ _ _ _ _ _ _ _ hs hh he).bind fun Ψ1 h v g1 hh hv => ?_
+          refine (ih.eval _ _ _ _ _ _ _ _ hg hh (fits_grows g1 _ _ he)).bind fun Ψ2 h j g2 hh hj => ?_
+          replace hv := fits_grows g2 _ _ hv
+          cases v <;> simp at hv
+          exact (ih.filter _ _ _ _ _ _ hh hj hv).bind fun Ψ3 h r g3 hh hr => .done hh hr
+        · simp at hc
+      · simp at hc
+    | data k c a b e =>
       simp only [check] at hc
       split at hc
       · rename_i s u hs hu
@@ -1652,23 +2093,25 @@ theorem checked_never_stuck {W : World} (hf : FnsOk W) (hd : DeclsOk W) : ∀ n,
         · rename_i hsu
           simp at hc; subst hc; subst hsu
           simp only [AlmideCore.eval]
-          exact (ih.eval _ _ _ _ _ _ _ hu hh he).bind fun _ _ _ _ hh hv => .done hh ⟨rfl, s, hs, hv⟩
+          exact (ih.eval _ _ _ _ _ _ _ _ hu hh he).bind fun _ _ _ _ hh hv => .done hh ⟨rfl, _, caseTy_sub σ hs, hv⟩
         · simp at hc
       · simp at hc
     | field e i m =>
       simp only [check] at hc
       split at hc
-      · rename_i k hs
+      · rename_i k a b hs
         split at hc
         · rename_i ts hts
           split at hc
           · rename_i hm
             subst hm
             simp only [AlmideCore.eval]
-            refine (ih.eval _ _ _ _ _ _ _ hs hh he).bind fun Ψ1 h v g1 hh hv => ?_
+            refine (ih.eval _ _ _ _ _ _ _ _ hs hh he).bind fun Ψ1 h v g1 hh hv => ?_
             cases v <;> simp at hv
             obtain ⟨rfl, u, hu, hv⟩ := hv
-            obtain ⟨w, hw, hf⟩ := nth_ok (record_payload hts (hd _) hu hv).2 hc
+            obtain ⟨w, hw, hf⟩ := nth_ok (t := t.sub σ) (record_payload (recordTys_sub σ hts) (hd _) hu hv).2.2
+              (by rw [List.getElem?_map, hc]; rfl)
+            simp only [List.length_map] at hw
             simp only [hw]; exact .done hh hf
           · simp at hc
         · simp at hc
@@ -1676,7 +2119,7 @@ theorem checked_never_stuck {W : World} (hf : FnsOk W) (hd : DeclsOk W) : ∀ n,
     | update e i m x =>
       simp only [check] at hc
       split at hc
-      · rename_i k s hs hx
+      · rename_i k a b s hs hx
         split at hc
         · rename_i ts hts
           split at hc
@@ -1684,27 +2127,23 @@ theorem checked_never_stuck {W : World} (hf : FnsOk W) (hd : DeclsOk W) : ∀ n,
             obtain ⟨rfl, hi⟩ := hm
             simp at hc; subst hc
             simp only [AlmideCore.eval]
-            refine (ih.eval _ _ _ _ _ _ _ hs hh he).bind fun Ψ1 h v g1 hh hv => ?_
-            refine (ih.eval _ _ _ _ _ _ _ hx hh (fits_grows g1 _ _ he)).bind fun Ψ2 h y g2 hh hy => ?_
+            refine (ih.eval _ _ _ _ _ _ _ _ hs hh he).bind fun Ψ1 h v g1 hh hv => ?_
+            refine (ih.eval _ _ _ _ _ _ _ _ hx hh (fits_grows g1 _ _ he)).bind fun Ψ2 h y g2 hh hy => ?_
             replace hv := fits_grows g2 _ _ hv
             cases v <;> simp at hv
             obtain ⟨rfl, u, hu, hv⟩ := hv
-            obtain ⟨rfl, hp⟩ := record_payload hts (hd _) hu hv
-            obtain ⟨w, hw, hf⟩ := setNth_ok hp hi hy
+            obtain ⟨rfl, rfl, hp⟩ := record_payload (recordTys_sub σ hts) (hd _) hu hv
+            obtain ⟨w, hw, hf⟩ := setNth_ok (t := s.sub σ) hp (by rw [List.getElem?_map, hi]; rfl) hy
+            simp only [List.length_map] at hw
             simp only [hw]
-            refine .done hh ⟨rfl, payload ts, ?_, hf⟩
-            simp only [World.recordTys, Option.bind_eq_some_iff] at hts
-            obtain ⟨d, hd', hts⟩ := hts
-            split at hts
-            · simp [World.caseTy, hd', hts]
-            · simp at hts
+            exact .done hh ⟨rfl, _, hu, hf⟩
           · simp at hc
         · simp at hc
       · simp at hc
     | lam a body =>
       simp only [check, Option.map_eq_some_iff] at hc
       obtain ⟨b, hb, rfl⟩ := hc
-      exact .done hh ⟨_, env_captured he, hb⟩
+      exact .done hh ⟨_, _, σ, a, b, rfl, rfl, rfl, by rw [inst_captured]; exact env_captured he, hb⟩
     | app f e =>
       simp only [check] at hc
       split at hc
@@ -1713,11 +2152,11 @@ theorem checked_never_stuck {W : World} (hf : FnsOk W) (hd : DeclsOk W) : ∀ n,
         · rename_i hau
           simp at hc; subst hc; subst hau
           simp only [AlmideCore.eval]
-          refine (ih.eval _ _ _ _ _ _ _ hg hh he).bind fun Ψ1 h g g1 hh hg => ?_
-          refine (ih.eval _ _ _ _ _ _ _ hu hh (fits_grows g1 _ _ he)).bind fun Ψ2 h v g2 hh hv => ?_
+          refine (ih.eval _ _ _ _ _ _ _ _ hg hh he).bind fun Ψ1 h g g1 hh hg => ?_
+          refine (ih.eval _ _ _ _ _ _ _ _ hu hh (fits_grows g1 _ _ he)).bind fun Ψ2 h v g2 hh hv => ?_
           replace hg := fits_grows g2 _ _ hg
           have keep := hg
-          cases g <;> simp only [fits] at hg <;> try exact hg.elim
+          cases g <;> simp only [Ty.sub, fits] at hg <;> try exact hg.elim
           exact run_closure ih hh keep hv
         · simp at hc
       · simp at hc
@@ -1728,8 +2167,8 @@ structure Prog where
   main : Expr
 
 def Prog.accepts (p : Prog) : Bool :=
-  p.world.decls.all declOk && p.world.fns.all (fnOk p.world) &&
-    decide (check p.world (some p.ret) [] p.main = some p.ret)
+  p.world.decls.zipIdx.all (fun (d, k) => p.world.declOk k d) && p.world.fns.all (fnOk p.world) &&
+    decide (check p.world ⟨some p.ret, [], []⟩ [] p.main = some p.ret)
 
 def Prog.run (p : Prog) (fuel : Nat) : Out := (eval p.world fuel [] .nil p.main).returned
 
@@ -1739,14 +2178,15 @@ theorem accepted_program_runs (p : Prog) (h : p.accepts = true) (fuel : Nat) :
   simp only [Prog.accepts, Bool.and_eq_true, decide_eq_true_eq] at h
   have hf : FnsOk p.world := fun _ f hk => List.all_eq_true.mp h.1.2 f (List.mem_of_getElem? hk)
   have hd : DeclsOk p.world := by
-    intro _ d hk hr
-    have := List.all_eq_true.mp h.1.1 d (List.mem_of_getElem? hk)
-    simp only [declOk, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at this
-    rcases this.1 with h' | h'
+    intro k d hk hr
+    have := List.all_eq_true.mp h.1.1 (d, k) (List.mem_zipIdx_iff_getElem?.mpr (by simpa using hk))
+    simp only [World.declOk, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at this
+    rcases this.1.1 with h' | h'
     · simp [hr] at h'
     · exact h'
-  have g := (checked_never_stuck hf hd fuel).eval (some p.ret) [] [] [] .nil p.main p.ret h.2
+  have g := (checked_never_stuck hf hd fuel).eval _ .tv [] [] [] .nil p.main p.ret h.2
     ⟨rfl, by intro l t h; simp at h⟩ trivial
+  simp only [Option.map_some, sub_tv] at g
   simp only [Prog.run]
   cases hr : eval p.world fuel [] .nil p.main with
   | val heap v => rw [hr] at g; obtain ⟨Ψ, _, _, hv⟩ := g; exact .inl ⟨heap, v, Ψ, rfl, hv⟩
@@ -1756,8 +2196,8 @@ theorem accepted_program_runs (p : Prog) (h : p.accepts = true) (fuel : Nat) :
   | timeout => exact .inr (.inr rfl)
   | stuck => rw [hr] at g; exact g.elim
 
-theorem accepted_match_takes_an_arm {W : World} {Ψ : Store} {fuel : Nat} {arms : Arms} {s : Ty} {v : Val}
-    (h : exhausts W fuel arms.pats .wild s = true) (hv : fits W Ψ v (.ty s)) :
+theorem accepted_match_takes_an_arm {W : World} {Ψ : Store} {σ : Nat → Ty} {fuel : Nat} {arms : Arms} {s : Ty} {v : Val}
+    (h : exhausts W fuel arms.pats .wild s = true) (hv : fits W Ψ v (.ty (s.sub σ))) :
     ∃ vs e, arms.pick v = some (vs, e) :=
   pick_some arms v (exhausts_match _ _ _ _ v h hv (by simp [patMatch]))
 

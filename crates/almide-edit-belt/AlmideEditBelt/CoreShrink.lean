@@ -9,6 +9,7 @@ partial def Expr.unbind (cut n : Nat) (e : Expr) : Expr :=
   match e with
   | .var i => .var (at' i)
   | .op o a b => .op o (u a) (u b)
+  | .un o e => .un o (u e)
   | .and a b => .and (u a) (u b)
   | .or a b => .or (u a) (u b)
   | .ite c a b => .ite (u c) (u a) (u b)
@@ -24,13 +25,15 @@ partial def Expr.unbind (cut n : Nat) (e : Expr) : Expr :=
   | .matchE e arms => .matchE (u e) (arms.unbind cut n)
   | .orElse e d => .orElse (u e) (u d)
   | .prop e => .prop (u e)
-  | .call f e => .call f (u e)
+  | .call f ts e => .call f ts (u e)
   | .cons a b => .cons (u a) (u b)
   | .len e => .len (u e)
   | .get e i => .get (u e) (u i)
   | .map e f => .map (u e) (u f)
   | .filter e f => .filter (u e) (u f)
-  | .data k c e => .data k c (u e)
+  | .mapVals e f => .mapVals (u e) (u f)
+  | .sift e f => .sift (u e) (u f)
+  | .data k c a b e => .data k c a b (u e)
   | .field e i m => .field (u e) i m
   | .update e i m v => .update (u e) i m (u v)
   | .lam a b => .lam a (b.unbind (cut + 1) n)
@@ -53,7 +56,11 @@ partial def Expr.smaller (e : Expr) : List Expr :=
   | .bool _ => [.bool true]
   | .str _ => [.str "a"]
   | e => constants ++ match e with
+    | .op .put a (.pair k v) =>
+      [a] ++ a.smaller.map (.op .put · (.pair k v)) ++ k.smaller.map (fun k => .op .put a (.pair k v)) ++
+        v.smaller.map (fun v => .op .put a (.pair k v))
     | .op o a b => two (.op o) a b
+    | .un o e => one (.un o) e
     | .and a b => two .and a b
     | .or a b => two .or a b
     | .ite c a b => [a, b, c] ++ c.smaller.map (.ite · a b) ++ a.smaller.map (.ite c · b) ++ b.smaller.map (.ite c a ·)
@@ -72,18 +79,24 @@ partial def Expr.smaller (e : Expr) : List Expr :=
     | .matchE e arms => e :: arms.bodies ++ e.smaller.map (.matchE · arms) ++ arms.smaller.map (.matchE e ·)
     | .orElse e d => two .orElse e d
     | .prop e => one .prop e
-    | .call f e => one (.call f) e
+    | .call f ts e => (packedSmaller e).map (.call f ts)
+    | .mapVals e f => two .mapVals e f
+    | .sift e f => two .sift e f
     | .cons a b => two .cons a b
     | .len e => one .len e
     | .get e i => two .get e i
     | .map e f => two .map e f
     | .filter e f => two .filter e f
-    | .data k c e => one (.data k c) e
+    | .data k c a b e => (packedSmaller e).map (.data k c a b)
     | .field e i m => one (.field · i m) e
     | .update e i m v => two (fun a b => .update a i m b) e v
     | .lam a b => b.unbind 0 1 :: b.smaller.map (.lam a)
     | .app f e => two .app f e
     | _ => []
+partial def packedSmaller : Expr → List Expr
+  | .pair a b => a.smaller.map (.pair · b) ++ (packedSmaller b).map (.pair a ·)
+  | .unit => []
+  | e => e.smaller
 partial def Arms.bodies : Arms → List Expr
   | .nil => []
   | .cons p e rest => e.unbind 0 p.binders :: rest.bodies
@@ -96,32 +109,35 @@ end
 
 def simpleTys : List Ty := [.int, .bool, .str]
 
-def Prog.smaller (p : Prog) : List Prog :=
+def Prog.smaller (p : Prog) (accepted : Bool := true) : List Prog :=
   let W := p.world
   let withFn (i : Nat) (f : Fn) : Prog := { p with world := { W with fns := W.fns.set i f } }
   let mains := p.main.smaller.map fun e => { p with main := e }
   let rets := simpleTys.filterMap fun t => if p.ret = t then none else some { p with ret := t }
   let retyped := rets.flatMap fun q => p.main.smaller.map fun e => { q with main := e }
-  let bodies := W.fns.zipIdx.flatMap fun (f, i) => f.body.smaller.map fun e => withFn i { f with body := e }
+  let bodies := W.fns.zipIdx.flatMap fun (f, i) =>
+    f.body.smaller.map fun e => let q := withFn i { f with body := e }; { q with world := q.world.least }
   let dropFn := if W.fns.isEmpty then [] else [{ p with world := { W with fns := W.fns.dropLast } }]
   let dropDecl := if W.decls.isEmpty then [] else [{ p with world := { W with decls := W.decls.dropLast } }]
   let dropCase := W.decls.zipIdx.filterMap fun (d, i) =>
     if d.cases.length > 1 then some { p with world := { W with decls := W.decls.set i { d with cases := d.cases.dropLast } } }
     else none
-  (dropFn ++ dropDecl ++ dropCase ++ mains ++ retyped ++ bodies).filter (·.accepts)
+  (dropFn ++ dropDecl ++ dropCase ++ mains ++ retyped ++ bodies).filter (·.accepts = accepted)
 
 def Prog.answer (p : Prog) (pre : String) : String :=
+  if !p.accepts then "refuse\t" else
   match p.run 4000 with
   | .val _ v => "value\t" ++ v.text ⟨pre, p.world⟩
   | .abort => "abort\t"
   | _ => "BROKEN\t"
 
 def reduced (seed : Nat) (path : List Nat) : Prog :=
-  path.foldl (fun p i => p.smaller.getD i p) (progAt seed).1
+  path.foldl (fun p i => (p.smaller p.accepts).getD i p) (progAt seed).1
 
 def candidates (seed : Nat) (path : List Nat) : List String :=
   let pre := s!"p{seed}"
-  (reduced seed path).smaller.zipIdx.map fun (p, i) =>
+  let p := reduced seed path
+  (p.smaller p.accepts).zipIdx.map fun (p, i) =>
     s!"{i}\tsmaller\t{p.answer pre}\t" ++ "\\n".intercalate (p.lines pre)
 
 end AlmideCore

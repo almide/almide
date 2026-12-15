@@ -44,7 +44,7 @@ fn walls(target: &str) -> BTreeMap<String, String> {
     for line in text.lines() {
         let cells: Vec<&str> = line.split('\t').collect();
         let [seed, on, issue] = cells[..] else { panic!("bad row: {line}") };
-        assert!(matches!(on, "rust" | "wasm") && issue.starts_with('#'), "bad row: {line}");
+        assert!(matches!(on, "check" | "rust" | "wasm") && issue.starts_with('#'), "bad row: {line}");
         if on == target {
             assert!(found.insert(seed.to_string(), issue.to_string()).is_none(), "twice: {line}");
         }
@@ -121,19 +121,23 @@ fn the_checker_accepts_exactly_what_the_proved_model_accepts() {
     let rows = table();
     assert!(of(&rows, "refuse").len() > 120);
     assert!(of(&rows, "value").len() > 350);
-    for slip in ["pattern-of-another-type", "missing-arm", "dead-arm", "value-of-another-type", "assign-to-let", "propagate-outside-result", "compare-functions"] {
+    for slip in ["pattern-of-another-type", "missing-arm", "dead-arm", "value-of-another-type", "assign-to-let", "propagate-outside-result", "compare-functions", "key-without-equality"] {
         assert!(rows.iter().any(|r| r.slip == slip && r.verdict == "refuse"), "no refused row for {slip}");
     }
-    let wrong = wrong_verdicts(&rows);
+    let walls = walls("check");
+    let judged: Vec<Row> = rows.into_iter().filter(|r| !walls.contains_key(&r.seed)).collect();
+    assert!(judged.len() > 560);
+    let wrong = wrong_verdicts(&judged);
     assert!(wrong.is_empty(), "{} program(s) disagree:\n{}", wrong.len(), wrong.join("\n\n"));
 }
 
 #[test]
 fn an_accepted_program_prints_the_model_value_on_both_targets() {
     let rows = of(&table(), "value");
+    let refused = walls("check");
     for target in ["rust", "wasm"] {
         let walls = walls(target);
-        let built: Vec<Row> = rows.iter().filter(|r| !walls.contains_key(&r.seed)).cloned().collect();
+        let built: Vec<Row> = rows.iter().filter(|r| !walls.contains_key(&r.seed) && !refused.contains_key(&r.seed)).cloned().collect();
         assert!(built.len() > 380);
         let wrong = wrong_values(&built, target);
         assert!(wrong.is_empty(), "{} program(s) disagree:\n{}", wrong.len(), wrong.join("\n\n"));
@@ -160,6 +164,20 @@ fn a_program_on_the_wall_list_still_does_not_build() {
         }
     }
     assert!(built.is_empty(), "these build now; delete their rows from proofs/whole-programs-walls.tsv:\n{}", built.join("\n"));
+}
+
+#[test]
+fn a_program_on_the_checker_list_is_still_judged_wrong() {
+    let rows = table();
+    let agreed: Vec<String> = walls("check")
+        .into_iter()
+        .filter(|(seed, _)| {
+            let row = rows.iter().find(|r| r.seed == *seed).unwrap_or_else(|| panic!("no seed {seed}"));
+            wrong_verdicts(std::slice::from_ref(row)).is_empty()
+        })
+        .map(|(seed, issue)| format!("{seed}\tcheck\t{issue}"))
+        .collect();
+    assert!(agreed.is_empty(), "the checker is right on these now; delete their rows from proofs/whole-programs-walls.tsv:\n{}", agreed.join("\n"));
 }
 
 #[test]

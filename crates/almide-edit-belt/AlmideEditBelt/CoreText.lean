@@ -11,6 +11,8 @@ def Names.arity (N : Names) (k c : Nat) : Nat :=
 
 def Names.record (N : Names) (k : Nat) : Bool := (N.world.decls[k]?.map (·.isRecord)).getD false
 
+def Names.vars (N : Names) (k : Nat) : Nat := (N.world.decls[k]?.map (·.vars)).getD 0
+
 def Names.data (N : Names) (k : Nat) : String := s!"{N.pre.toUpper}T{k}"
 
 def Names.case (N : Names) (k c : Nat) : String := s!"{N.data k}C{c}"
@@ -18,6 +20,22 @@ def Names.case (N : Names) (k c : Nat) : String := s!"{N.data k}C{c}"
 def fieldName (i : Nat) : String := ["a", "b", "c", "d"].getD i "z"
 
 def commas (xs : List String) : String := ", ".intercalate xs
+
+def varName (i : Nat) : String := ["A", "B", "C"].getD i "Z"
+
+def bracketed (xs : List String) : String := if xs.isEmpty then "" else s!"[{commas xs}]"
+
+def Ty.open : Ty → Bool
+  | .tv _ => true
+  | .opt t | .res t | .list t => t.open
+  | .pair a b | .data _ a b | .fn a b | .dict a b => a.open || b.open
+  | _ => false
+
+def Ty.mentions (i : Nat) : Ty → Bool
+  | .tv j => i = j
+  | .opt t | .res t | .list t => t.mentions i
+  | .pair a b | .data _ a b | .fn a b | .dict a b => a.mentions i || b.mentions i
+  | _ => false
 
 def Ty.text (N : Names) : Ty → String
   | .unit => "Unit"
@@ -28,8 +46,10 @@ def Ty.text (N : Names) : Ty → String
   | .res t => s!"Result[{t.text N}, String]"
   | .pair a b => s!"({a.text N}, {b.text N})"
   | .list t => s!"List[{t.text N}]"
-  | .data k => N.data k
+  | .data k a b => N.data k ++ bracketed ([a.text N, b.text N].take (N.vars k))
   | .fn a b => s!"({a.text N}) -> {b.text N}"
+  | .dict k v => s!"Map[{k.text N}, {v.text N}]"
+  | .tv i => varName i
 
 def intText (n : Int) : String := if n < 0 then s!"({n})" else s!"{n}"
 
@@ -89,6 +109,20 @@ def Pat.binders : Pat → Nat
 def Op.text : Op → String
   | .add => "+" | .sub => "-" | .mul => "*" | .div => "/"
   | .cat => "+" | .eq => "==" | .ne => "!=" | .lt => "<"
+  | .look => "map.get" | .has => "map.contains" | .drop => "map.remove" | .put => "map.set"
+
+def Un.text : Un → String
+  | .build => "map.from_list" | .keys => "map.keys" | .vals => "map.values"
+  | .entries => "map.to_list" | .size => "map.len"
+
+def Expr.simple : Expr → Bool
+  | .var _ | .int _ | .bool _ | .str _ => true
+  | _ => false
+
+def pairsOf : Expr → Option (List (Expr × Expr))
+  | .nil _ => some []
+  | .cons (.pair k v) rest => (pairsOf rest).map ((k, v) :: ·)
+  | _ => none
 
 def ascribed (N : Names) (t : Ty) (s : String) : String :=
   "{ let t: " ++ t.text N ++ " = " ++ s ++ "; t }"
@@ -110,7 +144,23 @@ partial def Expr.text (N : Names) (Γ : List (Option Ty)) (want : Option Ty) : E
   | .bool b => boolText b
   | .str s => quoted s
   | .var i => nameOf Γ i
+  | .op .look (.var i) k => s!"{nameOf Γ i}[{k.text N Γ none}]"
+  | .op .put m (.pair k v) => s!"map.set({m.text N Γ none}, {k.text N Γ none}, {v.text N Γ none})"
+  | .op .put m e => "{ " ++ s!"let m = {m.text N Γ none}; let p = {e.text N Γ none}; map.set(m, p.0, p.1)" ++ " }"
+  | .op .look a b => s!"map.get({a.text N Γ none}, {b.text N Γ none})"
+  | .op .has a b => s!"map.contains({a.text N Γ none}, {b.text N Γ none})"
+  | .op .drop a b => s!"map.remove({a.text N Γ none}, {b.text N Γ none})"
   | .op o a b => s!"({a.text N Γ none} {o.text} {b.text N Γ none})"
+  | .un .build e =>
+    match pairsOf e, e with
+    | some [], .nil (.pair k v) => if want = some (.dict k v) then "[:]" else ascribed N (.dict k v) "[:]"
+    | some ps, _ =>
+      let (wk, wv) := match want with
+        | some (.dict k v) => (some k, some v)
+        | _ => (none, none)
+      s!"[{commas (ps.map fun (k, v) => s!"{k.text N Γ wk}: {v.text N Γ wv}")}]"
+    | none, _ => s!"map.from_list({e.text N Γ none})"
+  | .un o e => s!"{o.text}({e.text N Γ none})"
   | .and a b => s!"({a.text N Γ none} and {b.text N Γ none})"
   | .or a b => s!"({a.text N Γ none} or {b.text N Γ none})"
   | .ite c a b => s!"(if {c.text N Γ none} then {a.text N Γ want} else {b.text N Γ want})"
@@ -121,7 +171,12 @@ partial def Expr.text (N : Names) (Γ : List (Option Ty)) (want : Option Ty) : E
       | none => ""
     "{ " ++ s!"{word} x{Γ.length}{note} = {e.text N Γ ann}; {body.text N (ann :: Γ) want}" ++ " }"
   | .assign i e body =>
-    "{ " ++ s!"{nameOf Γ i} = {e.text N Γ (Γ[i]?.join)}; {body.text N Γ want}" ++ " }"
+    let write := match e with
+      | .op .put (.var j) (.pair k v) =>
+        if i = j ∧ k.simple ∧ v.simple then s!"{nameOf Γ i}[{k.text N Γ none}] = {v.text N Γ none}"
+        else s!"{nameOf Γ i} = {e.text N Γ (Γ[i]?.join)}"
+      | _ => s!"{nameOf Γ i} = {e.text N Γ (Γ[i]?.join)}"
+    "{ " ++ s!"{write}; {body.text N Γ want}" ++ " }"
   | .each xs i e body =>
     "{ " ++ s!"for x{Γ.length} in {xs.text N Γ none} " ++ "{ " ++
       s!"{nameOf Γ i} = {e.text N (none :: Γ) (Γ[i]?.join)}" ++ " }; " ++ body.text N Γ want ++ " }"
@@ -149,7 +204,11 @@ partial def Expr.text (N : Names) (Γ : List (Option Ty)) (want : Option Ty) : E
     s!"(match {e.text N Γ none} " ++ "{ " ++ arms.text N Γ want ++ " })"
   | .orElse e d => s!"({e.text N Γ none} ?? {d.text N Γ none})"
   | .prop e => s!"({e.text N Γ none})!"
-  | .call f e => s!"{N.pre}f{f}({e.text N Γ (N.world.fns[f]?.map (·.param))})"
+  | .call f _ e =>
+    let tys := (N.world.fns[f]?.map (·.params)).getD []
+    let args := (e.split tys.length).zipIdx.map fun (a, i) =>
+      a.text N Γ (match tys[i]? with | some t => if t.open then none else some t | none => none)
+    s!"{N.pre}f{f}({commas args})"
   | .nil t => if want = some (.list t) then "[]" else ascribed N (.list t) "[]"
   | .cons a b =>
     let rec spine : Expr → List Expr × Expr
@@ -164,10 +223,17 @@ partial def Expr.text (N : Names) (Γ : List (Option Ty)) (want : Option Ty) : E
   | .get e i => s!"list.get({e.text N Γ none}, {i.text N Γ none})"
   | .map e f => s!"list.map({e.text N Γ none}, {f.text N Γ none})"
   | .filter e f => s!"list.filter({e.text N Γ none}, {f.text N Γ none})"
-  | .data k c e =>
+  | .mapVals e f => s!"map.map({e.text N Γ none}, {f.text N Γ none})"
+  | .sift e f => s!"map.filter({e.text N Γ none}, {f.text N Γ none})"
+  | .data k c a b e =>
     let tys := (N.world.decls[k]?.bind (·.cases[c]?)).getD []
-    let args := (e.split (N.arity k c)).zipIdx.map fun (a, i) => a.text N Γ tys[i]?
-    shapeText N k c args
+    let known := want = some (.data k a b) ∨ N.vars k = 0
+    let told := (List.range (N.vars k)).all fun i => tys.any (·.mentions i)
+    let args := (e.split (N.arity k c)).zipIdx.map fun (x, i) =>
+      x.text N Γ (match tys[i]? with
+        | some t => if t.open ∧ ¬known ∧ told then none else some (t.sub (args a b))
+        | none => none)
+    if known ∨ told then shapeText N k c args else ascribed N (.data k a b) (shapeText N k c args)
   | .field e i _ => s!"({e.text N Γ none}).{fieldName i}"
   | .update e i _ v => "{ ..." ++ s!"{e.text N Γ none}, {fieldName i}: {v.text N Γ none}" ++ " }"
   | .lam a body =>
@@ -205,8 +271,14 @@ partial def showText (N : Names) (t : Ty) (k : Nat) (e : String) : String :=
     "{ " ++ s!"let v{k} = {e}; \"(\" + {showText N a (k + 1) s!"v{k}.0"} + \", \" + {showText N b (k + 1) s!"v{k}.1"} + \")\"" ++ " }"
   | .list t =>
     s!"(\"[\" + list.join(list.map({e}, (v{k}: {t.text N}) => {showText N t (k + 1) s!"v{k}"}), \", \") + \"]\")"
-  | .data j => s!"{N.pre}d{j}({e})"
+  | .data j a b =>
+    let shows := ([a, b].take (N.vars j)).map fun t => s!", (v{k}: {t.text N}) => {showText N t (k + 1) s!"v{k}"}"
+    s!"{N.pre}d{j}({e}{String.join shows})"
   | .fn _ _ => "\"fn\""
+  | .dict a b =>
+    let one := s!"{showText N a (k + 1) s!"v{k}.0"} + \": \" + {showText N b (k + 1) s!"v{k}.1"}"
+    s!"(\"<\" + list.join(list.map(map.to_list({e}), (v{k}: ({a.text N}, {b.text N})) => {one}), \", \") + \">\")"
+  | .tv i => s!"s{i}({e})"
 
 def showData (N : Names) (k : Nat) (d : Decl) : String :=
   let arms := d.cases.zipIdx.map fun (tys, c) =>
@@ -215,7 +287,9 @@ def showData (N : Names) (k : Nat) (d : Decl) : String :=
     let head := if d.isRecord then "R" else s!"C{c}"
     let body := if tys.isEmpty then s!"\"{head}\"" else s!"\"{head}(\" + " ++ " + \", \" + ".intercalate shown ++ " + \")\""
     s!"{shapeText N k c names} => {body}"
-  s!"fn {N.pre}d{k}(v: {N.data k}) -> String = match v " ++ "{ " ++ commas arms ++ " }"
+  let names := (List.range d.vars).map varName
+  let shows := (List.range d.vars).map fun i => s!", s{i}: ({varName i}) -> String"
+  s!"fn {N.pre}d{k}{bracketed names}(v: {N.data k}{bracketed names}{String.join shows}) -> String = match v " ++ "{ " ++ commas arms ++ " }"
 
 def Val.split : Nat → Val → List Val
   | 0, _ => []
@@ -244,23 +318,31 @@ partial def Val.text (N : Names) (v : Val) : String :=
     let args := (v.split (N.arity k c)).map (·.text N)
     let head := if N.record k then "R" else s!"C{c}"
     if args.isEmpty then head else s!"{head}({commas args})"
+  | .dict d =>
+    let rec entries : Val → List (Val × Val)
+      | .cons (.pair k v) w => (k, v) :: entries w
+      | _ => []
+    s!"<{commas ((entries d).map fun (k, v) => s!"{k.text N}: {v.text N}")}>"
   | .loc _ => "loc"
   | .clo _ _ => "fn"
 
 def declText (N : Names) (k : Nat) (d : Decl) : String :=
   if d.isRecord then
     let tys := (d.cases[0]?).getD []
-    s!"type {N.data k} = " ++ "{ " ++ fieldsText (tys.map (·.text N)) ++ " }"
+    s!"type {N.data k}{bracketed ((List.range d.vars).map varName)} = " ++ "{ " ++ fieldsText (tys.map (·.text N)) ++ " }"
   else
     let cases := d.cases.zipIdx.map fun (tys, c) =>
       if tys.isEmpty then N.case k c else s!"{N.case k c}({commas (tys.map (·.text N))})"
-    s!"type {N.data k} = | " ++ " | ".intercalate cases
+    s!"type {N.data k}{bracketed ((List.range d.vars).map varName)} = | " ++ " | ".intercalate cases
 
 def Prog.lines (p : Prog) (pre : String) : List String :=
   let N : Names := ⟨pre, p.world⟩
   let types := p.world.decls.zipIdx.flatMap fun (d, k) => [declText N k d, showData N k d]
   let defs := p.world.fns.zipIdx.map fun (f, k) =>
-    s!"fn {pre}f{k}(x0: {f.param.text N}) -> {f.ret.text N} = {f.body.text N [some f.param] (some f.ret)}"
+    let vars := (List.range f.vars).map fun i => varName i ++ if f.eq.getD i false then ": Eq" else ""
+    let n := f.params.length
+    let params := f.params.zipIdx.map fun (t, i) => s!"x{n - 1 - i}: {t.text N}"
+    s!"fn {pre}f{k}{bracketed vars}({commas params}) -> {f.ret.text N} = {f.body.text N (f.params.map some) (some f.ret)}"
   types ++ defs ++
     [s!"fn {pre}main() -> {p.ret.text N} = {p.main.text N [] (some p.ret)}",
      s!"fn {pre}show() -> String = {showText N p.ret 0 s!"{pre}main()"}"]
