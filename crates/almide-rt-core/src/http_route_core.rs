@@ -422,7 +422,9 @@ pub struct AlmideHttpRoute {
 /// default), `Connection: close`, `Authorization: Basic` from the URL's
 /// userinfo unless the caller sent an `Authorization`, the proxy's
 /// credentials, a `Content-Length` whenever a body rides along (plus a
-/// default JSON `Content-Type` unless the caller named one), then the
+/// default JSON `Content-Type` unless the caller named one) and a
+/// `Content-Length: 0` on an empty POST, PUT or PATCH (RFC 9110 §8.6: a
+/// server may refuse one without it with 411, as Google's do), then the
 /// caller's headers in map order, less a `Content-Length` (the client frames
 /// the body, `HTTP_FRAMING_HEADERS`). A caller's `Host` replaces ours, as in
 /// curl. ONE writer for every client shape, so the wire request cannot drift
@@ -453,6 +455,8 @@ pub fn http_request_bytes(
         if !has("content-type") {
             req.push_str("Content-Type: application/json\r\n");
         }
+    } else if ["POST", "PUT", "PATCH"].iter().any(|m| method.eq_ignore_ascii_case(m)) {
+        req.push_str("Content-Length: 0\r\n");
     }
     for (k, v) in headers.iter().filter(|(k, _)| !http_is_framing_header(k)) {
         req.push_str(&format!("{}: {}\r\n", k, v));
