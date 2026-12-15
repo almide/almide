@@ -1046,3 +1046,35 @@ fn workers_stepping_down_at_once_leave_as_many_as_are_wanted() {
     let kept: usize = seats.iter().map(|seat| usize::from(desk.step_down(seat, 0))).sum();
     assert_eq!((kept >= 6, desk.seated()), (true, 1));
 }
+
+fn head_of_request(method: &str) -> String {
+    let l = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+    let url = format!("http://127.0.0.1:{}/v2/r/blobs/uploads/", port_of(&l));
+    let h = thread::spawn(move || {
+        let (mut s, _) = l.accept().expect("accept");
+        let mut r = BufReader::new(s.try_clone().expect("clone"));
+        let mut head = String::new();
+        loop {
+            let mut line = String::new();
+            if r.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                break;
+            }
+            head.push_str(&line);
+        }
+        let _ = s.write_all(b"HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\n\r\n");
+        head
+    });
+    let (status, _, _) = client::request_response_bytes(method, &url, "", &[]).expect("answered");
+    assert_eq!(status, 202);
+    join(h).to_ascii_lowercase()
+}
+
+#[test]
+fn an_empty_post_put_or_patch_says_its_length_is_zero() {
+    for method in ["POST", "PUT", "PATCH"] {
+        assert!(head_of_request(method).contains("content-length: 0\r\n"), "{method}");
+    }
+    for method in ["GET", "DELETE"] {
+        assert!(!head_of_request(method).contains("content-length"), "{method}");
+    }
+}
