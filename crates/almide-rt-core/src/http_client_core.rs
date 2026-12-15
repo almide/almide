@@ -212,9 +212,6 @@ pub fn http_chunk_size(line: &[u8]) -> Result<usize, String> {
     usize::from_str_radix(size, 16).map_err(|_| format!("malformed chunked body: chunk size {:?} is too large", size))
 }
 
-/// `chunked_body_terminated` for a body still arriving: `at` keeps the start
-/// of the first chunk not yet whole between calls, so each byte is walked
-/// once however many reads the body takes.
 fn chunked_scan(body: &[u8], at: &mut usize) -> bool {
     loop {
         let Some(line_end) = body[*at..].windows(2).position(|w| w == b"\r\n").map(|i| *at + i) else {

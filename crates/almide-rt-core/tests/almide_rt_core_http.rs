@@ -1079,6 +1079,8 @@ fn an_empty_post_put_or_patch_says_its_length_is_zero() {
     }
 }
 
+type BodyLengthCase<'a> = (bool, i64, &'a [(&'a str, &'a str)], almide_rt_core::http_client_core::HttpBodyLength);
+
 fn fields(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
     pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
 }
@@ -1086,7 +1088,7 @@ fn fields(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
 #[test]
 fn the_body_length_follows_rfc_9112_as_go_does() {
     use almide_rt_core::http_client_core::HttpBodyLength::{Chunked, Empty, Length, UntilClose};
-    let ok: &[(bool, i64, &[(&str, &str)], almide_rt_core::http_client_core::HttpBodyLength)] = &[
+    let ok: &[BodyLengthCase] = &[
         (true, 200, &[("Content-Length", "81")], Empty),
         (true, 404, &[("Transfer-Encoding", "chunked")], Empty),
         (false, 100, &[("Content-Length", "5")], Empty),
@@ -1163,7 +1165,7 @@ fn both_clients_end_a_framed_answer_without_waiting_for_the_close() {
         ("HEAD", b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n", 200, b""),
     ];
     for (method, reply, status, body) in cases {
-        let got = answers_while_the_peer_stays(*method, *reply);
+        let got = answers_while_the_peer_stays(method, reply);
         assert_eq!(got, (*status, body.to_vec(), *status, body.to_vec()), "{method} {}", String::from_utf8_lossy(reply));
     }
 }
