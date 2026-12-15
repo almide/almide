@@ -1,5 +1,5 @@
 fn main() -> Unit = {
   let xs = [1, 2]
-  let [a, b] = xs
-  println("${a + b}")
+  let [alpha, omega] = xs
+  println("${alpha + omega}")
 }

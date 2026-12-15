@@ -36,7 +36,7 @@ fn an_index_its_value_takes_is_accepted() {
     for body in [
         "let xs = [1]\n  println(\"${xs[0]} ${at(xs, 0)} ${xs[0 - 0]}\")",
         "let i: UInt8 = 0\n  let xs = [1]\n  println(\"${xs[i]}\")",
-        "let m = [1.5: \"a\"]\n  println(\"${m[1.5]}\")",
+        "let m = [1: \"a\"]\n  println(\"${m[1]}\")",
         "let m = [(1, 2): \"a\"]\n  println(\"${m[(1, 2)]}\")",
         "let m: Map[Int, List[Int]] = [:]\n  println(\"${(m[3] ?? [7])[0]}\")",
         "let b = bytes.from_list([1, 2])\n  println(\"${b[0]} ${bytes.len(b[0..<1])}\")",

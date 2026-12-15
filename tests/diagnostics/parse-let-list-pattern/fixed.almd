@@ -1,7 +1,7 @@
 fn main() -> Unit = {
   let xs = [1, 2]
   let sum = match xs {
-    [a, b] => a + b,
+    [alpha, omega] => alpha + omega,
     _ => 0,
   }
   println("${sum}")
