@@ -35,3 +35,38 @@ test "lambdas that answer a Result are the values of one map" {
   ]
   assert_eq(map.len(m), 2)
 }
+
+type Named = { a: Int, b: String }
+
+fn labels[B](x: B) -> Int = {
+  let m: Map[Int, (B) -> String] = (match 1 {
+    _ => [
+      1: ((y: B) => "b"),
+      2: ((y: B) => "")
+    ]
+  })
+  map.len(m)
+}
+
+test "a lambda that only answers an err builds where it is bound" {
+  let n = (match 1 {
+    _ => ((x: Named) => x.a)
+  })({
+    let g: (Int) -> Result[String, String] = ((x: Int) => err("a"))
+    Named { a: 7, b: "b" }
+  })
+  assert_eq(n, 7)
+}
+
+test "a match that answers a map of the parameter's lambdas builds" {
+  assert_eq(labels(1), 2)
+  assert_eq(labels("a"), 2)
+}
+
+test "a closure taken out of a block and called twice" {
+  let r = (({
+    let x1 = 1
+    ((x2: Int) => ((x3: Int) => x3 + x2 + x1))
+  })(7))(1)
+  assert_eq(r, 9)
+}
