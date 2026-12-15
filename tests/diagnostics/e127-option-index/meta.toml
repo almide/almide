@@ -1,0 +1,3 @@
+expects_code = "E127"
+expects_error = "has no `[...]` index"
+hint_substring = "Take the value out first"

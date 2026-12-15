@@ -278,12 +278,9 @@ impl Checker {
 
     fn slot_ty(&mut self, container: &Ty, index: &ast::Expr, label: &str) -> Option<Ty> {
         let shown = resolve_ty(container, &self.uf);
-        let hint = match self.env.resolve_named(&shown) {
+        let hint = match self.env.resolve_named(&self.opened(container)) {
             Ty::Applied(TypeConstructorId::List, args) if args.len() == 1 => {
-                let given = self.type_map.get(&index.id).cloned().unwrap_or(Ty::Unknown);
-                if !super::is_sized_int(&resolve_ty(&given, &self.uf)) {
-                    self.constrain(Ty::Int, given, format!("index of {label}"));
-                }
+                self.record_index(container, index, matches!(index.kind, ast::ExprKind::Range { .. }));
                 return args.into_iter().next();
             }
             Ty::Unknown => return None,
@@ -350,6 +347,7 @@ impl Checker {
     fn unify_index_assign(&mut self, target: &Sym, path: &[ast::PlaceStep], key: (&ast::Expr, Ty), val: (&ast::Expr, &Ty)) {
         let ((index, idx_ty), (value, val_ty)) = (key, val);
         let Some(container) = self.place_ty(target, path) else { return };
+        self.record_index(&container, index, true);
         let resolved = self.env.resolve_named(&self.opened(&container));
         let label = format!("{}[...]", Self::place_label(target, path));
         match &resolved {

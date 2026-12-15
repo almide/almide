@@ -1,0 +1,4 @@
+fn main() -> Unit = {
+  let t = (1, 2)
+  println("${t[0]}")
+}

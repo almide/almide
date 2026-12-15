@@ -1,0 +1,3 @@
+expects_code = "E127"
+expects_error = "Int has no `[...]` index"
+hint_substring = "takes a `List`, `Bytes` or a `Map`"

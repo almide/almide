@@ -14,6 +14,7 @@ mod deprecation_warn;
 mod exit_literal;
 mod eq_operands;
 mod mut_args;
+mod index_rules;
 mod operand_rules;
 mod mut_fn_value;
 mod pure_attr;
@@ -289,6 +290,7 @@ pub struct Checker {
     /// (E037, #4018 / security row 11b): see `eq_operands.rs`.
     pub(crate) deferred_eq_pair_checks: Vec<eq_operands::EqPairSite>,
     pub(crate) deferred_operand_checks: Vec<operand_rules::OperandSite>,
+    pub(crate) deferred_index_checks: Vec<index_rules::IndexSite>,
     pub(crate) open_operands: Vec<(Ty, Ty)>,
     pub(crate) operand_reqs: std::collections::HashMap<Sym, std::collections::HashMap<Sym, Vec<InterpReq>>>,
     pub(crate) operand_reported: std::collections::HashSet<(Option<String>, usize, usize, Sym)>,
@@ -655,6 +657,7 @@ impl Checker {
             deferred_opaque_spreads: Vec::new(),
             deferred_eq_pair_checks: Vec::new(),
             deferred_operand_checks: Vec::new(),
+            deferred_index_checks: Vec::new(),
             open_operands: Vec::new(),
             operand_reqs: std::collections::HashMap::new(),
             operand_reported: std::collections::HashSet::new(),

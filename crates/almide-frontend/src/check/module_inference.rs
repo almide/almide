@@ -11,6 +11,7 @@ impl Checker {
         self.validate_opaque_spreads();
         self.validate_eq_operand_pairs();
         self.validate_operands();
+        self.validate_indexes();
         self.validate_unknown_named_types();
         self.validate_empty_collection_elements();
         self.validate_literal_patterns();
@@ -124,6 +125,7 @@ impl Checker {
         let saved_type_map = std::mem::take(&mut self.type_map);
         let saved_diag_len = self.diagnostics.len();
         let saved_literal_patterns = self.deferred_literal_patterns.len();
+        let saved_index_checks = self.deferred_index_checks.len();
         let saved_deferred_lens = (
             self.deferred_tuple_indices.len(),
             self.deferred_field_accesses.len(),
@@ -203,6 +205,7 @@ impl Checker {
         self.deferred_opaque_spreads.truncate(saved_deferred_lens.18);
         self.deferred_eq_pair_checks.truncate(saved_deferred_lens.19);
         self.deferred_operand_checks.truncate(saved_deferred_lens.20);
+        self.deferred_index_checks.truncate(saved_index_checks);
         if matches!(scope, toplet_order::TopLetScope::Entry) {
             toplet_order::adopt_top_lets(&mut self.env, toplet_order::unqualify_entry(refreshed));
         }

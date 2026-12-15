@@ -454,7 +454,8 @@ impl Checker {
     fn infer_expr_g2_index_access(&mut self, expr: &mut ast::Expr) -> Ty {
         let ExprKind::IndexAccess { object, index, .. } = &mut expr.kind else { unreachable!("infer_expr_g2_index_access called on the wrong ExprKind") };
                 let obj_ty = self.infer_expr(object);
-                self.infer_expr(index);
+                let index_ty = self.infer_expr(index);
+                self.record_index(&obj_ty, index, false);
                 let is_range = matches!(&index.kind, ExprKind::Range { .. });
                 let concrete = self.opened(&obj_ty);
                 if is_range {
@@ -462,7 +463,11 @@ impl Checker {
                 } else {
                     match &concrete {
                         Ty::Applied(TypeConstructorId::List, args) if args.len() == 1 => args[0].clone(),
-                        Ty::Applied(TypeConstructorId::Map, args) if args.len() == 2 => Ty::option(args[1].clone()),
+                        Ty::Applied(TypeConstructorId::Map, args) if args.len() == 2 => {
+                            self.record_int_literal_context(index, &resolve_ty(&args[0], &self.uf));
+                            self.constrain(args[0].clone(), index_ty, "key of this map index");
+                            Ty::option(args[1].clone())
+                        }
                         Ty::Bytes => Ty::Int,
                         Ty::String => {
                             self.emit(super::err(
