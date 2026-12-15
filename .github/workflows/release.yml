@@ -41,9 +41,11 @@ jobs:
           - target: x86_64-unknown-linux-gnu
             os: ubuntu-latest
             archive: almide-linux-x86_64
+            glibc: "2.28"
           - target: aarch64-unknown-linux-gnu
             os: ubuntu-latest
             archive: almide-linux-aarch64
+            glibc: "2.28"
           - target: x86_64-apple-darwin
             os: macos-latest
             archive: almide-macos-x86_64
@@ -69,17 +71,11 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: release-${{ matrix.target }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: release-${{ matrix.target }}-${{ env.RUST_TOOLCHAIN }}-
+          key: release-${{ matrix.target }}${{ matrix.glibc }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: release-${{ matrix.target }}${{ matrix.glibc }}-${{ env.RUST_TOOLCHAIN }}-
 
-      # Linux aarch64 cross-compilation
-      - name: Install cross-compilation tools
-        if: matrix.target == 'aarch64-unknown-linux-gnu'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y gcc-aarch64-linux-gnu
-          mkdir -p .cargo
-          printf '[target.aarch64-unknown-linux-gnu]\nlinker = "aarch64-linux-gnu-gcc"\n' >> .cargo/config.toml
+      - uses: ./.github/actions/setup-zigbuild
+        if: matrix.glibc != ''
 
       # This workflow runs only on a `v*` tag push, so it is the ONE place that
       # builds from a release tag — which is why it is the only place allowed
@@ -91,7 +87,20 @@ jobs:
         env:
           ALMIDE_BUILD_PROVENANCE: release
           ALMIDE_BUILD_SHA: ${{ github.sha }}
-        run: cargo build --release --target ${{ matrix.target }}
+          ZIG_GLIBC: ${{ matrix.glibc }}
+        shell: bash
+        run: |
+          if [ -n "$ZIG_GLIBC" ]; then
+            cargo zigbuild --release --target "${{ matrix.target }}.$ZIG_GLIBC"
+          else
+            cargo build --release --target ${{ matrix.target }}
+          fi
+
+      - name: The Linux binaries need no glibc newer than ${{ matrix.glibc }}
+        if: matrix.glibc != ''
+        run: |
+          bash scripts/check-glibc-floor.sh target/${{ matrix.target }}/release/almide ${{ matrix.glibc }}
+          bash scripts/check-glibc-floor.sh target/${{ matrix.target }}/release/almide-verify ${{ matrix.glibc }}
 
       # Security row 25 (#4129): the artifact itself locks the build-changing
       # switches with no flag. Run wherever the runner can execute the target
