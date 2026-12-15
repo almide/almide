@@ -25,6 +25,7 @@
 5256	spec/wasm_cross/assign_nested_call_release.almd
 3155	spec/wasm_cross/assign_nested_mut_writeback_release.almd
 44280	spec/wasm_cross/assign_operand_writes_own_target.almd
+19117	spec/wasm_cross/assign_past_an_index.almd
 8682	spec/wasm_cross/assign_self_call_release.almd
 2911	spec/wasm_cross/autotry_construction.almd
 2360	spec/wasm_cross/autotry_result_first_arg.almd
