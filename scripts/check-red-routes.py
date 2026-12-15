@@ -27,6 +27,37 @@ def unattended(doc):
     return "tags" not in push and "develop" not in push.get("branches-ignore", [])
 
 
+def names(doc):
+    for job_id, job in doc["jobs"].items():
+        yield job.get("name", job_id)
+        for step in job.get("steps", []):
+            if "name" in step:
+                yield step["name"]
+
+
+def unheard_jobs(doc, own_text, path):
+    def writes(step):
+        run = step.get("run") or ""
+        return bool(WRITES_ISSUE.search(run)) or path in run and bool(WRITES_ISSUE.search(own_text))
+
+    jobs = doc["jobs"]
+    heard = set()
+    for job_id, job in jobs.items():
+        always = re.search(r"always\(\)|!cancelled\(\)", str(job.get("if", "")))
+        for step in filter(writes, job.get("steps", [])):
+            when = str(step.get("if", ""))
+            if re.search(r"(?<!!)(failure|always)\(\)", when):
+                heard.add(job_id)
+            elif always and not when:
+                todo = [job_id]
+                while todo:
+                    j = todo.pop()
+                    heard.add(j)
+                    needs = jobs[j].get("needs") or []
+                    todo += [needs] if isinstance(needs, str) else needs
+    return sorted(set(jobs) - heard)
+
+
 def problems(texts, routes, read):
     docs = {f: yaml.safe_load(t) for f, t in texts.items()}
     errs, rows = [], {}
@@ -37,17 +68,25 @@ def problems(texts, routes, read):
         rows[wf] = r
         if wf not in docs:
             errs.append(f"{wf}: stale row, no such workflow")
-        if ("means" in r) == ("own" in r):
-            errs.append(f"{wf}: a row has exactly one of `means` and `own`")
-        elif "means" in r and not r["means"].strip():
+        if "means" not in r and "own" not in r:
+            errs.append(f"{wf}: a row needs `means`, `own`, or both")
+        if "means" in r and not r["means"].strip():
             errs.append(f"{wf}: `means` is empty; say what red means and what to do")
-        elif "own" in r:
+        if ("delivered" in r) != ("means" in r and "own" in r):
+            errs.append(f"{wf}: `delivered` goes with both `means` and `own`, and only then")
+        for pattern in r.get("delivered", []) if wf in docs else []:
+            if not any(re.search(pattern, n) for n in names(docs[wf])):
+                errs.append(f"{wf}: `delivered` names {pattern!r}, which no job or step matches")
+        if "own" in r:
             path = r["own"]
             text = read(path)
             if text is None or not WRITES_ISSUE.search(text):
                 errs.append(f"{wf}: `own` names {path}, which writes no issue")
             elif path != f".github/workflows/{wf}" and path not in texts.get(wf, ""):
                 errs.append(f"{wf}: `own` names {path}, which the workflow never runs")
+            elif "means" not in r and wf in docs:
+                errs += [f"{wf}: job {j!r} can fail with no step of its own route running; "
+                         "add `means` and `delivered`" for j in unheard_jobs(docs[wf], text, path)]
     needs = {f for f, d in docs.items() if f != LISTENER and unattended(d)}
     errs += [f"{f}: runs unattended and has no row in .github/red-routes.toml; "
              "its red would reach nobody" for f in sorted(needs - set(rows))]
@@ -102,6 +141,18 @@ def self_test():
     refused("an empty `means`", "`means` is empty",
             r=[{**x, "means": " "} if "means" in x else x for x in routes])
 
+    def without(wf, *keys):
+        return [{k: v for k, v in x.items() if x["workflow"] != wf or k not in keys} for x in routes]
+
+    for wf, job in [("fuzz-nightly.yml", "build"), ("ledger-counts.yml", "drift"),
+                    ("readme-freshness.yml", "freshness")]:
+        refused(f"{wf} delivering only its findings", f"job '{job}' can fail with no step",
+                r=without(wf, "means", "delivered"))
+    refused("both routes and no boundary between them", "`delivered` goes with both",
+            r=without("fuzz-nightly.yml", "delivered"))
+    refused("a delivered step that was renamed", "which no job or step matches",
+            t={**texts, "readme-freshness.yml": texts["readme-freshness.yml"].replace("Fail the run when", "Red when")})
+
     spec = importlib.util.spec_from_file_location("route_red_run", f"{ROOT}/scripts/route-red-run.py")
     rt = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(rt)
@@ -119,6 +170,27 @@ def self_test():
         ("cancelled", ("cancelled", 11, {"perf": "cancelled"}, last, 1), "ignore"),
     ]:
         want(label, rt.decide(*args), expected)
+    def job(name, conclusion, *failed):
+        return {"name": name, "conclusion": conclusion,
+                "steps": [{"name": s, "conclusion": "failure"} for s in failed]}
+
+    own = next(x["delivered"] for x in routes if x["workflow"] == "fuzz-nightly.yml")
+    shard = "Generative differential fuzz (shard 1, x86_64)"
+    found = job("Night verdict", "failure", "Fail the night on correctness findings")
+    blind = job("Night verdict", "failure", "Fail the night when no shard reported")
+    for label, args, expected in [
+        ("a night with findings", ("failure", [job(shard, "success"), found]), ("success", [])),
+        ("findings and a reclaimed shard", ("failure", [job(shard, "failure", "Fuzz"), found]), ("success", [])),
+        ("a red coverage gate", ("failure", [job("MC/DC (#566)", "failure", "x")]), ("success", [])),
+        ("no shard reported", ("failure", [blind]), ("failure", ["Night verdict"])),
+        ("the build broke beside findings", ("failure", [job("Build", "failure", "x"), found]), ("failure", ["Build"])),
+        ("the issue could not be written", ("failure", [job("Night verdict", "failure", "Open / update tracking issue")]),
+         ("failure", ["Night verdict"])),
+        ("no job started", ("startup_failure", []), ("startup_failure", [])),
+        ("a job died before any step", ("failure", [job("Build", "failure")]), ("failure", ["Build"])),
+    ]:
+        conclusion, states = rt.undelivered(*args, own)
+        want(label, (conclusion, sorted(n for n, c in states.items() if c in rt.RED)), expected)
     for args, expected in [(("merge_group", "gh-readonly-queue/develop/x", True), True),
                            (("merge_group", "gh-readonly-queue/develop/x", False), False),
                            (("schedule", "develop", False), True),
@@ -136,7 +208,7 @@ def self_test():
     if failures:
         print("RED ROUTES SELF-TEST FAIL", *failures, sep="\n  ", file=sys.stderr)
         return 1
-    print("red-routes self-test OK: 7 forged trees refused, 20 routing decisions held")
+    print("red-routes self-test OK: 12 forged trees refused, 28 routing decisions held")
     return 0
 
 

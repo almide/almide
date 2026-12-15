@@ -1,19 +1,3 @@
-// ── tail of desugar_b.rs, include!-spliced back at module level ──
-//
-// A pure code move: this file continues its parent verbatim. The split exists
-// only so the parent stays under the 800-line ceiling the codopsy gate holds
-// this crate to; there is no boundary of meaning here, and `include!` at module
-// level is the one splice Rust allows (an impl-item position rejects it).
-
-/// BETA-REDUCE a DIRECT lambda application (`(λ(p) => body)(arg)` — the pipe-into-
-/// lambda projection `fold(...) |> ((pair) => pair.0)`, argmax): rewrite to
-/// `{ let p = arg; body }` so the ordinary bind + scalar-field machinery lowers it
-/// (the Computed-callee call is otherwise unanalyzable → deferred/walled). Each arg
-/// is bound ONCE (no duplication; call-count only DECREASES, so the caps gate's
-/// `mir ≤ ir` is preserved). Bottom-up over the whole body; `None` = no change.
-/// DECLINES a lambda whose own body propagates with `!` (`lambda_call_inlines`,
-/// #3465): inlined, that `!` would exit the ENCLOSING fn instead of the lambda, so
-/// the application stays a Computed call and walls honestly.
 pub(crate) fn desugar_beta_reduce(body: &IrExpr) -> Option<IrExpr> {
     fn rewrite(e: IrExpr, changed: &mut bool) -> IrExpr {
         let e = e.map_children(&mut |c| rewrite(c, changed));
@@ -50,12 +34,6 @@ pub(crate) fn desugar_beta_reduce(body: &IrExpr) -> Option<IrExpr> {
     changed.then_some(out)
 }
 
-/// Desugar `opt ?? fallback` over an `Option[<all-scalar tuple>]` (`list.get(xs, k) ??
-/// (0.0, 0.0)` — the fft element pick) into `match opt { some($p) => $p, none => fallback }`,
-/// which the proven variant-value-match machinery lowers (Option-tuple payload borrow @12,
-/// subject dropped after the arms). Without this the UnwrapOr path treats the tuple payload
-/// as a SCALAR (an i32 handle in an i64 slot — invalid wasm the engine rejects). Bottom-up;
-/// `None` = no change.
 pub(crate) fn desugar_tuple_unwrap_or(body: &IrExpr) -> Option<IrExpr> {
     use almide_lang::types::constructor::TypeConstructorId;
     fn is_scalar_tuple(ty: &Ty) -> bool {
@@ -63,8 +41,6 @@ pub(crate) fn desugar_tuple_unwrap_or(body: &IrExpr) -> Option<IrExpr> {
     }
     fn rewrite(e: IrExpr, changed: &mut bool, next: &mut u32) -> IrExpr {
         let e = e.map_children(&mut |c| rewrite(c, changed, next));
-        // Both surface forms: the `??` operator (UnwrapOr) AND the explicit
-        // `option.unwrap_or(opt, fb)` module call (the pipe form).
         let parts: Option<(&IrExpr, &IrExpr)> = match &e.kind {
             IrExprKind::UnwrapOr { expr, fallback } => Some((expr, fallback)),
             IrExprKind::Call { target: CallTarget::Module { module, func, .. }, args, .. }
@@ -90,9 +66,6 @@ pub(crate) fn desugar_tuple_unwrap_or(body: &IrExpr) -> Option<IrExpr> {
                     span: e.span.clone(),
                     def_id: e.def_id,
                 };
-                // Result and Option carry the SAME shape under different
-                // constructors — Option's polarity is len-as-tag-opposite, so
-                // the pattern pair must follow the subject's own type.
                 let (hit_pat, miss_pat) = if expr.ty.is_result() {
                     (
                         almide_ir::IrPattern::Ok { inner: Box::new(bind) },
@@ -128,28 +101,6 @@ pub(crate) fn desugar_tuple_unwrap_or(body: &IrExpr) -> Option<IrExpr> {
     changed.then_some(out)
 }
 
-/// `carrier ?? f(..)!` over a HEAP (handle-carrying) payload — the `??` whose FALLBACK is an
-/// INLINE propagating unwrap (#1375). The fallback arm lands in the heap arm lowering as a bare
-/// `Unwrap`, whose `e! ≡ e` pass-through is the identity ONLY in a Result-typed arm; here the arm
-/// is PAYLOAD-typed, so the pass-through yielded the fallback's whole `Result` BLOCK where the
-/// merge expects the handle — `json.parse("hi") ?? json.parse("[1,2]")!` printed `true` (the
-/// ok-discriminant read through the Json tag slot) instead of `[1,2]`.
-///
-/// Rewrite to the exact identity, which keeps the fallback CONDITIONAL (hoisting `f(..)!` into a
-/// preceding `let` would evaluate — and propagate — it on the ok path too):
-///
-///   `a ?? f(..)!`  ≡  `(match a { ok($p) => ok($p), err(_) => f(..) })!`
-///   `o ?? f(..)!`  ≡  `(match o { some($p) => ok($p), none => f(..) })!`
-///
-/// Both sides evaluate `a`/`o` once and `f(..)` only on the miss path; the `!` moved OUT of the
-/// arm now sits in the proven `let x = e!` / call-arg-hoist position, and the match itself is the
-/// Result-typed shape the arm pass-through is actually valid for. CALL-COUNT-INVARIANT (the two
-/// operand calls appear exactly once before and after), so `mir == ir` holds without re-counting.
-/// SCALAR payloads keep their own proven `??` route untouched — they never reach the heap arm.
-/// The carrier's HIT/MISS pattern pair for a payload bound to `p`, or `None` when the
-/// operand is neither an `Option[<payload>]` nor a `Result[<payload>, _]`. Shared by the
-/// `?? f(..)!` rewrite below and the route-zoo replacement experiment
-/// (`desugar_unwrap_or_to_match`).
 fn carrier_patterns(
     carrier: &Ty,
     payload: &Ty,
@@ -175,20 +126,10 @@ pub(crate) fn desugar_unwrap_or_unwrap_fallback(body: &IrExpr) -> Option<IrExpr>
     fn rewrite(e: IrExpr, changed: &mut bool, next: &mut u32) -> IrExpr {
         let e = e.map_children(&mut |c| rewrite(c, changed, next));
         let IrExprKind::UnwrapOr { expr, fallback } = &e.kind else { return e };
-        // `Try` is the frontend auto-`?`; both spellings propagate the same way.
         let (IrExprKind::Unwrap { expr: inner } | IrExprKind::Try { expr: inner }) = &fallback.kind
         else {
             return e;
         };
-        // Formerly HEAP payloads only ("the scalar `??` never reaches the
-        // miscompiling arm") — no longer true since the #1418 match-first
-        // inversion: a SCALAR `a ?? f(..)!` whose match form reaches the
-        // value-position machinery hits the same propagation-arm miscompile
-        // class (#1421, invalid wasm). Rewriting BOTH payload classes to the
-        // `(match …)!` statement-propagation form routes every propagating
-        // fallback through the proven `desugar_let_unwrap` rails instead.
-        // The fallback's `!` must yield EXACTLY the `??`'s own payload type, so `ok($p)` in the
-        // hit arm and `f(..)` in the miss arm are the same `Result[payload, _]`.
         if !matches!(&inner.ty,
             Ty::Applied(TypeConstructorId::Result, a) if a.len() == 2 && a[0] == e.ty)
         {
@@ -204,8 +145,6 @@ pub(crate) fn desugar_unwrap_or_unwrap_fallback(body: &IrExpr) -> Option<IrExpr>
             span: e.span.clone(),
             def_id: None,
         };
-        // The hit arm RE-WRAPS the payload at the fallback's Result type — the carrier's own
-        // err type never has to join with the fallback's.
         let rewrapped = IrExpr {
             kind: IrExprKind::ResultOk { expr: Box::new(payload) },
             ty: inner.ty.clone(),
@@ -287,9 +226,6 @@ pub fn desugar_result_combinator_to_match(body: &IrExpr) -> Option<IrExpr> {
             if ra.len() != 2 {
                 return;
             }
-            // Only when the router would emit the unlinked `_x`. Asking the SAME router the
-            // lowering uses keeps the twin-availability logic in exactly one place — the
-            // desugar can never disagree with the dispatch about which cells are linked.
             let arg_tys: Vec<Ty> = args.iter().map(|a| a.ty.clone()).collect();
             match result_call_name(&fname, &arg_tys, &e.ty) {
                 Some(n) if n.ends_with("_x") => {}
@@ -346,7 +282,6 @@ pub fn desugar_result_combinator_to_match(body: &IrExpr) -> Option<IrExpr> {
                         out_ty.clone(),
                     ),
                 ),
-                // flat_map: the ok arm IS the whole result of f.
                 _ => (
                     call_f(v_read, out_ty.clone()),
                     mk(IrExprKind::ResultErr { expr: Box::new(w_read) }, out_ty.clone()),
@@ -368,8 +303,6 @@ pub fn desugar_result_combinator_to_match(body: &IrExpr) -> Option<IrExpr> {
                     body: err_body,
                 },
             ];
-            // ANF-lift a non-Var subject so the match branches on a tracked bind — the
-            // optional-chain desugar's exact discipline.
             let (stmts, subject) = if matches!(&r_expr.kind, IrExprKind::Var { .. }) {
                 (Vec::new(), Box::new(r_expr))
             } else {

@@ -1,0 +1,24 @@
+name: "cargo-zigbuild"
+description: >-
+  Put zig and cargo-zigbuild on PATH, each checked against its sha256 in
+  .github/pinned-downloads.txt. The Linux release archives are built by zig:
+  against glibc 2.28, so they start on every glibc distribution from 2018 on,
+  and statically for musl, so the -musl archives start on Alpine (#5411).
+  x86_64 Linux runners only: every Linux target is built there.
+
+runs:
+  using: "composite"
+  steps:
+    - name: Fetch zig and cargo-zigbuild
+      shell: bash
+      run: |
+        dir="$RUNNER_TEMP/zigbuild"
+        mkdir -p "$dir"
+        bash scripts/fetch-pinned.sh "https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz" "$dir/zig.tar.xz"
+        bash scripts/fetch-pinned.sh "https://github.com/rust-cross/cargo-zigbuild/releases/download/v0.25.0/cargo-zigbuild-x86_64-unknown-linux-musl.tar.xz" "$dir/cargo-zigbuild.tar.xz"
+        tar xJf "$dir/zig.tar.xz" -C "$dir"
+        tar xJf "$dir/cargo-zigbuild.tar.xz" -C "$dir"
+        echo "$dir/zig-x86_64-linux-0.17.1" >> "$GITHUB_PATH"
+        echo "$dir/cargo-zigbuild-x86_64-unknown-linux-musl" >> "$GITHUB_PATH"
+        "$dir/zig-x86_64-linux-0.17.1/zig" version
+        "$dir/cargo-zigbuild-x86_64-unknown-linux-musl/cargo-zigbuild" --version

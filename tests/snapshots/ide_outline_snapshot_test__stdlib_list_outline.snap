@@ -108,6 +108,7 @@ fn list.product[A](xs: List[A]) -> A
 fn list.push[A](xs: List[A], x: A) -> Unit
 fn list.range(start: Int, end: Int) -> List[Int]
 fn list.range_step(start: Int, end: Int, step: Int) -> List[Int]
+fn list.range_step_count(start: Int, end: Int, step: Int) -> Int
 fn list.reduce[A](xs: List[A], f: fn(A, A) -> A) -> Option[A]
 fn list.remove_at[A](xs: List[A], i: Int) -> List[A]
 fn list.repeat[A](x: A, n: Int) -> List[A]

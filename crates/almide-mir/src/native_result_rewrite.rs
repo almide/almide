@@ -226,6 +226,9 @@ fn sweep_dead_window_material(out: &mut Vec<Op>, ret: Option<ValueId>) {
         let mut used: BTreeSet<ValueId> = BTreeSet::new();
         for op in out.iter() {
             collect_reads(op, &mut used);
+            if let Op::SetLocal { local, .. } = op {
+                used.insert(*local);
+            }
         }
         if let Some(r) = ret {
             used.insert(r);

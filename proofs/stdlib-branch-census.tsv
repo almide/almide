@@ -252,6 +252,7 @@ src/resolve.rs	refuse_library_name	distribution	a project module may not take a 
 src/resolve.rs	resolve_imports_with_deps	distribution	bundled module (no PkgId + embedded source) pruned to live fns; user sources stay whole
 src/resolve.rs	resolve_named_import	distribution	stdlib import resolved from the compiler, not the filesystem
 src/resolve.rs	self_module_canonical	distribution	library names are not project module names
+src/wasm_leg.rs	check_bundled_module	distribution	checks a bundled module with checker.in_bundled_module=true: this flag is what grants stdlib_authority
 src/wasm_leg.rs	bundled_self_import	distribution	checks a bundled module with checker.in_bundled_module=true: this flag is what grants stdlib_authority
 src/wasm_leg.rs	infer_module_capturing	distribution	checks a bundled module with checker.in_bundled_module=true: this flag is what grants stdlib_authority
 src/wasm_leg.rs	link_self_host	distribution	links bundled bodies a program mentions

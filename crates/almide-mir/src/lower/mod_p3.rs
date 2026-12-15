@@ -172,6 +172,7 @@ impl LowerCtx {
         for v in crate::lower::loop_reassigned_vars(body) {
             self.loop_reassigned_vars.insert(v);
         }
+        self.reassigned_vars.extend(crate::lower::reassigned_vars(body));
         self.borrow_release_roots.extend(crate::lower::borrow_release_roots(body));
         self.precopy_branch_mutated_params(body);
         for (v, r) in crate::lower::range_counting_vars(body) {
@@ -240,6 +241,9 @@ impl LowerCtx {
         if crate::native_inout::is_lowering_inout_var(var) && is_heap_ty(&value.ty) {
             return self.lower_scalar_loop_heap_reassign(var, value);
         }
+        if self.is_while_body_local(var) && is_heap_ty(&value.ty) {
+            return self.lower_straight_rebind(var, value);
+        }
         if self.scalar_loop_depth > 0 {
             return self.lower_stmt_assign_scalar_loop(var, value);
         }
@@ -272,6 +276,9 @@ impl LowerCtx {
                      slot is not in this brick"
                         .into(),
                 ));
+            }
+            if let Some(wall) = self.elided_outer_while_accumulation(var) {
+                return Err(wall);
             }
             self.record_elided_calls(value);
             Ok(())

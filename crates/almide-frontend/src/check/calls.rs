@@ -122,7 +122,7 @@ impl Checker {
                 self.arg_spans = args.iter().map(|a| a.span).collect();
                 self.check_effect_alias_call(&name);
                 let local_fn_ty = self.env.lookup_var(&name)
-                    .map(|t| resolve_ty(t, &self.uf))
+                    .map(|t| super::types::resolve_ty_keeping_literals(t, &self.uf))
                     .filter(|t| matches!(t, Ty::Fn { .. }));
                 if let Some(t) = local_fn_ty {
                     if let Some(ret) = self.call_fn_typed_local(&name, &t, &arg_tys) {
@@ -227,7 +227,8 @@ impl Checker {
             if let Some(sig) = call_sig {
                 if let Some((_, pty)) = sig.params.get(i) {
                     let apart = self.caller_letters_apart_from(sig);
-                    Self::unify_apart(pty, &resolve_ty(&aty, &self.uf), &apart, &mut bindings);
+                    let written = super::types::resolve_ty_keeping_literals(&aty, &self.uf);
+                    Self::unify_apart(pty, &written, &apart, &mut bindings);
                 }
             }
             tys.push(aty);
@@ -440,7 +441,7 @@ impl Checker {
         };
         let call_span = self.current_span;
 
-        self.last_mut_params = sig.mut_params.clone();
+        self.last_mut_params = self.mut_arg_positions(&sig);
 
         self.check_effect_isolation(name, &sig);
         if sig.is_effect && !sig.ret.is_result() && let Some(s) = self.current_span {
@@ -453,6 +454,7 @@ impl Checker {
 
         let (mut bindings, concrete_args, aligned_raw) = self.build_call_bindings(&sig, arg_tys, type_args);
         let e005_fired = self.unify_call_args(name, &sig, &concrete_args, &mut bindings);
+        self.keep_literals_in_bindings(&sig, arg_tys, &aligned_raw, &mut bindings);
 
         for g in &sig.generics {
             bindings.entry(*g).or_insert_with(|| self.fresh_var());
@@ -1083,74 +1085,6 @@ impl Checker {
         Ty::Unknown
     }
 
-    pub(crate) fn validate_mut_args(&mut self, fn_name: &str, arg_exprs: &[&ast::Expr]) {
-        let mut_params = std::mem::take(&mut self.last_mut_params);
-        for &idx in &mut_params {
-            if idx >= arg_exprs.len() { continue; }
-            let arg = arg_exprs[idx];
-            match &arg.kind {
-                ExprKind::Ident { name, .. } => {
-                    self.check_closure_escape(name, format!("{}({}, ...)", fn_name, name));
-                    if !self.env.mutable_vars.contains(&sym(name)) {
-                        self.emit(super::err(
-                            format!("cannot pass immutable binding '{}' to `mut` parameter of {}()", name, fn_name),
-                            self.immutable_mut_arg_hint(name),
-                            format!("call to {}()", fn_name),
-                        ).with_code("E032"));
-                    }
-                }
-                ExprKind::Member { .. } | ExprKind::TupleIndex { .. } => {
-                    match Self::place_root(arg) {
-                        Some(root) if self.env.mutable_vars.contains(&sym(root)) => {
-                            self.check_closure_escape(root, format!("{}({}..., ...)", fn_name, root));
-                        }
-                        Some(root) => {
-                            self.emit(super::err(
-                                format!("cannot mutate a field of immutable binding '{}' via `mut` parameter of {}()", root, fn_name),
-                                self.immutable_mut_arg_hint(root),
-                                format!("call to {}()", fn_name),
-                            ).with_code("E032"));
-                        }
-                        None => {
-                            self.emit(super::err(
-                                format!("cannot pass a temporary expression to `mut` parameter of {}()", fn_name),
-                                "Pass a mutable `var` binding (or a field/element of one)",
-                                format!("call to {}()", fn_name),
-                            ).with_code("E032"));
-                        }
-                    }
-                }
-                _ => {
-                    self.emit(super::err(
-                        format!("cannot pass a temporary expression to `mut` parameter of {}()", fn_name),
-                        "Pass a mutable `var` binding instead",
-                        format!("call to {}()", fn_name),
-                    ).with_code("E032"));
-                }
-            }
-        }
-    }
-    fn immutable_mut_arg_hint(&self, name: &str) -> String {
-        if self.env.param_vars.contains(&sym(name)) {
-            let ty = self.env.lookup_var(name).map(|t| t.display()).unwrap_or_else(|| "T".to_string());
-            format!(
-                "'{name}' is a parameter, and parameters are immutable: declare it `mut {name}: {ty}` so the write reaches the caller's value (the caller then passes a `var`), or copy it into a local `var` if the caller must not see the write"
-            )
-        } else {
-            format!(
-                "Declare '{name}' with `var` instead of `let` to allow mutation (a helper that writes its caller's value takes it as a `mut` parameter instead)"
-            )
-        }
-    }
-    fn place_root(expr: &ast::Expr) -> Option<&str> {
-        match &expr.kind {
-            ExprKind::Ident { name, .. } => Some(name.as_str()),
-            ExprKind::Member { object, .. } | ExprKind::TupleIndex { object, .. } => {
-                Self::place_root(object)
-            }
-            _ => None,
-        }
-    }
     pub(crate) fn instantiate_type_generics(&mut self, type_name: &str) -> Vec<Ty> {
         if let Some(ty_def) = self.env.types.get(&sym(type_name)).cloned() {
             let mut type_vars = Vec::new();

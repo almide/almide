@@ -1,22 +1,8 @@
-//! ADR-0046 D1: an attribute whose every reader consults the standard
-//! library's own sources (`almide::check::STDLIB_ONLY_ATTRS`) is refused
-//! outside the stdlib with E085, never silently ignored. Before this, a
-//! package that wrote `@place_judge(p)` read as if `p` were judged, and
-//! nothing judged it.
-//!
-//! Each attribute is written on a fn of a project module: checked as the
-//! project's own source it is E085 naming that attribute; checked under
-//! `--stdlib-authority`, the grant a harness uses to build a modified copy of
-//! a stdlib source, the same module is accepted. The last test keeps the list
-//! honest: every name in it is one the stdlib declares.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use almide::check::STDLIB_ONLY_ATTRS;
 
-/// The arguments the stdlib writes for `attr`, in the shape it writes them
-/// (a parameter name, a string, or nothing).
 fn args_of(attr: &str) -> &'static str {
     match attr {
         "ordered" | "memory_unsafe" | "halts" | "appends" | "fs_shm_dir" => "",
@@ -36,8 +22,6 @@ fn write(path: PathBuf, body: &str) {
     std::fs::write(path, body).expect("write");
 }
 
-/// A project whose module `marked` declares `@<attr>` on `marked_fn`, and
-/// whose `main` calls it.
 fn project(attr: &str) -> PathBuf {
     let root = std::env::temp_dir().join(format!("almide-stdlib-only-{attr}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
@@ -96,8 +80,6 @@ fn every_stdlib_only_attribute_is_accepted_under_stdlib_authority() {
     assert!(refused.is_empty(), "stdlib-only attributes refused in a stdlib source:\n{}", refused.join("\n"));
 }
 
-/// A name in the list that no stdlib source declares would refuse a word for
-/// nothing; one the stdlib declares is a word only it is read for.
 #[test]
 fn every_stdlib_only_attribute_is_declared_by_the_stdlib() {
     let mut text = String::new();

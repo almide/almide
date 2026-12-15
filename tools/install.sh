@@ -52,7 +52,14 @@ case "$ARCH" in
     ;;
 esac
 
-ARCHIVE="almide-${os}-${arch}.tar.gz"
+libc=""
+if [ "$os" = "linux" ]; then
+  if ls /lib/ld-musl-* >/dev/null 2>&1 || ldd --version 2>&1 | grep -qi musl; then
+    libc="-musl"
+  fi
+fi
+
+ARCHIVE="almide-${os}-${arch}${libc}.tar.gz"
 
 # --- Resolve download URLs ---
 
@@ -139,14 +146,14 @@ fi
 
 tar xzf "$ARCHIVE"
 mkdir -p "$INSTALL_DIR"
-cp "almide-${os}-${arch}/almide" "${INSTALL_DIR}/almide"
+cp "almide-${os}-${arch}${libc}/almide" "${INSTALL_DIR}/almide"
 chmod +x "${INSTALL_DIR}/almide"
 
 # The independent certificate verifier (#2152) goes NEXT TO almide:
 # `almide verify` execs it from there and has no built-in fallback. Archives
 # older than the verifier do not carry it; say so instead of failing.
-if [ -f "almide-${os}-${arch}/almide-verify" ]; then
-  cp "almide-${os}-${arch}/almide-verify" "${INSTALL_DIR}/almide-verify"
+if [ -f "almide-${os}-${arch}${libc}/almide-verify" ]; then
+  cp "almide-${os}-${arch}${libc}/almide-verify" "${INSTALL_DIR}/almide-verify"
   chmod +x "${INSTALL_DIR}/almide-verify"
 else
   echo "note: this release predates almide-verify; \`almide verify\` will report it missing" >&2

@@ -6698,7 +6698,7 @@ pub const SRC_FLOAT_CONVERT: &str = r#"
 
 
 
-fn float_to_uint64(f: Float) -> UInt64 = {
+fn float_to_uint64(f: Float) -> Int = {
   let lt0 = prim.flt(f, 0.0)
   if lt0 then 0
   else {
@@ -16059,6 +16059,8 @@ pub const SRC_KV: &str = r#"
 
 
 
+import secret
+
 /// The bounds of a store: how many keys, how long a key and a value (UTF-8 bytes), the bytes of all keys and values together, how long an entry lives after it is written (0 = until removed), and how long one update may hold its key.
 type KvLimits = { max_keys: Int, max_key_bytes: Int, max_value_bytes: Int, max_bytes: Int, ttl_ms: Int, max_update_ms: Int }
 
@@ -16978,23 +16980,29 @@ fn unzip[A, B](xs: List[(A, B)]) -> (List[A], List[B]) = {
   (firsts, seconds)
 }
 
-
-
-
+local fn range_step_count(start: Int, end: Int, step: Int) -> Int = {
+  let up = step > 0
+  let last = if up then end - start - 1 else start - end - 1
+  let width = if up then step else 0 - step
+  if up and start >= end or not up and start <= end then 0
+  else if width < 0 then if last < 0 then 2 else 1
+  else if last >= 0 then int.min(last / width, 9223372036854775806) + 1
+  else {
+    let half = int.bshr_logical(last, 1) / width
+    let rest = last - half * 2 * width
+    if half >= 4611686018427387903 then 9223372036854775807
+    else if rest < 0 or rest >= width then half * 2 + 2
+    else half * 2 + 1
+  }
+}
 
 /// start, start + step, ... before end; counts down for step < 0; step = 0 aborts.
 fn range_step(start: Int, end: Int, step: Int) -> List[Int] = {
   if step == 0 then panic("list.range_step: step must not be 0") else ()
-  var out: List[Int] = []
-  var x = start
-  var more = if step > 0 then start < end else start > end
-  while more {
-    list.push(out, x)
-    more = if step > 0 then x <= 9223372036854775807 - step and x + step < end
-    else x >= -9223372036854775807 - 1 - step and x + step > end
-    if more then {
-      x = x + step
-    } else ()
+  let count = range_step_count(start, end, step)
+  var out = list.range(0, count)
+  for i in 0..<count {
+    out[i] = start + i * step
   }
   out
 }

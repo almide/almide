@@ -9,6 +9,10 @@ use super::pass::{NanoPass, PassResult, Target};
 
 #[path = "pass_borrow_lowering_take.rs"]
 mod take;
+#[path = "pass_borrow_lowering_match.rs"]
+mod ref_mut_match;
+#[path = "pass_borrow_lowering_capture.rs"]
+mod capture;
 
 #[derive(Debug)]
 pub struct BorrowLoweringPass;
@@ -35,13 +39,14 @@ impl NanoPass for BorrowLoweringPass {
                 None => f.name,
             })
             .collect();
-        let IrProgram { functions, modules, codegen_annotations, .. } = &mut program;
+        let IrProgram { functions, modules, codegen_annotations, var_table, .. } = &mut program;
         let module_fns = modules.iter_mut().flat_map(|m| m.functions.iter_mut());
         for func in functions.iter_mut().chain(module_fns) {
             for p in &func.params {
                 param_borrows.insert(p.var, p.borrow);
             }
-            let mut lower = Lower { params: &func.params, ann: codegen_annotations, ir_fns: &ir_fns, counting_binders: HashSet::new(), ref_binders: HashSet::new() };
+            let matched_by_reference = ref_mut_match::params_matched_by_reference(func, codegen_annotations);
+            let mut lower = Lower { params: &func.params, ann: codegen_annotations, vt: var_table, ir_fns: &ir_fns, counting_binders: HashSet::new(), ref_binders: HashSet::new(), matched_by_reference };
             lower.visit_expr_mut(&mut func.body);
             lower.own_consumed_ref_mut(body_tail(&mut func.body));
             ref_binders.extend(lower.ref_binders);
@@ -49,7 +54,7 @@ impl NanoPass for BorrowLoweringPass {
         let top_lets = program.top_lets.iter_mut()
             .chain(program.modules.iter_mut().flat_map(|m| m.top_lets.iter_mut()));
         for tl in top_lets {
-            let mut lower = Lower { params: &[], ann: &program.codegen_annotations, ir_fns: &ir_fns, counting_binders: HashSet::new(), ref_binders: HashSet::new() };
+            let mut lower = Lower { params: &[], ann: &program.codegen_annotations, vt: &mut program.var_table, ir_fns: &ir_fns, counting_binders: HashSet::new(), ref_binders: HashSet::new(), matched_by_reference: HashSet::new() };
             lower.visit_expr_mut(&mut tl.value);
             ref_binders.extend(lower.ref_binders);
         }
@@ -86,9 +91,11 @@ impl almide_ir::visit::IrVisitor for GuardReads {
 struct Lower<'a> {
     params: &'a [IrParam],
     ann: &'a CodegenAnnotations,
+    vt: &'a mut VarTable,
     ir_fns: &'a HashSet<Sym>,
     counting_binders: HashSet<VarId>,
     ref_binders: HashSet<VarId>,
+    matched_by_reference: HashSet<VarId>,
 }
 
 fn pattern_binders(p: &IrPattern, out: &mut Vec<VarId>) {
@@ -250,7 +257,12 @@ impl Lower<'_> {
             let value = std::mem::replace(inner.as_mut(), mk(IrExprKind::Unit, Ty::Unit, None));
             let ty = value.ty.clone();
             let span = value.span;
-            *inner.as_mut() = mk(IrExprKind::Deref { expr: Box::new(value) }, ty, span);
+            let through_ref = var_id(&value).is_some_and(|id| self.binds_fn_handle_by_ref(id));
+            let mut callable = mk(IrExprKind::Deref { expr: Box::new(value) }, ty.clone(), span);
+            if through_ref {
+                callable = mk(IrExprKind::Deref { expr: Box::new(callable) }, ty, span);
+            }
+            *inner.as_mut() = callable;
             return;
         }
         if !as_str && !mutable
@@ -394,17 +406,27 @@ impl Lower<'_> {
         }
         let is_ref = |e: &IrExpr| var_id(e).is_some_and(|id| {
             matches!(param_mode(self.params, id), Some(ParamBorrow::Ref | ParamBorrow::RefSlice))
-                || (self.ref_binders.contains(&id) && !is_copy_scalar(&e.ty))
+                || ((self.ref_binders.contains(&id) || is_ref_mut_param(self.params, id)) && !is_copy_scalar(&e.ty))
         });
         let (l, r) = (is_ref(left), is_ref(right));
+        let deref = |side: &mut IrExpr| {
+            let value = std::mem::replace(side, mk(IrExprKind::Unit, Ty::Unit, None));
+            let (ty, span) = (value.ty.clone(), value.span);
+            *side = mk(IrExprKind::Deref { expr: Box::new(value) }, ty, span);
+        };
         if l == r {
+            let mode = |e: &IrExpr| var_id(e).and_then(|id| param_mode(self.params, id));
+            let (list, slice) = match (mode(left), mode(right)) {
+                (Some(ParamBorrow::RefMut), Some(ParamBorrow::RefSlice)) => (left, right),
+                (Some(ParamBorrow::RefSlice), Some(ParamBorrow::RefMut)) => (right, left),
+                _ => return,
+            };
+            deref(list);
+            deref(list);
+            deref(slice);
             return;
         }
-        let side = if l { left } else { right };
-        let value = std::mem::replace(side.as_mut(), mk(IrExprKind::Unit, Ty::Unit, None));
-        let ty = value.ty.clone();
-        let span = value.span;
-        *side.as_mut() = mk(IrExprKind::Deref { expr: Box::new(value) }, ty, span);
+        deref(if l { left } else { right });
     }
 
     fn lower_map_access(&self, expr: &mut IrExpr) {
@@ -484,6 +506,12 @@ impl Lower<'_> {
         }
     }
 
+    fn binds_fn_handle_by_ref(&self, id: VarId) -> bool {
+        is_ref_mut_param(self.params, id)
+            || self.ref_binders.contains(&id)
+            || (self.ann.borrowed_loop_vars.contains(&id) && param_mode(self.params, id).is_none())
+    }
+
     fn stays_borrowed(&self, id: VarId) -> bool {
         is_ref_param(self.params, id)
             || is_ref_mut_param(self.params, id)
@@ -501,6 +529,10 @@ impl Lower<'_> {
             IrExprKind::IterChain { source, consume: true, .. } => vec![source.as_mut()],
             IrExprKind::OptionSome { expr: e } | IrExprKind::ResultOk { expr: e }
             | IrExprKind::ResultErr { expr: e } => vec![e.as_mut()],
+            IrExprKind::UnwrapOr { expr: e, fallback } => vec![e.as_mut(), fallback.as_mut()],
+            IrExprKind::Unwrap { expr: e } | IrExprKind::Try { expr: e } | IrExprKind::ToOption { expr: e } => vec![e.as_mut()],
+            IrExprKind::ForIn { iterable, .. } if !matches!(iterable.ty, Ty::Applied(TypeConstructorId::List, _)) => vec![iterable.as_mut()],
+            IrExprKind::MapLiteral { entries } => entries.iter_mut().flat_map(|(k, v)| [k, v]).collect(),
             IrExprKind::Record { fields, .. } => fields.iter_mut().map(|(_, f)| f).collect(),
             IrExprKind::List { elements } | IrExprKind::Tuple { elements } => elements.iter_mut().collect(),
             IrExprKind::BinOp { op: BinOp::ConcatStr | BinOp::ConcatList, left, right } => {
@@ -522,6 +554,7 @@ impl IrMutVisitor for Lower<'_> {
         }
         self.lower_either_way_source(expr);
         self.lower_consumers(expr);
+        self.lower_ref_mut_subject(expr);
         if let IrExprKind::Match { subject, arms } = &mut expr.kind {
             let root = match &subject.kind {
                 IrExprKind::Var { id } => Some(*id),
@@ -551,6 +584,7 @@ impl IrMutVisitor for Lower<'_> {
                 self.ref_binders.extend(bound);
             }
         }
+        self.copy_out_ref_captures(expr);
         walk_expr_mut(self, expr);
         match &expr.kind {
             IrExprKind::Var { .. } => self.lower_scalar_ref_read(expr),
@@ -567,6 +601,7 @@ impl IrMutVisitor for Lower<'_> {
 
     fn visit_stmt_mut(&mut self, stmt: &mut IrStmt) {
         self.take_overwritten_ref_mut(stmt);
+        self.own_destructured_ref_mut(stmt);
         if let IrStmtKind::BindDestructure { pattern, value } = &stmt.kind
             && let Some(id) = (match &value.kind {
                 IrExprKind::Borrow { expr: inner, .. } => var_id(inner),

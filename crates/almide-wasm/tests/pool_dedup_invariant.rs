@@ -37,7 +37,13 @@ const DECLARED_COW_CALLERS: &[(&str, &str)] = &[
         "concat_dying.rs",
         "$list_push on a dying var whose slice type is a List (#3530) — lists are never pooled",
     ),
-    ("emitter_vars.rs", "reads a `mut` var — only a Str is a reachable static"),
+    (
+        "data_unwrap.rs",
+        "an owned Option or Result carrier made unique before its payload is moved out (#5347) — \
+         nothing is written into the block, its payload is read and the block flat-released, \
+         and the pool holds no Option or Result block",
+    ),
+    ("emitter_vars.rs","reads a `mut` var — only a Str is a reachable static"),
     (
         "list_edit.rs",
         "the owned source of list.set / swap / update, refused unless it is a SliceTy::List \

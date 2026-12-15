@@ -204,7 +204,17 @@ fn has_mut_in_inline_rust(attrs: &[almide_lang::ast::Attribute]) -> bool {
     })
 }
 
-fn analyze_pure_functions(program: &IrProgram) -> HashSet<Sym> {
+fn mutable_globals(program: &IrProgram) -> HashSet<VarId> {
+    program
+        .top_lets
+        .iter()
+        .chain(program.modules.iter().flat_map(|m| m.top_lets.iter()))
+        .filter(|t| t.mutable || program.var_table.get(t.var).mutability == Mutability::Var)
+        .map(|t| t.var)
+        .collect()
+}
+
+fn analyze_pure_functions(program: &IrProgram, mutable_globals: &HashSet<VarId>) -> HashSet<Sym> {
     let fn_bodies: Vec<(Sym, &IrExpr)> = program
         .functions
         .iter()
@@ -218,7 +228,7 @@ fn analyze_pure_functions(program: &IrProgram) -> HashSet<Sym> {
     let mut worklist: Vec<Sym> = Vec::new();
 
     for (i, &(name, body)) in fn_bodies.iter().enumerate() {
-        let (pure, callees) = PurityQuery::judge(body, &pure_set);
+        let (pure, callees) = PurityQuery::judge(body, &pure_set, mutable_globals);
         if pure {
             for callee in callees {
                 callers.entry(callee).or_default().push(i);
@@ -235,7 +245,7 @@ fn analyze_pure_functions(program: &IrProgram) -> HashSet<Sym> {
             if !pure_set.contains(&name) {
                 continue;
             }
-            if !PurityQuery::judge(body, &pure_set).0 && pure_set.remove(&name) {
+            if !PurityQuery::judge(body, &pure_set, mutable_globals).0 && pure_set.remove(&name) {
                 worklist.push(name);
             }
         }
@@ -246,12 +256,13 @@ fn analyze_pure_functions(program: &IrProgram) -> HashSet<Sym> {
 
 struct PurityQuery<'a> {
     pure_fns: &'a HashSet<Sym>,
+    mutable_globals: &'a HashSet<VarId>,
     callees: HashSet<Sym>,
 }
 
 impl PurityQuery<'_> {
-    fn judge(body: &IrExpr, pure_fns: &HashSet<Sym>) -> (bool, HashSet<Sym>) {
-        let mut q = PurityQuery { pure_fns, callees: HashSet::new() };
+    fn judge(body: &IrExpr, pure_fns: &HashSet<Sym>, mutable_globals: &HashSet<VarId>) -> (bool, HashSet<Sym>) {
+        let mut q = PurityQuery { pure_fns, mutable_globals, callees: HashSet::new() };
         let pure = q.expr(body);
         (pure, q.callees)
     }
@@ -264,9 +275,10 @@ impl PurityQuery<'_> {
 
     fn expr(&mut self, expr: &IrExpr) -> bool {
         match &expr.kind {
+            IrExprKind::Var { id } => !self.mutable_globals.contains(id),
             IrExprKind::LitInt { .. } | IrExprKind::LitFloat { .. } | IrExprKind::LitStr { .. }
             | IrExprKind::LitBool { .. } | IrExprKind::Unit | IrExprKind::OptionNone
-            | IrExprKind::Var { .. } | IrExprKind::FnRef { .. } | IrExprKind::Hole
+            | IrExprKind::FnRef { .. } | IrExprKind::Hole
             | IrExprKind::Break | IrExprKind::Continue | IrExprKind::EmptyMap => true,
 
             IrExprKind::Call { target, args, .. } => {
