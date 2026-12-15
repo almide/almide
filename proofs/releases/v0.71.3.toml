@@ -1,0 +1,27 @@
+# Release evidence seal — v0.71.3. IMMUTABLE: every [derived] field is
+# re-measured from the tag's tree by `scripts/release-seal.sh check`;
+# an edit that disagrees with the tag fails CI. [recorded] fields are
+# facts the tag cannot re-derive (fill them in before committing).
+
+[release]
+version = "0.71.3"
+tag = "v0.71.3"
+tag_commit = "1d9ad4a030d9fbf73907d9acfbdeb44ba8b99bd2"
+date = "2026-12-15"
+url = "https://github.com/almide/almide/releases/tag/v0.71.3"
+
+[derived]
+cargo_version = "0.71.3"
+contracts_sha256 = "eb01d115487080aea28624b20c933f834925aba59ca18a9ae9cb5f2a97cf4873"
+contracts_total = "485"
+contracts_flagged = "0"
+abstain_ledger_sha256 = "7a7f93ea3d0406a836e27d0aed571d172566060f10a50c1b91a60482985060a6"
+abstain_ledger_entries = "11"
+wasm_cross_fixtures = "1080"
+rust_toolchain = "1.97.0"
+wasmtime = "v50.0.1"
+
+[recorded]
+release_gate = "Tag on the merge of #5420 (1d9ad4a030): v0.71.2 plus the http client fixes of #5410 (a HEAD, 1xx, 204 or 304 answer is whole at its head; Content-Length: 0 on an empty POST, PUT or PATCH; one body-length rule for both clients by RFC 9112 as Go net/http applies it) and the release commit; nothing else from develop. The ledger is pinned to almide/als b6141e2e67 (branch pin-v0.71.3): the v0.71.2 ledger plus the amendment of ALS-R5, C-385 and C-408 merged to als main as #320. #5420: 67 checks passed, 2 skipped, after one rerun of Commissioned wasm gates whose http_serve_with_limits_test bind-failure case failed once (exit code None on the embedded lane) and passed on the rerun. Main CI on the tagged commit green (run 49474734001); Acceptance Ring green (run 49474734017); Trust Spine green (run 49474733869). Release workflow on the tag green (run 49474765718). Interface diff v0.71.2 -> HEAD: identical (added=0 removed=0). Blocker gate at the tag: 0 (#5415, a develop regression absent from this tree, closed by #5417 before the tag). Downstream canary on fe0d2e8102 against v0.71.2 (run 49454352010; the tag differs from it in the comment-free test types and the als pin only): no command that passes with v0.71.2 fails with the candidate; the five good/FAIL rows (almide-web, porta, agent-bench-matrix, assay, onogoro) and three pre-existing failures are the ones triaged for v0.71.1 and v0.71.2. Release-gate fuzz: not run for this release. With the published release: Aid-On/nautra v0.7.2, built with it, pushed an image to Google Artifact Registry (blob HEAD, empty POST to start the upload, PUT), where nautra 0.7.0 built with v0.71.2 stopped at the HEAD and 0.7.1 at the POST with 411."
+assets = "7: almide-linux-x86_64.tar.gz, almide-linux-aarch64.tar.gz, almide-macos-x86_64.tar.gz, almide-macos-aarch64.tar.gz, almide-windows-x86_64.zip, almide-checksums.sha256, almide-dossier-v0.71.3.md (release run 49474765718, published 2026-12-15, not a prerelease; the macOS aarch64 archive matches almide-checksums.sha256 and its almide reports `almide 0.71.3 (release, 1d9ad4a03)`)"
+known_problems = "No issue labeled I-unsound, I-miscompile, I-divergence or regression was open at the tag. The six faults named under Known problems in v0.71.2 (#5210, #5300, #5305, #5307, #5308, #5309) are closed on develop and are still present in this patch, which carries only the http fixes; docs/releases/v0.71.3.md says so."
