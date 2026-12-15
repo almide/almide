@@ -37,11 +37,12 @@ import tempfile
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "tools"))
-from domain_edge_matrix import WASM_BUDGET_BYTES  # noqa: E402  (the one declared budget)
+from domain_edge_matrix import NATIVE_BUDGET_BYTES, WASM_BUDGET_BYTES  # noqa: E402  (the declared budgets)
 
 ROW_RE = re.compile(r'\[\[divergence\]\]\ncell\s*=\s*"([^"]+)"\s*\nreason\s*=\s*"([^"]*)"')
 SKIP_RE = re.compile(r'\[\[skip\]\]\nslot\s*=\s*"([^"]+)"\s*\nreason\s*=\s*"([^"]*)"')
 BUDGET_RE = re.compile(r'^wasm_budget_bytes\s*=\s*(\d+)\s*$', re.M)
+NATIVE_RE = re.compile(r'^native_budget_bytes\s*=\s*(\d+)\s*$', re.M)
 
 DEFAULT_HEADER = (
     "# Integer-domain edge divergences — MEASURED, not asserted.\n"
@@ -58,7 +59,8 @@ DEFAULT_HEADER = (
     "# defined C-197 abort on every machine instead of on the machines that happened\n"
     "# to be short of memory. A row means \"diverges at this budget\". A measurement\n"
     "# taken at another budget, or unpinned, is refused by tools/domain_edge_ledger.py\n"
-    "# before it can touch this file. The native leg is uncapped (see the tool).\n")
+    "# before it can touch this file. `native_budget_bytes` is the same for the native\n"
+    "# leg's address space, which only Linux enforces (#5372).\n")
 
 SKIP_BANNER = (
     "\n# ── Skipped slots: coverage the matrix does NOT have, by name (#2402) ──────\n"
@@ -85,9 +87,14 @@ def read_ledger(text):
     return declared, reasons, skips, header, (int(b.group(1)) if b else None)
 
 
-def refuse_unpinned(measured, declared_budget):
+def refuse_unpinned(measured, declared_budget, declared_native):
     """The AVAILABILITY guard. Returns a list of reasons; empty means admitted."""
     errs = []
+    native = measured.get("native_budget_bytes")
+    if native is None or native != declared_native:
+        errs.append(f"the native leg ran at native_budget_bytes={native} but the ledger declares "
+                    f"{declared_native}; only Linux enforces the cap, so measure with "
+                    f"`gh workflow run domain-edges.yml --ref <branch>` (#5372)")
     budget = measured.get("wasm_budget_bytes")
     if budget is None:
         errs.append("the measurement carries no `wasm_budget_bytes`: its wasm leg ran "
@@ -115,7 +122,7 @@ def render(header, rows, skips, budget):
     header = header or DEFAULT_HEADER
     if not BUDGET_RE.search(header):
         header = header.rstrip("\n") + "\n"
-    return (f"{header}\nwasm_budget_bytes = {budget}\ncount = {len(rows)}\nskip_count = {len(skips)}\n"
+    return (f"{header}\nwasm_budget_bytes = {budget}\nnative_budget_bytes = {NATIVE_BUDGET_BYTES}\ncount = {len(rows)}\nskip_count = {len(skips)}\n"
             + body + SKIP_BANNER + skip_rows)
 
 
@@ -124,7 +131,9 @@ def run(measured, ledger_path, update=False, only="", out=print):
     ledger = pathlib.Path(ledger_path)
     text = ledger.read_text() if ledger.exists() else ""
     declared, reasons, declared_skips, header, declared_budget = read_ledger(text)
-    header = BUDGET_RE.sub("", header).rstrip("\n") + "\n" if header else header
+    native_row = NATIVE_RE.search(text)
+    declared_native = int(native_row.group(1)) if native_row else None
+    header = NATIVE_RE.sub("", BUDGET_RE.sub("", header)).rstrip("\n") + "\n" if header else header
     skips_only = bool(measured.get("skips_only"))
     cells = measured["cells"]
     measured_skips = {s["slot"]: s["reason"] for s in measured.get("skipped", [])}
@@ -133,7 +142,9 @@ def run(measured, ledger_path, update=False, only="", out=print):
     if not skips_only:
         if update and declared_budget is None:
             declared_budget = WASM_BUDGET_BYTES  # a first ledger declares the tool's budget
-        refused = refuse_unpinned(measured, declared_budget)
+        if update and declared_native is None:
+            declared_native = NATIVE_BUDGET_BYTES
+        refused = refuse_unpinned(measured, declared_budget, declared_native)
         if refused:
             out("::error::domain-edges: measurement REFUSED — it is availability-dependent, "
                 "and an availability reading must never reach the ledger as AGREE or DIVERGE:")
@@ -237,6 +248,7 @@ def selftest():
             p = pathlib.Path(d) / "ledger.toml"
             p.write_text(ledger_text)
             lines = []
+            measured.setdefault("native_budget_bytes", NATIVE_BUDGET_BYTES)
             rc = run(measured, p, update=update, out=lines.append)
             after = p.read_text()
             report = "\n".join(lines)
@@ -250,7 +262,7 @@ def selftest():
                     fails.append(f"{name}: the ledger now contains {s!r} — a forged cell reached it")
             return after
 
-    pinned_ledger = (f"# header\n\nwasm_budget_bytes = {B}\ncount = 1\nskip_count = 1\n\n[[divergence]]\n"
+    pinned_ledger = (f"# header\n\nwasm_budget_bytes = {B}\nnative_budget_bytes = {NATIVE_BUDGET_BYTES}\ncount = 1\nskip_count = 1\n\n[[divergence]]\n"
                      f"cell   = \"{structural}\"\nreason = \"C-197\"\n\n[[skip]]\nslot   = \"bytes.x(n)\"\n"
                      f"reason = \"unbuildable: no VALUES entry for parameter type `W`\"\n")
     skip = [{"slot": "bytes.x(n)", "reason": "unbuildable: no VALUES entry for parameter type `W`"}]
@@ -269,6 +281,9 @@ def selftest():
     case("budget mismatch",
          {"cells": [_cell(structural, "DIVERGE")], "skipped": skip, "wasm_budget_bytes": B * 2},
          pinned_ledger, expect_rc=1, expect_in=("REFUSED", "pinned at wasm_budget_bytes="))
+    case("uncapped native leg",
+         {"cells": [_cell(structural, "DIVERGE")], "skipped": skip, "wasm_budget_bytes": B, "native_budget_bytes": None},
+         pinned_ledger, expect_rc=1, expect_in=("REFUSED", "native_budget_bytes=None"))
     # 4. A pinned run whose phantom cell is individually marked unpinned: refused by name.
     case("unpinned cell",
          {"cells": [_cell(phantom, "DIVERGE", pinned=False), _cell(structural, "DIVERGE")],

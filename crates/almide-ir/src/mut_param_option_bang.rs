@@ -1,30 +1,9 @@
-//! An Option operand's `!` inside a C-132 move-mode fn (#5305).
-//!
-//! `o!` on a `none` leaves the fn, and the buffer has to leave with it. The
-//! two exits the rewrite already pairs with the buffer are an `err(..)!` and a
-//! guard's value exit, so the propagation is spelled as the one the fn's return
-//! channel has, before the signature changes:
-//!
-//!   a fn raising through a Result channel (an effect fn, `-> T!`):
-//!     o!  →  match o { some(v) => v, none => err("none")! }
-//!
-//!   a plain fn returning an Option:
-//!     o!  →  match o { some(v) => v, none => { guard false else none; panic(..) } }
-//!
-//! `"none"` is the message an Option's `!` raises on every leg. The checker
-//! admits an Option operand only on a `String` channel (E022), so the raise
-//! always fits it. Left as a bare `!`, the operand had no err to pair: the fn
-//! kept the form whose `!` has no carrier to return through, and the wasm leg
-//! ended the program at the first `none`.
-
 use almide_base::intern::sym;
 use almide_lang::types::Ty;
 
 use crate::visit_mut::{walk_expr_mut, IrMutVisitor};
 use crate::*;
 
-/// Spell every Option `!` of the program's `mut`-parameter fns as its exit.
-/// Call it on the ORIGINAL signatures and bodies.
 pub(crate) fn spell_option_exits(program: &mut IrProgram) {
     for f in program.functions.iter_mut() {
         spell_in_fn(f, &mut program.var_table);
@@ -51,9 +30,7 @@ fn spell_in_fn(func: &mut IrFunction, vt: &mut VarTable) {
 }
 
 enum Exit {
-    /// `err("none")!`
     Raise,
-    /// `none` of the fn's own return type.
     ReturnNone(Ty),
 }
 
@@ -71,7 +48,6 @@ fn text(value: &str) -> IrExpr {
 }
 
 impl Exit {
-    /// The `none` arm of an `o!` typed `ty`.
     fn arm(&self, ty: &Ty) -> IrExpr {
         match self {
             Exit::Raise => {
@@ -83,8 +59,6 @@ impl Exit {
                     cond: node(IrExprKind::LitBool { value: false }, Ty::Bool),
                     else_: node(IrExprKind::OptionNone, ret.clone()),
                 };
-                // Never reached: the guard has returned. The same typed arm the
-                // frontend gives a `guard let`'s failing case.
                 let value = if *ty == Ty::Unit {
                     node(IrExprKind::Unit, Ty::Unit)
                 } else {
@@ -101,7 +75,6 @@ impl Exit {
 
 impl IrMutVisitor for Speller<'_> {
     fn visit_expr_mut(&mut self, e: &mut IrExpr) {
-        // A closure's `!` leaves the closure, not the fn.
         if matches!(e.kind, IrExprKind::Lambda { .. }) {
             return;
         }

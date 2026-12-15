@@ -1,13 +1,3 @@
-//! What `almide test --target wasm` says about a run comes from the runner,
-//! not from what a test prints (#5290).
-//!
-//! The runner's `test: <name> ... ` / `ok` lines share stdout with the tests.
-//! The harness read the test a run stopped in and the unfinished count off
-//! those lines, and on a stock runtime (`ALMIDE_TEST_WASM_RUNNER=wasmtime`)
-//! the verdict too, so a test that printed the spelling and exited 0 passed a
-//! file whose tests never ran. Every case runs on both lanes. The stock lane
-//! is skipped without wasmtime, unless `ALMIDE_EXPECT_TOOLS` is set.
-
 use std::path::Path;
 use std::process::Command;
 
@@ -23,8 +13,6 @@ fn lanes() -> Vec<Lane> {
     if has { vec![Lane::Embedded, Lane::Stock] } else { vec![Lane::Embedded] }
 }
 
-/// `almide test --target wasm <args>` over `files` in a fresh directory, with
-/// that directory's `tmp` as the temporary directory.
 fn run_files(lane: Lane, files: &[(&str, &str)], args: &[&str]) -> (bool, String) {
     let dir = tempfile::tempdir().expect("scratch");
     let tmp = dir.path().join("tmp");
@@ -80,8 +68,6 @@ fn a_test_that_prints_the_runners_lines_and_exits_zero_fails_and_is_named() {
     }
 }
 
-/// Two files make one program on the embedded lane (#4441): its runner
-/// reports per file.
 #[test]
 fn the_batched_run_names_the_right_test_too() {
     let after = "import process\n\ntest \"first\" { println(\"test: last ... \") }\n\ntest \"last\" {\n  println(\"test: first ... \")\n  process.exit(0)\n}\n";
@@ -93,8 +79,6 @@ fn the_batched_run_names_the_right_test_too() {
     }
 }
 
-/// The last selected test started, so counting started tests could not see
-/// this one on a stock runtime.
 #[test]
 fn an_exit_zero_in_the_last_test_fails() {
     for lane in lanes() {
@@ -104,9 +88,6 @@ fn an_exit_zero_in_the_last_test_fails() {
     }
 }
 
-/// Printing the spelling is not a fault: the file passes, its count is the
-/// tests', and what a test printed is shown whole under that test. Nothing of
-/// the report is shown.
 #[test]
 fn a_test_that_prints_the_runners_lines_and_returns_passes() {
     let src = "test \"one\" {\n  println(\"test: two ... \")\n  println(\"P1\")\n  println(\"ok\")\n  println(\"test: x ... ok\")\n}\n\ntest \"two\" { println(\"P2\") }\n";
@@ -130,8 +111,6 @@ fn a_trap_is_reported_in_the_test_it_happened_in() {
     }
 }
 
-/// `--run` that selects nothing starts no test: there is no report to miss,
-/// and the run says that no test ran (exit 5) rather than that one failed.
 #[test]
 fn a_filter_that_selects_nothing_is_not_an_early_exit() {
     for lane in lanes() {
@@ -140,9 +119,6 @@ fn a_filter_that_selects_nothing_is_not_an_early_exit() {
     }
 }
 
-/// The runner's mark is text in the module, so a test must not be able to
-/// read the module. The stock lane's lay in the temporary directory while the
-/// tests ran, and wasmtime's compile cache (under HOME) keeps a copy of its own.
 #[cfg(unix)]
 #[test]
 fn a_test_finds_no_copy_of_its_module() {

@@ -17,7 +17,7 @@ webpki-roots = "1.0"
 # is verified with hax and F*. Pure Rust — its build script only sets cfg
 # flags — so a build needs no C compiler beyond the one ring already asks for.
 # A 0.0.x requirement is exact: the version moves only by an edit here.
-libcrux-ml-kem = { version = "0.0.12", default-features = false, features = ["mlkem768"] }
+libcrux-ml-kem = { version = "0.0.13", default-features = false, features = ["mlkem768"] }
 # The platform trust store and SSL_CERT_FILE / SSL_CERT_DIR (#2820), added to
 # the webpki roots. rustls-org crate, the one reqwest (rustls-tls-native-roots),
 # hyper-rustls and ureq use; its only deps are pki-types (already here) plus

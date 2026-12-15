@@ -22,7 +22,13 @@ pub(crate) struct ExitPlan {
 
 impl Emitter<'_> {
     fn frame_credits(&self) -> (BTreeSet<u32>, BTreeSet<u32>) {
-        let owned: BTreeSet<u32> = self.rc_owned.iter().copied().chain(self.arm_rests.locals()).collect();
+        let owned: BTreeSet<u32> = self
+            .rc_owned
+            .iter()
+            .copied()
+            .chain(self.arm_rests.locals())
+            .filter(|i| !self.tail_consumed.contains(i))
+            .collect();
         let params: BTreeSet<u32> = self
             .rc_frame_params
             .iter()

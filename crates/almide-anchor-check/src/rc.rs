@@ -425,6 +425,9 @@ impl<'x, 'a> Frame<'x, 'a> {
     }
 
     fn arm_regions(&self) -> Result<Vec<Vec<Option<(usize, usize, usize)>>>, String> {
+        if self.ev.unlocated_arms > 0 {
+            return Err(format!("rc: function {}: {} arm anchor(s) name no instruction of the shipped body", self.pos, self.ev.unlocated_arms));
+        }
         let mut region: HashMap<(usize, usize), (usize, usize, usize)> = HashMap::new();
         for (&arm, &x) in &self.ev.arm_op {
             let r = self.fl.arm_region(x).ok_or_else(|| format!("rc: function {}: an arm anchored to instruction {x}, which opens no arm of an `if`", self.pos))?;

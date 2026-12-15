@@ -1,24 +1,3 @@
-//! What the program under test PRINTED, attributed to the test that printed it
-//! (#2538).
-//!
-//! A failing test's `println` / `eprintln` output used to be dropped whenever
-//! the structured report recognised the failure: the report rendered the
-//! assertion and nothing else, so the values a user printed to find the bug
-//! never reached them. This module recovers that output from the same captured
-//! streams the report is built from, on both legs:
-//!
-//! - **stdout** is attributed PER TEST. Both harnesses bracket each test on
-//!   stdout — libtest (run with `--test-threads=1`) prints `test <path> ... `
-//!   before a test and `ok` / `FAILED` after it; the wasm runner prints a
-//!   signed record (`almide_driver::test_progress`, #5290) — so everything
-//!   between the two brackets is that test's.
-//! - **stderr** is attributed per FILE. Neither harness writes a boundary to
-//!   stderr, so the stream cannot be split by test; it is shown whole, with the
-//!   harness's own failure text (the panic banner, the T18 abort block) removed
-//!   because the report already renders it. The label says so.
-//!
-//! Passing tests stay silent unless `--show-output` asks for everything.
-
 use almide_driver::test_progress::TestProgress;
 use super::test_report::{display_name, is_block_end, panic_header};
 
@@ -63,8 +42,6 @@ impl TestOutput {
         TestOutput { tests, stderr: wasm_program_stderr(stderr) }
     }
 
-    /// The test a failure belongs to: by name, or — for a failure the report
-    /// could not name (the T18 abort) — the test that never finished.
     fn test_of(&self, name: Option<&str>) -> Option<&TestStdout> {
         match name {
             Some(n) => self.tests.iter().find(|t| t.name == n),
@@ -108,9 +85,6 @@ impl TestOutput {
     }
 }
 
-/// Split a harness's stdout into per-test segments. `marker` recognises the
-/// line that opens a test and returns its name plus whatever of the test's
-/// own output shares that line (libtest leaves its `test x ... ` open).
 fn segment(stdout: &str, marker: impl Fn(&str) -> Option<(String, String)>) -> Vec<TestStdout> {
     let mut tests = Vec::new();
     let mut open: Option<(String, String)> = None;
@@ -120,7 +94,6 @@ fn segment(stdout: &str, marker: impl Fn(&str) -> Option<(String, String)>) -> V
             open = Some(next);
             continue;
         }
-        // libtest's closing sections: nothing after them is a test's output.
         if line == "failures:\n" || line.starts_with("test result: ") {
             tests.extend(open.take().map(close));
             continue;
@@ -133,9 +106,6 @@ fn segment(stdout: &str, marker: impl Fn(&str) -> Option<(String, String)>) -> V
     tests
 }
 
-/// A segment's text minus the harness's verdict, which libtest prints
-/// right after the test's own output (glued to it when that output did not
-/// end in a newline).
 fn close((name, text): (String, String)) -> TestStdout {
     let body = text.trim_end_matches('\n');
     for verdict in ["ok", "FAILED", "ignored"] {
@@ -146,16 +116,12 @@ fn close((name, text): (String, String)) -> TestStdout {
     TestStdout { name, stdout: body.to_string(), finished: false }
 }
 
-/// The T18 abort block and the wasm trap banner open the harness's failure
-/// text; nothing after them is the program's.
 fn failure_block_start(line: &str) -> bool {
     line.starts_with("Error: assertion failed")
         || line.starts_with("Error: snapshot mismatch")
         || line.starts_with("Error: failed to run main module")
 }
 
-/// Native stderr minus libtest's panic banners (each with its payload, which
-/// the report renders) and the T18 abort block.
 fn native_program_stderr(stderr: &str) -> String {
     let lines: Vec<&str> = stderr.lines().collect();
     let mut out = String::new();
@@ -166,7 +132,6 @@ fn native_program_stderr(stderr: &str) -> String {
             break;
         }
         if panic_header(l).is_some() {
-            // The panic hook opens its banner with a blank line of its own.
             if out.ends_with("\n\n") || out == "\n" {
                 out.pop();
             }
@@ -208,7 +173,6 @@ pub fn wasm_failure_lines(stderr: &str) -> Vec<&str> {
     lines[start..].iter().take_while(|l| !l.trim().is_empty()).take(WASM_FAILURE_LINES_CAP).copied().collect()
 }
 
-/// A failure block longer than this (a trap's backtrace) is cut here.
 const WASM_FAILURE_LINES_CAP: usize = 40;
 
 fn stdout_block(stdout: &str) -> String {
@@ -270,10 +234,6 @@ mod tests {
         assert_eq!(wasm_failure_lines(stderr), vec!["Error: assertion failed", "  at: line 4", "  expected: 2", "  found: 1"]);
     }
 
-    /// The whole failure block, not its first two lines: `expected:` /
-    /// `found:` are the report (testing.assert_aborts' `found:` names why the
-    /// child was not the expected abort, and its child sections follow). A
-    /// blank line ends the block, as it ends the native reporter's.
     #[test]
     fn the_wasm_failure_detail_is_the_whole_block() {
         let stderr = "noise\nError: assertion failed\n  at: line 5\n  expected: abort containing \"boom\"\n  found: returned normally\n  child stdout:\n    hi\nPANIC: testing.assert_aborts failed at line 5\n\nafter\n";

@@ -23,7 +23,9 @@ impl Checker {
                 let resolved = resolve_ty(ty, &self.uf);
                 self.reject_ctor_pattern_mismatch(CtorPat::None, &resolved);
             }
-            ast::Pattern::Literal { .. } => {}
+            ast::Pattern::Literal { value } => self.deferred_literal_patterns.push(super::LiteralPatternSite {
+                literal: (**value).clone(), matched: ty.clone(), span: value.span.or(self.current_span),
+            }),
             ast::Pattern::Or { alts } => {
                 for alt in alts {
                     if let Some(binder) = first_or_alt_binder(alt) {

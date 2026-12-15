@@ -1,10 +1,3 @@
-//! #5210: a `!` in a lambda leaves the LAMBDA. Two native renders sent it to
-//! the caller instead: the verified render when it lowered a direct call of a
-//! let-bound lambda as the lambda's body (`main` ended with `Error: ..`), and
-//! the standard codegen in a test, where every `!` was spelled `.unwrap()`,
-//! the form of the test body's own `!`. The second is what `almide test`
-//! builds when the verified render walls the file (almide/zstd did), so its
-//! Rust (`almide emit`) is built here directly with `rustc --test`.
 use std::path::Path;
 use std::process::{Command, Output};
 
@@ -51,7 +44,6 @@ fn text(out: &Output) -> String {
     format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
 }
 
-/// The output of the standard codegen's Rust for `source`, built with `flags`.
 fn standard(source: &Path, flags: &[&str]) -> Output {
     let emitted = Command::new(almide_bin()).arg("emit").arg(source).output().unwrap();
     assert!(emitted.status.success(), "{}", text(&emitted));
@@ -86,8 +78,6 @@ fn a_lambdas_err_does_not_end_the_test_on_the_standard_codegen() {
     assert!(text(&out).contains("6 passed; 0 failed"), "{}", text(&out));
 }
 
-/// L9: a test's lambda with no failure channel keeps the unwrap, nested in one
-/// that has a channel too.
 #[test]
 fn a_channel_less_lambda_in_a_test_still_unwraps() {
     let dir = tempfile::tempdir().unwrap();

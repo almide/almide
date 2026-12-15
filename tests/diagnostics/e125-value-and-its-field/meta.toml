@@ -1,0 +1,3 @@
+expects_code = "E125"
+expects_error = "'log.lines' is part of 'log', and both are passed to `mut` parameters of note()"
+hint_substring = "Pass only 'log'"

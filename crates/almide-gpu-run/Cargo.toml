@@ -14,7 +14,7 @@ almide-ir = { path = "../almide-ir" }
 almide-lang = { path = "../almide-lang" }
 # Isolated in this crate so the compiler binary does not carry a GPU stack.
 # Only the native backends the runner needs, plus the WGSL front end.
-wgpu = { version = "30.0.1", default-features = false, features = ["std", "wgsl", "vulkan", "metal"] }
+wgpu = { version = "31.0.1", default-features = false, features = ["std", "wgsl", "vulkan", "metal"] }
 pollster = "1.0.1"
 
 [dev-dependencies]

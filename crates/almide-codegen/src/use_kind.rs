@@ -642,45 +642,21 @@ fn list_element_ty(ty: &Ty) -> Option<&Ty> {
     }
 }
 
-/// Does the body of an iteration only READ the element it binds — so the
-/// iteration can walk a borrow of its source (`.iter()`) and the source is
-/// never needed owned? A `Copy` element is read whatever the body does with
-/// it (the iteration copies it out). A heap element is read when every
-/// occurrence, at closure depth 0 and outside any `&mut`, is a borrowed call
-/// slot, a shared borrow, a clone, a field read whose value is not itself
-/// moved on, a nested borrowed iteration, or — for a `String` — an
-/// interpolation part or a `&str` comparison (a `==` against a literal, or a
-/// `match` against string literals, `Site::StrView`, #4294 / #4296).
-/// Anything else (returned,
-/// concatenated, built into a value, handed to an owned slot, bound to a
-/// local, matched, captured, mutated) demands the element owned, and the
-/// borrow verdict owns the SOURCE for it: an owned source moves the element
-/// out for free where a borrowed one would clone it per element.
-///
-/// This is the rule the reference-counted compilers apply per element (a
-/// list read borrows into the list and the element is retained only when an
-/// occurrence demands it); here the demand is lifted to the source's mode,
-/// because on the native leg a borrowed source can only clone. Shared by the
-/// borrow verdict (pre-`BorrowInsertion`, through the signature oracle), the
-/// clone pass (post, `ExplicitBorrows`) and the ownership certifier, so the
-/// three read one rule.
-///
-/// `fields_move` says whether a heap field of the binder CAN be moved out
-/// when the source is owned: a chain lambda's param is fresh per element
-/// and its fields move (so a field moved on demands the element); a `for`
-/// binder's fields are never moved out (`LoopMarks::binders` — the binder
-/// may be `&T`), so a field read is a read whatever position it feeds.
 pub fn element_reads_only(uses: &UseSites, var: VarId, ty: &Ty, fields_move: bool) -> bool {
     if !heap(ty) {
         return true;
     }
     let is_string = matches!(ty, Ty::String);
+    let is_fn_handle = matches!(ty, Ty::Fn { .. });
     let all: Vec<&Use> = uses.of(var).collect();
     let cloned_anyway = |u: &Use| u.guard_forced || u.in_loop
         || all.iter().any(|w| !std::ptr::eq(*w, u) && (*w as *const Use) > (u as *const Use) && uses.keeps_live(u, w));
     all.iter().all(|u| {
-        if u.depth > 0 || u.in_mut || u.is_write(true) {
+        if u.in_mut || u.is_write(true) {
             return false;
+        }
+        if u.depth > 0 || is_fn_handle {
+            return true;
         }
         let reads = match u.site {
             Site::Arg(SlotMode::Borrow) | Site::Borrow { mutable: false } | Site::Clone

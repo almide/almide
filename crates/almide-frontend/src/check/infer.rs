@@ -136,7 +136,7 @@ impl Checker {
                     self.infer_expr_record_named(&n, fields)
                 } else {
                     let field_tys: Vec<(Sym, Ty)> = fields.iter().map(|f| {
-                        let ty = self.type_map.get(&f.value.id).map(|it| resolve_ty(it, &self.uf)).unwrap_or(Ty::Unknown);
+                        let ty = self.type_map.get(&f.value.id).map(|it| super::types::resolve_ty_keeping_literals(it, &self.uf)).unwrap_or(Ty::Unknown);
                         (sym(&f.name), ty)
                     }).collect();
                     let id = self.uf.fresh_record_literal(Ty::Record { fields: field_tys });

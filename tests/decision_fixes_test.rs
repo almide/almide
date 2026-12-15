@@ -192,7 +192,7 @@ fn novel_native_route_refuses_what_no_native_form_exists_for() {
         (
             format!("type {key} = {{ xs: List[List[Float]] }}\n\neffect fn main() -> Unit = {{\n  let s: Set[{key}] = set.from_list([{{ xs: [[1.5]] }}])\n  println(int.to_string(set.len(s)))\n}}\n"),
             "E081",
-            "holds a `Set[{ xs: List[List[Float]] }]`".to_string(),
+            format!("holds a `Set[{key}]`"),
             PRINTS,
         ),
     ];

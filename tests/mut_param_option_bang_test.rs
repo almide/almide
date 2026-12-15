@@ -1,8 +1,3 @@
-//! #5305: `!` on a `none` in a fn with a `mut` parameter. The wasm leg ended the
-//! program there instead of leaving the fn (or refused it, E082, where the fn
-//! or its caller returns an Option). Held on every route: the standard codegen's
-//! Rust built directly, `run` on native, and wasm.
-//! spec/lang/mut_param_option_bang_test.almd has the plain shapes.
 use std::path::Path;
 use std::process::{Command, Output};
 
@@ -15,7 +10,6 @@ fn text(out: &Output) -> String {
     format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
 }
 
-/// The output of the standard codegen's Rust for `source`, built with `flags`.
 fn standard(dir: &Path, source: &str, flags: &[&str]) -> Output {
     let emitted = almide(dir, &["emit", source]);
     assert!(emitted.status.success(), "{}", text(&emitted));
@@ -27,8 +21,6 @@ fn standard(dir: &Path, source: &str, flags: &[&str]) -> Output {
     Command::new(&exe).output().unwrap()
 }
 
-/// `main` (with `m` beside it) prints `expected` as the standard codegen
-/// builds it, as `run` builds it on native, and on wasm.
 fn prints_everywhere(main: &str, m: &str, expected: &str) {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir(dir.path().join("src")).unwrap();
@@ -65,7 +57,6 @@ effect fn main() -> Unit = {
     );
 }
 
-/// A module variable outlives the caller the `none` then leaves too.
 #[test]
 fn a_propagating_caller_keeps_a_module_variables_write() {
     prints_everywhere(
@@ -172,7 +163,6 @@ z [1] <k> [1, 1, 2, 9]
     );
 }
 
-/// A closure that calls such a fn, and one whose own `!` must not leave the fn around it.
 #[test]
 fn a_closure_is_its_own_exit() {
     prints_everywhere(
@@ -228,7 +218,6 @@ effect fn main() -> Unit = {
     );
 }
 
-/// In a tail, a branch, a loop and a guard's condition.
 #[test]
 fn every_position_of_the_bang() {
     prints_everywhere(
@@ -460,7 +449,6 @@ effect fn main() -> Unit = {
     );
 }
 
-/// A guard handing a Result variable back, and the same variable's `!`.
 #[test]
 fn a_guard_hands_a_result_back() {
     prints_everywhere(
@@ -487,7 +475,6 @@ effect fn main() -> Unit = {
     );
 }
 
-/// `guard c else <Result>`: an `ok(..)`, a variable, a branch, a typed error, and a call that writes the same buffer.
 #[test]
 fn a_guard_exit_that_is_a_whole_result() {
     prints_everywhere(

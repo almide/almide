@@ -1,0 +1,11 @@
+fn fill(mut a: List[Int], mut b: List[Int]) -> Unit = {
+  list.push(a, 1)
+  list.push(b, 2)
+}
+
+fn main() -> Unit = {
+  var xs: List[Int] = []
+  var ys = xs
+  fill(xs, ys)
+  println("${xs} ${ys}")
+}
