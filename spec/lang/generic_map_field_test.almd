@@ -1,0 +1,37 @@
+type Node[A] = | Leaf | Branch(Map[A, A], Node[A]?)
+
+type Holder[A] = { item: A, rest: List[A] }
+
+fn show[A](v: Node[A], s: (A) -> String) -> String = match v {
+  Leaf => "leaf",
+  Branch(m, o) => int.to_string(map.len(m)) + (match o {
+    some(t) => show(t, (x: A) => s(x)),
+    none => "none",
+  }),
+}
+
+fn two_or_more(h: Holder[List[Bool]]) -> Bool = match h {
+  Holder { item: [_, _, ..], rest: _ } => true,
+  _ => false,
+}
+
+test "a recursive generic variant keyed by its parameter builds" {
+  let t: Node[Int] = Branch([1: 1], some(Leaf))
+  assert_eq(show(t, (x: Int) => int.to_string(x)), "1leaf")
+  assert_eq(t, Branch([1: 1], some(Leaf)))
+}
+
+test "a list pattern reads a field typed by the record's parameter" {
+  assert_eq(two_or_more(Holder { item: [true], rest: [
+    [true]
+  ] }), false)
+  assert_eq(two_or_more(Holder { item: [true, false], rest: [] }), true)
+}
+
+test "lambdas that answer a Result are the values of one map" {
+  let m: Map[String, (List[Int]) -> Result[String, String]] = [
+    "b": ((x: List[Int]) => ok("a")),
+    "c": ((x: List[Int]) => err(""))
+  ]
+  assert_eq(map.len(m), 2)
+}

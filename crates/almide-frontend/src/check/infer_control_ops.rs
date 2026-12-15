@@ -203,6 +203,7 @@ impl Checker {
                 context: "match arm".into(),
                 span: span.or(self.current_span),
                 fix_hint,
+                letters: self.letters.clone(),
             });
         }
     }
@@ -227,6 +228,7 @@ impl Checker {
             context: "if branch".into(),
             span: leaf.span.or(self.current_span),
             fix_hint: None,
+            letters: self.letters.clone(),
         });
     }
 

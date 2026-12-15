@@ -1,0 +1,4 @@
+fn main() -> Unit = {
+  let m = ["a": 1, "b": true]
+  println("${map.len(m)}")
+}

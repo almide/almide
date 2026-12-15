@@ -1,0 +1,3 @@
+fn count[K](k: K) -> Int = map.len(map.set([:], k, 1))
+
+fn main() -> Unit = println("${count(1)}")

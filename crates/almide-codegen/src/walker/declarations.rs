@@ -14,8 +14,34 @@ fn render_type_decl_generics(ctx: &RenderContext, td: &IrTypeDecl) -> String {
     if generics.is_empty() {
         return String::new();
     }
-    let params = generics.iter().map(|g| g.name.to_string()).collect::<Vec<_>>().join(", ");
+    let bound = if ctx.ann.static_generics { ": 'static" } else { "" };
+    let params = generics.iter().map(|g| format!("{}{bound}", g.name)).collect::<Vec<_>>().join(", ");
     format!("<{}>", params)
+}
+
+pub(super) fn render_generic_bound(ctx: &RenderContext, template: &str, name: &str) -> Option<String> {
+    let bound = ctx.templates.render_with(template, None, &[], &[("name", name)])?;
+    Some(if ctx.ann.static_generics { format!("{bound} + 'static") } else { bound })
+}
+
+pub(super) fn keyed_by_a_parameter(program: &IrProgram) -> bool {
+    use almide_lang::types::TypeConstructorId::{Map, Set};
+    fn keyed(ty: &Ty, param: &str) -> bool {
+        matches!(ty, Ty::Applied(Map | Set, args) if args.first().is_some_and(|key| ty_mentions_param(key, param)))
+            || ty.children().iter().any(|child| keyed(child, param))
+    }
+    program.type_decls.iter().chain(program.modules.iter().flat_map(|m| m.type_decls.iter())).any(|td| {
+        let held: Vec<&Ty> = match &td.kind {
+            IrTypeDeclKind::Record { fields } => fields.iter().map(|f| &f.ty).collect(),
+            IrTypeDeclKind::Variant { cases, .. } => cases.iter().flat_map(|c| match &c.kind {
+                IrVariantKind::Unit => Vec::new(),
+                IrVariantKind::Tuple { fields } => fields.iter().collect(),
+                IrVariantKind::Record { fields } => fields.iter().map(|f| &f.ty).collect(),
+            }).collect(),
+            IrTypeDeclKind::Alias { target } => vec![target],
+        };
+        td.generics.iter().flatten().any(|g| held.iter().any(|ty| keyed(ty, g.name.as_str())))
+    })
 }
 
 fn render_type_decl_alias(ctx: &RenderContext, td: &IrTypeDecl, target: &Ty) -> Option<String> {
@@ -227,7 +253,7 @@ fn render_repr_impl(ctx: &RenderContext, td: &IrTypeDecl) -> Option<String> {
     let (impl_generics, target_args) = match td.generics.as_ref().filter(|g| !g.is_empty() && !phantom) {
         Some(generics) => {
             let impl_bounds = generics.iter().map(|g| {
-                let own = ctx.templates.render_with("generic_bound_minimal", None, &[], &[("name", g.name.as_str())])
+                let own = render_generic_bound(ctx, "generic_bound_minimal", g.name.as_str())
                     .unwrap_or_else(|| format!("{}: Clone", g.name));
                 match own.split_once(':') {
                     Some((name, rest)) => format!("{}: AlmideRepr +{}", name.trim_end(), rest),

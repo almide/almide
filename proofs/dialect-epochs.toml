@@ -884,6 +884,10 @@ breaks = [
   "a call that passes the same `var` or field to two `mut` parameters (`f(x, x)`, `x |> f(x)`, `x.f(x)`), or a value and a part of it (`f(r, r.xs)`), is E125: pass a separate `var` for one of them, or give the function one `mut` parameter. Two different fields (`f(r.xs, r.ys)`) and a `mut` beside a plain parameter (`g(x, x)`) are accepted as before",
   "a pipe into a `mut` parameter is checked as the direct call is (#5301): `xs |> list.push(5)` with a `let`, a parameter that is not `mut` or a temporary on the left is E032, where it changed the binding in place; declare it with `var`",
   "a protocol method that declares `mut` is checked through a type-parameter bound as the direct call is: `fn go[T: Counter](t: T) = t.bump(1)` with `fn bump(mut self, ..)` is E032, where the write was lost; declare the parameter `mut t: T`",
+  "a generic function's body is checked against its signature with each type parameter as a type of its own (#5432): `fn f[A](x: A) -> Int = x`, `fn g[A, B](x: A, y: B) -> B = x` and `int.abs(x)` with `x: A` are E001, and `x + 1` with `x: A` is E126, where they passed check and then failed to build or treated a value of one type as another. Write the type the body needs, or return the parameter's own type",
+  "a pattern that names a case matches only a value whose type has that case (#5433): `match n { Foo => .. }` with `n: Int`, a list, a record or a type parameter is E048, where native took the arm for every value. Write a lowercase name or `_` to match anything",
+  "a generic type that holds a function has no equality, and one that holds a function, a Float or a Map is not a Map key (#5435): `Box[(Int) -> Int]` under `==` is E016 and `Map[Box[Map[Int, Int]], Int]` is E058. A call that makes a generic function use such a type as a key is refused at the call",
+  "every entry of a Map literal has the key type and the value type of the first (#5436): `[\"a\": 1, \"b\": true]` is E001",
 ]
 
 # DEPRECATIONS — spellings accepted for a window, with the epoch that removes them

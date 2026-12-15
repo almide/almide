@@ -136,8 +136,24 @@ impl Checker {
                 else {
                     let kt = self.infer_expr(&mut entries[0].0);
                     let vt = self.infer_expr(&mut entries[0].1);
-                    for entry in entries.iter_mut().skip(1) { self.infer_expr(&mut entry.0); self.infer_expr(&mut entry.1); }
-                    self.deferred_map_key_checks.push((kt.clone(), self.current_span));
+                    let mut keys = vec![(kt.clone(), entries[0].0.span, super::is_literal_numeric_ast(&entries[0].0))];
+                    let mut values = vec![(vt.clone(), entries[0].1.span, super::is_literal_numeric_ast(&entries[0].1))];
+                    for (key, value) in entries.iter_mut().skip(1) {
+                        let found = self.infer_expr(key);
+                        keys.push((found.clone(), key.span, super::is_literal_numeric_ast(key)));
+                        self.constrain(kt.clone(), found, "map key");
+                        let found = self.infer_expr(value);
+                        values.push((found.clone(), value.span, super::is_literal_numeric_ast(value)));
+                        self.constrain(vt.clone(), found, "map value");
+                    }
+                    let kt = self.join_sized_peers(&keys, "map key").unwrap_or(kt);
+                    let vt = self.join_sized_peers(&values, "map value").unwrap_or(vt);
+                    for (key, value) in entries.iter() {
+                        if super::is_narrow_sized(&kt) { self.record_int_literal_context(key, &kt); }
+                        if super::is_narrow_sized(&vt) { self.record_int_literal_context(value, &vt); }
+                    }
+                    let in_fn = self.generic_fn_key();
+                    self.deferred_map_key_checks.push((kt.clone(), self.current_span, in_fn));
                     Ty::map_of(kt, vt)
                 }
             }

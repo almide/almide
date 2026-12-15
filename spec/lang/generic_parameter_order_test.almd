@@ -1,0 +1,59 @@
+type Pair[A, B] = { second: B, first: A }
+
+type Tree[A, B] = | Empty | Right(B) | Both(A, B)
+
+type Slot[A, B] = | Held(B?) | Given(A, B)
+
+type Cell[A] = | Nothing | Item(A)
+
+fn depth(t: Tree[Bool, Tree[Int, String]]) -> Int = match t {
+  Empty => 1,
+  Right(Empty) => 2,
+  Right(Right(_)) => 3,
+  Right(Both(_, _)) => 4,
+  Both(_, _) => 5,
+}
+
+fn nested() -> Slot[Slot[Bool, Int], Slot[String, Bool]] = Held(none)
+
+fn keep[A, B](p: Pair[A, B], q: Pair[A, B]) -> Pair[A, B] = { second: p.second, first: q.first }
+
+test "a record pairs its arguments with its parameters as declared" {
+  let p: Pair[Int, String] = Pair { second: "a", first: 1 }
+  assert_eq(p.first + 1, 2)
+  assert_eq(p.second + "b", "ab")
+}
+
+test "a generic function keeps each parameter in its place" {
+  let p: Pair[Int, String] = Pair { second: "a", first: 1 }
+  let q: Pair[Int, String] = Pair { second: "b", first: 2 }
+  let r = keep(p, q)
+  assert_eq(r.first, 2)
+  assert_eq(r.second, "a")
+}
+
+test "a variant payload takes the argument of its own parameter" {
+  assert_eq(depth(Right(Both(1, "q"))), 4)
+  assert_eq(depth(Right(Empty)), 2)
+  assert_eq(depth(Both(true, Empty)), 5)
+}
+
+test "a nested generic variant builds" {
+  let n = match nested() {
+    Held(_) => 1,
+    Given(_, _) => 2,
+  }
+  assert_eq(n, 1)
+}
+
+test "every entry of a map literal takes the declared types" {
+  let lists: Map[Int, List[String]] = [
+    1: [],
+    2: [],
+    3: ["x"]
+  ]
+  assert_eq(map.len(lists), 3)
+  assert_eq(map.get(lists, 2) ?? ["none"], [])
+  let cells: Map[Int, Cell[Int]] = [0: Nothing, 1: Nothing, 2: Item(5)]
+  assert_eq(map.len(cells), 3)
+}

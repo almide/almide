@@ -1,0 +1,3 @@
+fn pick[A, B](x: A, y: B) -> B = x
+
+fn main() -> Unit = println("${pick(7, 1)}")
