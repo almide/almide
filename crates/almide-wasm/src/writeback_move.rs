@@ -301,7 +301,10 @@ impl Emitter<'_> {
     fn other_arg_holds(&self, args: &[IrExpr], k: usize, var: VarId) -> bool {
         let lends = |target: &CallTarget, cargs: &[IrExpr]| -> bool {
             if let CallTarget::Module { module, func, .. } = target {
-                return crate::bytes_rw::is_scalar_buffer_read(module.as_str(), func.as_str());
+                let at = |j: usize| matches!(&cargs[j].kind, IrExprKind::Var { id } if *id == var);
+                return (0..cargs.len())
+                    .filter(|&j| at(j))
+                    .all(|j| crate::bytes_rw::borrows_buffer(module.as_str(), func.as_str(), j));
             }
             let CallTarget::Named { name } = target else { return false };
             let Some(ci) = self.resolve_named_fn(name.as_str()).filter(|_| !self.cells.contains(&var)) else {

@@ -27,6 +27,10 @@
 # those) were measured again in full. One wall was missing, in
 # crossmod_matrix_test: `inline_rust_with_fallback_body_cross_module`, which
 # v0.71.2 walls for the same reason.
+# 2026-12-14 (#5391): five test files added there, each measured alone. Every
+# program they wall is walled by the base binary (rc1-all, 087595c508) as
+# well, judged one by one with `almide verify --mir`; the branch walls four
+# fewer of their programs than the base does.
 # cli-walls<TAB>programs<TAB>test target
 cli-walls	2	almide
 cli-walls	1	bash
@@ -76,6 +80,7 @@ cli-walls	2	mut_param_scalar_cell_test
 cli-walls	3	mut_param_shared_heap_cell_test
 cli-walls	2	mut_param_unwrap_operators_test
 cli-walls	1	native_borrow_oracle_test
+cli-walls	7	native_build_shapes_5358_test
 cli-walls	2	native_callback_signatures_test
 cli-walls	1	native_projection_ownership_test
 cli-walls	1	native_test_lane_fallback_test
@@ -92,14 +97,18 @@ cli-walls	1	set_edit_reuse_test
 cli-walls	2	shape_matrix_test
 cli-walls	8	sized_display_matrix_test
 cli-walls	3	spawn_detached_log_test
+cli-walls	1	standard_codegen_as_binder_and_cell_map_update_test
 cli-walls	1	stdlib_nominal_order_matrix_test
 cli-walls	1	stdout_buffering_test
 cli-walls	1	structural_order_cross_target_test
 cli-walls	2	typed_hole_diag_test
 cli-walls	2	v1_unrewritten_unwrap_test
 cli-walls	2	wasm_break_continue_heap_test
+cli-walls	1	wasm_computed_callback_test
 cli-walls	1	wasm_fan_par_test
 cli-walls	1	wasm_guard_in_callback_test
 cli-walls	1	wasm_order_bytes_result_unit_test
+cli-walls	1	wasm_projection_of_branch_test
 cli-walls	1	wasm_runtime_inline
+cli-walls	1	wasm_shared_carrier_unwrap_test
 cli-walls	1	zlib_decode_error_parity_test

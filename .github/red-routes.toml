@@ -80,6 +80,10 @@ workflow = "mutation-sweep.yml"
 means = "A mutant survived the release-shape net, a mutant patch no longer applies, or the stamped score drifted. The job names which. Restore the test that killed the mutant, refresh the patch, or re-stamp with scripts/gen-mutation-score.sh."
 
 [[route]]
+workflow = "linux-portability.yml"
+own = ".github/workflows/linux-portability.yml"
+
+[[route]]
 workflow = "native-musl.yml"
 own = ".github/workflows/native-musl.yml"
 

@@ -28,23 +28,50 @@ impl LowerCtx {
             eprintln!("WHILE scalar-loop DECLINED fn={} ({} body stmts)", self.fn_name, body.len());
         }
         self.wall_break_over_heap_frame(body, "while", self.live_heap_handles.len())?;
-        if body_reassigns_heap(body) {
-            return Err(LowerError::shaped(
-                cond.span,
-                WallShape::WhileHeapAccumulator,
-                "while body with a heap-accumulator reassignment cannot be faithfully lowered \
-                 (the model-one-iteration fallback defers the reassignment, dropping the \
-                 accumulation) not in this brick",
-            ));
+        if body_reassigns_heap(body, |v| self.rebinds_as_while_body_local(v)) {
+            return Err(while_heap_accumulator_wall(cond.span));
         }
         self.record_elided_calls(cond);
         let mark = self.live_heap_handles.len();
         self.in_frame += 1;
+        let outer_locals = self.while_body_locals.replace((self.in_frame, HashSet::new()));
+        let outer_bound = self.while_model_bound.replace((cond.span, vars_bound_in(body)));
+        let lowered = self.lower_while_body(body);
+        self.while_model_bound = outer_bound;
+        self.while_body_locals = outer_locals;
+        self.in_frame -= 1;
+        lowered?;
+        self.drop_arm_locals(mark);
+        Ok(())
+    }
+
+    pub(crate) fn elided_outer_while_accumulation(&self, var: VarId) -> Option<LowerError> {
+        match &self.while_model_bound {
+            Some((span, bound)) if !bound.contains(&var) => Some(while_heap_accumulator_wall(*span)),
+            _ => None,
+        }
+    }
+
+    fn rebinds_as_while_body_local(&self, var: VarId) -> bool {
+        self.scalar_loop_depth == 0
+            && !self.cell_vars.contains(&var)
+            && !crate::native_inout::is_lowering_inout_var(var)
+    }
+
+    pub(crate) fn is_while_body_local(&self, var: VarId) -> bool {
+        self.rebinds_as_while_body_local(var)
+            && matches!(&self.while_body_locals, Some((depth, locals)) if *depth == self.in_frame && locals.contains(&var))
+    }
+
+    fn lower_while_body(&mut self, body: &[IrStmt]) -> Result<(), LowerError> {
         for stmt in body {
             self.lower_stmt(stmt)?;
+            if let IrStmtKind::Bind { var, .. } = &stmt.kind {
+                if let Some((_, locals)) = self.while_body_locals.as_mut() {
+                    locals.insert(*var);
+                }
+            }
         }
-        self.in_frame -= 1;
-        self.drop_arm_locals(mark);
         Ok(())
     }
 
@@ -61,4 +88,14 @@ impl LowerCtx {
         }
         Ok(())
     }
+}
+
+fn while_heap_accumulator_wall(span: Option<almide_ir::Span>) -> LowerError {
+    LowerError::shaped(
+        span,
+        WallShape::WhileHeapAccumulator,
+        "while body with a heap-accumulator reassignment cannot be faithfully lowered \
+         (the model-one-iteration fallback defers the reassignment, dropping the \
+         accumulation) not in this brick",
+    )
 }

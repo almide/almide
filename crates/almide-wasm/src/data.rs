@@ -90,6 +90,7 @@ impl Emitter<'_> {
                     et
                 }
                 SliceTy::Result(o, er) if self.rc_owned_result(expr) => {
+                    self.own_carrier_alone(expr, SliceTy::Result(o, er), self.types.el(o), true);
                     self.lower_unwrap_or_owned_result(e, fallback, (o, er))?
                 }
                 SliceTy::Result(o, _) => {
@@ -126,6 +127,7 @@ impl Emitter<'_> {
                 SliceTy::Result(o, er) => {
                     let et = self.types.el(o);
                     let owned_carrier = self.rc_owned_result(expr);
+                    self.own_carrier_alone(expr, SliceTy::Result(o, er), et, owned_carrier);
                     self.witness_to_option(owned_carrier, et);
                     let err_dec = owned_carrier.then(|| self.dec_fn_of(SliceTy::Result(o, er)));
                     let hr = self.hold_i32()?;

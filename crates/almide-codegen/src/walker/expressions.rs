@@ -100,12 +100,7 @@ fn render_expr_lit_float(ctx: &RenderContext, expr: &IrExpr, value: f64) -> Stri
 
 fn render_expr_match(ctx: &RenderContext, expr: &IrExpr) -> String {
     let IrExprKind::Match { subject, arms } = &expr.kind else { unreachable!() };
-    let subj = render_expr(ctx, subject);
-    let subj = if matches!(&subject.kind, IrExprKind::Record { name: Some(_), .. } | IrExprKind::SpreadRecord { .. }) {
-        format!("({})", subj)
-    } else {
-        subj
-    };
+    let subj = super::helpers::paren_head(render_expr(ctx, subject));
     let borrowed = super::statements::subject_is_borrowed(ctx, subject);
     let mut arms_raw = arms.iter()
         .map(|arm| render_match_arm(ctx, arm, &expr.ty, &subject.ty, borrowed))
@@ -135,7 +130,7 @@ fn render_expr_unop(ctx: &RenderContext, op: UnOp, operand: &IrExpr) -> String {
 }
 
 fn render_expr_while(ctx: &RenderContext, cond: &IrExpr, body: &[IrStmt]) -> String {
-    let cond_str = render_expr(ctx, cond);
+    let cond_str = super::helpers::paren_head(render_expr(ctx, cond));
     let body_raw = render_stmts(ctx, body).join("\n");
     let body_str = indent_lines(&body_raw, 4);
     let rendered = if matches!(cond.kind, IrExprKind::LitBool { value: true }) {

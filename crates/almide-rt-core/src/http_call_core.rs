@@ -218,7 +218,7 @@ fn http_call_decode_chunks(
     }
 }
 
-fn http_call_parse_head(raw: &mut std::vec::Vec<u8>) -> Result<Option<(AlmideHttpCallHead, HttpCallFraming)>, String> {
+fn http_call_parse_head(raw: &mut std::vec::Vec<u8>, head_request: bool) -> Result<Option<(AlmideHttpCallHead, HttpCallFraming)>, String> {
     let (section, status) = loop {
         let Some(idx) = raw.windows(4).position(|w| w == b"\r\n\r\n") else {
             return if raw.len() > HTTP_MAX_HEAD_BYTES { Err("head too large".to_string()) } else { Ok(None) };
@@ -231,15 +231,11 @@ fn http_call_parse_head(raw: &mut std::vec::Vec<u8>) -> Result<Option<(AlmideHtt
         }
     };
     let headers = http_head_fields(&section);
-    let chunked = http_fields_chunked(&headers);
-    let length = headers
-        .iter()
-        .find(|(k, _)| k.eq_ignore_ascii_case("content-length"))
-        .and_then(|(_, v)| v.trim().parse::<usize>().ok());
-    let framing = match (chunked, length) {
-        (true, _) => HttpCallFraming::Chunked { remaining: 0, awaiting_size: true },
-        (false, Some(n)) => HttpCallFraming::Length(n),
-        (false, None) => HttpCallFraming::UntilClose,
+    let framing = match http_body_length(head_request, status, &headers)? {
+        HttpBodyLength::Empty => HttpCallFraming::Length(0),
+        HttpBodyLength::Length(n) => HttpCallFraming::Length(n),
+        HttpBodyLength::Chunked => HttpCallFraming::Chunked { remaining: 0, awaiting_size: true },
+        HttpBodyLength::UntilClose => HttpCallFraming::UntilClose,
     };
     Ok(Some((AlmideHttpCallHead { status, headers }, framing)))
 }
@@ -293,6 +289,7 @@ fn http_call_run(
     })
     .map_err(|e| if sh.past_deadline() { http_call_total_msg(sh.total_ms) } else { e })?;
     let request = http_request_bytes(method, &u, &route, body, headers);
+    let head_request = method.eq_ignore_ascii_case("HEAD");
     let ctl = stream.try_clone().map_err(|e| format!("connection failed: {}", e))?;
     {
         let mut st = sh.lock();
@@ -308,7 +305,7 @@ fn http_call_run(
             stream.set_read_timeout(http_call_step_timeout(sh, true)?).ok();
             let mut tls = make_tls_stream(&u.host, url, stream)
                 .map_err(|e| if sh.past_deadline() { http_call_total_msg(sh.total_ms) } else { e })?;
-            http_call_pump(sh, url, &mut tls, &request)
+            http_call_pump(sh, url, &mut tls, &request, head_request)
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -317,7 +314,7 @@ fn http_call_run(
         }
     } else {
         let mut s = stream;
-        http_call_pump(sh, url, &mut s, &request)
+        http_call_pump(sh, url, &mut s, &request, head_request)
     }
 }
 
@@ -343,6 +340,7 @@ fn http_call_pump<S: AlmideHttpCallSock>(
     url: &str,
     s: &mut S,
     request: &[u8],
+    head_request: bool,
 ) -> Result<(), String> {
     let malformed = |_: String| http_error_text(HttpErrorClass::Protocol, url);
     s.tcp().set_write_timeout(http_call_step_timeout(sh, false)?).ok();
@@ -374,7 +372,7 @@ fn http_call_pump<S: AlmideHttpCallSock>(
         }
         raw.extend_from_slice(&buf[..n]);
         if framing.is_none() {
-            let Some((head, f)) = http_call_parse_head(&mut raw).map_err(malformed)? else {
+            let Some((head, f)) = http_call_parse_head(&mut raw, head_request).map_err(malformed)? else {
                 continue;
             };
             let mut st = sh.lock();
