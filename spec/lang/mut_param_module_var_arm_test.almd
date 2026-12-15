@@ -1,6 +1,7 @@
 type Tagged = { n: Int, tags: List[String] }
 
 var shared = [1]
+
 var tagged = Tagged { n: 0, tags: [] }
 
 fn add(mut ys: List[Int]) -> Unit = {
