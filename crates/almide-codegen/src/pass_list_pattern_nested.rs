@@ -47,6 +47,14 @@ fn bare(name: &str) -> &str {
     name.rsplit('.').next().unwrap_or(name)
 }
 
+fn instantiate(ty: &Ty, bindings: &HashMap<Sym, Ty>) -> Ty {
+    match ty {
+        Ty::TypeVar(name) => bindings.get(name).cloned().unwrap_or_else(|| ty.clone()),
+        Ty::Named(name, args) if args.is_empty() => bindings.get(name).cloned().unwrap_or_else(|| ty.clone()),
+        _ => ty.map_children(&|child| instantiate(child, bindings)),
+    }
+}
+
 impl CaseTable {
     pub(crate) fn from_program(program: &IrProgram) -> Self {
         let mut t = CaseTable::default();
@@ -106,7 +114,7 @@ impl CaseTable {
             CasePayload::Unit => None,
         }?;
         let bindings: HashMap<Sym, Ty> = case.generics.iter().copied().zip(args).collect();
-        Some(almide_lang::types::substitute(&declared, &bindings))
+        Some(instantiate(&declared, &bindings))
     }
 
     fn is_sole_case(&self, ctor: &str) -> bool {

@@ -1,0 +1,3 @@
+fn size(x: Int) -> Int = int.abs(x)
+
+fn main() -> Unit = println("${size(-7)}")

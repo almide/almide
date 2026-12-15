@@ -379,7 +379,7 @@ fn render_fn_generics_str(ctx: &RenderContext, fn_ctx: &RenderContext, func: &Ir
     }
     let bound_template = if fn_ctx.minimal_generic_bounds { "generic_bound_minimal" } else { "generic_bound_full" };
     let params = generics.iter().map(|g| {
-        ctx.templates.render_with(bound_template, None, &[], &[("name", g.name.as_str())])
+        declarations::render_generic_bound(ctx, bound_template, g.name.as_str())
             .unwrap_or_else(|| g.name.to_string())
     }).collect::<Vec<_>>().join(", ");
     format!("<{}>", params)
