@@ -21,6 +21,8 @@ effect fn main() -> Unit = {
   println("${pick(true, ws)} ${pick(false, ws)} ${ps[1..<2] |> list.map((p) => p.s)}")
   println("${xs[3..<1]} ${xs[-5..<2]} ${xs[1..<3][0]} ${(xs[0..<1], ws[2..<3])}")
   println("${bytes.to_list(buf[1..<3])} ${bytes.len(buf[2...3])}")
+  let word = "héllo"
+  println("${word[0..<3]} ${word[1...2]} ${string.len(word[2..<99])} [${word[3..<1]}]")
   let list = 7
   println("${xs[2..<4]} ${list}")
 }
@@ -31,6 +33,7 @@ const EXPECTED: &str = r#"[2, 3] ["b", "c"] [1, 2] ["a"]
 ["a", "b"] ["c"] ["y"]
 [] [1, 2] 2 ([1], ["c"])
 [2, 3] 2
+hél él 3 []
 [3, 4] 7
 "#;
 

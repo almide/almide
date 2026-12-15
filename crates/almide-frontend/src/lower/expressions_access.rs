@@ -26,7 +26,11 @@ fn lower_expr_index_access(ctx: &mut LowerCtx, expr: &ast::Expr, ty: Ty, span: O
                 } else {
                     end_expr
                 };
-                let module = if matches!(obj.ty, Ty::Bytes) { "bytes" } else { "list" };
+                let module = match obj.ty {
+                    Ty::Bytes => "bytes",
+                    Ty::String => "string",
+                    _ => "list",
+                };
                 let target = CallTarget::Module {
                     module: sym(module),
                     func: sym("slice"),
