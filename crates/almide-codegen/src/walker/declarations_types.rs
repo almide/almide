@@ -1,31 +1,31 @@
-fn collect_anon_from_loop_body(head: &IrExpr, body: &[IrStmt], named: &RecordShapeIndex, seen: &mut HashSet<Vec<String>>) {
-    collect_anon_from_expr(head, named, seen);
-    for s in body { collect_anon_from_stmt(s, named, seen); }
+fn collect_anon_from_loop_body(head: &IrExpr, body: &[IrStmt], seen: &mut HashSet<Vec<String>>) {
+    collect_anon_from_expr(head, seen);
+    for s in body { collect_anon_from_stmt(s, seen); }
 }
 
-fn collect_anon_from_stmt(stmt: &IrStmt, named: &RecordShapeIndex, seen: &mut HashSet<Vec<String>>) {
+fn collect_anon_from_stmt(stmt: &IrStmt, seen: &mut HashSet<Vec<String>>) {
     match &stmt.kind {
         IrStmtKind::Bind { value, ty, .. } => {
-            collect_anon_from_ty(ty, named, seen);
-            collect_anon_from_expr(value, named, seen);
+            collect_anon_from_ty(ty, seen);
+            collect_anon_from_expr(value, seen);
         }
         IrStmtKind::Assign { value, .. } | IrStmtKind::FieldAssign { value, .. }
         | IrStmtKind::BindDestructure { value, .. } => {
-            collect_anon_from_expr(value, named, seen);
+            collect_anon_from_expr(value, seen);
         }
         IrStmtKind::MapInsert { key, value, .. } => {
-            collect_anon_from_expr(key, named, seen);
-            collect_anon_from_expr(value, named, seen);
+            collect_anon_from_expr(key, seen);
+            collect_anon_from_expr(value, seen);
         }
         IrStmtKind::IndexAssign { index, value, .. } => {
-            collect_anon_from_expr(index, named, seen);
-            collect_anon_from_expr(value, named, seen);
+            collect_anon_from_expr(index, seen);
+            collect_anon_from_expr(value, seen);
         }
         IrStmtKind::Guard { cond, else_ } => {
-            collect_anon_from_expr(cond, named, seen);
-            collect_anon_from_expr(else_, named, seen);
+            collect_anon_from_expr(cond, seen);
+            collect_anon_from_expr(else_, seen);
         }
-        IrStmtKind::Expr { expr } => collect_anon_from_expr(expr, named, seen),
+        IrStmtKind::Expr { expr } => collect_anon_from_expr(expr, seen),
         _ => {}
     }
 }
@@ -180,18 +180,16 @@ thread_local! {
         std::cell::RefCell::new(HashSet::new());
 }
 
-fn collect_anon_from_ty(ty: &Ty, named: &RecordShapeIndex, seen: &mut HashSet<Vec<String>>) {
+fn collect_anon_from_ty(ty: &Ty, seen: &mut HashSet<Vec<String>>) {
     if let Ty::Record { fields } | Ty::OpenRecord { fields } = ty {
         let mut names: Vec<String> = fields.iter().map(|(n, _)| n.to_string()).collect();
         names.sort();
-        if named.lookup(fields).is_none() {
-            if fields.iter().any(|(_, t)| ANON_FN_BLOCKED.with(|b| ty_has_fn_with(t, &b.borrow()))) {
-                ANON_FN_KEYS.with(|s| { s.borrow_mut().insert(names.clone()); });
-            }
-            seen.insert(names);
+        if fields.iter().any(|(_, t)| ANON_FN_BLOCKED.with(|b| ty_has_fn_with(t, &b.borrow()))) {
+            ANON_FN_KEYS.with(|s| { s.borrow_mut().insert(names.clone()); });
         }
+        seen.insert(names);
     }
     for child in ty.children() {
-        collect_anon_from_ty(child, named, seen);
+        collect_anon_from_ty(child, seen);
     }
 }

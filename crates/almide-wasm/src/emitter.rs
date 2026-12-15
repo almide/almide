@@ -327,17 +327,7 @@ impl Emitter<'_> {
             }
             IrExprKind::Fan { exprs } => self.lower_fan_block(e, exprs)?,
             IrExprKind::RuntimeCall { symbol, args } => {
-                if symbol.as_str() == "almide_rt_list_slice" && args.len() == 3 {
-                    match self.arm_scope(|em| em.lower_list_call("slice", args, None))? {
-                        Some(t) => t.ty,
-                        None => return unsup("rt:list-slice-unit"),
-                    }
-                } else if symbol.as_str() == "almide_rt_bytes_slice" && args.len() == 3 {
-                    match self.arm_scope(|em| em.lower_bytes_call("slice", args, false))? {
-                        Some(t) => t.ty,
-                        None => return unsup("rt:bytes-slice-unit"),
-                    }
-                } else if let Some(t) = self.lower_budget_prim(symbol.as_str(), args)? {
+                if let Some(t) = self.lower_budget_prim(symbol.as_str(), args)? {
                     t
                 } else {
                     return unsup(&format!("rt:{}", symbol.as_str()));

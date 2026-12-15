@@ -14,6 +14,7 @@ mod deprecation_warn;
 mod exit_literal;
 mod eq_operands;
 mod mut_args;
+mod index_rules;
 mod operand_rules;
 mod mut_fn_value;
 mod pure_attr;
@@ -292,6 +293,7 @@ pub struct Checker {
     /// (E037, #4018 / security row 11b): see `eq_operands.rs`.
     pub(crate) deferred_eq_pair_checks: Vec<eq_operands::EqPairSite>,
     pub(crate) deferred_operand_checks: Vec<operand_rules::OperandSite>,
+    pub(crate) deferred_index_checks: Vec<index_rules::IndexSite>,
     pub(crate) open_operands: Vec<(Ty, Ty)>,
     pub(crate) operand_reqs: std::collections::HashMap<Sym, std::collections::HashMap<Sym, Vec<InterpReq>>>,
     pub(crate) operand_reported: std::collections::HashSet<(Option<String>, usize, usize, Sym)>,
@@ -350,6 +352,7 @@ pub struct Checker {
     /// defaulted. Without it the value passed `check` and then tripped the
     /// ConcretizeTypes COMPILER-BUG gate on BOTH targets (#662).
     pub(crate) deferred_unresolved_binding_checks: Vec<UnresolvedBindingSite>,
+    pub(crate) deferred_discarded_values: Vec<(Ty, ast::Span)>,
     /// #3505: the inference vars a constraint the last solve could NOT
     /// satisfy left open — the slot of an expression that already errored
     /// (a `fan.map` callback that returns a bare value leaves its `ok` slot
@@ -363,6 +366,7 @@ pub struct Checker {
     /// Calls to an `@input_sink` fn awaiting the post-solve input-type
     /// check (E110, row 22) — see `input_sink.rs`.
     pub(crate) deferred_input_sink_checks: Vec<InputSinkSite>,
+    pub(crate) lambdas_being_bound: Vec<Sym>,
     /// Protocol bounds whose type parameter was an open inference var at the
     /// call, judged post-solve — see `calls::DeferredBoundSite`.
     pub(crate) deferred_protocol_bounds: Vec<calls::DeferredBoundSite>,
@@ -668,6 +672,7 @@ impl Checker {
             deferred_opaque_spreads: Vec::new(),
             deferred_eq_pair_checks: Vec::new(),
             deferred_operand_checks: Vec::new(),
+            deferred_index_checks: Vec::new(),
             open_operands: Vec::new(),
             operand_reqs: std::collections::HashMap::new(),
             operand_reported: std::collections::HashSet::new(),
@@ -677,9 +682,11 @@ impl Checker {
             deferred_literal_patterns: Vec::new(),
             deferred_numeric_narrowing_checks: Vec::new(),
             deferred_unresolved_binding_checks: Vec::new(),
+            deferred_discarded_values: Vec::new(),
             errored_slots: Vec::new(),
             deferred_type_param_checks: Vec::new(),
             deferred_input_sink_checks: Vec::new(),
+            lambdas_being_bound: Vec::new(),
             deferred_protocol_bounds: Vec::new(),
             type_budget_sites: std::collections::HashSet::new(),
             deferred_implicit_prop_checks: Vec::new(),
@@ -878,7 +885,7 @@ impl Checker {
             let mut still_pending = Vec::new();
             let mut progressed = false;
             for (obj_ty, index, result_ty) in pending {
-                let resolved = resolve_ty(&obj_ty, &self.uf);
+                let resolved = self.opened(&obj_ty);
                 match &resolved {
                     Ty::Tuple(elems) if index < elems.len() => {
                         self.unify_infer(&result_ty, &elems[index]);
@@ -899,8 +906,7 @@ impl Checker {
             let mut still_pending = Vec::new();
             let mut progressed = false;
             for (obj_ty, field, result_ty, span) in pending {
-                let resolved = resolve_ty(&obj_ty, &self.uf);
-                let field_ty = self.resolve_field_type(&resolved, field.as_str());
+                let field_ty = self.resolve_field_type(&obj_ty, field.as_str());
                 if !matches!(field_ty, Ty::Unknown) {
                     self.unify_infer(&result_ty, &field_ty);
                     progressed = true;

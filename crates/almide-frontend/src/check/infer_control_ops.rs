@@ -129,13 +129,13 @@ impl Checker {
                 self.reject_foreign_opaque_record(&resolve_ty(&base_ty, &self.uf), "build a record update of");
                 let shaped: Vec<Sym> = self.env.structural_bounds.keys().copied().collect();
                 self.deferred_opaque_spreads.push((base_ty.clone(), self.current_span, shaped));
-                let decl = match self.env.resolve_named(&resolve_ty(&base_ty, &self.uf)) {
+                let decl = match self.env.resolve_named(&self.opened(&base_ty)) {
                     Ty::Record { fields } | Ty::OpenRecord { fields } => fields,
                     _ => Vec::new(),
                 };
                 for f in fields.iter() {
                     if let Some((_, ety)) = decl.iter().find(|(n, _)| n.as_str() == f.name.as_str()) {
-                        self.record_int_literal_context(&f.value, ety);
+                        self.record_int_literal_context(&f.value, &resolve_ty(ety, &self.uf));
                         if let Some(vty) = self.type_map.get(&f.value.id).cloned() {
                             self.constrain(ety.clone(), vty, format!("field {}", f.name));
                         }
@@ -273,7 +273,7 @@ impl Checker {
         let mut out = MatchArmTypes::default();
         for arm in arms.iter_mut() {
             self.env.push_scope();
-            let sub_c = resolve_ty(subject_ty, &self.uf);
+            let sub_c = super::types::resolve_ty_keeping_records(subject_ty, &self.uf);
             self.bind_pattern(&arm.pattern, &sub_c);
             if let Some(ref mut guard) = arm.guard {
                 let gty = self.infer_expr(guard);
@@ -285,7 +285,7 @@ impl Checker {
             out.blame_spans.push(super::arm_blame::value_leaf_span(&arm.body));
             out.bangs.push(self.wrapped_unbanged_call(&arm.body));
             if matches!(&arm.body.kind, ExprKind::Err { .. }) {
-                if let Some((ok_slot, payload)) = resolve_ty(&arm_ty, &self.uf).inner2() {
+                if let Some((ok_slot, payload)) = self.opened(&arm_ty).inner2() {
                     out.err_payloads.push((ok_slot.clone(), payload.clone(), arm.body.span));
                 }
             }
@@ -304,7 +304,7 @@ impl Checker {
         if !self.env.auto_unwrap || has_result_ctor {
             return arm_ty;
         }
-        match resolve_ty(&arm_ty, &self.uf) {
+        match self.opened(&arm_ty) {
             Ty::Applied(TypeConstructorId::Result, ref args) if args.len() == 2 => {
                 self.queue_implicit_prop_leaves(&arm.body, "of this match arm's value", false);
                 args[0].clone()
@@ -352,7 +352,7 @@ impl Checker {
     fn infer_expr_g2_if_let(&mut self, expr: &mut ast::Expr) -> Ty {
         let ExprKind::IfLet { name, scrutinee, then, else_ } = &mut expr.kind else { unreachable!("infer_expr_g2_if_let called on the wrong ExprKind") };
                 let scrut_ty = self.infer_expr(scrutinee);
-                let resolved = resolve_ty(&scrut_ty, &self.uf);
+                let resolved = self.opened(&scrut_ty);
                 let bound_ty = match &resolved {
                     Ty::Applied(TypeConstructorId::Option, args) if args.len() == 1 => {
                         args[0].clone()
@@ -363,7 +363,7 @@ impl Checker {
                     Ty::Unknown => Ty::Unknown,
                     other => {
                         self.emit(super::err(
-                            format!("`if let` requires an Option or Result, found `{}`", other.display()),
+                            format!("`if let` requires an Option or Result, found `{}`", resolve_ty(other, &self.uf).display()),
                             "bind the inner value of an Option/Result: `if let v = some_option { … } else { … }`".to_string(),
                             "if let scrutinee".to_string(),
                         ).with_code("E001"));
@@ -456,15 +456,20 @@ impl Checker {
     fn infer_expr_g2_index_access(&mut self, expr: &mut ast::Expr) -> Ty {
         let ExprKind::IndexAccess { object, index, .. } = &mut expr.kind else { unreachable!("infer_expr_g2_index_access called on the wrong ExprKind") };
                 let obj_ty = self.infer_expr(object);
-                self.infer_expr(index);
+                let index_ty = self.infer_expr(index);
+                self.record_index(&obj_ty, index, false);
                 let is_range = matches!(&index.kind, ExprKind::Range { .. });
-                let concrete = resolve_ty(&obj_ty, &self.uf);
+                let concrete = self.opened(&obj_ty);
                 if is_range {
                     concrete
                 } else {
                     match &concrete {
                         Ty::Applied(TypeConstructorId::List, args) if args.len() == 1 => args[0].clone(),
-                        Ty::Applied(TypeConstructorId::Map, args) if args.len() == 2 => Ty::option(args[1].clone()),
+                        Ty::Applied(TypeConstructorId::Map, args) if args.len() == 2 => {
+                            self.record_int_literal_context(index, &resolve_ty(&args[0], &self.uf));
+                            self.constrain(args[0].clone(), index_ty, "key of this map index");
+                            Ty::option(args[1].clone())
+                        }
                         Ty::Bytes => Ty::Int,
                         Ty::String => {
                             self.emit(super::err(

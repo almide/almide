@@ -26,14 +26,15 @@ impl Checker {
         let is_concat_ty = |t: &Ty| matches!(t, Ty::String | Ty::Applied(TypeConstructorId::List, _));
         let is_unknown_ty = |t: &Ty| matches!(t, Ty::Unknown | Ty::TypeVar(_));
         if is_unknown_ty(lc) && is_concat_ty(rc) {
-            self.unify_infer(lt, rc);
+            let opened = self.opened(rt);
+            self.unify_infer(lt, &opened);
             let resolved_lt = resolve_ty(lt, &self.uf);
             if let (Ty::Applied(TypeConstructorId::List, la), Ty::Applied(TypeConstructorId::List, ra)) = (&resolved_lt, rc) {
                 if let (Some(le), Some(re)) = (la.first(), ra.first()) {
                     self.unify_infer(le, re);
                 }
             }
-            return Some(resolve_ty(lt, &self.uf));
+            return Some(super::types::resolve_ty_keeping_records(lt, &self.uf));
         }
         if (is_concat_ty(lc) && (is_concat_ty(rc) || is_unknown_ty(rc)))
             || (is_concat_ty(rc) && is_unknown_ty(lc)) {

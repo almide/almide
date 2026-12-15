@@ -18,7 +18,7 @@ pub(crate) struct OperandSite {
     pub in_fn: Option<Sym>,
 }
 
-fn is_int(t: &Ty) -> bool {
+pub(super) fn is_int(t: &Ty) -> bool {
     matches!(
         t,
         Ty::Int | Ty::Int8 | Ty::Int16 | Ty::Int32 | Ty::Int64 | Ty::UInt8 | Ty::UInt16 | Ty::UInt32 | Ty::UInt64

@@ -1,0 +1,2 @@
+expects_error = "an element of a tuple cannot be assigned"
+hint_substring = "`t = (value, t.1)`"

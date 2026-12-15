@@ -1,0 +1,2 @@
+expects_error = "Almide has no `while let`"
+hint_substring = "none => break"

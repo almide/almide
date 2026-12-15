@@ -752,22 +752,9 @@ impl TypeEnv {
                     almide_lang::stdlib_info::stdlib_owned_type_owner(name.as_str()).is_none()
                 }
             }
-            Ty::Record { fields } | Ty::OpenRecord { fields } => self.structural_record_is_ord(fields, seen),
+            Ty::Record { .. } | Ty::OpenRecord { .. } => false,
             _ => ty.children().iter().all(|child| self.is_ord_inner(child, seen)),
         }
-    }
-
-    fn structural_record_is_ord(&self, fields: &[(Sym, Ty)], seen: &mut std::collections::HashSet<Sym>) -> bool {
-        let index = almide_ir::record_shape::RecordShapeIndex::from_records(
-            self.types.iter().filter_map(|(name, def)| match def {
-                Ty::Record { fields } => Some((*name, fields.clone())),
-                _ => None,
-            }),
-        );
-        let declared: Vec<Sym> = index.matching(fields).map(|shape| shape.name).collect();
-        !declared.is_empty()
-            && declared.into_iter().all(|name| self.is_ord_inner(&Ty::Named(name, Default::default()), seen))
-            && fields.iter().all(|(_, field)| self.is_ord_inner(field, seen))
     }
 
     fn declares_ord(&self, name: Sym) -> bool {

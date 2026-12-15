@@ -218,14 +218,14 @@ impl Checker {
             let concrete = resolve_ty(&ty, &self.uf);
             let is_effect_call = self.is_effect_call_expr(e);
             self.check_fan_arm_channel(e, &concrete, is_effect_call);
-            match &concrete {
+            match &self.opened(&ty) {
                 Ty::Applied(TypeConstructorId::Result, args) if args.len() == 2 => args[0].clone(),
                 _ => ty,
             }
         }).collect();
         match tys.len() {
             1 => tys.into_iter().next().unwrap_or(Ty::Unknown),
-            _ => Ty::Tuple(tys.iter().map(|t| resolve_ty(t, &self.uf)).collect()),
+            _ => Ty::Tuple(tys.iter().map(|t| super::types::resolve_ty_keeping_records(t, &self.uf)).collect()),
         }
     }
 
@@ -237,7 +237,7 @@ impl Checker {
             if !matches!(e.kind, ExprKind::Unwrap { .. }) {
                 self.deferred_implicit_prop_checks.push((ty.clone(), e.span, "of this fan field", true, false));
             }
-            field_tys.push((*name, resolve_ty(&ty, &self.uf)));
+            field_tys.push((*name, super::types::resolve_ty_keeping_records(&ty, &self.uf)));
         }
         let id = self.uf.fresh_record_literal(Ty::Record { fields: field_tys });
         Ty::TypeVar(sym(&format!("?{}", id)))
@@ -322,7 +322,7 @@ impl Checker {
                 "Return the value directly; the budget adds its own Err channel".to_string(),
                 "fan.bounded body".to_string()));
         }
-        Ty::result(body_concrete, Ty::String)
+        Ty::result(super::types::resolve_ty_keeping_records(&body_ty, &self.uf), Ty::String)
     }
 
     fn infer_expr_g3_fan_race(&mut self, expr: &mut ast::Expr) -> Ty {
@@ -345,7 +345,7 @@ impl Checker {
         let mut arm_ty: Option<Ty> = None;
         for arm in arms.iter_mut() {
             let t = self.infer_expr(arm);
-            let concrete = resolve_ty(&t, &self.uf);
+            let concrete = self.opened(&t);
             let candidate = match &concrete {
                 Ty::Applied(TypeConstructorId::Result, a) if a.len() == 2 => {
                     self.constrain(a[1].clone(), Ty::String, "fan.race arm error type");
@@ -360,7 +360,7 @@ impl Checker {
         }
         self.env.can_call_effect = saved_effect;
         self.env.metered_region = saved_region;
-        let t = arm_ty.map(|t| resolve_ty(&t, &self.uf)).unwrap_or(Ty::Unknown);
+        let t = arm_ty.map(|t| super::types::resolve_ty_keeping_records(&t, &self.uf)).unwrap_or(Ty::Unknown);
         Ty::result(t, Ty::String)
     }
 
@@ -411,7 +411,7 @@ impl Checker {
             },
             "fan.min mapper",
         );
-        Ty::result(resolve_ty(&winner, &self.uf), Ty::String)
+        Ty::result(super::types::resolve_ty_keeping_records(&winner, &self.uf), Ty::String)
     }
 
     fn infer_expr_g3_fan_timeout(&mut self, expr: &mut ast::Expr) -> Ty {
@@ -439,7 +439,7 @@ impl Checker {
                 "Return the value directly; the deadline adds its own Err channel".to_string(),
                 "fan.timeout body".to_string()));
         }
-        Ty::result(body_concrete, Ty::String)
+        Ty::result(super::types::resolve_ty_keeping_records(&body_ty, &self.uf), Ty::String)
     }
 
     fn infer_expr_g3_fan_settle(&mut self, expr: &mut ast::Expr) -> Ty {
@@ -458,7 +458,7 @@ impl Checker {
                 Some(slot) => slot,
                 None => self.infer_expr(arm),
             };
-            let c = resolve_ty(&t, &self.uf);
+            let c = super::types::resolve_ty_keeping_records(&t, &self.uf);
             elems.push(match &c {
                 Ty::Applied(TypeConstructorId::Result, a) if a.len() == 2 => c.clone(),
                 _ => Ty::result(c, Ty::String),
@@ -712,7 +712,8 @@ impl Checker {
         self.bang_erasure_mark = Some(erasure_mark);
         self.check_unwrap_propagation_context(&resolved, plain_is_effect_call, inner.span);
         self.bang_erasure_mark = None;
-        if let Some(inner_ty) = resolved.option_inner().or_else(|| resolved.result_ok_ty()) {
+        let opened = self.opened(&t);
+        if let Some(inner_ty) = opened.option_inner().or_else(|| opened.result_ok_ty()) {
             inner_ty
         } else if matches!(&resolved, Ty::Unknown) {
             Ty::Unknown
@@ -785,7 +786,7 @@ impl Checker {
         let ExprKind::ToOption { expr: inner, .. } = &mut expr.kind else { unreachable!() };
         let t = self.infer_expr(inner);
         let resolved = resolve_ty(&t, &self.uf);
-        if let Some(ok_ty) = resolved.result_ok_ty() {
+        if let Some(ok_ty) = self.opened(&t).result_ok_ty() {
             Ty::option(ok_ty)
         } else if resolved.is_option() {
             self.emit(
@@ -798,7 +799,7 @@ impl Checker {
                 )
                 .with_code("E056"),
             );
-            resolved.clone()
+            self.opened(&t)
         } else if matches!(&resolved, Ty::Unknown | Ty::TypeVar(_)) {
             Ty::option(self.fresh_var())
         } else {

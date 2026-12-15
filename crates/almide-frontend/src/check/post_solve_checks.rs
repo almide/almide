@@ -240,7 +240,33 @@ impl Checker {
         self.release_type_cascade(&rooted);
     }
 
+    fn validate_discarded_values(&mut self) {
+        let mut seen = std::collections::HashSet::new();
+        for (ty, s) in std::mem::take(&mut self.deferred_discarded_values) {
+            let resolved = resolve_ty(&ty, &self.uf);
+            if matches!(resolved, Ty::Unit | Ty::Never | Ty::Unknown | Ty::TypeVar(_)) || resolved.is_result() || !seen.insert((s.line, s.col)) {
+                continue;
+            }
+            let shown = resolved.display();
+            let hint = match &resolved {
+                Ty::Applied(crate::types::TypeConstructorId::List, args) if args.first() == Some(&Ty::Unit) =>
+                    "Nothing reads this list of `()`. To run something for each element, write `for x in xs { ... }`; to keep the list, bind it with `let`.".to_string(),
+                _ => format!(
+                    "Nothing reads this `{shown}`, and the call is not declared `effect` and takes no `mut` parameter, so the statement does nothing. \
+                     Use the value (a copy function returns the new value: `m = map.set(m, k, v)`), or discard it on purpose with `let _ = expr` (ADR-0050)."
+                ),
+            };
+            let mut d = err(format!("this statement discards a value of type `{shown}` — the statement does nothing"), hint, "unused value").with_code("E042");
+            d.file = self.source_file.clone();
+            d.line = Some(s.line);
+            d.col = Some(s.col);
+            d.end_col = Some(s.end_col);
+            self.diagnostics.push(d);
+        }
+    }
+
     fn validate_implicit_propagation(&mut self) {
+        self.validate_discarded_values();
         let checks = std::mem::take(&mut self.deferred_implicit_prop_checks);
         let mut order: Vec<(usize, usize)> = Vec::new();
         let mut by_span: std::collections::HashMap<(usize, usize), (Ty, ast::Span, &'static str, bool, bool)> =
@@ -259,6 +285,7 @@ impl Checker {
                 std::collections::hash_map::Entry::Occupied(mut e) => {
                     if must_use && !e.get().4 {
                         e.get_mut().2 = what;
+                        e.get_mut().3 = mechanical;
                         e.get_mut().4 = true;
                     }
                 }

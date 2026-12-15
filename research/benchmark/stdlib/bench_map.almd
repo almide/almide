@@ -6,6 +6,6 @@ fn main() -> Unit = {
   bench("map.get 100k", () => { var m: Map[Int, Int] = map.new(); var i = 0; while i < 100000 { m[i] = i; i = i + 1 }; var s = 0; var j = 0; while j < 100000 { s = s + (map.get(m, j) ?? 0); j = j + 1 } })
   bench("map.keys 100k", () => { var m: Map[Int, Int] = map.new(); var i = 0; while i < 100000 { m[i] = i; i = i + 1 }; let _k = map.keys(m) })
   println("== Set ==")
-  bench("set.insert 100k", () => { var s: Set[Int] = set.new(); var i = 0; while i < 100000 { set.insert(s, i); i = i + 1 } })
-  bench("set.contains 100k", () => { var s: Set[Int] = set.new(); var i = 0; while i < 100000 { set.insert(s, i); i = i + 1 }; var c = 0; var j = 0; while j < 100000 { if set.contains(s, j) then c = c + 1; j = j + 1 } })
+  bench("set.insert 100k", () => { var s: Set[Int] = set.new(); var i = 0; while i < 100000 { s = set.insert(s, i); i = i + 1 } })
+  bench("set.contains 100k", () => { var s: Set[Int] = set.new(); var i = 0; while i < 100000 { s = set.insert(s, i); i = i + 1 }; var c = 0; var j = 0; while j < 100000 { if set.contains(s, j) then c = c + 1; j = j + 1 } })
 }

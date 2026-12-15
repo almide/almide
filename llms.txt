@@ -706,6 +706,7 @@ context-specific rules in [E022](docs/diagnostics/E022.md) and
 | [E128](docs/diagnostics/E128.md) | an `unsafe` site under native/ added, moved or missing from the review record, or a row with an empty why |
 | [E129](docs/diagnostics/E129.md) | a native fn's `@category` kind outside the closed set, or a place mark naming no String parameter |
 | [E130](docs/diagnostics/E130.md) | warning: a native fn's declaration is not in effect yet |
+| [E131](docs/diagnostics/E131.md) | an index its value does not take, or an assignment through a slot that may be absent |
 | [E420](docs/diagnostics/E420.md) | Function visibility violation |
 
 Retired codes: **E039** (`result.collect` / `collect_map`) and **E040**

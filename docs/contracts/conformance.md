@@ -149,7 +149,7 @@
 | ALS-ST1 | C-241 | `spec/wasm_cross/binding_stmts.almd` (byte-compare) |
 | ALS-ST2 | C-249, C-373 | `spec/wasm_cross/for_in_forms.almd` (byte-compare)<br>`spec/wasm_cross/tuple_ops.almd` (byte-compare)<br>`spec/wasm_cross/var_destructure.almd` (byte-compare) |
 | ALS-ST3 | C-252, C-280 | `spec/wasm_cross/expr_stmt_comment.almd` (byte-compare)<br>`spec/wasm_cross/kernel_conformance.almd` (byte-compare) |
-| ALS-ST4 | C-253 | `spec/wasm_cross/place_assign_ascription.almd` (byte-compare)<br>`spec/wasm_cross/assign_operand_writes_own_target.almd` (byte-compare) |
+| ALS-ST4 | C-253 | `spec/wasm_cross/place_assign_ascription.almd` (byte-compare)<br>`spec/wasm_cross/assign_operand_writes_own_target.almd` (byte-compare)<br>`spec/wasm_cross/assign_past_an_index.almd` (byte-compare) |
 | ALS-ST5 | C-265 | `spec/wasm_cross/guard_statement.almd` (byte-compare)<br>`spec/wasm_cross/guard_leaves_the_callback.almd` (byte-compare)<br>`spec/wasm_cross/generic_pattern_binds_instanced.almd` (byte-compare)<br>`spec/wasm_cross/guard_value_exit_in_loop.almd` (byte-compare) |
 | ALS-ST6 | C-266 | `spec/wasm_cross/guard_let_statement.almd` (byte-compare)<br>`spec/wasm_cross/guard_let_forms.almd` (byte-compare)<br>`spec/wasm_cross/guard_let_forms_typed_err.almd` (byte-compare)<br>`spec/wasm_cross/guard_let_early_exit_from_branch_arm.almd` (byte-compare)<br>`spec/wasm_cross/guard_let_in_bound_block.almd` (byte-compare)<br>`spec/wasm_cross/guard_let_in_expression_positions.almd` (byte-compare) |
 | ALS-T1 | C-021, C-294 | `spec/wasm_cross/string_reuse_pipeline.almd` (byte-compare)<br>`spec/wasm_cross/string_whitespace.almd` (byte-compare)<br>`spec/wasm_cross/fuel_zero_budget_inline.almd` (byte-compare)<br>`spec/wasm_cross/fuel_wrapper_entry_exempt.almd` (byte-compare) |

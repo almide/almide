@@ -38,7 +38,6 @@ pub mod top_let_storage;
 pub mod accum_tre;
 pub mod self_inline;
 pub mod self_peel;
-pub mod record_shape;
 pub mod mono_name;
 pub mod runtime_use;
 pub mod meter_plan;

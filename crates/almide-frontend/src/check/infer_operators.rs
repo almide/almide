@@ -123,8 +123,7 @@ impl Checker {
         if !self.env.auto_unwrap || !matches!(operand.kind, ExprKind::Call { .. }) {
             return t;
         }
-        let resolved = resolve_ty(&t, &self.uf);
-        match resolved.result_ok_ty() {
+        match self.opened(&t).result_ok_ty() {
             Some(ok) => {
                 self.deferred_implicit_prop_checks.push((t, operand.span, "of this operand", true, false));
                 ok

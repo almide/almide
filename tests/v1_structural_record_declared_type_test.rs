@@ -43,8 +43,6 @@ fn main() -> Unit = {
   println("${w == { name: "w", n: 5 }}")
   let (k, b) = boxed("box")
   println("${int.to_string(k)} ${b.item} ${b.tag}")
-  let loose = ("p", { name: "p", n: 9 })
-  println("${loose}")
   var total = 0
   for j in 0..<200000 {
     total = total + (match pick("abcdef", j % 9) {
@@ -56,7 +54,7 @@ fn main() -> Unit = {
 }
 "##;
 
-const SHAPE_STDOUT: &str = "hello hello 2\nnone\nc c! 3\nRaw { name: \"c!\", n: 3 }\n4 w 5\ntrue\n3 box t\n(\"p\", Raw { name: \"p\", n: 9 })\n1200001\n";
+const SHAPE_STDOUT: &str = "hello hello 2\nnone\nc c! 3\nRaw { name: \"c!\", n: 3 }\n4 w 5\ntrue\n3 box t\n1200001\n";
 
 const CONTROL: &str = r##"type Raw = { name: String, n: Int }
 
@@ -86,10 +84,12 @@ fn main() -> Unit = {
     some(r) => println("${r}"),
     none => println("none"),
   }
+  let loose = ("p", { name: "p", n: 9 })
+  println("${loose}")
 }
 "##;
 
-const CONTROL_STDOUT: &str = "5 5 6\n{ n: 6, name: 5 }\nxyz xyz 3\n{ k: 3, label: \"xyz\" }\nRaw { name: \"d\", n: 1 }\n";
+const CONTROL_STDOUT: &str = "5 5 6\n{ n: 6, name: 5 }\nxyz xyz 3\n{ k: 3, label: \"xyz\" }\nRaw { name: \"d\", n: 1 }\n(\"p\", { n: 9, name: \"p\" })\n";
 
 const STRUCTURAL_STRUCT: &str = "/// record `Record {";
 
@@ -129,6 +129,6 @@ fn a_record_literal_inside_a_pair_is_the_declared_record_it_matches() {
 #[test]
 fn a_record_no_declared_type_matches_keeps_its_structural_type() {
     let rust = render(CONTROL);
-    assert_eq!(rust.matches(STRUCTURAL_STRUCT).count(), 2, "one struct per unmatched structural record");
+    assert_eq!(rust.matches(STRUCTURAL_STRUCT).count(), 3, "one struct per anonymous record type");
     runs_unwalled("structural_record_control", CONTROL, CONTROL_STDOUT);
 }

@@ -5,7 +5,7 @@ impl Checker {
             ast::Stmt::Var { .. } => self.check_stmt_var(stmt),
             ast::Stmt::LetDestructure { pattern, value, .. } => {
                 let val_ty = self.infer_expr(value);
-                let val_resolved = resolve_ty(&val_ty, &self.uf);
+                let val_resolved = super::types::resolve_ty_keeping_records(&val_ty, &self.uf);
                 self.bind_pattern(pattern, &val_resolved);
             }
             ast::Stmt::Assign { .. } => self.check_stmt_assign(stmt),
@@ -16,6 +16,7 @@ impl Checker {
             ast::Stmt::Expr { expr, .. } => {
                 let t = self.infer_expr(expr);
                 self.queue_implicit_prop_leaves(expr, "of this statement's result", true);
+                self.queue_discarded_values(expr);
                 self.deferred_unresolved_binding_checks.push(super::UnresolvedBindingSite {
                     ty: resolve_ty(&t, &self.uf), name: None, span: expr.span,
                 });
@@ -96,7 +97,14 @@ impl Checker {
             self.expect_expr(value, &declared);
             self.expect_annotated_value(&declared);
         }
+        let binds_lambda = matches!(value.kind, ast::ExprKind::Lambda { .. });
+        if binds_lambda {
+            self.lambdas_being_bound.push(*name);
+        }
         let val_ty = self.infer_expr(value);
+        if binds_lambda {
+            self.lambdas_being_bound.pop();
+        }
         self.record_purity_binding(name.as_str(), value);
         let effect_target = self.effect_alias_target(value, ty.as_ref());
         let final_ty = if let Some(te) = ty {
@@ -238,12 +246,25 @@ impl Checker {
             .or_else(|| self.env.top_lets.get(&sym(name)).cloned())
     }
 
-    fn place_ty(&mut self, target: &Sym, path: &[Sym]) -> Option<Ty> {
-        let (mut ty, path) = match self.module_place(target, path.first()) {
+    fn infer_place_indexes(&mut self, path: &mut [ast::PlaceStep]) {
+        for index in path.iter_mut().filter_map(ast::PlaceStep::index_mut) {
+            self.infer_expr(index);
+        }
+    }
+
+    fn place_ty(&mut self, target: &Sym, path: &[ast::PlaceStep]) -> Option<Ty> {
+        let (mut ty, path) = match self.module_place(target, path.first().and_then(ast::PlaceStep::field)) {
             Some(key) => (self.env.top_lets.get(&key)?.clone(), &path[1..]),
             None => (self.assign_target_ty(target)?, path),
         };
-        for step in path {
+        for (at, step) in path.iter().enumerate() {
+            let step = match step {
+                ast::PlaceStep::Field(step) => step,
+                ast::PlaceStep::Index(index) => {
+                    ty = self.slot_ty(&ty, index, &Self::place_label(target, &path[..at]))?;
+                    continue;
+                }
+            };
             self.reject_foreign_opaque_record(&resolve_ty(&ty, &self.uf), &format!("write through field '{}' of", step));
             let next = self.resolve_field_type(&ty, step.as_str());
             if matches!(resolve_ty(&next, &self.uf), Ty::Unknown) {
@@ -253,6 +274,28 @@ impl Checker {
             ty = next;
         }
         Some(ty)
+    }
+
+    fn slot_ty(&mut self, container: &Ty, index: &ast::Expr, label: &str) -> Option<Ty> {
+        let shown = resolve_ty(container, &self.uf);
+        let hint = match self.env.resolve_named(&self.opened(container)) {
+            Ty::Applied(TypeConstructorId::List, args) if args.len() == 1 => {
+                self.record_index(container, index, matches!(index.kind, ast::ExprKind::Range { .. }));
+                return args.into_iter().next();
+            }
+            Ty::Unknown => return None,
+            Ty::Applied(TypeConstructorId::Map, _) => format!(
+                "A key may be absent, so there may be nothing to write into. Take the value out, change it and store it back: \
+                 `match {label}[key] {{ some(old) => {{ var new = old; ...; {label}[key] = new }}, none => () }}`"
+            ),
+            _ => "Only a `List` element can be written through: `xs[i].field = v`, `grid[i][j] = v`".to_string(),
+        };
+        self.emit(super::err(
+            format!("cannot write through `{label}[...]`: `{label}` is {}", shown.display()),
+            hint,
+            format!("assignment through {label}[...]"),
+        ).with_code("E131"));
+        None
     }
 
     fn report_assign_missing_field(&mut self, obj_ty: &Ty, field: &Sym) {
@@ -270,15 +313,16 @@ impl Checker {
         ).with_code("E013"));
     }
 
-    fn place_label(target: &Sym, path: &[Sym]) -> String {
-        std::iter::once(target.as_str().to_string())
-            .chain(path.iter().map(|p| p.as_str().to_string()))
-            .collect::<Vec<_>>()
-            .join(".")
+    fn place_label(target: &Sym, path: &[ast::PlaceStep]) -> String {
+        path.iter().fold(target.to_string(), |label, step| match step {
+            ast::PlaceStep::Field(name) => format!("{label}.{name}"),
+            ast::PlaceStep::Index(_) => format!("{label}[...]"),
+        })
     }
 
     fn check_stmt_field_assign(&mut self, stmt: &mut ast::Stmt) {
         let ast::Stmt::FieldAssign { target, path, field, value, .. } = stmt else { unreachable!() };
+        self.infer_place_indexes(path);
         let val_ty = self.infer_expr(value);
         let shape = format!("{}.{} = ...", Self::place_label(target, path), field);
         if path.is_empty() && let Some(key) = self.module_place(target, Some(field)) {
@@ -300,17 +344,18 @@ impl Checker {
         self.unify_assigned_value(&label, field_ty, &val_ty, value);
     }
 
-    fn unify_index_assign(&mut self, target: &Sym, path: &[Sym], key: (&ast::Expr, Ty), val: (&ast::Expr, &Ty)) {
+    fn unify_index_assign(&mut self, target: &Sym, path: &[ast::PlaceStep], key: (&ast::Expr, Ty), val: (&ast::Expr, &Ty)) {
         let ((index, idx_ty), (value, val_ty)) = (key, val);
         let Some(container) = self.place_ty(target, path) else { return };
-        let resolved = self.env.resolve_named(&resolve_ty(&container, &self.uf));
+        self.record_index(&container, index, true);
+        let resolved = self.env.resolve_named(&self.opened(&container));
         let label = format!("{}[...]", Self::place_label(target, path));
         match &resolved {
             Ty::Applied(TypeConstructorId::List, args) if args.len() == 1 => {
                 self.unify_assigned_value(&label, args[0].clone(), val_ty, value);
             }
             Ty::Applied(TypeConstructorId::Map, args) if args.len() == 2 => {
-                self.record_int_literal_context(index, &args[0]);
+                self.record_int_literal_context(index, &resolve_ty(&args[0], &self.uf));
                 self.constrain(args[0].clone(), idx_ty, format!("key of {}", label));
                 self.unify_assigned_value(&label, args[1].clone(), val_ty, value);
             }
@@ -320,9 +365,9 @@ impl Checker {
 
     fn unify_assigned_value(&mut self, name: &str, var_ty: Ty, val_ty: &Ty, value: &ast::Expr) {
         let var_ty = &var_ty;
-        self.record_int_literal_context(value, var_ty);
+        self.record_int_literal_context(value, &resolve_ty(var_ty, &self.uf));
         let val_resolved = resolve_ty(val_ty, &self.uf);
-        let var_resolved = self.env.resolve_named(var_ty);
+        let var_resolved = self.env.resolve_named(&resolve_ty(var_ty, &self.uf));
         if matches!(val_resolved, Ty::Unit) && !matches!(var_resolved, Ty::Unit | Ty::Unknown) {
             let rebuild = match &var_resolved {
                 Ty::Applied(TypeConstructorId::List, _) => Some(format!("{0} = {0} + [<item>]", name)),
@@ -421,8 +466,8 @@ impl Checker {
         }
     }
 
-    fn check_place_root_mutable(&mut self, target: &Sym, path: &[Sym], shape: String) {
-        if let Some(first) = path.first()
+    fn check_place_root_mutable(&mut self, target: &Sym, path: &[ast::PlaceStep], shape: String) {
+        if let Some(first) = path.first().and_then(ast::PlaceStep::field)
             && let Some(key) = self.module_place(target, Some(first))
         {
             return self.check_module_place_mutable(target, first, key, shape);
@@ -444,6 +489,7 @@ impl Checker {
 
     fn check_stmt_index_assign(&mut self, stmt: &mut ast::Stmt) {
         let ast::Stmt::IndexAssign { target, path, index, value, .. } = stmt else { unreachable!() };
+        self.infer_place_indexes(path);
         let idx_ty = self.infer_expr(index);
         let val_ty = self.infer_expr(value);
         self.unify_index_assign(target, path, (index, idx_ty), (value, &val_ty));
@@ -475,7 +521,7 @@ impl Checker {
         let ast::Stmt::GuardLet { name, scrutinee, else_, mutable, shorthand, fail, span } = stmt else { unreachable!() };
         let kw = if *mutable { "guard var" } else { "guard let" };
         let scrut_ty = self.infer_expr(scrutinee);
-        let resolved = resolve_ty(&scrut_ty, &self.uf);
+        let resolved = self.opened(&scrut_ty);
         let bound_ty = match &resolved {
             Ty::Applied(TypeConstructorId::Option, args) if args.len() == 1 => {
                 args[0].clone()
@@ -486,7 +532,7 @@ impl Checker {
             Ty::Unknown => Ty::Unknown,
             other if *shorthand => {
                 self.emit(super::err(
-                    format!("`{kw} {name} else …` needs `{name}` to be an Option or Result, found `{}`", other.display()),
+                    format!("`{kw} {name} else …` needs `{name}` to be an Option or Result, found `{}`", resolve_ty(other, &self.uf).display()),
                     format!("the shorthand rebinds `{name}` to the payload of an Option/Result binding; `{name}` already holds a plain value, so use it directly (drop the `{kw}`)"),
                     "guard let scrutinee".to_string(),
                 ).with_code("E001"));
@@ -494,7 +540,7 @@ impl Checker {
             }
             other => {
                 self.emit(super::err(
-                    format!("`guard let` requires an Option or Result, found `{}`", other.display()),
+                    format!("`guard let` requires an Option or Result, found `{}`", resolve_ty(other, &self.uf).display()),
                     "bind the inner value of an Option/Result: `guard let v = some_option else { return }`".to_string(),
                     "guard let scrutinee".to_string(),
                 ).with_code("E001"));

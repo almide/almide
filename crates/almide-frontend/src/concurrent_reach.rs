@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use almide_base::intern::{sym, Sym};
-use almide_lang::ast::{self, Decl, Expr, ExprKind, Pattern, Program, Span, Stmt};
+use almide_lang::ast::{self, Decl, Expr, ExprKind, Pattern, PlaceStep, Program, Span, Stmt};
 
 #[path = "concurrent_reach_closed.rs"]
 mod closed;
@@ -729,13 +729,19 @@ impl<'a> Analyzer<'a> {
                     self.name_ref(*name, *span, scope, mode);
                     self.walk(value, scope, mode);
                 }
-                Stmt::IndexAssign { target, index, value, span, .. } => {
+                Stmt::IndexAssign { target, path, index, value, span } => {
                     self.name_ref(*target, *span, scope, mode);
+                    for e in path.iter().filter_map(PlaceStep::index) {
+                        self.walk(e, scope, mode);
+                    }
                     self.walk(index, scope, mode);
                     self.walk(value, scope, mode);
                 }
-                Stmt::FieldAssign { target, value, span, .. } => {
+                Stmt::FieldAssign { target, path, value, span, .. } => {
                     self.name_ref(*target, *span, scope, mode);
+                    for e in path.iter().filter_map(PlaceStep::index) {
+                        self.walk(e, scope, mode);
+                    }
                     self.walk(value, scope, mode);
                 }
                 Stmt::Guard { cond, else_, .. } => {

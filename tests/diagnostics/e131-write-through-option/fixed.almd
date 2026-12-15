@@ -1,0 +1,5 @@
+fn main() -> Unit = {
+  var o = some([1, 2])
+  o = some([1, 9])
+  println("${o}")
+}

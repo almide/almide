@@ -1,0 +1,4 @@
+fn main() -> Unit = {
+  let o = some(1)
+  if let x = o { println("${x}") } else { println("none") }
+}

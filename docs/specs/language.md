@@ -1358,6 +1358,25 @@ test "index assignment" {
 }
 ```
 
+A target may go on after an index, to any depth (var only):
+
+```almide
+test "assignment through an index" {
+  var grid = [[0, 0], [0, 0]]
+  var users = [{ name: "ann", tags: ["a"] }]
+  grid[1][0] = 5
+  users[0].name = "bob"
+  users[0].tags[0] = "b"
+  assert_eq(grid, [[0, 0], [5, 0]])
+  assert_eq(users[0].name, "bob")
+  assert_eq(users[0].tags, ["b"])
+}
+```
+
+Each index before the last step names a `List` element; one past the end stops
+the program, as a read does. A `Map` key may be absent, so it can only be the
+last step (E131). The indexes run left to right, then the value; each runs once.
+
 Field assignment (var only):
 
 ```almide

@@ -115,6 +115,7 @@ fn main() -> Unit = {
 - (d) 言語の変更です。dialect epoch 15 の `breaks` に入れます。入れる前に、spec・examples・stdlib・research・tests/diagnostics・下流 44 プロジェクトで、影響する件数を数えます。
 - ゲート: 新しい E042 の fixture（broken と fixed）と、診断ハーネスで確かめます。
 - issue: #3906
+- 2026-12-14 補足（ADR-0050、オーナーの ○）: 呼び出し先の宣言が `effect fn` か `mut` 引数を持つ呼び出しは、値を捨ててもエラーにしません（`list.pop(xs)`、`process.exec(c)!`）。`Result` は今どおり常にエラーです。
 
 ## R-L0-06 無印の名前は安全版。既定値版 `_or` は `??` に一本化する — ○ 採用
 
