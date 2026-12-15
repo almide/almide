@@ -461,11 +461,17 @@ pin。
 キー `m[k] = v`(存在キーは上書き、不在キーは挿入 — upsert)。対象は
 `var` 束縛(`let` への場所代入は不変性違反、ALS-ST1 の E009 系)。
 
+対象はリストの添字の先へ、何段でも続けられる(`g[i][j] = v`、`ps[i].n = v`、
+`o.ps[i].tags[j] = v`)。最後でない添字は `List` の要素を指す。マップキーは
+不在のことがあり、書く先が無いので、最後の段にだけ置ける(それ以外は検査の
+エラー)。
+
 **値の規範**: 代入後の読みは新値を観測する(fixture: 21 / 12 / 6 / 100、
 両ターゲット同一)。値意味論 — 代入は共有を通じて漏れない(COW)。**範囲外
 インデックス書きは実行時中断**(統一メッセージ + exit 1、C-067 の裁定)。
 
 テスト: `spec/wasm_cross/place_assign_ascription.almd`(契約 C-253)、
+添字の先への代入は `spec/wasm_cross/assign_past_an_index.almd`(C-253)、
 範囲外は `spec/wasm_cross/index_bounds_write_heap.almd`(C-067)。
 
 ## ALS-E22 型注釈式(`ExprKind::TypeAscription`)
