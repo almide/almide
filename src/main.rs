@@ -1,6 +1,10 @@
 #[cfg(not(feature = "embedded-host"))]
 compile_error!("the `almide` binary requires the `embedded-host` feature (default); only the library builds without it");
 
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 mod cli;
 mod cli_args;
 mod compile_driver;

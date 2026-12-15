@@ -134,6 +134,10 @@ libc = "0.2"
 [target.'cfg(windows)'.dependencies]
 ctrlc = "3.5"
 
+[target.'cfg(target_env = "musl")'.dependencies]
+mimalloc = { version = "=0.1.52", default-features = false }
+libmimalloc-sys = { version = "=0.1.49", default-features = false }
+
 [dev-dependencies]
 proptest = "1"
 insta = "1"
