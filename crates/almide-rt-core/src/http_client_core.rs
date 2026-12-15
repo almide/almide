@@ -52,7 +52,7 @@ pub fn client_read_timeout(default_secs: u64) -> Option<std::time::Duration> {
 /// Errors are `url`'s classified texts. Whether a response that ENDED is whole
 /// is the caller's question (`http_parse_response`), because it depends on
 /// the request method.
-pub fn read_response_tolerant(stream: &mut impl std::io::Read, url: &str, max: Option<usize>) -> Result<std::vec::Vec<u8>, String> {
+pub fn read_response_tolerant(stream: &mut impl std::io::Read, url: &str, max: Option<usize>, head_request: bool) -> Result<std::vec::Vec<u8>, String> {
     let mut response = std::vec::Vec::new();
     let mut buf = [0u8; 8192];
     let mut head_whole = false;
@@ -80,7 +80,7 @@ pub fn read_response_tolerant(stream: &mut impl std::io::Read, url: &str, max: O
                 }
             }
             Err(e) => {
-                if response_is_complete(&response) {
+                if response_is_complete(&response, head_request) {
                     break;
                 }
                 return Err(http_io_error_text(url, &e));
@@ -150,12 +150,23 @@ fn http_fields_chunked(fields: &[(String, String)]) -> bool {
     fields.iter().any(|(k, v)| k.eq_ignore_ascii_case("transfer-encoding") && v.to_ascii_lowercase().contains("chunked"))
 }
 
+/// Does this answer have no body, whatever its framing fields say? The
+/// answer to a HEAD request, a 204 and a 304 (RFC 9110 §6.4.1): a server
+/// sends the Content-Length a GET would have had.
+pub fn http_bodiless(head_request: bool, status: i64) -> bool {
+    head_request || status == 204 || status == 304
+}
+
 /// Is this response whole by ITS OWN framing? Chunked completeness is judged
-/// by the same size-walk the decoder performs, never a substring probe.
-pub fn response_is_complete(resp: &[u8]) -> bool {
+/// by the same size-walk the decoder performs, never a substring probe. A
+/// bodiless answer is whole at the end of its head.
+pub fn response_is_complete(resp: &[u8], head_request: bool) -> bool {
     let Some((start, idx)) = http_final_head(resp) else {
         return false;
     };
+    if http_bodiless(head_request, http_status_of(&resp[start..idx])) {
+        return true;
+    }
     let fields = http_head_fields(&String::from_utf8_lossy(&resp[start..idx]));
     let body = &resp[idx + 4..];
     if http_fields_chunked(&fields) {
@@ -293,7 +304,7 @@ pub fn http_parse_response(response: &[u8], head_request: bool) -> Result<HttpRa
     let code = http_status_of(&response[start..idx]);
     let fields = http_head_fields(&head);
     let body = &response[idx + 4..];
-    if head_request || code == 204 || code == 304 {
+    if http_bodiless(head_request, code) {
         return Ok((code, fields, std::vec::Vec::new()));
     }
     let body = if http_fields_chunked(&fields) {
@@ -311,9 +322,9 @@ pub fn http_parse_response(response: &[u8], head_request: bool) -> Result<HttpRa
 }
 
 /// Write the prepared request and read the whole response.
-pub fn http_exchange_raw(stream: &mut (impl std::io::Read + std::io::Write), url: &str, request: &[u8]) -> Result<std::vec::Vec<u8>, String> {
+pub fn http_exchange_raw(stream: &mut (impl std::io::Read + std::io::Write), url: &str, request: &[u8], head_request: bool) -> Result<std::vec::Vec<u8>, String> {
     stream.write_all(request).map_err(|e| http_io_error_text(url, &e))?;
-    read_response_tolerant(stream, url, client_max_response_bytes())
+    read_response_tolerant(stream, url, client_max_response_bytes(), head_request)
 }
 
 /// The one buffered client every shape projects: prepare (URL, method,
@@ -328,11 +339,12 @@ fn http_request_raw(
     let u = http_prepare(method, url, headers)?;
     let (stream, route) = http_client_open(&u, 30)?;
     let request = http_request_bytes(method, &u, &route, body, headers);
+    let head_request = method.eq_ignore_ascii_case("HEAD");
     let response = if u.https {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let mut tls = make_tls_stream(&u.host, url, stream)?;
-            http_exchange_raw(&mut tls, url, &request)?
+            http_exchange_raw(&mut tls, url, &request, head_request)?
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -341,11 +353,11 @@ fn http_request_raw(
         }
     } else {
         let mut stream = stream;
-        http_exchange_raw(&mut stream, url, &request)?
+        http_exchange_raw(&mut stream, url, &request, head_request)?
     };
     // A framing the decoder cannot walk, or a response that ended before its
     // framing did, is the protocol class — the call-handle client's text.
-    http_parse_response(&response, method.eq_ignore_ascii_case("HEAD")).map_err(|_| http_error_text(HttpErrorClass::Protocol, url))
+    http_parse_response(&response, head_request).map_err(|_| http_error_text(HttpErrorClass::Protocol, url))
 }
 
 /// The full-response client (#1791): `(status_code, headers, body)` for ANY
