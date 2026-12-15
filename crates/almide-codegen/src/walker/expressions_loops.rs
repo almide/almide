@@ -40,6 +40,7 @@ fn render_expr_for_in(ctx: &RenderContext, expr: &IrExpr) -> String {
             }
         }
     };
+    let iter = super::helpers::paren_head(iter);
     let iter = if metered {
         ctx.templates.render_with("metered_iter", None, &[], &[("iter", iter.as_str())]).unwrap_or(iter)
     } else {

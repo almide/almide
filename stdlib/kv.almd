@@ -43,6 +43,8 @@
 // `at` is the handle (`__at`) followed by the key, and the other the value.
 // No stock wasm host keeps a store an update is atomic on yet, so `kv` is
 // refused there at check time (E081, proofs/target-availability.toml).
+import secret
+
 /// The bounds of a store: how many keys, how long a key and a value (UTF-8 bytes), the bytes of all keys and values together, how long an entry lives after it is written (0 = until removed), and how long one update may hold its key.
 type KvLimits = { max_keys: Int, max_key_bytes: Int, max_value_bytes: Int, max_bytes: Int, ttl_ms: Int, max_update_ms: Int }
 

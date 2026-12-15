@@ -335,6 +335,14 @@ test "type arguments" {
 }
 ```
 
+Inside the body a type parameter is a type of its own. It is equal only to
+itself, so `fn f[A](x: A) -> Int = x` is E001 whether or not `f` is called. An
+arithmetic operator takes two values of the same parameter and is judged at each
+call ([E126](../diagnostics/E126.md)).
+
+Written arguments are paired with the parameters in the order the type declares
+them, whatever order the body uses them in.
+
 ### Generic Record Types
 
 ```almide

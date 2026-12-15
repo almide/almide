@@ -64,6 +64,10 @@ fn undecided(t: &Ty) -> bool {
     matches!(t, Ty::Unknown | Ty::Never | Ty::TypeVar(_)) || time_clock_of(t).is_some()
 }
 
+fn undecided_operand(t: &Ty) -> bool {
+    matches!(t, Ty::Unknown | Ty::Never) || super::types::is_inference_var(t).is_some()
+}
+
 fn same_number(a: &(Ty, bool), b: &(Ty, bool)) -> bool {
     a.0 == b.0 || (b.1 && a.0.compatible(&b.0)) || (a.1 && b.0.compatible(&a.0))
 }
@@ -117,12 +121,23 @@ impl Checker {
         });
     }
 
+    pub(super) fn join_operands_found_late(&mut self) {
+        for (left, right) in std::mem::take(&mut self.open_operands) {
+            self.join_number_literals(&left, &right);
+        }
+        self.open_operands.clear();
+    }
+
     pub(super) fn validate_operands(&mut self) {
         for site in std::mem::take(&mut self.deferred_operand_checks) {
             let left = (resolve_ty(&site.left.0, &self.uf), site.left.1);
             let right = (resolve_ty(&site.right.0, &self.uf), site.right.1);
             self.require_operands_of_callers(&site, &left.0, &right.0);
-            if is_ordering(site.op.as_str()) || operator_defined(&self.env, site.op.as_str(), &left, &right) {
+            let mixes_parameter = left.0 != right.0
+                && [&left.0, &right.0].iter().any(|t| matches!(t, Ty::TypeVar(n) if !n.as_str().starts_with('?')))
+                && !undecided_operand(&left.0)
+                && !undecided_operand(&right.0);
+            if !mixes_parameter && (is_ordering(site.op.as_str()) || operator_defined(&self.env, site.op.as_str(), &left, &right)) {
                 continue;
             }
             let (message, hint) = if site.op.as_str() == RANGE {

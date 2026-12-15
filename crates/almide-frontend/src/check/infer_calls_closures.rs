@@ -136,8 +136,24 @@ impl Checker {
                 else {
                     let kt = self.infer_expr(&mut entries[0].0);
                     let vt = self.infer_expr(&mut entries[0].1);
-                    for entry in entries.iter_mut().skip(1) { self.infer_expr(&mut entry.0); self.infer_expr(&mut entry.1); }
-                    self.deferred_map_key_checks.push((kt.clone(), self.current_span));
+                    let mut keys = vec![(kt.clone(), entries[0].0.span, super::is_literal_numeric_ast(&entries[0].0))];
+                    let mut values = vec![(vt.clone(), entries[0].1.span, super::is_literal_numeric_ast(&entries[0].1))];
+                    for (key, value) in entries.iter_mut().skip(1) {
+                        let found = self.infer_expr(key);
+                        keys.push((found.clone(), key.span, super::is_literal_numeric_ast(key)));
+                        self.constrain(kt.clone(), found, "map key");
+                        let found = self.infer_expr(value);
+                        values.push((found.clone(), value.span, super::is_literal_numeric_ast(value)));
+                        self.constrain(vt.clone(), found, "map value");
+                    }
+                    let kt = self.join_sized_peers(&keys, "map key").unwrap_or(kt);
+                    let vt = self.join_sized_peers(&values, "map value").unwrap_or(vt);
+                    for (key, value) in entries.iter() {
+                        if super::is_narrow_sized(&kt) { self.record_int_literal_context(key, &kt); }
+                        if super::is_narrow_sized(&vt) { self.record_int_literal_context(value, &vt); }
+                    }
+                    let in_fn = self.generic_fn_key();
+                    self.deferred_map_key_checks.push((kt.clone(), self.current_span, in_fn));
                     Ty::map_of(kt, vt)
                 }
             }
@@ -589,7 +605,7 @@ impl Checker {
         if !matches!(expr.kind, ExprKind::Lambda { .. }) {
             return;
         }
-        if let Ty::Fn { is_effect, params, ret } = resolve_ty(expected, &self.uf) {
+        if let Ty::Fn { is_effect, params, ret } = super::types::resolve_ty_keeping_literals(expected, &self.uf) {
             self.lambda_slot_effect = is_effect;
             self.lambda_ret_expect = Some(*ret);
             self.lambda_arg_hint = Some(params.into_iter().map(Some).collect());
@@ -631,7 +647,7 @@ impl Checker {
                     format!("lambda parameter '{}'", p.name),
                 ));
             }
-            let concrete = resolve_ty(&ty, &self.uf);
+            let concrete = super::types::resolve_ty_keeping_literals(&ty, &self.uf);
             match &p.tuple_names {
                 Some(names) if names.len() > 1 => {
                     let elems: Vec<Ty> = match &concrete {
@@ -643,7 +659,7 @@ impl Checker {
                         }
                     };
                     for (n, et) in names.iter().zip(elems.iter()) {
-                        let e = resolve_ty(et, &self.uf);
+                        let e = super::types::resolve_ty_keeping_literals(et, &self.uf);
                         self.env.define_var(n, e);
                     }
                 }
@@ -743,7 +759,8 @@ impl Checker {
         if let Some(payload) = self.report_qq_missing_bang(inner, fallback, &resolved, &ft) {
             return payload;
         }
-        let inner_ty = if let Some(ty) = resolved.option_inner().or_else(|| resolved.result_ok_ty()) {
+        let written = super::types::resolve_ty_keeping_literals(&t, &self.uf);
+        let inner_ty = if let Some(ty) = written.option_inner().or_else(|| written.result_ok_ty()) {
             ty
         } else if matches!(&resolved, Ty::Unknown | Ty::TypeVar(_)) {
             ft.clone()
@@ -1151,7 +1168,7 @@ impl Checker {
             }
             _ => {}
         }
-        let left_ty = super::types::resolve_ty(&left_ty, &self.uf);
+        let left_ty = super::types::resolve_ty_keeping_literals(&left_ty, &self.uf);
         let right_expect = self.call_expect.remove(&right.id);
         match &right.kind {
             ExprKind::Call { callee, .. } => self.warn_if_deprecated(callee),
@@ -1195,7 +1212,9 @@ impl Checker {
                 match &mut callee.kind {
                     ExprKind::Ident { name, .. } => {
                         let name = *name;
-                        self.pipe_named_call(callee, callee_id, &name, &all_arg_tys)
+                        let ty = self.pipe_named_call(callee, callee_id, &name, &all_arg_tys);
+                        self.validate_piped_mut_args(&name, left, args);
+                        ty
                     }
                     ExprKind::Member { object, field, .. } if self.local_shadows_module(object) => {
                         let written: Vec<ast::Expr> = std::iter::once((**left).clone()).chain(args.iter().cloned()).collect();
@@ -1204,7 +1223,9 @@ impl Checker {
                     ExprKind::Member { object, field, .. } => {
                         let module_key = self.resolve_module_call(object, field);
                         if let Some(key) = module_key {
-                            return self.check_named_call(&key, &all_arg_tys);
+                            let ty = self.check_named_call(&key, &all_arg_tys);
+                            self.validate_piped_mut_args(&key, left, args);
+                            return ty;
                         }
                         let ct = self.infer_expr(callee);
                         let ret = self.fresh_var();
@@ -1222,7 +1243,9 @@ impl Checker {
             ExprKind::Ident { name, .. } => {
                 let name = *name;
                 self.arg_spans = vec![left_span];
-                self.pipe_named_call(right, right_id, &name, &[left_ty])
+                let ty = self.pipe_named_call(right, right_id, &name, &[left_ty]);
+                self.validate_piped_mut_args(&name, left, &[]);
+                ty
             }
             ExprKind::Member { object, field, .. } if self.local_shadows_module(object) => {
                 let written = vec![(**left).clone()];
@@ -1232,7 +1255,9 @@ impl Checker {
                 let all_arg_tys = vec![left_ty];
                 if let Some(key) = self.resolve_module_call(object, field) {
                     self.arg_spans = vec![left_span];
-                    return self.check_named_call(&key, &all_arg_tys);
+                    let ty = self.check_named_call(&key, &all_arg_tys);
+                    self.validate_piped_mut_args(&key, left, &[]);
+                    return ty;
                 }
                 let ct = self.infer_expr(right);
                 let ret = self.fresh_var();

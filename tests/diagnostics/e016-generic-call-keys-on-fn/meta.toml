@@ -1,0 +1,3 @@
+expects_code = "E016"
+expects_error = "`count` uses its type parameter as a key"
+hint_substring = "only the key must be comparable"

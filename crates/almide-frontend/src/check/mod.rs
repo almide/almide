@@ -13,6 +13,7 @@ mod diagnostics;
 mod deprecation_warn;
 mod exit_literal;
 mod eq_operands;
+mod mut_args;
 mod operand_rules;
 mod mut_fn_value;
 mod pure_attr;
@@ -229,7 +230,8 @@ pub struct Checker {
     pub(crate) deferred_field_accesses: Vec<(Ty, almide_base::intern::Sym, Ty, Option<crate::ast::Span>)>,
     /// Map literal key types to validate after constraint solving.
     /// Each entry: (key_type, span) — checked via `is_hash()` once types are resolved.
-    pub(crate) deferred_map_key_checks: Vec<(Ty, Option<crate::ast::Span>)>,
+    pub(crate) deferred_map_key_checks: Vec<(Ty, Option<crate::ast::Span>, Option<Sym>)>,
+    pub(crate) key_reqs: std::collections::HashMap<Sym, Vec<InterpReq>>,
     /// Every interpolation segment, awaiting the post-solve string-form
     /// checks (`interp_string_form.rs`): the E089 "no defined string form"
     /// rejection (Bytes, Unit, Matrix, a raw pointer, a function value or a
@@ -248,6 +250,7 @@ pub struct Checker {
     /// under (`{module}.{name}` inside a module, bare in the entry), and its
     /// generic parameter names. `None` outside a fn body.
     pub(crate) current_fn: Option<(Sym, Vec<Sym>)>,
+    pub(crate) letters: types::ScopedLetters,
     /// #3250, checker-wide: the resolved call graph and extern set the
     /// `@pure` check (E092) closes over.
     pub(crate) purity: pure_attr::PurityFacts,
@@ -289,6 +292,7 @@ pub struct Checker {
     /// (E037, #4018 / security row 11b): see `eq_operands.rs`.
     pub(crate) deferred_eq_pair_checks: Vec<eq_operands::EqPairSite>,
     pub(crate) deferred_operand_checks: Vec<operand_rules::OperandSite>,
+    pub(crate) open_operands: Vec<(Ty, Ty)>,
     pub(crate) operand_reqs: std::collections::HashMap<Sym, std::collections::HashMap<Sym, Vec<InterpReq>>>,
     pub(crate) operand_reported: std::collections::HashSet<(Option<String>, usize, usize, Sym)>,
     /// Annotation-resolved types awaiting the post-solve UNKNOWN-NAME check
@@ -331,6 +335,8 @@ pub struct Checker {
     /// `i64::MIN` magnitude (`-9223372036854775808`).
     pub(crate) deferred_int_overflow_checks: Vec<IntOverflowSite>,
     pub(crate) deferred_float_overflow_checks: Vec<FloatOverflowSite>,
+    pub(crate) deferred_literal_patterns: Vec<LiteralPatternSite>,
+    pub(crate) deferred_ctor_patterns: Vec<CtorPatternSite>,
     /// Un-annotated value bindings / discarded expression statements whose
     /// inferred type must be fully decidable. Each entry carries the binding's
     /// value `Ty` (with inference vars intact), an optional binding name (for the
@@ -459,6 +465,21 @@ pub(crate) struct FloatOverflowSite {
     /// Float32 context lives on the binding and must be pinned here (the same
     /// reason `IntOverflowSite` carries it).
     pub context_ty: Option<Ty>,
+    pub span: Option<crate::ast::Span>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct CtorPatternSite {
+    pub name: Sym,
+    pub shown: String,
+    pub matched: Ty,
+    pub span: Option<crate::ast::Span>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct LiteralPatternSite {
+    pub literal: crate::ast::Expr,
+    pub matched: Ty,
     pub span: Option<crate::ast::Span>,
 }
 
@@ -633,6 +654,9 @@ impl Checker {
             deferred_result_interp_checks: Vec::new(),
             deferred_generic_calls: Vec::new(),
             current_fn: None,
+            letters: Default::default(),
+            key_reqs: std::collections::HashMap::new(),
+            deferred_ctor_patterns: Vec::new(),
             purity: Default::default(),
             interp_reqs: std::collections::HashMap::new(),
             generic_calls: Vec::new(),
@@ -644,11 +668,13 @@ impl Checker {
             deferred_opaque_spreads: Vec::new(),
             deferred_eq_pair_checks: Vec::new(),
             deferred_operand_checks: Vec::new(),
+            open_operands: Vec::new(),
             operand_reqs: std::collections::HashMap::new(),
             operand_reported: std::collections::HashSet::new(),
             deferred_empty_collection_checks: Vec::new(),
             deferred_int_overflow_checks: Vec::new(),
             deferred_float_overflow_checks: Vec::new(),
+            deferred_literal_patterns: Vec::new(),
             deferred_numeric_narrowing_checks: Vec::new(),
             deferred_unresolved_binding_checks: Vec::new(),
             errored_slots: Vec::new(),
@@ -777,7 +803,7 @@ impl Checker {
         let sized = resolved.iter().find(|t| is_narrow_sized(t))?.clone();
         let saved = self.current_span;
         for (i, t) in resolved.iter().enumerate() {
-            if !is_canonical_peer_of(&sized, t) || peers[i].2 {
+            if !is_canonical_peer_of(&sized, t) || peers[i].2 || self.is_number_literal(&peers[i].0) {
                 continue;
             }
             self.current_span = peers[i].1.or(saved);
@@ -834,6 +860,7 @@ impl Checker {
             expected, actual, context: ctx,
             span: self.current_span,
             fix_hint,
+            letters: self.letters.clone(),
         });
     }
 
@@ -961,6 +988,7 @@ impl Checker {
     /// Skips import table building and declaration registration — inference only.
     pub fn infer_program(&mut self, program: &mut ast::Program) -> Vec<Diagnostic> {
         let _phase = almide_base::profile::phase_scope(almide_base::profile::Phase::Check);
+        self.env.admit_selected_vars();
         self.check_top_let_shapes(&program.decls);
         for decl in &program.decls {
             if let ast::Decl::Fn { name, return_type, .. } = decl {

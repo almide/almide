@@ -1,10 +1,3 @@
-//! #5211: a module variable of type `Bytes` / `Matrix` passed straight to a
-//! function of another module. A module variable stores the raw block, and a
-//! user fn's parameter is `&AlmideRcCow<..>`; the standard native codegen
-//! wrapped the argument for a fn of the same file only, so rustc refused the
-//! program (E0308). `almide build` ships that codegen only when the verified
-//! render walls the program (almide/zstd did), so its Rust (`almide emit`) is
-//! built here directly and compared with `run` on both targets.
 use std::path::{Path, PathBuf};
 use std::process::Command;
 

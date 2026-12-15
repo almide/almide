@@ -50,7 +50,41 @@ pub(crate) fn loop_reassigned_vars(body: &IrExpr) -> std::collections::HashSet<V
     s.found
 }
 
-pub(crate) fn body_reassigns_heap(stmts: &[IrStmt]) -> bool {
+pub(crate) fn reassigned_vars(body: &IrExpr) -> std::collections::HashSet<VarId> {
+    use almide_ir::visit::IrVisitor;
+    struct Scan(std::collections::HashSet<VarId>);
+    impl IrVisitor for Scan {
+        fn visit_stmt(&mut self, stmt: &IrStmt) {
+            if let IrStmtKind::Assign { var, .. } = &stmt.kind {
+                self.0.insert(*var);
+            }
+            almide_ir::visit::walk_stmt(self, stmt);
+        }
+    }
+    let mut s = Scan(std::collections::HashSet::new());
+    s.visit_expr(body);
+    s.0
+}
+
+pub(crate) fn vars_bound_in(stmts: &[IrStmt]) -> std::collections::HashSet<VarId> {
+    use almide_ir::visit::{walk_stmt, IrVisitor};
+    struct Scan(std::collections::HashSet<VarId>);
+    impl IrVisitor for Scan {
+        fn visit_stmt(&mut self, stmt: &IrStmt) {
+            if let IrStmtKind::Bind { var, .. } = &stmt.kind {
+                self.0.insert(*var);
+            }
+            walk_stmt(self, stmt);
+        }
+    }
+    let mut s = Scan(std::collections::HashSet::new());
+    for stmt in stmts {
+        s.visit_stmt(stmt);
+    }
+    s.0
+}
+
+pub(crate) fn body_reassigns_heap(stmts: &[IrStmt], rebinds_locally: impl Fn(VarId) -> bool) -> bool {
     use almide_ir::visit::{walk_expr, walk_stmt, IrVisitor};
     struct Scan {
         found: bool,
@@ -79,8 +113,15 @@ pub(crate) fn body_reassigns_heap(stmts: &[IrStmt]) -> bool {
         }
     }
     let mut s = Scan { found: false };
+    let mut bound = std::collections::HashSet::new();
     for stmt in stmts {
-        s.visit_stmt(stmt);
+        match &stmt.kind {
+            IrStmtKind::Assign { var, value } if bound.contains(var) && rebinds_locally(*var) => s.visit_expr(value),
+            _ => s.visit_stmt(stmt),
+        }
+        if let IrStmtKind::Bind { var, .. } = &stmt.kind {
+            bound.insert(*var);
+        }
     }
     s.found
 }

@@ -4,6 +4,7 @@ impl Checker {
         self.validate_result_interpolations();
         let new_generic_calls = self.generic_calls.len();
         self.validate_interp_instantiations();
+        self.validate_key_instantiations();
         self.validate_polymorphic_recursion(new_generic_calls);
         self.validate_ord_elem_types();
         self.validate_eq_operand_types();
@@ -13,6 +14,8 @@ impl Checker {
         self.validate_operands();
         self.validate_unknown_named_types();
         self.validate_empty_collection_elements();
+        self.validate_literal_patterns();
+        self.validate_ctor_patterns();
         self.validate_int_overflow_literals();
         self.validate_float_overflow_literals();
         self.validate_numeric_narrowing();
@@ -40,7 +43,8 @@ impl Checker {
     /// then cleans them up.
     pub fn infer_module(&mut self, prog: &mut ast::Program, module_name: &str) {
         let _phase = almide_base::profile::phase_scope(almide_base::profile::Phase::Check);
-        self.refresh_module_top_lets(prog, module_name);
+        let saved_mutable = (std::mem::take(&mut self.env.mutable_vars), std::mem::take(&mut self.env.mutable_decl));
+        self.refresh_top_lets(prog, toplet_order::TopLetScope::Module(module_name));
         let saved_constraints = std::mem::take(&mut self.constraints);
         let saved_slot_defaults = std::mem::take(&mut self.result_slot_defaults);
         let saved_uf = std::mem::replace(&mut self.uf, UnionFind::new());
@@ -52,6 +56,7 @@ impl Checker {
         let saved_import_table = std::mem::replace(&mut self.env.import_table, ImportTable::new());
         let (mod_table, diags) = build_import_table(prog, Some(import_table_name), &self.env.user_modules);
         self.env.import_table = mod_table;
+        self.env.admit_selected_vars();
         self.diagnostics.extend(diags);
         self.check_top_let_shapes(&prog.decls);
         crate::canonicalize::resolve::register_scoped_bare_type_keys(&mut self.env, Some(module_name));
@@ -91,6 +96,7 @@ impl Checker {
         self.result_slot_defaults = saved_slot_defaults;
         self.uf = saved_uf;
         self.value_callees = saved_value_callees;
+        (self.env.mutable_vars, self.env.mutable_decl) = saved_mutable;
         self.env.import_table = saved_import_table;
         self.env.restore_keys(snapshot);
     }
@@ -104,7 +110,9 @@ impl Checker {
     /// bracket as `infer_module`; decls are cloned so the module AST stays
     /// pristine for the real inference later.
     pub fn refresh_module_top_lets(&mut self, prog: &ast::Program, module_name: &str) {
+        let saved_mutable = (self.env.mutable_vars.clone(), self.env.mutable_decl.clone());
         self.refresh_top_lets(prog, toplet_order::TopLetScope::Module(module_name));
+        (self.env.mutable_vars, self.env.mutable_decl) = saved_mutable;
     }
 
     fn refresh_top_lets(&mut self, prog: &ast::Program, scope: toplet_order::TopLetScope<'_>) {
@@ -117,6 +125,8 @@ impl Checker {
         let saved_uf = std::mem::replace(&mut self.uf, UnionFind::new());
         let saved_type_map = std::mem::take(&mut self.type_map);
         let saved_diag_len = self.diagnostics.len();
+        let saved_literal_patterns = self.deferred_literal_patterns.len();
+        let saved_ctor_patterns = self.deferred_ctor_patterns.len();
         let saved_deferred_lens = (
             self.deferred_tuple_indices.len(),
             self.deferred_field_accesses.len(),
@@ -174,6 +184,8 @@ impl Checker {
         self.env.import_table = saved_import_table;
         self.env.restore_keys(snapshot);
         self.diagnostics.truncate(saved_diag_len);
+        self.deferred_literal_patterns.truncate(saved_literal_patterns);
+        self.deferred_ctor_patterns.truncate(saved_ctor_patterns);
         self.deferred_tuple_indices.truncate(saved_deferred_lens.0);
         self.deferred_field_accesses.truncate(saved_deferred_lens.1);
         self.deferred_map_key_checks.truncate(saved_deferred_lens.2);
@@ -354,6 +366,11 @@ impl Checker {
             self.fn_decl_key(name),
             generics.as_ref().map(|gs| gs.iter().map(|g| sym(&g.name)).collect()).unwrap_or_default(),
         ));
+        let letters = generics.iter().flatten()
+            .filter(|g| matches!(self.env.types.get(&g.name), Some(Ty::TypeVar(n)) if *n == g.name))
+            .map(|g| (g.name, self.env.structural_bounds.get(&g.name).cloned()))
+            .collect();
+        let outer_letters = std::mem::replace(&mut self.letters, std::sync::Arc::new(letters));
         self.expect_lambda(body, &ret_ty);
         self.lambda_expect.clear();
         self.call_expect.clear();
@@ -387,6 +404,7 @@ impl Checker {
             self.constrain_with_hint(ret_ty, body_ity, format!("fn '{}'", name), hint);
         }
         self.current_span = saved_span;
+        self.letters = outer_letters;
         self.env.current_ret = prev.0; self.env.can_call_effect = prev.1; self.env.auto_unwrap = prev.2; self.env.lambda_depth = prev.3;
         self.exit_generics(generics, shadowed_generics);
         self.env.mutable_vars = outer_mutable;

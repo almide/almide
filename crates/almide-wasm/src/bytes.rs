@@ -36,6 +36,7 @@ impl Emitter<'_> {
     fn lower_bytes_new(&mut self, n: &IrExpr) -> ArmResult {
         self.lower_arg(n, Some(INT), ArgMode::Borrow)?;
         let h = self.hold_i64()?;
+        let mapped = self.hold_i64()?;
         let oom = self.pool.intern("Error: out of memory");
         let mut i = self.f.instructions();
         i.local_set(h);
@@ -44,18 +45,23 @@ impl Emitter<'_> {
         i.i32_const(oom as i32).call(F_EPRINTLN_BLOCK);
         i.i32_const(1).call(F_EXIT_IMPORT).unreachable();
         i.end();
+        i.memory_size(0).i64_extend_i32_u().i64_const(16).i64_shl().local_set(mapped);
         i.local_get(h).i32_wrap_i64().call(F_ALLOC);
         let _ = i;
         let hb = self.hold_i32()?;
         let mut i = self.f.instructions();
         i.local_set(hb);
+        i.local_get(mapped).local_get(hb).i64_extend_i32_u().i64_const(almide_layout::PAYLOAD as i64).i64_add().i64_sub().local_set(mapped);
+        i.local_get(mapped).i64_const(0).local_get(mapped).i64_const(0).i64_gt_s().select().local_set(mapped);
+        i.local_get(mapped).local_get(h).local_get(mapped).local_get(h).i64_lt_s().select().local_set(mapped);
         i.local_get(hb).i32_const(almide_layout::PAYLOAD as i32).i32_add();
         i.i32_const(0);
-        i.local_get(h).i32_wrap_i64();
+        i.local_get(mapped).i32_wrap_i64();
         i.memory_fill(0);
         i.local_get(hb);
         let _ = i;
         self.release_i32();
+        self.release_i64();
         self.release_i64();
         Ok(Some(Lowered::owned(BYTES)))
     }
@@ -639,6 +645,22 @@ impl Emitter<'_> {
     }
 
     fn lower_bytes_push(&mut self, b: &IrExpr, v: &IrExpr) -> ArmResult {
+        if self.emit_push_field_bytes(b, v)? {
+            return Ok(None);
+        }
+        if let Some((id, path)) = crate::list_mut::record_field_receiver(b) {
+            self.field_assign_with(&id, &path, false, |s, fty| {
+                if fty != BYTES {
+                    return unsup(&format!("bytes-push-of:{fty:?}"));
+                }
+                s.lower_arg(b, Some(BYTES), ArgMode::Borrow)?;
+                s.f.instructions().call(F_BLOCK_COPY);
+                s.lower_arg(v, Some(INT), ArgMode::Borrow)?;
+                s.f.instructions().call(F_BYTES_PUSH);
+                Ok(())
+            })?;
+            return Ok(None);
+        }
         let recv = self.bytes_recv("push", b)?;
         self.emit_read_bytes_recv(&recv, b)?;
         self.lower_arg(v, Some(INT), ArgMode::Borrow)?;

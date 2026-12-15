@@ -15,5 +15,5 @@
 12260	T5 Map	research/benchmark/perf/wordfreq/wordfreq_group.almd
 40868	T6 JSON	research/benchmark/perf/decode/decode.almd
 35114	T6 JSON	spec/wasm_cross/json_gltf_walk.almd
-39808	T7 regex	spec/wasm_cross/regex_engine.almd
-230660	Σ	total
+39796	T7 regex	spec/wasm_cross/regex_engine.almd
+230648	Σ	total

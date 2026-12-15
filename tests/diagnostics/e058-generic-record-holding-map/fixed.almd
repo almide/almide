@@ -1,0 +1,5 @@
+type Box[A] = { item: A }
+
+fn index(x: Box[Int]) -> Map[Box[Int], Int] = map.set([:], x, 1)
+
+fn main() -> Unit = println("${map.len(index(Box { item: 1 }))}")

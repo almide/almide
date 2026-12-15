@@ -452,13 +452,7 @@ pub fn ordered_stdlib_fns() -> &'static [(&'static str, String, Option<String>)]
     TABLE.get_or_init(|| marked_stdlib_fns("@ordered"))
 }
 
-/// Every bundled stdlib fn declared `@memory_unsafe` (#4008, R-L0-45): it
-/// reads or writes memory at a raw address, or hands out the address that
-/// does, outside Almide's memory-safety guarantee — `ffi.*` and the deprecated
-/// `bytes` raw-pointer spellings. `--profile critical` refuses a call to one
-/// (E100), and an `effect fn` carrying it in a `Pure` effect module is
-/// explained by it (its effect is memory, not a host capability).
-pub fn memory_unsafe_stdlib_fns() -> &'static [(&'static str, String, Option<String>)] {
+pub(crate) fn memory_unsafe_stdlib_fns() -> &'static [(&'static str, String, Option<String>)] {
     use std::sync::OnceLock;
     static TABLE: OnceLock<Vec<(&'static str, String, Option<String>)>> = OnceLock::new();
     TABLE.get_or_init(|| marked_stdlib_fns("@memory_unsafe"))
@@ -485,10 +479,7 @@ pub const FFI_REGION_TYPE: &str = "Region";
 /// on an `@extern` declaration (ADR-0031 D2, D6).
 pub const REGION_ATTR: &str = "region";
 
-/// Every bundled stdlib fn declared `@signals_process` (#4125): it starts no
-/// child but signals or probes a pid, so `[permissions] proc` bounds it as the
-/// `kill` command it used to run. Derived from the one declaration site.
-pub fn signals_process_stdlib_fns() -> &'static [(&'static str, String, Option<String>)] {
+pub(crate) fn signals_process_stdlib_fns() -> &'static [(&'static str, String, Option<String>)] {
     use std::sync::OnceLock;
     static TABLE: OnceLock<Vec<(&'static str, String, Option<String>)>> = OnceLock::new();
     TABLE.get_or_init(|| marked_stdlib_fns("@signals_process"))

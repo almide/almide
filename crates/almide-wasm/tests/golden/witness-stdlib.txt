@@ -1323,7 +1323,6 @@ http.router
 http.serve_limits
 http.typed
 http.wrap
-int.__almd_mono_from__Int
 int.__almd_mono_from__Int16
 int.__almd_mono_from__Int32
 int.__almd_mono_from__Int64

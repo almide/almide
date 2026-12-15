@@ -4,7 +4,7 @@ use almide_lang::types::Ty;
 use super::RenderContext;
 use super::types::render_type;
 use super::expressions::render_expr;
-use super::helpers::{template_or, terminate_stmt, ty_has_named_typevar, erase_named_typevars, erase_fn_types};
+use super::helpers::{template_or, terminate_stmt, ty_has_named_typevar, erase_named_typevars};
 
 /// Check if an expression references a specific variable (any depth).
 pub fn render_stmt(ctx: &RenderContext, stmt: &IrStmt) -> String {
@@ -175,15 +175,8 @@ fn erase_bind_ty(ctx: &RenderContext, ty: &Ty) -> Ty {
     } else {
         ty.clone()
     };
-    let ty = if ty_has_named_typevar(&ty) {
+    if ty_has_named_typevar(&ty) {
         erase_named_typevars(ty)
-    } else {
-        ty
-    };
-    if matches!(&ty, Ty::Tuple(_) | Ty::Applied(..) | Ty::Named(_, _) | Ty::Record { .. } | Ty::OpenRecord { .. })
-        && ty.any_child_recursive(&|t| matches!(t, Ty::Fn { .. }))
-    {
-        erase_fn_types(ty)
     } else {
         ty
     }
@@ -203,7 +196,7 @@ fn annotate_bind_lambda(ctx: &RenderContext, params: &[(VarId, Ty)], body: &IrEx
         })
         .collect::<Vec<_>>()
         .join(", ");
-    let body_str = render_expr(ctx, body);
+    let body_str = super::expressions::typed_open_body(ctx, body, render_expr(ctx, body));
     ctx.templates.render_with("lambda_single", None, &[], &[("params", params_str.as_str()), ("body", body_str.as_str())])
         .unwrap_or_else(|| format!("move |{}| {}", params_str, body_str))
 }

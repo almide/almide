@@ -1230,8 +1230,6 @@ fn a_store_a_package_names_is_in_its_list_and_the_list_names_nothing_else() {
 const KEEPS_AT_TOP: &str = "import kv\n\nlet s = kv.store(\"sessions\")\n\neffect fn main() -> Unit = {\n  kv.set(s, \"k\", \"v\")!\n  println(kv.get(s, \"k\")! ?? \"none\")\n}\n";
 const RATELIMIT_AT_TOP: &str = "import kv\n\nlet COUNTERS = kv.store(\"counters\")\n\neffect fn hit(key: String) -> Int = kv.incr(COUNTERS, key, 1)!\n";
 
-/// #5152: a store held by a top-level `let` (the way docs/stdlib/kv.md holds
-/// one) is a name the package names, in the application and in a dependency.
 #[test]
 fn a_store_named_in_a_top_level_let_is_in_its_list() {
     let root = scratch("d16-top");
@@ -1254,9 +1252,6 @@ const REACH: &str = "import kv\n\nlet TOLD = kv.store(\"told\")\n\neffect fn tel
 const OTHER_MODULE: &str = "effect fn hello() -> Unit = println(\"other\")\n";
 const TALLY: &str = "import kv\n\nlet TALLY = kv.store(\"tally\")\n\neffect fn main() -> Unit = {\n  let _ = kv.incr(TALLY, \"n\", 1)\n  println(\"tally\")\n}\n";
 
-/// #5182: the store list is the package's. A module of the application that
-/// does not reach a store, and a second program that names another one, do
-/// not make a listed store an extra one; a name no entry reaches still is.
 #[test]
 fn a_store_list_is_judged_for_the_package_and_not_for_one_module() {
     let root = scratch("d16-modules");
@@ -1471,9 +1466,6 @@ fn a_wasm_module_built_for_another_host_holds_the_file_places_itself() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// `"."` in a `proc` list is the program itself (#5202). A dependency's table
-/// cannot hold it, and a dependency that starts `process.current_exe()!`
-/// starts the program it was built into, which its grant cannot allow.
 #[test]
 fn a_dependency_is_never_granted_the_program_itself() {
     let root = scratch("self-start");

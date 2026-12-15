@@ -1,0 +1,3 @@
+fn next[A](x: A) -> A = x + 1
+
+fn main() -> Unit = println("${next(1)}")

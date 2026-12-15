@@ -50,8 +50,8 @@ impl Checker {
 
     pub(super) fn infer_expr_g2_literal(&mut self, expr: &mut ast::Expr) -> Option<Ty> {
         Some(match &mut expr.kind {
-            ExprKind::Int { .. } => Ty::Int,
-            ExprKind::Float { .. } => Ty::Float,
+            ExprKind::Int { .. } => self.number_literal(Ty::Int),
+            ExprKind::Float { .. } => self.number_literal(Ty::Float),
             ExprKind::String { .. } => Ty::String,
             ExprKind::InterpolatedString { parts, .. } => {
                 for part in parts.iter_mut() {
@@ -203,6 +203,7 @@ impl Checker {
                 context: "match arm".into(),
                 span: span.or(self.current_span),
                 fix_hint,
+                letters: self.letters.clone(),
             });
         }
     }
@@ -227,6 +228,7 @@ impl Checker {
             context: "if branch".into(),
             span: leaf.span.or(self.current_span),
             fix_hint: None,
+            letters: self.letters.clone(),
         });
     }
 
