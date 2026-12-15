@@ -1,5 +1,6 @@
 use crate::ast::{Decl, Program};
 use crate::package_tree::{hex, sha256, TreeSum};
+use crate::review_trust::Signed;
 use crate::review_unsafe::{Site, KINDS};
 use std::path::{Path, PathBuf};
 
@@ -20,6 +21,15 @@ struct Record {
     sites: Vec<SiteRow>,
     imports: Vec<ImportRow>,
     floors: Floors,
+    signatures: Vec<SignatureRow>,
+    table: toml::Table,
+}
+
+#[derive(Debug)]
+struct SignatureRow {
+    key: String,
+    sig: String,
+    floors: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -185,18 +195,18 @@ pub fn sites_diagnostic(label: &str, difference: &Difference) -> crate::diagnost
 /// with a record, its differences (E127, E128); without one, when `pkg` is
 /// the package being built and a native fn of it declares effects or places,
 /// one warning (E130) carrying the record's values to start a review from.
-pub fn judge(pkg: &Package, is_root: bool) -> (Vec<crate::diagnostic::Diagnostic>, Vec<Covered>) {
-    if let Some((findings, fns)) = verify(pkg) {
+pub fn judge(pkg: &Package, is_root: bool) -> (Vec<crate::diagnostic::Diagnostic>, Vec<Covered>, Vec<Signed>) {
+    if let Some((findings, fns, signed)) = verify(pkg) {
         let covered = if findings.is_empty() { fns.into_iter().map(Covered::of).collect() } else { Vec::new() };
-        return (findings.diagnostics(&pkg.label), covered);
+        return (findings.diagnostics(&pkg.label), covered, signed);
     }
     let has_native = pkg.root.join("native").is_dir() || !pkg.native_deps.is_empty();
     if !is_root || !has_native {
-        return (Vec::new(), Vec::new());
+        return (Vec::new(), Vec::new(), Vec::new());
     }
     let facts = Facts::read(pkg);
     if !facts.fns.iter().any(|f| f.declares) {
-        return (Vec::new(), Vec::new());
+        return (Vec::new(), Vec::new(), Vec::new());
     }
     let mut d = crate::diagnostic::Diagnostic::warning(
         format!("the native fns of {} declare effects or places, and no review record covers them", pkg.label),
@@ -216,7 +226,7 @@ pub fn judge(pkg: &Package, is_root: bool) -> (Vec<crate::diagnostic::Diagnostic
     if let Some(text) = skeleton(&facts) {
         d = d.with_try(text);
     }
-    (vec![d], Vec::new())
+    (vec![d], Vec::new(), Vec::new())
 }
 
 pub struct Covered {
@@ -514,19 +524,60 @@ fn direct_crates(deps: &[crate::project::NativeDep], entries: &[LockEntry], root
     (rows, errors)
 }
 
-fn verify(pkg: &Package) -> Option<(Findings, Vec<FnFact>)> {
+fn verify(pkg: &Package) -> Option<(Findings, Vec<FnFact>, Vec<Signed>)> {
     if !pkg.has_record() {
         return None;
     }
     let record = match read_record(&pkg.root) {
         Ok(r) => r,
-        Err(why) => return Some((Findings { record: vec![said(why)], sites: Vec::new() }, Vec::new())),
+        Err(why) => return Some((Findings { record: vec![said(why)], sites: Vec::new() }, Vec::new(), Vec::new())),
     };
     let facts = Facts::read(pkg);
     let mut out = Findings::default();
     compare_record(&record, &facts, &pkg.root, &mut out.record);
+    let signed = check_signatures(&record, &mut out.record);
     compare_sites(&record.sites, &facts, &mut out.sites);
-    Some((out, facts.fns))
+    Some((out, facts.fns, signed))
+}
+
+fn check_signatures(record: &Record, out: &mut Vec<Difference>) -> Vec<Signed> {
+    let mut signed = Vec::new();
+    for row in &record.signatures {
+        let parsed = crate::review_signature::public_key(&row.key)
+            .and_then(|key| crate::review_signature::signature(&row.sig).map(|sig| (key, sig)));
+        let (key, sig) = match parsed {
+            Ok(both) => both,
+            Err(why) => {
+                out.push(said(format!("a [[signature]]: {why}")));
+                continue;
+            }
+        };
+        let bad: Vec<&String> = row.floors.iter().filter(|f| !crate::review_signature::FLOORS.contains(&f.as_str())).collect();
+        if row.floors.is_empty() || !bad.is_empty() {
+            out.push(said(format!(
+                "the [[signature]] by {} names floors {:?}; a signature is for `no_malice`, `contained` or both",
+                row.key, row.floors
+            )));
+            continue;
+        }
+        let verdict = crate::review_signature::message(&record.table, &row.floors)
+            .and_then(|message| crate::review_signature::verifies(&key, &message, &sig));
+        match verdict {
+            Ok(true) => {
+                let mut floors = row.floors.clone();
+                floors.sort();
+                floors.dedup();
+                signed.push(Signed { key: row.key.clone(), floors });
+            }
+            Ok(false) => out.push(said(format!(
+                "the [[signature]] by {} does not verify: the record changed after it was signed, or the signature is \
+                 not that key's. Review the record again and sign it again; a signature is never repaired by hand",
+                row.key
+            ))),
+            Err(why) => out.push(said(format!("the [[signature]] by {} cannot be checked: {why}", row.key))),
+        }
+    }
+    signed
 }
 
 fn read_record(root: &Path) -> Result<Record, String> {
@@ -537,14 +588,7 @@ fn read_record(root: &Path) -> Result<Record, String> {
     }
     let text = std::fs::read_to_string(&path).map_err(|e| format!("{RECORD_FILE} cannot be read: {e}"))?;
     let table: toml::Table = text.parse().map_err(|e| format!("{RECORD_FILE} is not TOML: {e}"))?;
-    if table.contains_key("signature") {
-        return Err(format!(
-            "{RECORD_FILE} writes [[signature]], which this almide does not read yet (signatures are ed25519, ADR-0046 D3 \
-             ruling 5, and land in a later release); a signature it cannot verify is refused rather than trusted, so \
-             remove the table"
-        ));
-    }
-    parse_record(&table).map_err(|e| format!("{RECORD_FILE} is not a review record: {e}"))
+    parse_record(table).map_err(|e| format!("{RECORD_FILE} is not a review record: {e}"))
 }
 
 fn only_keys(t: &toml::Table, allowed: &[&str], at: &str) -> Result<(), String> {
@@ -573,8 +617,9 @@ fn list_of<'t>(t: &'t toml::Table, key: &str) -> Result<Vec<&'t toml::Table>, St
     v.as_array().ok_or_else(bad)?.iter().map(|x| x.as_table().ok_or_else(bad)).collect()
 }
 
-fn parse_record(t: &toml::Table) -> Result<Record, String> {
-    only_keys(t, &["unit", "native_tree", "native_lock", "fn", "crate", "unsafe", "import", "floors"], "the record")?;
+fn parse_record(table: toml::Table) -> Result<Record, String> {
+    let t = &table;
+    only_keys(t, &["unit", "native_tree", "native_lock", "fn", "crate", "unsafe", "import", "floors", "signature"], "the record")?;
     let mut fns = Vec::new();
     for r in list_of(t, "fn")? {
         only_keys(r, &["file", "name", "decl", "place_contained"], "an [[fn]] row")?;
@@ -621,6 +666,16 @@ fn parse_record(t: &toml::Table) -> Result<Record, String> {
             crates: list("crates")?,
         });
     }
+    let mut signatures = Vec::new();
+    for r in list_of(t, "signature")? {
+        let at = "a [[signature]] row";
+        only_keys(r, &["key", "sig", "floors"], at)?;
+        signatures.push(SignatureRow {
+            key: text_of(r, "key", at)?,
+            sig: text_of(r, "sig", at)?,
+            floors: texts_of(r.get("floors").unwrap_or(&toml::Value::Boolean(false)), "floors", at)?,
+        });
+    }
     let floors = t.get("floors").and_then(toml::Value::as_table).ok_or("the record needs a [floors] table")?;
     only_keys(floors, &["no_malice", "contained", "trace"], "[floors]")?;
     let trace = match floors.get("trace") {
@@ -631,6 +686,7 @@ fn parse_record(t: &toml::Table) -> Result<Record, String> {
             Some(Trace { file: text_of(tr, "file", "floors.trace")?, sha256: text_of(tr, "sha256", "floors.trace")? })
         }
     };
+    let floors = Floors { no_malice: flag_of(floors, "no_malice", "[floors]")?, contained: flag_of(floors, "contained", "[floors]")?, trace };
     Ok(Record {
         unit: text_of(t, "unit", "the record")?,
         native_tree: text_of(t, "native_tree", "the record")?,
@@ -639,7 +695,9 @@ fn parse_record(t: &toml::Table) -> Result<Record, String> {
         crates,
         sites,
         imports,
-        floors: Floors { no_malice: flag_of(floors, "no_malice", "[floors]")?, contained: flag_of(floors, "contained", "[floors]")?, trace },
+        floors,
+        signatures,
+        table,
     })
 }
 

@@ -1,0 +1,8 @@
+// E100 (ADR-0046 D2, D4): the policy refuses the standard SDK's native code
+// that is trusted on debt, and random's is.
+import random
+
+effect fn main() -> Unit = {
+  let r = random.int(10, 20)
+  println(int.to_string(r))
+}

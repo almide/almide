@@ -429,9 +429,15 @@ refuses the command. A package with a record may hold no `@inline_rust` fn
 has them now; a package being built that declares something on a native fn
 and has no record gets one E130 warning whose `try:` is a whole record to start
 from (at most 40 rows, the rest counted). The compiler never writes the
-record. `[[signature]]` is refused until signatures land.
-テスト: `tests/native_review_test.rs`, `tests/diagnostics/e127-*`,
-`tests/diagnostics/e128-*`.
+record. A record may carry `[[signature]]` rows (`key`, `sig`, `floors`;
+raw ed25519, `ed25519:<base64>`), each checked on every build: one that does
+not verify is E127. The signed bytes are `almide-review-record-v1\n` and the
+JSON of `{"floors": [...], "record": {...}}` (the row's floors sorted, each
+once; the record's table without `signature`; no whitespace, keys sorted by
+code point, JSON string escapes, UTF-8; `src/review_signature.rs`,
+`scripts/sign-review-record.py`).
+テスト: `tests/native_review_test.rs`, `tests/native_trust_test.rs`,
+`tests/diagnostics/e127-*`, `tests/diagnostics/e128-*`.
 
 A native fn of a package whose record matched is covered, and what it
 declares is in effect (ADR-0046 D3; the review gate hands the covered fns,
@@ -452,6 +458,21 @@ computed place (`@fs_path`, `@fs_glob`, `@fs_temp`, `@fs_root`, with
 program's own `fs` list as well, since the native code is outside the host's
 file scope. E130 no longer fires at a covered fn.
 テスト: `tests/native_declared_test.rs`.
+
+Under `check --profile critical`, a covered native fn of the checked file is
+admitted only when its record is also trusted: signed by keys the user's
+policy trusts for both floors (`no_malice`, `contained`), from one key or two
+(ADR-0046 D3, D4; `src/review_trust.rs`). The policy is the root manifest's
+`[trust]` (`[[trust.signer]]` with `key` and `floors`, `sdk_debt`,
+`default_signers`) over almide's default policy, `src/default_trust.toml`.
+A trusted fn's calls are judged by its `@category` kinds, each granted by an
+`--allow` that names it or its parent (E076 otherwise); an untrusted or
+uncovered native fn stays E100. The standard SDK's native code still trusted on
+debt (`proofs/sdk-trust-debt.tsv`) is admitted unless the policy says
+`sdk_debt = "refuse"`, which makes a call into one of those modules E100 under
+the profile. Trust attaches to keys and record hashes, never to a package's
+name.
+テスト: `tests/native_trust_test.rs`, `tests/diagnostics/e100-critical-*`.
 
 `@pure` is checked (#3250): the fn and everything it calls has the empty
 effect set — no effect category, no output, no `panic` / `assert*` — or the

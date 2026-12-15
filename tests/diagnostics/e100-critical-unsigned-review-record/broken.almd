@@ -1,0 +1,7 @@
+// E100 (ADR-0046 D3, D4): the review record matches, but nobody signed it,
+// so --profile critical does not take the declaration on trust.
+@extern(rs, "crate::host", "now_ms")
+@category("Time")
+fn now_ms() -> Int
+
+fn main() -> Unit = println(int.to_string(now_ms()))

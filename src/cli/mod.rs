@@ -320,26 +320,30 @@ pub(crate) fn review_records_or_exit(entry: &str) {
     {
         roots.extend(fetched.into_iter().map(|d| (d.package_dir, d.pkg_id.mod_name(), false)));
     }
+    let policy = almide::review_trust::Policy::of(&proj.trust_policy);
     let mut refused = false;
     let mut reviewed = Vec::new();
     for (root, package, is_root) in roots {
         let pkg = crate::review::Package::at(&root);
-        let (diagnostics, covered) = crate::review::judge(&pkg, is_root);
+        let (diagnostics, covered, signed) = crate::review::judge(&pkg, is_root);
         for d in diagnostics {
             refused |= matches!(d.level, crate::diagnostic::Level::Error);
             err(&crate::diagnostic_render::display(&d));
         }
+        let distrust = policy.vouch(&signed).err();
         reviewed.extend(covered.into_iter().map(|c| crate::ir::native_review::Reviewed {
             package: package.clone(),
             file: c.file,
             name: c.name,
             key: c.key,
+            distrust: distrust.clone(),
         }));
     }
     if refused {
         std::process::exit(1);
     }
     crate::ir::native_review::install(reviewed);
+    crate::ir::native_review::refuse_debt(policy.refused_debt());
 }
 
 fn enforce_media_grants_or_exit(proj: &crate::project::Project, fetched: &[crate::project::FetchedDep]) {

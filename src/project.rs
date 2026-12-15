@@ -301,6 +301,11 @@ pub struct Project {
     /// keyed by source. Only the root manifest's table is read. See
     /// `crate::media_grant`.
     pub media_grants: Vec<MediaGrant>,
+    /// `[trust]`'s signers and `sdk_debt` (ADR-0046 D3, D4): whose signatures
+    /// on a review record `--profile critical` takes, for which floors, and
+    /// whether it admits the standard SDK's native code trusted on debt. Only
+    /// the root manifest's is read. See `crate::review_trust`.
+    pub trust_policy: crate::review_trust::Written,
     /// Native Rust crate dependencies added to generated Cargo.toml.
     /// e.g., [("wasmtime", "42.0.0")]
     pub native_deps: Vec<NativeDep>,
@@ -571,6 +576,21 @@ impl Manifest<'_> {
             .into_iter()
             .map(|(o, at)| crate::trust::validate_owner_entry(&o).map(|()| o).map_err(|e| located(path, content, at, &e)))
             .collect()
+    }
+
+    fn trust_policy(&self, path: &Path, content: &str) -> Result<crate::review_trust::Written, String> {
+        let Some(trust) = self.values.get("trust").and_then(toml::Value::as_table) else {
+            return Ok(crate::review_trust::Written::default());
+        };
+        crate::review_trust::read(trust, false).map_err(|(key, why)| {
+            let at = spanned_entry(&self.spans, "trust")
+                .and_then(|t| t.get_ref().as_table())
+                .and_then(|t| spanned_entry(t, &key))
+                .map_or(0, |v| v.span().start);
+            located(path, content, at, &format!(
+                "{why}\n  hint: [trust] says whose review records `--profile critical` trusts: [[trust.signer]] with `key` and `floors`, `sdk_debt` and `default_signers` (ADR-0046 D3)"
+            ))
+        })
     }
 
     fn media_grants(&self, path: &Path, content: &str) -> Result<Vec<MediaGrant>, String> {
@@ -852,6 +872,10 @@ fn find_duplicate_key(content: &str, tables: Option<&[&str]>) -> Option<Duplicat
     for (idx, raw) in content.lines().enumerate() {
         let lineno = idx + 1;
         let line = raw.trim();
+        if line.starts_with("[[") && line.ends_with("]]") {
+            section = format!("{}[{lineno}]", line[2..line.len() - 2].trim());
+            continue;
+        }
         if line.starts_with('[') && !line.starts_with("[[") && line.ends_with(']') {
             section = line[1..line.len() - 1].trim().to_string();
             let read = tables.is_none_or(|t| t.contains(&section.as_str()));
@@ -1107,7 +1131,7 @@ pub const TEST_GRANT_KEYS: &[&str] = &["allow", "fs", "net", "env", "kv", "proc"
 pub const FS_PLACE_KEYS: &[&str] = &["read", "write"];
 pub const EXCEPT_KEYS: &[&str] = &["fs", "net", "env"];
 /// The keys `[trust]` has (#4093).
-pub const TRUST_KEYS: &[&str] = &["owners", "media"];
+pub const TRUST_KEYS: &[&str] = &["owners", "media", "signer", "sdk_debt", "default_signers"];
 /// The keys `[build]` has (#5130).
 pub const BUILD_KEYS: &[&str] = &["allocator"];
 /// The tables a `[target.<platform>]` table may hold.
@@ -1519,6 +1543,7 @@ pub fn parse_toml(path: &Path) -> Result<Project, String> {
     let proc_allow = names("proc")?;
     let trust_owners = manifest.trust_owners(path, &content)?;
     let media_grants = manifest.media_grants(path, &content)?;
+    let trust_policy = manifest.trust_policy(path, &content)?;
 
     let root = project_root_from_toml_path(path);
     let native_grants = manifest
@@ -1561,6 +1586,7 @@ pub fn parse_toml(path: &Path) -> Result<Project, String> {
         except,
         trust_owners,
         media_grants,
+        trust_policy,
         native_deps,
         allocator: manifest.allocator(path, &content)?,
         root,

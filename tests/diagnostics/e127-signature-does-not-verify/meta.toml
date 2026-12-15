@@ -1,0 +1,3 @@
+expects_code = "E127"
+expects_error = "does not verify: the record changed after it was signed"
+hint_substring = "bound to the native code"
