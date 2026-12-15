@@ -1,7 +1,6 @@
 use std::collections::HashSet;
 
 use almide_base::intern::Sym;
-use almide_ir::effect::Effect;
 
 use crate::ast::{visit_expr, Decl, Expr, ExprKind, Pattern, Program, Stmt};
 
@@ -96,32 +95,54 @@ fn pattern_names(p: &Pattern, out: &mut Vec<Sym>) {
     }
 }
 
-fn only_reads(effects: &[Effect]) -> bool {
-    effects.iter().all(|e| matches!(e, Effect::FsRead | Effect::EnvRead | Effect::Time | Effect::Rand | Effect::Fan | Effect::Abort))
+fn is_call(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Unwrap { expr } | ExprKind::Paren { expr } | ExprKind::Try { expr } => is_call(expr),
+        ExprKind::Call { .. } | ExprKind::Pipe { .. } => true,
+        _ => false,
+    }
 }
 
-fn reaches_outside(program: &Program, e: &Expr, walked: &mut HashSet<Sym>) -> bool {
-    let mut called = Vec::new();
+fn holds_unused_call(stmts: &[Stmt], tail: Option<&Expr>) -> bool {
+    let mut read = HashSet::new();
+    if let Some(tail) = tail {
+        names_read(tail, &mut read);
+    }
+    stmts.iter().rev().any(|s| match s {
+        Stmt::Expr { expr, .. } => {
+            names_read(expr, &mut read);
+            is_call(expr)
+        }
+        Stmt::Let { name, value, .. } => {
+            let unused = !read.contains(name) && is_call(value);
+            names_read(value, &mut read);
+            unused
+        }
+        Stmt::Var { value, .. } | Stmt::LetDestructure { value, .. } | Stmt::Assign { value, .. } => {
+            names_read(value, &mut read);
+            false
+        }
+        _ => false,
+    })
+}
+
+fn does_more_than_answer(program: &Program, e: &Expr, walked: &mut HashSet<Sym>) -> bool {
+    let mut named = Vec::new();
     let mut found = false;
     visit_expr(e, &mut |e| match &e.kind {
         ExprKind::Ident { name } => match almide_ir::effect::builtin_call_effects(name.as_str()) {
-            Some(effects) => found |= !only_reads(&effects),
-            None => called.push(*name),
+            Some(effects) => found |= !effects.is_empty(),
+            None => named.push(*name),
         },
-        ExprKind::Member { object, field } => {
-            if let ExprKind::Ident { name: module } = &object.kind
-                && crate::stdlib::is_stdlib_module(module.as_str())
-            {
-                found |= !only_reads(&almide_ir::effect::stdlib_call_effect(module.as_str(), field.as_str()));
-            }
-        }
+        ExprKind::Block { stmts, expr } => found |= holds_unused_call(stmts, expr.as_deref()),
+        ExprKind::ForIn { body, .. } | ExprKind::While { body, .. } => found |= holds_unused_call(body, None),
         _ => {}
     });
-    found || called.into_iter().any(|name| {
+    found || named.into_iter().any(|name| {
         walked.insert(name)
             && program.decls.iter().any(|d| {
                 matches!(d, Decl::Fn { name: declared, body: Some(body), .. }
-                    if *declared == name && reaches_outside(program, body, walked))
+                    if *declared == name && does_more_than_answer(program, body, walked))
             })
     })
 }
@@ -134,10 +155,10 @@ pub fn check_serve_shape(program: &Program) -> Result<(), String> {
     }
 }
 
-pub const PORT_NOT_EVALUATED: &str = "warning: the port of `http.serve` prints, writes or reaches outside the program, and this build does not do it\n  \
+pub const PORT_NOT_EVALUATED: &str = "warning: the port of `http.serve` does more than answer a number, and this build does not do it\n  \
      reason: the stock wasm artifact of a server is a wasi:http/handler@0.3.0 export: the host owns the address, so neither `port` \
      nor a `let` it reads is evaluated\n  \
-     hint: move that work into a top-level `let` or into the handler";
+     hint: move a print, a write or any other call whose answer the port does not use into a top-level `let` or into the handler";
 
 pub fn port_effect_is_dropped(program: &Program) -> bool {
     let Some((lets, port)) = main_body(program).and_then(shape) else { return false };
@@ -146,7 +167,7 @@ pub fn port_effect_is_dropped(program: &Program) -> bool {
         _ => None,
     });
     let mut walked = HashSet::new();
-    values.chain([port]).any(|e| reaches_outside(program, e, &mut walked))
+    values.chain([port]).any(|e| does_more_than_answer(program, e, &mut walked))
 }
 
 /// Rewrite a serve-shaped `main` into the per-request body the export runs:
