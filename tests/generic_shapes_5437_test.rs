@@ -1,18 +1,34 @@
-use std::process::Command;
+use std::path::Path;
+use std::process::{Command, Output};
+
+fn text(out: &Output) -> String {
+    format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
+}
+
+fn almide(args: &[&str], file: &Path) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_almide")).args(args).arg(file).output().expect("run almide")
+}
+
+fn standard(dir: &Path, file: &Path) -> Output {
+    let emitted = almide(&["emit"], file);
+    assert!(emitted.status.success(), "{}", text(&emitted));
+    let (rs, exe) = (dir.join("main.rs"), dir.join("main"));
+    std::fs::write(&rs, &emitted.stdout).expect("write");
+    let built = Command::new("rustc").arg("--edition=2021").arg(&rs).arg("-o").arg(&exe).output().expect("run rustc");
+    assert!(built.status.success(), "{}", text(&built));
+    Command::new(&exe).output().expect("run the program")
+}
 
 fn runs(source: &str, expected: &str) {
     let dir = tempfile::tempdir().expect("tempdir");
     let file = dir.path().join("main.almd");
     std::fs::write(&file, source).expect("write");
-    for target in ["rust", "wasm"] {
-        let out = Command::new(env!("CARGO_BIN_EXE_almide"))
-            .args(["run", "--target", target])
-            .arg(&file)
-            .output()
-            .expect("run almide");
-        let said = String::from_utf8_lossy(&out.stderr);
-        assert!(out.status.success(), "{target}:\n{source}\n{said}");
-        assert_eq!(String::from_utf8_lossy(&out.stdout).trim_end(), expected, "{target}:\n{source}\n{said}");
+    for (route, out) in [
+        ("standard codegen", standard(dir.path(), &file)),
+        ("wasm", almide(&["run", "--target", "wasm"], &file)),
+    ] {
+        assert!(out.status.success(), "{route}:\n{source}\n{}", text(&out));
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim_end(), expected, "{route}:\n{source}\n{}", text(&out));
     }
 }
 
