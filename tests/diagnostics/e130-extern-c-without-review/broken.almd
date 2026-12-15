@@ -1,0 +1,8 @@
+// E130: `@extern(c)` is treated as `rs` is. The declaration is checked, and
+// it is inert until a review record covers it.
+@extern(c, "c", "getenv_len")
+@category("Env.read")
+@env_name(name)
+fn getenv_len(name: String) -> Int = _
+
+fn main() -> Unit = println(int.to_string(getenv_len("HOME")))

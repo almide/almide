@@ -1,0 +1,6 @@
+// The declaration is removed until a review record can cover it; the fn is
+// charged as its package's native code either way.
+@extern(rs, "crate::host", "now_ms")
+fn now_ms() -> Int
+
+fn main() -> Unit = println(int.to_string(now_ms()))

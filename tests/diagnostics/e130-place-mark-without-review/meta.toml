@@ -1,0 +1,3 @@
+expects_code = "E130"
+expects_error = "declaration on 'size_of' is not in effect yet"
+hint_substring = "takes effect once its record matches"
