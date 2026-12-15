@@ -23,7 +23,7 @@ pub(crate) struct Constraint {
     pub letters: ScopedLetters,
 }
 
-pub(crate) type ScopedLetters = std::rc::Rc<std::collections::HashMap<crate::intern::Sym, Option<Ty>>>;
+pub(crate) type ScopedLetters = std::sync::Arc<std::collections::HashMap<crate::intern::Sym, Option<Ty>>>;
 
 /// Context-specific info captured at constraint emission time, surfaced
 /// back at diagnostic emission time to turn generic snippets into

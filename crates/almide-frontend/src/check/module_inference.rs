@@ -370,7 +370,7 @@ impl Checker {
             .filter(|g| matches!(self.env.types.get(&g.name), Some(Ty::TypeVar(n)) if *n == g.name))
             .map(|g| (g.name, self.env.structural_bounds.get(&g.name).cloned()))
             .collect();
-        let outer_letters = std::mem::replace(&mut self.letters, std::rc::Rc::new(letters));
+        let outer_letters = std::mem::replace(&mut self.letters, std::sync::Arc::new(letters));
         self.expect_lambda(body, &ret_ty);
         self.lambda_expect.clear();
         self.call_expect.clear();
