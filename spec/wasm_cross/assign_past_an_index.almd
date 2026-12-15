@@ -3,11 +3,6 @@ type P = { n: Int, tags: List[String] }
 
 type Board = { rows: List[List[Int]], ps: List[P], m: Map[String, Int] }
 
-var world = [
-  [0, 0],
-  [0, 0]
-]
-
 fn bump(mut g: List[List[Int]], i: Int) -> Unit = {
   g[i][0] = g[i][0] + 10
 }
@@ -19,6 +14,18 @@ fn fill[A](mut g: List[List[A]], v: A) -> Unit = {
 fn noisy(mut log: List[String], name: String, n: Int) -> Int = {
   list.push(log, name)
   n
+}
+
+effect fn captured() -> Int = {
+  var g = [
+    [1, 2],
+    [3, 4]
+  ]
+  let put = (n: Int) => {
+    g[0][0] = n
+  }
+  put(42)
+  g[0][0]
 }
 
 effect fn main() -> Unit = {
@@ -70,13 +77,7 @@ effect fn main() -> Unit = {
   g[1] = g[0]
   g[1][1] = 0
   println("${g}")
-  let put = (n: Int) => {
-    g[0][0] = n
-  }
-  put(42)
-  println("${g[0][0]}")
-  world[1][1] = 2
-  println("${world}")
+  println("${captured()!}")
   var board = list.map(0..<3, (_) => list.map(0..<3, (_) => 0))
   for r in 0..<3 {
     for c in 0..<3 {
