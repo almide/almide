@@ -252,12 +252,23 @@ impl LowerCtx {
         }
         let ops_mark = self.ops.len();
         let lhh_mark = self.live_heap_handles.len();
-        if let Some(dst) = self.try_lower_scalar_binop_shortcircuit_body(op, left, right) {
-            return Some(dst);
+        let bindings = self.value_of.clone();
+        let lowered = self.try_lower_scalar_binop_shortcircuit_body(op, left, right);
+        if lowered.is_some() && self.value_of == bindings {
+            return lowered;
         }
         self.ops.truncate(ops_mark);
         self.live_heap_handles.truncate(lhh_mark);
-        None
+        self.value_of = bindings;
+        lowered?;
+        let lit = |value: bool| IrExpr { kind: IrExprKind::LitBool { value }, ty: Ty::Bool, span: None, def_id: None };
+        let (then, else_) = if matches!(op, BinOp::And) {
+            (Box::new(right.clone()), Box::new(lit(false)))
+        } else {
+            (Box::new(lit(true)), Box::new(right.clone()))
+        };
+        let branch = IrExpr { kind: IrExprKind::If { cond: Box::new(left.clone()), then, else_ }, ty: Ty::Bool, span: right.span, def_id: None };
+        self.lower_scalar_operand(&branch)
     }
 
     fn try_lower_scalar_binop_shortcircuit_body(
