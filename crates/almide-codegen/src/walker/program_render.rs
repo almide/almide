@@ -276,8 +276,7 @@ pub fn render_program(ctx: &RenderContext, program: &IrProgram) -> String {
     {
         let ann = std::rc::Rc::make_mut(&mut ctx.ann);
         ann.runtime_owned_types = runtime_owned::spellings_for(program);
-        ann.named_records = collect_named_records(program);
-        ann.anon_records = collect_anon_records(program, &ann.named_records);
+        ann.anon_records = collect_anon_records(program);
         ann.anon_records_with_fn = declarations::take_anon_fn_keys();
         ann.record_field_counts = collect_record_field_counts(program);
     }

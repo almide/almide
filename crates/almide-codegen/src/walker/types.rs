@@ -40,9 +40,6 @@ fn render_type_named(ctx: &RenderContext, name: &almide_base::intern::Sym, args:
 fn render_type_record(ctx: &RenderContext, fields: &[(almide_base::intern::Sym, Ty)]) -> String {
     let mut names: Vec<String> = fields.iter().map(|(n, _)| n.to_string()).collect();
     names.sort();
-    if let Some((shape, bound)) = ctx.ann.named_records.lookup(fields) {
-        return render_declared_record_instance(ctx, &shape.label, &bound);
-    }
     if let Some(n) = ctx.ann.anon_records.get(&names) {
         let mut sorted_fields: Vec<_> = fields.iter().collect();
         sorted_fields.sort_by(|a, b| a.0.cmp(&b.0));
@@ -54,22 +51,6 @@ fn render_type_record(ctx: &RenderContext, fields: &[(almide_base::intern::Sym, 
         }
     } else {
         names.join("_")
-    }
-}
-
-fn render_declared_record_instance(ctx: &RenderContext, name: &str, bound: &[Option<Ty>]) -> String {
-    if !ctx.generic_types.contains(&almide_base::intern::sym(name)) {
-        return name.to_string();
-    }
-    if ctx.ann.phantom_param_structs.contains(name) {
-        return name.to_string();
-    }
-    let args: Option<Vec<String>> = bound.iter()
-        .map(|t| t.as_ref().filter(|t| !t.contains_unknown()).map(|t| render_type(ctx, t)))
-        .collect();
-    match args {
-        Some(args) if !args.is_empty() => format!("{}<{}>", name, args.join(", ")),
-        _ => "_".to_string(),
     }
 }
 

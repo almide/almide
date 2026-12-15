@@ -31,7 +31,7 @@ use types::render_type as render_type_fn;
 use expressions::render_expr as render_expr_fn;
 use statements::render_stmt as render_stmt_fn;
 use helpers::{terminate_stmt, indent_lines};
-use declarations::{render_type_decl, collect_named_records, collect_anon_records, collect_record_field_counts};
+use declarations::{render_type_decl, collect_anon_records, collect_record_field_counts};
 
 pub(crate) fn is_rust_keyword(name: &str) -> bool {
     matches!(name,
