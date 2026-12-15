@@ -1,5 +1,7 @@
 fn main() -> Unit = {
-  var m = ["k": [1, 2]]
+  var m = [
+    "k": [1, 2]
+  ]
   match m["k"] {
     some(old) => {
       var new = old
