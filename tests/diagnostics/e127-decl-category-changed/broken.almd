@@ -1,0 +1,7 @@
+// E127 (ADR-0046 D3): the record binds each native fn's declaration by
+// hash. The category changed after the review, so the digest differs.
+@extern(rs, "crate::host", "now_ms")
+@category("FS.read")
+fn now_ms() -> Int
+
+fn main() -> Unit = println(int.to_string(now_ms()))

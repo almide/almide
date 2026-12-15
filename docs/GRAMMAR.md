@@ -99,7 +99,7 @@ tuple_pat   = (IDENT | "_" | "(" tuple_pat ("," tuple_pat)* ")") ("," tuple_pat)
 assign      = IDENT ("." name | "[" expr "]")* "=" expr (":" type)?
             (* targets: `x = v`, `s.f = v`, `o.inner.xs = v`, `xs[i] = v`, `o.m[k] = v`,
                `g[i][j] = v`, `ps[i].n = v`, `o.ps[i].tags[j] = v`.
-               An index before the last step names a List element (E127). The value's trailing
+               An index before the last step names a List element (E131). The value's trailing
                ascription (`s.xs = []: List[Int]`) is optional — the target's own
                type already fixes an empty literal. *)
 guard_stmt  = "guard" expr "else" expr

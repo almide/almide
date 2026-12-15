@@ -576,7 +576,12 @@ decision = "no"
 [E127]
 severity = "error"
 since = "0.72.0"
-decision = "no"
+decision = "verify"
+
+[E128]
+severity = "error"
+since = "0.72.0"
+decision = "verify"
 
 [E129]
 severity = "error"
@@ -585,6 +590,11 @@ decision = "effect"
 
 [E130]
 severity = "warning"
+since = "0.72.0"
+decision = "no"
+
+[E131]
+severity = "error"
 since = "0.72.0"
 decision = "no"
 

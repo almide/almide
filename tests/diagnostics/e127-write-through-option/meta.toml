@@ -1,3 +1,0 @@
-expects_code = "E127"
-expects_error = "cannot write through `o[...]`"
-hint_substring = "Only a `List` element can be written through"

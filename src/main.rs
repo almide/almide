@@ -14,7 +14,7 @@ pub use almide::{
     ast, canonicalize, check, codegen, diagnostic, diagnostic_render, fmt,
     import_table, intern, ir, lexer, lower, mono, optimize,
     parser, project, project_fetch, native_grant, media_grant, media_owners, trust, resolve, stdlib, types,
-    git_source,
+    git_source, review,
     out, out_no_nl, err, err_no_nl, out_json_line, out_lsp_frame, relay_program_output, flush_out, stderr_is_terminal, WASM_WALL_MARKER,
 };
 

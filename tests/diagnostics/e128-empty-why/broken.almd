@@ -1,0 +1,7 @@
+// E128 (ADR-0046 D3, D4): every unsafe site under native/ is a row of the
+// review record, at its line, with the reason it is sound.
+@extern(rs, "crate::host", "now_ms")
+@category("Time")
+fn now_ms() -> Int
+
+fn main() -> Unit = println(int.to_string(now_ms()))

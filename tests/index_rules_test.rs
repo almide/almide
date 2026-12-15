@@ -11,19 +11,19 @@ fn check(body: &str) -> (bool, String) {
 #[test]
 fn an_index_its_value_does_not_take_is_refused() {
     for (code, body) in [
-        ("E127", "let xs = [1]\n  println(\"${xs[\"a\"]}\")"),
-        ("E127", "let xs = [1]\n  println(\"${xs[1.5]}\")"),
-        ("E127", "var xs = [1]\n  xs[\"a\"] = 2"),
-        ("E127", "var g = [[1]]\n  g[\"a\"][0] = 2"),
-        ("E127", "var xs = [1, 2]\n  xs[0..<1] = [5]"),
-        ("E127", "let b = bytes.from_list([1])\n  println(\"${b[\"x\"]}\")"),
+        ("E131", "let xs = [1]\n  println(\"${xs[\"a\"]}\")"),
+        ("E131", "let xs = [1]\n  println(\"${xs[1.5]}\")"),
+        ("E131", "var xs = [1]\n  xs[\"a\"] = 2"),
+        ("E131", "var g = [[1]]\n  g[\"a\"][0] = 2"),
+        ("E131", "var xs = [1, 2]\n  xs[0..<1] = [5]"),
+        ("E131", "let b = bytes.from_list([1])\n  println(\"${b[\"x\"]}\")"),
         ("E001", "let m = [\"a\": 1]\n  println(\"${m[1]}\")"),
-        ("E127", "let m = [\"a\": 1]\n  println(\"${m[0..<1]}\")"),
-        ("E127", "let o = some([1])\n  println(\"${o[0]}\")"),
-        ("E127", "let t = (1, 2)\n  println(\"${t[0]}\")"),
-        ("E127", "let n = 5\n  println(\"${n[0]}\")"),
-        ("E127", "var n = 5\n  n[0] = 1"),
-        ("E127", "var s = \"abc\"\n  s[0] = \"z\""),
+        ("E131", "let m = [\"a\": 1]\n  println(\"${m[0..<1]}\")"),
+        ("E131", "let o = some([1])\n  println(\"${o[0]}\")"),
+        ("E131", "let t = (1, 2)\n  println(\"${t[0]}\")"),
+        ("E131", "let n = 5\n  println(\"${n[0]}\")"),
+        ("E131", "var n = 5\n  n[0] = 1"),
+        ("E131", "var s = \"abc\"\n  s[0] = \"z\""),
         ("E026", "let s = \"abc\"\n  println(s[0])"),
     ] {
         let (accepted, said) = check(body);

@@ -1,3 +1,0 @@
-expects_code = "E127"
-expects_error = "cannot write through `m[...]`"
-hint_substring = "A key may be absent"

@@ -1,3 +1,0 @@
-expects_code = "E127"
-expects_error = "(Int, Int) is a tuple, which has no `[...]` index"
-hint_substring = "`t.0`"

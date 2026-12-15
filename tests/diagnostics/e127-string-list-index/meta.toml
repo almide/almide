@@ -1,3 +1,0 @@
-expects_code = "E127"
-expects_error = "List[Int] is indexed by an Int but got String"
-hint_substring = "use a `Map`"

@@ -32,7 +32,7 @@ impl Checker {
                 continue;
             }
             let Some((message, hint)) = self.index_fault(&site, &container, &index) else { continue };
-            let mut diag = err(message, hint, "index").with_code("E127");
+            let mut diag = err(message, hint, "index").with_code("E131");
             if let Some(span) = site.span {
                 diag.file = self.source_file.clone();
                 diag.line = Some(span.line);

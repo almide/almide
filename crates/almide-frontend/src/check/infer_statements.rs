@@ -294,7 +294,7 @@ impl Checker {
             format!("cannot write through `{label}[...]`: `{label}` is {}", shown.display()),
             hint,
             format!("assignment through {label}[...]"),
-        ).with_code("E127"));
+        ).with_code("E131"));
         None
     }
 
