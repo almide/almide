@@ -22,6 +22,7 @@ mod bang_error_channel;
 mod lambda_channel;
 mod intrinsic_authority;
 pub use intrinsic_authority::{grant_stdlib_authority, STDLIB_ONLY_ATTRS};
+pub use intrinsic_authority::NATIVE_DECLARATION_ATTRS;
 mod extern_abi_check;
 mod prim_wrappers;
 mod exhaustiveness;

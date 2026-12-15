@@ -1,0 +1,8 @@
+// E130: a place mark on a native fn is a promise about code the compiler
+// cannot read. Without a review record it judges nothing.
+@extern(rust, "crate::host", "size_of")
+@category("FS.read")
+@fs_path(path)
+fn size_of(path: String) -> Int
+
+fn main() -> Unit = println(int.to_string(size_of("a.txt")))

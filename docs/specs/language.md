@@ -390,6 +390,24 @@ leaves it when a decision opens it to packages.
 テスト: `tests/diagnostics/e085-place-judge-outside-stdlib/`,
 `tests/stdlib_only_attributes_test.rs`.
 
+On a native fn, one whose `@extern` names a native binding (`rs`, `rust` or
+`c`), the declaration words are open to every package (ADR-0046 D3, D6):
+`@category`, the place marks `@fs_path`, `@fs_glob`, `@fs_temp`, `@fs_root`,
+`@fs_reads`, `@env_name`, `@net_host`, `@net_url` and `@spawns_process`, and
+`@signals_process` and `@place_judge` (`NATIVE_DECLARATION_ATTRS`). They are
+checked where they are written: a `@category` kind outside the closed set of
+capability kinds (ADR-0046 D7), or a place mark that names no `String`
+parameter of the fn, is E129 (`@net_host(host, port)` may name a port of any
+type after the host). A well-formed declaration is not in effect until a
+review record bound to the implementation's hash covers it, and no such record
+is read yet: the fn keeps the charge of its package's native code, which
+`[permissions] native` grants, and the warning E130 says the declaration is
+inert. On any other fn the words stay E085, and every other attribute of
+`STDLIB_ONLY_ATTRS` stays E085 on a native fn too.
+テスト: `tests/diagnostics/e129-category-unknown-kind/`,
+`tests/diagnostics/e130-category-without-review/`,
+`tests/native_declaration_test.rs`.
+
 `@pure` is checked (#3250): the fn and everything it calls has the empty
 effect set — no effect category, no output, no `panic` / `assert*` — or the
 build stops with E092 at the call that breaks it. See

@@ -1,0 +1,7 @@
+// E129 (ADR-0046 D7): a native fn declares its effects from the closed set
+// of capability kinds. `Disk` is not one, and a package cannot add one.
+@extern(rs, "crate::host", "free_bytes")
+@category("Disk")
+fn free_bytes(path: String) -> Int
+
+fn main() -> Unit = println(int.to_string(free_bytes("/")))

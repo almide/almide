@@ -1,0 +1,5 @@
+// The declaration is removed until a review record can cover it.
+@extern(rust, "crate::host", "size_of")
+fn size_of(path: String) -> Int
+
+fn main() -> Unit = println(int.to_string(size_of("a.txt")))
