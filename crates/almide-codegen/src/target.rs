@@ -36,7 +36,9 @@ use super::pass_concretize_types::ConcretizeTypesPass;
 use super::pass_resolve_calls::ResolveCallsPass;
 use super::pass_region_window::RegionWindowPass;
 use super::pass_list_pattern::ListPatternLoweringPass;
+use super::pass_as_binder_split::AsBinderSplitPass;
 use super::pass_own_place_operands::OwnPlaceOperandsPass;
+use super::pass_cell_place_operands::CellPlaceOperandsPass;
 use super::pass_unify_var_tables::UnifyVarTablesPass;
 use super::pass_top_let_storage::TopLetStoragePass;
 use super::pass_var_storage::VarStoragePass;
@@ -81,6 +83,7 @@ fn build_pipeline(target: Target) -> Pipeline {
                 .add(OwnPlaceOperandsPass)
                 .add(UnifyVarTablesPass)
                 .add(ListPatternLoweringPass)
+                .add(AsBinderSplitPass)
                 .add(LambdaTypeResolvePass)
                 .add(ConcretizeTypesPass)
                 .add(MeteredRegionDelegatePass)
@@ -117,6 +120,7 @@ fn build_pipeline(target: Target) -> Pipeline {
                 .add(VarStoragePass)
                 .add(RangeCountingVarsPass)
                 .add(TopLetStoragePass)
+                .add(CellPlaceOperandsPass)
                 .add(BorrowLoweringPass)
                 .add(SliceBindersPass)
                 .add(StrMapKeyPass)

@@ -1,4 +1,4 @@
-> Last updated: 2026-10-31
+> Last updated: 2026-12-14
 
 # Type System Specification
 
@@ -155,6 +155,25 @@ Record literals without a type name are structurally typed.
 let user = { name: "alice", age: 30 }   // { name: String, age: Int }
 let n = user.name                        // String
 ```
+
+A closed anonymous type and a declared type of the same shape are two types. A record literal takes whichever of the two it is used as; a value that already has one of them is not the other.
+
+```almide
+type User = { id: Int }
+fn by_user(u: User) -> Int = u.id
+fn by_shape(r: { id: Int }) -> Int = r.id
+
+let x = { id: 1 }      // inside a function: the first use decides
+by_user(x)             // x is a User
+by_shape(x)            // error E001: expected { id: Int } but got User
+by_shape({ id: x.id }) // ok
+```
+
+A `let` outside a function has the type it is written with. `let first = { id: 1 }` there is `{ id: Int }`; write `let first: User = { id: 1 }` to make it a `User`.
+
+A literal that no use fixes keeps the anonymous type, even when a declared type has the same fields. A record prints a type name only when its type is a declared type, so `let free = { id: 1 }` prints `{ id: 1 }`, and an anonymous record has no order: `list.sort` on it is refused until an annotation makes it a declared type that derives `Ord`.
+
+Tests: `tests/anonymous_record_test.rs` (31 refused and 55 accepted uses; the accepted ones run on both targets).
 
 ### Open Records (Row Polymorphism)
 
@@ -335,6 +354,14 @@ test "type arguments" {
 }
 ```
 
+Inside the body a type parameter is a type of its own. It is equal only to
+itself, so `fn f[A](x: A) -> Int = x` is E001 whether or not `f` is called. An
+arithmetic operator takes two values of the same parameter and is judged at each
+call ([E126](../diagnostics/E126.md)).
+
+Written arguments are paired with the parameters in the order the type declares
+them, whatever order the body uses them in.
+
 ### Generic Record Types
 
 ```almide
@@ -464,6 +491,9 @@ Almide supports structural subtyping for records via open record types.
 | `{ a: Int, .. }` | `{ a: Int, b: String }` | ok (open, extra allowed)    |
 | `{ a: Int, .. }` | `Named` with field `a: Int` | ok (named types resolved) |
 | `{ a: Int, .. }` | `{ a: Int }`     | ok (exact match allowed)    |
+| `{ a: Int }`     | `Named` with field `a: Int` | error (a declared type is its own) |
+| `Named` with field `a: Int` | `{ a: Int }` | error (a declared type is its own) |
+| `Named` with field `a: Int` | the literal `{ a: 1 }` | ok (the literal becomes a `Named`) |
 
 ### Unification with Open Records
 

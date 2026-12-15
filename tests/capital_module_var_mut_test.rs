@@ -1,10 +1,3 @@
-//! A capitalized module-level `var` is a mutable place, and a capitalized
-//! name that is not one stays refused where a `mut` parameter writes it.
-//! `OUT` parses as a `TypeName` node, so the rules that look for an `Ident`
-//! (E032's place check, the concurrency summary) took it for a constructor.
-//! spec/lang/capital_module_var_mut_test.almd holds the accepted shapes; here
-//! are the refusals, each read beside its lower-case spelling, and a module's
-//! own variable.
 use std::path::Path;
 use std::process::{Command, Output};
 
@@ -17,7 +10,6 @@ fn text(out: &Output) -> String {
     format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
 }
 
-/// A package `pk` of `src/main.almd` and, when given, `src/m.almd`.
 fn package(main: &str, module: Option<&str>) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir(dir.path().join("src")).unwrap();
@@ -29,7 +21,6 @@ fn package(main: &str, module: Option<&str>) -> tempfile::TempDir {
     dir
 }
 
-/// `check`'s error lines for `main`, on both targets (they must be one).
 fn refusal(main: &str) -> Vec<String> {
     let dir = package(main, None);
     let errors = |args: &[&str]| -> Vec<String> {
@@ -69,7 +60,6 @@ fn a_constructor_and_a_type_name_are_not_places() {
         "type Shape = | Dot | Box(Int)\nfn mark(mut s: Shape) -> Unit = ()\neffect fn main() -> Unit = mark(Dot)\n",
         "type Shape = | Dot | Box(Int)\nfn mark(mut s: Shape) -> Unit = ()\neffect fn main() -> Unit = mark(Box(1))\n",
         "type Rec = { n: Int }\nfn mark(mut s: Rec) -> Unit = ()\neffect fn main() -> Unit = mark(Rec)\n",
-        // A `var` of the constructor's name does not make the constructor one.
         "type Shape = | Dot | Box(Int)\nvar Dot = Box(1)\nfn mark(mut s: Shape) -> Unit = ()\neffect fn main() -> Unit = mark(Dot)\n",
     ] {
         assert!(refusal(program).iter().any(|e| e == temporary), "{program}{:?}", refusal(program));
@@ -91,8 +81,6 @@ fn a_modules_own_and_a_selected_variable_are_written_on_both_targets() {
     }
 }
 
-/// The write makes the variable unsafe to share, and the module's summary
-/// knows it is one: the hint must not say the variable is never assigned.
 #[test]
 fn a_concurrent_callback_that_writes_it_is_refused() {
     let main = "import self.m\n\neffect fn main() -> Unit = {\n  let r = fan.map([1, 2], (x) => ok(m.note(x)))!\n  println(\"${r}\")\n}\n";
@@ -104,8 +92,6 @@ fn a_concurrent_callback_that_writes_it_is_refused() {
     }
 }
 
-/// The standard native codegen, which a program takes when the verified
-/// render walls it, writes the variable too.
 #[test]
 fn the_accepted_shapes_run_on_the_standard_codegen() {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("spec/lang/capital_module_var_mut_test.almd");

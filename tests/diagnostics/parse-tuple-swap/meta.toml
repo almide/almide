@@ -1,0 +1,2 @@
+expects_error = "a tuple is not an assignment target"
+hint_substring = "then assign each name"

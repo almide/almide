@@ -223,6 +223,7 @@ pub struct TypeEnv {
     /// local `var` (with the lambda depth it was declared at), a module-level
     /// `var`, or a `mut` parameter.
     pub(crate) mutable_decl: std::collections::HashMap<Sym, MutableDecl>,
+    shadowed_mutability: Vec<std::collections::HashMap<Sym, (bool, Option<MutableDecl>)>>,
     /// Variables that are function parameters (for better error messages).
     pub param_vars: std::collections::HashSet<Sym>,
     /// Declaration locations: variable name -> (line, col)
@@ -406,6 +407,7 @@ impl TypeEnv {
             mutable_top_lets: std::collections::HashSet::new(),
             lambda_depth: 0,
             mutable_decl: std::collections::HashMap::new(),
+            shadowed_mutability: vec![std::collections::HashMap::new()],
             param_vars: std::collections::HashSet::new(),
             var_decl_locs: std::collections::HashMap::new(),
             top_lets: std::collections::HashMap::new(),
@@ -587,8 +589,11 @@ impl TypeEnv {
                 }
                 ty.children().iter().all(|child| self.is_eq_inner(child, seen))
             }
-            Ty::Named(name, _) => {
+            Ty::Named(name, args) => {
                 let name = &self.canonical_named(*name);
+                if !self.judged_arguments(*name, args).into_iter().all(|arg| self.is_eq_inner(arg, seen)) {
+                    return false;
+                }
                 if !seen.insert(*name) {
                     return true;
                 }
@@ -622,8 +627,11 @@ impl TypeEnv {
                 }
                 ty.children().iter().all(|child| self.is_hash_inner(child, seen))
             }
-            Ty::Named(name, _) => {
+            Ty::Named(name, args) => {
                 let name = &self.canonical_named(*name);
+                if !self.judged_arguments(*name, args).into_iter().all(|arg| self.is_hash_inner(arg, seen)) {
+                    return false;
+                }
                 if !seen.insert(*name) {
                     return true;
                 }
@@ -662,8 +670,11 @@ impl TypeEnv {
                 }
                 ty.children().iter().find_map(|child| self.hash_blocker_inner(child, seen))
             }
-            Ty::Named(name, _) => {
+            Ty::Named(name, args) => {
                 let name = &self.canonical_named(*name);
+                if let Some(found) = self.judged_arguments(*name, args).into_iter().find_map(|arg| self.hash_blocker_inner(arg, seen)) {
+                    return Some(found);
+                }
                 if !seen.insert(*name) {
                     return None;
                 }
@@ -716,8 +727,11 @@ impl TypeEnv {
                 self.declares_ord(*name)
                     && ty.children().iter().all(|child| self.is_ord_inner(child, seen))
             }
-            Ty::Named(name, _) => {
+            Ty::Named(name, args) => {
                 let name = &self.canonical_named(*name);
+                if !self.judged_arguments(*name, args).into_iter().all(|arg| self.is_ord_inner(arg, seen)) {
+                    return false;
+                }
                 if !seen.insert(*name) {
                     return true;
                 }
@@ -738,22 +752,9 @@ impl TypeEnv {
                     almide_lang::stdlib_info::stdlib_owned_type_owner(name.as_str()).is_none()
                 }
             }
-            Ty::Record { fields } | Ty::OpenRecord { fields } => self.structural_record_is_ord(fields, seen),
+            Ty::Record { .. } | Ty::OpenRecord { .. } => false,
             _ => ty.children().iter().all(|child| self.is_ord_inner(child, seen)),
         }
-    }
-
-    fn structural_record_is_ord(&self, fields: &[(Sym, Ty)], seen: &mut std::collections::HashSet<Sym>) -> bool {
-        let index = almide_ir::record_shape::RecordShapeIndex::from_records(
-            self.types.iter().filter_map(|(name, def)| match def {
-                Ty::Record { fields } => Some((*name, fields.clone())),
-                _ => None,
-            }),
-        );
-        let declared: Vec<Sym> = index.matching(fields).map(|shape| shape.name).collect();
-        !declared.is_empty()
-            && declared.into_iter().all(|name| self.is_ord_inner(&Ty::Named(name, Default::default()), seen))
-            && fields.iter().all(|(_, field)| self.is_ord_inner(field, seen))
     }
 
     fn declares_ord(&self, name: Sym) -> bool {
@@ -766,19 +767,41 @@ impl TypeEnv {
     pub fn push_scope(&mut self) {
         self.scopes.push(std::collections::HashMap::new());
         self.let_origins.push(std::collections::HashMap::new());
+        self.shadowed_mutability.push(std::collections::HashMap::new());
         self.effect_aliases.push(std::collections::HashMap::new());
     }
 
     pub fn pop_scope(&mut self) {
         self.scopes.pop();
         self.let_origins.pop();
+        for (name, (mutable, decl)) in self.shadowed_mutability.pop().unwrap_or_default() {
+            self.set_mutability(name, mutable, decl);
+        }
         self.effect_aliases.pop();
+    }
+
+    fn set_mutability(&mut self, name: Sym, mutable: bool, decl: Option<MutableDecl>) {
+        if mutable {
+            self.mutable_vars.insert(name);
+        } else {
+            self.mutable_vars.remove(&name);
+        }
+        match decl {
+            Some(d) => self.mutable_decl.insert(name, d),
+            None => self.mutable_decl.remove(&name),
+        };
     }
 
     pub fn define_var(&mut self, name: &str, ty: Ty) {
         if let Some(scope) = self.scopes.last_mut() {
             scope.insert(sym(name), ty);
         }
+        let key = sym(name);
+        let hidden = (self.mutable_vars.contains(&key), self.mutable_decl.get(&key).copied());
+        if let Some(shadowed) = self.shadowed_mutability.last_mut() {
+            shadowed.entry(key).or_insert(hidden);
+        }
+        self.set_mutability(key, false, None);
         if let Some(origins) = self.let_origins.last_mut() {
             origins.remove(&sym(name));
         }
@@ -891,6 +914,16 @@ impl TypeEnv {
         let module = *self.import_table.direct.get(name)?;
         let key = sym(&format!("{}.{}", module.as_str(), name.as_str()));
         self.top_lets.contains_key(&key).then_some((module, key))
+    }
+
+    pub(crate) fn admit_selected_vars(&mut self) {
+        let selected: Vec<Sym> = self.import_table.direct.keys().copied().collect();
+        for name in selected {
+            let is_var = self.selective_top_let(&name).is_some_and(|(_, key)| self.mutable_top_lets.contains(&key));
+            if is_var && !self.top_lets.contains_key(&name) {
+                self.set_mutability(name, true, Some(MutableDecl::TopLevel));
+            }
+        }
     }
 
     /// The module a selectively imported bare CALL `name(..)` is a fn of
@@ -1057,11 +1090,9 @@ impl TypeEnv {
                     if args.is_empty() {
                         resolved.clone()
                     } else {
-                        let mut param_names = Vec::new();
-                        Self::collect_typevars(resolved, &mut param_names);
-                        let bindings: std::collections::HashMap<_, _> = param_names.iter()
-                            .zip(args.iter())
-                            .map(|(name, arg)| (*name, arg.clone()))
+                        let bindings: std::collections::HashMap<_, _> = self.type_parameters(*name, resolved)
+                            .into_iter()
+                            .zip(args.iter().cloned())
                             .collect();
                         if bindings.is_empty() { resolved.clone() } else { substitute(resolved, &bindings) }
                     }
@@ -1071,6 +1102,31 @@ impl TypeEnv {
             }
             _ => ty.clone(),
         }
+    }
+
+    pub(crate) fn type_parameters(&self, name: Sym, def: &Ty) -> Vec<Sym> {
+        let mut used = Vec::new();
+        Self::collect_typevars(def, &mut used);
+        let declared: Vec<Sym> = crate::canonicalize::resolve::declared_type_params(name.as_str(), &self.types)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|p| match p {
+                Ty::TypeVar(letter) => Some(*letter),
+                _ => None,
+            })
+            .collect();
+        if used.iter().all(|letter| declared.contains(letter)) { declared } else { used }
+    }
+
+    fn judged_arguments<'t>(&self, name: Sym, args: &'t [Ty]) -> Vec<&'t Ty> {
+        let Some(def) = self.named_def(name) else { return Vec::new() };
+        let mut used = Vec::new();
+        Self::collect_typevars(def, &mut used);
+        self.type_parameters(name, def)
+            .iter()
+            .zip(args)
+            .filter_map(|(letter, arg)| used.contains(letter).then_some(arg))
+            .collect()
     }
 
     /// Collect unique TypeVar names from a type in the order they first appear.

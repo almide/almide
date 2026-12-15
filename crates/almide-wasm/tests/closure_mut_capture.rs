@@ -1,21 +1,6 @@
-//! #5292: a `mut` parameter a closure captures is written in place.
-//!
-//! Such a parameter lives in a C-319 cell (cells.rs `rebind_cell_params`):
-//! the closures hold the cell, the cell holds the block. The entry bind that
-//! builds the cell used to SHARE the block with the dead parameter, so the
-//! first write after it — by the closure or by the fn — copied the whole
-//! buffer on every call. It now moves the parameter's credit (rebind_move.rs).
-//!
-//! Counted in bytes allocated, never in time. The second half is the other
-//! side of the rule: whoever really holds the block — the caller's alias, an
-//! alias taken inside, a value a closure handed out — still makes the write
-//! copy, so no holder ever sees another's write.
-
 mod harness;
 use harness::run_wasm;
 
-/// `(stdout, bytes allocated)` on the wasm leg, the stdout checked against
-/// the interpreter's and every block released.
 fn run(name: &str, src: &str) -> (String, u64) {
     let file = format!("{name}.almd");
     let ir = almide_spine::s5::lower_to_ir(&file, src).expect("front");
@@ -31,7 +16,6 @@ fn run(name: &str, src: &str) -> (String, u64) {
 
 const SIZE: u64 = 1 << 20;
 
-/// `calls` calls of `fn f(mut b: Bytes, i: Int) -> Int` on one 1 MiB buffer.
 fn calls(name: &str, f: &str, calls: usize) -> u64 {
     let src = format!(
         "{f}\nfn main() -> Unit = {{\n  var m = bytes.zeros({SIZE})\n  var acc = 0\n  for i in 0..<{calls} {{\n    acc = acc + f(m, i)\n  }}\n  println(\"${{acc}} ${{bytes.get_i64_le(m, 8) ?? -1}}\")\n}}\n"
@@ -39,7 +23,6 @@ fn calls(name: &str, f: &str, calls: usize) -> u64 {
     run(name, &src).1
 }
 
-/// 40 calls allocate the buffer once, not once per call.
 fn copies_nothing(name: &str, f: &str) {
     let spent = calls(name, f, 40);
     assert!(spent < 2 * SIZE, "{name}: 40 calls allocated {spent} bytes over a {SIZE}-byte buffer");
@@ -91,8 +74,6 @@ fn f(mut b: Bytes, i: Int) -> Int = {
     );
 }
 
-/// The caller's alias, an alias taken in the fn before and between writes,
-/// and the buffer a closure hands out each keep the value they were taken at.
 #[test]
 fn an_alias_never_sees_a_write_through_the_closure() {
     let src = r#"fn poke(mut b: Bytes) -> Int = {
@@ -138,8 +119,6 @@ fn main() -> Unit = {
     assert_eq!(run("cm_alias", src).0, want);
 }
 
-/// A closure that outlives the call holds the cell and, through it, the
-/// block: the caller's next write copies, and the closure keeps its value.
 #[test]
 fn an_escaping_closure_keeps_the_value_it_saw() {
     let src = r#"fn maker(mut b: Bytes) -> (Int) -> Int = {
@@ -157,8 +136,6 @@ fn main() -> Unit = {
     assert_eq!(run("cm_escape", src).0, "1 [9, 0]\n");
 }
 
-/// Recursion under a live closure, an early `guard` exit, an err that leaves
-/// by `!`, and the same buffer passed twice.
 #[test]
 fn every_exit_writes_back_and_releases_the_cell() {
     let src = r#"fn rec(mut b: Bytes, n: Int) -> Int = {
@@ -204,14 +181,14 @@ effect fn main() -> Unit = {
   println("${fails(m, "x") ?? -9} ${bytes.to_list(m)}")
   println("${fails(m, "8") ?? -9} ${bytes.to_list(m)}")
   var t = bytes.zeros(3)
-  println("${twice(t, t)} ${bytes.to_list(t)}")
+  var u = bytes.zeros(3)
+  println("${twice(t, u)} ${bytes.to_list(t)} ${bytes.to_list(u)}")
 }
 "#;
-    let want = "6 [1, 2, 3, 5]\n-1 [2, 2, 3, 5]\n9 [9, 9, 3, 5]\n-9 [9, 9, 77, 5]\n8 [9, 9, 8, 5]\n3 [0, 5, 0]\n";
+    let want = "6 [1, 2, 3, 5]\n-1 [2, 2, 3, 5]\n9 [9, 9, 3, 5]\n-9 [9, 9, 77, 5]\n8 [9, 9, 8, 5]\n3 [1, 0, 1] [0, 5, 0]\n";
     assert_eq!(run("cm_exits", src).0, want);
 }
 
-/// Not a byte-buffer rule: a list and a text a closure appends to.
 #[test]
 fn a_captured_list_or_string_parameter_grows_like_any_other() {
     let src = r#"fn grow(mut xs: List[Int], n: Int) -> Int = {

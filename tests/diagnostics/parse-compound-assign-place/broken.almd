@@ -1,0 +1,5 @@
+fn main() -> Unit = {
+  var xs = [1]
+  xs[0] -= 2
+  println("${xs}")
+}

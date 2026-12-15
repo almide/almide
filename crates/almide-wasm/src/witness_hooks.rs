@@ -62,7 +62,7 @@ impl Emitter<'_> {
         }
         let src_local = self.witness_src_local(e);
         let fresh = self.rc_owned_result(e);
-        let view = crate::witness_unwrap::is_extraction_view(e) || self.witness_top_let_ty(e).is_some();
+        let view = crate::witness_unwrap::is_extraction_view(e) || self.witness_top_let_ty(crate::rc_ownership::rc_tail(e)).is_some();
         if !fresh && src_local.is_none() && !view && self.witness_share_select(e) {
             return;
         }

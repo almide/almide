@@ -280,6 +280,7 @@ Swift と同じくライブラリが作る。古い方式は、置いて印を�
 | HTTPS（受ける側） | `http.serve` は TLS を話さない。前に置く仕組みに任せている | TLS のサーバ側のコードは無い |
 | 配布物の署名 | Sigstore の証明と sha256。署名の方式は外の仕組みが決める | 行 16 |
 | 依存の同一性 | sha256 で数えた木 | ADR-0035 |
+| 公開の記録の署名 | （2026-12-15 に足した）木の頭は Ed25519 と ML-DSA-44 の両方の署名が無いと読まない。Go 1.28 が sum.golang.org に求めるのと同じ。ML-DSA-44 は libcrux-ml-dsa 0.0.13 の portable 実装。base64 は正準の書き方だけを受け付ける | `src/sumlog.rs`、ADR-0049 D2 |
 | 古い方式のパッケージ | github.com/almide の下に sha1・aes・rsa がある。ここは既定で信頼される取得元である | 行 14、org のリポジトリ一覧 |
 | 暗号の一覧 | 無い。権限の一覧（`almide check --effects`）はある | — |
 

@@ -1,0 +1,2 @@
+expects_error = "a record pattern here takes field names only"
+hint_substring = "`let name = record.a`"

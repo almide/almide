@@ -594,9 +594,11 @@ the selected target and its permission/trust boundaries.
 
 ### 7.8 Mutable Parameters
 
-`mut` on a parameter passes it by mutable reference: an assignment to the
-parameter inside the function is visible to the caller after the call
-returns, in place — there is no return value carrying the new state back.
+A `mut` argument is copied in when the call starts and written back when it
+returns, whether the function returns a value, an `err` or nothing. An
+assignment to the parameter is visible to the caller after the call, with no
+return value carrying the new state back. A function that reads the caller's
+variable by another route during the call sees the value from before the call.
 
 ```
 fn incr(mut x: Int) -> Unit = { x = x + 1 }
@@ -608,9 +610,10 @@ fn main() -> Unit = {
 }
 ```
 
-The call site must pass a `var` binding — a `let` binding or a temporary
-expression is rejected (E007), since there is nothing to write the mutation
-back into. `mut` may appear on any parameter, not only the first. This is how
+The call site must pass a `var` binding or a field of one — a `let` binding or
+a temporary expression is rejected (E032), since there is nothing to write the
+mutation back into. One call may not pass the same place, or a place and a part
+of it, to two `mut` parameters (E125): one write-back would discard the other. `mut` may appear on any parameter, not only the first. This is how
 in-place stdlib operations are written (`list.push`, `list.pop`,
 `list.clear`, …) — not via a hidden receiver convention, just an ordinary
 parameter marked `mut`.

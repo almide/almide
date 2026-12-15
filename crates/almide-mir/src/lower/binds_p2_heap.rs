@@ -225,7 +225,9 @@ impl LowerCtx {
         if self.param_values.contains(&src) && is_scalar_elem_list_ty(ty) {
             self.materialized_lists.insert(dst);
         }
-        if crate::lower::owned_tco_slots() && self.param_values.contains(&src) {
+        if crate::native_inout::is_lowering_inout_var(*id)
+            || (crate::lower::owned_tco_slots() && self.param_values.contains(&src))
+        {
             self.seed_faithful_read_shape(dst, ty);
             self.seed_variant_read_shape(dst, ty);
         }
@@ -249,7 +251,9 @@ impl LowerCtx {
 
     fn lower_bind_heap_lambda(&mut self, var: VarId, ty: &Ty, value: &IrExpr) -> Result<(), LowerError> {
         let IrExprKind::Lambda { params, body, .. } = &value.kind else { unreachable!() };
-        self.lambda_bindings.insert(var, (params.clone(), (**body).clone()));
+        if !self.reassigned_vars.contains(&var) {
+            self.lambda_bindings.insert(var, (params.clone(), (**body).clone()));
+        }
         if let Some(dst) = self.lift_lambda(params, body, ty) {
             self.value_of.insert(var, dst);
             return Ok(());

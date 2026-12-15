@@ -1,0 +1,5 @@
+effect fn main() -> Unit = {
+  var m: Map[String, Int] = map.new()
+  map.set(m, "a", 1)
+  println(int.to_string(map.len(m)))
+}

@@ -40,7 +40,6 @@ pub fn cmd_init() {
         }
     }
 
-    // Generate CLAUDE.md for AI-assisted development
     if !std::path::Path::new("CLAUDE.md").exists() {
         let claude_md = include_str!("../../docs/project/CLAUDE_TEMPLATE.md");
         if let Err(e) = std::fs::write("CLAUDE.md", claude_md) {
@@ -56,26 +55,6 @@ pub fn cmd_init() {
     err(&format!("  CLAUDE.md"));
 }
 
-/// Print what the run actually executed, then decide the "nothing ran" verdict.
-///
-/// One rule covers every shape of zero (#2084): no test file discovered, a named
-/// file with no `test` block, a directory of files that have none.
-///
-/// A `--run` pattern that excluded everything IS that verdict too (#4264):
-/// a filter that selects nothing ran nothing, and a green run of zero tests is
-/// how a mistyped CI filter hid. Its message names the pattern, not an absence.
-///
-/// A run whose every file was SKIPPED is that verdict too (#4325). A skip
-/// (`// wasm:skip`, a wall, a host that cannot start) means "these tests exist
-/// and this leg did not run them" — and a run that executed none of them
-/// proves nothing about the target it was asked for. `almide test <file>
-/// --target wasm` on a file the leg could not lower printed `0 passed, 0
-/// failed, 1 skipped` and exited 0, so a negative control that should have
-/// failed on wasm passed. The rule (docs/specs/cli.md): a skip stays green
-/// only when at least one test ran in the same invocation.
-///
-/// `skipped` is how many files this leg skipped; the summary says so beside
-/// the count of tests that ran.
 pub(super) fn finish_test_run(counts: TestCounts, files: usize, skipped: usize, allow_no_tests: bool) {
     let mut summary = counts.summary(files);
     if skipped > 0 {
@@ -94,7 +73,6 @@ pub(super) fn finish_test_run(counts: TestCounts, files: usize, skipped: usize, 
     }
 }
 
-/// The all-skipped verdict (#4325).
 fn no_test_ran_all_skipped(skipped: usize) -> String {
     format!(
         "no test ran: {} file(s) were skipped and nothing else ran — a skip passes only beside a test that ran; \
@@ -103,10 +81,6 @@ fn no_test_ran_all_skipped(skipped: usize) -> String {
     )
 }
 
-/// The zero-selection verdict (#4264): a `--run` pattern that matched no test
-/// in any file. It used to stay green — "the caller's own narrowing" — so a
-/// typo in a CI filter, or a test's name pasted from a report that the old
-/// matcher could not see, ran nothing and passed.
 fn no_test_matched(counts: TestCounts) -> String {
     format!(
         "the --run pattern matched no test ({} filtered out) — it is matched against each test's own name, \
@@ -115,23 +89,8 @@ fn no_test_matched(counts: TestCounts) -> String {
     )
 }
 
-/// Outside a project, the standard directories a bare `almide test` searches.
 const NON_PROJECT_TEST_DIRS: [&str; 2] = ["spec", "exercises"];
 
-/// The ONE resolution of `almide test [file]`'s target file list, used by
-/// every leg — `cmd_test` (`--target rust`), `cmd_test_fast` (the default),
-/// `cmd_test_wasm` (`--target wasm`), `cmd_test_json` (`--json`) and
-/// `cmd_test_update_snapshots` — so no two legs can find different files for
-/// the same project (#4530: the wasm leg walked the project root while the
-/// native legs searched only `spec/` + `exercises/`). It takes no per-leg
-/// parameter on purpose.
-///
-/// An empty result is reported but no longer exits here (#2084): "nothing to
-/// run" is one verdict decided by [`finish_test_run`], so a discovery that
-/// found no file and a named file that turned out to hold no `test` block get
-/// the same exit code instead of 1 and 0 respectively. The "no almide.toml"
-/// refusal below is a different thing — a misaimed command, not an empty one —
-/// and keeps exiting 1.
 pub(super) fn discover_test_files(file: &str) -> Vec<String> {
     if !file.is_empty() {
         let path = std::path::Path::new(file);
@@ -146,23 +105,9 @@ pub(super) fn discover_test_files(file: &str) -> Vec<String> {
             vec![file.to_string()]
         }
     } else {
-        // Default inside a project (an `almide.toml` here): the whole project
-        // root. The walk skips what `collect_test_files` skips — dot
-        // directories (`.git`, the project-local `.almide/` cache), build
-        // output (`target`), vendored dependencies (`node_modules`) and any
-        // directory holding an `.almideignore` marker. The dependency cache
-        // itself lives outside the project (`~/.almide/cache`). Searching only
-        // `spec/` + `exercises/` here ran none of a project's `src/` tests,
-        // silently, whenever it also had a `spec/` (#4530).
         let mut files = if std::path::Path::new("almide.toml").exists() {
             collect_test_files(std::path::Path::new("."))
         } else {
-            // Outside a project: the standard directories (e.g. spec/,
-            // exercises/) when present — and otherwise the refusal (#1928):
-            // without an `almide.toml` here, `almide test` walked the whole
-            // CWD tree (a workspace of twenty unrelated repos, from a reset
-            // shell) where `almide check` refuses with a hint. Same refusal,
-            // same hint, so the two commands agree on what "no file" means.
             let mut files = Vec::new();
             for dir in NON_PROJECT_TEST_DIRS {
                 let path = std::path::Path::new(dir);
@@ -196,11 +141,6 @@ use super::test_report::{
     TestRun, NO_TESTS_EXIT,
 };
 
-/// `cmd_test`'s Phase 2: execute every compiled test binary in parallel
-/// (bounded by CPU count) — one process per FILE, also when the files share
-/// the run's merged binary (#4441). Output is CAPTURED, not inherited: it
-/// feeds [`report_test_failure`], and printing each file's output whole in
-/// sorted order makes a parallel run's transcript deterministic.
 pub(super) fn run_test_binaries_parallel(compiled: Vec<(String, Result<NativeTestBin, String>)>, program_args: &std::sync::Arc<Vec<String>>) -> Vec<TestRun> {
     let args = program_args.clone();
     let mut results: Vec<TestRun> = bounded_parallel(compiled, cpu_slots(), move |(file, compile_result)| {
@@ -225,11 +165,8 @@ pub fn cmd_test(file: &str, no_check: bool, run_filter: Option<&str>, allow_no_t
     let program_args = test_harness_args(run_filter);
     let scratch = std::sync::Arc::new(TestScratch::new());
 
-    // Phase 1: generate every file's crate in parallel, build them as one
-    // crate per run (#4441)
     let compiled = compile_native_tests(&test_files, no_check, &scratch);
 
-    // Phase 2: Execute test binaries in parallel (bounded by CPU count)
     let results = run_test_binaries_parallel(compiled, &program_args);
 
     let mut failed = 0;
@@ -260,9 +197,6 @@ pub fn cmd_test(file: &str, no_check: bool, run_filter: Option<&str>, allow_no_t
     finish_test_run(counts, test_files.len(), skipped, allow_no_tests);
 }
 
-/// A file refused only because what it calls is declared off this host's
-/// native build (`@targets(linux)` anywhere but Linux, ADR-0044) has no test
-/// to run here: say so and count it as skipped, as the wasm leg does (#5149).
 fn skipped_by_declaration(file: &str, printed: &str) -> bool {
     let off = refused_by_declaration(printed);
     if off {
@@ -278,14 +212,12 @@ fn skipped_by_declaration(file: &str, printed: &str) -> bool {
 pub fn cmd_test_fast(file: &str, no_check: bool, run_filter: Option<&str>, allow_no_tests: bool, show_output: bool) {
     super::mark_test_run();
     crate::resolve::parse_cache::enable();
-    // #4959: an INCOMPLETE wasm certificate sends the file to native here.
     super::verify::set_incomplete_routes_native(true);
     let test_files: Vec<String> = discover_test_files(file);
 
     let cpus = cpu_slots();
     let scratch = std::sync::Arc::new(TestScratch::new());
 
-    // Phase 1: WASM (fast, rustc-free), parallel.
     let wasm_outcomes = run_wasm_test_phase(&test_files, &scratch, cpus, run_filter);
     note_wasm_leg_unavailable(&wasm_outcomes);
     super::test_wasm::note_wasm_leg_no_host(&wasm_outcomes);
@@ -294,10 +226,7 @@ pub fn cmd_test_fast(file: &str, no_check: bool, run_filter: Option<&str>, allow
     let mut fallback: Vec<String> = Vec::new();
     let mut declared_native: Vec<String> = Vec::new();
     let mut trapped: Vec<(String, String)> = Vec::new();
-    // What a failing wasm run printed, for the files in `trapped`.
     let mut wasm_verdicts: std::collections::HashMap<String, super::test_output::TestOutput> = std::collections::HashMap::new();
-    // Counted per LEG, because a file that walls on wasm is re-run natively and
-    // would otherwise be counted twice.
     let mut counts = TestCounts::default();
     for o in wasm_outcomes {
         match o {
@@ -308,32 +237,12 @@ pub fn cmd_test_fast(file: &str, no_check: bool, run_filter: Option<&str>, allow
                 counts.add(TestCounts { ran: count, filtered_out });
                 wasm_pass += 1
             }
-            // Nothing to run on any leg: no native re-run would find a test
-            // either, so it is claimed here with zero counts and the zero-test
-            // verdict at the end fails the run as it does on every lane (#2204).
             WasmTestOutcome::Empty { .. } => wasm_pass += 1,
-            // A `Fail` is DIFFERENT IN KIND from the benign fallback classes
-            // (#1166): the wasm leg COMPILED the file, claimed it, and produced
-            // a runtime failure. Whether that is a plain failing test or a
-            // MISCOMPILE only the native re-run can say — so hold the detail
-            // and judge after phase 2: native red → an ordinary FAILED (no
-            // wasm-specific noise); native green → the divergence class the
-            // walls exist to prevent, reported loudly below. Silently folding
-            // it into "via native fallback" hid the #1165 `indirect call type
-            // mismatch` for its whole life locally while CI's Test WASM failed
-            // the PR.
             WasmTestOutcome::Fail { file, detail, printed, .. } => {
                 trapped.push((file.clone(), detail));
                 wasm_verdicts.insert(file.clone(), printed);
                 fallback.push(file);
             }
-            // CompileError routes to the fallback like everything else here:
-            // the native leg re-runs it and reports the diagnostics
-            // authoritatively (#862), turning it into a counted FAILED.
-            // A file the wasm leg refuses only because what it calls is
-            // declared off that leg (`@targets(native)`, #5149) has no wasm
-            // leg by declaration: it runs on native as every fallback does,
-            // and it is not a file that fell off the wasm leg.
             WasmTestOutcome::CompileError { file, detail } => {
                 if refused_by_declaration(&detail) {
                     declared_native.push(file.clone());
@@ -344,8 +253,6 @@ pub fn cmd_test_fast(file: &str, no_check: bool, run_filter: Option<&str>, allow
         }
     }
 
-    // Phase 2: native rustc fallback (authoritative) for everything the WASM
-    // path didn't pass, parallel with per-file scratch dirs.
     let program_args = test_harness_args(run_filter);
 
     let (native_results, native_unbuilt) = run_native_fallback_phase(&fallback, &program_args, no_check, cpus, &scratch);
@@ -359,11 +266,6 @@ pub fn cmd_test_fast(file: &str, no_check: bool, run_filter: Option<&str>, allow
             continue;
         }
         counts.add(libtest_counts(&format!("{stdout}{stderr}")).unwrap_or_default());
-        // A test that RAN on wasm and failed has its verdict already. The
-        // native re-run is there to tell a failing test from a wasm
-        // miscompile; when it cannot even build, it has no verdict to offer,
-        // and its build error must not stand in for the failed assertion
-        // (#3424). Report the wasm verdict, then why the re-run is missing.
         if let (true, Some(detail)) = (native_unbuilt.contains(file), trap_detail.get(file)) {
             report_wasm_verdict_without_native(file, detail, wasm_verdicts.get(file), stdout, show_output);
             failed += 1;
@@ -376,12 +278,6 @@ pub fn cmd_test_fast(file: &str, no_check: bool, run_filter: Option<&str>, allow
             report_passing_output(file, stdout, stderr);
         }
     }
-    // The #1166 divergence class: the wasm leg compiled the file and failed at
-    // runtime, but the AUTHORITATIVE native re-run passed — a wasm-only
-    // miscompile signal, exactly what CI's Test WASM job reds a PR for. Report
-    // each one loudly (still counted "via native fallback": the suite verdict
-    // is native's). A trap whose native re-run ALSO failed is a plain FAILED
-    // test — no wasm-specific noise for those.
     let native_code: std::collections::HashMap<&String, i32> =
         native_results.iter().map(|(f, c, _, _)| (f, *c)).collect();
     let diverged: Vec<&(String, String)> = trapped
@@ -392,10 +288,6 @@ pub fn cmd_test_fast(file: &str, no_check: bool, run_filter: Option<&str>, allow
         err(&format!("WASM TRAP {} (compiled for wasm, failed at runtime; native re-run PASSED — a wasm-only miscompile)", file));
         err_no_nl(detail);
     }
-    // The wasm COVERAGE ratchet's data feed (mission-critical arc): every
-    // file the wasm leg did not pass, one per line, so
-    // proofs/check-wasm-fallback.sh can diff the set against its shrink-only
-    // baseline. Names only under the flag — the summary line stays stable.
     if almide_base::env::flag("ALMIDE_FALLBACK_NAMES") {
         let mut sorted: Vec<String> = fallback.iter().filter(|f| !declared_native.contains(f)).cloned().collect();
         sorted.sort();
@@ -414,12 +306,6 @@ pub fn cmd_test_fast(file: &str, no_check: bool, run_filter: Option<&str>, allow
     if failed > 0 {
         std::process::exit(1);
     }
-    // A diverged trap FAILS the run even though the native re-run passed: it is
-    // a wasm-only miscompile signal, and the run was asked for the wasm target.
-    // Before #2205 this needed ALMIDE_TEST_STRICT_WASM, which nothing in CI or
-    // the scripts set — so this lane (the default `almide test`: wasm first,
-    // native fallback) passed over a diverged leg everywhere. ALMIDE_TEST_LAX_WASM
-    // is the documented opt-out (a gate bypass: announced on stderr when on).
     if !diverged.is_empty() {
         if almide_base::env::flag("ALMIDE_TEST_LAX_WASM") {
             err(&format!(
@@ -435,8 +321,6 @@ pub fn cmd_test_fast(file: &str, no_check: bool, run_filter: Option<&str>, allow
         }
     }
     err(&format!("All {} test file(s) passed", test_files.len() - skipped));
-    // A wasm wall routes the file to the native leg, so every discovered file
-    // was run somewhere but the ones declared off both legs of this host.
     finish_test_run(counts, test_files.len(), skipped, allow_no_tests);
 }
 
@@ -453,8 +337,6 @@ pub fn cmd_test_update_snapshots(file: &str, no_check: bool, run_filter: Option<
     super::verify::set_incomplete_routes_native(!wasm_only);
     let test_files: Vec<String> = discover_test_files(file);
     let program_args = test_harness_args(run_filter);
-    // In the private cache base (#4835): a fixed name in the shared temp
-    // dir could be created first by another user.
     let tmp_dir = super::private_path("wasm-test");
     std::fs::create_dir_all(&tmp_dir).ok();
 
@@ -479,21 +361,13 @@ pub fn cmd_test_update_snapshots(file: &str, no_check: bool, run_filter: Option<
     }
 }
 
-/// Rounds before the accept loop gives up on one file — a guard against a
-/// snapshot whose value changes on every run, which can never converge.
 const MAX_SNAPSHOT_ROUNDS: usize = 256;
 
-/// Why one file's accept loop stopped short of green.
 enum AcceptFailure {
-    /// A run failed for a reason other than snapshot drift (or never ran):
-    /// the transcript, for the ordinary structured report.
     Run(String),
-    /// A drifted snapshot could not be written; the failure and the reason
-    /// are already on stderr.
     Reported,
 }
 
-/// The per-file accept loop: `Ok(n)` after `n` rewrites and a green run.
 fn accept_snapshots_in_file(
     file: &str,
     tmp_dir: &std::path::Path,
@@ -529,8 +403,6 @@ fn accept_snapshots_in_file(
     )))
 }
 
-/// One run of a test file on the harness's lanes: `Ok((exit code, stdout+stderr))`,
-/// or `Err(transcript)` when the file does not compile (or walls under `wasm_only`).
 fn run_test_file_once(
     file: &str,
     tmp_dir: &std::path::Path,
@@ -538,8 +410,6 @@ fn run_test_file_once(
     no_check: bool,
     wasm_only: bool,
 ) -> Result<(i32, String), String> {
-    // The scratch layout (#1877) hands the wasm module path to the runner;
-    // the accept loop keeps its own per-invocation dir and mirrors the name.
     let wasm_path = tmp_dir.join(file.replace(['/', '.'], "_") + ".wasm");
     match compile_and_run_wasm_test(file, wasm_path, super::test_report::harness_filter(program_args)) {
         WasmTestOutcome::Pass { .. } | WasmTestOutcome::Empty { .. } => return Ok((0, String::new())),
@@ -574,11 +444,6 @@ pub fn cmd_test_json(file: &str, run_filter: Option<&str>, allow_no_tests: bool)
     let mut counts = TestCounts::default();
     let mut failed = 0usize;
 
-    // JSONL, one line per file, in sorted file order — a run is diffable
-    // against the next one. Each failing file also emits its per-assertion
-    // records ({name, file, line, expected, found, diff}); that is the shape
-    // the dojo harness reads, and the reason `--json` captures the child's
-    // output instead of letting it stream to the terminal (#1313).
     let scratch = std::sync::Arc::new(TestScratch::new());
     let compiled = compile_native_tests(&test_files, false, &scratch);
     for (test_file, built) in &compiled {
@@ -605,14 +470,9 @@ pub fn cmd_test_json(file: &str, run_filter: Option<&str>, allow_no_tests: bool)
             failures.iter().map(|f| f.to_json()).collect::<Vec<_>>().join(","),
         ));
     }
-    // No summary line on this lane — the records ARE the output — but the
-    // verdict still applies, so a `--json` consumer sees the same exit code:
-    // 1 when any file failed, exactly as `cmd_test` (#3449 — this lane used to
-    // report `"status":"fail"` in the payload and then exit 0).
     if failed > 0 {
         std::process::exit(1);
     }
-    // Nothing found, or a `--run` pattern that selected nothing (#4264).
     if counts.ran == 0 && !allow_no_tests {
         if !counts.found_nothing() {
             err(&no_test_matched(counts));
@@ -621,10 +481,6 @@ pub fn cmd_test_json(file: &str, run_filter: Option<&str>, allow_no_tests: bool)
     }
 }
 
-/// Whether every error a compile for one leg gave is the declared-targets refusal
-/// (E081 with its `declares it @targets(...)` note, #5149): the file calls a
-/// function its stdlib declaration keeps off that leg, and nothing else
-/// stopped it.
 pub(crate) fn refused_by_declaration(detail: &str) -> bool {
     let errors = detail.matches("error[").count();
     errors > 0 && errors == detail.matches("error[E081]").count() && errors == detail.matches("declares it `@targets(").count()

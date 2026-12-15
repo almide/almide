@@ -15,13 +15,13 @@ are retired; MIR still serves the native verified-renderer subset.
 
 25+ semantic transformation passes, each doing one thing, composed per target
 in `target.rs::build_pipeline`. The Rust pipeline (in order): UnifyVarTables →
-ListPatternLowering → LambdaTypeResolve → ConcretizeTypes → MeteredRegionDelegate → MeterCharge →
+ListPatternLowering → AsBinderSplit → LambdaTypeResolve → ConcretizeTypes → MeteredRegionDelegate → MeterCharge →
 PatternLiteralGuard → ResolveCalls → RegionWindow → BoxDeref → LICM → EggSaturation →
 MatrixShapeSpec → ConstFold → IntrinsicLowering → BorrowInsertion →
 OwnedSourceHoist → TailCallOpt → CaptureClone → CloneInsertion → MatchSubject → EffectInference →
 StdlibLowering → StreamFusion → ResultPropagation → BuiltinLowering →
 DecodeSlotHint → DecodeErrFrame → Peephole → RustLowering → FanLowering → NormalizeRuntimeCalls →
-IrLinkFlatten → SharedCellBorrow → VarStorage → RangeCountingVars → TopLetStorage → BorrowLowering →
+IrLinkFlatten → SharedCellBorrow → VarStorage → RangeCountingVars → TopLetStorage → CellPlaceOperands → BorrowLowering →
 SliceBinders → StrMapKey → ThreadShareMarks → InstanceFactory → BoxTakeLowering → StrViewRebind → HostFace → LoopAppenders
 
 - Each pass: `impl NanoPass { fn run(&self, program, target) -> PassResult }`

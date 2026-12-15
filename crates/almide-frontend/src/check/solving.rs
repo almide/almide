@@ -7,7 +7,9 @@ impl Checker {
     pub(super) fn solve_constraints(&mut self) {
         let constraints = std::mem::take(&mut self.constraints);
         self.errored_slots.clear();
+        let outside = self.letters.clone();
         for c in &constraints {
+            self.letters = c.letters.clone();
             if !self.unify_infer(&c.expected, &c.actual) {
                 self.note_errored_slots(c);
                 self.report_constraint_mismatch(c);
@@ -16,6 +18,8 @@ impl Checker {
                 self.report_type_budget_at(c.span, None);
             }
         }
+        self.letters = outside;
+        self.join_operands_found_late();
         self.apply_lambda_channel_defaults();
         for (slot, declared) in std::mem::take(&mut self.result_slot_defaults) {
             if is_inference_var(&resolve_ty(&slot, &self.uf)).is_some() {
@@ -73,6 +77,7 @@ impl Checker {
             .or_else(|| fallible_callback_shape_hint(&exp, &act))
             .or_else(|| arity_shape_hint(&exp, &act))
             .or_else(|| self.encode_into_hint(&exp, &act))
+            .or_else(|| self.anonymous_record_hint(&exp, &act))
         {
             Some(h) => h,
             None => Self::hint_with_conversion(mismatch_hint(&c.context), &exp, &act),
@@ -145,11 +150,106 @@ impl Checker {
         }
     }
 
+    pub(crate) fn number_literal(&mut self, ty: Ty) -> Ty {
+        Ty::TypeVar(almide_base::intern::sym(&format!("?{}", self.uf.fresh_number_literal(ty))))
+    }
+
+    pub(crate) fn is_number_literal(&self, ty: &Ty) -> bool {
+        is_inference_var(ty).is_some_and(|v| self.uf.is_number_literal(v.0))
+    }
+
+    pub(crate) fn unannotated_binding_ty(&self, value: &Ty) -> Ty {
+        let written = resolve_ty_keeping_literals(value, &self.uf);
+        if matches!(written, Ty::Fn { .. }) { written } else { super::types::resolve_ty_keeping_records(value, &self.uf) }
+    }
+
+    pub(crate) fn opened(&self, ty: &Ty) -> Ty {
+        let kept = super::types::resolve_ty_keeping_records(ty, &self.uf);
+        let Some(id) = is_inference_var(&kept) else { return kept };
+        match self.uf.resolve(id.0) {
+            Some(bound) if self.is_open_record_literal(id.0) => super::types::resolve_ty_keeping_records(bound, &self.uf),
+            _ => kept,
+        }
+    }
+
+    pub(crate) fn literal_beside_open(&self, a: &Ty, b: &Ty) -> Option<Ty> {
+        let open = |t: &Ty| matches!(resolve_ty(t, &self.uf), Ty::TypeVar(_));
+        match (self.is_number_literal(a), self.is_number_literal(b)) {
+            (true, false) if open(b) => Some(b.clone()),
+            (false, true) if open(a) => Some(a.clone()),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn join_number_literals(&mut self, a: &Ty, b: &Ty) {
+        let open = |t: &Ty| matches!(resolve_ty(t, &self.uf), Ty::TypeVar(_) | Ty::Unknown);
+        if open(a) || open(b) {
+            self.open_operands.push((a.clone(), b.clone()));
+        } else if self.is_number_literal(a) || self.is_number_literal(b) {
+            self.unify_infer(a, b);
+        }
+    }
+
+    fn keep_if_apart(&mut self, id: u32, existing: Ty, (found, found_is_expected): (&Ty, bool)) -> bool {
+        let agree = if found_is_expected { self.unify_infer(found, &existing) } else { self.unify_infer(&existing, found) };
+        if !agree {
+            self.uf.bind(id, existing);
+        }
+        agree
+    }
+
+    fn unify_number_literal(&mut self, id: u32, literal: &Ty, other: &Ty) -> bool {
+        if let Some(peer) = is_inference_var(other) {
+            match self.uf.resolve(peer.0).cloned() {
+                None => {
+                    self.uf.union(id, peer.0);
+                    return true;
+                }
+                Some(bound) if self.uf.is_number_literal(peer.0) => {
+                    if bound == *literal {
+                        self.uf.union(id, peer.0);
+                        return true;
+                    }
+                    return false;
+                }
+                Some(bound) => return self.unify_number_literal(id, literal, &bound),
+            }
+        }
+        let resolved = resolve_ty_keeping_literals(other, &self.uf);
+        if resolved != *other && is_inference_var(&resolved).is_some() {
+            return self.unify_number_literal(id, literal, &resolved);
+        }
+        if adopts_width(literal, &resolved) {
+            self.uf.settle_number_literal(id, resolved);
+            return true;
+        }
+        self.unify_infer(literal, &resolved)
+    }
+
     pub(crate) fn unify_infer(&mut self, a: &Ty, b: &Ty) -> bool {
+        for (side, other) in [(a, b), (b, a)] {
+            if let Some(v) = is_inference_var(side)
+                && self.uf.is_number_literal(v.0)
+                && let Some(literal) = self.uf.resolve(v.0).cloned()
+            {
+                if let Some(peer) = is_inference_var(other)
+                    && self.uf.find(peer.0) == self.uf.find(v.0)
+                {
+                    return true;
+                }
+                return self.unify_number_literal(v.0, &literal, other);
+            }
+        }
         match (is_inference_var(a), is_inference_var(b)) {
             (Some(ia), Some(ib)) => {
                 if self.uf.is_record_literal(ia.0) || self.uf.is_record_literal(ib.0) {
                     return self.union_record_literal(ia.0, ib.0);
+                }
+                if self.uf.find(ia.0) != self.uf.find(ib.0)
+                    && let (Some(x), Some(y)) = (self.uf.resolve(ia.0).cloned(), self.uf.resolve(ib.0).cloned())
+                    && !self.unify_infer(&x, &y)
+                {
+                    return false;
                 }
                 self.uf.union(ia.0, ib.0);
                 true
@@ -166,7 +266,7 @@ impl Checker {
                 let b_resolved = resolve_ty_keeping_literals(b, &self.uf);
                 if !self.uf.occurs(ia.0, &b_resolved) {
                     if let Some(existing) = self.uf.bind(ia.0, b_resolved.clone()) {
-                        self.unify_infer(&existing, &b_resolved);
+                        return self.keep_if_apart(ia.0, existing, (&b_resolved, false));
                     }
                 }
                 true
@@ -175,7 +275,7 @@ impl Checker {
                 let a_resolved = resolve_ty_keeping_literals(a, &self.uf);
                 if !self.uf.occurs(ib.0, &a_resolved) {
                     if let Some(existing) = self.uf.bind(ib.0, a_resolved.clone()) {
-                        self.unify_infer(&a_resolved, &existing);
+                        return self.keep_if_apart(ib.0, existing, (&a_resolved, true));
                     }
                 }
                 true
@@ -203,11 +303,16 @@ impl Checker {
         if literal_shape && self.foreign_opaque_record(&other).is_some() {
             return true;
         }
+        let shape = if literal_shape { self.record_shape_of(&other) } else { other.clone() };
         let ok = if literal_is_actual {
-            self.unify_infer(&other, &existing)
+            self.unify_infer(&shape, &existing)
         } else {
-            self.unify_infer(&existing, &other)
+            self.unify_infer(&existing, &shape)
         };
+        if ok && literal_shape && matches!(other, Ty::Record { .. }) && !self.uf.occurs(id, &other) {
+            self.uf.settle_record_literal(id, other);
+            return true;
+        }
         if ok
             && super::types::is_structural_record(&existing)
             && matches!(other, Ty::Named(..))
@@ -220,28 +325,80 @@ impl Checker {
 
     pub(crate) fn deferred_record_literal(&self, ty: &Ty) -> Option<Ty> {
         let id = is_inference_var(ty)?;
-        (self.uf.is_record_literal(id.0)
-            && self.uf.resolve(id.0).is_some_and(super::types::is_structural_record))
-            .then(|| ty.clone())
+        self.is_open_record_literal(id.0).then(|| ty.clone())
     }
 
     fn union_record_literal(&mut self, a: u32, b: u32) -> bool {
+        if self.uf.find(a) == self.uf.find(b) {
+            return true;
+        }
         let (ba, bb) = (self.uf.resolve(a).cloned(), self.uf.resolve(b).cloned());
+        let (a_open, b_open) = (self.is_open_record_literal(a), self.is_open_record_literal(b));
         self.uf.union(a, b);
         match (ba, bb) {
-            (Some(x), Some(y)) => self.unify_infer(&x, &y),
+            (Some(x), Some(y)) => {
+                let x = if b_open { self.record_shape_of(&x) } else { x };
+                let y = if a_open { self.record_shape_of(&y) } else { y };
+                self.unify_infer(&x, &y)
+            }
             _ => true,
+        }
+    }
+
+    fn is_open_record_literal(&self, id: u32) -> bool {
+        self.uf.is_record_literal(id) && self.uf.resolve(id).is_some_and(super::types::is_structural_record)
+    }
+
+    fn record_shape_of(&self, ty: &Ty) -> Ty {
+        if !matches!(ty, Ty::Named(..)) || self.foreign_opaque_record(ty).is_some() {
+            return ty.clone();
+        }
+        let shape = self.env.resolve_named(ty);
+        if super::types::is_structural_record(&shape) { shape } else { ty.clone() }
+    }
+
+    pub(crate) fn join_record_literals(&mut self, a: &Ty, b: &Ty) {
+        let holds_literal = |t: &Ty| {
+            let mut vars = Vec::new();
+            collect_inference_vars(&resolve_ty_keeping_literals(t, &self.uf), &mut vars);
+            vars.iter().filter_map(is_inference_var).any(|v| self.is_open_record_literal(v.0))
+        };
+        if holds_literal(a) || holds_literal(b) {
+            self.unify_infer(a, b);
         }
     }
 
     fn unify_structural(&mut self, a: &Ty, b: &Ty) -> bool {
         if *a == Ty::Unknown || *b == Ty::Unknown { return true; }
+        if let Some(out) = self.unify_type_parameter(a, b) { return out; }
         if let Some(out) = self.unify_composite(a, b) { return out; }
         if let Some(out) = self.unify_record_like(a, b) { return out; }
         if let Some(out) = self.unify_nominal(a, b) { return out; }
         if let Some(out) = self.unify_const_carrier(a, b) { return out; }
+        if is_numeric_scalar(a) && is_numeric_scalar(b) {
+            return same_number_type(a, b);
+        }
         a.compatible(b)
-            || (is_numeric_scalar(a) && is_numeric_scalar(b) && b.compatible(a))
+    }
+
+    fn unify_type_parameter(&self, expected: &Ty, actual: &Ty) -> Option<bool> {
+        let scoped = |t: &Ty| match t {
+            Ty::TypeVar(n) => self.letters.get(n),
+            _ => None,
+        };
+        if *expected == Ty::Never || *actual == Ty::Never {
+            return None;
+        }
+        let open = |t: &Ty| matches!(t, Ty::TypeVar(n) if !self.letters.contains_key(n));
+        match (scoped(expected), scoped(actual)) {
+            (None, None) => None,
+            _ if open(expected) || open(actual) => None,
+            (None, Some(Some(shape))) => {
+                let view = self.env.resolve_named(expected);
+                Some(matches!(view, Ty::OpenRecord { .. }) && view.compatible(shape))
+            }
+            _ => Some(false),
+        }
     }
 
     fn unify_composite(&mut self, a: &Ty, b: &Ty) -> Option<bool> {
@@ -301,13 +458,15 @@ impl Checker {
             (Ty::Named(na, _), Ty::Named(nb, _)) => self.unify_distinct_nominals(a, b, *na, *nb),
             (Ty::Named(_, _), _) => {
                 let resolved = self.env.resolve_named(a);
-                if resolved != *a { self.unify_infer(&resolved, b) }
+                if declared_beside_anonymous(&resolved, b) { false }
+                else if resolved != *a { self.unify_infer(&resolved, b) }
                 else if self.opaque_against_record(a, b) { false }
                 else { a.compatible(b) }
             }
             (_, Ty::Named(_, _)) => {
                 let resolved = self.env.resolve_named(b);
-                if resolved != *b { self.unify_infer(a, &resolved) }
+                if declared_beside_anonymous(&resolved, a) { false }
+                else if resolved != *b { self.unify_infer(a, &resolved) }
                 else if self.opaque_against_record(b, a) { false }
                 else { a.compatible(b) }
             }
@@ -322,6 +481,39 @@ impl Checker {
         (sig.ret == *exp).then(|| {
             let bare = n.as_str().rsplit('.').next().unwrap_or(n.as_str());
             format!("'{bare}' is not a {} — its `encode` builds one: pass `x.encode()`", exp.display())
+        })
+    }
+
+    fn anonymous_record_hint(&self, exp: &Ty, act: &Ty) -> Option<String> {
+        let (named, shape, declared_expected) = match (exp, act) {
+            (Ty::Named(..), Ty::Record { .. }) => (exp, act, true),
+            (Ty::Record { .. }, Ty::Named(..)) => (act, exp, false),
+            _ => {
+                let (es, as_) = (exp.children(), act.children());
+                if es.len() != as_.len() || std::mem::discriminant(exp) != std::mem::discriminant(act) {
+                    return None;
+                }
+                return es.into_iter().zip(as_).find_map(|(e, a)| self.anonymous_record_hint(e, a));
+            }
+        };
+        let declared = self.env.resolve_named(named);
+        if !declared_beside_anonymous(&declared, shape) {
+            return None;
+        }
+        if let (Ty::Record { fields: df }, Ty::Record { fields: sf }) = (&declared, shape)
+            && let Some(inner) = df.iter().find_map(|(n, d)| {
+                let (_, s) = sf.iter().find(|(m, _)| m == n)?;
+                if declared_expected { self.anonymous_record_hint(d, s) } else { self.anonymous_record_hint(s, d) }
+            })
+        {
+            return Some(inner);
+        }
+        let (name, written) = (named.display(), shape.display());
+        let open = written.strip_suffix(" }").map_or_else(|| written.clone(), |head| format!("{head}, .. }}"));
+        Some(if declared_expected {
+            format!("`{name}` is a declared record and `{written}` is a type of its own — build the value as `{name} {{ .. }}`, or annotate it `{name}`")
+        } else {
+            format!("`{name}` is a declared record and `{written}` is a type of its own — write `{name}` in the type, or `{open}` to take any record with these fields")
         })
     }
 
@@ -372,6 +564,10 @@ impl Checker {
     }
 }
 
+pub(crate) fn declared_beside_anonymous(declared: &Ty, other: &Ty) -> bool {
+    matches!((declared, other), (Ty::Record { .. }, Ty::Record { .. }))
+}
+
 pub(crate) fn distinct_declared_records(a: (almide_base::intern::Sym, &Ty), b: (almide_base::intern::Sym, &Ty)) -> bool {
     let bare = |n: almide_base::intern::Sym| n.as_str().rsplit('.').next().unwrap_or_default().to_string();
     matches!((a.1, b.1), (Ty::Record { .. }, Ty::Record { .. })) && bare(a.0) != bare(b.0)
@@ -386,6 +582,25 @@ pub(crate) fn collect_inference_vars(t: &Ty, out: &mut Vec<Ty>) {
     }
     for child in t.children() {
         collect_inference_vars(child, out);
+    }
+}
+
+fn same_number_type(a: &Ty, b: &Ty) -> bool {
+    a == b
+        || matches!(
+            (a, b),
+            (Ty::Int, Ty::Int64) | (Ty::Int64, Ty::Int) | (Ty::Float, Ty::Float64) | (Ty::Float64, Ty::Float)
+        )
+}
+
+fn adopts_width(literal: &Ty, slot: &Ty) -> bool {
+    match literal {
+        Ty::Int => matches!(
+            slot,
+            Ty::Int | Ty::Int8 | Ty::Int16 | Ty::Int32 | Ty::Int64 | Ty::UInt8 | Ty::UInt16 | Ty::UInt32 | Ty::UInt64
+        ),
+        Ty::Float => matches!(slot, Ty::Float | Ty::Float32 | Ty::Float64),
+        _ => false,
     }
 }
 

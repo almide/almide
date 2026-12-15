@@ -21,6 +21,13 @@ fn desugar_tail_effect_unwrap(
         IrExprKind::Block { .. } => {
             desugar_effect_unwrap_inner(tail, next_var, unit_main, ret_is_result)
         }
+        IrExprKind::Unwrap { expr } if !unit_main && unwraps_nested_carrier(&expr.ty, &tail.ty) => {
+            let v = VarId(*next_var);
+            *next_var += 1;
+            let cont = mk_at(tail, IrExprKind::Var { id: v }, tail.ty.clone());
+            let ok = IrPattern::Ok { inner: Box::new(IrPattern::Bind { var: v, ty: tail.ty.clone() }) };
+            build_unwrap_match((**expr).clone(), ok, cont, tail, next_var, false)
+        }
         IrExprKind::Unwrap { expr }
             if ret_is_result
                 && matches!(&expr.ty,
@@ -124,5 +131,17 @@ fn desugar_tail_effect_unwrap(
             })
         }
         _ => None,
+    }
+}
+
+fn unwraps_nested_carrier(operand: &almide_lang::types::Ty, value: &almide_lang::types::Ty) -> bool {
+    use almide_lang::types::constructor::TypeConstructorId as TC;
+    use almide_lang::types::Ty;
+    match (operand, value) {
+        (Ty::Applied(TC::Option, o), Ty::Applied(TC::Option, _)) => o.len() == 1 && &o[0] == value,
+        (Ty::Applied(TC::Result, o), Ty::Applied(TC::Result, v)) => {
+            o.len() == 2 && v.len() == 2 && &o[0] == value && o[1] == v[1]
+        }
+        _ => false,
     }
 }

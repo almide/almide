@@ -420,13 +420,11 @@ def probe(almide, src_path):
 # last ran this".
 #
 # 1 GiB: far above anything a 5-element receiver needs, below every edge that
-# sizes an allocation (`i32_max` = 2 GiB for a 1-byte element). The native leg
-# is NOT capped: RLIMIT_AS is unenforced on Darwin (setrlimit -> EINVAL, measured
-# 2026-09-21), so a native cap would split the local and CI verdicts; its bound
-# stays host availability at 2 GiB exactly as it already is at 4 GiB for every
-# declared `u32_max` row (#2387 item 2, open). The direction that flipped in
-# every recorded reading was the wasm leg, and that one is now pinned.
+# sizes an allocation (`i32_max` = 2 GiB for a 1-byte element).
 WASM_BUDGET_BYTES = 1 << 30
+
+NATIVE_BUDGET_BYTES = 8 << 30
+NATIVE_CAPPED = sys.platform == "linux"
 
 # The C-197 line, byte-exact: the ONLY abort a budget-pinned leg may take past
 # the budget. Anything else past it is a finding.
@@ -437,13 +435,18 @@ def _tool_env():
     return dict(os.environ, PATH="/opt/homebrew/bin:" + os.environ.get("PATH", ""))
 
 
-def _run(cmd, timeout=45):
+def cap_native():
+    import resource
+    resource.setrlimit(resource.RLIMIT_AS, (NATIVE_BUDGET_BYTES, NATIVE_BUDGET_BYTES))
+
+
+def _run(cmd, timeout=45, limit=None):
     try:
         # `errors="replace"`: a byte-level stdlib fn can print raw non-UTF-8 bytes,
         # and a decode crash in the harness would be indistinguishable from "no
         # divergence here" — the instrument must never lose a cell to its own I/O.
         p = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
-                           timeout=timeout, env=_tool_env())
+                           timeout=timeout, env=_tool_env(), preexec_fn=limit)
         return p.returncode, p.stdout, p.stderr
     except subprocess.TimeoutExpired:
         return "timeout", "", ""
@@ -459,7 +462,7 @@ def run_leg(almide, src_path, wasm, wasm_budget=WASM_BUDGET_BYTES):
     """
     src_path = Path(src_path)
     if not wasm:
-        return _run([almide, "run", str(src_path)])
+        return _run([almide, "run", str(src_path)], limit=cap_native if NATIVE_CAPPED else None)
     module = src_path.with_suffix(".wasm")
     rc, out, err = _run([almide, "build", str(src_path), "--target", "wasm", "-o", str(module)])
     if rc != 0:
@@ -545,7 +548,9 @@ def main():
         return 2
     if not args.skips_only:
         print(f"domain-edges: wasm leg pinned at wasm_budget_bytes={WASM_BUDGET_BYTES} "
-              f"(wasmtime CLI, -W max-memory-size); native leg uncapped", flush=True)
+              f"(wasmtime CLI, -W max-memory-size); native leg "
+              + (f"capped at native_budget_bytes={NATIVE_BUDGET_BYTES} (RLIMIT_AS)" if NATIVE_CAPPED
+                 else "uncapped on this platform: the ledger will refuse it"), flush=True)
 
     sigs = parse_stdlib(args.only, Path(args.stdlib) if args.stdlib else None)
     cells, skipped, retried_away, exercised, helpers = [], [], [], [], []
@@ -664,7 +669,7 @@ def main():
              # mismatch or an absence — an unpinned reading is an availability
              # reading (#2387), and it must not reach the ledger as a verdict.
              "wasm_budget_bytes": WASM_BUDGET_BYTES,
-             "native_budget": "uncapped",
+             "native_budget_bytes": NATIVE_BUDGET_BYTES if NATIVE_CAPPED else None,
              "edges": sorted(args.edge) if args.edge else "all"}, indent=2))
     return 1 if tally.get("DIVERGE") else 0
 

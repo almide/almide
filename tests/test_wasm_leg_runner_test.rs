@@ -1,13 +1,3 @@
-//! `almide test`'s wasm leg runs on the embedded host (#3046).
-//!
-//! It used to spawn the `wasmtime` CLI. Where that binary was missing (a fresh
-//! CI runner, a container) every file fell to the native fallback and the
-//! summary count was the only trace. For a package with heavy `[native-deps]`
-//! that looked like a hang. The leg now runs on the host every `almide` binary
-//! carries, the one `almide run --target wasm` uses. The CLI route stays
-//! reachable (`ALMIDE_TEST_WASM_RUNNER=wasmtime`), and when it cannot start, a
-//! one-line note names the cause once per run.
-
 use std::path::Path;
 use std::process::Command;
 
@@ -19,8 +9,6 @@ fn write(dir: &Path, name: &str, src: &str) {
     std::fs::write(dir.join(name), src).unwrap();
 }
 
-/// `almide test --target wasm <dir>` with `PATH` pointing at an empty
-/// directory: no `wasmtime` (or anything else) to spawn.
 fn test_wasm_without_path(dir: &Path, runner: Option<&str>) -> (bool, String) {
     let empty = dir.join("empty-path");
     std::fs::create_dir_all(&empty).unwrap();
@@ -61,11 +49,6 @@ fn a_leg_that_cannot_start_is_named_once_per_run() {
     assert!(out.contains(note), "the note names the cause and the file count:\n{out}");
 }
 
-/// The embedded host serves `env.set` from an overlay. It used to be
-/// process-wide, so in one `almide test` process a file's `env.set` leaked
-/// into every file that ran after it. Natively each test file is its own
-/// process. Two runs on ONE thread, in order: the second must not see the
-/// first's variable.
 #[test]
 fn env_set_does_not_leak_from_one_run_into_the_next() {
     let run = |src: &str| {

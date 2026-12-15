@@ -328,3 +328,9 @@
 # C-432: v1 refuses a user variant carrying a runtime-backed payload; the structural leg renders it.
 # Found under #4230 (closed by the integration merge); #4189 owns the MIR rung walls that batch added.
 spec/wasm_cross/runtime_backed_variant_repr.almd :: main  # #4189
+
+# (2026-12-14, #5396) the one-iteration while model dropped a push into an outer list and
+# still counted the function as lowered. It now walls it (WhileHeapAccumulator), so the
+# C-101 fixture, which pushes each map into an outer list, is counted as walled: it was
+# miscounted, not newly unsupported. #5399 owns lowering the accumulation.
+spec/wasm_cross/list_of_maps_loop_build.almd :: main  # #5399

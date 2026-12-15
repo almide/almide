@@ -350,6 +350,7 @@ pub(crate) fn lower_fn(
             em.emit_det_charge_const(1);
         }
         em.prejudge_frame_stores(body);
+        let mut handed: Option<u32> = None;
         match (ret, effect_raw) {
             (None, _) => em.lower_stmt_expr(body)?,
             (Some(want), None) => {
@@ -360,10 +361,7 @@ pub(crate) fn lower_fn(
                     em.witness_tail_owned();
                 }
                 if em.rc_droppable(want) && !owned_tail {
-                    em.rc_inc_top();
-                    if em.witness.is_some() {
-                        em.witness_tail_var(crate::rc_ownership::rc_tail(body));
-                    }
+                    hand_over_tail(&mut em, body, &mut handed);
                 }
             }
             (Some(want), Some(raw)) => {
@@ -377,10 +375,7 @@ pub(crate) fn lower_fn(
                         em.witness_tail_owned();
                     }
                     if em.rc_droppable(raw) && !owned_tail {
-                        em.rc_inc_top();
-                        if em.witness.is_some() {
-                            em.witness_tail_var(crate::rc_ownership::rc_tail(body));
-                        }
+                        hand_over_tail(&mut em, body, &mut handed);
                     }
                 }
                 em.wrap_ok(raw, want)?;
@@ -390,6 +385,9 @@ pub(crate) fn lower_fn(
         release_top_lets_for_measurement(&mut em, in_main, top_lets, ctx);
         let plan = em.exit_plan(crate::exit_plan::Continuation::ReturnSuccess);
         em.emit_exit(&plan);
+        if let Some(p) = handed {
+            em.tail_consumed.remove(&p);
+        }
         release_runtime_blocks_for_measurement(&mut em, in_main);
         em.rc_owned.clear();
         if let (Some(w), Some(name)) = (em.witness.take(), &witness_name) {
@@ -540,6 +538,33 @@ fn arm_witness(
         }
     }
     em.witness = Some(w);
+}
+
+fn handed_param(em: &Emitter<'_>, body: &IrExpr) -> Option<u32> {
+    let almide_ir::IrExprKind::Var { id } = &crate::rc_ownership::rc_tail(body).kind else { return None };
+    if em.metered || em.cells.contains(id) {
+        return None;
+    }
+    let (idx, _) = *em.locals.get(id)?;
+    (em.rc_frame_params.contains(&idx) && !em.rc_owned.contains(&idx) && !em.arm_rests.locals().any(|l| l == idx) && !em.tail_consumed.contains(&idx))
+        .then_some(idx)
+}
+
+fn hand_over_tail(em: &mut Emitter<'_>, body: &IrExpr, handed: &mut Option<u32>) {
+    if let Some(p) = handed_param(em, body) {
+        if let Some(w) = em.witness.as_mut() {
+            if !w.move_local(p) {
+                w.poison();
+            }
+        }
+        em.tail_consumed.insert(p);
+        *handed = Some(p);
+        return;
+    }
+    em.rc_inc_top();
+    if em.witness.is_some() {
+        em.witness_tail_var(crate::rc_ownership::rc_tail(body));
+    }
 }
 
 fn param_is_owned(param_owned: &Option<Vec<bool>>, k: usize) -> bool {

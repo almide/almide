@@ -93,11 +93,14 @@ impl Checker {
         let judged = matches!(op.as_str(), "+" | "-" | "*" | "/" | "%" | "^" | "<" | ">" | "<=" | ">=");
         let diags_before = self.diagnostics.len();
         let operands = (lt.clone(), rt.clone());
+        if matches!(op.as_str(), "+" | "-" | "*" | "/" | "%" | "^") {
+            self.join_number_literals(&lt, &rt);
+        }
         let ty = match op.as_str() {
             "+" => {
                 let lc = resolve_ty(&lt, &self.uf);
                 let rc = resolve_ty(&rt, &self.uf);
-                self.infer_plus_op(&lc, &rc, lt, left, right)
+                self.infer_plus_op(&lc, &rc, (lt, rt), left, right)
             }
             "-" | "*" | "/" | "%" | "^" => self.infer_binop_arith(op, &lt, &rt, left, right),
             "++" => {
@@ -120,8 +123,7 @@ impl Checker {
         if !self.env.auto_unwrap || !matches!(operand.kind, ExprKind::Call { .. }) {
             return t;
         }
-        let resolved = resolve_ty(&t, &self.uf);
-        match resolved.result_ok_ty() {
+        match self.opened(&t).result_ok_ty() {
             Some(ok) => {
                 self.deferred_implicit_prop_checks.push((t, operand.span, "of this operand", true, false));
                 ok
@@ -351,7 +353,15 @@ impl Checker {
                 lc
             } else if lc.compatible(&rc) && is_sized_scalar(&lc) {
                 lc
-            } else if lc == Ty::Float || rc == Ty::Float { Ty::Float } else { lt.clone() }
+            } else if let Some(t) = self.literal_beside_open(lt, rt) {
+                t
+            } else if lc != rc && (lc == Ty::Float || rc == Ty::Float) {
+                Ty::Float
+            } else if self.is_number_literal(lt) {
+                rt.clone()
+            } else {
+                lt.clone()
+            }
         }
     }
 

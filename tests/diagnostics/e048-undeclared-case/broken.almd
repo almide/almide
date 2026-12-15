@@ -1,0 +1,6 @@
+fn name(n: Int) -> String = match n {
+  Zero => "zero",
+  _ => "other",
+}
+
+fn main() -> Unit = println("${name(1)}")

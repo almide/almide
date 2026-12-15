@@ -1,36 +1,7 @@
-//! E008, generalized (ADR-0020 §3, #2697): no `var` is reachable from a body
-//! that runs concurrently.
-//!
-//! A **site** is one argument expression in a *concurrent slot*: an arm of a
-//! `fan { … }` block (and of the `fan.settle` / `fan.race` / `fan.bounded` /
-//! `fan.timeout` block forms), every fn-valued argument of a `fan.<op>(…)`
-//! call, a stdlib parameter named by `@concurrent(param, …)` (the `http`
-//! handler slots), and — by inference — a parameter of a user fn that flows
-//! into one of those (§3.1, "slot inference through user wrappers").
-//!
-//! The **executable closure** `X(E)` of a site (§3.2) is walked here: the
-//! site's own body, every unfolded lambda in it, the bodies of the top-level
-//! fns it names, and the unfolded lambdas and named fns of the `let`s it
-//! reads. A lambda is *folded* into the body around it when it is a direct
-//! argument of a non-concurrent stdlib call (`list.map` and the like), which
-//! runs it before returning and never stores it.
-//!
-//! A site **reaches** a `var` when a body in `X(E)` names (reads or writes) a
-//! `var` declared outside that body (§3.3). A `let` copy taken outside the
-//! site is a snapshot: the var read in its initializer is not a reach.
-//!
-//! The analysis is purely syntactic plus scope resolution, so it runs on the
-//! AST of any program. Facts that cross a module boundary — a fn's inferred
-//! concurrent slots and whether its body reaches a `var` — are computed once
-//! over the resolved module set ([`module_summaries`]) and carried in the
-//! type environment, so a dependency's fn that touches its own top-level
-//! `var` makes a downstream handler that calls it fail with a witness naming
-//! that fn.
-
 use std::collections::{HashMap, HashSet};
 
 use almide_base::intern::{sym, Sym};
-use almide_lang::ast::{self, Decl, Expr, ExprKind, Pattern, Program, Span, Stmt};
+use almide_lang::ast::{self, Decl, Expr, ExprKind, Pattern, PlaceStep, Program, Span, Stmt};
 
 #[path = "concurrent_reach_closed.rs"]
 mod closed;
@@ -42,10 +13,6 @@ pub use shape::may_have_sites;
 mod escape;
 pub(crate) use escape::EscapeFinding;
 
-/// The surface a `fan.<op>` call is written as: `__any_block` is the
-/// parser's spelling of `fan.any { … }`. Every `fan.<op>` is a concurrency
-/// primitive, so every fn-valued argument of one is a concurrent slot — a
-/// name list here would leave an op it does not hold unchecked (#4903).
 fn fan_surface(op: &str) -> String {
     match op {
         "__any_block" => "fan.any".to_string(),
@@ -135,11 +102,7 @@ pub struct World<'a> {
 #[derive(Clone, Copy)]
 enum Bind<'a> {
     Var { body: u32 },
-    /// A binding whose value is `init` — followed as a snapshot.
     Let { body: u32, init: &'a Expr },
-    /// A parameter of the top-level fn being discovered (`index`, `lam`
-    /// None), parameter `index` of the lambda with expression id `lam`, or a
-    /// pattern binder (`index` None).
     Param { index: Option<usize>, fn_typed: bool, lam: Option<u32> },
 }
 
@@ -156,16 +119,10 @@ struct TopFn<'a> {
     attrs: &'a [ast::Attribute],
 }
 
-/// Mode of the walk: discovering sites in a fn body, or collecting the
-/// reaches of one site's executable closure.
 #[derive(Clone, Copy)]
 enum Mode {
     Discover,
-    /// `body` is the body being walked; `live` is false while evaluating a
-    /// `let` initializer outside the site (a var read there is a snapshot).
     Reach { body: u32, live: bool },
-    /// Collecting the free locals of an `http.serve` app (ADR-0020 §5.2):
-    /// a name bound below scope index `base` is a local of the enclosing fn.
     Closed { base: usize },
 }
 
@@ -208,19 +165,9 @@ pub struct Analyzer<'a> {
     closure_hits: Vec<(Sym, Option<Span>)>,
 }
 
-/// What one pass over the program's syntax rules out before the walk (#3340).
-/// Both flags are conservative: `false` is a proof, `true` only "maybe".
 #[derive(Clone, Copy, Default)]
 struct Shape {
-    /// A `fan` form, a declared `@concurrent` fn, or a name that can resolve
-    /// to a callee with concurrent slots appears. When false no argument of
-    /// the program sits in a concurrent slot, so slot inference infers
-    /// nothing and discovery records nothing.
     may_have_sites: bool,
-    /// A `var` (top-level or local) is declared, a `fan` form appears (the
-    /// AST visitor is shallow in those), or a module this program reads
-    /// facts from has a fn that reaches a `var`. When false no body of the
-    /// program reaches a `var`: every fn's reach is None.
     may_reach: bool,
 }
 
@@ -265,7 +212,6 @@ impl<'a> Analyzer<'a> {
                 _ => {}
             }
         }
-        // A `@concurrent(p)` a program declares itself is a declared slot.
         for (name, f) in &a.fns {
             let declared = declared_slots_of(f.attrs, f.params);
             if !declared.is_empty() {
@@ -278,12 +224,8 @@ impl<'a> Analyzer<'a> {
         a
     }
 
-    /// Run slot inference to a fixpoint, then collect every site that
-    /// reaches a `var`, and every `http.serve` app that reads a local.
     pub(crate) fn run(mut self, prog: &'a Program) -> (Vec<Finding>, Vec<ClosureFinding>, Vec<EscapeFinding>) {
         if !self.shape.may_have_sites {
-            // No site: nothing to infer and nothing to record (`Shape`).
-            // `http.serve` has a declared slot, so its call is a site too.
             return (self.findings, self.closure_findings, self.escape_findings);
         }
         self.infer_slots(prog);
@@ -320,8 +262,6 @@ impl<'a> Analyzer<'a> {
                 (n, FnSummary { slots, reach })
             })
             .collect();
-        // A top-level `let` bound to a fn value (`let run = (f) => fan.map(xs, f)`)
-        // is named from another module like a fn (#4903).
         let lets: Vec<(Sym, &'a Expr)> = self.top_lets.iter().map(|(n, e)| (*n, *e)).collect();
         for (n, init) in lets {
             if out.contains_key(&n) {
@@ -349,8 +289,6 @@ impl<'a> Analyzer<'a> {
                 }
                 Decl::TopLet { value, .. } => {
                     self.current_fn = None;
-                    // A `let` initializer may name a fn with a concurrent slot:
-                    // the binding is then an alias, held to the callee rule.
                     self.walk_unchecked(value, &mut scope, Mode::Discover);
                 }
                 Decl::Test { body, .. } => {
@@ -368,8 +306,6 @@ impl<'a> Analyzer<'a> {
         self.next_body
     }
 
-    // ── Name resolution ─────────────────────────────────────────────────
-
     fn module_of_alias(&self, alias: Sym) -> Option<Sym> {
         self.w.aliases.get(&alias).copied()
     }
@@ -378,7 +314,6 @@ impl<'a> Analyzer<'a> {
         self.w.ext.contains_key(&m) || !almide_lang::stdlib_info::is_stdlib_module(m.as_str())
     }
 
-    /// A dotted member chain (`a.b.c`) spelled as a module path, if it is one.
     fn member_path(e: &Expr) -> Option<String> {
         match &e.kind {
             ExprKind::Ident { name } => Some(name.to_string()),
@@ -391,9 +326,6 @@ impl<'a> Analyzer<'a> {
         self.resolve_callee_at(callee, scope, 0)
     }
 
-    /// The callee `callee` names. A `let` alias of a fn or a lambda is
-    /// followed to what it was bound to (#4903, rule (b)): `let g = w; g(x)`
-    /// is a call of `w`.
     fn resolve_callee_at(&self, callee: &Expr, scope: &Scope<'a>, depth: u32) -> Callee {
         if depth > 8 {
             return Callee::Unknown;
@@ -407,7 +339,6 @@ impl<'a> Analyzer<'a> {
         }
     }
 
-    /// `resolve_callee_at` for a bare name.
     fn resolve_ident_callee(&self, name: Sym, scope: &Scope<'a>, depth: u32) -> Callee {
         if let Some(b) = lookup(scope, name) {
             match b {
@@ -425,7 +356,6 @@ impl<'a> Analyzer<'a> {
         }
     }
 
-    /// `resolve_callee_at` for `object.field`.
     fn resolve_member_callee(&self, object: &Expr, field: Sym, scope: &Scope<'a>) -> Callee {
         if let ExprKind::Ident { name } = &object.kind {
             if lookup(scope, *name).is_none() && !self.fns.contains_key(name) {
@@ -445,12 +375,8 @@ impl<'a> Analyzer<'a> {
                 return self.module_callee(m, field);
             }
         }
-        // A method call on a value (UFCS): a local fn of that name,
-        // whose first argument is the receiver, else a stdlib method.
         match self.method_fn(field) {
             Some(f) => Callee::Ufcs(f),
-            // A stdlib fn of that name declaring `@concurrent`, called
-            // as a method: its slots count from the receiver.
             None => match stdlib_method_module(field.as_str()) {
                 Some(m) => Callee::StdlibMethod(sym(m), field),
                 None => Callee::Method,
@@ -458,9 +384,6 @@ impl<'a> Analyzer<'a> {
         }
     }
 
-    /// What a `let` bound to `init` names when called: a fn or lambda it
-    /// aliases, else an unknown value. A member is followed only when it is
-    /// module-qualified — a record field is a value.
     fn resolve_alias(&self, init: &Expr, scope: &Scope<'a>, depth: u32) -> Callee {
         let c = match &peel_paren(init).kind {
             ExprKind::Member { object, field } => self.module_member(object, *field, scope).unwrap_or(Callee::Value),
@@ -476,8 +399,6 @@ impl<'a> Analyzer<'a> {
         if self.fns.contains_key(&field) {
             return Some(field);
         }
-        // No dotted (`Type.method`) fn in this program: nothing can match the
-        // suffix scan below, so skip building it per method call.
         if !self.has_dotted_fns {
             return None;
         }
@@ -498,7 +419,6 @@ impl<'a> Analyzer<'a> {
         }
     }
 
-    /// The concurrent slots of a call, as (argument index, kind).
     fn call_slots(&self, callee: &Callee, args: &[&'a Expr], scope: &Scope<'a>) -> Vec<(usize, SlotKind)> {
         match callee {
             Callee::Fan(op) => {
@@ -518,9 +438,6 @@ impl<'a> Analyzer<'a> {
                 declared
                     .into_iter()
                     .map(|i| {
-                        // An `@instance_closed` slot is a serve surface's
-                        // app (E095): what decides it is the declaration.
-                        // The other `http` slots are handlers by wording.
                         let kind = if closed.contains(&i) {
                             SlotKind::Handler { surface: surface.clone(), closed: true }
                         } else if m.as_str() == "http" {
@@ -552,8 +469,6 @@ impl<'a> Analyzer<'a> {
         self.looks_fn_valued(e, scope, 0)
     }
 
-    /// The syntactic fallback when no type is known: a lambda, a list of
-    /// fn values, or a name bound to one.
     fn looks_fn_valued(&self, e: &Expr, scope: &Scope<'a>, depth: u32) -> bool {
         if depth > 8 {
             return false;
@@ -575,7 +490,6 @@ impl<'a> Analyzer<'a> {
         }
     }
 
-    /// Whether a lambda argument of this call is folded into the body around it.
     fn folds(&self, callee: &Callee, index: usize) -> bool {
         match callee {
             Callee::Stdlib(m, f) | Callee::StdlibMethod(m, f) => {
@@ -587,8 +501,6 @@ impl<'a> Analyzer<'a> {
         }
     }
 
-    // ── The walk ────────────────────────────────────────────────────────
-
     fn walk(&mut self, e: &'a Expr, scope: &mut Scope<'a>, mode: Mode) {
         if matches!(mode, Mode::Discover) && self.record {
             self.check_escape(e, scope);
@@ -596,9 +508,6 @@ impl<'a> Analyzer<'a> {
         self.walk_unchecked(e, scope, mode);
     }
 
-    /// [`Self::walk`] without holding `e` itself to the callee rule (#4903):
-    /// for a callee and a `let` initializer, the two places a fn with a
-    /// concurrent slot may be named. A parenthesized one is looked through.
     fn walk_unchecked(&mut self, e: &'a Expr, scope: &mut Scope<'a>, mode: Mode) {
         match &e.kind {
             ExprKind::Paren { expr } => self.walk_unchecked(expr, scope, mode),
@@ -693,7 +602,6 @@ impl<'a> Analyzer<'a> {
                 self.site(mapper, kind, None, scope, mode);
             }
             ExprKind::Member { object, field } => {
-                // `m.f` naming another module's fn as a value
                 if let ExprKind::Ident { name } = &object.kind {
                     if lookup(scope, *name).is_none() {
                         if let Some(m) = self.module_of_alias(*name) {
@@ -785,7 +693,6 @@ impl<'a> Analyzer<'a> {
         scope.truncate(mark);
     }
 
-    /// A statement list; its bindings stay in `scope` (the caller truncates).
     fn stmts(&mut self, stmts: &'a [Stmt], scope: &mut Scope<'a>, mode: Mode) {
         let body = mode_body(mode);
         for s in stmts {
@@ -806,7 +713,6 @@ impl<'a> Analyzer<'a> {
                 }
                 Stmt::GuardLet { name, scrutinee, else_, mutable, fail, .. } => {
                     self.walk(scrutinee, scope, mode);
-                    // #4543: `else err(e) => …` binds `e` for the else only.
                     let mark = scope.len();
                     for n in fail.iter().flat_map(pattern_binders) {
                         scope.push((n, Bind::Let { body, init: scrutinee }));
@@ -823,13 +729,19 @@ impl<'a> Analyzer<'a> {
                     self.name_ref(*name, *span, scope, mode);
                     self.walk(value, scope, mode);
                 }
-                Stmt::IndexAssign { target, index, value, span, .. } => {
+                Stmt::IndexAssign { target, path, index, value, span } => {
                     self.name_ref(*target, *span, scope, mode);
+                    for e in path.iter().filter_map(PlaceStep::index) {
+                        self.walk(e, scope, mode);
+                    }
                     self.walk(index, scope, mode);
                     self.walk(value, scope, mode);
                 }
-                Stmt::FieldAssign { target, value, span, .. } => {
+                Stmt::FieldAssign { target, path, value, span, .. } => {
                     self.name_ref(*target, *span, scope, mode);
+                    for e in path.iter().filter_map(PlaceStep::index) {
+                        self.walk(e, scope, mode);
+                    }
                     self.walk(value, scope, mode);
                 }
                 Stmt::Guard { cond, else_, .. } => {
@@ -854,7 +766,6 @@ impl<'a> Analyzer<'a> {
         }
         let inner = match mode {
             Mode::Reach { body: b, live } if folded => Mode::Reach { body: b, live },
-            // An unfolded lambda is its own body, and it may be called: live.
             Mode::Reach { .. } => Mode::Reach { body: self.fresh_body(), live: true },
             Mode::Discover | Mode::Closed { .. } => mode,
         };
@@ -864,7 +775,6 @@ impl<'a> Analyzer<'a> {
 
     fn call(&mut self, callee: &'a Expr, args: &[&'a Expr], scope: &mut Scope<'a>, mode: Mode) {
         let resolved = self.resolve_callee(callee, scope);
-        // A UFCS call `x.f(a)` is `f(x, a)`: the receiver is argument 0.
         let with_receiver: Vec<&'a Expr>;
         let args = match (&resolved, &peel_paren(callee).kind) {
             (Callee::Ufcs(_) | Callee::StdlibMethod(..), ExprKind::Member { object, .. }) => {
@@ -873,7 +783,6 @@ impl<'a> Analyzer<'a> {
             }
             _ => args,
         };
-        // The callee itself: a name reference (a fn body joins `X`).
         match &peel_paren(callee).kind {
             ExprKind::Member { object, .. } => {
                 if matches!(resolved, Callee::Ext(..)) {
@@ -881,7 +790,6 @@ impl<'a> Analyzer<'a> {
                         self.ext_ref(m, f, mode);
                     }
                 } else if matches!(resolved, Callee::Ufcs(_)) {
-                    // The receiver is walked as argument 0; the fn as a callee.
                     if let Callee::Ufcs(f) = resolved {
                         self.name_ref(f, callee.span, scope, mode);
                     }
@@ -923,11 +831,9 @@ impl<'a> Analyzer<'a> {
         }
     }
 
-    /// One argument in a concurrent slot.
     fn site(&mut self, e: &'a Expr, kind: SlotKind, wrapper: Option<String>, scope: &mut Scope<'a>, mode: Mode) {
         match mode {
             Mode::Reach { .. } => {
-                // Inside another site's closure an arm is its own body.
                 let inner = Mode::Reach { body: self.fresh_body(), live: true };
                 self.walk(e, scope, inner);
             }
@@ -946,16 +852,11 @@ impl<'a> Analyzer<'a> {
                     self.check_served_app(e, &kind, wrapper.as_deref(), scope);
                     self.check_site(e, kind, wrapper, scope);
                 }
-                // Sites nested inside the argument are discovered too.
                 self.walk(e, scope, Mode::Discover);
             }
         }
     }
 
-    /// `Some((None, i))` when the argument, after following `let`s, is
-    /// parameter `i` of the enclosing top-level fn: the slot moves to that
-    /// fn's callers. `Some((Some(id), i))` when it is parameter `i` of the
-    /// lambda `id` (#4903): the slot moves to that lambda's direct callers.
     fn flows_from_param(&self, e: &'a Expr, scope: &Scope<'a>, depth: u32) -> Option<(Option<u32>, usize)> {
         if depth > 8 {
             return None;
@@ -994,15 +895,12 @@ impl<'a> Analyzer<'a> {
         self.walk(e, scope, Mode::Reach { body, live: true });
         let reached = std::mem::replace(&mut self.reached, saved);
         for w in reached {
-            // One diagnostic per var: the first (most direct) site names it,
-            // and declaring it otherwise fixes every site that reaches it.
             if self.reported.insert((w.var, w.var_module)) {
                 self.findings.push(Finding { kind: kind.clone(), wrapper: wrapper.clone(), span: e.span, witness: w });
             }
         }
     }
 
-    /// A reference to `name` (read or write) in the current mode.
     fn name_ref(&mut self, name: Sym, span: Option<Span>, scope: &mut Scope<'a>, mode: Mode) {
         if let Mode::Closed { base } = mode {
             self.closed_ref(name, span, scope, base);
@@ -1071,7 +969,6 @@ impl<'a> Analyzer<'a> {
         }
     }
 
-    /// Whether top-level fn `name`'s body, as a body in `X`, reaches a var.
     fn fn_reach(&mut self, name: Sym) -> Option<Witness> {
         if let Some(r) = self.fn_memo.get(&name) {
             return r.clone();
@@ -1093,7 +990,6 @@ impl<'a> Analyzer<'a> {
             .map(|p| (p.name, Bind::Param { index: None, fn_typed: (self.w.type_is_fn)(&p.ty), lam: None }))
             .collect();
         let b = self.fresh_body();
-        // The fn's own vars are per invocation: they belong to body `b`.
         self.walk(body, &mut scope, Mode::Reach { body: b, live: true });
         let found = std::mem::replace(&mut self.reached, saved);
         self.visited_inits = saved_inits;
@@ -1124,21 +1020,15 @@ enum Callee {
     Fan(Sym),
     Stdlib(Sym, Sym),
     Local(Sym),
-    /// A local fn called by UFCS (`x.f(a)` = `f(x, a)`).
     Ufcs(Sym),
-    /// A lambda, named directly or through `let` aliases, by expression id.
     Lambda(u32),
     Ext(Sym, Sym),
-    /// A method call `x.f(a)` where stdlib `m.f` declares `@concurrent`.
     StdlibMethod(Sym, Sym),
-    /// A method call on a value, resolved to no local fn: a stdlib method.
     Method,
-    /// A local closure value.
     Value,
     Unknown,
 }
 
-/// `e` with its parentheses looked through.
 fn peel_paren(e: &Expr) -> &Expr {
     match &e.kind {
         ExprKind::Paren { expr } => peel_paren(expr),
@@ -1146,8 +1036,6 @@ fn peel_paren(e: &Expr) -> &Expr {
     }
 }
 
-/// The call a pipe's right side applies: `x |> f(y)!` parses as a pipe into
-/// `Unwrap(f(y))`, and the piped value is still `f`'s first argument.
 fn pipe_call(right: &Expr) -> &Expr {
     match &right.kind {
         ExprKind::Unwrap { expr } | ExprKind::Try { expr } | ExprKind::ToOption { expr }
@@ -1200,10 +1088,6 @@ pub(crate) fn pattern_binders(p: &Pattern) -> Vec<Sym> {
     out
 }
 
-/// Every name that may be written: an assignment target, or an identifier
-/// passed directly as a call argument (a `mut` parameter may write it). A
-/// module's summary is made before its bodies are inferred, so a capitalized
-/// `var` is still a `TypeName` node here.
 fn collect_written(e: &Expr, out: &mut HashSet<Sym>) {
     ast::visit_expr(e, &mut |x| match &x.kind {
         ExprKind::Call { args, .. } => {
@@ -1238,11 +1122,8 @@ fn collect_written_stmts(stmts: &[Stmt], out: &mut HashSet<Sym>) {
     }
 }
 
-/// The parameter indices a fn's `@concurrent(p, …)` attribute names.
 fn declared_slots_of(attrs: &[ast::Attribute], params: &[ast::Param]) -> Vec<usize> {
     let mut out = params_named_by(attrs, params, "concurrent");
-    // An instance-closed slot is a concurrent slot too (its app runs in
-    // several instances), whether or not `@concurrent` names it again.
     for i in params_named_by(attrs, params, "instance_closed") {
         if !out.contains(&i) {
             out.push(i);
@@ -1251,9 +1132,6 @@ fn declared_slots_of(attrs: &[ast::Attribute], params: &[ast::Param]) -> Vec<usi
     out
 }
 
-/// The parameter indices `@<attr>(p, …)` names, in declaration order. A name
-/// that is no parameter of the fn is a malformed stdlib declaration:
-/// `every_stdlib_slot_attribute_names_a_parameter` refuses it.
 fn params_named_by(attrs: &[ast::Attribute], params: &[ast::Param], attr: &str) -> Vec<usize> {
     let mut out = Vec::new();
     for a in attrs.iter().filter(|a| a.name.as_str() == attr) {
@@ -1273,10 +1151,6 @@ fn params_named_by(attrs: &[ast::Attribute], params: &[ast::Param], attr: &str) 
     out
 }
 
-/// Every bundled stdlib module's `@concurrent` declarations: module → fn →
-/// declared slot indices. Only modules that declare at least one slot have an
-/// entry. Built once; read without a lock on every call the walk resolves to
-/// the stdlib (#3340: the per-call lock and key allocation showed in profiles).
 fn stdlib_slot_table() -> &'static HashMap<&'static str, HashMap<String, Vec<usize>>> {
     use std::sync::OnceLock;
     static TABLE: OnceLock<HashMap<&'static str, HashMap<String, Vec<usize>>>> = OnceLock::new();
@@ -1305,7 +1179,6 @@ fn stdlib_slot_table() -> &'static HashMap<&'static str, HashMap<String, Vec<usi
     })
 }
 
-/// The bundled stdlib module declaring `@concurrent` on a fn named `func`.
 fn stdlib_method_module(func: &str) -> Option<&'static str> {
     let mut hits: Vec<&'static str> = stdlib_slot_table()
         .iter()
@@ -1316,11 +1189,6 @@ fn stdlib_method_module(func: &str) -> Option<&'static str> {
     hits.first().copied()
 }
 
-/// Every bundled stdlib fn's `@instance_closed` slots (E095): module → fn →
-/// slot indices. The app of a serve surface runs in several instances (one
-/// per worker natively, one per request on a wasi:http export host), so its
-/// argument may read no local of the fn that passes it — a property of the
-/// declaration, not of the surface's name.
 fn stdlib_closed_table() -> &'static HashMap<&'static str, HashMap<String, Vec<usize>>> {
     use std::sync::OnceLock;
     static TABLE: OnceLock<HashMap<&'static str, HashMap<String, Vec<usize>>>> = OnceLock::new();
@@ -1386,11 +1254,6 @@ pub fn stdlib_declared_slots(module: &str, func: &str) -> Vec<usize> {
     stdlib_slot_table().get(module).and_then(|t| t.get(func)).cloned().unwrap_or_default()
 }
 
-/// The names a call's head can spell to land on a callee with concurrent
-/// slots: `fan`, and every bundled stdlib module whose source mentions
-/// `@concurrent`. A text match, not a parse — a superset, which is all the
-/// pre-scan needs — and interned, so the scan compares integers per
-/// identifier instead of resolving each one to its text.
 fn slot_heads() -> &'static [Sym] {
     use std::sync::OnceLock;
     static HEADS: OnceLock<Vec<Sym>> = OnceLock::new();
@@ -1413,8 +1276,6 @@ pub fn module_summaries(
 ) -> Summaries {
     let mut ext: Summaries = HashMap::new();
     let no_type = |_: &Expr| -> Option<bool> { None };
-    // The modules each module's analysis can read facts of: every `ext`
-    // lookup starts from a value of its alias or direct-import map (#3340).
     let deps: Vec<Vec<Sym>> = modules
         .iter()
         .map(|(_, _, aliases, direct)| {
@@ -1424,10 +1285,6 @@ pub fn module_summaries(
             d
         })
         .collect();
-    // The `ext` the previous round ran against. A module none of whose deps'
-    // facts moved since then would compute exactly what it computed last
-    // round — which is its entry in the current `ext` — so it is not re-run.
-    // Same rounds, same fixpoint, same result as re-running every module.
     let mut before: Option<Summaries> = None;
     for _ in 0..=modules.len() {
         let mut next: Summaries = HashMap::new();
@@ -1451,12 +1308,6 @@ pub fn module_summaries(
     ext
 }
 
-/// Whether two rounds' facts about one module read the same to the walk. The
-/// walk only ever looks a fn up (`ext.get(m).and_then(|fs| fs.get(f))`) and
-/// takes its slots or reach, so a missing module, a missing fn and a fn with
-/// no slots and no reach all read alike. (Whether the module is a key at all
-/// does not matter either: `is_user_module` is already true for every key,
-/// since no stdlib-named module is ever summarized.)
 fn same_facts(a: Option<&HashMap<Sym, FnSummary>>, b: Option<&HashMap<Sym, FnSummary>>) -> bool {
     let empty = FnSummary::default();
     let covers = |x: Option<&HashMap<Sym, FnSummary>>, y: Option<&HashMap<Sym, FnSummary>>| {

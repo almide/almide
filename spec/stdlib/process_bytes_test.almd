@@ -5,31 +5,43 @@ import env
 import fs
 import process
 
+fn unix() -> Bool = env.os() != "windows"
+
 fn sh(script: String) -> process.ProcessCommand = process.ProcessCommand {
   cmd: "/bin/sh",
   args: ["-c", script],
 }
 
 test "output_bytes passes bytes to stdin and keeps what the child writes" {
-  let r = process.output_bytes(sh("cat; echo err >&2; exit 3"), bytes.from_list([0, 1, 255, 10]), 0)!
-  assert_eq(r.code, 3)
-  assert_eq(bytes.to_list(r.stdout), [0, 1, 255, 10])
-  assert_eq(bytes.to_string(r.stderr) ?? "", "err\n")
-  assert(not r.cut)
+  if unix() then {
+    let r = process.output_bytes(
+      sh("cat; echo err >&2; exit 3"),
+      bytes.from_list([0, 1, 255, 10]),
+      0,
+    )!
+    assert_eq(r.code, 3)
+    assert_eq(bytes.to_list(r.stdout), [0, 1, 255, 10])
+    assert_eq(bytes.to_string(r.stderr) ?? "", "err\n")
+    assert(not r.cut)
+  } else ()
 }
 
 test "output_bytes keeps at most max bytes and lets the child run on" {
-  let r = process.output_bytes(sh("head -c 300000 /dev/zero; echo done >&2"), bytes.new(), 1000)!
-  assert_eq(r.code, 0)
-  assert_eq(bytes.len(r.stdout), 1000)
-  assert_eq(bytes.to_string(r.stderr) ?? "", "done\n")
-  assert(r.cut)
+  if unix() then {
+    let r = process.output_bytes(sh("head -c 300000 /dev/zero; echo done >&2"), bytes.new(), 1000)!
+    assert_eq(r.code, 0)
+    assert_eq(bytes.len(r.stdout), 1000)
+    assert_eq(bytes.to_string(r.stderr) ?? "", "done\n")
+    assert(r.cut)
+  } else ()
 }
 
 test "output_bytes does not stop on a child that writes before it reads" {
-  let input = bytes.from_list(list.repeat(66, 400000))
-  let r = process.output_bytes(sh("head -c 400000 /dev/zero; cat"), input, 0)!
-  assert_eq(bytes.len(r.stdout), 800000)
+  if unix() then {
+    let input = bytes.from_list(list.repeat(66, 400000))
+    let r = process.output_bytes(sh("head -c 400000 /dev/zero; cat"), input, 0)!
+    assert_eq(bytes.len(r.stdout), 800000)
+  } else ()
 }
 
 test "output_bytes refuses a negative max and keeps the deadline" {
@@ -42,37 +54,44 @@ test "output_bytes refuses a negative max and keeps the deadline" {
 }
 
 test "spawn_detached appends the child's output to its log and returns its pid" {
-  let dir = fs.create_temp_dir("almide-detached")!
-  let log = dir + "/run.log"
-  fs.write_text(log, "before\n")!
-  let pid = process.spawn_detached(sh("echo out; echo err >&2"), log)!
-  assert(pid > 0)
-  var text = ""
-  for _ in list.range(0, 200) {
-    text = fs.read_text(log) ?? ""
-    if string.contains(text, "out") and string.contains(text, "err") then break
-    else ()
-    env.sleep_ms(10)
-  }
-  assert(string.starts_with(text, "before\n"))
-  assert(string.contains(text, "out\n") and string.contains(text, "err\n"))
-  let long = process.spawn_detached(process.ProcessCommand { cmd: "/bin/sleep", args: ["30"] }, log)!
-  process.kill(long, 15)!
-  fs.remove_all(dir)!
+  if unix() then {
+    let dir = fs.create_temp_dir("almide-detached")!
+    let log = dir + "/run.log"
+    fs.write_text(log, "before\n")!
+    let pid = process.spawn_detached(sh("echo out; echo err >&2"), log)!
+    assert(pid > 0)
+    var text = ""
+    for _ in list.range(0, 200) {
+      text = fs.read_text(log) ?? ""
+      if string.contains(text, "out") and string.contains(text, "err") then break
+      else ()
+      env.sleep_ms(10)
+    }
+    assert(string.starts_with(text, "before\n"))
+    assert(string.contains(text, "out\n") and string.contains(text, "err\n"))
+    let long = process.spawn_detached(
+      process.ProcessCommand { cmd: "/bin/sleep", args: ["30"] },
+      log,
+    )!
+    process.kill(long, 15)!
+    fs.remove_all(dir)!
+  } else ()
 }
 
 test "spawn_detached leaves a child that is not ours and has no terminal" {
-  let dir = fs.create_temp_dir("almide-detached")!
-  let pid = process.spawn_detached(
-    process.ProcessCommand { cmd: "/bin/sleep", args: ["30"] },
-    dir + "/run.log",
-  )!
-  let ps = process.output(process.ProcessCommand { cmd: "/bin/ps", args: ["-o", "ppid=,tty=", "-p", int.to_string(pid)] })!
-  let fields = string.split(string.trim(ps.stdout), " ") |> list.filter((f) => f != "")
-  assert(list.get(fields, 0) ?? "" != int.to_string(process.pid()))
-  assert(list.contains(["?", "??"], list.get(fields, 1) ?? ""))
-  process.kill(pid, 15)!
-  fs.remove_all(dir)!
+  if unix() then {
+    let dir = fs.create_temp_dir("almide-detached")!
+    let pid = process.spawn_detached(
+      process.ProcessCommand { cmd: "/bin/sleep", args: ["30"] },
+      dir + "/run.log",
+    )!
+    let ps = process.output(process.ProcessCommand { cmd: "/bin/ps", args: ["-o", "ppid=,tty=", "-p", int.to_string(pid)] })!
+    let fields = string.split(string.trim(ps.stdout), " ") |> list.filter((f) => f != "")
+    assert(list.get(fields, 0) ?? "" != int.to_string(process.pid()))
+    assert(list.contains(["?", "??"], list.get(fields, 1) ?? ""))
+    process.kill(pid, 15)!
+    fs.remove_all(dir)!
+  } else ()
 }
 
 test "spawn_detached refuses stdin, a deadline and a log it cannot open" {
@@ -164,23 +183,25 @@ fn invalid_corpus() -> List[Bytes] = [
 ]
 
 test "process bytes texts stay valid" {
-  for b in invalid_corpus() {
-    let cat = process.output_bytes(sh("cat"), b, 0)!
-    assert_eq(bytes.to_list(cat.stdout), bytes.to_list(b))
-    match process.output_bytes(
-      process.ProcessCommand { cmd: "/nonexistent/almide-no-such-tool", args: [] },
-      b,
-      0,
-    ) {
-      ok(_) => assert(false),
-      err(e) => assert(utf8_ok(e)),
+  if unix() then {
+    for b in invalid_corpus() {
+      let cat = process.output_bytes(sh("cat"), b, 0)!
+      assert_eq(bytes.to_list(cat.stdout), bytes.to_list(b))
+      match process.output_bytes(
+        process.ProcessCommand { cmd: "/nonexistent/almide-no-such-tool", args: [] },
+        b,
+        0,
+      ) {
+        ok(_) => assert(false),
+        err(e) => assert(utf8_ok(e)),
+      }
+      match process.spawn_detached(
+        process.ProcessCommand { cmd: "/bin/echo", args: [] },
+        "/nonexistent-dir/" + (bytes.to_string(b) ?? "x") + ".log",
+      ) {
+        ok(_) => assert(false),
+        err(e) => assert(utf8_ok(e)),
+      }
     }
-    match process.spawn_detached(
-      process.ProcessCommand { cmd: "/bin/echo", args: [] },
-      "/nonexistent-dir/" + (bytes.to_string(b) ?? "x") + ".log",
-    ) {
-      ok(_) => assert(false),
-      err(e) => assert(utf8_ok(e)),
-    }
-  }
+  } else ()
 }

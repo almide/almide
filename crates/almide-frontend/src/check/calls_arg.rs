@@ -28,6 +28,35 @@ impl Checker {
         letters.iter().copied().filter(|l| sig.generics.contains(l)).collect()
     }
 
+    pub(crate) fn keep_literals_in_bindings(
+        &self, sig: &crate::types::FnSig, arg_tys: &[Ty], aligned: &Option<Vec<Option<Ty>>>, bindings: &mut HashMap<Sym, Ty>,
+    ) {
+        if sig.generics.is_empty() {
+            return;
+        }
+        let apart = self.caller_letters_apart_from(sig);
+        for (i, (_, pty)) in sig.params.iter().enumerate() {
+            let raw = match aligned {
+                Some(tys) => tys.get(i).and_then(Option::as_ref),
+                None => arg_tys.get(i),
+            };
+            let Some(raw) = raw else { continue };
+            let written = super::types::resolve_ty_keeping_literals(raw, &self.uf);
+            if written == super::types::resolve_ty(raw, &self.uf) {
+                continue;
+            }
+            let mut found = HashMap::new();
+            Self::unify_apart(pty, &written, &apart, &mut found);
+            for (g, kept) in found {
+                if let Some(bound) = bindings.get_mut(&g)
+                    && *bound == super::types::resolve_ty(&kept, &self.uf)
+                {
+                    *bound = kept;
+                }
+            }
+        }
+    }
+
     pub(crate) fn unify_apart(sig_ty: &Ty, actual: &Ty, apart: &[Sym], bindings: &mut HashMap<Sym, Ty>) -> bool {
         if apart.is_empty() {
             return crate::types::unify(sig_ty, actual, bindings);

@@ -263,6 +263,13 @@ impl Emitter<'_> {
                 if append_window_ok {
                     self.note_tail_reuse_args(args, false);
                 }
+                let nulled: Vec<u32> = moved_in
+                    .iter()
+                    .filter_map(|e| match *e {
+                        crate::writeback_move::Emptied::Var(id, idx, _) if !self.cells.contains(&id) => Some(idx),
+                        _ => None,
+                    })
+                    .collect();
                 self.empty_moved_in(&moved_in)?;
                 crate::witness::modes::site_end(site, index);
                 let parked = self.borrowed_temps.len() > depth;
@@ -284,6 +291,7 @@ impl Emitter<'_> {
                     if loop_form_raw {
                         self.tail_consumed.extend(moved.iter().copied());
                     }
+                    self.tail_consumed.extend(nulled.iter().copied());
                     let plan = self.exit_plan(crate::exit_plan::Continuation::TailTransfer {
                         replaces_frame: Some(index) != self.self_index,
                     });

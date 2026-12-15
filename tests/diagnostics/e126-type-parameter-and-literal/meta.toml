@@ -1,0 +1,3 @@
+expects_code = "E126"
+expects_error = "operator '+' is not defined for A and Int"
+hint_substring = "Arithmetic takes two numbers of one type"
