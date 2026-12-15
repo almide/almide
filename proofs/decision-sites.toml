@@ -46,7 +46,7 @@
 # Shrink-only ceilings (the judge refuses a count above its ceiling; lower the
 # ceiling in the PR that lowers the count; a rise is a reviewed header line
 # naming the PR and why):
-# unstamped_ceiling     = "83"
+# unstamped_ceiling     = "84"
 # unclassified_ceiling  = "0"
 # skipped_route_ceiling = "64"
 # failopen_ceiling      = "1"
@@ -293,13 +293,15 @@
 #               UNSTAMPED on entry (no novel test generator, no probe, no control
 #               run on a build VM yet), so the unstamped ceiling rises 81 -> 83 for
 #               those two rows only; it falls as each is stamped. 83 stamped, 83 not.
-#   2026-12-14  ADR-0046 D4, D5 (package evidence): no new row. The E100 that
-#               refuses a fetched package without accepted evidence under
-#               --profile critical (src/package_evidence.rs::refused) joins
-#               critical.extern-decl, the row of E100 under the [trust] policy,
-#               whose routes it shares (check, check --json). The row's stamp and
-#               control patch cover bounded.rs only; its note says so, and the
-#               new item's drill is tests/package_evidence_test.rs. Ceiling unchanged.
+#   2026-12-15  ADR-0046 D4, D5 (package evidence): one new row,
+#               critical.package-evidence, the E100 that refuses a fetched package
+#               without accepted evidence under --profile critical
+#               (src/package_evidence.rs::refused). It is its own row, not an item of
+#               the stamped critical.extern-decl, whose control patch neuters
+#               bounded.rs only and so cannot stand for it. UNSTAMPED on entry (no
+#               novel test generator, no probe, no control run on a build VM yet), so
+#               the unstamped ceiling rises 83 -> 84 for that row only; it falls when
+#               the row is stamped. 83 stamped, 84 not.
 
 [detector]
 # S2: constructing one of these is a refusal that never becomes a diagnostic
@@ -842,16 +844,14 @@ probe = "tests/decision-probes/critical.extern-decl"
 at = "crates/almide-frontend/src/check/bounded.rs::Checker::check_bounded_profile"
 items = [
   "crates/almide-frontend/src/check/bounded.rs::Checker::check_bounded_profile",
-  "src/package_evidence.rs::refused",
 ]
 keys = [
   "crates/almide-frontend/src/check/bounded.rs::Checker::check_bounded_profile::S1::E073",
-  "src/package_evidence.rs::refused::S1::E100",
 ]
-decides = "under critical, an @extern fn declaration in the entry is E100, unless it is a native fn whose declaration a matched review record covers and that record is signed by keys the root manifest's [trust] policy (over src/default_trust.toml) trusts for both floors, no_malice and contained (ADR-0046 D3, D4); an unsigned or untrusted record is E100 naming the floor no trusted key vouches for. A trusted fn's calls are judged by its @category kinds (BoundedCx::declared_effects_granted, bounded.member-module-gate). And when the root manifest's [trust] says evidence = \"require\", every package the build fetches is E100 unless the root project stores an evidence record under the package's h1: content hash (evidence/<hex>.toml) whose subject is that hash, measured by the running almide, every [[cost]] count within its limit, signed for `measured` by a key the policy trusts for it (ADR-0046 D4, D5; src/package_evidence.rs::judge, called from src/cli/mod.rs::package_evidence_or_exit before the check). [[pmu]] rows are provenance and decide nothing"
+decides = "under critical, an @extern fn declaration in the entry is E100, unless it is a native fn whose declaration a matched review record covers and that record is signed by keys the root manifest's [trust] policy (over src/default_trust.toml) trusts for both floors, no_malice and contained (ADR-0046 D3, D4); an unsigned or untrusted record is E100 naming the floor no trusted key vouches for. A trusted fn's calls are judged by its @category kinds (BoundedCx::declared_effects_granted, bounded.member-module-gate)."
 from = "declaration"
 unknown = "refuse"
-unknown_note = "keyed on extern_attrs non-empty; an entry @inline_rust fn is NOT refused (probe c1: No errors found) but it is inert on the entry (template spliced only for module calls) and module calls are E074 The package-evidence item (src/package_evidence.rs::refused, ADR-0046 D4, D5) joined this row unstamped: its drill is tests/package_evidence_test.rs, and the stamped control patch neuters bounded.rs only, so the stamp does not cover it until a control for it is run"
+unknown_note = "keyed on extern_attrs non-empty; an entry @inline_rust fn is NOT refused (probe c1: No errors found) but it is inert on the entry (template spliced only for module calls) and module calls are E074"
 routes = { check = "runs", check_json = "runs", check_effects = "n.a.: check --effects refuses --profile as a usage error (exit 1, dispatch.rs:136-139)", run = "n.a.: `--profile critical` is a check profile; no other route takes it", build = "n.a.: `--profile critical` is a check profile; no other route takes it", test = "n.a.: `--profile critical` is a check profile; no other route takes it", bench = "n.a.: `--profile critical` is a check profile; no other route takes it", native = "n.a.: `--profile critical` is a check profile; no other route takes it", wasm = "n.a.: `--profile critical` is a check profile; no other route takes it", wasi = "n.a.: `--profile critical` is a check profile; no other route takes it", component = "n.a.: `--profile critical` is a check profile; no other route takes it", lsp = "n.a.: `--profile critical` is a check profile; no other route takes it", mcp = "n.a.: `--profile critical` is a check profile; no other route takes it", emit = "n.a.: `--profile critical` is a check profile; no other route takes it" }
 tests = [
   "tests/diagnostics/e100-critical-extern-fn",
@@ -859,7 +859,6 @@ tests = [
   "tests/native_trust_test.rs",
   "tests/diagnostics/e100-critical-unsigned-review-record",
   "tests/diagnostics/e100-critical-signer-trusted-for-one-floor",
-  "tests/package_evidence_test.rs",
 ]
 control_note = "tests/diagnostics/e100-critical-extern-fn"
 issues = []
@@ -867,6 +866,28 @@ status = "STAMPED"
 reasons = []
 note = "bounded.rs:40-52. Critical routes are check / check --json only by design."
 draft = "STAMPABLE"
+
+[[site]]
+id = "critical.package-evidence"
+at = "src/package_evidence.rs::refused"
+items = [
+  "src/package_evidence.rs::refused",
+]
+keys = [
+  "src/package_evidence.rs::refused::S1::E100",
+]
+decides = "under critical, when the root manifest's [trust] says evidence = \"require\", every package the build fetches is E100 unless the root project stores an evidence record under the package's h1: content hash (evidence/<hex>.toml) whose subject is that hash, measured by the running almide, every [[cost]] count within its limit, signed for `measured` by a key the policy trusts for it (ADR-0046 D4, D5; src/package_evidence.rs::judge, called from src/cli/mod.rs::package_evidence_or_exit before the check). [[pmu]] rows are provenance and decide nothing"
+from = "declaration"
+unknown = "refuse"
+unknown_note = "a package with no record under its hash, a record whose subject or almide differs, a record with no [[cost]] row, a count over its limit, a signature that does not verify, or no trusted `measured` signer is refused; nothing is skipped. Without evidence = \"require\" the store is not read"
+routes = { check = "runs", check_json = "runs", check_effects = "n.a.: check --effects refuses --profile as a usage error (exit 1, dispatch.rs:136-139)", run = "n.a.: `--profile critical` is a check profile; no other route takes it", build = "n.a.: `--profile critical` is a check profile; no other route takes it", test = "n.a.: `--profile critical` is a check profile; no other route takes it", bench = "n.a.: `--profile critical` is a check profile; no other route takes it", native = "n.a.: `--profile critical` is a check profile; no other route takes it", wasm = "n.a.: `--profile critical` is a check profile; no other route takes it", wasi = "n.a.: `--profile critical` is a check profile; no other route takes it", component = "n.a.: `--profile critical` is a check profile; no other route takes it", lsp = "n.a.: `--profile critical` is a check profile; no other route takes it", mcp = "n.a.: `--profile critical` is a check profile; no other route takes it", emit = "n.a.: `--profile critical` is a check profile; no other route takes it" }
+tests = [
+  "tests/package_evidence_test.rs",
+]
+issues = []
+status = "UNSTAMPED"
+reasons = ["c2:no-novel-test (the drill uses fixed package names; no tests/support/novel.rs generator yet)", "c3: cells read from the code (the same profile gate as critical.extern-decl), not driven by a probe", "c4:no-control (not run on a build VM)"]
+note = "src/package_evidence.rs (judge, refused) and src/cli/mod.rs::package_evidence_or_exit. Shares critical.extern-decl's routes but not its stamp: that row's control patch neuters bounded.rs only."
 control_seen = "3ac0714c94 2026-11-19 ds-1: base green, patched red"
 stamp = "3ac0714c94 2026-11-19"
 
