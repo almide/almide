@@ -46,7 +46,7 @@
 # Shrink-only ceilings (the judge refuses a count above its ceiling; lower the
 # ceiling in the PR that lowers the count; a rise is a reviewed header line
 # naming the PR and why):
-# unstamped_ceiling     = "83"
+# unstamped_ceiling     = "84"
 # unclassified_ceiling  = "0"
 # skipped_route_ceiling = "64"
 # failopen_ceiling      = "1"
@@ -293,6 +293,15 @@
 #               UNSTAMPED on entry (no novel test generator, no probe, no control
 #               run on a build VM yet), so the unstamped ceiling rises 81 -> 83 for
 #               those two rows only; it falls as each is stamped. 83 stamped, 83 not.
+#   2026-12-15  ADR-0046 D4, D5 (package evidence): one new row,
+#               critical.package-evidence, the E100 that refuses a fetched package
+#               without accepted evidence under --profile critical
+#               (src/package_evidence.rs::refused). It is its own row, not an item of
+#               the stamped critical.extern-decl, whose control patch neuters
+#               bounded.rs only and so cannot stand for it. UNSTAMPED on entry (no
+#               novel test generator, no probe, no control run on a build VM yet), so
+#               the unstamped ceiling rises 83 -> 84 for that row only; it falls when
+#               the row is stamped. 83 stamped, 84 not.
 
 [detector]
 # S2: constructing one of these is a refusal that never becomes a diagnostic
@@ -859,6 +868,28 @@ note = "bounded.rs:40-52. Critical routes are check / check --json only by desig
 draft = "STAMPABLE"
 control_seen = "3ac0714c94 2026-11-19 ds-1: base green, patched red"
 stamp = "3ac0714c94 2026-11-19"
+
+[[site]]
+id = "critical.package-evidence"
+at = "src/package_evidence.rs::refused"
+items = [
+  "src/package_evidence.rs::refused",
+]
+keys = [
+  "src/package_evidence.rs::refused::S1::E100",
+]
+decides = "under critical, when the root manifest's [trust] says evidence = \"require\", every package the build fetches is E100 unless the root project stores an evidence record under the package's h1: content hash (evidence/<hex>.toml) whose subject is that hash, measured by the running almide, every [[cost]] count within its limit, signed for `measured` by a key the policy trusts for it (ADR-0046 D4, D5; src/package_evidence.rs::judge, called from src/cli/mod.rs::package_evidence_or_exit before the check). [[pmu]] rows are provenance and decide nothing"
+from = "declaration"
+unknown = "refuse"
+unknown_note = "a package with no record under its hash, a record whose subject or almide differs, a record with no [[cost]] row, a count over its limit, a signature that does not verify, or no trusted `measured` signer is refused; nothing is skipped. Without evidence = \"require\" the store is not read"
+routes = { check = "runs", check_json = "runs", check_effects = "n.a.: check --effects refuses --profile as a usage error (exit 1, dispatch.rs:136-139)", run = "n.a.: `--profile critical` is a check profile; no other route takes it", build = "n.a.: `--profile critical` is a check profile; no other route takes it", test = "n.a.: `--profile critical` is a check profile; no other route takes it", bench = "n.a.: `--profile critical` is a check profile; no other route takes it", native = "n.a.: `--profile critical` is a check profile; no other route takes it", wasm = "n.a.: `--profile critical` is a check profile; no other route takes it", wasi = "n.a.: `--profile critical` is a check profile; no other route takes it", component = "n.a.: `--profile critical` is a check profile; no other route takes it", lsp = "n.a.: `--profile critical` is a check profile; no other route takes it", mcp = "n.a.: `--profile critical` is a check profile; no other route takes it", emit = "n.a.: `--profile critical` is a check profile; no other route takes it" }
+tests = [
+  "tests/package_evidence_test.rs",
+]
+issues = []
+status = "UNSTAMPED"
+reasons = ["c2:no-novel-test (the drill uses fixed package names; no tests/support/novel.rs generator yet)", "c3: cells read from the code (the same profile gate as critical.extern-decl), not driven by a probe", "c4:no-control (not run on a build VM)"]
+note = "src/package_evidence.rs (judge, refused) and src/cli/mod.rs::package_evidence_or_exit. Shares critical.extern-decl's routes but not its stamp: that row's control patch neuters bounded.rs only."
 
 [[site]]
 id = "critical.memory-unsafe-call"
