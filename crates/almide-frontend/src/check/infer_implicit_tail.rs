@@ -97,16 +97,18 @@ impl Checker {
         let operators: Vec<&ast::Expr> = leaves.iter().copied()
             .filter(|leaf| matches!(leaf.kind, ExprKind::Binary { .. } | ExprKind::Unary { .. }))
             .collect();
+        let whole = leaves.len();
         for operator in operators {
             Self::operand_call_leaves(operator, &mut leaves);
         }
         let bang_legal = self.env.auto_unwrap || self.env.in_test_block;
-        for leaf in leaves {
+        for (at, leaf) in leaves.into_iter().enumerate() {
             if matches!(leaf.kind, ExprKind::Ok { .. } | ExprKind::Err { .. }) {
                 continue;
             }
             let Some(ty) = self.type_map.get(&leaf.id).cloned() else { continue };
-            let mechanical = matches!(leaf.kind, ExprKind::Call { .. }) && bang_legal;
+            let bang_completes = !must_use || at < whole;
+            let mechanical = matches!(leaf.kind, ExprKind::Call { .. }) && bang_legal && bang_completes;
             self.deferred_implicit_prop_checks.push((ty, leaf.span, what, mechanical, must_use));
         }
     }

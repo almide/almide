@@ -4,6 +4,6 @@
 effect fn parse_one() -> Int = int.parse("1")!
 
 effect fn main() -> Unit = {
-  parse_one()! + 1
+  let _ = parse_one()! + 1
   println("x")
 }
