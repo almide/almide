@@ -9,7 +9,6 @@
 74	check	#5436
 76	check	#5436
 78	check	#5436
-84	rust	#5437
 131	check	#5433
 146	rust	#5437
 149	rust	#5437
@@ -38,6 +37,7 @@
 431	rust	#5437
 432	check	#5436
 448	rust	#5437
+541	rust	#5437
 467	check	#5432
 490	check	#5434
 495	check	#5432
