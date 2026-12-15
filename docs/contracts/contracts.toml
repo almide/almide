@@ -5183,7 +5183,7 @@ evidence  = [
 id        = "C-385"
 spec      = "ALS-R5"
 title     = "The http client frames the request body itself: a caller's Content-Length header is dropped on every lane"
-statement = "A `Content-Length` header the caller passes to an http client function (ASCII case-insensitive; `request`, `request_status`, `request_response`, `request_stream`, `request_stream_with_limits`, `start`) is dropped: never sent and never refused, on native, the embedded wasm lane and the stock WASI 0.3 component. The client frames the body it sends: a non-empty body goes out with exactly one `Content-Length` equal to its length in bytes, and an empty body goes out with no length, except that the stock component may send `content-length: 0` for an empty body under a method other than GET or HEAD. A length that disagreed with the body was a malformed request natively (two lengths on the wire) and `HTTP-request-body-size` under wasi:http, where the legs diverged. This is the Fetch standard's forbidden request header and Go net/http's rule (a `Content-Length` in `Request.Header` is ignored). The other fields the client manages, `transfer-encoding` among them, stay refused (C-370)."
+statement = "A `Content-Length` header the caller passes to an http client function (ASCII case-insensitive; `request`, `request_status`, `request_response`, `request_stream`, `request_stream_with_limits`, `start`) is dropped: never sent and never refused, on native, the embedded wasm lane and the stock WASI 0.3 component. The client frames the body it sends: a non-empty body goes out with exactly one `Content-Length` equal to its length in bytes; an empty body goes out with `Content-Length: 0` under POST, PUT and PATCH (Go net/http and Python http.client send the same, and a server may refuse such a request without it with 411) and with no length under any other method, except that the stock component may send `content-length: 0` for an empty body under a method other than GET or HEAD. A length that disagreed with the body was a malformed request natively (two lengths on the wire) and `HTTP-request-body-size` under wasi:http, where the legs diverged. This is the Fetch standard's forbidden request header and Go net/http's rule (a `Content-Length` in `Request.Header` is ignored). The other fields the client manages, `transfer-encoding` among them, stay refused (C-370)."
 since     = "0.68.0"
 status    = "active"
 evidence  = [
@@ -5191,6 +5191,7 @@ evidence  = [
   { path = "tests/http_request_framing_cross_test.rs", name = "a_caller_content_length_is_dropped_on_native_and_the_embedded_lane", class = "fixture" },
   { path = "tests/http_request_framing_cross_test.rs", name = "a_caller_content_length_is_dropped_on_the_p3_component", class = "fixture" },
   { path = "tests/http_request_framing_cross_test.rs", name = "a_caller_content_length_is_dropped_by_the_call_handle", class = "fixture" },
+  { path = "crates/almide-rt-core/tests/almide_rt_core_http.rs", name = "an_empty_post_put_or_patch_says_its_length_is_zero", class = "fixture" },
 ]
 
 # ── FAN RECORD FORM: THE RECORD LITERAL OF ITS FIELDS, RUN AS SIBLINGS ─
@@ -5477,12 +5478,17 @@ evidence  = [
 id        = "C-408"
 spec      = "ALS-R5"
 title     = "the buffered http client refuses a response that ended before its framing did, and caps the response head, as the call-handle client does"
-statement = "ALS-R5 (almide/almide#4137): the buffered client (`http.get` and its family, `http.request_response`) answers `malformed or incomplete response from \"<url>\"` — the call-handle client's text for the same responses — when the response has no whole head (a head with no blank line used to come back as the body with status 0), a body shorter than its Content-Length (`ok(\"abc\")` for a promised 100 bytes), or a chunked body that stops mid-chunk or before its 0-chunk; and when the final head is not whole within `HTTP_MAX_HEAD_BYTES` (1 MiB), which only the call-handle path enforced. A body past Content-Length is cut at it; a HEAD request and a 204 or 304 answer have no body; with neither framing field the body runs to the close. Evidence: the implementation's rt-core tests drive each response from a loopback peer through both client shapes."
+statement = "ALS-R5 (almide/almide#4137): the buffered client (`http.get` and its family, `http.request_response`) answers `malformed or incomplete response from \"<url>\"` — the call-handle client's text for the same responses — when the response has no whole head (a head with no blank line used to come back as the body with status 0), a body shorter than its Content-Length (`ok(\"abc\")` for a promised 100 bytes), or a chunked body that stops mid-chunk or before its 0-chunk; and when the final head is not whole within `HTTP_MAX_HEAD_BYTES` (1 MiB), which only the call-handle path enforced. A body past Content-Length is cut at it. Both clients decide the body's length by one rule (RFC 9112 §6.3, as Go net/http does): the answer to a HEAD request, a 1xx, a 204 and a 304 have no body whatever their framing fields say, and are whole at the end of the head even when the peer then ends TLS without close_notify; `Transfer-Encoding` must be exactly `chunked` and wins over `Content-Length`, and any other coding is refused rather than handed over as the body; `Content-Length` is digits only, and several values are refused unless they agree; with neither framing field the body runs to the close. A body framed by its length or by chunks ends when it is whole, without waiting for the peer to close. Evidence: the implementation's rt-core tests drive each response from a loopback peer through both client shapes."
 since     = "0.69.0"
 status    = "active"
 evidence  = [
   { path = "crates/almide-rt-core/tests/almide_rt_core_http.rs", name = "the_buffered_client_refuses_an_incomplete_response_as_the_call_client_does", class = "fixture" },
   { path = "crates/almide-rt-core/tests/almide_rt_core_http.rs", name = "the_buffered_client_caps_the_response_head", class = "fixture" },
+  { path = "crates/almide-rt-core/tests/almide_rt_core_http.rs", name = "the_body_length_follows_rfc_9112_as_go_does", class = "fixture" },
+  { path = "crates/almide-rt-core/tests/almide_rt_core_http.rs", name = "both_clients_end_a_framed_answer_without_waiting_for_the_close", class = "fixture" },
+  { path = "crates/almide-rt-core/tests/almide_rt_core_http.rs", name = "both_clients_refuse_a_framing_they_cannot_read", class = "fixture" },
+  { path = "crates/almide-rt-core/tests/almide_rt_core_http.rs", name = "a_head_answer_is_whole_at_its_head_when_the_peer_ends_without_close_notify", class = "fixture" },
+  { path = "crates/almide-rt-core/tests/almide_rt_core_http.rs", name = "the_call_client_ends_a_head_answer_at_its_head", class = "fixture" },
 ]
 
 [[contract]]
