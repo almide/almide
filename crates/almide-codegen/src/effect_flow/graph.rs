@@ -83,6 +83,7 @@ pub(super) struct Graph {
     /// The site edges pushed now are recorded at.
     pub site: Option<almide_base::span::Span>,
     pub native_keys: Vec<String>,
+    pub reviewed_slots: Vec<bool>,
 }
 
 impl Graph {
@@ -92,20 +93,30 @@ impl Graph {
     }
 
     pub(crate) fn native_slot(&mut self, key: &str) -> usize {
-        if let Some(slot) = self.native_keys.iter().position(|k| k == key) {
+        self.slot_of(key, false)
+    }
+
+    pub(crate) fn reviewed_slot(&mut self, key: &str) -> usize {
+        self.slot_of(key, true)
+    }
+
+    fn slot_of(&mut self, key: &str, reviewed: bool) -> usize {
+        if let Some(slot) = (0..self.native_keys.len()).find(|&s| self.native_keys[s] == key && self.reviewed_slots[s] == reviewed) {
             return slot;
         }
         self.native_keys.push(key.to_string());
+        self.reviewed_slots.push(reviewed);
         self.native_keys.len() - 1
     }
 
-    pub(crate) fn native_keys_of(&self, mask: u64) -> Vec<String> {
+    pub(crate) fn native_keys_of(&self, mask: u64) -> Vec<(String, bool)> {
+        let keyed = |s: usize| (self.native_keys[s].clone(), self.reviewed_slots[s]);
         let mut out = Vec::new();
         for slot in natives_of(mask) {
             if slot == NATIVE_SLOTS - 1 {
-                out.extend(self.native_keys.iter().skip(slot).cloned());
-            } else if let Some(k) = self.native_keys.get(slot) {
-                out.push(k.clone());
+                out.extend((slot..self.native_keys.len()).map(keyed));
+            } else if slot < self.native_keys.len() {
+                out.push(keyed(slot));
             }
         }
         out

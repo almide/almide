@@ -583,6 +583,7 @@ pub struct FunctionEffects {
     pub unentered_reached: bool,
     pub test_reached: bool,
     pub native: std::collections::BTreeMap<String, String>,
+    pub reviewed_native: std::collections::BTreeMap<String, String>,
     pub closures: std::collections::BTreeMap<Effect, String>,
     pub closure_native: std::collections::BTreeMap<String, String>,
 }

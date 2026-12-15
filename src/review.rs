@@ -185,17 +185,18 @@ pub fn sites_diagnostic(label: &str, difference: &Difference) -> crate::diagnost
 /// with a record, its differences (E127, E128); without one, when `pkg` is
 /// the package being built and a native fn of it declares effects or places,
 /// one warning (E130) carrying the record's values to start a review from.
-pub fn judge(pkg: &Package, is_root: bool) -> Vec<crate::diagnostic::Diagnostic> {
-    if let Some(findings) = verify(pkg) {
-        return findings.diagnostics(&pkg.label);
+pub fn judge(pkg: &Package, is_root: bool) -> (Vec<crate::diagnostic::Diagnostic>, Vec<Covered>) {
+    if let Some((findings, fns)) = verify(pkg) {
+        let covered = if findings.is_empty() { fns.into_iter().map(Covered::of).collect() } else { Vec::new() };
+        return (findings.diagnostics(&pkg.label), covered);
     }
     let has_native = pkg.root.join("native").is_dir() || !pkg.native_deps.is_empty();
     if !is_root || !has_native {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
     let facts = Facts::read(pkg);
     if !facts.fns.iter().any(|f| f.declares) {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
     let mut d = crate::diagnostic::Diagnostic::warning(
         format!("the native fns of {} declare effects or places, and no review record covers them", pkg.label),
@@ -215,13 +216,28 @@ pub fn judge(pkg: &Package, is_root: bool) -> Vec<crate::diagnostic::Diagnostic>
     if let Some(text) = skeleton(&facts) {
         d = d.with_try(text);
     }
-    vec![d]
+    (vec![d], Vec::new())
+}
+
+pub struct Covered {
+    pub file: PathBuf,
+    pub name: String,
+    pub key: String,
+}
+
+impl Covered {
+    fn of(f: FnFact) -> Covered {
+        let file = std::fs::canonicalize(&f.path).unwrap_or(f.path);
+        Covered { file, name: f.name, key: f.key }
+    }
 }
 
 struct FnFact {
     file: String,
+    path: PathBuf,
     name: String,
     decl: String,
+    key: String,
     declares: bool,
     place_judge: bool,
     params: Vec<String>,
@@ -382,15 +398,16 @@ fn native_fns(rel: &str, path: &Path) -> Result<(Vec<FnFact>, Vec<String>), Stri
                  spliced into the generated code, outside native/ and outside the review"
             ));
         }
-        let native = extern_attrs.iter().any(|a| almide_lang::types::extern_abi::native_extern_kind(a.target.as_str()).is_some());
-        if !native {
+        if !crate::ir::native_review::binds_native_code(extern_attrs) {
             continue;
         }
         fns.push(FnFact {
             file: rel.to_string(),
+            path: path.to_path_buf(),
             name: name.as_str().to_string(),
             decl: format!("sha256:{}", hex(&sha256(declaration_text(&program, decl).as_bytes()))),
-            declares: attrs.iter().any(|a| crate::check::NATIVE_DECLARATION_ATTRS.contains(&a.name.as_str())),
+            key: crate::ir::native_review::declaration_key(name.as_str(), params.iter().map(|p| p.name.as_str()), extern_attrs, attrs),
+            declares: attrs.iter().any(|a| crate::ir::native_review::NATIVE_DECLARATION_ATTRS.contains(&a.name.as_str())),
             place_judge: attrs.iter().any(|a| a.name.as_str() == "place_judge"),
             params: params.iter().map(|p| p.name.as_str().to_string()).collect(),
         });
@@ -401,7 +418,7 @@ fn native_fns(rel: &str, path: &Path) -> Result<(Vec<FnFact>, Vec<String>), Stri
 fn declaration_text(program: &Program, decl: &Decl) -> String {
     let mut d = decl.clone();
     if let Decl::Fn { attrs, export_attrs, body, span, .. } = &mut d {
-        attrs.retain(|a| crate::check::NATIVE_DECLARATION_ATTRS.contains(&a.name.as_str()));
+        attrs.retain(|a| crate::ir::native_review::NATIVE_DECLARATION_ATTRS.contains(&a.name.as_str()));
         attrs.sort_by_key(|a| a.name.as_str().to_string());
         export_attrs.clear();
         *body = None;
@@ -497,21 +514,19 @@ fn direct_crates(deps: &[crate::project::NativeDep], entries: &[LockEntry], root
     (rows, errors)
 }
 
-/// Read the record of `pkg` and hold it to the package. `None` when the
-/// package has no record.
-pub fn verify(pkg: &Package) -> Option<Findings> {
+fn verify(pkg: &Package) -> Option<(Findings, Vec<FnFact>)> {
     if !pkg.has_record() {
         return None;
     }
     let record = match read_record(&pkg.root) {
         Ok(r) => r,
-        Err(why) => return Some(Findings { record: vec![said(why)], sites: Vec::new() }),
+        Err(why) => return Some((Findings { record: vec![said(why)], sites: Vec::new() }, Vec::new())),
     };
     let facts = Facts::read(pkg);
     let mut out = Findings::default();
     compare_record(&record, &facts, &pkg.root, &mut out.record);
     compare_sites(&record.sites, &facts, &mut out.sites);
-    Some(out)
+    Some((out, facts.fns))
 }
 
 fn read_record(root: &Path) -> Result<Record, String> {

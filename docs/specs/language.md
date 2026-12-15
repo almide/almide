@@ -398,11 +398,10 @@ On a native fn, one whose `@extern` names a native binding (`rs`, `rust` or
 checked where they are written: a `@category` kind outside the closed set of
 capability kinds (ADR-0046 D7), or a place mark that names no `String`
 parameter of the fn, is E129 (`@net_host(host, port)` may name a port of any
-type after the host). A well-formed declaration is not in effect yet: the fn
+type after the host). A well-formed declaration takes effect only when a
+matched review record covers the fn (below). Until then it is inert: the fn
 keeps the charge of its package's native code, which `[permissions] native`
-grants, and the warning E130 says the declaration is inert. It takes effect
-once a review record bound to the implementation's hash covers it and a later
-release applies matched records. On any other fn the words stay E085, and
+grants, and the warning E130 says so at the fn. On any other fn the words stay E085, and
 every other attribute of `STDLIB_ONLY_ATTRS` stays E085 on a native fn too.
 テスト: `tests/diagnostics/e129-category-unknown-kind/`,
 `tests/diagnostics/e130-category-without-review/`,
@@ -430,10 +429,29 @@ refuses the command. A package with a record may hold no `@inline_rust` fn
 has them now; a package being built that declares something on a native fn
 and has no record gets one E130 warning whose `try:` is a whole record to start
 from (at most 40 rows, the rest counted). The compiler never writes the
-record. `[[signature]]` is refused until signatures land. A matched record
-does not yet change how a call is charged.
+record. `[[signature]]` is refused until signatures land.
 テスト: `tests/native_review_test.rs`, `tests/diagnostics/e127-*`,
 `tests/diagnostics/e128-*`.
+
+A native fn of a package whose record matched is covered, and what it
+declares is in effect (ADR-0046 D3; the review gate hands the covered fns,
+keyed by package, name and declaration, to the compiler through
+`almide_ir::native_review`, which nothing in a source can write). Its callers
+are charged the `@category` leaves it names, as a stdlib fn with the same
+category is, instead of its package's native code: `[permissions] allow` and
+`check --effects` see those leaves, and a covered fn that names no
+`@category` is charged none. Its package still needs `[permissions] native`
+(ruling 2): the grant is consent to the package's build-time code, so a call
+of a covered fn still reaches the package's native code for that grant, though
+not for `allow` or the report. Its place marks are judged as a stdlib fn's
+are: a literal place outside `[permissions]` (`@fs_path`, `@env_name`,
+`@net_host`, `@net_url`, `@spawns_process`) is refused at check time, and a
+computed place (`@fs_path`, `@fs_glob`, `@fs_temp`, `@fs_root`, with
+`@fs_reads` naming the argument that is only read; `@env_name`; `@net_host`;
+`@net_url`) is judged when the call runs, on the native route against the
+program's own `fs` list as well, since the native code is outside the host's
+file scope. E130 no longer fires at a covered fn.
+テスト: `tests/native_declared_test.rs`.
 
 `@pure` is checked (#3250): the fn and everything it calls has the empty
 effect set — no effect category, no output, no `panic` / `assert*` — or the

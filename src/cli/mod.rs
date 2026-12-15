@@ -314,23 +314,32 @@ pub(crate) fn resolve_deps_or_exit(entry: &str) {
 
 pub(crate) fn review_records_or_exit(entry: &str) {
     let Some(proj) = crate::project::permissions_project_for(entry) else { return };
-    let mut roots = vec![(proj.root.clone(), true)];
+    let mut roots = vec![(proj.root.clone(), String::new(), true)];
     if !proj.dependencies.is_empty()
         && let Ok(fetched) = crate::project_fetch::fetch_all_deps(&proj)
     {
-        roots.extend(fetched.into_iter().map(|d| (d.package_dir, false)));
+        roots.extend(fetched.into_iter().map(|d| (d.package_dir, d.pkg_id.mod_name(), false)));
     }
     let mut refused = false;
-    for (root, is_root) in roots {
+    let mut reviewed = Vec::new();
+    for (root, package, is_root) in roots {
         let pkg = crate::review::Package::at(&root);
-        for d in crate::review::judge(&pkg, is_root) {
+        let (diagnostics, covered) = crate::review::judge(&pkg, is_root);
+        for d in diagnostics {
             refused |= matches!(d.level, crate::diagnostic::Level::Error);
             err(&crate::diagnostic_render::display(&d));
         }
+        reviewed.extend(covered.into_iter().map(|c| crate::ir::native_review::Reviewed {
+            package: package.clone(),
+            file: c.file,
+            name: c.name,
+            key: c.key,
+        }));
     }
     if refused {
         std::process::exit(1);
     }
+    crate::ir::native_review::install(reviewed);
 }
 
 fn enforce_media_grants_or_exit(proj: &crate::project::Project, fetched: &[crate::project::FetchedDep]) {
