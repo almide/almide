@@ -1,0 +1,3 @@
+expects_code = "E127"
+expects_error = "fn `read_len` (broken.almd) carries @place_judge, and its row names no place_contained parameter"
+hint_substring = "bound to the native code"

@@ -1,0 +1,3 @@
+expects_code = "E128"
+expects_error = "the unsafe at native/host.rs:6 has an empty why"
+hint_substring = "non-empty why"

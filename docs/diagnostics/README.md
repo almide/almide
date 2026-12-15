@@ -119,6 +119,8 @@ equal to the set of codes the compiler emits.
 | [E124](E124.md) | an overwrite of a key whose read was kept |
 | [E125](E125.md) | one place passed to two `mut` parameters of a call |
 | [E126](E126.md) | an operator its operand types do not define |
+| [E127](E127.md) | a review record does not match its package |
+| [E128](E128.md) | a review record does not hold the package's unsafe sites |
 | [E129](E129.md) | a native fn's declaration names no capability kind or no parameter |
 | [E130](E130.md) | a native fn's declaration is not in effect yet |
 | [E420](E420.md) | Function visibility violation |

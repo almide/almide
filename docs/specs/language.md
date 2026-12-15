@@ -398,15 +398,42 @@ On a native fn, one whose `@extern` names a native binding (`rs`, `rust` or
 checked where they are written: a `@category` kind outside the closed set of
 capability kinds (ADR-0046 D7), or a place mark that names no `String`
 parameter of the fn, is E129 (`@net_host(host, port)` may name a port of any
-type after the host). A well-formed declaration is not in effect until a
-review record bound to the implementation's hash covers it, and no such record
-is read yet: the fn keeps the charge of its package's native code, which
-`[permissions] native` grants, and the warning E130 says the declaration is
-inert. On any other fn the words stay E085, and every other attribute of
-`STDLIB_ONLY_ATTRS` stays E085 on a native fn too.
+type after the host). A well-formed declaration is not in effect yet: the fn
+keeps the charge of its package's native code, which `[permissions] native`
+grants, and the warning E130 says the declaration is inert. It takes effect
+once a review record bound to the implementation's hash covers it and a later
+release applies matched records. On any other fn the words stay E085, and
+every other attribute of `STDLIB_ONLY_ATTRS` stays E085 on a native fn too.
 テスト: `tests/diagnostics/e129-category-unknown-kind/`,
 `tests/diagnostics/e130-category-without-review/`,
 `tests/native_declaration_test.rs`.
+
+The review record of a package's native code is `review/native.toml` at the
+package root (ADR-0046 D3, D4; `src/review.rs`). It binds, by hash, every file
+under `native/` (`native_tree`, the `h1:` tree hash), the crates
+`almide-native.lock` locks (`native_lock`), and each native fn's declaration
+(`[[fn]]` `decl`: sha256 of the fn alone as `almide fmt` writes it, with its
+`@extern`s and declaration words, no body); by value, the direct
+`[native-deps]` crates with their features (`[[crate]]`) and every `unsafe`
+site of `native/**/*.rs` with its reason (`[[unsafe]]`, `src/review_unsafe.rs`:
+`unsafe`, extern blocks, `asm!` / `global_asm!` / `naked_asm!`, `#[no_mangle]`,
+`#[export_name]`, `#[link_section]`, read past comments and literals, `cfg`
+not evaluated; `#[path]` and an `include*!` of anything outside `native/` are
+refused). The reviewer adds `[[import]]` rows of `cargo-vet` audits, the
+floors `no_malice` and `contained` (and an optional `trace` bound by hash),
+and `place_contained` for a fn that carries `@place_judge`. Every `build`,
+`run`, `test`, `bench`, `emit` and `check` holds the record of the package and
+of each dependency that has one to its package before compiling: a binding
+that differs is E127, a site that differs or has no reason is E128, and either
+refuses the command. A package with a record may hold no `@inline_rust` fn
+(E127). Each difference prints, as its `try:`, the record lines as the package
+has them now; a package being built that declares something on a native fn
+and has no record gets one E130 warning whose `try:` is a whole record to start
+from (at most 40 rows, the rest counted). The compiler never writes the
+record. `[[signature]]` is refused until signatures land. A matched record
+does not yet change how a call is charged.
+テスト: `tests/native_review_test.rs`, `tests/diagnostics/e127-*`,
+`tests/diagnostics/e128-*`.
 
 `@pure` is checked (#3250): the fn and everything it calls has the empty
 effect set — no effect category, no output, no `panic` / `assert*` — or the

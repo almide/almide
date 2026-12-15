@@ -1,0 +1,18 @@
+unit = "native"
+native_tree = "h1:3ZL/+3CNc1KfLm+7rKJehzNlsm43T0Ki4xR7Sb1+WAs="
+native_lock = "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
+[[fn]]
+file = "fixed.almd"
+name = "now_ms"
+decl = "sha256:1e4d5fe6d26ad1fdbf17760381766aebfa1d9fd5ff12a2df47d153e013046669"
+
+[[unsafe]]
+file = "native/host.rs"
+line = 6
+kind = "unsafe"
+why = "the hint holds: milliseconds since 1970 fit in i64"
+
+[floors]
+no_malice = true
+contained = true

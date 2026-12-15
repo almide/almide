@@ -99,6 +99,19 @@ fn run_check_target(file: &Path, target: Option<&str>) -> (bool, String, String)
     (out.status.success(), stdout, stderr)
 }
 
+fn copy_tree(from: &Path, to: &Path) {
+    let Ok(entries) = std::fs::read_dir(from) else { return };
+    for e in entries.flatten() {
+        let target = to.join(e.file_name());
+        if e.path().is_dir() {
+            std::fs::create_dir_all(&target).expect("stage a directory");
+            copy_tree(&e.path(), &target);
+        } else {
+            std::fs::copy(e.path(), &target).expect("stage a file");
+        }
+    }
+}
+
 fn check_case(case: &Path, half: &str) -> (bool, String, String) {
     let file = case.join(format!("{half}.almd"));
     let manifest = case.join(format!("{half}.toml"));
@@ -112,6 +125,7 @@ fn check_case(case: &Path, half: &str) -> (bool, String, String) {
     std::fs::create_dir_all(&dir).expect("mkdir staged case");
     std::fs::copy(&manifest, dir.join("almide.toml")).expect("stage manifest");
     std::fs::copy(&file, dir.join(format!("{half}.almd"))).expect("stage program");
+    copy_tree(&case.join(format!("{half}.tree")), &dir);
     let out = Command::new(almide())
         .args(["check", &format!("{half}.almd")])
         .current_dir(&dir)

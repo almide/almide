@@ -1,0 +1,3 @@
+expects_code = "E128"
+expects_error = "the unsafe at native/host.rs:15 has no [[unsafe]] row"
+hint_substring = "non-empty why"

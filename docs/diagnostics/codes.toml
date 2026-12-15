@@ -573,6 +573,16 @@ severity = "error"
 since = "0.72.0"
 decision = "no"
 
+[E127]
+severity = "error"
+since = "0.72.0"
+decision = "verify"
+
+[E128]
+severity = "error"
+since = "0.72.0"
+decision = "verify"
+
 [E129]
 severity = "error"
 since = "0.72.0"

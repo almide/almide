@@ -312,6 +312,27 @@ pub(crate) fn resolve_deps_or_exit(entry: &str) {
     enforce_media_grants_or_exit(&proj, &fetched);
 }
 
+pub(crate) fn review_records_or_exit(entry: &str) {
+    let Some(proj) = crate::project::permissions_project_for(entry) else { return };
+    let mut roots = vec![(proj.root.clone(), true)];
+    if !proj.dependencies.is_empty()
+        && let Ok(fetched) = crate::project_fetch::fetch_all_deps(&proj)
+    {
+        roots.extend(fetched.into_iter().map(|d| (d.package_dir, false)));
+    }
+    let mut refused = false;
+    for (root, is_root) in roots {
+        let pkg = crate::review::Package::at(&root);
+        for d in crate::review::judge(&pkg, is_root) {
+            refused |= matches!(d.level, crate::diagnostic::Level::Error);
+            err(&crate::diagnostic_render::display(&d));
+        }
+    }
+    if refused {
+        std::process::exit(1);
+    }
+}
+
 fn enforce_media_grants_or_exit(proj: &crate::project::Project, fetched: &[crate::project::FetchedDep]) {
     let deps = crate::media_grant::survey(proj, fetched);
     if let Some(refusal) = crate::media_grant::refusal(proj, &deps) {
