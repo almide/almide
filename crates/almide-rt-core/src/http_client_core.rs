@@ -51,11 +51,16 @@ pub fn client_read_timeout(default_secs: u64) -> Option<std::time::Duration> {
 /// the call-handle client's cap, now on this path too: the protocol class).
 /// Errors are `url`'s classified texts. Whether a response that ENDED is whole
 /// is the caller's question (`http_parse_response`), because it depends on
-/// the request method.
+/// the request method. The read stops as soon as a body framed by its length
+/// or by chunks is whole, as every other client does: a server that keeps
+/// the connection open after answering, `Connection: close` or not, is not
+/// waited on until the read times out. Only a body framed by the close is
+/// read to the close.
 pub fn read_response_tolerant(stream: &mut impl std::io::Read, url: &str, max: Option<usize>, head_request: bool) -> Result<std::vec::Vec<u8>, String> {
     let mut response = std::vec::Vec::new();
     let mut buf = [0u8; 8192];
-    let mut head_whole = false;
+    let mut framed: Option<(usize, HttpBodyLength)> = None;
+    let mut chunks_at = 0usize;
     loop {
         match http_read_retrying(stream, &mut buf) {
             Ok(0) => break,
@@ -64,19 +69,33 @@ pub fn read_response_tolerant(stream: &mut impl std::io::Read, url: &str, max: O
                 if let Some(max) = max.filter(|m| response.len() > *m) {
                     return Err(http_too_large_text(url, max));
                 }
-                if !head_whole {
+                if framed.is_none() {
                     // The cap is on the head itself: one whose blank line
                     // arrives in the read that crosses the cap is past it too.
                     match http_final_head(&response) {
                         Some((_, end)) if end > HTTP_MAX_HEAD_BYTES => {
                             return Err(http_error_text(HttpErrorClass::Protocol, url));
                         }
-                        Some(_) => head_whole = true,
+                        Some((start, end)) => {
+                            let fields = http_head_fields(&String::from_utf8_lossy(&response[start..end]));
+                            let length = http_body_length(head_request, http_status_of(&response[start..end]), &fields)
+                                .map_err(|_| http_error_text(HttpErrorClass::Protocol, url))?;
+                            framed = Some((end + 4, length));
+                        }
                         None if response.len() > HTTP_MAX_HEAD_BYTES => {
                             return Err(http_error_text(HttpErrorClass::Protocol, url));
                         }
                         None => {}
                     }
+                }
+                let whole = match framed {
+                    Some((_, HttpBodyLength::Empty)) => true,
+                    Some((body, HttpBodyLength::Length(len))) => response.len() - body >= len,
+                    Some((body, HttpBodyLength::Chunked)) => chunked_scan(&response[body..], &mut chunks_at),
+                    Some((_, HttpBodyLength::UntilClose)) | None => false,
+                };
+                if whole {
+                    break;
                 }
             }
             Err(e) => {
@@ -146,40 +165,69 @@ fn http_head_fields(head: &str) -> std::vec::Vec<(String, String)> {
         .collect()
 }
 
-fn http_fields_chunked(fields: &[(String, String)]) -> bool {
-    fields.iter().any(|(k, v)| k.eq_ignore_ascii_case("transfer-encoding") && v.to_ascii_lowercase().contains("chunked"))
+/// How the body of an answer is framed (RFC 9112 §6.3), decided in one place
+/// for every client shape. No body: the answer to a HEAD, a 1xx, a 204 and a
+/// 304, whatever their framing fields say. Then `Transfer-Encoding`, which
+/// must be exactly `chunked` (a coding this client cannot undo is refused,
+/// never handed over as if it were the body) and wins over any
+/// `Content-Length`. Then `Content-Length`: digits only, and several values,
+/// in one field or many, only when they agree. With neither, the body runs to
+/// the close. These are the rules Go's net/http applies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HttpBodyLength {
+    Empty,
+    Length(usize),
+    Chunked,
+    UntilClose,
 }
 
-/// Does this answer have no body, whatever its framing fields say? The
-/// answer to a HEAD request, a 204 and a 304 (RFC 9110 §6.4.1): a server
-/// sends the Content-Length a GET would have had.
-pub fn http_bodiless(head_request: bool, status: i64) -> bool {
-    head_request || status == 204 || status == 304
+pub fn http_body_length(head_request: bool, status: i64, fields: &[(String, String)]) -> Result<HttpBodyLength, String> {
+    if head_request || (100..200).contains(&status) || status == 204 || status == 304 {
+        return Ok(HttpBodyLength::Empty);
+    }
+    let named = |name: &'static str| {
+        fields
+            .iter()
+            .filter(move |(k, _)| k.eq_ignore_ascii_case(name))
+            .flat_map(|(_, v)| v.split(','))
+            .map(|v| v.trim_matches([' ', '\t']))
+    };
+    let codings: std::vec::Vec<&str> = named("transfer-encoding").filter(|c| !c.is_empty()).collect();
+    if !codings.is_empty() {
+        return match codings.as_slice() {
+            [only] if only.eq_ignore_ascii_case("chunked") => Ok(HttpBodyLength::Chunked),
+            _ => Err(format!("unsupported Transfer-Encoding {:?}", codings.join(", "))),
+        };
+    }
+    let mut length = None;
+    for value in named("content-length") {
+        if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(format!("malformed Content-Length {:?}", value));
+        }
+        let n = value.parse::<usize>().map_err(|_| format!("Content-Length {} is too large", value))?;
+        if length.is_some_and(|m| m != n) {
+            return Err("conflicting Content-Length values".to_string());
+        }
+        length = Some(n);
+    }
+    Ok(length.map_or(HttpBodyLength::UntilClose, HttpBodyLength::Length))
 }
 
 /// Is this response whole by ITS OWN framing? Chunked completeness is judged
 /// by the same size-walk the decoder performs, never a substring probe. A
-/// bodiless answer is whole at the end of its head.
+/// framing that cannot be read is never whole.
 pub fn response_is_complete(resp: &[u8], head_request: bool) -> bool {
     let Some((start, idx)) = http_final_head(resp) else {
         return false;
     };
-    if http_bodiless(head_request, http_status_of(&resp[start..idx])) {
-        return true;
-    }
     let fields = http_head_fields(&String::from_utf8_lossy(&resp[start..idx]));
     let body = &resp[idx + 4..];
-    if http_fields_chunked(&fields) {
-        return chunked_body_terminated(body);
+    match http_body_length(head_request, http_status_of(&resp[start..idx]), &fields) {
+        Ok(HttpBodyLength::Empty | HttpBodyLength::UntilClose) => true,
+        Ok(HttpBodyLength::Length(n)) => body.len() >= n,
+        Ok(HttpBodyLength::Chunked) => chunked_body_terminated(body),
+        Err(_) => false,
     }
-    if let Some(cl) = fields
-        .iter()
-        .find(|(k, _)| k.eq_ignore_ascii_case("content-length"))
-        .and_then(|(_, v)| v.trim().parse::<usize>().ok())
-    {
-        return body.len() >= cl;
-    }
-    true
 }
 
 /// The size of a chunk from its size line (RFC 9112 §7.1): the hex digits
@@ -192,6 +240,27 @@ pub fn http_chunk_size(line: &[u8]) -> Result<usize, String> {
         return Err(format!("malformed chunked body: bad chunk-size line {:?}", text));
     }
     usize::from_str_radix(size, 16).map_err(|_| format!("malformed chunked body: chunk size {:?} is too large", size))
+}
+
+/// `chunked_body_terminated` for a body still arriving: `at` keeps the start
+/// of the first chunk not yet whole between calls, so each byte is walked
+/// once however many reads the body takes.
+fn chunked_scan(body: &[u8], at: &mut usize) -> bool {
+    loop {
+        let Some(line_end) = body[*at..].windows(2).position(|w| w == b"\r\n").map(|i| *at + i) else {
+            return false;
+        };
+        let Ok(size) = http_chunk_size(&body[*at..line_end]) else {
+            return false;
+        };
+        if size == 0 {
+            return true;
+        }
+        match (line_end + 2).checked_add(size).and_then(|e| e.checked_add(2)) {
+            Some(next) if next <= body.len() => *at = next,
+            _ => return false,
+        }
+    }
 }
 
 /// Walk the chunk sizes exactly as `decode_chunked_bytes` does and report
@@ -292,8 +361,9 @@ pub type HttpRawResponse = (i64, std::vec::Vec<(String, String)>, std::vec::Vec<
 /// #4137): no whole head (the head-only reply used to come back as its own
 /// body with status 0), a chunked body without its 0-chunk, or fewer body
 /// bytes than Content-Length. A body past Content-Length is cut at it. A HEAD
-/// request and a 204 or 304 answer have no body, whatever their framing says;
-/// with neither framing field the body runs to the close. The framing is
+/// request, a 1xx, a 204 and a 304 have no body, whatever their framing says
+/// (`http_body_length`); with neither framing field the body runs to the
+/// close. The framing is
 /// removed on BYTES; only a text caller then decodes the body (#2536). The
 /// head is ASCII by protocol, so reading it lossily is harmless.
 pub fn http_parse_response(response: &[u8], head_request: bool) -> Result<HttpRawResponse, String> {
@@ -304,19 +374,12 @@ pub fn http_parse_response(response: &[u8], head_request: bool) -> Result<HttpRa
     let code = http_status_of(&response[start..idx]);
     let fields = http_head_fields(&head);
     let body = &response[idx + 4..];
-    if http_bodiless(head_request, code) {
-        return Ok((code, fields, std::vec::Vec::new()));
-    }
-    let body = if http_fields_chunked(&fields) {
-        decode_chunked_bytes(body)?
-    } else if let Some(cl) = fields.iter().find(|(k, _)| k.eq_ignore_ascii_case("content-length")).map(|(_, v)| v.trim()) {
-        let cl = cl.parse::<usize>().map_err(|_| "malformed Content-Length".to_string())?;
-        if body.len() < cl {
-            return Err("incomplete response body".to_string());
-        }
-        body[..cl].to_vec()
-    } else {
-        body.to_vec()
+    let body = match http_body_length(head_request, code, &fields)? {
+        HttpBodyLength::Empty => std::vec::Vec::new(),
+        HttpBodyLength::Chunked => decode_chunked_bytes(body)?,
+        HttpBodyLength::Length(n) if body.len() < n => return Err("incomplete response body".to_string()),
+        HttpBodyLength::Length(n) => body[..n].to_vec(),
+        HttpBodyLength::UntilClose => body.to_vec(),
     };
     Ok((code, fields, body))
 }

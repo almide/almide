@@ -289,16 +289,11 @@ fn http_call_parse_head(raw: &mut std::vec::Vec<u8>, head_request: bool) -> Resu
         }
     };
     let headers = http_head_fields(&section);
-    let chunked = http_fields_chunked(&headers);
-    let length = headers
-        .iter()
-        .find(|(k, _)| k.eq_ignore_ascii_case("content-length"))
-        .and_then(|(_, v)| v.trim().parse::<usize>().ok());
-    let framing = match (chunked, length) {
-        _ if http_bodiless(head_request, status) => HttpCallFraming::Length(0),
-        (true, _) => HttpCallFraming::Chunked { remaining: 0, awaiting_size: true },
-        (false, Some(n)) => HttpCallFraming::Length(n),
-        (false, None) => HttpCallFraming::UntilClose,
+    let framing = match http_body_length(head_request, status, &headers)? {
+        HttpBodyLength::Empty => HttpCallFraming::Length(0),
+        HttpBodyLength::Length(n) => HttpCallFraming::Length(n),
+        HttpBodyLength::Chunked => HttpCallFraming::Chunked { remaining: 0, awaiting_size: true },
+        HttpBodyLength::UntilClose => HttpCallFraming::UntilClose,
     };
     Ok(Some((AlmideHttpCallHead { status, headers }, framing)))
 }
