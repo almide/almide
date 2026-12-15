@@ -77,6 +77,16 @@ The record has two floors:
 1. **No malice, and each `unsafe` justified.** Upstream audits may be imported (for example wasmtime's own `cargo-vet` records), and the import is recorded.
 2. **Effects contained.** `cargo-vet`'s criteria such as `safe-to-deploy` speak to malice and memory safety, not to "touches no OS effect the package did not declare"; a harmless crate may read `/proc` or the environment. Containment is shown by reviewing the package's own thin wrapper (for example: it opens nothing but the preopens it was given), by turning off dependencies' unneeded I/O features, and, where wanted, by a system-call trace of the tests recorded with the measurements.
 
+#### D3 rulings (2026-12-13)
+The owner ruled on seven questions D3 left open:
+1. A declaration on a native function that no review record covers is inert. The function keeps today's charge, the package's native slot, which needs `native = [pkg]`, and a warning says the declaration is not in effect. A record that is present but disagrees with the declaration refuses the build.
+2. A reviewed package still needs `[permissions] native = [pkg]`. That grant is consent to code that runs at build time; the record is evidence about run time.
+3. `@extern(c)` is treated as `@extern(rs)` is. A package that has a record may hold no `@inline_rust`.
+4. Debt-floor records for the standard SDK are accepted by the default `--profile critical` policy, and a user's policy can refuse them.
+5. Signatures are raw ed25519, written `ed25519:<b64>`.
+6. A record pins the direct features only. The transitive feature tree is recorded later, as provenance.
+7. One record may cover several SDK modules that share runtime files.
+
 ### D4. Evidence is split by who can check it
 - **Facts anyone can re-check**: the count and position of every `unsafe` in `native/*.rs` and the locked `[native-deps]`, matched mechanically against the declaration (one difference refuses the build), and agreement across targets. A user's ordinary CI reproduces them.
 - **Cost, in two steps**: pass or fail is decided on deterministic counts that do not differ between machines (allocations, wasm instructions, cachegrind instructions; the compile-time gate already uses the last, #5193). PMU measurements on real hardware are attached as provenance: the machine's description, the script, and the record bound to the hash, so a user can rerun them with one command.

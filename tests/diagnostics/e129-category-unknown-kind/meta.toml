@@ -1,0 +1,3 @@
+expects_code = "E129"
+expects_error = "@category on fn 'free_bytes' names `Disk`, which is not a capability kind"
+hint_substring = "closed set of capability kinds"
