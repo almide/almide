@@ -19,7 +19,7 @@ effect fn main() -> Unit = {
   println("${bound} ${words} ${xs[0..<2]} ${ws[0..<1]}")
   println("${list.len(xs[1..<3])} ${list.len(ws[1..<9])} ${mid(xs)} ${sub(ws, 1, 3)}")
   println("${pick(true, ws)} ${pick(false, ws)} ${ps[1..<2] |> list.map((p) => p.s)}")
-  let head = xs[1..<3][0]
+  let head = bound[0]
   let pair = (xs[0..<1], ws[2..<3])
   println("${xs[3..<1]} ${xs[-5..<2]} ${head} ${pair}")
   println("${bytes.to_list(buf[1..<3])} ${bytes.len(buf[2...3])}")
