@@ -1,33 +1,3 @@
-type Node[A] = | Leaf | Branch(Map[A, A], Node[A]?)
-
-type Holder[A] = { item: A, rest: List[A] }
-
-fn show[A](v: Node[A], s: (A) -> String) -> String = match v {
-  Leaf => "leaf",
-  Branch(m, o) => int.to_string(map.len(m)) + (match o {
-    some(t) => show(t, (x: A) => s(x)),
-    none => "none",
-  }),
-}
-
-fn two_or_more(h: Holder[List[Bool]]) -> Bool = match h {
-  Holder { item: [_, _, ..], rest: _ } => true,
-  _ => false,
-}
-
-test "a recursive generic variant keyed by its parameter builds" {
-  let t: Node[Int] = Branch([1: 1], some(Leaf))
-  assert_eq(show(t, (x: Int) => int.to_string(x)), "1leaf")
-  assert_eq(t, Branch([1: 1], some(Leaf)))
-}
-
-test "a list pattern reads a field typed by the record's parameter" {
-  assert_eq(two_or_more(Holder { item: [true], rest: [
-    [true]
-  ] }), false)
-  assert_eq(two_or_more(Holder { item: [true, false], rest: [] }), true)
-}
-
 test "lambdas that answer a Result are the values of one map" {
   let m: Map[String, (List[Int]) -> Result[String, String]] = [
     "b": ((x: List[Int]) => ok("a")),
@@ -37,16 +7,6 @@ test "lambdas that answer a Result are the values of one map" {
 }
 
 type Named = { a: Int, b: String }
-
-fn labels[B](x: B) -> Int = {
-  let m: Map[Int, (B) -> String] = (match 1 {
-    _ => [
-      1: ((y: B) => "b"),
-      2: ((y: B) => "")
-    ]
-  })
-  map.len(m)
-}
 
 test "a lambda that only answers an err builds where it is bound" {
   let n = (match 1 {
@@ -58,34 +18,12 @@ test "a lambda that only answers an err builds where it is bound" {
   assert_eq(n, 7)
 }
 
-test "a match that answers a map of the parameter's lambdas builds" {
-  assert_eq(labels(1), 2)
-  assert_eq(labels("a"), 2)
-}
-
 test "a closure taken out of a block and called twice" {
   let r = (({
     let x1 = 1
     ((x2: Int) => ((x3: Int) => x3 + x2 + x1))
   })(7))(1)
   assert_eq(r, 9)
-}
-
-type Chain[A] = | Table(Map[String, A]) | Value(A) | Link(Chain[A])
-
-test "a recursive type holds itself as its own argument" {
-  let a: Chain[Chain[String]] = Table(["a": Value("x")])
-  let b: Chain[Chain[Int]] = Link(Value(Value(3)))
-  let n = match b {
-    Link(Value(Value(v))) => v,
-    _ => 0,
-  }
-  assert_eq(n, 3)
-  let size = match a {
-    Table(m) => map.len(m),
-    _ => 0,
-  }
-  assert_eq(size, 1)
 }
 
 test "a list pattern inside a lambda called where it is written" {

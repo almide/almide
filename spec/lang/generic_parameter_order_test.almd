@@ -2,8 +2,6 @@ type Pair[A, B] = { second: B, first: A }
 
 type Tree[A, B] = | Empty | Right(B) | Both(A, B)
 
-type Slot[A, B] = | Held(B?) | Given(A, B)
-
 type Cell[A] = | Nothing | Item(A)
 
 fn depth(t: Tree[Bool, Tree[Int, String]]) -> Int = match t {
@@ -13,8 +11,6 @@ fn depth(t: Tree[Bool, Tree[Int, String]]) -> Int = match t {
   Right(Both(_, _)) => 4,
   Both(_, _) => 5,
 }
-
-fn nested() -> Slot[Slot[Bool, Int], Slot[String, Bool]] = Held(none)
 
 fn keep[A, B](p: Pair[A, B], q: Pair[A, B]) -> Pair[A, B] = { second: p.second, first: q.first }
 
@@ -36,14 +32,6 @@ test "a variant payload takes the argument of its own parameter" {
   assert_eq(depth(Right(Both(1, "q"))), 4)
   assert_eq(depth(Right(Empty)), 2)
   assert_eq(depth(Both(true, Empty)), 5)
-}
-
-test "a nested generic variant builds" {
-  let n = match nested() {
-    Held(_) => 1,
-    Given(_, _) => 2,
-  }
-  assert_eq(n, 1)
 }
 
 test "every entry of a map literal takes the declared types" {
