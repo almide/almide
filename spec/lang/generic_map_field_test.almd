@@ -70,3 +70,28 @@ test "a closure taken out of a block and called twice" {
   })(7))(1)
   assert_eq(r, 9)
 }
+
+type Chain[A] = | Table(Map[String, A]) | Value(A) | Link(Chain[A])
+
+test "a recursive type holds itself as its own argument" {
+  let a: Chain[Chain[String]] = Table(["a": Value("x")])
+  let b: Chain[Chain[Int]] = Link(Value(Value(3)))
+  let n = match b {
+    Link(Value(Value(v))) => v,
+    _ => 0,
+  }
+  assert_eq(n, 3)
+  let size = match a {
+    Table(m) => map.len(m),
+    _ => 0,
+  }
+  assert_eq(size, 1)
+}
+
+test "a list pattern inside a lambda called where it is written" {
+  let n = ((xs: List[Int]) => match xs {
+    [a, b] => a + b,
+    _ => 0,
+  })([1, 2])
+  assert_eq(n, 3)
+}
