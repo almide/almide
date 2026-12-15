@@ -274,38 +274,17 @@ impl<'a> Interpreter<'a> {
             return Flow::val(Value::Result(Err(Box::new(Value::str(format!("fs.stat({}): {e}", q(&path)))))));
         };
         let sym = almide_base::intern::sym;
-        let shape = [
-            (sym("size"), Ty::Int),
-            (sym("is_dir"), Ty::Bool),
-            (sym("is_file"), Ty::Bool),
-            (sym("modified"), Ty::Int),
-            (sym("device"), Ty::Int),
-            (sym("inode"), Ty::Int),
-            (sym("modified_ns"), Ty::Int),
-            (sym("changed_ns"), Ty::Int),
+        let fields = vec![
+            (sym("size"), Value::Int(st.size as i64)),
+            (sym("is_dir"), Value::Bool(st.ftype == 3)),
+            (sym("is_file"), Value::Bool(st.ftype == 4)),
+            (sym("modified"), Value::Int(st.mtime_ns / 1_000_000_000)),
+            (sym("device"), Value::Int(st.dev)),
+            (sym("inode"), Value::Int(st.ino)),
+            (sym("modified_ns"), Value::Int(st.mtime_ns)),
+            (sym("changed_ns"), Value::Int(st.ctime_ns)),
         ];
-        let mut fields = vec![
-            (shape[0].0, Value::Int(st.size as i64)),
-            (shape[1].0, Value::Bool(st.ftype == 3)),
-            (shape[2].0, Value::Bool(st.ftype == 4)),
-            (shape[3].0, Value::Int(st.mtime_ns / 1_000_000_000)),
-            (shape[4].0, Value::Int(st.dev)),
-            (shape[5].0, Value::Int(st.ino)),
-            (shape[6].0, Value::Int(st.mtime_ns)),
-            (shape[7].0, Value::Int(st.ctime_ns)),
-        ];
-        let declared = self.named_records.lookup(&shape).map(|(decl, _)| (decl.name, decl.fields.iter().map(|(f, _)| *f).collect::<Vec<Sym>>()));
-        let name = match declared {
-            Some((name, order)) => {
-                fields.sort_by_key(|(k, _)| order.iter().position(|f| f == k));
-                Some(name)
-            }
-            None => {
-                fields.sort_by_key(|(k, _)| *k);
-                None
-            }
-        };
-        Flow::val(Value::Result(Ok(Box::new(Value::Record { name, fields: Rc::new(fields) }))))
+        Flow::val(Value::Result(Ok(Box::new(Value::Record { name: Some(sym("FileStat")), fields: Rc::new(fields) }))))
     }
 
     fn fs_append_bytes(&mut self, args: &[Value]) -> Flow {

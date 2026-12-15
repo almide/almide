@@ -234,3 +234,30 @@ fn native_and_wasm_print_every_cell() {
     }
     assert!(failures.is_empty(), "compiled legs:\n{}", failures.join("\n---\n"));
 }
+
+const STAT: &str = r#"import fs
+effect fn main() -> Unit = {
+  let file = fs.create_temp_dir("almide-stat-name")! + "/a.txt"
+  fs.write_text(file, "abc")!
+  let st = fs.stat(file)!
+  println(string.slice("${st}", 0, 47))
+  println(string.slice("${[st]}", 0, 20))
+}
+"#;
+
+const STAT_STDOUT: &str = "FileStat { size: 3, is_dir: false, is_file: tru\n[FileStat { size: 3,\n";
+
+#[test]
+fn a_stat_keeps_its_declared_name_on_every_leg() {
+    let root = std::env::temp_dir().join(format!("almide-stat-name-{}", std::process::id()));
+    std::fs::create_dir_all(&root).expect("mkdir");
+    let entry = root.join("main.almd");
+    std::fs::write(&entry, STAT).expect("write");
+    let interp = run_interp(&entry);
+    assert_eq!(interp.stdout, STAT_STDOUT, "interp: {:?} {}", interp.status, interp.stderr);
+    for target in ["rust", "wasm"] {
+        let (ok, out, err) = run(&entry, target);
+        assert!(ok && out == STAT_STDOUT, "{target}: {out}{err}");
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
