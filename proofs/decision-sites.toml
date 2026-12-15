@@ -848,7 +848,7 @@ items = [
 keys = [
   "crates/almide-frontend/src/check/bounded.rs::Checker::check_bounded_profile::S1::E073",
 ]
-decides = "under critical, an @extern fn declaration in the entry is E100, unless it is a native fn whose declaration a matched review record covers and that record is signed by keys the root manifest's [trust] policy (over src/default_trust.toml) trusts for both floors, no_malice and contained (ADR-0046 D3, D4); an unsigned or untrusted record is E100 naming the floor no trusted key vouches for. A trusted fn's calls are judged by its @category kinds (BoundedCx::declared_effects_granted, bounded.member-module-gate)."
+decides = "under critical, an @extern fn declaration in the entry is E100, unless it is a native fn whose declaration a matched review record covers and that record is signed by keys the root manifest's [trust] policy (over src/default_trust.toml) trusts for both floors, no_malice and contained (ADR-0046 D3, D4); an unsigned or untrusted record is E100 naming the floor no trusted key vouches for. A trusted fn's calls are judged by its @category kinds (BoundedCx::declared_effects_granted, bounded.member-module-gate)"
 from = "declaration"
 unknown = "refuse"
 unknown_note = "keyed on extern_attrs non-empty; an entry @inline_rust fn is NOT refused (probe c1: No errors found) but it is inert on the entry (template spliced only for module calls) and module calls are E074"
@@ -866,6 +866,8 @@ status = "STAMPED"
 reasons = []
 note = "bounded.rs:40-52. Critical routes are check / check --json only by design."
 draft = "STAMPABLE"
+control_seen = "3ac0714c94 2026-11-19 ds-1: base green, patched red"
+stamp = "3ac0714c94 2026-11-19"
 
 [[site]]
 id = "critical.package-evidence"
@@ -888,8 +890,6 @@ issues = []
 status = "UNSTAMPED"
 reasons = ["c2:no-novel-test (the drill uses fixed package names; no tests/support/novel.rs generator yet)", "c3: cells read from the code (the same profile gate as critical.extern-decl), not driven by a probe", "c4:no-control (not run on a build VM)"]
 note = "src/package_evidence.rs (judge, refused) and src/cli/mod.rs::package_evidence_or_exit. Shares critical.extern-decl's routes but not its stamp: that row's control patch neuters bounded.rs only."
-control_seen = "3ac0714c94 2026-11-19 ds-1: base green, patched red"
-stamp = "3ac0714c94 2026-11-19"
 
 [[site]]
 id = "critical.memory-unsafe-call"
