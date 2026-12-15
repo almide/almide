@@ -50,8 +50,8 @@ if [ "${1:-}" = "--self-test" ]; then
   RUNTIME_UNSAFE_ROOT="$tmp" bash "$tmp/scripts/check-runtime-unsafe.sh" >/dev/null || { echo "self-test: a listed unsafe under a SAFETY: comment was refused"; exit 1; }
   cp "$tmp/proofs/runtime-unsafe-allowlist.toml" "$tmp/same-ledger.toml"
   if RUNTIME_UNSAFE_ROOT="$tmp" bash "$tmp/scripts/check-runtime-unsafe.sh" --base-total "$base_total" "$tmp/same-ledger.toml" >/dev/null; then echo "self-test: a total above the base ledger's was accepted"; exit 1; fi
-  # Owner-ruled rises (2026-12-10): a rise passes only as exactly the rows that gained
-  # a dated owner_ruling field over the base ledger, each row matching its file.
+  # Owner-ruled rises (2026-12-10): a rise passes only when the rows that gained a dated
+  # owner_ruling field over the base ledger cover it, each row matching its file.
   cp "$ROOT/runtime/rs/src/ffi.rs" "$tmp/runtime/rs/src/ffi.rs"; cp "$LEDGER" "$tmp/proofs/runtime-unsafe-allowlist.toml"
   bl="$tmp/base-ledger.toml"; cp "$LEDGER" "$bl"
   base_total=$(RUNTIME_UNSAFE_ROOT="$tmp" bash "$tmp/scripts/check-runtime-unsafe.sh" --total-only)
@@ -64,6 +64,7 @@ if [ "${1:-}" = "--self-test" ]; then
   row 2 '"2026-12-10"' > "$tmp/proofs/runtime-unsafe-allowlist.toml"
   gate "$base_total" "$bl" || { echo "self-test: a rise of exactly the newly ruled row was refused"; exit 1; }
   if gate "$((base_total - 1))" "$bl"; then echo "self-test: a rise larger than the ruled rows was accepted"; exit 1; fi
+  gate "$((base_total + 1))" "$bl" || { echo "self-test: a rise smaller than the ruled rows, a line removed elsewhere, was refused"; exit 1; }
   cp "$tmp/proofs/runtime-unsafe-allowlist.toml" "$tmp/ruled-ledger.toml"
   if gate "$base_total" "$tmp/ruled-ledger.toml"; then echo "self-test: a ruling the base already carried excused a new rise"; exit 1; fi
   row 3 '"2026-12-10"' > "$tmp/proofs/runtime-unsafe-allowlist.toml"
@@ -77,7 +78,7 @@ if [ "${1:-}" = "--self-test" ]; then
     bash "$0" --base-total "$((live_total - ruled_sum))" "$tmp/live-base.toml" >/dev/null || { echo "self-test: the live ledger's ruled rows ($ruled_sum lines) do not account for its rise"; exit 1; }
     live="the live ledger's ruled rows ($ruled_sum lines) pass as a rise of exactly them"
   else live="no live ruled rows"; fi
-  echo "self-test: unforged copy passes, an unlisted unsafe fails, a comment is not counted, an extra emitted unsafe fails (prelude_region.rs, walker/mod.rs), a line with no SAFETY: invariant fails, a total above the base fails; a rise with no owner ruling, larger than the ruled rows, under a ruling the base already had, under a row counting more lines than its file, or under an undated ruling fails, and a rise of exactly the newly ruled row passes; $live"
+  echo "self-test: unforged copy passes, an unlisted unsafe fails, a comment is not counted, an extra emitted unsafe fails (prelude_region.rs, walker/mod.rs), a line with no SAFETY: invariant fails, a total above the base fails; a rise with no owner ruling, larger than the ruled rows, under a ruling the base already had, under a row counting more lines than its file, or under an undated ruling fails, and a rise of exactly the newly ruled row, or of less with a line removed elsewhere, passes; $live"
   exit 0
 fi
 
@@ -129,9 +130,10 @@ done
 total=$(echo "$actual" | awk '{s+=$2} END{print s+0}')
 if [ -n "$BASE_TOTAL" ]; then
   if [ "$total" -gt "$BASE_TOTAL" ]; then
-    # A rise passes only as exactly the rows that gained a dated owner_ruling over the
-    # base ledger (owner ruling 2026-12-10), each counting what its file holds; a row's
-    # ruled lines are its count less the base row's. Any other rise fails.
+    # A rise passes only when the rows that gained a dated owner_ruling over the base
+    # ledger (owner ruling 2026-12-10) cover it, each counting what its file holds; a row's
+    # ruled lines are its count less the base row's. Lines removed elsewhere only lower the
+    # rise. Any other rise fails.
     rise=$((total - BASE_TOTAL)); base_rows=$(rows_of "$BASE_LEDGER"); ruled_sum=0; ruled_ok=1; named=""
     while IFS=$'\t' read -r p c r; do [ -z "$p" ] && continue; [ "$r" = - ] && continue
       echo "$base_rows" | awk -F'\t' -v p="$p" -v r="$r" '$1 == p && $3 == r { found = 1 } END { exit !found }' && continue
@@ -140,10 +142,10 @@ if [ -n "$BASE_TOTAL" ]; then
       was=$(echo "$base_rows" | awk -F'\t' -v p="$p" '$1 == p { print $2 }'); was=${was:-0}
       ruled_sum=$((ruled_sum + c - was)); named="$named $p ($r, +$((c - was)))"
     done <<< "$(rows_of "$LEDGER")"
-    if [ $ruled_ok = 1 ] && [ "$ruled_sum" -eq "$rise" ]; then
-      echo "runtime unsafe: total $total = base $BASE_TOTAL + $rise owner-ruled:$named"
+    if [ $ruled_ok = 1 ] && [ "$ruled_sum" -ge "$rise" ]; then
+      echo "runtime unsafe: total $total = base $BASE_TOTAL + $rise, within $ruled_sum owner-ruled:$named"
     else
-      echo "::error::runtime unsafe total rose to $total from the base's $BASE_TOTAL (+$rise) but the newly owner-ruled rows account for $ruled_sum — the count only goes down unless a row carries a dated owner_ruling for exactly the rise: remove as many lines elsewhere, or do without the new one"; fail=1
+      echo "::error::runtime unsafe total rose to $total from the base's $BASE_TOTAL (+$rise) but the newly owner-ruled rows account for $ruled_sum — the count only goes down unless rows carrying a dated owner_ruling cover the rise: remove as many lines elsewhere, or do without the new one"; fail=1
     fi
   else echo "runtime unsafe: total $total <= base $BASE_TOTAL"; fi
 fi
