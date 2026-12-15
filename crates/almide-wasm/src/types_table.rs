@@ -57,8 +57,6 @@ pub(crate) struct TypeTable {
     fn_sigs: RefCell<Vec<FnSig>>,
     fn_sig_ids: RefCell<HashMap<FnSig, u32>>,
     names: RefCell<Vec<String>>,
-    concrete_len: usize,
-    shapes: almide_ir::record_shape::RecordShapeIndex,
 }
 
 #[derive(Clone, Hash, PartialEq, Eq)]
@@ -100,12 +98,6 @@ impl TypeTable {
         if let Some(&i) = self.anon_ids.borrow().get(&infos) {
             return Some(i);
         }
-        if let Some(i) = self.concrete_record_for(&infos) {
-            return Some(i);
-        }
-        if let Some(i) = self.generic_record_for(fields) {
-            return Some(i);
-        }
         let widths: Vec<u32> = infos.iter().map(|(_, t)| t.slot_size()).collect();
         let (offsets, size) = almide_layout::pack_fields(&widths);
         let def_fields = infos
@@ -123,30 +115,6 @@ impl TypeTable {
         };
         self.anon_ids.borrow_mut().insert(infos, i);
         Some(i)
-    }
-
-    fn concrete_record_for(&self, infos: &[(String, SliceTy)]) -> Option<u32> {
-        let mut want: Vec<(String, SliceTy)> = infos.to_vec();
-        want.sort_by(|a, b| a.0.cmp(&b.0));
-        let defs = self.defs.borrow();
-        let names = self.names.borrow();
-        defs.iter().take(self.concrete_len).enumerate().find_map(|(i, d)| {
-            let NamedDef::Record(r) = d else { return None };
-            if names[i].is_empty() || r.fields.len() != want.len() {
-                return None;
-            }
-            let mut have: Vec<(String, SliceTy)> =
-                r.fields.iter().map(|f| (f.name.clone(), f.ty)).collect();
-            have.sort_by(|a, b| a.0.cmp(&b.0));
-            (have == want).then_some(i as u32)
-        })
-    }
-
-    fn generic_record_for(&self, fields: &[(Sym, Ty)]) -> Option<u32> {
-        let (shape, bound) = self.shapes.lookup_generic(fields)?;
-        let args: Vec<Ty> = bound.into_iter().collect::<Option<_>>()?;
-        let i = self.instance(shape.name.as_str(), &args)?;
-        matches!(self.def(i), NamedDef::Record(_)).then_some(i)
     }
 
     pub(crate) fn instance(&self, name: &str, args: &[Ty]) -> Option<u32> {
@@ -395,8 +363,6 @@ impl TypeTable {
             fn_sigs: RefCell::new(Vec::new()),
             fn_sig_ids: RefCell::new(HashMap::new()),
             names: RefCell::new(Vec::new()),
-            concrete_len: 0,
-            shapes: almide_ir::record_shape::RecordShapeIndex::build(ir, |td| td.name.to_string()),
         };
         let all_decls: Vec<&IrTypeDecl> = ir
             .type_decls
@@ -423,7 +389,6 @@ impl TypeTable {
             table.names.borrow_mut().push(decl.name.as_str().to_string());
             table.by_name.insert(decl.name.as_str().to_string(), idx);
         }
-        table.concrete_len = table.defs.borrow().len();
         for decl in &all_decls {
             if decl.generics.is_some() {
                 continue;

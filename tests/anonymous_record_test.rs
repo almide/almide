@@ -203,3 +203,29 @@ fn a_record_literal_taken_out_by_a_bang_or_a_fan_takes_either_type() {
         assert!(ok && out == want, "{target}: {out}{err}");
     }
 }
+
+#[test]
+fn a_record_prints_the_name_of_its_own_type() {
+    let source = "type R = { v: String, n: Int }\nfn take(r: R) -> Int = r.n\neffect fn main() -> Unit = {\n  \
+        let named: { n: Int, v: String } = { n: 2, v: \"s\" }\n  let free = { n: 3, v: \"t\" }\n  \
+        let fixed = { v: \"u\", n: 4 }\n  let k = take(fixed)\n  println(\"${named} ${free} ${fixed} ${k}\")\n}\n";
+    for target in ["rust", "wasm"] {
+        let (ok, out, err) = almide(&["run", "--target", target], source);
+        assert!(ok && out == "{ n: 2, v: \"s\" } { n: 3, v: \"t\" } R { v: \"u\", n: 4 } 4\n", "{target}: {out}{err}");
+    }
+}
+
+#[test]
+fn a_literal_no_use_fixes_has_no_order() {
+    let source = |annotation: &str| format!(
+        "type Inner: Ord = {{ n: Int, s: String }}\neffect fn main() -> Unit = {{\n  \
+         let xs{annotation} = [{{ n: 2, s: \"x\" }}, {{ n: 1, s: \"y\" }}]\n  \
+         for i in list.sort(xs) {{ println(\"${{i.n}}\") }}\n}}\n"
+    );
+    let (ok, out, err) = almide(&["check"], &source(""));
+    assert!(!ok && format!("{out}{err}").contains("has no ordering"), "{out}{err}");
+    for target in ["rust", "wasm"] {
+        let (ok, out, err) = almide(&["run", "--target", target], &source(": List[Inner]"));
+        assert!(ok && out == "1\n2\n", "{target}: {out}{err}");
+    }
+}

@@ -65,11 +65,11 @@ effect fn main() -> Unit = {
   println("order/nested: ${xs} ${some({ n: 5, v: "o" })} ${w}")
 }
 "#,
-        expected: r#"order/literal: R { v: "x", n: 1 } { n: "q", v: 3 }
+        expected: r#"order/literal: { n: 1, v: "x" } { n: "q", v: 3 }
 order/pattern: 1 x
-order/fn: x R { v: "z", n: 0 }
+order/fn: x { n: 0, v: "z" }
 order/generic: R { v: "y", n: 2 } y
-order/nested: [R { v: "l", n: 3 }] some(R { v: "o", n: 5 }) { inner: R { v: "r", n: 4 }, tag: "t" }"#,
+order/nested: [{ n: 3, v: "l" }] some({ n: 5, v: "o" }) { inner: { n: 4, v: "r" }, tag: "t" }"#,
     },
     Cell {
         name: "arity",
@@ -121,11 +121,11 @@ effect fn main() -> Unit = {
   println("two/nested: ${[a, mk(8)]} ${some(b)} ${{ inner: p, tag: 1 }}")
 }
 "#,
-        expected: r#"two/literal: A { x: 1, y: "p" } B { x: "q", y: 2 } P { x: 3, y: 4 } P { x: true, y: false }
+        expected: r#"two/literal: { x: 1, y: "p" } B { x: "q", y: 2 } { x: 3, y: 4 } { x: true, y: false }
 two/pattern: q 2
-two/fn: 2 A { x: 7, y: "m" }
-two/generic: A { x: 1, y: "p" } P { x: 5, y: 6 }
-two/nested: [A { x: 1, y: "p" }, A { x: 8, y: "m" }] some(B { x: "q", y: 2 }) { inner: P { x: 3, y: 4 }, tag: 1 }"#,
+two/fn: 2 { x: 7, y: "m" }
+two/generic: { x: 1, y: "p" } { x: 5, y: 6 }
+two/nested: [{ x: 1, y: "p" }, { x: 8, y: "m" }] some(B { x: "q", y: 2 }) { inner: { x: 3, y: 4 }, tag: 1 }"#,
     },
     Cell {
         name: "module",
@@ -151,9 +151,9 @@ effect fn main() -> Unit = {
 }
 "#,
         expected: r#"types/module: { n: 1, v: 5 } 6
-order/module: R { v: "o", n: 2 } o R { v: "m", n: 1 }
+order/module: { n: 2, v: "o" } o R { v: "m", n: 1 }
 arity/module: { v: "s" } { k: 2, n: 1, v: "u" }
-two/module: A { x: 1, y: "p" } B { x: "q", y: 3 } 3"#,
+two/module: { x: 1, y: "p" } B { x: "q", y: 3 } 3"#,
     },
 ];
 
