@@ -888,6 +888,7 @@ breaks = [
   "a pattern that names a case matches only a value whose type has that case (#5433): `match n { Foo => .. }` with `n: Int`, a list, a record or a type parameter is E048, where native took the arm for every value. Write a lowercase name or `_` to match anything",
   "a generic type that holds a function has no equality, and one that holds a function, a Float or a Map is not a Map key (#5435): `Box[(Int) -> Int]` under `==` is E016 and `Map[Box[Map[Int, Int]], Int]` is E058. A call that makes a generic function use such a type as a key is refused at the call",
   "every entry of a Map literal has the key type and the value type of the first (#5436): `[\"a\": 1, \"b\": true]` is E001",
+  "`almide build --target wasm` and `check --target wasm` refuse a server whose `main` has a `let` that the port does not read (#5450, C-375): E081, where the component was built without it and an effect such as `let _ = println(\"ready\")` was lost. Move it into a top-level `let` or the handler",
 ]
 
 # DEPRECATIONS — spellings accepted for a window, with the epoch that removes them
