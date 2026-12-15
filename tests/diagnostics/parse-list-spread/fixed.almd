@@ -1,0 +1,5 @@
+fn main() -> Unit = {
+  let xs = [1, 2]
+  let ys = [0] + xs
+  println("${ys}")
+}

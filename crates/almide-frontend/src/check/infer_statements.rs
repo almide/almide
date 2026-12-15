@@ -97,7 +97,14 @@ impl Checker {
             self.expect_expr(value, &declared);
             self.expect_annotated_value(&declared);
         }
+        let binds_lambda = matches!(value.kind, ast::ExprKind::Lambda { .. });
+        if binds_lambda {
+            self.lambdas_being_bound.push(*name);
+        }
         let val_ty = self.infer_expr(value);
+        if binds_lambda {
+            self.lambdas_being_bound.pop();
+        }
         self.record_purity_binding(name.as_str(), value);
         let effect_target = self.effect_alias_target(value, ty.as_ref());
         let final_ty = if let Some(te) = ty {

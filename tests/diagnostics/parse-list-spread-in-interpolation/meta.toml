@@ -1,0 +1,2 @@
+expects_error = "a list literal has no spread"
+hint_substring = "Join lists with `+`"

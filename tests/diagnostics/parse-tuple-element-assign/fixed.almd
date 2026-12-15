@@ -1,0 +1,5 @@
+fn main() -> Unit = {
+  var t = (1, 2)
+  t = (5, t.1)
+  println("${t.0}")
+}

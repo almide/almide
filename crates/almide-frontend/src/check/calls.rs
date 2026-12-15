@@ -1001,6 +1001,13 @@ impl Checker {
     }
 
     fn unresolved_call_hint(&self, name: &str) -> (String, Option<String>, Option<&'static str>) {
+        if self.lambdas_being_bound.iter().any(|bound| bound.as_str() == name) {
+            let hint = format!(
+                "`{name}` is the lambda this `let` is still binding, and a lambda cannot call itself. \
+                 Move it to a top-level `fn {name}(...) -> ... = ...`, and pass what it captured as parameters"
+            );
+            return (hint, None, None);
+        }
         if let Some(removal) = crate::removed_spellings::lookup(name) {
             return (crate::removed_spellings::hint(removal), None, None);
         }
