@@ -90,24 +90,37 @@ fn wrong_verdicts(rows: &[Row]) -> Vec<String> {
     wrong
 }
 
+fn judged_batch(batch: &[Row], target: &str, wrong: &mut Vec<String>) {
+    let (_dir, file) = written(&program(batch));
+    let mut args = vec!["run", "--target", target];
+    if target == "wasm" {
+        args.push("--allow-incomplete-verification");
+    }
+    let out = almide(&args, &file);
+    if !out.status.success() {
+        if let [row] = batch {
+            wrong.push(format!("seed {} on {target} does not run:\n{}\n{}", row.seed, text(&out), row.functions));
+        } else {
+            let (left, right) = batch.split_at(batch.len() / 2);
+            judged_batch(left, target, wrong);
+            judged_batch(right, target, wrong);
+        }
+        return;
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let printed: HashMap<&str, &str> = stdout.lines().filter_map(|l| l.split_once('=')).collect();
+    for row in batch {
+        let got = printed.get(row.seed.as_str()).copied();
+        if got != Some(row.value.as_str()) {
+            wrong.push(format!("seed {} on {target}: the model answers {:?}, the program printed {got:?}\n{}", row.seed, row.value, row.functions));
+        }
+    }
+}
+
 fn wrong_values(rows: &[Row], target: &str) -> Vec<String> {
     let mut wrong = Vec::new();
     for batch in rows.chunks(BATCH) {
-        let (_dir, file) = written(&program(batch));
-        let mut args = vec!["run", "--target", target];
-        if target == "wasm" {
-            args.push("--allow-incomplete-verification");
-        }
-        let out = almide(&args, &file);
-        assert!(out.status.success(), "{target}, seeds {} to {}:\n{}", batch[0].seed, batch[batch.len() - 1].seed, text(&out));
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        let printed: HashMap<&str, &str> = stdout.lines().filter_map(|l| l.split_once('=')).collect();
-        for row in batch {
-            let got = printed.get(row.seed.as_str()).copied();
-            if got != Some(row.value.as_str()) {
-                wrong.push(format!("seed {} on {target}: the model answers {:?}, the program printed {got:?}\n{}", row.seed, row.value, row.functions));
-            }
-        }
+        judged_batch(batch, target, &mut wrong);
     }
     wrong
 }
@@ -135,13 +148,14 @@ fn the_checker_accepts_exactly_what_the_proved_model_accepts() {
 fn an_accepted_program_prints_the_model_value_on_both_targets() {
     let rows = of(&table(), "value");
     let refused = walls("check");
+    let mut wrong = Vec::new();
     for target in ["rust", "wasm"] {
         let walls = walls(target);
         let built: Vec<Row> = rows.iter().filter(|r| !walls.contains_key(&r.seed) && !refused.contains_key(&r.seed)).cloned().collect();
         assert!(built.len() > 380);
-        let wrong = wrong_values(&built, target);
-        assert!(wrong.is_empty(), "{} program(s) disagree:\n{}", wrong.len(), wrong.join("\n\n"));
+        wrong.extend(wrong_values(&built, target));
     }
+    assert!(wrong.is_empty(), "{} program(s) disagree:\n{}", wrong.len(), wrong.join("\n\n"));
 }
 
 #[test]
